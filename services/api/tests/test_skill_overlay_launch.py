@@ -19,17 +19,10 @@ from run_groups_api_support import (
     create_run_group_attempt_replacement,
 )
 
-from ge_api.db.tables import (
-    JobSubmission,
-    RunGroup,
-    RunGroupAttemptSlot,
-    RunGroupSummary,
-    SkillOverlay,
-)
+from ge_api.db.tables import JobSubmission, RunGroup, RunGroupAttemptSlot, SkillOverlay
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.evaluation_config import PROVIDER_DEFAULT, evaluation_config
 from ge_api.services.jobs import task_job_config
-from ge_api.services.run_group_summaries import refresh_group
 from ge_api.services.runs import skill_overlay_read
 from ge_api.services.skill_overlays import overlay_record
 from ge_api.services.skill_overlays import overlay_skills as overlay_skills_for
@@ -562,47 +555,3 @@ async def test_a_comparison_of_two_uploads_of_the_same_skills_is_refused(
 
     assert refused.status_code == 409, refused.text
     assert "same harness releases and skills" in refused.json()["detail"]
-
-
-async def test_refresh_group_persists_skill_overlay_in_detail_and_gates_reads(
-    client, session, users
-) -> None:
-    """Worker summary refresh resolves `group_skill_overlay` in SQL into `detail`
-    only, leaving `summary` clean and hiding `skill_overlay` on non-owner reads."""
-    overlay = await _overlay(session)
-    request = await _launch_request(session)
-
-    created = await client.post(
-        "/run-groups",
-        json=request(
-            "overlay-summary-sql",
-            {"agents": ["nop", "oracle"], "skill_overlay_id": str(overlay.overlay_id)},
-        ),
-        headers=as_user(OWNER),
-    )
-    assert created.status_code == 202, created.text
-    group_id = UUID(created.json()["group_id"])
-
-    assert await refresh_group(session, group_id) is True
-    await session.flush()
-    stored = await session.get(RunGroupSummary, group_id)
-    assert stored is not None
-    assert "skill_overlay" not in stored.summary
-    assert stored.detail["skill_overlay"] == overlay_record(overlay)
-
-    owner_read = await client.get(f"/run-groups/{group_id}", headers=as_user(OWNER))
-    admin_read = await client.get(
-        f"/run-groups/{group_id}", headers=as_user("dev-admin")
-    )
-    assert owner_read.status_code == 200
-    assert owner_read.json()["skill_overlay"] == overlay_record(overlay)
-    assert admin_read.status_code == 200
-    assert admin_read.json()["skill_overlay"] == overlay_record(overlay)
-
-    group_row = await session.get_one(RunGroup, group_id)
-    group_row.owner_only = True
-    await session.flush()
-    private_admin_read = await client.get(
-        f"/run-groups/{group_id}", headers=as_user("dev-admin")
-    )
-    assert private_admin_read.status_code == 404

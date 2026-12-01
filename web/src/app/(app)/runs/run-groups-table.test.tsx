@@ -613,7 +613,8 @@ it("names the prompts each sibling of a prompt comparison ran", async () => {
   );
 });
 
-it("does not guess image's skills when a comparison overlay is withheld or un-synced", async () => {
+/** Ensure Zero comparison rows do not guess image's skills before detail confirms null. */
+async function hidesComparisonFallbackBeforeDetailLoads() {
   const comparison_id = "5b1d3c9e-8f2a-4c7b-9e1d-2a3b4c5d6e7f";
   const targets = [{ harness: "codex", model_name: "openai/gpt-5.4-mini" }];
   const summary: Record<string, unknown> = {
@@ -644,9 +645,32 @@ it("does not guess image's skills when a comparison overlay is withheld or un-sy
   const badges = await screen.findAllByText(`comparison ${comparison_id.slice(0, 8)}`, { exact: false });
   expect(badges).toHaveLength(2);
   expect(screen.queryByText("prompts: image's skills")).toBeNull();
-});
+}
 
-it("shows an owner's Zero-listed prompts label once expanded detail loads", async () => {
+it("does not guess image's skills when a comparison overlay is withheld or un-synced", hidesComparisonFallbackBeforeDetailLoads);
+
+/** Return a Zero detail payload when asked for GROUP_ID, otherwise an empty list. */
+function detailFetchForGroup(detail: ReturnType<typeof groupWire>) {
+  /** Answer `/run-groups/{id}` with *detail* and list endpoints with zero rows. */
+  return function handleFetch(input: RequestInfo | URL) {
+    return String(input) === apiUrl(`/run-groups/${GROUP_ID}`)
+      ? Promise.resolve(
+          new Response(JSON.stringify(detail), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        )
+      : Promise.resolve(
+          new Response(JSON.stringify({ items: [], total: 0, limit: 50, offset: 0 }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+  };
+}
+
+/** Verify an owner's expanded Zero row displays the overlay label loaded from detail. */
+async function showsOwnerOverlayOnExpand() {
   const overlay = {
     overlay_id: "8e37a62f-4dc0-4ad3-99b4-76f0f3e24110",
     label: "tighter security prompt",
@@ -660,24 +684,7 @@ it("shows an owner's Zero-listed prompts label once expanded detail loads", asyn
   replica.rows = [
     { groupId: GROUP_ID, summary: { ...summary, has_nonterminal_child: false, has_analyzable_slots: false } },
   ];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn((input: RequestInfo | URL) =>
-      String(input) === apiUrl(`/run-groups/${GROUP_ID}`)
-        ? Promise.resolve(
-            new Response(JSON.stringify(groupWire({ skill_overlay: overlay })), {
-              status: 200,
-              headers: { "content-type": "application/json" },
-            }),
-          )
-        : Promise.resolve(
-            new Response(JSON.stringify({ items: [], total: 0, limit: 50, offset: 0 }), {
-              status: 200,
-              headers: { "content-type": "application/json" },
-            }),
-          ),
-    ),
-  );
+  vi.stubGlobal("fetch", vi.fn(detailFetchForGroup(groupWire({ skill_overlay: overlay }))));
   renderTable();
 
   expect(await screen.findByText(GROUP_ID.slice(0, 8))).toBeInTheDocument();
@@ -688,7 +695,40 @@ it("shows an owner's Zero-listed prompts label once expanded detail loads", asyn
   fireEvent(details, new Event("toggle"));
 
   expect(await screen.findByText("prompts: tighter security prompt")).toBeInTheDocument();
-});
+}
+
+it("shows an owner's Zero-listed prompts label once expanded detail loads", showsOwnerOverlayOnExpand);
+
+/** Verify an owner's expanded Zero comparison row shows image's skills once null is confirmed. */
+async function showsOwnerImageSkillsAfterNullDetail() {
+  const comparison_id = "5b1d3c9e-8f2a-4c7b-9e1d-2a3b4c5d6e7f";
+  const targets = [{ harness: "codex", model_name: "openai/gpt-5.4-mini" }];
+  const summary: Record<string, unknown> = {
+    ...groupWire({ comparison_id, targets, skill_overlay: null }),
+  };
+  delete summary.children;
+  delete summary.harbor_aggregates;
+  delete summary.skill_overlay;
+  replica.rows = [
+    { groupId: GROUP_ID, summary: { ...summary, has_nonterminal_child: false, has_analyzable_slots: false } },
+  ];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(detailFetchForGroup(groupWire({ comparison_id, targets, skill_overlay: null }))),
+  );
+  renderTable();
+
+  expect(await screen.findByText(`comparison ${comparison_id.slice(0, 8)}`, { exact: false })).toBeInTheDocument();
+  expect(screen.queryByText("prompts: image's skills")).toBeNull();
+
+  const details = screen.getByText(GROUP_ID.slice(0, 8)).closest("details")!;
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+
+  expect(await screen.findByText("prompts: image's skills")).toBeInTheDocument();
+}
+
+it("shows an owner's Zero-listed image's skills label once expanded detail confirms null", showsOwnerImageSkillsAfterNullDetail);
 
 it("presents graded cohort counts with the exact visible comparison inputs", async () => {
   const taskSetDigest = `sha256:${"b".repeat(64)}`;

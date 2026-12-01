@@ -40,7 +40,7 @@ from ge_api.services.run_groups import (
     _run_group_reads,
     canonical_run_group_digest,
     evidence_readable_group_ids,
-    group_skill_overlay,
+    group_skill_overlays,
     group_viewer_owns,
     stockout_read,
 )
@@ -238,8 +238,8 @@ async def refresh_group(session: AsyncSession, group_id: UUID) -> bool:
     if group is not None:
         [read] = await _run_group_reads(session, (group,))
         if read.skill_overlay is None:
-            overlay = await group_skill_overlay(session, group.group_id)
-            if overlay is not None:
+            overlays = await group_skill_overlays(session, (group.group_id,))
+            if (overlay := overlays.get(group.group_id)) is not None:
                 read = read.model_copy(update={"skill_overlay": overlay})
         await store_run_group(
             session, group, read, shared_trial_data_visible=read.trial_data_visible
@@ -450,21 +450,32 @@ async def _reads(
     ):
         reads[read.group_id] = read
     missing_principal = None if shared_projection else principal
-    missing_by_id = {group.group_id: group for group in missing}
-    for read in await _run_group_reads(
+    missing_reads = await _run_group_reads(
         session, tuple(missing), principal=missing_principal
-    ):
+    )
+    overlay_group_ids = (
+        tuple(
+            group.group_id
+            for group, read in zip(missing, missing_reads, strict=True)
+            if read.skill_overlay is None and group_viewer_owns(group, principal)
+        )
+        if shared_projection
+        else ()
+    )
+    overlays = (
+        await group_skill_overlays(session, overlay_group_ids)
+        if overlay_group_ids
+        else {}
+    )
+    for read in missing_reads:
         adjusted = (
             read if read.trial_data_visible else withhold_trial_derived_data(read)
         )
         if (
-            shared_projection
-            and adjusted.skill_overlay is None
-            and group_viewer_owns(missing_by_id[read.group_id], principal)
+            adjusted.skill_overlay is None
+            and (overlay := overlays.get(read.group_id)) is not None
         ):
-            overlay = await group_skill_overlay(session, read.group_id)
-            if overlay is not None:
-                adjusted = adjusted.model_copy(update={"skill_overlay": overlay})
+            adjusted = adjusted.model_copy(update={"skill_overlay": overlay})
         reads[read.group_id] = adjusted
     # Stored and recalculated non-owner reads get one mask: either may answer for the
     # shared audience, which can open trials this reader cannot (`row[3]`).

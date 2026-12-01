@@ -2103,14 +2103,13 @@ def _target_representative_job_subquery(group_ids: tuple[UUID, ...]) -> sa.Subqu
     )
 
 
-async def group_skill_overlay(
-    session: AsyncSession, group_id: UUID
-) -> RunSkillOverlayRead | None:
-    """The frozen skill overlay of one group's lowest-ordinal target, if any."""
-    initial_job = _target_representative_job_subquery((group_id,))
-    config = await session.scalar(
-        sa.select(JobSubmission.harbor_job_config)
-        .select_from(RunGroupTarget)
+def _skill_overlays_query(
+    group_ids: tuple[UUID, ...],
+) -> sa.Select[tuple[UUID, dict[str, Any] | None]]:
+    """Select each group's target launch configs ordered by `(group_id, ordinal)`."""
+    initial_job = _target_representative_job_subquery(group_ids)
+    return (
+        sa.select(RunGroupTarget.group_id, JobSubmission.harbor_job_config)
         .outerjoin(
             initial_job,
             sa.and_(
@@ -2119,11 +2118,27 @@ async def group_skill_overlay(
             ),
         )
         .outerjoin(JobSubmission, JobSubmission.job_id == initial_job.c.job_id)
-        .where(RunGroupTarget.group_id == group_id)
-        .order_by(RunGroupTarget.ordinal)
-        .limit(1)
+        .where(RunGroupTarget.group_id.in_(group_ids))
+        .order_by(RunGroupTarget.group_id, RunGroupTarget.ordinal)
     )
-    return skill_overlay_read(config or {})
+
+
+async def group_skill_overlays(
+    session: AsyncSession, group_ids: tuple[UUID, ...]
+) -> dict[UUID, RunSkillOverlayRead]:
+    """The frozen skill overlay of each group's lowest-ordinal target, if any."""
+    if not group_ids:
+        return {}
+    rows = (await session.execute(_skill_overlays_query(group_ids))).all()
+    overlays: dict[UUID, RunSkillOverlayRead] = {}
+    seen: set[UUID] = set()
+    for group_id, config in rows:
+        if group_id in seen:
+            continue
+        seen.add(group_id)
+        if (overlay := skill_overlay_read(config or {})) is not None:
+            overlays[group_id] = overlay
+    return overlays
 
 
 async def _run_group_reads(

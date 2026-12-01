@@ -101,6 +101,13 @@ def _calc_session(group_id, overlay_record: dict[str, object]) -> AsyncMock:
     return session
 
 
+async def _all_visible(
+    _session: object, groups: tuple[object, ...], **_kwargs: object
+) -> dict[object, bool]:
+    """Stub trial visibility returning visible for every group in *groups*."""
+    return {group.group_id: True for group in groups}  # type: ignore[attr-defined]
+
+
 def _patch_calc_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
     """Stub secondary DB helpers so `_calculated_reads` runs without Postgres."""
     monkeypatch.setattr(
@@ -119,7 +126,7 @@ def _patch_calc_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         run_groups,
         "_trial_data_visibility",
-        AsyncMock(side_effect=lambda _s, gs, **_kw: {g.group_id: True for g in gs}),
+        AsyncMock(side_effect=_all_visible),
     )
 
 
@@ -182,10 +189,16 @@ async def test_refresh_group_writes_skill_overlay_to_detail_not_summary(
     added: list[RunGroupSummary] = []
     session = _calc_session(group.group_id, OVERLAY_RECORD)
     session.scalars = AsyncMock(return_value=[1])
-    session.scalar = AsyncMock(side_effect=[True, {"skill_overlay": OVERLAY_RECORD}])
+    session.scalar = AsyncMock(return_value=True)
     session.get = AsyncMock(side_effect=[group, None])
     session.add = added.append
-    session.execute = AsyncMock(side_effect=[*session.execute.side_effect, _Result([])])
+    session.execute = AsyncMock(
+        side_effect=[
+            *session.execute.side_effect,
+            _Result([(group.group_id, {"skill_overlay": OVERLAY_RECORD})]),
+            _Result([]),
+        ]
+    )
     monkeypatch.setattr(summaries, "unsettled", AsyncMock(return_value=False))
     monkeypatch.setattr(summaries, "_key", AsyncMock())
 
@@ -268,19 +281,38 @@ async def test_stored_run_group_routes_hide_skill_overlay_from_non_owners(
             assert item.skill_overlay is None
 
 
+async def _forward_run_group_reads(
+    session: AsyncMock,
+    groups: tuple[object, ...],
+    *,
+    principal: Principal | None = None,
+) -> list[RunGroupRead]:
+    """Forward `_run_group_reads` calls from fallback tests with *principal*."""
+    return await run_groups._run_group_reads(
+        session,
+        groups,
+        principal=principal,  # type: ignore[arg-type]
+    )
+
+
+async def _viewer_only_visibility(
+    _session: object,
+    groups: tuple[object, ...],
+    *,
+    principal: Principal | None = None,
+    **_kwargs: object,
+) -> dict[object, bool]:
+    """Return trials visible only when a viewer *principal* is present."""
+    return {group.group_id: principal is not None for group in groups}  # type: ignore[attr-defined]
+
+
 async def test_list_run_groups_missing_summary_fallback_gates_skill_overlay(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Missing-summary `list_run_groups` fallback hides `skill_overlay`."""
     _patch_calc_helpers(monkeypatch)
     group = _group(owner_only=False)
-    monkeypatch.setattr(
-        summaries,
-        "_run_group_reads",
-        lambda s, gs, *, principal=None: run_groups._run_group_reads(
-            s, gs, principal=principal
-        ),
-    )
+    monkeypatch.setattr(summaries, "_run_group_reads", _forward_run_group_reads)
 
     owner_session = _calc_session(group.group_id, OVERLAY_RECORD)
     owner_session.execute = AsyncMock(
@@ -319,22 +351,32 @@ async def test_list_run_groups_missing_summary_fallback_gates_skill_overlay(
     assert share_items[0].skill_overlay is None
 
     admin_session = _calc_session(group.group_id, OVERLAY_RECORD)
-    admin_session.scalar = AsyncMock(return_value={"skill_overlay": OVERLAY_RECORD})
+    second_group = _group(owner_only=False)
     admin_session.execute = AsyncMock(
         side_effect=[
-            _Result([(group, None, NOW, True, 1)]),
-            *admin_session.execute.side_effect,
+            _Result([(group, None, NOW, True, 2), (second_group, None, NOW, True, 2)]),
+            _Result(
+                [
+                    SimpleNamespace(
+                        group_id=group.group_id,
+                        target_ordinal=0,
+                        harness="codex",
+                        model_name="openai/gpt-5.4-mini",
+                        harness_version="0.162.1",
+                        job_id=uuid4(),
+                        harbor_job_config={
+                            "agents": [{"name": "codex"}],
+                            "skill_overlay": OVERLAY_RECORD,
+                        },
+                        credential_source=None,
+                    )
+                ]
+            ),
+            *list(admin_session.execute.side_effect)[1:],
+            _Result([(group.group_id, {"skill_overlay": OVERLAY_RECORD})]),
         ]
     )
-    monkeypatch.setattr(
-        run_groups,
-        "_trial_data_visibility",
-        AsyncMock(
-            side_effect=lambda _s, gs, *, principal=None, **_kw: {
-                g.group_id: principal is not None for g in gs
-            }
-        ),
-    )
+    monkeypatch.setattr(run_groups, "_trial_data_visibility", _viewer_only_visibility)
     admin_items, _ = await summaries.list_run_groups(
         admin_session,
         Principal(user_id=ADMIN_ID, role=Role.ADMIN),
@@ -343,10 +385,16 @@ async def test_list_run_groups_missing_summary_fallback_gates_skill_overlay(
         limit=50,
         offset=0,
     )
+    assert [item.group_id for item in admin_items] == [
+        group.group_id,
+        second_group.group_id,
+    ]
     assert admin_items[0].skill_overlay == RunSkillOverlayRead.model_validate(
         OVERLAY_RECORD
     )
-    assert admin_items[0].trial_data_visible is False
+    assert admin_items[1].skill_overlay is None
+    assert all(item.trial_data_visible is False for item in admin_items)
+    assert admin_session.execute.await_count == 9
 
     private_group = _group(owner_only=True)
     private_admin_session = _calc_session(private_group.group_id, OVERLAY_RECORD)
@@ -365,6 +413,45 @@ async def test_list_run_groups_missing_summary_fallback_gates_skill_overlay(
         offset=0,
     )
     assert private_admin_items[0].skill_overlay is None
+
+
+async def test_group_skill_overlays_picks_lowest_ordinal_target_and_batches() -> None:
+    """`group_skill_overlays` compiles the shared target-ordinal join/order query and
+    picks only each group's lowest-ordinal target in one batched call."""
+    assert await run_groups.group_skill_overlays(AsyncMock(), ()) == {}
+
+    first_group = uuid4()
+    second_group = uuid4()
+    compiled = str(run_groups._skill_overlays_query((first_group, second_group)))
+    assert "run_group_targets" in compiled
+    assert "run_group_attempt_slots" in compiled
+    assert "run_group_attempt_initial_jobs" in compiled
+    assert "job_submissions" in compiled
+    assert "ORDER BY run_group_targets.group_id, run_group_targets.ordinal" in compiled
+
+    other_overlay = {
+        **OVERLAY_RECORD,
+        "overlay_id": "99999999-9999-4999-8999-999999999999",
+        "label": "later ordinal",
+    }
+    session = AsyncMock()
+    session.execute = AsyncMock(
+        return_value=_Result(
+            [
+                (first_group, {"skill_overlay": OVERLAY_RECORD}),
+                (first_group, {"skill_overlay": other_overlay}),
+                (second_group, None),
+            ]
+        )
+    )
+
+    overlays = await run_groups.group_skill_overlays(
+        session, (first_group, second_group)
+    )
+
+    assert list(overlays) == [first_group]
+    assert overlays[first_group] == RunSkillOverlayRead.model_validate(OVERLAY_RECORD)
+    assert session.execute.await_count == 1
 
 
 async def _sample_read(group: SimpleNamespace) -> RunGroupRead:
