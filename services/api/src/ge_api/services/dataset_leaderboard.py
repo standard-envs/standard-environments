@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -112,6 +113,8 @@ _CREDENTIAL_PROVIDERS = tuple(provider.value for provider in CredentialProvider)
 
 @dataclass(frozen=True, slots=True)
 class DatasetLeaderboard:
+    """A dataset's Standard leaderboard slice, live or read from stored round rows."""
+
     rows: list[DatasetLeaderboardRow]
     total: int
     task_count: int
@@ -120,6 +123,8 @@ class DatasetLeaderboard:
     incomplete_round_offset: int = 0
     scores_updating: bool = False
     scores_stale: bool = False
+    building: bool = False
+    stored_at: datetime | None = None
 
 
 def _json_object_has_only(value: Any, keys: tuple[str, ...]) -> sa.ColumnElement[bool]:
@@ -1467,14 +1472,15 @@ def round_row(
     )
 
 
-def _incomplete_order(rounds: Any) -> tuple[Any, ...]:
+def incomplete_round_order(rounds: Any) -> tuple[Any, ...]:
     """The panel's order of incomplete rounds: most covered first, then earliest."""
+    cols = getattr(rounds, "c", rounds)
     return (
-        rounds.c.covered_tasks.desc(),
-        rounds.c.round_number,
-        rounds.c.completed_at.desc(),
-        rounds.c.config_digest,
-        rounds.c.round_pool,
+        cols.covered_tasks.desc(),
+        cols.round_number,
+        cols.completed_at.desc(),
+        cols.config_digest,
+        cols.round_pool,
     )
 
 
@@ -1522,13 +1528,13 @@ def _nearest_incomplete(
     if held is None or not digests:
         return (
             sa.select(rounds, sa.literal(offset).label("position"))
-            .order_by(*_incomplete_order(rounds))
+            .order_by(*incomplete_round_order(rounds))
             .limit(1)
             .offset(offset)
         )
     ranked = sa.select(
         rounds,
-        (sa.func.row_number().over(order_by=_incomplete_order(rounds)) - 1).label(
+        (sa.func.row_number().over(order_by=incomplete_round_order(rounds)) - 1).label(
             "position"
         ),
     ).subquery("ranked_incomplete_round")

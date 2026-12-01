@@ -98,6 +98,7 @@ from ge_api.services.run_outputs import (
     LaneOutputUnavailable,
     LiveRelayStore,
 )
+from ge_api.services.run_visibility import family_task_ids, family_versions
 from ge_api.services.runs import trial_reward_summaries
 from ge_api.services.sandbox import version_admission
 from ge_api.services.task_qa_commands import command_listener_available
@@ -763,6 +764,10 @@ async def list_trials(
     session: DbSession,
     settings: ApiConfig,
     task_id: Annotated[UUID | None, Query()] = None,
+    all_versions: Annotated[
+        bool,
+        Query(description="With task_id: trials of every version of that task"),
+    ] = False,
     task_name: Annotated[str | None, Query(description="Harbor's org/name")] = None,
     job_id: Annotated[UUID | None, Query()] = None,
     agent_name: Annotated[str | None, Query()] = None,
@@ -797,7 +802,10 @@ async def list_trials(
     limit = min(limit, settings.max_page_size)
     conditions: list[sa.ColumnElement[bool]] = [trial_visible_to(principal)]
 
-    if task_id is not None:
+    # Like GET /runs, all_versions only widens a task_id; alone it filters nothing.
+    if task_id is not None and all_versions:
+        conditions.append(family_task_ids(principal, task_id, Trial.task_id))
+    elif task_id is not None:
         conditions.append(Trial.task_id == task_id)
     if task_name:
         conditions.append(Trial.task_name == task_name)
@@ -859,6 +867,9 @@ async def list_trials(
             )
         )
     }
+    versions = await family_versions(
+        session, [row.task_id for row in rows if row.task_id]
+    )
     source_job_ids = {row.job_id for row in rows if row.job_id is not None}
     retained_job_ids = set(
         await session.scalars(
@@ -886,6 +897,7 @@ async def list_trials(
         )
         read.reward_dimension, read.reward = summaries.get(row.trial_id, (None, None))
         read.solved = solved.get(row.trial_id)
+        read.task_version = versions.get(row.task_id) if row.task_id else None
         read.judge = judge_by_job_id.get(row.job_id) if row.job_id else None
         read.human_preference = preferences.get(row.trial_id)
         items.append(read)

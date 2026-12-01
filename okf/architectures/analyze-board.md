@@ -513,18 +513,35 @@ header row, so it never waits for a build, which a two-connection test shows wit
 timeout. A publish or group save takes the dataset lock as before, so it waits behind a
 header write as it waits behind a group board's store. A NaN cost never gets this far: the
 family's projection fails first, for every board, and the queue row stays.
-The start-up pass (`backfill_dataset_headers`) inserts an unbuilt, unmarked header
-(`stored_at` null, no rows) for every published dataset without one, in one statement,
-and asks for no build; a failed insert is logged as an error and makes none, and the
-dataset's first event or publish makes it. An owner whose only mark is its header is
-started by the start pass like any marked board, `marked_owners` reading the owner's
-header table. A dataset no event touches keeps that placeholder and stays on the
-live read, which is 0.75 s on the largest local dataset. No read builds it and no timer
-does; a sized, batched backfill can follow as a board row. A built header with neither a
-mark nor a queue row is current: each change class the tests drive (a task made private, a
-review state, a purge, an owner-only trial, a re-score, a fork return and its undo, a
-Skill2Env approval, a publish) queues its family or marks in the writing transaction, and a
-drain that fails keeps its queue row for the next pass. Nothing reads the rows yet.
+The start-up pass (`backfill_dataset_headers`) creates missing unbuilt headers in one
+statement, then marks every unbuilt header without any mark (`stored_at` null, preserving
+a going run's held `score` mark) with `data` and asks for their dataset rebuilds in one
+commit (`request_rebuilds`, `cause="dataset_header_backfill"`), retrying via `retry_beside`
+on error; already-built or already-marked headers are skipped so restarts ask nothing twice.
+Since 2026-12-01 (STA-135, 34a PR 3/3), `GET /datasets/{id}/leaderboard` and
+`GET /datasets/{id}/leaderboard/snapshot` read exclusively from `stored_dataset_rounds`
+and `stored_dataset_round_rows` (`stored_dataset_rounds.stored_dataset_leaderboard`) and
+never score trials or write marks on read. Every viewer (visitor or signed-in) receives the
+same stored board: one SQL statement anchored on `stored_dataset_rounds` reads header
+metadata (`stored_at`, `task_count`), dependency validity over `trial_ids`,
+round counts (excluding incomplete rounds whose remaining missing tasks all became
+non-public before counting and paging), the completed page, the nearest or `held_round`
+incomplete round, and SQL-filtered/SQL-paged public missing tasks (`public_task_clause()`
+before `LIMIT`/`OFFSET` plus the filtered count) so concurrent rebuilds cannot tear counts,
+rows, or task totals. A dataset with no built header (`stored_at` null), a `definition`
+mark, or any stored dependency trial whose task lost public visibility or whose job was
+purged answers `building: true` (logged `leaderboard_building`, `reason=missing|definition|revoked`)
+with empty items on every lane serving the public dataset Standard leaderboard (both REST
+routes, the Benchmarks Library page, which renders `BUILDING_PAGE`, skips the secondary
+progress read and does not persist the Building response in the browser cache, and the SE
+Analyze tab's public dataset candidate list, all waking on `leaderboard:<dataset id>` when
+the rebuild commits). A `data` or held `score` mark whose dependencies remain public keeps
+serving the stored rows with `scores_updating: true` until the rebuild updates them. A built
+header with neither a mark nor a queue row
+is current: each change class the tests drive (a task made private, a review state, a purge,
+an owner-only trial, a re-score, a fork return and its undo, a Skill2Env approval, a
+publish) queues its family or marks in the writing transaction, and a drain that fails keeps
+its queue row for the next pass.
 
 Since 2026-11-06 a dataset group's row also holds its Standard page, as a custom benchmark's
 does (`analyze_stats._keep_page`, `StoredPage` columns; migration

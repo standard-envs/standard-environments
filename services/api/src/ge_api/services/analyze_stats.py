@@ -20,6 +20,7 @@ from sqlalchemy.dialects.postgresql import JSONPATH, array, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import undefer
 
+from ge_api.db.background import retry_beside
 from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.read_each import reading
 from ge_api.db.tables import (
@@ -2046,16 +2047,52 @@ async def backfill_stored_pages(sessions: async_sessionmaker[AsyncSession]) -> i
 
 
 async def backfill_dataset_headers(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Create an unbuilt, unmarked rounds header for each published dataset lacking one,
-    in one statement, asking no build; a failure is logged as an error and returns 0."""
+    """Create missing rounds headers and mark every unbuilt, unmarked header once for
+    build; a failure logs an error, retries beside and returns 0."""
     try:
-        async with sessions() as session, session.begin():
-            created = await create_dataset_headers(session)
+        return await _backfill_dataset_headers(sessions)
     except Exception:
         logger.exception("dataset header backfill failed")
+        # No read marks unbuilt headers, so a failed backfill tries again.
+        retry_beside(
+            partial(_backfill_dataset_headers, sessions),
+            "dataset header backfill",
+            "dataset header backfill",
+        )
         return 0
-    logger.info("created dataset rounds headers headers=%d", created)
-    return created
+
+
+async def _backfill_dataset_headers(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Create missing headers, mark unbuilt unmarked ones (preserving held score
+    marks), and ask their builds."""
+    async with sessions() as session, session.begin():
+        created = await create_dataset_headers(session)
+        unbuilt = (
+            await session.execute(
+                sa.select(
+                    StoredDatasetRounds.dataset_id, StoredDatasetRounds.board_id
+                ).where(
+                    StoredDatasetRounds.stored_at.is_(None),
+                    ~sa.exists().where(
+                        AnalyzeBoardPart.board_id == StoredDatasetRounds.board_id,
+                        AnalyzeBoardPart.part == MARK,
+                    ),
+                )
+            )
+        ).all()
+        if unbuilt:
+            await mark_boards(session, [board_id for _, board_id in unbuilt], DATA)
+            request_rebuilds(
+                session,
+                [("dataset", dataset_id) for dataset_id, _ in unbuilt],
+                cause="dataset_header_backfill",
+            )
+    logger.info(
+        "created dataset rounds headers marked=%d headers=%d",
+        len(unbuilt),
+        created,
+    )
+    return len(unbuilt)
 
 
 def _untimed(table: str, key: str, page: str) -> str:

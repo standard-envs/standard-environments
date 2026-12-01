@@ -1,0 +1,700 @@
+"""Unit tests for stored public dataset leaderboard reads and header backfill."""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+from uuid import UUID, uuid4
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy.dialects import postgresql
+
+from ge_api.db.tables import StoredDatasetRoundRow, StoredDatasetRounds
+from ge_api.routers import datasets as datasets_router
+from ge_api.schemas import DatasetRoundKey
+from ge_api.services import analyze_stats, stored_dataset_rounds
+from ge_api.services import dataset_leaderboard as live_service
+from ge_core.ports.identity import Principal, Role
+
+BUILT_AT = datetime(2026, 12, 1, 2, 0, tzinfo=UTC)
+REBUILT_AT = datetime(2026, 12, 1, 2, 5, tzinfo=UTC)
+COMPLETED_AT = datetime(2026, 12, 1, 1, 30, tzinfo=UTC)
+DIGEST_A = f"sha256:{'a' * 64}"
+DIGEST_B = f"sha256:{'b' * 64}"
+DIGEST_C = f"sha256:{'c' * 64}"
+DIGEST_RAW = f"sha256:{'d' * 64}"
+SETTINGS: Any = SimpleNamespace(max_page_size=100)
+
+
+def _config(*, load_settings: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Build one minimal stored evaluation configuration payload."""
+    doc: dict[str, Any] = {
+        "model_provider": "openai",
+        "model_name": "gpt-5",
+        "harness": "codex",
+        "harness_version": "0.100.0",
+        "reasoning_effort": "high",
+        "agent_options": {},
+        "environment": {"kind": "docker"},
+    }
+    if load_settings is not None:
+        doc["model_load_settings"] = load_settings
+    return doc
+
+
+def _stored_row(
+    dataset_id: UUID,
+    *,
+    digest: str = DIGEST_A,
+    complete: bool = True,
+    score: float = 0.75,
+    covered_tasks: int = 4,
+    missing_ordinals: list[int] | None = None,
+    config: dict[str, Any] | None = None,
+) -> StoredDatasetRoundRow:
+    """Build one stored round row in the exact shape `_replace_rows` writes."""
+    return StoredDatasetRoundRow(
+        dataset_id=dataset_id,
+        config_digest=digest,
+        round_pool="community",
+        round_number=1,
+        complete=complete,
+        score=score,
+        completed_at=COMPLETED_AT,
+        covered_tasks=covered_tasks,
+        missing_ordinals=missing_ordinals,
+        payload={
+            "config": config or _config(),
+            "judges": [
+                {
+                    "judge": {"backend": "openai", "model": "gpt-5", "effort": "high"},
+                    "trial_count": covered_tasks,
+                }
+            ],
+            "contributors": [
+                {"user_id": "user-1", "attributed": True, "task_count": covered_tasks}
+            ],
+            "credential_sources": ["byo_api_key"],
+            "cost_usd": 0.4,
+            "cost_covered_tasks": covered_tasks,
+            "runtime_seconds": 12.5,
+            "runtime_covered_tasks": covered_tasks,
+            "attempt_count": covered_tasks,
+            "imported_task_count": 0,
+            "older_version_task_count": 0,
+        },
+    )
+
+
+def _header(
+    dataset_id: UUID,
+    *,
+    stored_at: datetime | None = BUILT_AT,
+    task_count: int | None = 4,
+) -> StoredDatasetRounds:
+    """Build one stored header row for *dataset_id*."""
+    return StoredDatasetRounds(
+        dataset_id=dataset_id,
+        board_id=uuid4(),
+        computed_at=BUILT_AT,
+        stored_at=stored_at,
+        task_count=task_count,
+        task_ids=[uuid4() for _ in range(task_count or 0)],
+        trial_ids=[],
+    )
+
+
+_ROW_FIELDS = (
+    "config_digest",
+    "round_pool",
+    "round_number",
+    "score",
+    "completed_at",
+    "covered_tasks",
+    "payload",
+)
+
+
+def _row_fields(row: StoredDatasetRoundRow | None, prefix: str = "") -> dict[str, Any]:
+    """Project stored-round columns with *prefix* (or Nones when *row* is absent)."""
+    return {
+        f"{prefix}{field}": (getattr(row, field) if row is not None else None)
+        for field in _ROW_FIELDS
+    }
+
+
+def _snapshot_rows(
+    *,
+    stored_at: datetime | None = BUILT_AT,
+    task_count: int | None = 4,
+    revoked: bool = False,
+    total: int | None = None,
+    progress_total: int | None = None,
+    ranked: list[tuple[StoredDatasetRoundRow, UUID | None, UUID | None]] | None = None,
+    nearest: StoredDatasetRoundRow | None = None,
+    nearest_position: int | None = None,
+    missing_tasks: list[dict[str, Any]] | None = None,
+    missing_total: int | None = None,
+) -> Any:
+    """Build the single-statement mappings result for `stored_dataset_leaderboard`."""
+    entries = ranked or []
+    resolved_missing = (
+        missing_total
+        if missing_total is not None
+        else (max(0, (task_count or 0) - nearest.covered_tasks) if nearest else 0)
+    )
+    base: dict[str, Any] = {
+        "stored_at": stored_at,
+        "task_count": task_count,
+        "dependencies_revoked": revoked,
+        "total": total if total is not None else len(entries),
+        "progress_total": (
+            progress_total if progress_total is not None else (1 if nearest else 0)
+        ),
+        **_row_fields(nearest, "progress_"),
+        "nearest_position": (
+            nearest_position
+            if nearest_position is not None
+            else (0 if nearest else None)
+        ),
+        "progress_missing_tasks": (missing_tasks or []) if nearest else None,
+        "progress_missing_total": resolved_missing if nearest else 0,
+    }
+    rows = [
+        {**base, **_row_fields(row), "round_id": rid, "latest_analysis_id": aid}
+        for row, rid, aid in entries
+    ] or [{**base, **_row_fields(None), "round_id": None, "latest_analysis_id": None}]
+    return _result(rows, mappings=True)
+
+
+def _result(rows: list[Any], *, mappings: bool = False) -> Any:
+    """Wrap scripted rows in a SQLAlchemy-like Result double."""
+    res = MagicMock()
+    if mappings:
+        res.mappings.return_value.all.return_value = rows
+    else:
+        res.all.return_value = rows
+        res.tuples.return_value.all.return_value = rows
+    return res
+
+
+class _ScriptedSession:
+    """Minimal AsyncSession double answering get, scalars, and execute."""
+
+    def __init__(
+        self,
+        *,
+        header: StoredDatasetRounds | None,
+        scalars: list[list[Any]] | None = None,
+        executed: list[Any] | None = None,
+    ) -> None:
+        """Initialize scripted query answers and statement recording."""
+        self._header = header
+        self._scalars = list(scalars or [])
+        self._executed = list(executed or [])
+        self.executed_statements: list[Any] = []
+        self.writes = 0
+
+    async def get(self, model: Any, key: Any, **kwargs: Any) -> Any:
+        """Return the scripted header when `StoredDatasetRounds` is fetched."""
+        return self._header if model is StoredDatasetRounds else None
+
+    async def scalars(self, statement: Any) -> Any:
+        """Return the next scripted scalars answer."""
+        return self._scalars.pop(0)
+
+    async def execute(self, statement: Any) -> Any:
+        """Return the next scripted execute result and count writes."""
+        self.executed_statements.append(statement)
+        if any(
+            getattr(statement, flag, False)
+            for flag in ("is_insert", "is_update", "is_delete")
+        ):
+            self.writes += 1
+        return self._executed.pop(0)
+
+
+async def _read(
+    session: _ScriptedSession, dataset_id: UUID, **kwargs: Any
+) -> live_service.DatasetLeaderboard:
+    """Invoke `stored_dataset_leaderboard` with standard paging defaults."""
+    defaults: dict[str, Any] = {
+        "limit": 20,
+        "offset": 0,
+        "incomplete_offset": 0,
+        "missing_limit": 20,
+        "missing_offset": 0,
+    }
+    defaults.update(kwargs)
+    return await stored_dataset_rounds.stored_dataset_leaderboard(
+        session,  # type: ignore[arg-type]
+        dataset_id,
+        **defaults,
+    )
+
+
+def _wire_stored_read(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    marks: dict[UUID, tuple[str, str]] | None = None,
+    published: bool = True,
+) -> None:
+    """Patch read-side lookups (names, efforts, marks, score state, publication)."""
+    monkeypatch.setattr(
+        datasets_router, "publication_exists", AsyncMock(return_value=published)
+    )
+    monkeypatch.setattr(
+        stored_dataset_rounds, "marks_of", AsyncMock(return_value=marks or {})
+    )
+    monkeypatch.setattr(
+        stored_dataset_rounds, "scores_state", AsyncMock(return_value=(False, False))
+    )
+    monkeypatch.setattr(
+        stored_dataset_rounds, "observed_efforts", AsyncMock(return_value={})
+    )
+    monkeypatch.setattr(
+        stored_dataset_rounds,
+        "with_names",
+        AsyncMock(
+            side_effect=lambda _s, rounds: [
+                {
+                    **r,
+                    "contributors": [
+                        {**c, "display_name": "Alice"} for c in r["contributors"]
+                    ],
+                }
+                for r in rounds
+            ]
+        ),
+    )
+
+
+async def test_routes_never_call_live_dataset_leaderboard_for_built_or_unbuilt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both GET routes answer from stored rows or Building without scoring trials."""
+    dataset_id, round_id, analysis_id = uuid4(), uuid4(), uuid4()
+    header = _header(dataset_id)
+    complete_row = _stored_row(dataset_id, score=0.8)
+    incomplete_row = _stored_row(
+        dataset_id,
+        digest=DIGEST_B,
+        complete=False,
+        score=0.5,
+        covered_tasks=2,
+        missing_ordinals=[1, 3],
+    )
+    task_gap = {"task_id": uuid4(), "name": "task-1", "task_version": 1}
+
+    async def boom(*args: Any, **kwargs: Any) -> Any:
+        """Fail loudly if any live scoring path is invoked."""
+        raise AssertionError("live dataset_leaderboard must not be called")
+
+    monkeypatch.setattr(live_service, "dataset_leaderboard", boom)
+    if hasattr(datasets_router, "dataset_leaderboard"):
+        monkeypatch.setattr(datasets_router, "dataset_leaderboard", boom)
+    _wire_stored_read(monkeypatch)
+
+    page = await datasets_router.get_dataset_leaderboard(
+        principal=None,
+        session=_ScriptedSession(
+            header=header,
+            scalars=[header.task_ids],
+            executed=[
+                _snapshot_rows(
+                    ranked=[(complete_row, round_id, analysis_id)],
+                    nearest=incomplete_row,
+                    missing_tasks=[task_gap],
+                )
+            ],
+        ),  # type: ignore[arg-type]
+        settings=SETTINGS,
+        dataset_id=dataset_id,
+    )
+    assert (page.building, page.total, page.generated_at) == (False, 1, None)
+    assert (page.items[0].score, page.items[0].round_id) == (0.8, round_id)
+    assert page.items[0].latest_analysis_id == analysis_id
+    assert page.items[0].contributors[0].name == "Alice"
+    assert page.nearest_incomplete_round is not None
+    assert page.nearest_incomplete_round.missing_tasks[0].name == "task-1"
+
+    snapshot = await datasets_router.get_dataset_leaderboard_snapshot(
+        principal=None,
+        session=_ScriptedSession(
+            header=header,
+            scalars=[header.task_ids],
+            executed=[_snapshot_rows(ranked=[(complete_row, round_id, analysis_id)])],
+        ),  # type: ignore[arg-type]
+        settings=SETTINGS,
+        dataset_id=dataset_id,
+    )
+    assert (snapshot.building, snapshot.generated_at, snapshot.total) == (
+        False,
+        BUILT_AT,
+        1,
+    )
+    assert snapshot.nearest_incomplete_round is None
+
+    unbuilt = _header(dataset_id, stored_at=None, task_count=None)
+    for route_call in (
+        datasets_router.get_dataset_leaderboard,
+        datasets_router.get_dataset_leaderboard_snapshot,
+    ):
+        session = _ScriptedSession(header=unbuilt)
+        resp = await route_call(
+            principal=None,
+            session=session,  # type: ignore[arg-type]
+            settings=SETTINGS,
+            dataset_id=dataset_id,
+        )
+        assert (resp.building, resp.items, resp.total, resp.generated_at) == (
+            True,
+            [],
+            0,
+            None,
+        )
+        assert resp.nearest_incomplete_round is None and session.writes == 0
+
+
+async def test_definition_mark_answers_building_and_held_score_sets_updating(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A definition mark answers Building; a held score mark keeps rows updating."""
+    dataset_id = uuid4()
+    header = _header(dataset_id)
+    _wire_stored_read(monkeypatch, marks={header.board_id: ("d1", "definition")})
+
+    rebuilding = await _read(_ScriptedSession(header=header), dataset_id)
+    assert rebuilding.building is True and rebuilding.rows == []
+
+    _wire_stored_read(monkeypatch, marks={header.board_id: ("s1", "score")})
+    updating = await _read(
+        _ScriptedSession(
+            header=header,
+            scalars=[header.task_ids],
+            executed=[
+                _snapshot_rows(
+                    ranked=[(_stored_row(dataset_id, score=0.9), None, None)]
+                )
+            ],
+        ),
+        dataset_id,
+        section="completed",
+    )
+    assert (updating.building, updating.scores_updating, len(updating.rows)) == (
+        False,
+        True,
+        1,
+    )
+
+
+async def test_every_reader_gets_identical_stored_board(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Visitor and two different signed-in readers receive the exact same payload."""
+    dataset_id = uuid4()
+    header = _header(dataset_id)
+    complete_row = _stored_row(dataset_id)
+    incomplete_row = _stored_row(
+        dataset_id,
+        digest=DIGEST_C,
+        complete=False,
+        score=0.5,
+        covered_tasks=2,
+        missing_ordinals=[0, 2],
+    )
+    gaps = [
+        {"task_id": uuid4(), "name": "t0", "task_version": 1},
+        {"task_id": uuid4(), "name": "t2", "task_version": 2},
+    ]
+    _wire_stored_read(monkeypatch)
+    viewers: list[Principal | None] = [
+        None,
+        Principal(user_id="reader-a", role=Role.CONTRIBUTOR),
+        Principal(user_id="reader-b", role=Role.ADMIN),
+    ]
+    bodies = [
+        (
+            await datasets_router.get_dataset_leaderboard(
+                principal=viewer,
+                session=_ScriptedSession(
+                    header=header,
+                    scalars=[header.task_ids],
+                    executed=[
+                        _snapshot_rows(
+                            ranked=[(complete_row, None, None)],
+                            nearest=incomplete_row,
+                            missing_tasks=gaps,
+                        )
+                    ],
+                ),  # type: ignore[arg-type]
+                settings=SETTINGS,
+                dataset_id=dataset_id,
+            )
+        ).model_dump(mode="json")
+        for viewer in viewers
+    ]
+    assert bodies[0] == bodies[1] == bodies[2]
+
+
+async def test_held_round_resolves_against_stored_rows_without_scoring(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A held round key (even with load-settings digest) resolves on stored rows."""
+    dataset_id = uuid4()
+    header = _header(dataset_id)
+    cfg = _config(load_settings={"quantization": "fp8"})
+    held_row = _stored_row(
+        dataset_id,
+        digest=DIGEST_RAW,
+        complete=False,
+        score=0.5,
+        covered_tasks=2,
+        missing_ordinals=[1, 3],
+        config=cfg,
+    )
+    published_digest = live_service.progress_configuration(
+        cfg, DIGEST_RAW, [], [], levels=()
+    ).digest
+    assert published_digest != DIGEST_RAW
+    _wire_stored_read(monkeypatch)
+
+    board = await _read(
+        _ScriptedSession(
+            header=header,
+            scalars=[header.task_ids],
+            executed=[
+                _result([(DIGEST_RAW, cfg)]),
+                _snapshot_rows(
+                    total=0,
+                    progress_total=2,
+                    nearest=held_row,
+                    nearest_position=1,
+                    missing_tasks=[
+                        {"task_id": uuid4(), "name": "t1", "task_version": 1}
+                    ],
+                ),
+            ],
+        ),
+        dataset_id,
+        missing_limit=1,
+        section="progress",
+        held_round=DatasetRoundKey(
+            config_digest=published_digest, round_pool="community", round_number=1
+        ),
+    )
+    assert (board.building, board.incomplete_round_offset) == (False, 1)
+    assert board.nearest_incomplete_round is not None
+    assert board.nearest_incomplete_round.round_key is not None
+    assert board.nearest_incomplete_round.round_key.config_digest == published_digest
+
+
+async def test_backfill_dataset_headers_marks_unbuilt_and_retries_on_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Start-pass backfill marks unbuilt unmarked headers once, asks their builds,
+    and retries beside on failure without marking already-marked headers twice."""
+    ds_one, board_one, ds_two, board_two = uuid4(), uuid4(), uuid4(), uuid4()
+    batches = [[(ds_one, board_one), (ds_two, board_two)], []]
+    seen_sql: list[str] = []
+
+    @asynccontextmanager
+    async def session_factory() -> Any:
+        """Yield a mocked session returning the next unbuilt header batch."""
+        rows = batches.pop(0)
+        session = MagicMock()
+        session.begin.return_value.__aenter__ = AsyncMock(return_value=None)
+        session.begin.return_value.__aexit__ = AsyncMock(return_value=None)
+
+        async def _exec(stmt: Any) -> Any:
+            """Record compiled backfill SQL and return the scripted header batch."""
+            seen_sql.append(str(stmt.compile(dialect=postgresql.dialect())))
+            return _result(rows)
+
+        session.execute = AsyncMock(side_effect=_exec)
+        yield session
+
+    marked, requested, retried = AsyncMock(), MagicMock(), MagicMock()
+    monkeypatch.setattr(
+        analyze_stats, "create_dataset_headers", AsyncMock(side_effect=[2, 0])
+    )
+    monkeypatch.setattr(analyze_stats, "mark_boards", marked)
+    monkeypatch.setattr(analyze_stats, "request_rebuilds", requested)
+    monkeypatch.setattr(analyze_stats, "retry_beside", retried)
+
+    assert await analyze_stats.backfill_dataset_headers(session_factory) == 2  # type: ignore[arg-type]
+    assert "analyze_board_parts.part" in seen_sql[0]
+    assert "held" not in seen_sql[0]
+    assert marked.await_args is not None and requested.call_args is not None
+    assert set(marked.await_args.args[1]) == {board_one, board_two}
+    assert set(requested.call_args.args[1]) == {
+        ("dataset", ds_one),
+        ("dataset", ds_two),
+    }
+
+    assert await analyze_stats.backfill_dataset_headers(session_factory) == 0  # type: ignore[arg-type]
+    assert (marked.await_count, requested.call_count) == (1, 1)
+
+    @asynccontextmanager
+    async def broken_factory() -> Any:
+        """Raise a simulated database error before yielding."""
+        raise RuntimeError("db down")
+        yield  # pragma: no cover
+
+    assert await analyze_stats.backfill_dataset_headers(broken_factory) == 0  # type: ignore[arg-type]
+    retried.assert_called_once()
+
+
+async def test_empty_built_dataset_and_unpublished_dataset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An empty built dataset returns empty; an unpublished one returns 404."""
+    dataset_id = uuid4()
+    _wire_stored_read(monkeypatch)
+    page = await datasets_router.get_dataset_leaderboard_snapshot(
+        principal=None,
+        session=_ScriptedSession(header=_header(dataset_id, task_count=0)),  # type: ignore[arg-type]
+        settings=SETTINGS,
+        dataset_id=dataset_id,
+    )
+    assert (page.building, page.task_count, page.items, page.generated_at) == (
+        False,
+        0,
+        [],
+        BUILT_AT,
+    )
+
+    _wire_stored_read(monkeypatch, published=False)
+    with pytest.raises(HTTPException) as exc:
+        await datasets_router.get_dataset_leaderboard(
+            principal=None,
+            session=_ScriptedSession(header=None),  # type: ignore[arg-type]
+            settings=SETTINGS,
+            dataset_id=dataset_id,
+        )
+    assert exc.value.status_code == 404
+
+
+async def test_missing_header_data_mark_single_snapshot_and_public_gap_paging(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cover absent header, DATA mark, single-statement snapshot consistency for
+    completed/progress counts, and SQL-filtered public missing-task paging."""
+    dataset_id = uuid4()
+    absent_session = _ScriptedSession(header=None)
+    absent = await _read(absent_session, dataset_id)
+    assert absent.building is True and absent_session.writes == 0
+
+    header = _header(dataset_id, task_count=4)
+    _wire_stored_read(monkeypatch, marks={header.board_id: ("m1", "data")})
+    completed_session = _ScriptedSession(
+        header=header,
+        scalars=[header.task_ids],
+        executed=[
+            _snapshot_rows(
+                stored_at=REBUILT_AT,
+                task_count=6,
+                total=1,
+                ranked=[
+                    (_stored_row(dataset_id, score=0.7, covered_tasks=6), None, None)
+                ],
+            )
+        ],
+    )
+    data_board = await _read(completed_session, dataset_id, section="completed")
+    assert (data_board.building, data_board.scores_updating) == (False, True)
+    assert (data_board.stored_at, data_board.task_count, data_board.total) == (
+        REBUILT_AT,
+        6,
+        1,
+    )
+    assert data_board.rows[0].task_count == 6
+    assert len(completed_session.executed_statements) == 1
+
+    _wire_stored_read(monkeypatch)
+    fallback_row = _stored_row(
+        dataset_id,
+        digest=DIGEST_B,
+        complete=False,
+        score=0.5,
+        covered_tasks=4,
+        missing_ordinals=[4, 5],
+    )
+    torn_session = _ScriptedSession(
+        header=header,
+        scalars=[header.task_ids],
+        executed=[
+            _result([]),
+            _snapshot_rows(
+                stored_at=REBUILT_AT,
+                task_count=6,
+                total=0,
+                progress_total=1,
+                nearest=fallback_row,
+                missing_tasks=[{"task_id": uuid4(), "name": "t4", "task_version": 1}],
+                missing_total=1,
+            ),
+        ],
+    )
+    torn_board = await _read(
+        torn_session,
+        dataset_id,
+        missing_limit=1,
+        section="progress",
+        held_round=DatasetRoundKey(
+            config_digest=DIGEST_A, round_pool="community", round_number=1
+        ),
+    )
+    assert torn_board.nearest_incomplete_round is not None
+    assert (
+        torn_board.nearest_incomplete_round.missing_task_total,
+        torn_board.nearest_incomplete_round.task_count,
+    ) == (1, 6)
+    snapshot_sql = str(
+        torn_session.executed_statements[-1].compile(dialect=postgresql.dialect())
+    )
+    assert "tasks.visibility" in snapshot_sql and "tasks.state" in snapshot_sql
+    assert "stored_dataset_rounds.trial_ids" in snapshot_sql
+    assert "purged_at" in snapshot_sql and "owner_only" in snapshot_sql
+    assert "trial_outcomes.root_trial_id" in snapshot_sql
+    # Both incomplete count and nearest CTE filter out rounds with no public gaps.
+    nearest_cte = snapshot_sql[
+        snapshot_sql.index("nearest_stored_incomplete") : snapshot_sql.index(
+            "stored_round_page"
+        )
+    ]
+    assert "EXISTS" in nearest_cte and "missing_ordinals" in nearest_cte
+    progress_total_sql = snapshot_sql[
+        snapshot_sql.index("AS total") : snapshot_sql.index("AS progress_total")
+    ]
+    assert "EXISTS" in progress_total_sql and "missing_ordinals" in progress_total_sql
+    window_end = snapshot_sql.index("AS stored_missing_task_window")
+    window_clause = snapshot_sql[
+        snapshot_sql.rindex("tasks.visibility", 0, window_end) : window_end
+    ]
+    assert "LIMIT" in window_clause and "OFFSET" in window_clause
+
+    revoked_board = await _read(
+        _ScriptedSession(
+            header=header,
+            scalars=[header.task_ids],
+            executed=[
+                _snapshot_rows(
+                    revoked=True,
+                    task_count=6,
+                    total=1,
+                    ranked=[(_stored_row(dataset_id, score=0.9), None, None)],
+                )
+            ],
+        ),
+        dataset_id,
+    )
+    assert (revoked_board.building, revoked_board.rows, revoked_board.total) == (
+        True,
+        [],
+        0,
+    )

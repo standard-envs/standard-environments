@@ -3154,6 +3154,8 @@ class TrialRead(ORMModel):
     reward_dimension: str | None = None
     #: Whether the task's pass measure marks this trial solved (the pass@k fact).
     solved: bool | None = None
+    #: The task version it ran on (a returned fork's is its parent's); set by the list.
+    task_version: int | None = None
     #: The launch's declared result role and saved preference counts; null when no
     #: run group launched this trial's run.
     human_preference: HumanPreferenceRead | None = None
@@ -4895,6 +4897,9 @@ class DatasetLeaderboardPage(Page[DatasetLeaderboardRow]):
     )
     scores_stale: bool = Field(
         default=False, description="A dataset task's last score update failed."
+    )
+    building: bool = Field(
+        default=False, description="The dataset's stored board is still building."
     )
 
 

@@ -90,8 +90,9 @@ function taskLabel(child: RunGroup["children"][number]): string {
 }
 
 /** Read completed groups and public rounds with their recorded task and configuration labels. */
-async function candidates(source: BenchmarkSource, signal: AbortSignal, userId: string, isAdmin: boolean): Promise<Candidate[]> {
+async function candidates(source: BenchmarkSource, signal: AbortSignal, userId: string, isAdmin: boolean): Promise<{ rows: Candidate[]; building: boolean }> {
   const rows: Candidate[] = [];
+  let building = false;
   let offset = 0;
   for (;;) {
     const page = await fetchRunGroups(source, { limit: 200, offset }, signal);
@@ -115,6 +116,7 @@ async function candidates(source: BenchmarkSource, signal: AbortSignal, userId: 
   }
   if (source.kind === "dataset") {
     const page = await fetchAllDatasetLeaderboard(source.id, signal);
+    building = !!page?.building;
     rows.push(...(page?.items ?? []).flatMap((r) => {
       const label = `${configurationName({ model: r.configuration.modelName, harness: r.configuration.harness, harness_version: r.configuration.harnessVersion, reasoning_effort: effortLabel(r.configuration) })} · Round ${r.roundNumber}`;
       return r.roundId ? [{
@@ -124,7 +126,7 @@ async function candidates(source: BenchmarkSource, signal: AbortSignal, userId: 
       }] : [];
     }));
   }
-  return rows.sort((a, b) => b.date.localeCompare(a.date));
+  return { rows: rows.sort((a, b) => b.date.localeCompare(a.date)), building };
 }
 
 /** Read a Model groups lineup id saved before rows carried their group's id (`group:c` plus a prefix of
@@ -618,12 +620,14 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const modelRowId = useCallback(/** The id a board row carries in the URL: its saved group's, else the board's own. */ (c: BoardConfiguration) => { const id = c.group_id ?? (c.name ? groupIds.get(c.name) : undefined); return id ? GROUPING_ROWS.models.rowId(id) : boardRowId(c); }, [groupIds]);
   const rowsRead = modelRows ? modelPage : group.query;
   const rowsPage = rowsRead.data;
+  const runListKey = ["analyze-candidates", identity.userId, source, capabilities.isAdmin] as const;
+  const runList = useQuery({ queryKey: runListKey, queryFn: ({ signal }) => candidates(source, signal, identity.userId, capabilities.isAdmin), enabled: !custom && workspace === "analysis" });
+  useLiveSubjects([!custom && workspace === "analysis" && source.kind === "dataset" && liveSubject.leaderboard(source.id)], runListKey);
   // A Building page's rows are not stored yet, so the list says Building instead of "No graded attempts".
-  const rowsBuilding = custom && !!rowsPage?.building;
-  const runList = useQuery({ queryKey: ["analyze-candidates", identity.userId, source, capabilities.isAdmin], queryFn: ({ signal }) => candidates(source, signal, identity.userId, capabilities.isAdmin), enabled: !custom && workspace === "analysis" });
+  const rowsBuilding = custom ? !!rowsPage?.building : !!runList.data?.building;
   const groupRows = useMemo(() => modelRows ? modelPage.data && rowCandidates({ grouping: "models", page: modelPage.data })
     : group.query.data && rowCandidates({ grouping: "standard", page: group.query.data }), [modelRows, modelPage.data, group.query.data]);
-  const list = custom ? { data: groupRows, isPending: rowsRead.isPending, error: rowsRead.error, refetch: rowsRead.refetch } : runList;
+  const list = custom ? { data: groupRows, isPending: rowsRead.isPending, error: rowsRead.error, refetch: rowsRead.refetch } : { ...runList, data: runList.data?.rows };
   useMarkContent(!modelDeciding && (rowsPage !== undefined || list.data !== undefined));
   const shown = useMemo(() => (list.data ?? []).flatMap((c) => [c, ...(c.children ?? [])]), [list.data]);
   // Rows from pages already read stay selectable after paging away; each fetch replaces its own page,
@@ -705,7 +709,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   }
   useEffect(() => {
     // Remove unavailable saved selections together with their baseline configuration.
-    if (!list.data || savedSelection === null || unresolvedSelection || modelRows) return;
+    if (!list.data || savedSelection === null || unresolvedSelection || modelRows || rowsBuilding) return;
     const ids = available.map((c) => c.id);
     // Metrics shows a saved run pick as its row; the pick stays for GE Analyze until the lineup changes.
     const held = (id: string) => ids.includes(customBoard ? id.replace(/\/run:.*$/, "") : id);
@@ -722,7 +726,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     else url.searchParams.delete("baseline");
     replaceUrl(`${url.pathname}${url.search}`);
     rememberSelection(storageKey, url.searchParams);
-  }, [list.data, params, baseline, available, requested, savedSelection, storageKey, unresolvedSelection, customBoard, modelRows]);
+  }, [list.data, params, baseline, available, requested, savedSelection, storageKey, unresolvedSelection, customBoard, modelRows, rowsBuilding]);
   const savedLineup = savedRows.join("\n"), readLineup = askedRows.join("\n");
   useEffect(() => {
     // A lineup saved with board keys is rewritten once with the saved groups' ids, in the URL and the remembered selection.

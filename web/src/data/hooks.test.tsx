@@ -274,6 +274,67 @@ describe("useDatasetLeaderboard", () => {
     }
   });
 
+  it("skips secondary progress reads while building, including on manual refetch", async () => {
+    const building: datasetApi.DatasetLeaderboardPage = {
+      items: [], total: 0, limit: 1000, offset: 0, taskCount: 0,
+      incompleteRoundTotal: 0, incompleteRoundOffset: 0, nearestIncompleteRound: null,
+      building: true,
+    };
+    const snapshot = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(building);
+    const progress = vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue(building);
+    const { client, Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(
+      () => useDatasetLeaderboard("dataset-1", "dev-contributor", true, { incompleteOffset: 2 }, true),
+      { wrapper: Wrapper },
+    );
+    try {
+      await waitFor(() => expect(mounted.result.current.data?.building).toBe(true));
+      expect(progress).not.toHaveBeenCalled();
+      await act(async () => { await mounted.result.current.refetch(); });
+      expect(snapshot).toHaveBeenCalledTimes(2);
+      expect(progress).not.toHaveBeenCalled();
+    } finally {
+      mounted.unmount(); client.clear();
+    }
+  });
+
+  it("propagates building=true from the progress query over a loaded completed snapshot", async () => {
+    const completed: datasetApi.DatasetLeaderboardPage = {
+      items: [{
+        configuration: {
+          digest: "sha256:a", modelProvider: "openai", modelName: "gpt-5", modelQuantization: null,
+          harness: "codex", harnessVersion: "0.100.0", reasoningEffort: "high", agentOptions: {}, judges: [],
+        },
+        contributors: [], roundNumber: 1, score: 0.8, completedAt: "2026-12-01T00:00:00Z", taskCount: 4,
+        costUsd: null, costCoveredTasks: 0, runtimeSeconds: null, runtimeCoveredTasks: 0,
+        attemptCount: 4, importedTaskCount: 0, olderVersionTaskCount: 0,
+        roundId: null, latestAnalysisId: null,
+      }],
+      total: 1, limit: 1000, offset: 0, taskCount: 4,
+      incompleteRoundTotal: 0, incompleteRoundOffset: 0, nearestIncompleteRound: null,
+      building: false,
+    };
+    const buildingProgress: datasetApi.DatasetLeaderboardPage = {
+      items: [], total: 0, limit: 20, offset: 0, taskCount: 0,
+      incompleteRoundTotal: 0, incompleteRoundOffset: 0, nearestIncompleteRound: null,
+      building: true,
+    };
+    vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(completed);
+    vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue(buildingProgress);
+    const { client, Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(
+      () => useDatasetLeaderboard("dataset-1", "dev-contributor", true, {}, true),
+      { wrapper: Wrapper },
+    );
+    try {
+      await waitFor(() => expect(mounted.result.current.data?.building).toBe(true));
+      expect(mounted.result.current.data?.items).toEqual([]);
+      expect(mounted.result.current.data?.total).toBe(0);
+    } finally {
+      mounted.unmount(); client.clear();
+    }
+  });
+
 });
 
 const COMPARISON_DRAFT_ID = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";

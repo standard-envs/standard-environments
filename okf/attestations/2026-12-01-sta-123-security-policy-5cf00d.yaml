@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-123-security-policy"
+  at: "2026-12-01T03:21:40.291722Z"
+  kind: reread
+  status: pass
+  method: "Read the se-landing Worker paragraph (lines 271-306) against .github/workflows/deploy-landing.yml, landing/src/pages/security-policy.astro and landing/tests/security-policy.test.mjs; the page is an Astro route, the test checks it, and the workflow publishes landing/**. VM boot, Terraform, release-healer and monitoring sections were not re-read."
+  details: "Security policy page (2026-11-30): added /security-policy/ to the public-site route list; deployment flow is unchanged."

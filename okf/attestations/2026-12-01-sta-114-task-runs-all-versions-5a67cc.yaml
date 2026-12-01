@@ -1,0 +1,91 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-114-task-runs-all-versions"
+  at: "2026-12-01T02:46:49.241173Z"
+  kind: reread
+  status: pass
+  method: "Read the Runs-section paragraph against fetchTaskRuns (dataset-client.ts), RunsTable and RunsWorkspace (task-sections.tsx) and list_trials (routers/trials.py); the rest of the note was not re-read."
+  details: "Runs section reads GET /trials with all_versions=true: one history across versions, newest first, a version chip per row, paged sharing overload stays on one version, corpus joined by the response's task ids and digests."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-114-task-runs-all-versions"
+  at: "2026-12-01T02:46:50.592332Z"
+  kind: reread
+  status: pass
+  method: "Read the 'A task row tracks its task across versions' paragraph against services/run_visibility.family_task_ids, runs.run_conditions and routers/trials.list_trials; the rest of the note was not re-read."
+  details: "Added GET /trials?task_id=&all_versions=true to the family-read paragraph, with its visibility filter and task_version label."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-114-task-runs-all-versions"
+  at: "2026-12-01T02:46:51.937942Z"
+  kind: reread
+  status: pass
+  method: "Read the per-guide entries around the Workbench guide against docs_seed/workbench.json (workbench-runs-p); the rest of the note was not re-read."
+  details: "Added the Workbench guide Runs paragraph entry: spans every version, newest first, version marks, hidden unreadable versions."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-114-task-runs-all-versions"
+  at: "2026-12-01T02:46:53.303179Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each note for GET /trials, task_version, all_versions, fetchTaskRuns, TrialRead, trialWireSchema, run_family and the workbench Runs section; none states how the task page's run list or the trials list scopes versions, so no passage changed. Bodies were not read in full."
+  details: "STA-114 widens the task page Runs read to every version through GET /trials all_versions=true and adds TrialRead.task_version; nothing these notes say changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-114-task-runs-all-versions"
+  at: "2026-12-01T02:46:53.303179Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each note for GET /trials, task_version, all_versions, fetchTaskRuns, TrialRead, trialWireSchema, run_family and the workbench Runs section; none states how the task page's run list or the trials list scopes versions, so no passage changed. Bodies were not read in full."
+  details: "STA-114 widens the task page Runs read to every version through GET /trials all_versions=true and adds TrialRead.task_version; nothing these notes say changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-114-task-runs-all-versions"
+  at: "2026-12-01T02:46:53.303179Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each note for GET /trials, task_version, all_versions, fetchTaskRuns, TrialRead, trialWireSchema, run_family and the workbench Runs section; none states how the task page's run list or the trials list scopes versions, so no passage changed. Bodies were not read in full."
+  details: "STA-114 widens the task page Runs read to every version through GET /trials all_versions=true and adds TrialRead.task_version; nothing these notes say changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-114-task-runs-all-versions"
+  at: "2026-12-01T02:46:53.303179Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each note for GET /trials, task_version, all_versions, fetchTaskRuns, TrialRead, trialWireSchema, run_family and the workbench Runs section; none states how the task page's run list or the trials list scopes versions, so no passage changed. Bodies were not read in full."
+  details: "STA-114 widens the task page Runs read to every version through GET /trials all_versions=true and adds TrialRead.task_version; nothing these notes say changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-114-task-runs-all-versions"
+  at: "2026-12-01T02:46:53.303179Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each note for GET /trials, task_version, all_versions, fetchTaskRuns, TrialRead, trialWireSchema, run_family and the workbench Runs section; none states how the task page's run list or the trials list scopes versions, so no passage changed. Bodies were not read in full."
+  details: "STA-114 widens the task page Runs read to every version through GET /trials all_versions=true and adds TrialRead.task_version; nothing these notes say changed."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-114-task-runs-all-versions"
+  at: "2026-12-01T02:46:53.303179Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each note for GET /trials, task_version, all_versions, fetchTaskRuns, TrialRead, trialWireSchema, run_family and the workbench Runs section; none states how the task page's run list or the trials list scopes versions, so no passage changed. Bodies were not read in full."
+  details: "STA-114 widens the task page Runs read to every version through GET /trials all_versions=true and adds TrialRead.task_version; nothing these notes say changed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-114-task-runs-all-versions"
+  at: "2026-12-01T02:46:53.303179Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each note for GET /trials, task_version, all_versions, fetchTaskRuns, TrialRead, trialWireSchema, run_family and the workbench Runs section; none states how the task page's run list or the trials list scopes versions, so no passage changed. Bodies were not read in full."
+  details: "STA-114 widens the task page Runs read to every version through GET /trials all_versions=true and adds TrialRead.task_version; nothing these notes say changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-114-task-runs-all-versions"
+  at: "2026-12-01T02:46:53.303179Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each note for GET /trials, task_version, all_versions, fetchTaskRuns, TrialRead, trialWireSchema, run_family and the workbench Runs section; none states how the task page's run list or the trials list scopes versions, so no passage changed. Bodies were not read in full."
+  details: "STA-114 widens the task page Runs read to every version through GET /trials all_versions=true and adds TrialRead.task_version; nothing these notes say changed."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/sta-114-task-runs-all-versions"
+  at: "2026-12-01T02:46:53.303179Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each note for GET /trials, task_version, all_versions, fetchTaskRuns, TrialRead, trialWireSchema, run_family and the workbench Runs section; none states how the task page's run list or the trials list scopes versions, so no passage changed. Bodies were not read in full."
+  details: "STA-114 widens the task page Runs read to every version through GET /trials all_versions=true and adds TrialRead.task_version; nothing these notes say changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-114-task-runs-all-versions"
+  at: "2026-12-01T02:46:53.303179Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each note for GET /trials, task_version, all_versions, fetchTaskRuns, TrialRead, trialWireSchema, run_family and the workbench Runs section; none states how the task page's run list or the trials list scopes versions, so no passage changed. Bodies were not read in full."
+  details: "STA-114 widens the task page Runs read to every version through GET /trials all_versions=true and adds TrialRead.task_version; nothing these notes say changed."

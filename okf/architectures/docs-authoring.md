@@ -94,8 +94,10 @@ slice), and the Benchmarks guide's Tabs heading under Open a benchmark to the ca
 The Custom benchmarks guide's Delete a benchmark section covers deletion rules, preview counts, blockers, and that every Task QA chat on a removed benchmark is deleted. The Settings and
 credentials guide's What a run receives paragraph says what a revoke stops, and what a launch's
 key check stops when the provider rejects a key (2026-11-28).
-Its Open a benchmark paragraph also says an open leaderboard refreshes itself when its dataset's
-rounds are rebuilt, and its closest incomplete round each time a task in a public run is scored.
+Its Open a benchmark paragraph also says a Library benchmark's Standard leaderboard is shared
+across readers, updates after a run's end build or a publish lands (staying marked as updating
+while a public run is still in progress), and shows the Building notice until its first or
+publish build finishes (2026-12-01, STA-135).
 It says what a failed round progress refresh shows and retries (2026-11-27; `live-events.md` is
 a source ref). It also says a round whose Complete this round confirm is open stays on screen
 through those refreshes until Cancel or Done, whatever the launch's result, and that moving to
@@ -203,6 +205,7 @@ The Run setup guide describes when a launch through a saved API key uses a
 stored OpenRouter price and when it refreshes the list before refusing. Tasks in
 one launch share the list for each key and still check that key for each task.
 The Workbench guide's Harbor checks AI judge paragraph says only a press on the presser's own pick may name a judge key or judge settings, as `harbor_checks.enqueue_harbor_checks` refuses another admin's (SEC-1808, 2026-11-21).
+Its Runs paragraph (`workbench-runs-p`) says the list spans every version of the task, newest first, each row marked with its version, that the list shows the newest 50 runs plus runs bundled with the app for this version or for a version one of those runs names (a bundled run is marked with its version only then), that the header count, mean duration and total cost cover every row listed, and that a run on a version the viewer cannot read stays hidden (STA-114, 2026-11-30).
 The Task format guide's `[environment] network_mode` row says an allowlisted agent reaches its model and sign-in hosts when `run_hosts` knows them and gets none added otherwise; the source-build refusal for unknown hosts follows the runner's settings in every network mode, so the row leaves it out, and that Antigravity CLI's `www.googleapis.com` is Google's shared API origin, so such a run can reach Cloud Storage's API (2026-11-25); `test_docs_seed_content.py` holds it to each host in that harness row's `added_inference`. Its `[environment] gpus, gpu_types` row lists each GPU type in `gpus.GPU_OFFERINGS` with the counts that type sells, the zone rule for A100 and A100-80GB, that the VM is sized from the run's CPU machine type and never from the task's `cpus` or `memory_mb`, each A100 type's vCPUs and GiB per GPU, the vCPU total of any A2 type with fewer than 12 per GPU (the 16-GPU `a2-megagpu-16g`, 96), and that a task naming none gets `DEFAULT_GPU_TYPES` (T4, then L4) and never an A100 (2026-11-26). The `[environment] cpus, memory_mb, storage_mb` row says `cpus` and `memory_mb` size no GPU phase's VM; `storage_mb` still adds to every phase's boot disk (`shape.boot_disk_gb`). `test_docs_seed_content.py` holds the types, counts, default order, A100 sizes and that vCPU total to the registry, and the sizing words to what `placement.phase_shapes` and the runner's `phase_need` do.
 Its `[metadata.ge] host_kernel_min` row documents the strict `"MAJOR.MINOR"` floor (`"6.12"`), GCP Batch selection of the lowest configured kernel image `>=` that floor overriding any dataset boot image, syntax-only validation at publish (malformed values fail import), and admission/launch refusals when malformed or unmet.
 `test_docs_seed_content.py` checks these against code: the cost rows against `LANES`' `meters_compute`, each

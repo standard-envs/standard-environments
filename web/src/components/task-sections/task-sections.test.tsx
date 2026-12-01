@@ -117,6 +117,7 @@ function runs(overrides: Partial<TaskRuns> = {}): TaskRuns {
         startedAt: null,
         finishedAt: null,
         source: "corpus",
+        taskVersion: null,
         canAnalyze: false,
         href: "/bench/corpus-trial-1",
       },
@@ -133,6 +134,7 @@ function runs(overrides: Partial<TaskRuns> = {}): TaskRuns {
         startedAt: null,
         finishedAt: null,
         source: "api",
+        taskVersion: null,
         canAnalyze: false,
         href: "/trials/9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
       },
@@ -158,6 +160,7 @@ function analyzable(submittedBy: string): TaskRuns {
         startedAt: "2026-08-22T12:00:00Z",
         finishedAt: "2026-08-22T12:00:14Z",
         source: "api",
+        taskVersion: null,
         canAnalyze: true,
         jobId: JOB_ID,
         submittedBy,
@@ -418,6 +421,20 @@ describe("TaskRunsSection", () => {
     expect(screen.getByText(/claude-sonnet-5 · 16 steps · 21 calls/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open claude-code run" })).toHaveAttribute("href", "/bench/corpus-trial-1");
     expect(datasetApi.fetchTaskRuns).toHaveBeenCalledWith(TASK_ID, DIGEST, expect.anything());
+  });
+
+  /** A run row shows the version it ran on, and the header counts runs of every version. */
+  it("labels each run with the task version it ran on and counts every version in the header", async () => {
+    const [first, second] = runs().items;
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({
+      items: [{ ...first, taskVersion: 2 }, { ...second, taskVersion: 1 }, { ...second, trialId: "no-version-trial", taskVersion: null }],
+    });
+    show(<TaskRunsSection task={task()} devUserId={USER} />);
+
+    expect(await screen.findByText("v2")).toBeInTheDocument();
+    expect(screen.getByText("v1")).toBeInTheDocument();
+    expect(screen.queryByText("v0")).toBeNull();
+    expect(screen.getByText(/^3 runs/)).toBeInTheDocument();
   });
 
   it("states who can see runs and routes to the runs surface when there are none", async () => {
