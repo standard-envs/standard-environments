@@ -217,11 +217,13 @@ def test_a_secret_version_an_apply_would_destroy_is_refused(tmp_path: Path) -> N
     [
         'jsonencode({\n    deletion_policy = "ABANDON"\n  })',
         '<<EOT\ndeletion_policy = "ABANDON"\nEOT',
+        '"x"\n  /*\n  deletion_policy = "ABANDON"\n  */',
+        '"x" /* deletion_policy = "ABANDON" */',
     ],
 )
 def test_only_the_versions_own_policy_keeps_it(tmp_path: Path, data: str) -> None:
-    """A `deletion_policy` line inside secret_data's object or heredoc passed the scan,
-    though the resource itself kept the default DELETE."""
+    """A `deletion_policy` line inside secret_data's object, a heredoc or a block comment
+    passed the scan, though the resource itself kept the default DELETE."""
     unsafe = (
         'resource "google_secret_manager_secret_version" "pw" {\n'
         f'  secret      = "a"\n  secret_data = {data}\n}}\n'

@@ -37,8 +37,8 @@ def _secret_id(change: dict[str, Any]) -> str:
 
 
 def _state_only(change: dict[str, Any]) -> bool:
-    """Whether an in-place update changes nothing but fields Terraform keeps in its
-    own state, so applying it rewrites the state and leaves the resource alone."""
+    """Whether an in-place update changes nothing but fields Terraform keeps in its own
+    state; the provider's update also re-sends `:enable`, a no-op on an enabled version."""
     before = change["change"].get("before") or {}
     after = change["change"].get("after") or {}
     if any((change["change"].get("after_unknown") or {}).values()):

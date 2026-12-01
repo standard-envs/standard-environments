@@ -24,6 +24,8 @@ SECRET_VERSION = re.compile(
 KEPT = re.compile(r'^\s*deletion_policy\s*=\s*"ABANDON"', re.MULTILINE)
 #: A line opening a heredoc (`<<EOT` or `<<-EOT`), whose body is data, not attributes.
 HEREDOC = re.compile(r"<<-?\s*([A-Za-z_]\w*)\s*$")
+#: An HCL block comment, which sets no attribute however its lines read.
+BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 #: `TF_ROOT=<anything>/infra/<root>` as a step writes it to $GITHUB_ENV.
 EXPORTED_ROOT = re.compile(r"TF_ROOT=\S*?(infra/[\w./-]*\w)")
 
@@ -83,11 +85,11 @@ def _block(text: str, start: int) -> str:
 
 
 def _own_lines(body: str) -> str:
-    """The lines of a block body at its own depth, without nested objects, lists or
-    heredocs, so only the resource's own attributes are read."""
+    """The lines of a block body at its own depth, without nested objects, lists,
+    heredocs or block comments, so only the resource's own attributes are read."""
     kept: list[str] = []
     depth, heredoc = 0, None
-    for line in body.splitlines():
+    for line in BLOCK_COMMENT.sub("", body).splitlines():
         if heredoc:
             heredoc = None if line.strip() == heredoc else heredoc
             continue
