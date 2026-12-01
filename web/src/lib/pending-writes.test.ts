@@ -164,7 +164,15 @@ it("runs a consumer's reset when writes are cleared", /** A consumer's own metad
   const stop = onPendingWritesCleared(cleared);
   clearPendingWrites();
   stop();
-  expect(cleared).toHaveBeenCalledTimes(1);
+  expect(cleared).toHaveBeenCalledWith(undefined);
+});
+
+it("passes a targeted reset's key to its consumer", /** A keyed reset names the key it clears. */ () => {
+  const cleared = vi.fn();
+  const stop = onPendingWritesCleared(cleared);
+  clearPendingWrites("probe");
+  stop();
+  expect(cleared).toHaveBeenCalledWith("probe");
 });
 
 it("waits for a defined replica before taking the expiry baseline", /** An absent row cannot be a supersession baseline. */ () => {

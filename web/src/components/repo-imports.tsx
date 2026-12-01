@@ -56,10 +56,11 @@ function writeConfirmed(key: string, subject: string): boolean {
   return confirmedSubjects.get(key)?.has(subject) === true;
 }
 
-// The store's global reset forgets the repository policy state with the writes it names.
-onPendingWritesCleared(/** Forget every repository write's kind and confirmation. */ () => {
-  writeKinds.clear();
-  confirmedSubjects.clear();
+// The store's reset forgets the repository policy state for the key it clears.
+onPendingWritesCleared(/** Forget the repository write state the reset names. */ (key) => {
+  if (key === undefined) { writeKinds.clear(); confirmedSubjects.clear(); return; }
+  writeKinds.delete(key);
+  confirmedSubjects.delete(key);
 });
 
 /** The fields of a replica repository row, for telling two versions of one source apart. */

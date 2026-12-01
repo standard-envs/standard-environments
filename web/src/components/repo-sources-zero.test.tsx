@@ -199,3 +199,13 @@ it("forgets repository marks when the store resets", /** The global reset clears
   });
   expect(result.current).toHaveLength(0);
 });
+
+it("keeps other keys' repository marks on a targeted reset", /** A keyed reset clears only that key's policy state. */ () => {
+  markRepoWrite("alice", PAGE_SOURCE, "add");
+  clearPendingWrites("profile:alice");
+  markRepoWrite("alice", PAGE_SOURCE, "remove");
+  const { result } = renderHook(/** Render the removal override for an empty replica. */ ({ rows }) => usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey("alice"), rows), {
+    initialProps: { rows: [] as ZeroRepoSource[] },
+  });
+  expect(result.current).toHaveLength(1);
+});

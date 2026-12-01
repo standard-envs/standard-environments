@@ -27,7 +27,7 @@ const watermarks = new Map<string, Map<string, number>>();
 const matchedWrites = new WeakSet<PendingWrite<unknown>>();
 const expiryBaseline = new WeakMap<object, unknown>();
 const listeners = new Set<() => void>();
-const clearListeners = new Set<() => void>();
+const clearListeners = new Set<(key?: string) => void>();
 const EMPTY: readonly PendingWrite<never>[] = [];
 let nextSequence = 0;
 
@@ -55,8 +55,8 @@ function subscribe(listener: () => void): () => void {
   return /** Stop listening. */ () => { listeners.delete(listener); };
 }
 
-/** Register a consumer's own reset, run when pending writes are cleared; returns an unsubscribe. */
-export function onPendingWritesCleared(listener: () => void): () => void {
+/** Register a consumer's own reset, run with the cleared key (undefined for all); returns an unsubscribe. */
+export function onPendingWritesCleared(listener: (key?: string) => void): () => void {
   clearListeners.add(listener);
   return /** Stop listening. */ () => { clearListeners.delete(listener); };
 }
@@ -150,7 +150,7 @@ export function clearPendingWrites(key?: string): void {
     expired.delete(target);
     watermarks.delete(target);
   }
-  for (const listener of clearListeners) listener();
+  for (const listener of clearListeners) listener(key);
   emit();
 }
 
