@@ -346,12 +346,12 @@ On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `te
   copy of the merge's `infra/litellm/gcp`; either job counts only while the job and a step of
   it, neither turned off with `if: false` or `${{ false }}` in any spacing, have a
   command outside a shell heredoc body (opened only by an
-  unquoted `<<` before any comment, never a shift inside `((` or `$((`, and closed only by a line that is exactly its whole marker word with its quotes and backslashes removed, `<<-` stripping tabs and an unquoted marker's body joining backslash-newlines first) and before any trailing `#` comment, continuations
+  unquoted `<<` before any comment, never a shift inside an unquoted `((` or `$((`, its body starting on the next line even inside `$(...)`, and closed only by a line that is exactly its whole marker word with its quotes and backslashes removed, `<<-` stripping tabs and an unquoted marker's body joining backslash-newlines first) and before any trailing `#` comment, continuations
   and quoted strings that span lines joined into one command, each `$(...)` quoting apart from the string around it,
   that is `terraform [-chdir=...] apply` or `scripts/terraform_apply_root.sh`
   without `--check`; the `terraform` job counts only while one step pipes
   `terraform_roots.py deploy` into a `while ... read` loop on that line or, after a trailing `|`, the next, or writes it to a file a later
-  loop's `done <` reads, and that loop gives the script the variable its first `read` sets as the root (its words read with shell quoting, `REPLY` when it names none)), or a
+  loop's `done <` reads, and that loop gives the script the variable its first `read` sets as the root (its words read with shell quoting, an option such as `-p` taking the rest of its word or else the next word, `REPLY` when it names none)), or a
   `google_secret_manager_secret_version` in a root or module without its own top-level
   `deletion_policy = "ABANDON"` (one inside `secret_data`'s object, a heredoc or a `#`, `//`
   or `/* */` comment does not count, and comment markers inside strings, strings nested in a

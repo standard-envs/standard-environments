@@ -270,6 +270,17 @@ jobs:
                 '          terraform -chdir=$TF_ROOT apply gateway.tfplan\n          "',
             ),
         ),
+        # A quoted `((` is text, so the `<<EOF` after it still opens a heredoc.
+        (
+            "gateway",
+            DEPLOY.replace(
+                '      - run: terraform -chdir="$TF_ROOT" apply -input=false '
+                "gateway.tfplan",
+                "      - run: |\n          printf '%s\\n' '(('; cat <<EOF > later.sh\n"
+                '          terraform -chdir="$TF_ROOT" apply gateway.tfplan\n'
+                "          EOF",
+            ),
+        ),
     ],
     ids=[
         "check-only",
@@ -295,6 +306,7 @@ jobs:
         "numeric-heredoc-marker",
         "hyphenated-heredoc-marker",
         "in-multiline-string",
+        "after-quoted-parens",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
@@ -353,8 +365,10 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         ("while read -r root; do read -r skip < /dev/null", "$root"),
         ('while read -r "root"; do', "$root"),
         ("while read -r; do", "$REPLY"),
+        # `-pRoot` carries its prompt, so `root` is the variable.
+        ("while read -r -pRoot root; do", "$root"),
     ],
-    ids=["first-read", "quoted-name", "implicit-reply"],
+    ids=["first-read", "quoted-name", "implicit-reply", "attached-prompt"],
 )
 def test_the_loops_read_sets_its_root(
     tmp_path: Path, opener: str, applied: str
@@ -389,6 +403,8 @@ def test_the_loops_read_sets_its_root(
         "echo $((x << y)); (( n << bits ))",
         # A command substitution quotes on its own, so its `'"'` closes no string.
         'echo "$(printf %s \'"\')"',
+        # A heredoc inside `$(...)` ends at its own marker, before the `)`.
+        "x=$(cat <<EOF\n          it's\n          EOF\n          )",
     ],
     ids=[
         "double-quoted",
@@ -403,6 +419,7 @@ def test_the_loops_read_sets_its_root(
         "arithmetic-shift",
         "arithmetic-variable-shift",
         "quote-in-substitution",
+        "heredoc-in-substitution",
     ],
 )
 def test_a_heredoc_marker_inside_quotes_or_a_comment_hides_no_apply(

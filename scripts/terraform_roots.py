@@ -92,7 +92,8 @@ def _commands(run: str) -> list[str]:
     """A step's shell commands, one per line once continuations and quotes spanning
     lines are joined, without comments or heredoc bodies, which are data."""
     lines: list[str] = []
-    code, i, n = "", 0, len(run)
+    # `bare` is the line's unquoted text, where `((` and `))` mark arithmetic.
+    code, bare, i, n = "", "", 0, len(run)
     # One [quote, open parens] frame per `$(`, which quotes apart from its enclosing
     # string; the bottom frame is the command line itself.
     frames: list[list[Any]] = [[None, 0]]
@@ -100,9 +101,14 @@ def _commands(run: str) -> list[str]:
     while i < n:
         ch, frame = run[i], frames[-1]
         quote = frame[0]
-        if ch == "\n" and quote is None and len(frames) == 1:
-            lines += [code] if code.strip() else []
-            code, i = "", _heredoc_end(run, i + 1, *heredoc) if heredoc else i + 1
+        # A heredoc's body starts after the newline that opened it, at any `$(` depth.
+        if ch == "\n" and quote is None and (heredoc or len(frames) == 1):
+            if len(frames) == 1:
+                lines += [code] if code.strip() else []
+                code, bare = "", ""
+            else:
+                code += ch
+            i = _heredoc_end(run, i + 1, *heredoc) if heredoc else i + 1
             heredoc = None
             continue
         if ch == "\\" and quote != "'":
@@ -112,7 +118,7 @@ def _commands(run: str) -> list[str]:
             continue
         if ch == "$" and quote != "'" and run.startswith("(", i + 1):
             frames.append([None, 0])
-            code, i = code + "$(", i + 2
+            code, bare, i = code + "$(", bare + "$(", i + 2
             continue
         # An unpaired `'` (`echo it's`) runs to the next `'` in bash too,
         # taking later lines into one string, so keeping quote state across lines
@@ -135,13 +141,15 @@ def _commands(run: str) -> list[str]:
             ch == "<"
             and heredoc is None
             # Inside `((` or `$((`, `<<` is a shift, never a heredoc.
-            and code.count("((") <= code.count("))")
+            and bare.count("((") <= bare.count("))")
             and (opened := SHELL_HEREDOC.match(run, i))
         ):
             # Any quoting in the word, a backslash included, keeps the body as written.
             word = opened.group(2)
             marker = WORD_QUOTING.sub(lambda m: "".join(filter(None, m.groups())), word)
             heredoc = (marker, bool(opened.group(1)), marker != word)
+        if quote is None and frame[0] is None:
+            bare += ch
         code += ch
         i += 1
     return lines + ([code] if code.strip() else [])
@@ -180,7 +188,10 @@ def _read_names(opener: re.Match[str] | None) -> set[str]:
         if word and set(word) <= set(lexer.punctuation_chars):
             break
         if word.startswith("-"):
-            if word[-1] in READ_ARGUMENT:
+            # The first option letter taking an argument takes the rest of the word,
+            # or the next word when it ends this one (`-pRoot`, `-rp Root`).
+            taking = next((k for k, c in enumerate(word) if c in READ_ARGUMENT), None)
+            if taking == len(word) - 1:
                 next(words, None)
         elif READ_NAME.fullmatch(word):
             names.add(word)
