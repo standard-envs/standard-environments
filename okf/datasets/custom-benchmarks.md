@@ -1865,7 +1865,8 @@ newest replayable run among the row's stored config digests on the caller's own 
 preferring one graded by a judge the round shows when the caller keeps its judge, and run on
 the credential route the round shows (the digest leaves both out; the preference stays inside
 the best funding tier the caller has), passing over a run whose skill overlay the caller has no copy of (so a pooled row can
-replay a plain run it also pools; with none left it refuses as an overlay to upload) and over another user's owner-only job, including an owner-only skill overlay (`job_evidence_allowed`),
+replay a plain run it also pools; with none left it refuses as an overlay to upload) and over another user's owner-only job, including an owner-only skill overlay (`job_evidence_allowed`).
+Another user's owner-only trials are also left out of source choice, the replay document and the retired-lane message (`trial_evidence_allowed`), on `GET /custom-benchmarks/{id}/leaderboard/completion` and `GET /{custom-benchmarks|datasets}/{id}/leaderboard/model-groups/completion`, for Docker, GKE, GCP Batch and a retired lane alike. It
 handles the judge and regrades alike (a private round regrades only a trial one of this
 benchmark's run groups ran, since only those count on its leaderboard), and answers within 30 seconds under the caller's
 leaderboard slot (`routers/round_completion_http.py`). It leaves out a task the caller's own

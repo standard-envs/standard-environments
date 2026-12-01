@@ -103,3 +103,10 @@
   status: pass
   method: "Read the _source_job paragraph against the source, document, and retired lookups in _source_job, and against trial_evidence_allowed. The rest of the note was not re-read."
   details: "A replay also skips a trial the caller may not see. A trial stays owner-only when its source agent run is private even if this job is not. A retired lane is named only from a trial the caller may see."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "grok/sta-84-sign-in-owner-filters"
+  at: "2026-12-01T13:25:43.703493Z"
+  kind: reread
+  status: pass
+  method: "Read the Complete this round replay sentence against trial_evidence_allowed on the source, document, and retired lookups in _source_job. The rest of the note was not re-read."
+  details: "Another user's owner-only trials are left out of source choice, the replay document and the retired-lane message, on the Standard and model-group completion routes, for Docker, GKE, GCP Batch and a retired lane."
