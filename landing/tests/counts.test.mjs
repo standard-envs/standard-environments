@@ -91,6 +91,7 @@ for (const [name, updated_at] of [
   ["is not text", 1764352616],
   ["names a day February lacks, which Date would roll into March", "2026-02-31T00:00:00Z"],
   ["names a February 29 in a year that is not a leap year", "2026-02-29T12:00:00+00:00"],
+  ["has a real day but a time that is not a time, which Date reads as Invalid Date", "2026-11-28Tnot-a-time"],
 ]) {
   test(`the counts still show and the as-of slot stays empty when the stored date ${name}`, async () => {
     const res = await landingPage(new Request(`${SITE}/`), envWith(kvWith({ ...ROW, updated_at })).env);
