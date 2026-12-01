@@ -19,6 +19,9 @@ from ge_core.harbor.attempt_outcome import (
 
 # Review note: this bound moved with the helper from runs.py; it was not added here.
 # Truncating before the collapse drops text `exception_message` would keep whole.
+# Review note: group summaries do not store `failure_trial_id`; `_failure_trials`
+# matches on each group read, so `run_group_summaries.CALCULATION_VERSION` stays.
+# Run-list rows do store it. Their version bump refills a row the old `\s` clip missed.
 def _bounded_exception_message_sql(
     expr: sa.ColumnElement[str | None],
 ) -> sa.ColumnElement[str | None]:

@@ -240,6 +240,18 @@ def test_run_list_projector_shape_and_asks_cover_failure_trial_backfill() -> Non
     ]
 
 
+def test_split_whitespace_clip_makes_version_five_run_rows_stale() -> None:
+    """Stored run-list rows from version 5 miss a trial the new clip can match."""
+    stored_at_five = run_list_rows.canonical_run_group_digest(
+        [
+            5,
+            run_list_rows.without_prose(RunRead.model_json_schema()),
+            run_list_rows.without_prose(runs.RunOwnerPart.model_json_schema()),
+        ]
+    )
+    assert stored_at_five != run_list_rows.SHAPE
+
+
 # Review note: Tests rule 9 (STA-107) keeps new tests pure-mock and under 1s rather
 # than adding DB-backed tests where SQL compilation and unit assertions cover the logic.
 # The sqlalchemy imports stay inside the test, as the other SQL-compile tests here do.
