@@ -372,7 +372,8 @@ CONTRIBUTING.md shows. A run that finds nothing names all three files it read.
 Since 2026-12-01 no API or worker test can read those files on the machine running it
 (STA-141). The autouse `credential_guard` fixture in `ge_api.testing` arms one audit hook
 per process. While a test runs, the hook refuses to open anything in the folders holding
-the three files, by their named or symlink-resolved paths, and refuses to start the
+the three files, by the path a test names or the one it resolves to, so a symlink kept
+anywhere else is refused too, and refuses to start the
 `security` binary that the test process's starting `PATH` resolves to, before anything
 is read. The test then fails even if the
 code under test swallowed the refusal.

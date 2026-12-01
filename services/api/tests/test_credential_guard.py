@@ -3,6 +3,7 @@ after a failing credentials-import test printed a real Claude token (STA-141).""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -111,6 +112,47 @@ def test_a_resolved_or_relative_path_into_a_symlinked_folder_is_refused(
 
     resolved = os.path.join(os.path.realpath(real), ".credentials.json")
     assert credential_guard.take() == [str(real / ".credentials.json"), resolved]
+
+
+def test_a_symlink_kept_outside_the_guarded_folders_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credential_guard: CredentialGuard
+) -> None:
+    """A link elsewhere to a guarded file, or to a guarded folder, is refused, since the
+    path it opens resolves into a guarded folder."""
+    guarded = tmp_path / ".claude"
+    guarded.mkdir()
+    (guarded / ".credentials.json").write_text(SIGN_IN)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "sign-in.json").symlink_to(guarded / ".credentials.json")
+    (elsewhere / "folder").symlink_to(guarded)
+    monkeypatch.setattr(credential_guard, "dirs", (f"{guarded}{os.sep}",))
+
+    with pytest.raises(RealCredentialRead):
+        (elsewhere / "sign-in.json").read_text()
+    with pytest.raises(RealCredentialRead):
+        (elsewhere / "folder" / ".credentials.json").read_text()
+
+    linked = [elsewhere / "sign-in.json", elsewhere / "folder" / ".credentials.json"]
+    assert credential_guard.take() == [str(path) for path in linked]
+
+
+def test_a_refusal_the_code_under_test_catches_still_fails_the_test(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credential_guard: CredentialGuard
+) -> None:
+    """The fixture fails the test at teardown when the code under test swallowed the
+    refusal, so a caught `RealCredentialRead` cannot pass unseen."""
+    guarded = tmp_path / ".claude"
+    guarded.mkdir()
+    (guarded / ".credentials.json").write_text(SIGN_IN)
+    monkeypatch.setattr(credential_guard, "dirs", (f"{guarded}{os.sep}",))
+    run = testing.credential_guard.__wrapped__()
+    next(run)
+
+    with contextlib.suppress(RealCredentialRead):
+        (guarded / ".credentials.json").read_text()
+    with pytest.raises(pytest.fail.Exception, match="reached a real credential source"):
+        next(run)
 
 
 def test_spawning_the_guarded_security_directly_is_refused(

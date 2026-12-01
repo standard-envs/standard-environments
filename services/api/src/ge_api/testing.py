@@ -1398,13 +1398,14 @@ class CredentialGuard:
         return refused
 
     def audit(self, event: str, args: tuple[Any, ...]) -> None:
-        """Audit hook: while armed, refuse opening a file under `dirs` or starting the
-        `security` named by `self.security`."""
+        """Audit hook: while armed, refuse opening a file whose path names or resolves
+        under `dirs`, or starting the `security` named by `self.security`."""
         if not self.armed:
             return
         if event == "open" and not isinstance(args[0], int):
             reached = os.path.abspath(os.fsdecode(args[0]))
-            if not (reached + os.sep).startswith(self.dirs):
+            paths = (reached, os.path.realpath(reached))
+            if not any((path + os.sep).startswith(self.dirs) for path in paths):
                 return
         elif event in _SPAWNS and self.security is not None:
             # Review (STA-141): a shell or `os.system` runs `security` in a child
