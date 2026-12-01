@@ -113,7 +113,7 @@ function repoSourceFromZero(row: ZeroRepoSource): RepoSource {
     default_branch: row.defaultBranch,
     manifest_path: row.manifestPath,
     created_at: new Date(row.createdAt).toISOString(),
-    benchmarks: (row.benchmarks ?? []).map((link) => ({
+    benchmarks: (row.benchmarks ?? []).map(/** One eval-set link in the page's shape. */ (link) => ({
       manifest_path: link.manifestPath,
       benchmark_id: link.benchmarkId,
       current_import_id: link.importId,

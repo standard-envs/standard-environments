@@ -20,7 +20,7 @@ _COMPLETE = """CREATE FUNCTION account_profile_complete(first_name text, last_na
     SELECT coalesce(
         btrim(first_name) <> '' AND char_length(first_name) <= 80
         AND btrim(last_name) <> '' AND char_length(last_name) <= 80
-        AND (linkedin_url IS NULL OR linkedin_url ~
+        AND (linkedin_url IS NULL OR linkedin_url ~*
             '^https://([a-z0-9-]+\\.)*linkedin\\.com/in/[^/]+/?$'),
         false)
 $$;"""

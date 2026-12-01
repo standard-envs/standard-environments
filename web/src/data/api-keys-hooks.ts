@@ -20,6 +20,7 @@ export const apiKeyKeys = {
 
 /** One replica key row as the page's shape; the prefix comes from the sync token's answer. */
 function apiKeyFromZero(row: ZeroApiKey, keyPrefix: string | undefined): ApiKey {
+  /** An ISO date for the page, or null when the row has none. */
   const date = (value: number | null) => (value === null ? null : new Date(value).toISOString());
   return {
     prefix: row.prefix,
@@ -45,7 +46,7 @@ export function useApiKeys(userId: string) {
     enabled: !!userId && rows === undefined && zero !== ZERO_PENDING,
   });
   const fromZero = rows !== undefined;
-  const data = rows ? rows.map((row) => apiKeyFromZero(row, keyPrefix)) : rest.data;
+  const data = rows ? rows.map(/** One key row in the page's shape. */ (row) => apiKeyFromZero(row, keyPrefix)) : rest.data;
   const pending = !fromZero && rest.isPending;
   return {
     ...rest,

@@ -257,6 +257,7 @@ export function useZeroViewerProfile(enabled: boolean, read?: string): ZeroViewe
 /** One of the viewer's own API keys: the public half, its name and dates, never its salt or hash. */
 export type ZeroApiKey = { prefix: string; userId: string; label: string | null; createdAt: number;
   lastUsedAt: number | null; expiresAt: number | null; revokedAt: number | null };
+/** The viewer's own key rows, live. */
 const openApiKeys = (zero: Zero<Schema>) => zero.materialize(queries.apiKeys.own({}), { ttl: 60 }) as FileView;
 /** A key row unchanged; the page decides at each date which rows stay listed. */
 const pickApiKey = (row: ZeroApiKey): ZeroApiKey => row;
@@ -270,6 +271,7 @@ export type ZeroRepoBenchmark = { benchmarkId: string; sourceId: string; manifes
 /** One repository the viewer connected, with its eval-set links. */
 export type ZeroRepoSource = { sourceId: string; ownerId: string; installationId: number; githubRepoId: number;
   fullName: string; defaultBranch: string; manifestPath: string; createdAt: number; benchmarks?: ZeroRepoBenchmark[] };
+/** The viewer's connected repositories with their links, live. */
 const openRepoSources = (zero: Zero<Schema>) => zero.materialize(queries.repoSources.own({}), { ttl: 60 }) as FileView;
 /** A repository row with its links unchanged; the page lists both. */
 const pickRepoSource = (row: ZeroRepoSource): ZeroRepoSource => row;

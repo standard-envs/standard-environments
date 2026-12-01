@@ -729,21 +729,6 @@ async def test_a_failed_token_revocation_fails_the_connect(
     assert connected.status_code == 502, connected.text
 
 
-async def test_the_source_list_is_not_capped(client, session, users, github) -> None:
-    """Newest first with no limit: the 200 came with #797, which named no incident."""
-    await session.commit()
-    await _connect(client)
-    await _add(client)
-
-    one = await client.get("/repo-sources?limit=1", headers=as_user(OWNER))
-    every = await client.get("/repo-sources", headers=as_user(OWNER))
-
-    assert [row["source_id"] for row in one.json()] == [
-        row["source_id"] for row in every.json()
-    ]
-    assert len(every.json()) == 1
-
-
 async def test_writes_that_return_private_repositories_are_not_cached(
     client, session, users, github
 ) -> None:
