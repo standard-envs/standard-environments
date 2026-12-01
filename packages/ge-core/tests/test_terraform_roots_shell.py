@@ -614,6 +614,19 @@ from test_terraform_roots import (
                 ("g() { f; }; f() { false() { :; }; }; g; false || ", ""),
                 # A subshell's pipefail decides only its own status.
                 ("(set -o pipefail; true) | false | true || ", ""),
+                # A subshell's own definition holds inside it.
+                ("(false() { :; }; false || ", ")"),
+                # A pipeline in a quoted substitution ends at its `)`.
+                ('echo "$(true) | ', '"'),
+                # A group ends exempt only as a whole pipeline under -e.
+                ("{ false && :; } | false; ", ""),
+                ("false | { false && :; }; ", ""),
+                # A function body runs only when called.
+                ("f() { : | ", "; }"),
+                ("f() { x=$(", "); }"),
+                # A `${x:+...}` operand expands only while `x` is set.
+                ('unset x; echo "${x:+$(', ')}"'),
+                ("unset x; echo ${x:+$(true; ", ")}"),
             )
         ),
         # The root is the apply's own argument, not another command's in its pipeline.
@@ -749,6 +762,14 @@ from test_terraform_roots import (
         "apply-in-single-quoted-substitution-text",
         "apply-after-or-after-false-redefined-by-function-defined-after-caller",
         "apply-after-or-after-pipeline-led-by-subshell-with-own-pipefail",
+        "apply-after-or-after-false-redefined-in-same-subshell",
+        "apply-in-quoted-text-after-substitution",
+        "apply-after-group-exempt-only-before-pipeline-ending-false",
+        "apply-after-piped-group-failing-only-before-and",
+        "apply-piped-in-uncalled-function-body",
+        "apply-substituted-in-uncalled-function-body",
+        "apply-in-substitution-of-alternate-expansion-of-unset-variable",
+        "apply-after-command-in-substitution-of-alternate-expansion",
         "root-only-in-another-command-of-the-apply-pipeline",
     ],
 )
@@ -965,6 +986,30 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         # A replaced function no longer redefines what its old body did.
         "f() { g; }; g() { false() { :; }; }; g() { :; }; f; false || "
         'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # A definition in a child shell defines nothing in the step's shell.
+        "(false() { :; }); false || "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        "|\n          x=$(\n            false() { :; }\n            echo\n          )\n"
+        "          false || "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        "f() { (false() { :; }); }; f; false || "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # `$((` opens arithmetic only as a bare `((` does, else a subshell.
+        'X=$((terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan) '
+        "&& true) true",
+        # A subshell, a backtick and a process substitution run their command.
+        '(terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan)',
+        'X=`terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan` true',
+        'cat <(terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan)',
+        'echo >(terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan)',
+        # A closed `"${x}"` leaves the substitution after it unconditional.
+        'echo "${x}$(terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan)"',
+        # A quoted paren in arithmetic leaves it arithmetic, so `<<` is no heredoc.
+        "|\n          (( $(printf 1 '(') << 1 ))\n          "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # A group in a later pipeline stage is a compound, so its failure is inside.
+        "true | { false; } || "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
     ],
     ids=[
         "after-and",
@@ -1043,6 +1088,17 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         "in-double-quoted-substitution",
         "after-and-after-pipeline-led-by-subshell-with-own-pipefail",
         "after-or-after-false-whose-redefining-function-was-replaced",
+        "after-or-after-false-defined-only-in-subshell",
+        "after-or-after-false-defined-only-in-multiline-substitution",
+        "after-or-after-false-defined-in-subshell-of-called-function",
+        "in-subshell-of-substitution-opened-with-double-paren",
+        "in-subshell",
+        "in-backtick-substitution-of-assignment",
+        "in-input-process-substitution",
+        "in-output-process-substitution",
+        "in-substitution-after-quoted-expansion",
+        "on-line-after-arithmetic-holding-quoted-paren",
+        "after-or-after-piped-group-ending-false-under-errexit",
     ],
 )
 def test_an_apply_joined_to_another_command_applies(tmp_path: Path, run: str) -> None:

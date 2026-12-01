@@ -34,7 +34,7 @@ APPLY = re.compile(
     r"|\S*terraform_apply_root\.sh\b(?!.*--check))"
 )
 APPLY_LEAD = re.compile(
-    r"\s*(?:(?:then|do|else|elif|if|while|until|!|\{)\s+|\(?[^\s()]+\)\s*"
+    r"\s*(?:(?:then|do|else|elif|if|while|until|!|\{)\s+|\(?[^\s()]+\)\s*|\(\s*"
     r"|case\s+(?:\"[^\"]*\"|'[^']*'|[^\s\"'])+\s+in\s+)"
 )
 #: A job's or step's `if:`, whitespace removed, that turns it off.
@@ -226,8 +226,12 @@ class _Frame:
     command: bool = False
     # Inside a `case`, between `in` or `;;` and the pattern's `)`.
     pattern: bool = False
-    # Open `${...}` expansions, whose `;` ends no command.
+    # Open `${...}` expansions, whose `;` ends no command, and those in `"..."`.
     braces: int = 0
+    quoted: int = 0
+    # A substitution in a `${x:+...}` operand, which may never expand: its commands
+    # are text of the enclosing one.
+    optional: bool = False
     # Inside `[[ ... ]]`, whose `&&` and `||` join tests, not commands.
     conditional: bool = False
     # Compounds open in a command bash skips, the subshells and substitutions open
@@ -251,8 +255,25 @@ class _Frame:
     branch: bool = False
     # Compounds and function bodies open on the line itself, run or skipped.
     depth: int = 0
-    # Each open compound's kind and whether its current body is known to run.
-    bodies: list[tuple[str, bool]] = field(default_factory=list)
+    # Each open compound's kind, whether its current body is known to run and
+    # whether it is piped into, and whether the last one closed was piped into.
+    bodies: list[tuple[str, bool, bool]] = field(default_factory=list)
+    piped_close: bool = False
+
+
+@dataclass
+class _Scope:
+    """What an open subshell changes only for itself: the options and definitions it
+    started with, back in force when it closes."""
+
+    errexit: bool
+    pipefail: bool
+    known: frozenset[str]
+    own: dict[str, frozenset[str]]
+    calls: dict[str, frozenset[str]]
+    defining: str | None
+    # Its `(` in the current command's text, None once a command in it ended.
+    start: int | None
 
 
 def _close(frames: list[_Frame]) -> _Frame:
@@ -263,49 +284,62 @@ def _close(frames: list[_Frame]) -> _Frame:
     return closed
 
 
-def _word_end(code: str, i: int, opened: list[int] | None = None) -> int:
+def _word_end(code: str, i: int, opened: list[list[int]] | None = None) -> int:
     """Where the shell word at *i* ends: each quote, `$(...)`, `${...}` and backtick
-    waits for its own closer; each command substitution's start goes to *opened*."""
+    waits for its own closer; each command substitution's [start, end] is *opened*."""
     closers: list[str] = []
+    # The *opened* span each closer ends, None for one closing no substitution.
+    spans: list[list[int] | None] = []
     opened = [] if opened is None else opened
     while i < len(code):
         ch, top = code[i], closers[-1] if closers else ""
+        start: int | None = None
         if top == "'" or (ch == "\\" and top != "'"):
             i += 1 if top == "'" else 2
             if top == "'" and ch == "'":
                 closers.pop()
+                spans.pop()
             continue
         if top and ch == top[-1]:
             closers.pop()
+            if span := spans.pop():
+                span[1] = i
+            i += 1
+            continue
         # Review note: `$(` and `${` inside `$'...'` or backticks are text here, so
         # `IFS=$'$('` is one word and the `read` after it is found.
-        elif top in ("`", "$'"):
-            pass
-        # `$'...'` ends at a `'` no backslash escapes, as in `$'it\'s'`.
-        elif code.startswith("$'", i) and _unquoted(closers):
-            closers.append("$'")
+        if top in ("`", "$'"):
             i += 1
+            continue
+        # `$'...'` ends at a `'` no backslash escapes, as in `$'it\'s'`.
+        if code.startswith("$'", i) and _unquoted(closers):
+            closer, i = "$'", i + 1
+        # `$((` is arithmetic only as a bare `((` is, else a subshell in a substitution.
         elif code.startswith(("$(", "${"), i):
-            closers.append(")" if code[i + 1] == "(" else "}")
-            opened += (
-                [i + 2]
-                if code.startswith("$(", i) and code[i + 2 : i + 3] != "("
-                else []
-            )
+            closer = ")" if code[i + 1] == "(" else "}"
+            if closer == ")" and not (
+                code.startswith("(", i + 2) and _arithmetic(code, i + 1)
+            ):
+                start = i + 2
             i += 1
         # `<(...)` and `>(...)` put a path into the word, but are text inside `"`.
         elif ch in "<>" and code.startswith("(", i + 1) and _unquoted(closers):
-            closers.append(")")
-            opened.append(i + 2)
-            i += 1
+            closer, start, i = ")", i + 2, i + 1
         # A `'` opens a quote except where a `"` holds it, as in `"${x:-'}"`.
         elif ch in '"`' or (ch == "'" and _unquoted(closers)):
-            closers.append(ch)
-            opened += [i + 1] if ch == "`" else []
+            closer, start = ch, i + 1 if ch == "`" else None
         elif top == ")" and ch == "(":
-            closers.append(")")
+            closer = ")"
         elif not top and (ch.isspace() or ch in ";&|()<>"):
             return i
+        else:
+            i += 1
+            continue
+        # A `${x:+$(cmd)}` operand may never expand, so it starts no command.
+        span = None if start is None or "}" in closers else [start, len(code)]
+        closers.append(closer)
+        spans.append(span)
+        opened += [span] if span else []
         i += 1
     return i
 
@@ -544,12 +578,17 @@ def _exits(frames: list[_Frame], kept: str, exempt: bool) -> bool:
 
 def _arithmetic(run: str, i: int) -> bool:
     """Whether the `((` at *i* opens arithmetic: its inner `(` closes right before a
-    `)`, else bash reads two subshells, as in `((cd a; x) && y)`."""
-    depth = 0
-    for k in range(i + 1, len(run)):
+    `)`, quotes and substitutions read whole, else bash reads two subshells."""
+    depth, k = 0, i + 1
+    while k < len(run):
+        # A word such as `$(printf '(')` holds no paren of the arithmetic's own.
+        if (end := _word_end(run, k)) > k:
+            k = end
+            continue
         depth += {"(": 1, ")": -1}.get(run[k], 0)
         if depth == 0:
             return run.startswith(")", k + 1)
+        k += 1
     return False
 
 
@@ -578,9 +617,18 @@ def _pattern_end(code: str, i: int) -> int | None:
 
 def _leading(code: str, pattern: bool) -> list[str]:
     """A command's leading reserved words (`if`, `then`, `{`, `fi`, `done` and the
-    like), past an `||`; *pattern* if a case pattern leads."""
+    like), past an `||`, then each later stage's, after a `|` mark if piped into."""
+    words = _stage_leading(code, 0, pattern)
+    for start, piped in _stages(code, _command_start(code, 0, pattern))[1:]:
+        later = _stage_leading(code, start, False)
+        # A function defined in a pipeline is defined apart from this shell.
+        words += ["|", *(w for w in later if w[:2] != "()")] if piped else later
+    return words
+
+
+def _stage_leading(code: str, i: int, pattern: bool) -> list[str]:
+    """The leading reserved words of the command at *i*, as `_leading` reads them."""
     words: list[str] = []
-    i = 0
     while True:
         # A case pattern (`for)`, `(a|b)`) is text, and a compound may follow it.
         if pattern and (patterned := _pattern_end(code, i)) is not None:
@@ -637,7 +685,7 @@ def _guard(
     elif (
         not (held or lead or inner)
         and words[:1] in (["elif"], ["else"])
-        and frame.bodies[-1:] == [("if", True)]
+        and [body[:2] for body in frame.bodies[-1:]] == [("if", True)]
     ):
         frame.held, frame.branch, held = 1, False, True
     elif (
@@ -673,23 +721,25 @@ def _bodies(
     """The status a compound the leading *words* close leaves: a group's, and an
     `if`'s whose taken branch is known, is *failed*; a function definition's is 0."""
     closer: bool | None = failed
-    function = False
+    function = piped = False
     for word in words:
-        top = frame.bodies[-1] if frame.bodies else ("", False)
-        if word.startswith("()"):
+        top = frame.bodies[-1] if frame.bodies else ("", False, False)
+        if word == "|":
+            piped = True
+        elif word.startswith("()"):
             function = True
-        elif word in ("if", "{"):
-            frame.bodies.append(("()" if function else word, True))
-            function = False
+        # Any compound after a function head is its body, as in `f() while ...`.
         elif word in COMPOUND_DEPTH and word not in CLOSERS:
-            frame.bodies.append((word, False))
+            kind = "()" if function else word
+            frame.bodies.append((kind, word in ("if", "{"), piped))
+            function = False
         # A branch is known to run after a condition known to succeed, or an `elif`
         # or `else` after every earlier condition is known to fail.
         elif top[0] == "if" and word in ("then", "elif", "else"):
             ran = top[1] and succeeded if word == "then" else top[1] or taken
-            frame.bodies[-1] = ("if", ran)
+            frame.bodies[-1] = ("if", ran, top[2])
         elif word in CLOSERS and frame.bodies:
-            kind, ran = frame.bodies.pop()
+            kind, ran, frame.piped_close = frame.bodies.pop()
             closer = False if kind == "()" else (failed if ran else None)
     return closer
 
@@ -722,9 +772,8 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
     # whether it failed where -e is ignored: before `&&` or `||`, or under `!`.
     succeeded = False
     exempt = False
-    # Each open subshell's starting options, back when it closes, and its `(` in `code`
-    # (None once a command in it ended); each closed one's span and its own pipefail.
-    scopes: list[tuple[bool, bool, int | None]] = []
+    # Each open subshell's scope, and each closed one's span and its own pipefail.
+    scopes: list[_Scope] = []
     spans: list[tuple[int, int, bool]] = []
     # The line a `set -e` shell exits before, after a failed command.
     exited: int | None = None
@@ -785,6 +834,8 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
                 if skipped
                 else _outcome(inner, False, closer, None, known, pipefail)
             )
+        # One in a `${x:+...}` operand may never run, so its status is unknown.
+        substituted = None if closed.optional else substituted
         if closed.split:
             head = (closed.outer + "x", len(code) + 1)
         failed = closed.failed
@@ -806,7 +857,7 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
         nested = len(frames) > 1
         # A definition runs only outside a function body, and a head after the first
         # is in its body, as in `f() { false() { :; }; }`.
-        outside = all(k != "()" for k, _ in frames[0].bodies)
+        outside = all(k != "()" for k, *_ in frames[0].bodies)
         # Until a command ends in its outermost `$(...)`, `code` starts with the outer
         # command, as in `if x=$(a; b)`, whose leading words open its compounds.
         outer = head is None and not (nested and frames[1].split)
@@ -815,17 +866,21 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
         if nested and head is None:
             subwords = _leading(command_text(), False)
             closer = _bodies(frames[-1], subwords, succeeded, False, failed)
-        lines.extend([kept] if code.strip() else [])
+        lines.extend([hidden(kept)] if code.strip() else [])
         if (code.strip() or operator != "\n") and not kept.lstrip().startswith("||"):
             text = command_text(masked(closer, leads))
             status = _outcome(text, leads, closer, substituted, known, pipefail)
             failed, succeeded = status is True, status is False
             # A compound that ends on such a failure ends exempt too, as in
-            # `{ false && :; }`, while a subshell exits on any failure.
-            negated = NEGATED.match(text, _last_pipeline(text, leads)[1])
-            closes = bool(set(words) & CLOSERS)
+            # `{ false && :; }`, while a subshell exits on any failure, and so does
+            # a compound in a pipeline of more, as in `{ false && :; } | false`.
+            stage, start = _last_pipeline(text, leads)
+            negated = NEGATED.match(text, start)
+            whole = stage == start and not frames[0].piped_close
+            closes = bool(set(words) & CLOSERS) and whole
             exempt = bool(exempt if closes else negated) or operator in ("&&", "||")
-            heads = [word for word in words if word.startswith("()")]
+            # A definition in a substitution runs in a child shell, not this one.
+            heads = [] if nested else [word for word in words if word.startswith("()")]
             if outside and heads:
                 known -= _redefined(heads[:1])
                 defining = heads[0][2:].split("(")[0].split()[-1]
@@ -838,20 +893,35 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
                 own[defining] |= _redefined(heads[outside:])
                 calls[defining] |= {name} - {""}
             # A `set` in a function body runs only when it is called.
-            if len(frames) == 1 and all(k != "()" for k, _ in frames[0].bodies):
+            if len(frames) == 1 and all(k != "()" for k, *_ in frames[0].bodies):
                 errexit, pipefail = _set_options(text, leads, errexit, pipefail)
             if operator in ("", "\n") and errexit and failed and exited is None:
                 exited = len(lines) if _exits(frames, kept, exempt) else None
         failed, succeeded = failed and not cleared, succeeded or cleared
-        scopes = [(on, piped, None) for on, piped, _ in scopes]
-        spans = []
+        for scope in scopes:
+            scope.start = None
+        spans, frames[0].piped_close = [], False
         ended()
+
+    def hidden(kept: str) -> str:
+        """*kept* as a skipped line when it is in a function body, which runs only
+        when called; an apply there counts nowhere."""
+        inside = any(k == "()" for f in frames for k, *_ in f.bodies)
+        return "|| " + kept if inside and not kept.lstrip().startswith("||") else kept
 
     while i < n:
         ch, frame = run[i], frames[-1]
         quote = frame.quote
+        # A substitution opened in a `${...}` operand may never run.
+        optional = frame.optional or frame.braces > 0 or frame.quoted > 0
         # An unquoted newline ends a command at any `$(` depth, since bash runs each
         # line inside one, and the heredocs opened in that frame follow it in turn.
+        if ch == "\n" and quote is None and frame.optional:
+            code, i = code + ch, i + 1
+            for heredoc in frame.heredocs:
+                i = _heredoc_end(run, i, *heredoc)
+            frame.heredocs = []
+            continue
         if ch == "\n" and quote is None:
             # A newline right after `||` keeps its list going, so the `||` stays, and
             # one after a lone `|` or `|&` keeps its pipeline going.
@@ -876,8 +946,9 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
             glued = -1 if joined else len(code)
             i += 2
             continue
-        if ch == "$" and quote is None and run.startswith("{", i + 1):
-            frame.braces += 1
+        if ch == "$" and quote in (None, '"') and run.startswith("{", i + 1):
+            frame.braces += quote is None
+            frame.quoted += quote is not None
             code, i = code + "${", i + 2
             continue
         if ch == "$" and quote is None and run.startswith("'", i + 1):
@@ -889,8 +960,9 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
         if ch == "$" and quote in (None, '"') and run.startswith("(", i + 1):
             frames.append(
                 _Frame(
-                    arithmetic=run.startswith("(", i + 2),
+                    arithmetic=run.startswith("(", i + 2) and _arithmetic(run, i + 1),
                     closer=")",
+                    optional=optional,
                     outer=status_text(),
                     failed=failed,
                     start=len(code) + 2,
@@ -912,6 +984,7 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
                     failed=failed,
                     start=len(code) + 2,
                     process=True,
+                    optional=optional,
                 )
             )
             code, i = code + run[i : i + 2], i + 2
@@ -938,6 +1011,7 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
                         outer=status_text(),
                         failed=failed,
                         start=len(code) + 1,
+                        optional=optional,
                     )
                 )
             code, i = code + ch, i + 1
@@ -947,6 +1021,8 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
         # so quote state carries across lines and such a step hides its apply from both.
         if quote:
             frame.quote = None if ch == quote[-1] else quote
+            brace = ch == "}" and frame.quoted > 0 and quote == '"'
+            frame.quoted = 0 if frame.quote is None else frame.quoted - brace
         elif ch in "'\"":
             frame.quote = ch
         elif ch == "}" and frame.braces:
@@ -956,15 +1032,27 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
             frame.pattern = False
         elif ch == "(" and not frame.pattern:
             frame.parens += 1
-            scopes += [(errexit, pipefail, len(code))] if len(frames) == 1 else []
+            if len(frames) == 1:
+                scopes.append(
+                    _Scope(
+                        errexit,
+                        pipefail,
+                        known,
+                        dict(own),
+                        dict(calls),
+                        defining,
+                        len(code),
+                    )
+                )
         elif ch == ")" and frame.parens:
             frame.parens -= 1
             if len(frames) == 1 and scopes:
-                *outer_options, start = scopes.pop()
+                scope = scopes.pop()
                 # A function head's empty `()` is no subshell.
-                if start is None or code[start + 1 :].strip():
-                    spans.append((start or 0, len(code) + 1, pipefail))
-                errexit, pipefail = outer_options
+                if scope.start is None or code[scope.start + 1 :].strip():
+                    spans.append((scope.start or 0, len(code) + 1, pipefail))
+                errexit, pipefail, known = scope.errexit, scope.pipefail, scope.known
+                own, calls, defining = scope.own, scope.calls, scope.defining
         # Inside an open `case`, an unpaired `)` ends a pattern, not the substitution.
         elif ch == ")" and frame.closer == ")" and not frame.cases:
             glued = -1 if close().command else len(code) + 1
@@ -1024,6 +1112,7 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
             quote is None
             and not frame.arithmetic
             and not frame.braces
+            and not frame.optional
             and (ch == ";" or run.startswith(("&&", "||"), i))
             and not (frame.conditional and ch != ";")
         ):
@@ -1039,7 +1128,7 @@ def _commands(run: str, errexit: bool = False, pipefail: bool = False) -> list[s
             continue
         code += ch
         i += 1
-    lines += [_guard(frames, code, failed)[0]] if code.strip() else []
+    lines += [hidden(_guard(frames, code, failed)[0])] if code.strip() else []
     # Nothing after a command `set -e` exits on runs.
     if exited is not None:
         lines[exited:] = [
@@ -1258,18 +1347,19 @@ def _line_applies(line: str) -> bool:
     a skipped line (`|| ...`) runs none."""
     if line.lstrip().startswith("||"):
         return False
-    return any(_apply_at(line, start) for start in _starts(line))
+    return any(_apply_at(line[:end], start) for start, end in _starts(line))
 
 
-def _starts(line: str) -> list[int]:
-    """Where each command on *line* starts: each in its pipeline, and each first in a
-    `$(...)`, backtick or `<(...)`, which bash runs, as in `X=$(terraform apply)`."""
-    opened: list[int] = []
+def _starts(line: str) -> list[tuple[int, int]]:
+    """Where each command on *line* starts and where its text ends: each in its
+    pipeline, and in a `$(...)`, backtick or `<(...)`, up to its closer."""
+    opened = [[0, len(line)]]
     i = 0
     while i < len(line):
-        end = _word_end(line, i, opened)
-        i = max(end, i + 1)
-    return [start for at in [0, *opened] for start, _ in _stages(line, at)]
+        i = max(_word_end(line, i, opened), i + 1)
+    # Review note: a pipeline inside a substitution ends at its closer, so the text
+    # after `echo "$(true) | terraform apply"` stays quoted and runs nothing.
+    return [(start, end) for at, end in opened for start, _ in _stages(line[:end], at)]
 
 
 def _apply_root_names(line: str) -> set[str]:
@@ -1277,7 +1367,7 @@ def _apply_root_names(line: str) -> set[str]:
     `terraform_apply_root.sh "$root"`, never from another command in its pipeline."""
     if line.lstrip().startswith("||"):
         return set()
-    applies = [_apply_at(line, start) for start in _starts(line)]
+    applies = [_apply_at(line[:end], start) for start, end in _starts(line)]
     roots = [
         VARIABLE_ROOT.match(line, apply.end() - len(APPLY_SCRIPT))
         for apply in applies
