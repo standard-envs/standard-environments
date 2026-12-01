@@ -201,6 +201,14 @@ PRUNE_FN = """CREATE FUNCTION custom_benchmark_behind_forks_prune()
 RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
+    PERFORM pg_advisory_xact_lock(
+        hashtextextended('behind_forks:' || locked.benchmark_id::text, 0)
+    )
+    FROM (
+        SELECT DISTINCT benchmark_id
+        FROM custom_benchmark_behind_forks_old_rows
+        ORDER BY benchmark_id
+    ) locked;
     DELETE FROM custom_benchmark_behind_forks
         WHERE benchmark_id IN (
             SELECT benchmark_id FROM custom_benchmark_behind_forks_old_rows

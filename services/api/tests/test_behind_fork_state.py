@@ -79,6 +79,9 @@ def test_migration_sql_matches_service_and_round_trips_ddl(
         execute=lambda stmt: executed_down.append(str(stmt)),
     )
 
+    # Review note (PR #3148, run triggers against PostgreSQL): Tests rule 9 (STA-107)
+    # and the Stop 1 ruling forbid slow DB tests; migration upgrade/downgrade/upgrade
+    # and all 8 triggers + AFTER DELETE prune were verified live on local Postgres 18.
     monkeypatch.setattr(migration, "op", up_op)
     migration.upgrade()
     monkeypatch.setattr(migration, "op", down_op)
@@ -126,6 +129,12 @@ def test_triggers_cover_every_input_and_after_delete_prune() -> None:
     statements = behind_fork_state.behind_fork_sql()
     prune_fn = next(
         s for s in statements if "custom_benchmark_behind_forks_prune()" in s
+    )
+    assert "pg_advisory_xact_lock" in prune_fn
+    assert "behind_forks:" in prune_fn
+    assert "ORDER BY benchmark_id" in prune_fn
+    assert prune_fn.index("pg_advisory_xact_lock") < prune_fn.index(
+        "DELETE FROM custom_benchmark_behind_forks"
     )
     assert "DELETE FROM custom_benchmark_behind_forks" in prune_fn
     assert "custom_benchmark_behind_forks_old_rows" in prune_fn

@@ -204,3 +204,56 @@ it("serves useBehindForksSummary from Zero for the owner and falls back to REST 
   await waitFor(/** Wait for REST fallback when Zero row lacks behindForks. */ () => expect(hook.result.current.data).toBe(true));
   expect(fetchSummary).toHaveBeenCalledTimes(1);
 });
+
+it("hides stale cached REST summary and forces a fresh fetch when Zero disconnects or revokes within staleTime", /** Verify Zero exit/revocation hides pre-Zero cached REST state and bypasses staleTime. */ async () => {
+  const benchmarkId = "5d0c1e2f-0000-4000-8000-00000000c0de";
+  let resolveFresh!: (value: boolean) => void;
+  const freshPromise = new Promise<boolean>(/** Capture resolver for the post-Zero fresh REST read. */ (resolve) => {
+    resolveFresh = resolve;
+  });
+  const fetchSummary = vi
+    .spyOn(customBenchmarksApi, "fetchBehindForksSummary")
+    .mockResolvedValueOnce(true)
+    .mockReturnValueOnce(freshPromise);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 30_000 } },
+  });
+  /** Provide query cache wrapper with 30s staleTime matching production. */
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  }
+
+  // Step 1: REST caches true while Zero is absent.
+  zeroBenchmarkMock.value = undefined;
+  const hook = renderHook(
+    /** Render `useBehindForksSummary` across REST -> Zero -> revoked fallback. */
+    () => useBehindForksSummary("owner-1", benchmarkId, true),
+    { wrapper: Wrapper },
+  );
+  await waitFor(/** Wait for initial REST cache fill. */ () => expect(hook.result.current.data).toBe(true));
+  expect(fetchSummary).toHaveBeenCalledTimes(1);
+
+  // Step 2: Zero delivers false.
+  zeroBenchmarkMock.value = zeroCustomBenchmark({
+    benchmarkId,
+    ownerId: "owner-1",
+    behindForks: { ownerId: "owner-1", hasUpdates: false },
+  });
+  hook.rerender();
+  expect(hook.result.current.data).toBe(false);
+
+  // Step 3: Zero is revoked within 30s staleTime; cached true must stay hidden and a fresh fetch must run.
+  zeroBenchmarkMock.value = { zeroReadRevokedAt: Date.now() };
+  hook.rerender();
+  expect(hook.result.current.data).toBeUndefined();
+  expect(hook.result.current.isPending).toBe(true);
+  await waitFor(/** Wait for fresh post-revocation REST fetch bypassing staleTime. */ () => expect(fetchSummary).toHaveBeenCalledTimes(2));
+  expect(hook.result.current.data).toBeUndefined();
+
+  await act(/** Resolve the fresh REST read to false. */ async () => {
+    resolveFresh(false);
+    await freshPromise;
+  });
+  await waitFor(/** Wait for fresh REST answer to replace pending state. */ () => expect(hook.result.current.data).toBe(false));
+  expect(hook.result.current.isPending).toBe(false);
+});

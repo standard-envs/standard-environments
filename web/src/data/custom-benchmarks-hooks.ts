@@ -9,8 +9,8 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { useZeroCustomBenchmark, type ZeroCustomBenchmark } from "@/lib/zero-reads";
 
+import { behindForksKeys, useBehindForksSummary } from "./behind-forks-hooks";
 import {
-  fetchBehindForksSummary,
   fetchCommunityBenchmarks,
   fetchCustomBenchmark,
   fetchCustomBenchmarkMembers,
@@ -35,10 +35,8 @@ export const customBenchmarkKeys = {
   detail: (devUserId: string, benchmarkId: string) => ["custom-benchmarks", devUserId, benchmarkId] as const,
   members: (devUserId: string, benchmarkId: string) =>
     ["custom-benchmarks", devUserId, benchmarkId, "members"] as const,
-  behindForks: (devUserId: string, benchmarkId: string) =>
-    ["custom-benchmarks", devUserId, benchmarkId, "behind-forks"] as const,
-  behindForksSummary: (devUserId: string, benchmarkId: string) =>
-    [...customBenchmarkKeys.behindForks(devUserId, benchmarkId), "summary"] as const,
+  behindForks: behindForksKeys.list,
+  behindForksSummary: behindForksKeys.summary,
   rounds: (devUserId: string, benchmarkId: string) =>
     ["custom-benchmarks", devUserId, benchmarkId, "rounds"] as const,
   leaderboard: (devUserId: string, benchmarkId: string) =>
@@ -854,41 +852,7 @@ export function useCustomBenchmark(devUserId: string, benchmarkId: string, readE
   };
 }
 
-/** Checks only whether the owner's header should offer Update all, reading Zero when available. */
-export function useBehindForksSummary(devUserId: string, benchmarkId: string, enabled: boolean) {
-  const zeroRaw = useZeroCustomBenchmark(benchmarkId, enabled);
-  const zeroPending = enabled && zeroRaw === ZERO_PENDING;
-  const zeroRow = enabled && zeroRaw && zeroRaw !== ZERO_PENDING && !isZeroRevoked(zeroRaw) ? zeroRaw : undefined;
-  const zeroBehind = zeroRow?.behindForks != null && zeroRow.behindForks.ownerId === devUserId
-    ? zeroRow.behindForks.hasUpdates
-    : undefined;
-  const query = useQuery({
-    queryKey: customBenchmarkKeys.behindForksSummary(devUserId, benchmarkId),
-    enabled: enabled && !zeroPending && zeroBehind === undefined,
-    retry: false,
-    queryFn: ({ signal }) => fetchBehindForksSummary(benchmarkId, signal),
-  });
-  if (zeroBehind !== undefined) {
-    return {
-      ...query,
-      data: zeroBehind,
-      isPending: false as const,
-      isLoading: false as const,
-      isError: false as const,
-      error: null,
-      status: "success" as const,
-    };
-  }
-  if (zeroPending) {
-    return {
-      ...query,
-      data: undefined,
-      isPending: true as const,
-      isLoading: true as const,
-    };
-  }
-  return query;
-}
+export { useBehindForksSummary };
 
 /** Every member, paged through: saving an order posts the full list. */
 export function useCustomBenchmarkMembers(

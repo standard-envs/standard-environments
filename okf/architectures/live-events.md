@@ -492,7 +492,7 @@ row (`owner_id`, `has_updates = false`) and append benchmark asks to `behind_for
 the writer's commit, whose `AFTER INSERT` trigger sends `queue:behind-forks` on
 `ge_live_changes`. The table holds no foreign key on `custom_benchmarks` to avoid
 `FOR KEY SHARE` locks during task and share writes; an `AFTER DELETE ON custom_benchmarks`
-trigger prunes deleted rows. The worker's control consumer `behind_fork_asks` wakes on
+trigger shares the refresh advisory lock in id order and prunes deleted rows. The worker's control consumer `behind_fork_asks` wakes on
 `queue:behind-forks` through `serve_asks` (with no timer), recomputes `has_behind_forks`
 for each asked benchmark's owner under an advisory lock in id order, upserts
 `(owner_id, has_updates)` only when changed, and deletes the asks read in one commit. Nothing
