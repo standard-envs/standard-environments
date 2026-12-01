@@ -1,0 +1,77 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-114-review-followups"
+  at: "2026-12-01T06:29:23.295956Z"
+  kind: reread
+  status: pass
+  method: "Read the passage each declined-finding comment sits after (ui-lab-consoles Runs section, run-submission GET /trials all_versions paragraph, docs-authoring workbench-runs-p entry) against the note's own text; the rest of each note was not re-read."
+  details: "Added a comment-only note in each that the 'timeless language' review line is a plugin checklist, not a repo rule; no described behavior changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-114-review-followups"
+  at: "2026-12-01T06:29:23.295956Z"
+  kind: reread
+  status: pass
+  method: "Read the passage each declined-finding comment sits after (ui-lab-consoles Runs section, run-submission GET /trials all_versions paragraph, docs-authoring workbench-runs-p entry) against the note's own text; the rest of each note was not re-read."
+  details: "Added a comment-only note in each that the 'timeless language' review line is a plugin checklist, not a repo rule; no described behavior changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-114-review-followups"
+  at: "2026-12-01T06:29:23.295956Z"
+  kind: reread
+  status: pass
+  method: "Read the passage each declined-finding comment sits after (ui-lab-consoles Runs section, run-submission GET /trials all_versions paragraph, docs-authoring workbench-runs-p entry) against the note's own text; the rest of each note was not re-read."
+  details: "Added a comment-only note in each that the 'timeless language' review line is a plugin checklist, not a repo rule; no described behavior changed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-114-review-followups"
+  at: "2026-12-01T06:29:24.635198Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only. Searched each note for GET /trials, task_version, all_versions, fetchTaskRuns, TrialRead, trialWireSchema, workbench-runs-p and Runs section; the hits in campaigns, temporal-orchestration and run-outcome-classification concern other reads (campaign comparison, attestation history, GET /trials/{id}) and none states what this change touched; the notes were not read in full."
+  details: "Two code comments, two test lines and an HTML comment in three notes changed; nothing these notes say changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-114-review-followups"
+  at: "2026-12-01T06:29:24.635198Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only. Searched each note for GET /trials, task_version, all_versions, fetchTaskRuns, TrialRead, trialWireSchema, workbench-runs-p and Runs section; the hits in campaigns, temporal-orchestration and run-outcome-classification concern other reads (campaign comparison, attestation history, GET /trials/{id}) and none states what this change touched; the notes were not read in full."
+  details: "Two code comments, two test lines and an HTML comment in three notes changed; nothing these notes say changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-114-review-followups"
+  at: "2026-12-01T06:29:24.635198Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only. Searched each note for GET /trials, task_version, all_versions, fetchTaskRuns, TrialRead, trialWireSchema, workbench-runs-p and Runs section; the hits in campaigns, temporal-orchestration and run-outcome-classification concern other reads (campaign comparison, attestation history, GET /trials/{id}) and none states what this change touched; the notes were not read in full."
+  details: "Two code comments, two test lines and an HTML comment in three notes changed; nothing these notes say changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-114-review-followups"
+  at: "2026-12-01T06:29:24.635198Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only. Searched each note for GET /trials, task_version, all_versions, fetchTaskRuns, TrialRead, trialWireSchema, workbench-runs-p and Runs section; the hits in campaigns, temporal-orchestration and run-outcome-classification concern other reads (campaign comparison, attestation history, GET /trials/{id}) and none states what this change touched; the notes were not read in full."
+  details: "Two code comments, two test lines and an HTML comment in three notes changed; nothing these notes say changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-114-review-followups"
+  at: "2026-12-01T06:29:24.635198Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only. Searched each note for GET /trials, task_version, all_versions, fetchTaskRuns, TrialRead, trialWireSchema, workbench-runs-p and Runs section; the hits in campaigns, temporal-orchestration and run-outcome-classification concern other reads (campaign comparison, attestation history, GET /trials/{id}) and none states what this change touched; the notes were not read in full."
+  details: "Two code comments, two test lines and an HTML comment in three notes changed; nothing these notes say changed."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/sta-114-review-followups"
+  at: "2026-12-01T06:29:24.635198Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only. Searched each note for GET /trials, task_version, all_versions, fetchTaskRuns, TrialRead, trialWireSchema, workbench-runs-p and Runs section; the hits in campaigns, temporal-orchestration and run-outcome-classification concern other reads (campaign comparison, attestation history, GET /trials/{id}) and none states what this change touched; the notes were not read in full."
+  details: "Two code comments, two test lines and an HTML comment in three notes changed; nothing these notes say changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-114-review-followups"
+  at: "2026-12-01T06:29:24.635198Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only. Searched each note for GET /trials, task_version, all_versions, fetchTaskRuns, TrialRead, trialWireSchema, workbench-runs-p and Runs section; the hits in campaigns, temporal-orchestration and run-outcome-classification concern other reads (campaign comparison, attestation history, GET /trials/{id}) and none states what this change touched; the notes were not read in full."
+  details: "Two code comments, two test lines and an HTML comment in three notes changed; nothing these notes say changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-114-review-followups"
+  at: "2026-12-01T06:29:24.635198Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only. Searched each note for GET /trials, task_version, all_versions, fetchTaskRuns, TrialRead, trialWireSchema, workbench-runs-p and Runs section; the hits in campaigns, temporal-orchestration and run-outcome-classification concern other reads (campaign comparison, attestation history, GET /trials/{id}) and none states what this change touched; the notes were not read in full."
+  details: "Two code comments, two test lines and an HTML comment in three notes changed; nothing these notes say changed."

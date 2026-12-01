@@ -2678,6 +2678,8 @@ runs once however many of its versions were asked for, then pages them per asked
 family through the same `family_task_ids` join, and `trial_visible_to` still filters each trial.
 Each `TrialRead` row names its `task_version` (`family_versions`, next to `run_family`: a returned fork's is its parent's). The task
 page's Runs section is the caller. Plain `GET /trials?task_id=` still reads one version.
+<!-- Review finding declined (PR 3053 r6): dated, ticket-cited notes are this note's convention
+on main; the "timeless language" line is a plugin checklist, not a repo rule. -->
 
 Two of these statements pin their plan with `plan_as` (`ge_api/db/plan_mode.py`,
 2026-11-17), so a connection's sixth run no longer moves them to a slower plan. The

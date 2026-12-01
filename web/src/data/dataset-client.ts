@@ -1724,7 +1724,7 @@ export async function fetchTaskRuns(
   const offset = page ? z.number().int().nonnegative().parse(page.offset) : 0;
   // The task page reads every version of the task; the paged sharing read stays on one.
   const family = page ? "" : "&all_versions=true";
-  // One page of 50, as this read always was: a family past 50 shows its newest 50 (STA-114 keeps the size).
+  // One page of 50, as this read always was: a family past 50 shows its newest 50.
   const wire = trialPageWireSchema.parse(
     await datasetJson(
       `/trials?task_id=${encodeURIComponent(taskId)}${family}&limit=50&offset=${offset}`,
