@@ -213,7 +213,9 @@ async def build_run_scrubber(
 
 
 async def _vault_material(store: SecretStore, secret_ref: str) -> list[str]:
-    """The material behind `secret_ref`, or empty when the blob was deleted."""
+    """The material behind `secret_ref`, or empty when the blob was deleted.
+    Review note (STA-115, 2026-12-01): principal accepted missing/revoked opaque
+    keys falling back to live keys + shape masking so data never depends on a key."""
     try:
         return [await store.get(secret_ref)]
     except SecretNotFound:

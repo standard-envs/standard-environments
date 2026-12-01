@@ -250,6 +250,17 @@ def current_display(
     )
 
 
+def preserved_ready_display(row: TrialDisplayProjection | None) -> bool:
+    """Whether *row* is a ready saved transcript on current projector/scrub rules."""
+    return bool(
+        row
+        and row.state == "ready"
+        and row.metadata_document is not None
+        and row.projector_version == PROJECTOR_VERSION
+        and row.scrub_version == SCRUB_VERSION
+    )
+
+
 async def read_display(
     session: AsyncSession, principal: Principal, trial_id: UUID, path: str
 ) -> dict[str, Any] | None:
@@ -266,6 +277,8 @@ async def read_display(
         .with_for_update(read=True)
     )
     if not current_display(row, *loaded):
+        if preserved_ready_display(row):
+            return projection_response(row)
         root = await session.get(TrialDisplayProjection, (trial_id, DEFAULT_ARTIFACT))
         if row is None and current_display(root, *loaded):
             preparing = await session.scalar(
@@ -456,7 +469,11 @@ async def save_trial_display(
                 and current_row.projector_version == PROJECTOR_VERSION
                 and current_row.scrub_version == SCRUB_VERSION
             ):
-                # Preserve saved metadata/chunks without falsifying source_revision.
+                # Restore saved copy to ready without falsifying source_revision.
+                if current_row.state != "ready":
+                    current_row.state = "ready"
+                    current_row.reason = None
+                    await session.commit()
                 continue
             metadata, chunks, total = content if content is not None else (None, [], 0)
             stored_bytes = await session.scalar(
@@ -545,5 +562,4 @@ async def retry_display(
     if row and row.state != "ready":
         row.state = "pending"
         row.reason = None
-        row.metadata_document = None
     return projection_response(None)

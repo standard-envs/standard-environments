@@ -125,18 +125,27 @@ async def _record_failure(
     elif trial_id:
         loaded = await finished_trial(session, trial_id, lock=True)
         if loaded:
-            existing_saved = await session.scalar(
-                sa.select(TrialDisplayProjection.trial_id)
-                .where(
-                    TrialDisplayProjection.trial_id == trial_id,
-                    sa.or_(
-                        TrialDisplayProjection.state == "ready",
-                        TrialDisplayProjection.metadata_document.is_not(None),
-                    ),
+            saved_rows = list(
+                await session.scalars(
+                    sa.select(TrialDisplayProjection).where(
+                        TrialDisplayProjection.trial_id == trial_id,
+                        sa.or_(
+                            TrialDisplayProjection.state == "ready",
+                            TrialDisplayProjection.metadata_document.is_not(None),
+                        ),
+                    )
                 )
-                .limit(1)
             )
-            if existing_saved is not None:
+            if saved_rows:
+                for saved in saved_rows:
+                    if (
+                        saved.state != "ready"
+                        and saved.metadata_document is not None
+                        and saved.projector_version == TRIAL_PROJECTOR_VERSION
+                        and saved.scrub_version == SCRUB_VERSION
+                    ):
+                        saved.state = "ready"
+                        saved.reason = None
                 return
             source = source_revision(*loaded)
             await session.execute(

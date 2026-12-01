@@ -299,9 +299,45 @@ async def test_failed_prep_and_non_purge_updates_never_delete_a_ready_transcript
             sa.select(TrialDisplayChunk).where(TrialDisplayChunk.trial_id == trial_id)
         )
     )
+    # Calling /display/retry on a pending saved row keeps its metadata and chunks.
+    retry_resp = await client.post(
+        f"/trials/{trial_id}/display/retry", headers=as_user(RUNNER)
+    )
+    assert retry_resp.status_code == 200, retry_resp.text
+    row = await session.get(
+        TrialDisplayProjection,
+        (trial_id, trial_display.DEFAULT_ARTIFACT),
+        populate_existing=True,
+    )
+    assert row is not None and row.state == "pending"
+    assert row.metadata_document is not None
+
     # Missing trajectory for a newer source never stamps the new source_revision
-    # onto the older artifacts' saved transcript, and _record_failure keeps it.
+    # onto the older artifacts' saved transcript, restores state='ready' so REST
+    # and Zero keep serving it, and _record_failure keeps it readable too.
     await trial_display.save_trial_display(session, trial_id, secrets)
+    row = await session.get(
+        TrialDisplayProjection,
+        (trial_id, trial_display.DEFAULT_ARTIFACT),
+        populate_existing=True,
+    )
+    assert row is not None and row.state == "ready"
+    assert row.source_revision == rev_before_source_change
+    assert row.metadata_document is not None
+    rest_after = await client.get(
+        f"/trials/{trial_id}/display", headers=as_user(RUNNER)
+    )
+    assert rest_after.status_code == 200 and rest_after.json()["state"] == "ready"
+    chunks_after = await client.get(
+        f"/trials/{trial_id}/display/chunks",
+        params={"revision": rest_after.json()["revision"]},
+        headers=as_user(RUNNER),
+    )
+    assert chunks_after.status_code == 200 and chunks_after.json()["chunks"]
+
+    # _record_failure on a pending saved row also restores ready without deleting.
+    row.state = "pending"
+    await session.commit()
     await display_preparation._record_failure(session, None, trial_id)
     await session.commit()
     row = await session.get(
@@ -309,12 +345,27 @@ async def test_failed_prep_and_non_purge_updates_never_delete_a_ready_transcript
         (trial_id, trial_display.DEFAULT_ARTIFACT),
         populate_existing=True,
     )
-    assert row is not None and row.source_revision == rev_before_source_change
-    assert row.metadata_document is not None
+    assert row is not None and row.state == "ready"
+    assert row.source_revision == rev_before_source_change
     assert list(
         await session.scalars(
             sa.select(TrialDisplayChunk).where(TrialDisplayChunk.trial_id == trial_id)
         )
+    )
+
+    # Updating harbor_payload on a succeeded trial with NULL finished_at still
+    # enqueues display preparation so a flipped pending row is never stranded.
+    null_fin_trial = await _run(session, tmp_path, task=task)
+    assert null_fin_trial.finished_at is None
+    null_fin_trial.harbor_payload = {"updated_without_finished_at": True}
+    await session.commit()
+    assert (
+        await session.scalar(
+            sa.select(DisplayProjectionJob).where(
+                DisplayProjectionJob.trial_id == null_fin_trial.trial_id
+            )
+        )
+        is not None
     )
 
     # Admin run_purge (purged_at) is the one deletion that removes it.
