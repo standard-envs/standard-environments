@@ -15,13 +15,20 @@ test("the security policy is built at /security-policy/ with its sections and re
   assert.match(html, /<h1[^>]*>Security policy<\/h1>/);
   const toc = html.match(/<nav\b[^>]*aria-labelledby="policy-toc-heading"[^>]*>[\s\S]*?<\/nav>/)?.[0] ?? "";
   assert.ok(toc, "security policy table of contents was not built");
-  assert.ok([...toc.matchAll(/<a\b[^>]*>/g)].every(([anchor]) => /class="button"/.test(anchor)), "table of contents links are not visibly styled as buttons");
+  for (const [anchor] of toc.matchAll(/<a\b[^>]*>/g)) {
+    assert.ok(/class="button"/.test(anchor), "table of contents links are not visibly styled as buttons");
+  }
   const prose = html.match(/<div class="prose"[^>]*>[\s\S]*?<\/div>/)?.[0] ?? "";
   assert.ok(prose, "security policy body was not built");
-  const contentLinks = [...prose.matchAll(/<a\b[^>]*>/g)].map(([anchor]) => anchor);
-  assert.ok(contentLinks.some(anchor => /href="mailto:info@standardenvs\.com"/.test(anchor)), "policy body has no reporting email link");
-  assert.ok(contentLinks.some(anchor => /href="\/contact\/"/.test(anchor)), "policy body has no general contact link");
-  assert.ok(contentLinks.every(anchor => /class="button"/.test(anchor)), "policy body links are not visibly styled as buttons");
+  let hasReportLink = false;
+  let hasContactLink = false;
+  for (const [anchor] of prose.matchAll(/<a\b[^>]*>/g)) {
+    assert.ok(/class="button"/.test(anchor), "policy body links are not visibly styled as buttons");
+    hasReportLink ||= /href="mailto:info@standardenvs\.com"/.test(anchor);
+    hasContactLink ||= /href="\/contact\/"/.test(anchor);
+  }
+  assert.ok(hasReportLink, "policy body has no reporting email link");
+  assert.ok(hasContactLink, "policy body has no general contact link");
   for (const [id, heading] of [
     ["introduction", "Introduction"],
     ["reporting", "Reporting a security issue"],
@@ -45,11 +52,18 @@ test("the security policy is built at /security-policy/ with its sections and re
 });
 
 test("every built public footer outside the legal pages links to the security policy", /** Keeps the policy reachable from public pages without self-linking legal pages. */ () => {
-  const pages = readdirSync(site.out, { recursive: true }).filter(file => file.endsWith(".html"));
-  const footers = pages.filter(file => /<footer\b/.test(readBuilt(site.out, file)));
+  const pages = [];
+  for (const file of readdirSync(site.out, { recursive: true })) {
+    if (file.endsWith(".html")) pages.push(file);
+  }
+  const footers = [];
+  for (const file of pages) {
+    if (/<footer\b/.test(readBuilt(site.out, file))) footers.push(file);
+  }
   assert.ok(footers.length >= 4, `only ${footers.length} built pages have a footer`);
   const legalPages = new Set(["terms/index.html", "security-policy/index.html"]);
-  for (const file of footers.filter(page => !legalPages.has(page))) {
+  for (const file of footers) {
+    if (legalPages.has(file)) continue;
     const footer = readBuilt(site.out, file).match(/<footer\b[^>]*>[\s\S]*?<\/footer>/)?.[0] ?? "";
     assert.ok(/href="\/security-policy\/"/.test(footer), `${file} footer does not link to /security-policy/`);
   }
