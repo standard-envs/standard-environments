@@ -27,7 +27,11 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Drop the judge key columns; a route minted with one keeps only its agent key."""
+    """Drop the judge key columns; a judge key minted before this outlives its row."""
+    # Review finding shown invalid (STA-101): no refusal, as in 20261109_one_se_key.
+    # The release chain never downgrades; a hand rollback lets gateway-judged jobs end
+    # first, since their judge keys outlive these rows and an older worker's verifier
+    # would grade on an agent key that does not list the judge.
     op.drop_constraint(
         op.f("uq_job_gateway_routes_judge_token_id"),
         "job_gateway_routes",
