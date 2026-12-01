@@ -1586,6 +1586,49 @@ async def test_reconcile_cancels_lost_leases_even_when_reservation_listing_fails
     assert ghost_name in h.batch.cancelled
 
 
+async def test_reconcile_lazily_resolves_reservation_and_secret_only_owners(
+    tmp_path: Path,
+) -> None:
+    """Reservations and secrets with no listed live Batch job still resolve ownership
+    lazily and clean up known leaks while leaving foreign resources untouched."""
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    res_only = h.spec()
+    await h.launch(res_only)
+    h.batch.set_state(h.job_name(res_only.job_id, BatchPhase.AGENT), SUCCEEDED)
+    h.secrets.payloads.pop(f"ge-job-{res_only.job_id}", None)
+
+    sec_only = h.spec()
+    await h.launch(sec_only)
+    h.batch.set_state(h.job_name(sec_only.job_id, BatchPhase.AGENT), SUCCEEDED)
+    h.reservations.held.pop(
+        f"{batch_job_id(sec_only.job_id, BatchPhase.AGENT)}-res", None
+    )
+
+    foreign = h.spec()
+    await h.launch(foreign)
+    h.batch.set_state(h.job_name(foreign.job_id, BatchPhase.AGENT), SUCCEEDED)
+
+    looked_up: list[set[UUID]] = []
+    known_ids = {res_only.job_id, sec_only.job_id}
+
+    async def lookup(ids: set[UUID]) -> set[UUID]:
+        """Record resource-only lookups and return known terminal owners."""
+        looked_up.append(set(ids))
+        return {job_id for job_id in ids if job_id in known_ids}
+
+    report = await h.runner.reconcile([], lookup, live_only=True)
+
+    assert looked_up == [{res_only.job_id, foreign.job_id}, {sec_only.job_id}]
+    assert report.released_reservations == [
+        f"{batch_job_id(res_only.job_id, BatchPhase.AGENT)}-res"
+    ]
+    assert report.deleted_secrets == [f"ge-job-{sec_only.job_id}"]
+    assert f"{batch_job_id(foreign.job_id, BatchPhase.AGENT)}-res" in (
+        h.reservations.held
+    )
+    assert f"ge-job-{foreign.job_id}" in h.secrets.payloads
+
+
 async def test_google_batch_list_jobs_reads_regions_concurrently() -> None:
     """`GoogleBatchClient.list_jobs` queries candidate regions in parallel."""
     import threading
