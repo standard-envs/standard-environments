@@ -38,10 +38,11 @@ OFF = {"false", "${{false}}"}
 #: The terraform job's registry listing and its output: a file, or (no group) a pipe.
 LISTED = re.compile(r"terraform_roots\.py deploy\s*(?:>\s*(\S+)|\|)")
 #: The apply script given a shell variable as its whole root, as a loop over a listing
-#: does: `${roots[0]}` names an element, but `${root%/*}` and `"$root/sub"` fit neither.
+#: does: `${roots[0]}` names an element, but `${root%/*}` and `"$root x"` fit neither.
 VARIABLE_ROOT = re.compile(
-    r'terraform_apply_root\.sh\s+"?\$(?:\{([A-Za-z_]\w*(?:\[[^]}]*\])?)\}|([A-Za-z_]\w*))'
-    r'(?="?(?:[\s;&|)<>]|$))'
+    r"terraform_apply_root\.sh\s+(?P<quote>\")?"
+    r"\$(?:\{(?P<braced>[A-Za-z_]\w*(?:\[[^]}]*\])?)\}|(?P<bare>[A-Za-z_]\w*))"
+    r"(?(quote)\")(?=[\s;&|)<>]|$)"
 )
 #: A `while ... read` loop's opener with the rest of its line after the first `read`,
 #: and its `done` with the file it reads, if any.
@@ -119,8 +120,10 @@ COMPOUND_DEPTH = {
 }
 #: One word, or an `||`, at the start of a command.
 LEADING_WORD = re.compile(r"\s*(\|\||[^\s;&|()<>]+)")
-#: A case pattern through its `)`, where `esac` would close the case instead.
-CASE_PATTERN = re.compile(r"\s*(?!esac(?![^\s;&|()<>]))\(?[^)]*\)")
+#: A case pattern through its first unquoted `)`, where `esac` would close the case.
+CASE_PATTERN = re.compile(
+    r"(?!\s*esac(?![^\s;&|()<>]))\s*\(?(?:'[^']*'|\"[^\"]*\"|\\.|[^)'\"\\])*\)"
+)
 #: The `WORD in` after `case`, before its first pattern.
 CASE_HEAD = re.compile(r"\s*(?:'[^']*'|\"[^\"]*\"|[^\s;&|()<>])+\s+in(?![^\s;&|()<>])")
 #: An HCL heredoc opener inside an expression, its body starting on the next line.
@@ -578,7 +581,7 @@ def _applies_listing(lines: list[str], roots: list[str]) -> bool:
             done = DONE.match(later)
             if done is None:
                 root = VARIABLE_ROOT.search(later)
-                named = root and (root[1] or root[2])
+                named = root and (root["braced"] or root["bare"])
                 applies |= bool(APPLY.search(later) and named in names)
             elif applies and done.group(1) == out:
                 return True

@@ -236,6 +236,8 @@ from test_terraform_roots import (
         ("terraform", DEPLOY.replace('"$root" <', '"$root/sub" <')),
         ("terraform", DEPLOY.replace('"$root" <', '"${root}-x" <')),
         ("terraform", DEPLOY.replace('"$root" <', '"$root"x <')),
+        # Inside the quotes a space joins the root to the rest, as one argument.
+        ("terraform", DEPLOY.replace('"$root" <', '"$root extra" <')),
         # A `;` in quotes or in `${...}` ends no command.
         (
             "gateway",
@@ -353,6 +355,15 @@ from test_terraform_roots import (
                 'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan;; esac',
             ),
         ),
+        # A quoted `)` is part of the pattern, so the pattern ends at the next one.
+        (
+            "gateway",
+            DEPLOY.replace(
+                'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+                "true || case x in 'a)'|x) if true; then echo x; fi; "
+                'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan;; esac',
+            ),
+        ),
     ],
     ids=[
         "check-only",
@@ -398,6 +409,7 @@ from test_terraform_roots import (
         "applies-root-with-path-suffix",
         "applies-braced-root-with-suffix",
         "applies-root-glued-after-quote",
+        "applies-root-with-quoted-suffix",
         "apply-after-quoted-semicolon",
         "apply-in-expansion",
         "comment-glued-to-process-substitution",
@@ -413,6 +425,7 @@ from test_terraform_roots import (
         "apply-in-group-after-or-on-next-line",
         "apply-in-subshell-after-or",
         "apply-in-case-pattern-if-after-or",
+        "apply-in-quoted-paren-pattern-if-after-or",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
@@ -471,6 +484,11 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         # A `]]` right after a grouping `)` closes the test too.
         "|\n          [[ ( x )]] && "
         'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # An `esac` after spaces closes the case, whatever its redirection holds.
+        '|\n          true || case x in x) : ;; esac > "$(echo /dev/null)"; '
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        "|\n          true || case x in x) : ;; esac > $(echo /dev/null); "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
     ],
     ids=[
         "after-and",
@@ -483,6 +501,8 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         "in-case-pattern",
         "after-closed-test",
         "after-grouped-test",
+        "after-spaced-esac-with-redirect-after-or",
+        "after-spaced-esac-with-unquoted-redirect-after-or",
     ],
 )
 def test_an_apply_joined_to_another_command_applies(tmp_path: Path, run: str) -> None:

@@ -12,3 +12,10 @@
   status: pass
   method: "read against scripts/terraform_roots.py"
   details: "Read the listing-loop sentence against VARIABLE_ROOT and _applies_listing: the apply script's root argument must be the loop variable alone, ending its word, so a suffixed or modified root does not count."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup-5"
+  at: "2026-12-01T09:10:29.986654Z"
+  kind: reread
+  status: pass
+  method: "reread against code"
+  details: "Reread the terraform job's apply-detection clauses against _depth, CASE_PATTERN and VARIABLE_ROOT: a case pattern now runs through its first unquoted ), an esac after spaces still closes the case, and a quoted loop variable must close its quote before the word ends."
