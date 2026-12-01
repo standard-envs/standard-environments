@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 
-import { clearPendingWrites, pendingWrites } from "@/lib/pending-writes";
+import { addPendingWrite, clearPendingWrites, pendingWrites, PENDING_WRITE_MS } from "@/lib/pending-writes";
 import type { ApiKey } from "./api-keys-client";
 import type { ZeroApiKey, ZeroViewerProfile } from "@/lib/zero-reads";
 
@@ -21,7 +21,7 @@ vi.mock("@/lib/zero-reads", async (importOriginal) => ({
   useZeroKeyPrefix: /** The prefix the token mint answered with. */ () => replica.prefix,
 }));
 
-import { apiKeysWriteKey, useApiKeys, useCreateApiKey, useRecordGatewayCalls, useRevokeApiKey, useSaveRecordGatewayCalls } from "./api-keys-hooks";
+import { apiKeysWriteKey, recordWriteKey, useApiKeys, useCreateApiKey, useRecordGatewayCalls, useRevokeApiKey, useSaveRecordGatewayCalls } from "./api-keys-hooks";
 import { profileWriteKey, useProfile, useWriteProfile } from "./profile-hooks";
 
 /** The query client each test can write a save answer into. */
@@ -71,7 +71,7 @@ it("shows the deployment prefix on a replica key row and reads no REST list", /*
   replica.keys = [KEY];
   const fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
-  const { result } = renderHook(() => useApiKeys("alice"), { wrapper });
+  const { result } = renderHook(/** Render the key list. */ () => useApiKeys("alice"), { wrapper });
   await waitFor(() => expect(result.current.data).toHaveLength(1));
   expect(result.current.data?.[0]).toMatchObject({ prefix: "abc123", startsWith: "ge-sk-abc123", label: "laptop" });
   expect(fetchMock).not.toHaveBeenCalled();
@@ -126,6 +126,10 @@ it("shows a saved call-record switch until the replica row catches up", /** The 
   await waitFor(() => expect(read.result.current.data).toBe(false));
   write.result.current.mutate(true);
   await waitFor(() => expect(read.result.current.data).toBe(true));
+  replica.profile = { ...PROFILE, recordGatewayCalls: true };
+  read.rerender();
+  await waitFor(() => expect(pendingWrites(recordWriteKey("alice"))).toHaveLength(0));
+  expect(read.result.current.data).toBe(true);
 });
 
 it("does not hide the replica's other keys when a create seeds no REST cache", /** A create adds to the rows shown. */ async () => {
@@ -179,4 +183,20 @@ it("keeps a key hidden when its create reaches the replica after its revoke", /*
   replica.keys = [KEY, { ...created, revokedAt: 1_700_000_100_000 }];
   list.rerender();
   await waitFor(() => expect(list.result.current.data?.find(/** The revoked row. */ (key) => key.prefix === "newkey")?.revokedAt).toBe(new Date(1_700_000_100_000).toISOString()));
+});
+
+it("asks REST after a key write outlives its one shot", /** Expiry falls back to a fresh read. */ async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  replica.keys = [KEY];
+  const fetchMock = vi.fn(async () => Response.json([]));
+  vi.stubGlobal("fetch", fetchMock);
+  const { result } = renderHook(/** Render the key list. */ () => useApiKeys("alice"), { wrapper });
+  await waitFor(() => expect(result.current.data).toHaveLength(1));
+  act(/** Start a write the replica never shows. */ () => addPendingWrite(apiKeysWriteKey("alice"), {
+    apply: /** Keep the rows. */ (rows) => rows,
+    matches: /** Never matches in this test. */ () => false,
+  }));
+  act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  vi.useRealTimers();
 });

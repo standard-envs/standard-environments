@@ -14,7 +14,7 @@ vi.mock("@/lib/zero-reads", () => ({ useZeroRepoSources: /** The rows this test 
 import { IdentityProvider } from "@/lib/identity";
 import { addPendingWrite, usePendingWrites } from "@/lib/pending-writes";
 
-import { repoSourceMatches, repoSourcesWriteKey, useRepoSources } from "./repo-imports";
+import { markRepoWrite, repoSourceMatches, repoSourcesWriteKey, useRepoSources } from "./repo-imports";
 
 const IDENTITY = { userId: "alice", displayName: "Alice", role: "contributor" as const, canReview: false };
 const SOURCE: ZeroRepoSource = { sourceId: "11111111-1111-4111-8111-111111111111", ownerId: "alice", installationId: 7,
@@ -89,5 +89,15 @@ it("keeps a repository write until the replica carries its fields", /** A stale 
   });
   expect(result.current).toHaveLength(1);
   rerender({ rows: [{ ...stale[0], installationId: 8, fullName: "acme/renamed" }] });
+  expect(result.current).toHaveLength(0);
+});
+
+it("confirms a repository removal after seeing the row", /** Absence after presence ends the override. */ () => {
+  markRepoWrite("alice", PAGE_SOURCE, "remove");
+  const { result, rerender } = renderHook(({ rows }) => usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey("alice"), rows), {
+    initialProps: { rows: [SOURCE] },
+  });
+  expect(result.current).toHaveLength(1);
+  rerender({ rows: [] });
   expect(result.current).toHaveLength(0);
 });

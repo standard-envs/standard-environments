@@ -5,11 +5,12 @@ import type { UseQueryResult } from "@tanstack/react-query";
 export function zeroQueryStatus(
   fromZero: boolean,
   rest: Pick<UseQueryResult, "isPending" | "isLoading" | "isError" | "error">,
+  zeroPending = false,
 ): { isPending: boolean; isLoading: boolean; isError: boolean; error: Error | null } {
   const pending = !fromZero && rest.isPending;
   return {
     isPending: pending,
-    isLoading: !fromZero && rest.isLoading,
+    isLoading: zeroPending || (!fromZero && rest.isLoading),
     isError: !fromZero && rest.isError,
     error: fromZero ? null : rest.error,
   };

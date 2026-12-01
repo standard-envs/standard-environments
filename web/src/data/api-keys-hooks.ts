@@ -58,7 +58,7 @@ export function useApiKeys(userId: string) {
   // A create or revoke answer stays shown until its commit reaches the replica or its one shot ends.
   const writes = usePendingWrites<ApiKey[] | undefined>(apiKeysWriteKey(userId), rows);
   const data = expired ? applyPending(rest.data ?? base, writes) : applyPending(base, writes);
-  return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest)), data };
+  return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest, zero === ZERO_PENDING)), data };
 }
 
 /** Creates a key and refreshes the list; the caller keeps the one-time secret. */
@@ -74,14 +74,14 @@ export function useCreateApiKey(userId: string, current?: readonly ApiKey[]) {
       /** The new key first, with the rows shown once and this key only once. */
       const apply = (base: ApiKey[] | undefined) => [created.apiKey,
         ...(base ?? current ?? []).filter((key) => key.prefix !== created.apiKey.prefix)];
-      addPendingWrite<ApiKey[] | undefined>(apiKeysWriteKey(userId), {
+      const accepted = addPendingWrite<ApiKey[] | undefined>(apiKeysWriteKey(userId), {
         subject: `key:${created.apiKey.prefix}`,
         sequence: context?.sequence,
         apply,
         matches: /** Whether the replica holds this key. */ (replica) => Array.isArray(replica)
           && replica.some((row) => (row as ZeroApiKey).prefix === created.apiKey.prefix),
       });
-      queryClient.setQueryData<ApiKey[]>(apiKeyKeys.own(userId), apply);
+      if (accepted) queryClient.setQueryData<ApiKey[]>(apiKeyKeys.own(userId), apply);
       void queryClient.invalidateQueries({ queryKey: apiKeyKeys.own(userId) });
     },
   });
@@ -97,7 +97,7 @@ export function useRevokeApiKey(userId: string, current?: readonly ApiKey[]) {
     onSuccess: /** Keep the key hidden until its revoke reaches the replica. */ (_done, prefix, context) => {
       /** The revoked key gone from the rows shown. */
       const apply = (base: ApiKey[] | undefined) => (base ?? current ?? []).filter((key) => key.prefix !== prefix);
-      addPendingWrite<ApiKey[] | undefined>(apiKeysWriteKey(userId), {
+      const accepted = addPendingWrite<ApiKey[] | undefined>(apiKeysWriteKey(userId), {
         subject: `key:${prefix}`,
         sequence: context?.sequence,
         apply,
@@ -106,7 +106,7 @@ export function useRevokeApiKey(userId: string, current?: readonly ApiKey[]) {
             (row) => (row as ZeroApiKey).prefix === prefix && (row as ZeroApiKey).revokedAt !== null,
           ),
       });
-      queryClient.setQueryData<ApiKey[]>(apiKeyKeys.own(userId), apply);
+      if (accepted) queryClient.setQueryData<ApiKey[]>(apiKeyKeys.own(userId), apply);
       void queryClient.invalidateQueries({ queryKey: apiKeyKeys.own(userId) });
     },
   });
@@ -132,7 +132,7 @@ export function useRecordGatewayCalls(userId: string) {
   const fromZero = held !== undefined;
   const writes = usePendingWrites<boolean | undefined>(recordWriteKey(userId), zero);
   const data = expired ? applyPending(rest.data ?? held, writes) : applyPending(held ?? rest.data, writes);
-  return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest)), data };
+  return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest, zero === ZERO_PENDING)), data };
 }
 
 /** Saves the call-record switch; the saved value replaces the cached one, and the
@@ -144,7 +144,7 @@ export function useSaveRecordGatewayCalls(userId: string) {
     onMutate: /** The request's start order, so a late answer cannot win. */ () => ({ sequence: nextWriteSequence() }),
     // A read still running may predate the save; cancelled, it cannot land over it.
     onSuccess: /** Keep the saved switch until its commit reaches the replica. */ async (record, _vars, context) => {
-      addPendingWrite<boolean | undefined>(recordWriteKey(userId), {
+      const accepted = addPendingWrite<boolean | undefined>(recordWriteKey(userId), {
         subject: "record",
         sequence: context?.sequence,
         apply: /** The saved switch, whatever row is shown. */ () => record,
@@ -152,7 +152,7 @@ export function useSaveRecordGatewayCalls(userId: string) {
           && (replica as ZeroViewerProfile).recordGatewayCalls === record,
       });
       await queryClient.cancelQueries({ queryKey: apiKeyKeys.recordCalls(userId) });
-      queryClient.setQueryData(apiKeyKeys.recordCalls(userId), record);
+      if (accepted) queryClient.setQueryData(apiKeyKeys.recordCalls(userId), record);
     },
   });
 }

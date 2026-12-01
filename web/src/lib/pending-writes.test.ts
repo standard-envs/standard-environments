@@ -55,9 +55,9 @@ it("asks REST after an unmatched one shot, and stops once the replica changes", 
   const { result, rerender } = renderHook(/** Render the expiry view for a replica value. */ ({ replica }) => useWriteExpired("probe", replica), {
     initialProps: { replica: 1 },
   });
-  act(/** Start a write that never matches. */ () => addPendingWrite("probe", {
+  act(/** Start a write the replica does not show yet. */ () => addPendingWrite("probe", {
     apply: /** Keep the value. */ (value: number) => value,
-    matches: /** Never matches in this test. */ () => false,
+    matches: /** The replica holds two. */ (replica) => replica === 2,
   }));
   act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
   expect(result.current).toBe(true);

@@ -24,7 +24,7 @@ import {
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { applyPending, usePendingWrites, useWriteExpired } from "@/lib/pending-writes";
+import { addPendingWrite, applyPending, usePendingWrites, useWriteExpired } from "@/lib/pending-writes";
 import { zeroQueryStatus } from "@/lib/zero-query";
 import { useZeroRepoSources, type ZeroRepoSource } from "@/lib/zero-reads";
 import { formatRelative } from "@/lib/utils";
@@ -40,6 +40,31 @@ export const repoImportKeys = {
 
 /** The pending-write key for one account's repository list. */
 export const repoSourcesWriteKey = (userId: string) => `repo-sources:${userId}`;
+
+/** Register a repository write: an add matches the returned fields, a remove waits to see
+ * the row before it takes its later absence as confirmation. */
+export function markRepoWrite(
+  userId: string,
+  source: RepoSource,
+  kind: "add" | "remove",
+  sequence?: number,
+): void {
+  const seen = { value: false };
+  addPendingWrite<RepoSource[] | undefined>(repoSourcesWriteKey(userId), {
+    subject: `source:${source.source_id}`,
+    sequence,
+    apply: /** Put or drop this source in the rows shown. */ (rows) => kind === "add"
+      ? [source, ...(rows ?? []).filter((each) => each.source_id !== source.source_id)]
+      : (rows ?? []).filter((each) => each.source_id !== source.source_id),
+    matches: /** Whether the replica confirms the add, or the remove after seeing it. */ (replica) => {
+      if (!Array.isArray(replica)) return false;
+      const present = replica.some((row) => repoSourceMatches(row, source));
+      if (kind === "add") return present;
+      if (present) { seen.value = true; return false; }
+      return seen.value;
+    },
+  });
+}
 
 /** Whether a replica row carries the fields this repository write returned; a reinstall
  * keeps the source id but changes the installation, so the id alone is not the write. */
@@ -156,7 +181,7 @@ export function useRepoSources(enabled = true) {
   // A connect or remove answer stays shown until its commit reaches the replica or its one shot ends.
   const writes = usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey(identity.userId), rows);
   const data = expired ? applyPending(rest.data ?? base, writes) : applyPending(base, writes);
-  return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest)), data };
+  return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest, zero === ZERO_PENDING)), data };
 }
 
 /** One eval set's imports (every set's for a null one), re-read as a running one moves. */

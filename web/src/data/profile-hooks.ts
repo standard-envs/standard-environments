@@ -57,7 +57,7 @@ export function useProfile(userId: string, owner: ProfileOwner) {
   // A save's answer stays shown until its commit reaches the replica or its one shot ends.
   const writes = usePendingWrites<Profile | undefined>(profileWriteKey(userId), row);
   const data = expired ? applyPending(rest.data ?? base, writes) : applyPending(base, writes);
-  return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest)), data };
+  return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest, zero === ZERO_PENDING)), data };
 }
 
 export function useWriteProfile(userId: string) {
@@ -70,7 +70,7 @@ export function useWriteProfile(userId: string) {
       await queryClient.cancelQueries({ queryKey: profileKeys.own(userId) });
       // The replica's row is the read; the cached answer is the REST fallback. The pending
       // write keeps the saved values visible until the row shows that commit.
-      addPendingWrite<Profile | undefined>(profileWriteKey(userId), {
+      const accepted = addPendingWrite<Profile | undefined>(profileWriteKey(userId), {
         subject: "profile",
         sequence: context?.sequence,
         apply: /** The saved profile, whatever rows are shown. */ () => profile,
@@ -82,7 +82,7 @@ export function useWriteProfile(userId: string) {
             && row.websiteUrl === profile.websiteUrl && row.profileComplete === profile.profileComplete;
         },
       });
-      queryClient.setQueryData(profileKeys.own(userId), profile);
+      if (accepted) queryClient.setQueryData(profileKeys.own(userId), profile);
       // Names shown elsewhere (Owner column, People, leaderboard credits) are now stale.
       void queryClient.invalidateQueries({ queryKey: personNamesKeys.all });
       void queryClient.invalidateQueries({ queryKey: peopleKeys.all });

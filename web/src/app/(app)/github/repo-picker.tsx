@@ -2,16 +2,15 @@
 
 import { useState } from "react";
 
-import { repoSourcesWriteKey, repoSourceMatches } from "@/components/repo-imports";
+import { markRepoWrite } from "@/components/repo-imports";
 import { Button } from "@/components/ui/button";
 import {
   addRepoSource,
   githubStart,
   type GithubConnection,
   type GithubRepository,
-  type RepoSource,
 } from "@/data/repo-sources-client";
-import { addPendingWrite, nextWriteSequence } from "@/lib/pending-writes";
+import { nextWriteSequence } from "@/lib/pending-writes";
 import { useIdentity } from "@/lib/identity";
 
 /** The `postMessage` type the callback popup sends its opener. */
@@ -102,18 +101,11 @@ export function RepoPicker({
     const id = repository.github_repo_id;
     const sequence = nextWriteSequence();
     setError(null);
-    setPending((previous) => new Set(previous).add(id));
+    setPending(/** Mark this repository while connecting. */ (previous) => new Set(previous).add(id));
     try {
       const source = await addRepoSource(installationId, repository);
-      addPendingWrite(repoSourcesWriteKey(identity.userId), {
-        subject: `source:${source.source_id}`,
-        sequence,
-        apply: /** Add the connected source to the rows shown. */ (base: RepoSource[] | undefined) => [source,
-          ...(base ?? []).filter((each) => each.source_id !== source.source_id)],
-        matches: /** Whether the replica holds this write's fields. */ (replica) => Array.isArray(replica)
-          && replica.some((row) => repoSourceMatches(row, source)),
-      });
-      setAdded((previous) =>
+      markRepoWrite(identity.userId, source, "add", sequence);
+      setAdded(/** Record the connected repository. */ (previous) =>
         new Set(previous).add(sourceKey(installationId, id)),
       );
       onAdded?.();
@@ -124,7 +116,7 @@ export function RepoPicker({
           : "Could not connect that repository",
       );
     } finally {
-      setPending((previous) => {
+      setPending(/** Clear this repository's pending mark. */ (previous) => {
         const next = new Set(previous);
         next.delete(id);
         return next;

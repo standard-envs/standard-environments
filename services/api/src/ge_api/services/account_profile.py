@@ -72,7 +72,7 @@ async def write_account_profile(
 ) -> None:
     """Upsert the owner's projection row in the caller's transaction; the one writer.
 
-    `create` inserts an empty row; a later call names only the columns it changes.
+    Names only the columns it changes; `ensure_account_profile` inserts the empty row.
     """
     values = account_profile_values(
         first_name=first_name,
