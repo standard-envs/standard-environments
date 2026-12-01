@@ -61,13 +61,40 @@ it("downloads the grader's stored stdout from the failed trial's run folder", as
   expect(saveBlob).toHaveBeenCalledWith(file.filename, file.blob);
 });
 
+/** A 5xx root download fails instead of substituting a step log. */
+it("does not fall back to a step log after a server error", async () => {
+  vi.mocked(client.fetchApiTrial).mockResolvedValue({
+    trial_name: TRIAL_FOLDER,
+  } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
+  vi.mocked(trialStream.fetchTrialFileDownload).mockRejectedValue(
+    new Error("Download failed with HTTP 500"),
+  );
+  render(
+    <FailureTrace
+      stage="grader"
+      reason="verifier_not_scored"
+      message="the verifier refused"
+      trialId={TRIAL}
+      devUserId="dev-contributor"
+      canReadRunFolder
+    />,
+  );
+
+  await userEvent.click(
+    screen.getByRole("button", { name: "Download verifier log" }),
+  );
+
+  expect(await screen.findByText("Download failed")).toBeVisible();
+  expect(trialStream.fetchTrialFiles).not.toHaveBeenCalled();
+});
+
 /** Two step logs cannot be attributed to one failure; the download fails instead. */
 it("refuses to pick between two step verifier logs", async () => {
   vi.mocked(client.fetchApiTrial).mockResolvedValue({
     trial_name: TRIAL_FOLDER,
   } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
   vi.mocked(trialStream.fetchTrialFileDownload).mockRejectedValue(
-    new Error("404"),
+    new Error("Download failed with HTTP 404"),
   );
   vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
     /** Serve the step folder; its listing names the verifier log file. */
@@ -125,7 +152,7 @@ it("finds a failed step's verifier log from the folder listing", async () => {
     /** Serve only the step log; the root call fails. */
     async (_trialId, path) => {
       if (path.includes("/steps/tests:unit/verifier/test-stdout.txt")) return file;
-      throw new Error("404");
+      throw new Error("Download failed with HTTP 404");
     },
   );
   vi.mocked(trialStream.fetchTrialFiles).mockImplementation(

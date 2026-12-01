@@ -55,7 +55,10 @@ const QUOTED_SPAN =
   /(?<!\w)'[^'\n]*'(?!\w)|"[^"\n]*"|‘[^’\n]*’|“[^”\n]*”|`[^`\n]*`/g;
 /** A refusal that explicitly says the reference failure was not confirmed. */
 const NEGATED_REFERENCE =
-  /\b(?:could not|cannot|can't|not)\s+(?:confirm|verify|establish)\b|\bno evidence\b|\bdid not fail\b/i;
+  /\b(?:could not|couldn't|cannot|can't|not)\s+(?:confirm|verify|establish)\b|\bwas unable to\s+(?:confirm|verify|establish)\b|\bno evidence\b|\bdid not fail\b/i;
+/** A phrase that says the reference failed before, but passes now. */
+const QUALIFIED_AFTER =
+  /\b(?:but|however)\b[^.;]*\b(?:passes|succeeds|works)\b/i;
 
 
 /** The reference-failure meaning when a grading phase reports *message*; null otherwise.
@@ -89,7 +92,12 @@ export function referenceFailureMeaning(
       const at = line.indexOf(mark);
       const clause =
         line.slice(0, at).split(/[;:]|because|\.(?:\s|$)/).pop() ?? "";
-      return at >= 0 && !NEGATED_REFERENCE.test(clause);
+      const after = line.slice(at + mark.length);
+      return (
+        at >= 0 &&
+        !NEGATED_REFERENCE.test(clause) &&
+        !QUALIFIED_AFTER.test(after)
+      );
     }),
   )
     ? REFERENCE_FAILURE_MEANING

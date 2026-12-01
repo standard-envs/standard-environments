@@ -68,6 +68,14 @@ export function FailureTrace({
               try {
                 return await fetchTrialFileDownload(trialId, root);
               } catch (error) {
+                // Only a missing root log falls back; a 5xx or network error must
+                // not substitute a differently scoped step log.
+                if (
+                  !(error instanceof Error) ||
+                  !/HTTP 404\b/.test(error.message)
+                ) {
+                  throw error;
+                }
                 // Serial and stopped at the second match: a step count is task
                 // content, so one click must not fan out an unbounded listing.
                 const steps = await fetchTrialFiles(
