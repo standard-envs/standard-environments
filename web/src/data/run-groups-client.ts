@@ -978,6 +978,7 @@ export function fromStoredSummary(summary: unknown, now: number): RunGroup | nul
   const { stockout, has_nonterminal_child, has_analyzable_slots, ...rest } = stored.data;
   const wire = groupWireSchema.safeParse({
     ...rest,
+    skill_overlay: null,
     children: [],
     harbor_aggregates: [],
     stockout: stockout && agedStockout(stockout, now),

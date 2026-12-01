@@ -563,7 +563,7 @@ function GroupRow({
                 >
                   prompts: {skillOverlayName(group.skillOverlay)}
                 </span>
-              ) : group.comparisonId ? (
+              ) : group.comparisonId && (!listed.summaryFacts || Boolean(freshDetail)) && mayControl ? (
                 <span className="text-[10.5px] text-faint">prompts: image&apos;s skills</span>
               ) : null}
               {group.targets.map((target) => (

@@ -3736,7 +3736,7 @@ The same retries, and run-group operator retries, ask `lane_refusal` about the l
 
 `run_group_summaries` (`db/tables/run_groups.py` `RunGroupSummary`, revision `e7a2c4b8d15f`)
 holds one row per group: `summary` (what a list row shows, with the two facts a collapsed row
-derives from `children`), `detail` (`children` and `harbor_aggregates`, up to 170 KB), a
+derives from `children`), `detail` (`children`, `harbor_aggregates` and owner-only `skill_overlay`, up to 170 KB), a
 `digest` of both, the read model's `shape`, and `computed_at`, which moves only when the
 numbers do. `_run_group_reads` stays the only calculator, and `services/run_group_summaries.py`
 stores what it returns. `GET /run-groups` reads rows and the total in one statement;
@@ -4562,10 +4562,21 @@ skills to compare". Retries copy the frozen config, overlay included, and round
 completion replays the caller's own copy of the source job's overlay (the recorded one, or
 their newest upload of the same digest) and refuses with "push the same folder with `ge
 skills push`" when they have none.
-`RunRead.skill_overlay` and `RunGroupRead.skill_overlay` project the record, to the
-run's owner or an admin only (the overlay itself is owner-only), on every lane; the run
-groups table and the completed-runs table print "prompts: <label>", and a comparison
-sibling without one reads "prompts: image's skills".
+`RunRead.skill_overlay` and `RunGroupRead.skill_overlay` project the record only when
+the viewer owns the run or group (`viewer_owns` / `group_viewer_owns`: its submitter,
+or an admin when the run or group is not `owner_only`), on every lane (`docker`,
+`gke`, `gcpbatch`), and return `null` to share recipients and other readers on
+`GET /run-groups` and `GET /run-groups/{id}`; `run_group_summaries.summary` omits
+`skill_overlay` (kept in `detail`, unpublished to Zero; `CALCULATION_VERSION` 7).
+REST stops serving pre-v7 rows immediately via `SHAPE` mismatch, `fromStoredSummary`
+strips `skill_overlay` fail-closed on the client during the worker refill window, and
+Zero stops syncing `skill_overlay` from pre-v7 `summary` rows once worker start's
+`ask_for_stale_rows` and `drain_asks` pass refills them. The run groups table and
+the completed-runs table print "prompts: <label>" when visible (for Zero-listed
+groups, once the owner expands the row and `GET /run-groups/{id}` loads `detail`),
+and the run groups table prints "prompts: image's skills" for a comparison sibling
+only when the viewer owns the group and REST or expanded detail confirmed
+`skill_overlay` is null.
 
 ## Compaction switch (2026-10-06)
 

@@ -1,0 +1,92 @@
+- note: "okf/architectures/run-submission.md"
+  by: "gemini/sta-78-hide-run-group-skill-overlay"
+  at: "2026-12-01T04:57:17.428243Z"
+  kind: reread
+  status: pass
+  method: "Read Stored run group rows, Skill overlays, and Run group lists sections against run_groups.py (group_viewer_owns, _run_group_reads, _calculated_reads), run_group_summaries.py (DETAIL_FIELDS, CALCULATION_VERSION, refresh_group, _reads, _viewer_read), and run-groups-table.tsx; test_run_group_skill_overlay_visibility.py (13 passed) and run-groups-table.test.tsx (98 passed) failed before the fix and pass after. The remaining sections were not re-read."
+  details: "Records owner-only gating of RunGroupRead.skill_overlay via group_viewer_owns, moving skill_overlay into DETAIL_FIELDS (CALCULATION_VERSION 7) out of Zero-synced summary, and guarding the comparison fallback in run-groups-table.tsx."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "gemini/sta-78-hide-run-group-skill-overlay"
+  at: "2026-12-01T04:57:17.428243Z"
+  kind: reread
+  status: pass
+  method: "Read Stored run group rows, Skill overlays, and Run group lists sections against run_groups.py (group_viewer_owns, _run_group_reads, _calculated_reads), run_group_summaries.py (DETAIL_FIELDS, CALCULATION_VERSION, refresh_group, _reads, _viewer_read), and run-groups-table.tsx; test_run_group_skill_overlay_visibility.py (13 passed) and run-groups-table.test.tsx (98 passed) failed before the fix and pass after. The remaining sections were not re-read."
+  details: "Records owner-only gating of RunGroupRead.skill_overlay via group_viewer_owns, moving skill_overlay into DETAIL_FIELDS (CALCULATION_VERSION 7) out of Zero-synced summary, and guarding the comparison fallback in run-groups-table.tsx."
+- note: "okf/architectures/campaigns.md"
+  by: "gemini/sta-78-hide-run-group-skill-overlay"
+  at: "2026-12-01T04:57:19.576143Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all six notes for skill_overlay, RunGroupRead, run_group_summaries, DETAIL_FIELDS, CALCULATION_VERSION, can_read_run_group, and image's skills. Hits in task-qa.md:479 (MCP tool source=skill_overlay) and worker-loop.md:398,472 (runner materialisation and summary consumer queue) do not describe RunGroupRead.skill_overlay visibility or summary field layout; the other four notes had zero body matches. The remaining text was not read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "gemini/sta-78-hide-run-group-skill-overlay"
+  at: "2026-12-01T04:57:19.576143Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all six notes for skill_overlay, RunGroupRead, run_group_summaries, DETAIL_FIELDS, CALCULATION_VERSION, can_read_run_group, and image's skills. Hits in task-qa.md:479 (MCP tool source=skill_overlay) and worker-loop.md:398,472 (runner materialisation and summary consumer queue) do not describe RunGroupRead.skill_overlay visibility or summary field layout; the other four notes had zero body matches. The remaining text was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "gemini/sta-78-hide-run-group-skill-overlay"
+  at: "2026-12-01T04:57:19.576143Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all six notes for skill_overlay, RunGroupRead, run_group_summaries, DETAIL_FIELDS, CALCULATION_VERSION, can_read_run_group, and image's skills. Hits in task-qa.md:479 (MCP tool source=skill_overlay) and worker-loop.md:398,472 (runner materialisation and summary consumer queue) do not describe RunGroupRead.skill_overlay visibility or summary field layout; the other four notes had zero body matches. The remaining text was not read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "gemini/sta-78-hide-run-group-skill-overlay"
+  at: "2026-12-01T04:57:19.576143Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all six notes for skill_overlay, RunGroupRead, run_group_summaries, DETAIL_FIELDS, CALCULATION_VERSION, can_read_run_group, and image's skills. Hits in task-qa.md:479 (MCP tool source=skill_overlay) and worker-loop.md:398,472 (runner materialisation and summary consumer queue) do not describe RunGroupRead.skill_overlay visibility or summary field layout; the other four notes had zero body matches. The remaining text was not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "gemini/sta-78-hide-run-group-skill-overlay"
+  at: "2026-12-01T04:57:19.576143Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all six notes for skill_overlay, RunGroupRead, run_group_summaries, DETAIL_FIELDS, CALCULATION_VERSION, can_read_run_group, and image's skills. Hits in task-qa.md:479 (MCP tool source=skill_overlay) and worker-loop.md:398,472 (runner materialisation and summary consumer queue) do not describe RunGroupRead.skill_overlay visibility or summary field layout; the other four notes had zero body matches. The remaining text was not read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "gemini/sta-78-hide-run-group-skill-overlay"
+  at: "2026-12-01T04:57:19.576143Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all six notes for skill_overlay, RunGroupRead, run_group_summaries, DETAIL_FIELDS, CALCULATION_VERSION, can_read_run_group, and image's skills. Hits in task-qa.md:479 (MCP tool source=skill_overlay) and worker-loop.md:398,472 (runner materialisation and summary consumer queue) do not describe RunGroupRead.skill_overlay visibility or summary field layout; the other four notes had zero body matches. The remaining text was not read."
+- note: "okf/architectures/run-submission.md"
+  by: "gemini/sta-78-hide-run-group-skill-overlay"
+  at: "2026-12-01T05:22:30.188531Z"
+  kind: reread
+  status: pass
+  method: "Re-read Stored run group rows, Skill overlays, and Run group lists sections against run_groups.py (group_viewer_owns, group_skill_overlay, _run_group_reads, _calculated_reads), run_group_summaries.py (DETAIL_FIELDS, CALCULATION_VERSION, refresh_group, _reads, _viewer_read), and run-groups-table.tsx after review fixes; test_run_group_skill_overlay_visibility.py (13 passed) and run-groups-table.test.tsx (99 passed) pass. The remaining sections were not re-read."
+  details: "Clarifies expansion-only prompts label on Zero-listed rows and the CALCULATION_VERSION 7 refill window for pre-v7 Zero summary rows."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "gemini/sta-78-hide-run-group-skill-overlay"
+  at: "2026-12-01T05:22:30.188531Z"
+  kind: reread
+  status: pass
+  method: "Re-read Stored run group rows, Skill overlays, and Run group lists sections against run_groups.py (group_viewer_owns, group_skill_overlay, _run_group_reads, _calculated_reads), run_group_summaries.py (DETAIL_FIELDS, CALCULATION_VERSION, refresh_group, _reads, _viewer_read), and run-groups-table.tsx after review fixes; test_run_group_skill_overlay_visibility.py (13 passed) and run-groups-table.test.tsx (99 passed) pass. The remaining sections were not re-read."
+  details: "Clarifies expansion-only prompts label on Zero-listed rows and the CALCULATION_VERSION 7 refill window for pre-v7 Zero summary rows."
+- note: "okf/architectures/run-submission.md"
+  by: "gemini/sta-78-hide-run-group-skill-overlay"
+  at: "2026-12-01T06:01:01.869799Z"
+  kind: reread
+  status: pass
+  method: "Re-read Run group lists and Skill overlays sections against run_groups.py (_target_representative_job_subquery, group_skill_overlay, _calculated_reads), run_group_summaries.py (_reads, refresh_group), and run-groups-client.ts (fromStoredSummary) after Round 2 PR #3073 fixes; test_run_group_skill_overlay_visibility.py (13 passed), test_skill_overlay_launch.py (17 passed), run-groups-client.test.ts (37 passed), and run-groups-table.test.tsx (99 passed) pass. Remaining sections were not re-read."
+  details: "Shares _target_representative_job_subquery between live reads and group_skill_overlay, keeps shared_projection missing-summary trial visibility on the shared audience for non-owner admins, strips skill_overlay fail-closed in fromStoredSummary for pre-v7 Zero rows, and adds a Postgres refresh_group test."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "gemini/sta-78-hide-run-group-skill-overlay"
+  at: "2026-12-01T06:01:01.869799Z"
+  kind: reread
+  status: pass
+  method: "Re-read Run group lists and Skill overlays sections against run_groups.py (_target_representative_job_subquery, group_skill_overlay, _calculated_reads), run_group_summaries.py (_reads, refresh_group), and run-groups-client.ts (fromStoredSummary) after Round 2 PR #3073 fixes; test_run_group_skill_overlay_visibility.py (13 passed), test_skill_overlay_launch.py (17 passed), run-groups-client.test.ts (37 passed), and run-groups-table.test.tsx (99 passed) pass. Remaining sections were not re-read."
+  details: "Shares _target_representative_job_subquery between live reads and group_skill_overlay, keeps shared_projection missing-summary trial visibility on the shared audience for non-owner admins, strips skill_overlay fail-closed in fromStoredSummary for pre-v7 Zero rows, and adds a Postgres refresh_group test."
+- note: "okf/architectures/run-submission.md"
+  by: "gemini/sta-78-hide-run-group-skill-overlay"
+  at: "2026-12-01T06:25:16.767352Z"
+  kind: reread
+  status: pass
+  method: "Re-read Run group lists and Skill overlays sections against run_groups.py (_target_representative_job_subquery, _skill_overlays_query, group_skill_overlays), run_group_summaries.py (_reads, refresh_group), run-groups-client.ts (fromStoredSummary), and run-groups-table.tsx after Round 3 PR #3073 fixes; test_run_group_skill_overlay_visibility.py (14 passed), test_ask_consumer.py (15 passed), test_run_group_summary_consumer.py (8 passed), test_run_group_summaries.py (38 passed), test_run_group_summary_visibility.py (20 passed), test_skill_overlay_launch.py (16 passed), Vitest (143 passed), and Zero tests (27 passed) pass. Remaining sections were not re-read."
+  details: "Batches group_skill_overlays in shared-projection _reads, removes DB-backed API test in favor of <1s unit tests, and adds expanded Zero comparison null-overlay UI test."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "gemini/sta-78-hide-run-group-skill-overlay"
+  at: "2026-12-01T06:25:16.767352Z"
+  kind: reread
+  status: pass
+  method: "Re-read Run group lists and Skill overlays sections against run_groups.py (_target_representative_job_subquery, _skill_overlays_query, group_skill_overlays), run_group_summaries.py (_reads, refresh_group), run-groups-client.ts (fromStoredSummary), and run-groups-table.tsx after Round 3 PR #3073 fixes; test_run_group_skill_overlay_visibility.py (14 passed), test_ask_consumer.py (15 passed), test_run_group_summary_consumer.py (8 passed), test_run_group_summaries.py (38 passed), test_run_group_summary_visibility.py (20 passed), test_skill_overlay_launch.py (16 passed), Vitest (143 passed), and Zero tests (27 passed) pass. Remaining sections were not re-read."
+  details: "Batches group_skill_overlays in shared-projection _reads, removes DB-backed API test in favor of <1s unit tests, and adds expanded Zero comparison null-overlay UI test."
