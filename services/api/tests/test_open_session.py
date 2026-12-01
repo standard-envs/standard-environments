@@ -80,16 +80,54 @@ async def test_a_launch_refusal_does_not_queue(
     assert (row.status, row.error) == ("idle", "old")
 
 
-async def test_a_missing_chat_never_reaches_the_builder_check(
-    monkeypatch: pytest.MonkeyPatch,
+class Lookup:
+    """A session lookup that returns one row and records that it was asked."""
+
+    def __init__(self, row: SimpleNamespace | None) -> None:
+        """Hold the row `owned_session` will read."""
+        self.row = row
+        self.asked = False
+
+    async def get(
+        self, model: object, key: object, with_for_update: bool = False
+    ) -> object:
+        """Return the row, the way `AsyncSession.get` does."""
+        self.asked = True
+        return self.row
+
+    async def scalars(self, query: object) -> list[object]:
+        """No turns. Reached only when the owner check lets the row through."""
+        return []
+
+
+@pytest.mark.parametrize("row_owner", ["missing", "someone_else"])
+async def test_a_chat_this_principal_does_not_own_is_not_opened(
+    monkeypatch: pytest.MonkeyPatch, row_owner: str
 ) -> None:
-    """The owner lookup raises before a chat that is not this principal's is queued."""
+    """A missing chat or one owned by someone else is 404, and open does not run."""
+    owner = uuid4()
+    row = (
+        None
+        if row_owner == "missing"
+        else SimpleNamespace(owner_id=owner, benchmark_id=None, context={})
+    )
+    db = Lookup(row)
+    opened: list[object] = []
 
-    async def missing(db, principal, session_id, lock: bool) -> None:
-        """The lookup refuses a chat this principal does not own."""
-        raise HTTPException(404, "not found")
+    async def record(*args: object) -> None:
+        """Remember an open that should not happen."""
+        opened.append(args)
 
-    monkeypatch.setattr(task_qa_sessions, "session_for", missing)
+    async def allow_context(*args: object, **kwargs: object) -> dict[str, object]:
+        """The source check. The owner refusal returns before this."""
+        return {}
+
+    monkeypatch.setattr(task_qa, "authorize_context", allow_context)
+    monkeypatch.setattr(task_qa_sessions, "open_session", record)
     with pytest.raises(HTTPException) as caught:
-        await task_qa_sessions.open_conversation(uuid4(), SimpleNamespace(), None)
+        await task_qa_sessions.open_conversation(
+            uuid4(), SimpleNamespace(user_id=uuid4()), db
+        )
     assert caught.value.status_code == 404
+    assert opened == []
+    assert db.asked
