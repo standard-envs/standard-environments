@@ -783,19 +783,6 @@ async def test_fetching_a_git_repo_that_starts_with_a_dash_is_refused(
         await fetch_git_component(source, tmp_path / "checkout")
 
 
-async def test_fetching_a_git_source_with_an_option_shaped_commit_is_refused(
-    tmp_path: Path,
-) -> None:
-    """A commit reaches git next to `origin`, where an option is still an option."""
-    source = McpSource(
-        kind=McpSourceKind.GIT,
-        repo="https://github.com/someone/mcp",
-        commit="a" * 40 + "\n",
-    )
-    with pytest.raises(ComposeError, match="40-character SHA"):
-        await fetch_git_component(source, tmp_path / "checkout")
-
-
 async def test_fetching_a_git_source_with_an_escaping_subdir_is_refused(
     tmp_path: Path,
 ) -> None:

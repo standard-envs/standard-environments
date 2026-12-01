@@ -99,7 +99,6 @@ from ge_api.services.image_spec import (
     resolve_spec,
 )
 from ge_api.services.images import resolve_image
-from ge_core.harness_package import is_exact_commit
 from ge_core.models.catalog import ImageBuildStatus, ImageOrigin, McpSourceKind
 
 logger = logging.getLogger(__name__)
@@ -460,10 +459,6 @@ async def fetch_git_component(
         raise ComposeError(
             f"git repo {source.repo!r} starts with '-', which git reads as an "
             "option rather than a URL"
-        )
-    if not is_exact_commit(source.commit):
-        raise ComposeError(
-            f"git commit {source.commit!r} is not a full 40-character SHA"
         )
     try:
         subdir = git_subdir(source.subdir or "", f"git repo {source.repo!r}")
