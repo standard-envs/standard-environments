@@ -1,0 +1,20 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-109-by-task-all-test"
+  at: "2026-12-01T11:40:19.935315Z"
+  kind: reread
+  status: pass
+  method: "Read the All/Lineup paragraph (1971-1978) against board-cards.tsx, whose widens rows are exactly q-cover, r-passk, s-gap, t-task and b-task, and analyze-board.tsx:76-81; read the composition card's switch-order sentence (2078-2081) against sec-mix's list in board-cards.tsx and analyze_sectors.KEYS. Searched the note for widens, All/Lineup, By task, measure switch and INFO; the rest of the note was not read."
+  details: "The switch-order sentence now says a key missing from INFO sorts after every INFO key; the All/Lineup paragraph is unchanged, as the new By task All test pins what it already states."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-109-by-task-all-test"
+  at: "2026-12-01T11:40:22.064270Z"
+  kind: reread
+  status: pass
+  method: "Read line 84's sentence on the Sectors card paragraphs against analyze.json's analyze-sectors-mix-p; it names the measure switch and gives no order, so it holds after the list was reordered. The rest of the note was not read."
+  details: "analyze-sectors-mix-p lists the switch's measures in the card's INFO order; the note's text is unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-109-by-task-all-test"
+  at: "2026-12-01T11:40:23.753578Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because it depends on analyze-board.md. Searched it for measure switch, INFO, sec-mix, What the benchmark is made of, analyze_sectors, By task, widens and All/Lineup with no hits; not read."

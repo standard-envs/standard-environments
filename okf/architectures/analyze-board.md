@@ -2076,7 +2076,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   each task counts once, and an axis without primaries (environment) draws its chips and bars with no ring, and All's bars when no
   term has a cell of the measure. The card is not shown (`sec-mix`'s `show`) on a board with no axis with terms. The measure
   switch lists the measures the build stored sector cells for (`analyze_sectors.KEYS`) in the board's measure order
-  (`INFO`), so reward comes first even when the first cell stored is cost, as cells skip a measure a run group lacks, and
+  (`INFO`), with any key missing from `INFO` placed after every key it names (2026-12-01, #3104's follow-up), so reward comes first even when
+  the first cell stored is cost, as cells skip a measure a run group lacks, and
   offers reward alone when no cell is stored, since a card with an empty list is dropped and the ring would go with it; a term gets a chip
   once a run group has a cell of the measure picked, and its bars are those cells (`termScores`), All's each run group's
   mean of task means over the board (`overallScores`). A term bar's hover names its scored tasks for reward or tasks

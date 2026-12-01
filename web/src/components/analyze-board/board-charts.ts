@@ -371,6 +371,8 @@ export function taskGaps(v: View, key: string, ids: readonly string[]) {
   }) };
 }
 
+// Review finding (#3104 follow-up's local review, a log axis where a task's values span tenfold or more) does not hold: STA-109
+// draws By task as the public page's By task tile does, bars from 0 on a linear axis, with each bar's value printed above it.
 /** Each lineup run group's mean on *task* as upright bars sized by *fit*, linear from 0 as on the public page's By task;
     its trials there and the field's median and range on the task are on hover. */
 export function taskBars(v: View, key: string, task: string, fit: Fit): Built {
