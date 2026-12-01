@@ -13,3 +13,10 @@ it("names the same landing origin as the landing site's wrangler.jsonc SITE_ORIG
   const match = /^\s*"SITE_ORIGIN"\s*:\s*"([^"]+)"/m.exec(readFileSync("../landing/wrangler.jsonc", "utf8"));
   expect(match?.[1]).toBe(LANDING_ORIGIN);
 });
+
+/** The draft handoff falls back to the same landing origin, with no second copy of the literal. */
+it("falls back to the landing origin in the draft route, not a second literal", () => {
+  const route = readFileSync("src/app/blog/draft-access/route.ts", "utf8");
+  expect(route).toContain("?? LANDING_ORIGIN");
+  expect(route).not.toContain(LANDING_ORIGIN);
+});

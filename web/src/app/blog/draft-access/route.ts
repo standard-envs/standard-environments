@@ -4,13 +4,14 @@ import { NextResponse, type NextRequest } from "next/server";
 import { forwardAuthenticatedRequest, forwardDevHeaderRequest } from "@/lib/api-transport";
 import { authConfiguration, workosEnabled } from "@/lib/auth-config";
 import { devUserFor, loopbackCaller } from "@/lib/dev-bridge";
+import { LANDING_ORIGIN } from "@/lib/site";
 
 const DRAFTS = "/blog/drafts/";
 const NO_STORE = { "Cache-Control": "no-store" };
 
 /** The public site whose drafts this hands off to; a local landing server overrides it. */
 function publicSiteOrigin(): string {
-  return new URL(process.env.GE_PUBLIC_SITE_ORIGIN ?? "https://standardenvs.com").origin;
+  return new URL(process.env.GE_PUBLIC_SITE_ORIGIN ?? LANDING_ORIGIN).origin;
 }
 
 /** A /blog/drafts/ path on the public site, or the drafts list for anything else. */
