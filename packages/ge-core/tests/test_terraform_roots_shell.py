@@ -232,6 +232,10 @@ from test_terraform_roots import (
         ("terraform", DEPLOY.replace("read -r root;", "read -r a root;")),
         # `${root%/*}` passes a different root.
         ("terraform", DEPLOY.replace('"$root" <', '"${root%/*}" <')),
+        # So does a root with more of the word after it.
+        ("terraform", DEPLOY.replace('"$root" <', '"$root/sub" <')),
+        ("terraform", DEPLOY.replace('"$root" <', '"${root}-x" <')),
+        ("terraform", DEPLOY.replace('"$root" <', '"$root"x <')),
         # A `;` in quotes or in `${...}` ends no command.
         (
             "gateway",
@@ -391,6 +395,9 @@ from test_terraform_roots import (
         "read-count-equal-to-root",
         "applies-second-read-name",
         "applies-modified-root",
+        "applies-root-with-path-suffix",
+        "applies-braced-root-with-suffix",
+        "applies-root-glued-after-quote",
         "apply-after-quoted-semicolon",
         "apply-in-expansion",
         "comment-glued-to-process-substitution",

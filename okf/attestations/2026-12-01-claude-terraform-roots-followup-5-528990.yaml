@@ -5,3 +5,10 @@
   status: pass
   method: "read against scripts/terraform_roots.py"
   details: "Read the command-split sentence against _guard and _depth: a case pattern (for), (a|b)) is skipped as text, the compound after it is counted, and esac in pattern position closes the case."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup-5"
+  at: "2026-12-01T08:56:04.000137Z"
+  kind: reread
+  status: pass
+  method: "read against scripts/terraform_roots.py"
+  details: "Read the listing-loop sentence against VARIABLE_ROOT and _applies_listing: the apply script's root argument must be the loop variable alone, ending its word, so a suffixed or modified root does not count."

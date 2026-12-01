@@ -37,10 +37,11 @@ APPLY = re.compile(
 OFF = {"false", "${{false}}"}
 #: The terraform job's registry listing and its output: a file, or (no group) a pipe.
 LISTED = re.compile(r"terraform_roots\.py deploy\s*(?:>\s*(\S+)|\|)")
-#: The apply script given a shell variable as its root, as a loop over a listing does;
-#: a braced one may name an array element (`${roots[0]}`), but no `${root%/*}`.
+#: The apply script given a shell variable as its whole root, as a loop over a listing
+#: does: `${roots[0]}` names an element, but `${root%/*}` and `"$root/sub"` fit neither.
 VARIABLE_ROOT = re.compile(
     r'terraform_apply_root\.sh\s+"?\$(?:\{([A-Za-z_]\w*(?:\[[^]}]*\])?)\}|([A-Za-z_]\w*))'
+    r'(?="?(?:[\s;&|)<>]|$))'
 )
 #: A `while ... read` loop's opener with the rest of its line after the first `read`,
 #: and its `done` with the file it reads, if any.
