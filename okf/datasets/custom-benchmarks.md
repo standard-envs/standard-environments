@@ -447,7 +447,11 @@ it. The detail read fills `listed_at` and `listing_refreshed_at` for an admin, a
 
 `/benchmarks/` shows one card per listing, with the benchmark's name, its owner's display name and its task count,
 and no domain or capability. A card opens `/benchmarks/?listing=<id>`, the benchmark's results. The site is a static
-build, so one page serves both, and a listing's id in the query string is what names it.
+build, so one page serves both, and a listing's id in the query string is what names it. The built page's `<main>` is
+empty. On a request without `?listing=`, the landing Worker writes the cards into it (`landing/worker/benchmarks.ts`)
+from the `site-benchmarks` KV key, so the list is in the HTML before Zero connects. The API rewrites that key from the
+`card` parts after each listing change, and a part that is not a whole `PublicCard` never reaches it. The Worker serves
+the page as built for an empty, missing or malformed value.
 
 `public_benchmarks` holds each listing and its saved setup. `public_benchmark_parts` holds the documents the pages
 read: `card`, `leaderboard`, `status`, `analysis`, `measures`, `bytask:<key>:<n>`, `tasks:<n>` and `runs:<n>`; tasks and runs split on `ordinal // 50`, so removing a member

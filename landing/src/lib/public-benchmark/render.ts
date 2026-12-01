@@ -310,14 +310,19 @@ export function mountCards(root: HTMLElement) {
   const doc = root.ownerDocument;
   let cards: StoredPart[] | null = null;
   let connection: Connection = "connecting";
-  const status = statusLine(doc);
-  const list = el(doc, "div", "benchmarkCards");
-  root.append(el(doc, "h1", "", "Benchmarks"), el(doc, "p", "benchmarkName", "Some examples from the lab"), status, list);
+  // The Worker writes the heading, status line and cards into the page (worker/benchmarks.ts); adopt them, and keep
+  // those cards until the first rows arrive, so the list neither doubles nor blanks while Zero connects.
+  const adopted = root.querySelector<HTMLElement>(".benchmarkCards");
+  const status = root.querySelector<HTMLElement>(".benchmarkStatus") ?? statusLine(doc);
+  const list = adopted ?? el(doc, "div", "benchmarkCards");
+  if (!adopted) root.append(el(doc, "h1", "", "Benchmarks"), el(doc, "p", "benchmarkName", "Some examples from the lab"), status, list);
 
   /** Draw the cards and say what state the list is in. */
   function render(): void {
-    showStatus(status, connection === "unavailable" ? UNAVAILABLE : cards === null ? CONNECTING : cards.length ? "" : "No benchmark is listed right now.");
-    const shown = [...(cards ?? [])].sort((a, b) => (a.content as PublicCard).name.localeCompare((b.content as PublicCard).name));
+    const waiting = list.hasChildNodes() ? "" : CONNECTING;
+    showStatus(status, connection === "unavailable" ? UNAVAILABLE : cards === null ? waiting : cards.length ? "" : "No benchmark is listed right now.");
+    if (cards === null) return;
+    const shown = [...cards].sort((a, b) => (a.content as PublicCard).name.localeCompare((b.content as PublicCard).name));
     redraw(list, ...shown.map(row => benchmarkCard(doc, row)));
   }
 

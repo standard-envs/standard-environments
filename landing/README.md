@@ -24,6 +24,18 @@ token that can write KV; until it is set, or while a push fails, the key keeps i
 Before any value is stored, or when a stored count is missing, the Worker serves the page as
 built, with no strip and no figure in the Create step's sentence.
 
+## Benchmarks catalog
+
+`/benchmarks/` is built with an empty `<main>`. On a request without `?listing=`, the Worker
+reads the `site-benchmarks` key from the same `COUNTS` binding and writes the heading and one
+card link per listed benchmark into it (`worker/benchmarks.ts`), so the list is in the HTML
+before any script runs. The page's script adopts those cards and keeps them until Zero's rows
+arrive. The API writes the key from the `card` parts a signed-out visitor reads: a trigger on
+`public_benchmark_parts` sends the `site_counts` notification, and each pass pushes the cards
+after the counts. A part that is not a whole `PublicCard` is left out. With no key, no listed
+benchmark or a malformed value the Worker serves the page as built, and a `?listing=` results
+page is always served as built.
+
 ## Preview
 
 From `landing/`: `corepack pnpm install --frozen-lockfile`, then `corepack pnpm dev`

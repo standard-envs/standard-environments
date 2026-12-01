@@ -1,13 +1,13 @@
 {
   "name": "se-landing",
   "compatibility_date": "2026-09-01",
-  // /, /api/* and /blog/drafts reach the Worker script; every other path is served straight from dist/.
+  // /, /benchmarks/, /api/* and /blog/drafts reach the Worker script; every other path is served straight from dist/.
   "main": "worker/index.ts",
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "404-page",
-    "run_worker_first": ["/", "/api/*", "/blog/drafts", "/blog/drafts/*"]
+    "run_worker_first": ["/", "/benchmarks/", "/api/*", "/blog/drafts", "/blog/drafts/*"]
   },
   "vars": {
     // The company name and public origin; pages read them through src/lib/brand.ts.

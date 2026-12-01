@@ -292,7 +292,10 @@ re-mints every client.
   to sign in. That secret and the API's `GE_API_BLOG_DRAFT_SIGNING_SECRET` hold one value, and
   until both are set drafts answer 503 and comments cannot be posted ("Drafts" in `landing/README.md`). Draft
   reviews and the public comments on published posts make the Worker call the app; the landing's counts
-  do not (the Worker reads them, with the date they last moved, from KV, which the API writes: "Counts" in `landing/README.md`). Reviewer pages and
+  do not (the Worker reads them, with the date they last moved, from KV, which the API writes: "Counts" in `landing/README.md`), and neither does
+  the `/benchmarks/` card list. The Worker writes the cards held in the `site-benchmarks` key into the built page's
+  empty `<main>`, except on a `?listing=` results page. The API rewrites that key after each public listing change.
+  A missing, empty or malformed value serves the page as built ("Benchmarks catalog" in `landing/README.md`). Reviewer pages and
   saves, the author's review panel and every comment section reach
   `APP_ORIGIN/api/blog/*`, which is `dev.standardenvs.com` through this tunnel. That web
   route is outside the AuthKit sign-in and forwards only the API's `/blog/review*`,

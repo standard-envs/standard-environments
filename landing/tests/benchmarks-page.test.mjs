@@ -1,0 +1,195 @@
+// The public /benchmarks/ catalog: the Worker writes the stored cards into the built page, and the live client adopts them.
+// Test callbacks take no docstring: the test title says what each does.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { parseHTML } from "linkedom";
+import { mountCards } from "../src/lib/public-benchmark/render.ts";
+import { benchmarksPage, fillBenchmarks, readCards } from "../worker/benchmarks.ts";
+import worker from "../worker/index.ts";
+
+const SITE = "https://standardenvs.com";
+const PAGE = '<!doctype html><html><body><main id="main" class="benchmarkPage" data-public-benchmark="https://zero-dev.standardenvs.com"></main></body></html>';
+const RANDOM = "8f0e2c1a-5b7d-4c3e-9a11-2d6f7e8a9b0c";
+const ALPHA = "11111111-2222-4333-8444-555555555555";
+/** The `site-benchmarks` value as the API writes it. */
+const ROW = {
+  cards: [
+    { listing_id: RANDOM, name: "RandomBench", owner: "David Bednarczyk", task_count: 275 },
+    { listing_id: ALPHA, name: "Alpha", owner: null, task_count: 1 },
+  ],
+};
+
+/** A KV binding holding `value` under `site-benchmarks`, recording each key and type it was asked for. */
+function kvWith(value) {
+  const reads = [];
+  return {
+    reads,
+    /** Records the read and answers the stored value, or null for any other key. */
+    async get(key, type) {
+      reads.push([key, type]);
+      if (value instanceof Error) throw value;
+      return key === "site-benchmarks" ? value : null;
+    },
+  };
+}
+
+/** An env whose assets binding answers the built catalog page and records each request it was given. */
+function envWith(kv = kvWith(ROW)) {
+  const requests = [];
+  return {
+    requests,
+    kv,
+    env: {
+      ASSETS: {
+        /** Records the request and answers the built catalog page. */
+        async fetch(request) {
+          requests.push(request);
+          return new Response(PAGE, { headers: { "content-type": "text/html; charset=utf-8", etag: '"built"' } });
+        },
+      },
+      COUNTS: kv,
+    },
+  };
+}
+
+/** The cards list and the page's `<main>` in a parsed copy of `html`. */
+function parsed(html) {
+  const { document } = parseHTML(html);
+  return { document, main: document.querySelector("main"), list: document.querySelector(".benchmarkCards") };
+}
+
+/** A node as its tag, sorted attributes and children, so markup that differs only in attribute order compares equal. */
+function shape(node) {
+  if (node.nodeType === 3) return node.textContent;
+  const attributes = [...node.attributes].map(attribute => `${attribute.name}=${attribute.value}`).sort().join(" ");
+  return `<${node.localName} ${attributes}>${[...node.childNodes].map(shape).join("")}</${node.localName}>`;
+}
+
+test("the catalog page holds one link per stored card, sorted by name, under the live page's heading", async () => {
+  const { env } = envWith();
+  const { main, list } = parsed(await (await benchmarksPage(new Request(`${SITE}/benchmarks/`), env)).text());
+  assert.equal(main.querySelector("h1").textContent, "Benchmarks");
+  assert.match(main.textContent, /Some examples from the lab/);
+  const links = [...list.querySelectorAll("a.benchmarkCard")];
+  assert.deepEqual(links.map(link => link.getAttribute("href")), [`/benchmarks/?listing=${ALPHA}`, `/benchmarks/?listing=${RANDOM}`]);
+  assert.equal(links[1].querySelector(".cardName").textContent, "RandomBench");
+  assert.equal(links[1].querySelector(".cardChip").textContent, "community");
+  assert.equal(links[1].querySelector(".cardOwner").textContent, "by David Bednarczyk");
+  assert.equal(links[1].querySelector(".cardCount").textContent, "275 tasks");
+  assert.equal(links[0].querySelector(".cardCount").textContent, "1 task");
+  assert.equal(links[0].querySelector(".cardOwner"), null);
+  assert.equal(main.querySelector('[role="status"]').hidden, true);
+});
+
+test("a name or owner with markup in it is written as text, never as markup", async () => {
+  const kv = kvWith({ cards: [{ listing_id: ALPHA, name: '<img src=x onerror="alert(1)">&"', owner: "<b>Eve</b>", task_count: 2 }] });
+  const { env } = envWith(kv);
+  const html = await (await benchmarksPage(new Request(`${SITE}/benchmarks/`), env)).text();
+  const { list } = parsed(html);
+  assert.equal(list.querySelector("img"), null);
+  assert.equal(list.querySelector("b"), null);
+  assert.equal(list.querySelector(".cardName").textContent, '<img src=x onerror="alert(1)">&"');
+  assert.equal(list.querySelector(".cardOwner").textContent, "by <b>Eve</b>");
+});
+
+test("the filled page is never cached and carries none of the built page's validators", async () => {
+  const { env } = envWith();
+  const response = await benchmarksPage(new Request(`${SITE}/benchmarks/`), env);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal(response.headers.get("etag"), null);
+  assert.equal(response.headers.get("content-length"), null);
+});
+
+test("the cards are read as JSON from the one key the API writes", async () => {
+  const { env, kv } = envWith();
+  await benchmarksPage(new Request(`${SITE}/benchmarks/`), env);
+  assert.deepEqual(kv.reads, [["site-benchmarks", "json"]]);
+});
+
+for (const [title, value] of [
+  ["nothing is stored yet", null],
+  ["the read fails", new Error("kv down")],
+  ["the value is not an object with cards", "text"],
+  ["no benchmark is listed", { cards: [] }],
+  ["cards is not a list", { cards: "RandomBench" }],
+  ["a card has no name", { cards: [{ ...ROW.cards[0], name: undefined }] }],
+  ["a card's name is not text", { cards: [{ ...ROW.cards[0], name: 7 }] }],
+  ["a card's listing id is empty", { cards: [{ ...ROW.cards[0], listing_id: "" }] }],
+  ["a card's task count is not a whole number", { cards: [{ ...ROW.cards[0], task_count: 1.5 }] }],
+  ["a card's task count is negative", { cards: [{ ...ROW.cards[0], task_count: -1 }] }],
+  ["a card's owner is neither text nor null", { cards: [{ ...ROW.cards[0], owner: 3 }] }],
+  ["one of several cards is malformed", { cards: [ROW.cards[0], { ...ROW.cards[1], task_count: "1" }] }],
+]) {
+  test(`the page is served as built when ${title}`, async () => {
+    const { env } = envWith(kvWith(value));
+    const response = await benchmarksPage(new Request(`${SITE}/benchmarks/`), env);
+    assert.equal(await response.text(), PAGE);
+    assert.equal(response.headers.get("etag"), '"built"');
+  });
+}
+
+test("one benchmark's results page is served as built and reads nothing from KV", async () => {
+  const { env, kv, requests } = envWith();
+  const response = await benchmarksPage(new Request(`${SITE}/benchmarks/?listing=${RANDOM}`), env);
+  assert.equal(await response.text(), PAGE);
+  assert.deepEqual(kv.reads, []);
+  assert.equal(requests.length, 1);
+});
+
+test("a missing KV binding serves the page as built", async () => {
+  const { env } = envWith();
+  assert.equal(await readCards({ ...env, COUNTS: undefined }), null);
+});
+
+test("the catalog never calls the app", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = () => { throw new Error("the catalog page must not call the app"); };
+  try {
+    const { env } = envWith();
+    assert.match(await (await benchmarksPage(new Request(`${SITE}/benchmarks/`), env)).text(), /benchmarkCard/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("the Worker routes GET and HEAD of /benchmarks/ to the catalog and leaves other methods to the assets", async () => {
+  const get = envWith();
+  assert.match(await (await worker.fetch(new Request(`${SITE}/benchmarks/`), get.env)).text(), /benchmarkCard/);
+  const head = envWith();
+  const response = await worker.fetch(new Request(`${SITE}/benchmarks/`, { method: "HEAD" }), head.env);
+  assert.equal(response.body, null);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  const post = envWith();
+  assert.equal(await (await worker.fetch(new Request(`${SITE}/benchmarks/`, { method: "POST" }), post.env)).text(), PAGE);
+  assert.deepEqual(post.kv.reads, []);
+});
+
+test("the server-written cards are the markup the live client draws for the same rows", () => {
+  const rows = ROW.cards.map(card => ({ listingId: card.listing_id, part: "card", content: { name: card.name, owner: card.owner, task_count: card.task_count } }));
+  const live = parsed(PAGE);
+  mountCards(live.main).setCards(rows, true);
+  const server = parsed(fillBenchmarks(PAGE, ROW.cards));
+  assert.equal(shape(server.list), shape(live.document.querySelector(".benchmarkCards")));
+  assert.equal(shape(server.main.querySelector("h1")), shape(live.main.querySelector("h1")));
+  assert.equal(shape(server.main.querySelector(".benchmarkName")), shape(live.main.querySelector(".benchmarkName")));
+  assert.equal(shape(server.main.querySelector(".benchmarkStatus")), shape(live.main.querySelector(".benchmarkStatus")));
+});
+
+test("the live client adopts the server-written page: one heading, the cards kept until rows arrive, then replaced", () => {
+  const { main } = parsed(fillBenchmarks(PAGE, ROW.cards));
+  const view = mountCards(main);
+  assert.equal(main.querySelectorAll("h1").length, 1);
+  assert.equal(main.querySelectorAll(".benchmarkCards").length, 1);
+  assert.equal(main.querySelectorAll(".benchmarkCard").length, 2);
+  assert.equal(main.querySelector('[role="status"]').hidden, true);
+  view.setCards([{ listingId: ALPHA, part: "card", content: { name: "Alpha", owner: null, task_count: 3 } }], true);
+  assert.deepEqual([...main.querySelectorAll(".cardCount")].map(count => count.textContent), ["3 tasks"]);
+});
+
+test("the live client keeps the server-written cards when the socket is unavailable and says so", () => {
+  const { main } = parsed(fillBenchmarks(PAGE, ROW.cards));
+  const view = mountCards(main);
+  view.setConnection("unavailable");
+  assert.equal(main.querySelector('[role="status"]').textContent, "Results are unavailable right now.");
+  assert.equal(main.querySelectorAll(".benchmarkCard").length, 2);
+});
