@@ -5,8 +5,6 @@ import {QUERY_PATH, queryServerPort} from './config.ts';
 import {permissionsReader, readerClient} from './permissions.ts';
 import {signingSecret} from './token.ts';
 
-const authorizationURL = process.env.GE_ZERO_AUTHORIZE_URL;
-if (!authorizationURL) throw new Error('GE_ZERO_AUTHORIZE_URL is required');
 const upstream = process.env.ZERO_UPSTREAM_DB;
 if (!upstream) throw new Error('ZERO_UPSTREAM_DB is required');
 // The database zero-cache replicates from, where the API's triggers keep each list; it connects at the first read.
@@ -42,7 +40,7 @@ const server = createServer(async (incoming, outgoing) => {
     const request = new Request(`http://localhost${incoming.url}`, {method: incoming.method, headers,
       body: incoming.method === 'GET' || incoming.method === 'HEAD' ? undefined : Buffer.concat(chunks, size),
       duplex: 'half'} as RequestInit);
-    const response = await handleRequest(request, authorizationURL, access);
+    const response = await handleRequest(request, access);
     outgoing.writeHead(response.status, Object.fromEntries(response.headers));
     outgoing.end(Buffer.from(await response.arrayBuffer()));
   } catch (error) {

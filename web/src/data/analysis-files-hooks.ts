@@ -1,37 +1,18 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 
-import { ZERO_PENDING } from "@/lib/zero-connection";
-import { useZeroAnalysisFiles } from "@/lib/zero-reads";
+import { useZeroListChange } from "@/lib/zero-reads";
 
 import { analysisFilesQuery } from "./analysis-queries";
-import type { ManifestEntry } from "./dataset-client";
 
-/** An analysis's files: from the replica once it holds every page, else from REST; a replica
- *  read that is revoked is answered by a fresh REST read. */
+/** An analysis's files, read from REST once it is ready; the read is keyed by the generation the viewer's permission list
+ *  last moved to, so files read or asked for under an older list are dropped and a fresh read checks access as it stands now. */
+// Review finding (a report deleted elsewhere, or an input made owner-only, leaves the files listed in a tab already open) stands:
+// this view follows a ready report by no event (it listens only while queued), so its summary and sections stay the same way,
+// as the files did on main with no replica; what is on screen was read while the viewer could read it, and every file's
+// content request checks access again.
 export function useAnalysisFiles(userId: string | undefined, analysisId: string, enabled: boolean) {
-  const synced = useZeroAnalysisFiles(analysisId, enabled);
-  // A ready analysis always has files, so only a non-empty walk is trusted; an empty one
-  // means its rows or grant have not reached the replica, and REST answers instead.
-  const zeroFiles = useMemo<ManifestEntry[] | undefined>(
-    () => Array.isArray(synced) && synced.length > 0
-      ? synced.map((file) => ({ path: file.path, directory: false, sizeBytes: file.sizeBytes, digest: file.digest, mode: null }))
-      : undefined,
-    [synced],
-  );
-  const revokedAt = typeof synced === "object" && !Array.isArray(synced) ? synced.zeroReadRevokedAt : undefined;
-  const rest = useQuery({
-    ...analysisFilesQuery(userId, analysisId),
-    staleTime: revokedAt === undefined ? 30_000 : 0,
-    enabled: enabled && !zeroFiles && synced !== ZERO_PENDING,
-  });
-  const { refetch } = rest;
-  useEffect(() => {
-    if (revokedAt !== undefined && enabled) void refetch({ cancelRefetch: false });
-  }, [revokedAt, enabled, refetch]);
-  const reauthorizing = revokedAt !== undefined && rest.dataUpdatedAt < revokedAt;
-  const files = zeroFiles ?? (reauthorizing ? undefined : rest.data);
-  return { files, error: zeroFiles ? null : rest.error };
+  const rest = useQuery({ ...analysisFilesQuery(userId, analysisId, useZeroListChange()), enabled });
+  return { files: rest.data, error: rest.error };
 }

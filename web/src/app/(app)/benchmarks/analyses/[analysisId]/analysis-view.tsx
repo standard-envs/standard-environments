@@ -84,7 +84,7 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
   const [opened, setOpened] = useState<{ analysisId: string; path: string; fragment?: string } | null>(null);
   const ready = analysis.data?.status === "ready";
   const detail = analysis.data;
-  // A ready analysis's files come from the replica when one is mounted, else from REST.
+  // A ready analysis's files come from REST, read apart from the analysis itself.
   const files = useAnalysisFiles(identity.userId, analysisId, ready);
   const target = detail ? targetOf(detail) : null;
   const others = useQuery({

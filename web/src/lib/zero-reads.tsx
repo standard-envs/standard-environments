@@ -1,13 +1,13 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Zero } from "@rocicorp/zero";
 
 import { schema, type Schema } from "../../../services/zero/src/schema";
 import type { ZeroRunActiveArgs, ZeroRunListArgs, ZeroRunRow } from "./zero-run-types";
 import { ZERO_PENDING, ZeroNoClientContext, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroNoClientReason, useZeroPendingDeadline, useZeroWait } from "./zero-connection";
 import { markFirstRows, markToken, useReportFallback, type FallbackReason } from "./page-reads";
-import { ANALYSIS_FILE_PAGE, queries } from "../../../services/zero/src/queries";
+import { queries } from "../../../services/zero/src/queries";
 import type { BoardPart } from "@/data/analyze-board";
 import type { CampaignTask } from "@/data/campaigns-client";
 import type { Role } from "@/contracts";
@@ -30,6 +30,7 @@ const ZeroReadRevocationContext = createContext<number | undefined>(undefined);
 const ZeroReadInvalidationContext = createContext<(client: Zero<Schema>) => void>(() => {});
 /** The deployment's API-key prefix, answerable only through the token mint the replica already made. */
 const ZeroReadKeyPrefixContext = createContext<string | undefined>(undefined);
+const ZeroListChangedContext = createContext<number | undefined>(undefined);
 
 /** Mount an optional, memory-only metadata replica bound to the current verified identity. */
 export function ZeroReadProvider({ children }: { children: ReactNode }) {
@@ -39,6 +40,10 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
   const [connection, setConnection] = useState<{ generation: number; userId?: string; zero?: Zero<Schema>; revokedAt?: number; failed?: boolean; cause?: FallbackReason; keyPrefix?: string }>({ generation: 0 });
   const generation = connection.generation;
   const revokedAt = connection.userId === userId ? connection.revokedAt : undefined;
+  // The generation this viewer's permission list last moved to past a token this tab held; a REST read that checks access asks again at each one.
+  const [listChanged, setListChanged] = useState<{ userId: string; generation: number }>();
+  // The list generation the last token named, kept across restarts of the effect below: a refused replica's next token can be the first to name a newer list.
+  const lastMinted = useRef<{ userId: string; generation: number }>(undefined);
   /** Reject only the currently mounted client, then reauthorize a newly constructed replica. */
   const invalidate = useCallback((client: Zero<Schema>) => {
     const now = Date.now();
@@ -100,6 +105,7 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       // after the replica showed the row, so it names that generation or a later one, and an id with no account row has no row to watch.
       const unsubscribe = view.addListener(/** Mint again when the row shows a list newer than the token's. */ (row) => {
         if (!active || zero !== client || minted === undefined || !row || row.permissionsGeneration <= minted) return;
+        setListChanged({ userId, generation: row.permissionsGeneration });
         attempt += 1;
         if (refresh) clearTimeout(refresh);
         void connect();
@@ -123,6 +129,13 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
         keyPrefix = answer.keyPrefix;
         failure = "connect-failed";
         if (!current()) return;
+        // A refresh or a restart can be the first to name a newer list; the row then arrives at the token's generation and the watch says nothing.
+        // Review finding (seed this from a mount's first token, so files cached under an older list are not reused) stands: with no earlier token
+        // there is nothing to compare, the cache holds a files read for 30 s as it holds the report's summary, and a seed would send the files
+        // read a second time on every load whose token lands after it.
+        const held = lastMinted.current?.userId === userId ? lastMinted.current.generation : undefined;
+        if (held !== undefined && listGeneration !== undefined && listGeneration > held) setListChanged({ userId, generation: listGeneration });
+        if (listGeneration !== undefined) lastMinted.current = { userId, generation: listGeneration };
         minted = listGeneration;
         // The prefix outlives one refresh: a connected client's next mint keeps it shown.
         if (keyPrefix !== undefined) setConnection((current) => current.userId === userId ? { ...current, keyPrefix } : current);
@@ -165,7 +178,9 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
   return <ZeroReadInvalidationContext.Provider value={invalidate}><ZeroReadRevocationContext.Provider value={revokedAt}>
     <ZeroReadStartingContext.Provider value={starting}><ZeroNoClientContext.Provider value={noClient}>
       <ZeroReadKeyPrefixContext.Provider value={mine ? connection.keyPrefix : undefined}>
-        <ZeroReadContext.Provider value={mine ? connection.zero : undefined}>{children}</ZeroReadContext.Provider>
+        <ZeroListChangedContext.Provider value={listChanged?.userId === userId ? listChanged.generation : undefined}>
+          <ZeroReadContext.Provider value={mine ? connection.zero : undefined}>{children}</ZeroReadContext.Provider>
+        </ZeroListChangedContext.Provider>
       </ZeroReadKeyPrefixContext.Provider>
     </ZeroNoClientContext.Provider></ZeroReadStartingContext.Provider>
   </ZeroReadRevocationContext.Provider></ZeroReadInvalidationContext.Provider>;
@@ -174,6 +189,12 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
 /** The deployment's API-key prefix, learned from the replica's own token mint; absent while no client answers. */
 export function useZeroKeyPrefix(): string | undefined {
   return useContext(ZeroReadKeyPrefixContext);
+}
+
+/** The generation the viewer's stored permission list last moved to while this tab was open, or undefined: a rule read over REST
+ *  has no row that leaves the replica, so the read that checks access is asked again at each generation. */
+export function useZeroListChange(): number | undefined {
+  return useContext(ZeroListChangedContext);
 }
 
 /** The first time this replica row object was seen; a fresh object marks a delivered update. */
@@ -292,80 +313,8 @@ export function useZeroRepoSources(enabled: boolean): ZeroRepoSource[] | { zeroR
   return useZeroRows<ZeroRepoSource>("repoSources", openRepoSources, pickRepoSource, enabled, { emptyIsAnswer: true, read: "repoSources.own" });
 }
 
-/** One replicated file row of an analysis. */
-export type ZeroAnalysisFile = { path: string; digest: string; sizeBytes: number };
+/** A materialized replica view, as the list reads listen to and release it. */
 type FileView = { addListener(listener: (rows: unknown, resultType: string) => void): () => void; destroy(): void };
-/** The name the analysis files read reports its REST fallback under. */
-const ANALYSIS_FILES_READ = "analyses.files";
-
-/** Every file of an analysis, walked a replica page at a time; pending until each page is complete, undefined (REST answers) once
- *  the walk has waited the deadline, and a revocation marker once rows it had are taken away. */
-export function useZeroAnalysisFiles(analysisId: string | undefined, enabled: boolean): ZeroAnalysisFile[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  return useZeroPendingDeadline(useZeroAnalysisFilesAnswer(analysisId, enabled), useDeadlineKey(analysisId), false, ANALYSIS_FILES_READ);
-}
-
-/** The walk's answer before the deadline ends a pending one: files, a revocation marker, pending or undefined. */
-function useZeroAnalysisFilesAnswer(analysisId: string | undefined, enabled: boolean): ZeroAnalysisFile[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  const zero = useContext(ZeroReadContext);
-  const providerRevokedAt = useContext(ZeroReadRevocationContext);
-  const wait = useZeroWait(zero);
-  const noClient = useZeroNoClientReason();
-  const [walk, setWalk] = useState<{ zero: Zero<Schema>; analysisId: string; files?: ZeroAnalysisFile[]; revokedAt?: number }>();
-  useEffect(() => {
-    if (!zero || !enabled || !analysisId) return;
-    let active = true;
-    let seen = false;
-    const views: FileView[] = [];
-    const cursors: (string | undefined)[] = [];
-    const pages: { rows: ZeroAnalysisFile[]; complete: boolean }[] = [];
-    /** Watch the page after *after*; a full page opens the one after it. */
-    const open = (after?: string) => {
-      const index = views.length;
-      const view = zero.materialize(queries.analyses.files({ analysisId, ...(after === undefined ? {} : { after }) }), { ttl: 60 }) as FileView;
-      views.push(view);
-      cursors.push(after);
-      view.addListener((rows, resultType) => {
-        if (!active || views[index] !== view) return;
-        const files = [...(rows as Iterable<ZeroAnalysisFile>)].map(({ path, digest, sizeBytes }) => ({ path, digest, sizeBytes }));
-        pages[index] = { rows: files, complete: resultType === "complete" };
-        if (pages[index].complete) {
-          // A changed page moves the cursor its successors were opened from: reopen them from it.
-          const next = files.length === ANALYSIS_FILE_PAGE ? files[files.length - 1].path : undefined;
-          if (views.length > index + 1 && cursors[index + 1] !== next) {
-            for (const stale of views.splice(index + 1)) stale.destroy();
-            cursors.splice(index + 1);
-            pages.splice(index + 1);
-          }
-          if (next !== undefined && views.length === index + 1) open(next);
-        }
-        const done = pages.length === views.length && pages.every((page) => page?.complete) && pages[pages.length - 1].rows.length < ANALYSIS_FILE_PAGE;
-        const all = pages.flatMap((page) => page?.rows ?? []);
-        if (all.length) { seen = true; markFirstRows(); }
-        if (seen && done && !all.length) setWalk({ zero, analysisId, revokedAt: Date.now() });
-        // A re-sync's partial page keeps the last complete walk, as list reads keep their rows.
-        else setWalk((previous) => !done && previous?.zero === zero && previous.analysisId === analysisId && previous.files ? previous : { zero, analysisId, files: done ? all : undefined });
-      });
-    };
-    open();
-    return () => { active = false; for (const view of views) view.destroy(); };
-  }, [zero, enabled, analysisId]);
-  /** The answer, and why REST is to give it when it is. */
-  const settle = (): { answer: ZeroAnalysisFile[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; reason?: FallbackReason } => {
-    if (!enabled) return { answer: undefined };
-    // Review (#1141), shown invalid: the provider sets revokedAt only while dropping the
-    // rejected client (invalidate, failed refresh), so `!zero` answers with the marker, and
-    // a completed walk under a set revokedAt comes from the reauthorized client.
-    if (providerRevokedAt !== undefined && (!zero || walk?.zero !== zero || !walk.files)) return { answer: { zeroReadRevokedAt: providerRevokedAt }, reason: revokedReason(analysisId) };
-    if (!analysisId) return { answer: undefined };
-    if (!zero) return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: noClient };
-    if (walk?.zero === zero && walk.analysisId === analysisId && walk.revokedAt !== undefined) return { answer: { zeroReadRevokedAt: walk.revokedAt }, reason: "withdrawn" };
-    if (walk?.zero === zero && walk.analysisId === analysisId && walk.files) return { answer: walk.files, reason: walk.files.length ? undefined : "no-row" };
-    return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: "not-answering" };
-  };
-  const { answer, reason } = settle();
-  useReportFallback(ANALYSIS_FILES_READ, reason);
-  return answer;
-}
 
 /** Whether the shared replica is connected now; a list read while it is not answers from REST. */
 export function useZeroConnected(): boolean {
@@ -497,18 +446,6 @@ const pickCampaign = (row: ZeroCampaign): ZeroCampaign => ({ ...row });
 /** The live rows of the cards on screen, one page at most. */
 export function useZeroCampaignCards(campaignIds: readonly string[], enabled: boolean): ZeroCampaign[] | { zeroReadRevokedAt: number } | undefined {
   return settled(useZeroRows(campaignIds.join(",") || undefined, openCampaignCards, pickCampaign, enabled));
-}
-
-/** One replicated issue row: what changes after the REST list was read. */
-export type ZeroImprovementIssue = { issueId: string; state: string; lastSeenAt: number; dismissedReason: string | null; dismissedAt: number | null };
-/** The replica view of the issues on screen, keyed by their joined ids. */
-const openImprovementIssues = (zero: Zero<Schema>, ids: string) => zero.materialize(queries.improvementIssues.viewport({ issueIds: ids.split(",") }), { ttl: 60 }) as FileView;
-/** An issue copied off the live row. */
-const pickImprovementIssue = (row: ZeroImprovementIssue): ZeroImprovementIssue => ({ ...row });
-
-/** The live rows of the issues on screen; REST answers while the replica has none. */
-export function useZeroImprovementIssues(issueIds: readonly string[], enabled: boolean): ZeroImprovementIssue[] | { zeroReadRevokedAt: number } | undefined {
-  return settled(useZeroRows(issueIds.join(",") || undefined, openImprovementIssues, pickImprovementIssue, enabled));
 }
 
 /** The replica view of every tile of one campaign. */

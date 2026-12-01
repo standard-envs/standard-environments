@@ -18,7 +18,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from analyses_api_support import OWNER, STRANGER, _custom_run_group
+from analyses_api_support import DIGEST, OWNER, STRANGER, _custom_run_group
 from analysis_deletion_api_support import _analysis
 from dataset_reads_api_support import _member, _publication
 from fastapi import Request
@@ -26,10 +26,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_trial_stream_invalidation import _FakeListenerConnection, _wait_until
 
 import ge_api.services.task_share_invalidation as invalidation_module
+from ge_api.analysis_targets import IssueState
 from ge_api.db.tables import (
     AnalyzeGroupStats,
     CustomBenchmark,
     EndpointModel,
+    ImprovementIssue,
     JobSubmission,
     ModelEndpoint,
     RelaySlot,
@@ -316,6 +318,86 @@ async def test_credential_commits_name_only_the_owner_and_skip_usage(isolated_en
             )
         )
         assert await _sent(writer, heard) == ["credentials:owner"]
+
+
+async def test_an_issues_change_names_its_benchmark(isolated_engine) -> None:
+    """An issue's insert, state change, new dismissal reason and delete each send its
+    benchmark's subject, custom or dataset; a write that moves neither sends none."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        await seed_dev_users(seed)
+        dataset = await _publication(seed, name="pool", seed="p", task_count=1)
+        await _member(seed, dataset, ordinal=0, seed="p")
+        # The member's app binds no component here, and an issue needs none.
+        await seed.execute(
+            sa.text("UPDATE canonical_dataset_tasks SET app_identities = '{}'")
+        )
+        await seed.commit()
+    async with _heard(isolated_engine) as heard, factory() as writer:
+        custom = await _custom_run_group(writer, OWNER)
+        published = RunGroup(
+            dataset_id=dataset,
+            dataset_manifest_digest=DIGEST,
+            submitted_by=OWNER,
+            idempotency_key=f"key-{uuid4()}",
+            request_digest=DIGEST,
+            task_set_digest=DIGEST,
+            n_attempts=1,
+            selected_task_count=1,
+            target_count=1,
+            retry_max_retries=0,
+            retry_spend_ceiling_usd=Decimal(0),
+            planned_trial_count=1,
+            environment="docker",
+        )
+        writer.add(published)
+        await writer.commit()
+        scopes: tuple[tuple[RunGroup, dict[str, Any]], ...] = (
+            (custom, {"custom_benchmark_id": custom.custom_benchmark_id}),
+            (published, {"dataset_id": dataset}),
+        )
+        for group, scope in scopes:
+            raised = await _analysis(writer, group.group_id, by=OWNER, status="ready")
+            await _sent(writer, heard)
+            # The benchmark's subject outlives the raising report, whose delete takes
+            # the issue.
+            (benchmark,) = scope.values()
+            subject = f"benchmark_analyses:{benchmark}"
+            seen = datetime(2026, 10, 27, tzinfo=UTC)
+            issue = ImprovementIssue(
+                **scope,
+                origin_analysis_id=raised.analysis_id,
+                suggestion_id="run:1",
+                suggestion={"id": "run:1", "change": "Test the edge"},
+                tasks=[],
+                state=IssueState.OPEN,
+                first_seen_at=seen,
+                last_seen_at=seen,
+            )
+            writer.add(issue)
+            await writer.flush()
+            assert await _sent(writer, heard) == [subject]
+            update = sa.update(ImprovementIssue).where(
+                ImprovementIssue.issue_id == issue.issue_id
+            )
+            await writer.execute(update.values(last_seen_at=datetime.now(UTC)))
+            assert await _sent(writer, heard) == []
+            await writer.execute(update.values(state=IssueState.OPEN))
+            assert await _sent(writer, heard) == []
+            edits: tuple[dict[str, Any], ...] = (
+                {"state": IssueState.RESOLVED},
+                {"state": IssueState.DISMISSED, "dismissed_reason": "Not ours"},
+                {"dismissed_reason": "Measured elsewhere"},
+            )
+            for edit in edits:
+                await writer.execute(update.values(edit))
+                assert await _sent(writer, heard) == [subject], edit
+            await writer.execute(
+                sa.delete(ImprovementIssue).where(
+                    ImprovementIssue.issue_id == issue.issue_id
+                )
+            )
+            assert await _sent(writer, heard) == [subject]
 
 
 async def test_rolled_back_credential_changes_send_no_subject(isolated_engine):
@@ -1232,8 +1314,8 @@ async def test_a_progress_read_sends_no_endpoints_notice(isolated_engine, monkey
 
 
 async def test_a_queued_analysis_is_heard_by_whoever_may_read_it(session, users):
-    """A page waits on a queued analysis, so its subject follows the REST read rule
-    rather than Zero's, which serves only ready, indexed analyses."""
+    """A page waits on a queued analysis, so its subject follows the REST read rule,
+    which reads an analysis in any status."""
     group = await _custom_run_group(session, OWNER)
     queued = await _analysis(session, group.group_id, status="queued")
     subject = f"analysis:{queued.analysis_id}"

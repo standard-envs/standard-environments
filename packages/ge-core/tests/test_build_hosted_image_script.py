@@ -1025,16 +1025,15 @@ def test_web_build_forwards_only_declared_public_build_arguments(
     )
 
 
-def _zero_route_dependencies(repo: Path) -> set[str]:
-    """Collect Zero sources reached by the authorization route test imports."""
+def _zero_client_dependencies(repo: Path) -> set[str]:
+    """Collect Zero sources reached by the web client's imports."""
     zero_src = repo / "services/zero/src"
-    route_test = repo / "web/src/app/api/zero/authorize/route.test.ts"
-    authorize_dir = route_test.parent
+    client = repo / "web/src/lib/zero-reads.tsx"
     imports = re.compile(
         r"""(?:\bfrom\s*|\bimport\s*(?:\(\s*)?)['"](\.{1,2}/[^'"]+)['"]"""
     )
     reachable: set[Path] = set()
-    pending = [route_test]
+    pending = [client]
     while pending:
         source = pending.pop()
         if source in reachable:
@@ -1058,15 +1057,11 @@ def _zero_route_dependencies(repo: Path) -> set[str]:
                 (candidate for candidate in candidates if candidate.is_file()), None
             )
             if resolved is None:
-                assert not (
-                    target.is_relative_to(zero_src)
-                    or target in {authorize_dir / "route", authorize_dir / "route.ts"}
-                ), f"unresolved in-scope Zero import: {source}: {specifier}"
+                assert not target.is_relative_to(zero_src), (
+                    f"unresolved in-scope Zero import: {source}: {specifier}"
+                )
                 continue
-            if (
-                resolved.is_relative_to(zero_src)
-                or resolved == authorize_dir / "route.ts"
-            ):
+            if resolved.is_relative_to(zero_src):
                 pending.append(resolved)
 
     return {
@@ -1076,10 +1071,10 @@ def _zero_route_dependencies(repo: Path) -> set[str]:
     }
 
 
-def test_web_stages_zero_sources_required_by_client_and_route_tests(
+def test_web_stages_zero_sources_required_by_the_client(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """The web build context includes client and route-test Zero imports."""
+    """The web build context includes the Zero sources its client imports."""
     mod = _load()
     paths: list[str] = []
 
@@ -1091,7 +1086,7 @@ def test_web_stages_zero_sources_required_by_client_and_route_tests(
     monkeypatch.setattr(mod, "_archive", archive)
     mod._stage_web(tmp_path)
     # The whole directory, as the Zero image stages it: a file the web starts importing
-    # (`kinds.ts`, after #1260) needs no list edit.
+    # needs no list edit.
     assert [path for path in paths if path.startswith("services/zero")] == [
         "services/zero/src"
     ]
@@ -1100,11 +1095,11 @@ def test_web_stages_zero_sources_required_by_client_and_route_tests(
     assert "ln -s /repo/web/node_modules /repo/services/zero/node_modules" in build
     assert build.index("COPY services/zero/") < build.index("RUN pnpm build")
 
-    required = _zero_route_dependencies(mod.REPO_ROOT)
+    required = _zero_client_dependencies(mod.REPO_ROOT)
     assert {
-        "services/zero/src/handler.ts",
-        "services/zero/src/body.ts",
-        "services/zero/src/kinds.ts",
+        "services/zero/src/queries.ts",
+        "services/zero/src/schema.ts",
+        "services/zero/src/public-schema.ts",
     } <= required
     assert all(path.startswith("services/zero/src/") for path in required)
 

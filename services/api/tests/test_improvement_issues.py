@@ -28,7 +28,6 @@ from ge_api.db.tables import (
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services.analyses import AnalysisTargetSpec
 from ge_api.services.improvement_issues import SAME_RUNS, issue_context
-from ge_api.services.sync_reads import SyncResource, readable_resources
 from ge_api.services.task_qa_tools import QaTools
 from ge_api.testing import as_user
 from ge_core.ports.identity import Principal, Role
@@ -670,16 +669,6 @@ async def test_a_chat_on_no_benchmark_cannot_open_a_datasets_issue(session) -> N
     with pytest.raises(HTTPException) as refused:
         await tools.issue({"issue_id": str(issue.issue_id)})
     assert refused.value.status_code == 404
-
-
-async def test_zero_serves_an_issue_only_to_a_reader_of_its_report(session) -> None:
-    """The replica's rule is the REST read's rule, for an issue on any report."""
-    group = await _custom_run_group(session, OWNER)
-    issue = await _issue(session, await _analysis(session, group), group)
-    asked = [SyncResource(kind="improvement_issue", id=issue.issue_id)]
-
-    assert await readable_resources(session, _who(), asked) == asked
-    assert await readable_resources(session, _who(STRANGER), asked) == []
 
 
 async def test_deleting_the_raising_analysis_deletes_its_issue_and_trail(

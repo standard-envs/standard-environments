@@ -16,13 +16,11 @@ from test_run_audience_keys import (
 
 from ge_api.db.tables import JobSubmission, RunListKey, RunListRow
 from ge_api.services import run_list_rows as stored
-from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.run_visibility import (
     live_shared_runs,
     viewer_run_extras,
     viewer_run_keys,
 )
-from ge_api.services.sync_reads import RunListSelection, readable_run_lists
 from ge_api.testing import statement_log
 
 SIGNED_IN = {name: who for name, who in VIEWERS.items() if who is not None}
@@ -147,57 +145,3 @@ def test_the_default_live_shared_runs_still_walks_lineage_and_stored_does_not() 
     )
     assert "run_lineage" in default and "run_list_rows" not in default
     assert "run_lineage" not in stored_form and "run_list_rows" in stored_form
-
-
-@pytest.mark.parametrize("state", STATES)
-@pytest.mark.parametrize("viewer", list(SIGNED_IN))
-async def test_a_benchmark_filter_is_granted_where_rest_finds_the_benchmark(
-    session, users, viewer, state
-) -> None:
-    """A custom benchmark scope is honoured exactly where `load_owned` finds the
-    benchmark, so a non-owner of a private one gets nothing, as REST answers 404."""
-    _, benchmark, successor = await _corpus(session)
-    await _grant_state(session, benchmark, successor, state)
-    principal = SIGNED_IN[viewer]
-    try:
-        await load_owned(session, principal, benchmark.benchmark_id, edit=False)
-        found = True
-    except CustomBenchmarkNotFound:
-        found = False
-    _keys, resources = await readable_run_lists(
-        session,
-        principal,
-        [RunListSelection(custom_benchmark_id=benchmark.benchmark_id)],
-    )
-    granted = {r.id for r in resources if r.kind == "run_benchmark_filter"}
-    assert granted == ({benchmark.benchmark_id} if found else set())
-
-
-async def test_a_runs_selection_costs_three_reads_and_one_more_for_any_named_benchmarks(
-    session, users
-) -> None:
-    """Keys, extras and withheld runs are one read each; every custom benchmark named
-    adds one read; an operator reads its stored keys and its withheld runs."""
-    _, benchmark, _successor = await _corpus(session)
-    own = RunListSelection(custom_benchmark_id=benchmark.benchmark_id)
-    other = RunListSelection(custom_benchmark_id=UUID(int=1))
-    many = [RunListSelection(custom_benchmark_id=UUID(int=n)) for n in range(2, 30)]
-    grantee, operator = SIGNED_IN["benchmark grantee"], SIGNED_IN["operator"]
-    for viewer, asked, reads in (
-        (grantee, [RunListSelection()], 3),
-        (grantee, [own, own, RunListSelection()], 4),
-        (grantee, [own, other], 4),
-        (grantee, [own, other, *many], 4),
-        (operator, [RunListSelection()], 2),
-        (operator, [own], 3),
-        (operator, [own, other, *many], 3),
-    ):
-        with statement_log(session) as statements:
-            await readable_run_lists(session, viewer, asked)
-        sent = [s for s in statements if not s.lstrip().upper().startswith("SAVEPOINT")]
-        assert len(sent) == reads, sent
-    _keys, resources = await readable_run_lists(session, operator, [other])
-    assert not [r for r in resources if r.kind == "run_benchmark_filter"]
-    with statement_log(session) as statements:
-        assert await readable_run_lists(session, operator, []) == ([], [])
-    assert not statements

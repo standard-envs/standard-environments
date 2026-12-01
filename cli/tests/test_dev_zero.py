@@ -75,7 +75,6 @@ def _start(dev_zero, calls: _Calls, tmp_path: Path, **values: object) -> int:
     settings: dict[str, object] = {
         "database_url": LOCAL,
         "web_port": 3090,
-        "api_url": "http://localhost:8020",
         "signing_secret": SECRET,
         **values,
     }
@@ -179,22 +178,6 @@ def test_a_superuser_is_not_asked_for_the_replication_attribute(
     assert len(calls.launched) == 1
 
 
-def test_an_api_url_without_a_port_is_refused(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Review finding (2026-11-16): `http://localhost` handed zero-cache
-    `127.0.0.1:None`; the start now stops before reading the database."""
-    dev_zero = _load_dev_zero()
-    calls = _Calls(dev_zero)
-
-    assert _start(dev_zero, calls, tmp_path, api_url="http://localhost") == 1
-
-    assert "GE_API_INTERNAL_URL names no port: http://localhost" in (
-        capsys.readouterr().out
-    )
-    assert calls.read == [] and calls.launched == []
-
-
 def test_a_server_that_can_feed_zero_bootstraps_and_starts(tmp_path: Path) -> None:
     """Spec test 3, the other half: with `logical` and both roles it goes on."""
     dev_zero = _load_dev_zero()
@@ -208,11 +191,11 @@ def test_a_server_that_can_feed_zero_bootstraps_and_starts(tmp_path: Path) -> No
     assert len(calls.launched) == 1
 
 
-def test_the_environment_names_its_own_replica_and_the_stacks_api(
+def test_the_environment_names_its_own_replica_and_no_api(
     tmp_path: Path,
 ) -> None:
     """Spec test 4: the replica file sits in this checkout's own folder under
-    `.ge-data/zero/`, and zero-cache asks the API this stack's web talks to."""
+    `.ge-data/zero/`, and zero-cache is handed no API address to ask."""
     dev_zero = _load_dev_zero()
     calls = _Calls(dev_zero)
 
@@ -223,7 +206,7 @@ def test_the_environment_names_its_own_replica_and_the_stacks_api(
     assert replica.name == "replica.db"
     assert replica.parent.parent == tmp_path / ".ge-data" / "zero"
     assert replica.parent.name.startswith(f"{tmp_path.name}-")
-    assert env["GE_ZERO_AUTHORIZE_URL"] == "http://127.0.0.1:8020/sync/authorize"
+    assert "GE_ZERO_AUTHORIZE_URL" not in env
     assert env["ZERO_UPSTREAM_DB"] == "postgresql://ge:ge@localhost:5432/ge_test_eq_03"
     ports = (
         env["ZERO_PORT"],
@@ -706,7 +689,6 @@ def test_a_drop_during_a_start_is_refused_and_names_the_start(
         tmp_path,
         database_url=LOCAL,
         web_port=3090,
-        api_url="http://localhost:8020",
         signing_secret=SECRET,
         read_server=calls.read_server,
         bootstrap=bootstrap,
@@ -736,7 +718,6 @@ def test_a_second_start_is_refused_at_once_while_the_first_runs(
         tmp_path,
         database_url=LOCAL,
         web_port=3090,
-        api_url="http://localhost:8020",
         signing_secret=SECRET,
         read_server=calls.read_server,
         bootstrap=calls.bootstrap,
@@ -877,25 +858,17 @@ def test_the_install_never_sees_the_database_url_the_shell_exported(
 
 
 @pytest.mark.parametrize(
-    ("environment", "web_port", "api_url"),
-    [
-        (
-            {"PORT": "3090", "GE_API_INTERNAL_URL": "http://localhost:8020"},
-            3090,
-            "http://localhost:8020",
-        ),
-        ({}, None, "http://localhost:8001"),
-    ],
+    ("environment", "web_port"),
+    [({"PORT": "3090"}, 3090), ({}, None)],
     ids=["worktree", "root"],
 )
-def test_the_start_command_hands_start_the_stacks_port_and_api(
+def test_the_start_command_hands_start_the_stacks_port(
     monkeypatch: pytest.MonkeyPatch,
     environment: dict[str, str],
     web_port: int | None,
-    api_url: str,
 ) -> None:
     """Review finding (2026-11-16): the tests called `start` directly, so `main` reading
-    PORT or GE_API_INTERNAL_URL wrongly would stay green."""
+    PORT wrongly would stay green."""
     dev_zero = _load_dev_zero()
     seen: list[tuple[Path, dict[str, object]]] = []
     monkeypatch.setattr(
@@ -908,14 +881,13 @@ def test_the_start_command_hands_start_the_stacks_port_and_api(
             required_database_url=lambda: LOCAL, zero_signing_secret=SecretStr(SECRET)
         ),
     )
-    for name in ("PORT", "GE_API_INTERNAL_URL"):
-        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("PORT", raising=False)
     for name, value in environment.items():
         monkeypatch.setenv(name, value)
 
     dev_zero.main(["start"])
 
-    values = {"database_url": LOCAL, "web_port": web_port, "api_url": api_url}
+    values = {"database_url": LOCAL, "web_port": web_port}
     assert seen == [(dev_zero.ROOT, {**values, "signing_secret": SECRET})]
 
 

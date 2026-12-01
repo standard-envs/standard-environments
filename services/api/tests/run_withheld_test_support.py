@@ -6,7 +6,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from test_run_audience_keys import VIEWERS
 
-from ge_api.db.tables import RunListAsk, ScoreRefreshQueue, User
+from ge_api.db.tables import RunListAsk, ScoreRefreshQueue
 from ge_api.services import run_list_rows as stored
 from ge_api.services.run_visibility import (
     viewer_run_extras,
@@ -14,11 +14,6 @@ from ge_api.services.run_visibility import (
     withheld_runs,
 )
 from ge_api.services.score_projection import drain_queued
-from ge_api.services.sync_reads import (
-    RunListSelection,
-    SyncAuthorizationRequest,
-    authorize,
-)
 from ge_api.testing import worker_sessions
 
 NON_OWNER = VIEWERS["grant-less account"]
@@ -51,23 +46,8 @@ async def _withheld(
     session, principal, live: Sequence[UUID] | None = None
 ) -> set[UUID]:
     """The runs `withheld_runs` names for *principal*, its keys and *live*, by default
-    the live shares `viewer_run_extras` names, as the authorize answer passes them."""
+    the live shares `viewer_run_extras` names."""
     keys = await viewer_run_keys(session, principal)
     if live is None:
         live = await viewer_run_extras(session, principal)
     return set(await session.scalars(withheld_runs(principal, keys, live)))
-
-
-async def _floors(session, principal) -> dict[str, int]:
-    """The release floors (`run_floors`) the authorize answer for a runs ask gives
-    *principal*: each run's id and the epoch milliseconds its replica row must reach."""
-    if await session.get(User, principal.user_id) is None:
-        session.add(User(user_id=principal.user_id, role=principal.role))
-        await session.flush()
-    answer = await authorize(
-        session,
-        principal.user_id,
-        SyncAuthorizationRequest(run_lists=[RunListSelection()]),
-    )
-    assert answer is not None
-    return {floor["id"]: floor["at"] for floor in answer["run_floors"]}

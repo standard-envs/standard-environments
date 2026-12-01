@@ -48,7 +48,6 @@ from ge_api.db.tables import (
     RunGroupJob,
     RunGroupTask,
     RunListAsk,
-    RunListFloor,
     RunListKey,
     RunListPart,
     RunListRow,
@@ -1175,8 +1174,8 @@ async def test_a_failed_pass_answers_each_run_alone_and_keeps_the_failed_runs_as
 async def test_a_stored_run_whose_rewrite_fails_loses_its_stored_row_until_it_is_stored(
     session, users, monkeypatch
 ) -> None:
-    """A stored run whose rewrite fails alone loses its row and keys, floored under its
-    submitter's key, and keeps its ask; the pass that succeeds stores them again."""
+    """A stored run whose rewrite fails alone loses its row and keys and keeps its ask;
+    the pass that succeeds stores them again."""
     (broken, _), (healthy, _) = await _runs(session, 2)
     factory = worker_sessions(session)
     # A worker commit drains queued score refreshes, whose writes ask for runs too.
@@ -1200,8 +1199,6 @@ async def test_a_stored_run_whose_rewrite_fails_loses_its_stored_row_until_it_is
 
     assert set(await session.scalars(sa.select(RunListRow.job_id))) == {healthy.job_id}
     assert await _contents(session, broken.job_id) == (set(), {})
-    floored = sa.select(RunListFloor.key).where(RunListFloor.job_id == broken.job_id)
-    assert f"user:{broken.submitted_by}" in set(await session.scalars(floored))
     assert set(await session.scalars(sa.select(RunListAsk.job_id))) == {broken.job_id}
 
     monkeypatch.setattr(stored, "calculate_runs", calculate)
@@ -1618,7 +1615,7 @@ async def test_a_publication_adds_the_open_key_and_part_and_its_end_takes_them(
     session, users
 ) -> None:
     """Publishing a benchmark adds `bench:open` and that key's share part to its
-    groups' stored runs; unpublishing takes only those, and floors no run for it."""
+    groups' stored runs; unpublishing takes only those."""
     job, _task, factory = await _drained_run(session)
     benchmark_id = await session.scalar(
         sa.select(RunGroup.custom_benchmark_id)
@@ -1653,20 +1650,10 @@ async def test_a_publication_adds_the_open_key_and_part_and_its_end_takes_them(
         ("part", "share_part", "bench:open"),
     }
 
-    floored = sa.select(RunListFloor.key).where(RunListFloor.job_id == job.job_id)
-    # A narrowing while published still floors the holders of `bench:open`.
-    narrowed = Trial.job_id == job.job_id
-    await _redrained(factory, Trial, narrowed, owner_only=True)
-    assert "bench:open" in set(await session.scalars(floored))
-    await _redrained(factory, Trial, narrowed, owner_only=False)
-    async with factory() as writer, writer.begin():
-        await writer.execute(sa.delete(RunListFloor))
-
     await _redrained(
         factory, CustomBenchmark, benchmark, visibility="private", published_at=None
     )
     assert await shares() == private
-    assert (await session.scalars(floored)).all() == []
 
 
 async def test_a_publication_gives_member_runs_the_open_scope_key_and_its_end_takes_it(
@@ -1705,10 +1692,6 @@ async def test_a_publication_gives_member_runs_the_open_scope_key_and_its_end_ta
         factory, CustomBenchmark, chosen, visibility="private", published_at=None
     )
     assert await scopes() == [{member}, {member}]
-    floored = sa.select(RunListFloor.job_id).where(
-        RunListFloor.job_id.in_([launched.job_id, alone.job_id])
-    )
-    assert (await session.scalars(floored)).all() == []
 
     await publish()
     archived = datetime.now(UTC)
@@ -1716,14 +1699,12 @@ async def test_a_publication_gives_member_runs_the_open_scope_key_and_its_end_ta
         factory, CustomBenchmark, chosen, archived_at=archived, updated_at=archived
     )
     assert await scopes() == [{member}, {member}]
-    assert (await session.scalars(floored)).all() == []
 
     await _redrained(factory, CustomBenchmark, chosen, archived_at=None)
     assert await scopes() == [opened, opened]
     started = {"deletion_started_at": datetime.now(UTC)}
     await _redrained(factory, CustomBenchmark, chosen, **started)
     assert await scopes() == [{member}, {member}]
-    assert (await session.scalars(floored)).all() == []
 
 
 @pytest.mark.parametrize("viewer", ["grant-less account", "published-benchmark reader"])

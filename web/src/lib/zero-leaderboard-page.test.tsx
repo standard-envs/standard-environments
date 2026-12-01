@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import { pageKey } from "../../../services/zero/src/queries";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { groupChangedAt, pageForRead, ROW_HOLD_MS, useRestFollowsStoredRow, useZeroLeaderboardPage, type ZeroPageInput } from "./zero-leaderboard-page";
+import { groupChangedAt, pageForRead, useRestFollowsStoredRow, useZeroLeaderboardPage, type ZeroPageInput } from "./zero-leaderboard-page";
 import { PAGE_BENCHMARK, pageReplica, pageRow } from "./zero-leaderboard-page.test-support";
 import { ZERO_WAIT_DEADLINE_MS, ZeroNoClientContext, ZeroReadStartingContext } from "./zero-connection";
 import { markContent, startNavigation } from "./page-reads";
@@ -488,14 +488,12 @@ it.each([
   expect(invalidate).toHaveBeenCalledTimes(rereads);
 });
 
-it("removes the page when its row stays gone past the hold, reads fresh REST and never shows the old page again", () => {
-  vi.useFakeTimers();
+it("removes the page as its row goes, reads fresh REST and never shows the old page again", () => {
   const replica = pageReplica((args) => pageRow(args));
   synced.zero = replica;
   render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
   expect(out().ids).toBeDefined();
   act(() => replica.publish(() => undefined));
-  act(() => { vi.advanceTimersByTime(ROW_HOLD_MS); });
   expect(out().ids).toBeUndefined();
   expect(out().freshAfter).toBe(true);
   expect(out().fallback).toBe(true);
@@ -504,39 +502,7 @@ it("removes the page when its row stays gone past the hold, reads fresh REST and
   expect(out().computed).toBe(new Date(2000).toISOString());
 });
 
-it("keeps the page through one re-check while a rebuild moves its id: no blank, no REST", () => {
-  vi.useFakeTimers();
-  const replica = pageReplica((args) => pageRow(args));
-  synced.zero = replica;
-  render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
-  act(() => replica.publish(() => undefined));
-  act(() => { vi.advanceTimersByTime(ROW_HOLD_MS - 1); });
-  expect(out().ids).toBeDefined();
-  expect(out().freshAfter).toBe(false);
-  act(() => replica.publish((args) => pageRow(args, { calculation: 2 })));
-  expect(out().computed).toBe(new Date(2000).toISOString());
-  act(() => { vi.advanceTimersByTime(ROW_HOLD_MS); });
-  expect(out().ids).toBeDefined();
-  expect(out().freshAfter).toBe(false);
-});
-
-it("starts a fresh hold each time a row leaves, as one rebuild follows another", () => {
-  vi.useFakeTimers();
-  const replica = pageReplica((args) => pageRow(args));
-  synced.zero = replica;
-  render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
-  act(() => replica.publish(() => undefined));
-  act(() => { vi.advanceTimersByTime(ROW_HOLD_MS - 1); });
-  act(() => replica.publish((args) => pageRow(args, { calculation: 2 })));
-  act(() => replica.publish(() => undefined));
-  act(() => { vi.advanceTimersByTime(ROW_HOLD_MS - 1); });
-  expect(out().computed).toBe(new Date(2000).toISOString());
-  act(() => { vi.advanceTimersByTime(1); });
-  expect(out().ids).toBeUndefined();
-});
-
-it("ends the hold at once when the connection drops: a held row is still a revocable one", () => {
-  vi.useFakeTimers();
+it("still owes a fresh read when the connection drops after a row left", () => {
   const replica = pageReplica((args) => pageRow(args));
   synced.zero = replica;
   render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
@@ -745,14 +711,11 @@ describe("fallback reasons", () => {
     }
   });
 
-  it("reports a row taken away past the hold as withdrawn, not as no-row", () => {
-    vi.useFakeTimers();
+  it("reports a row taken away as withdrawn, not as no-row", () => {
     const replica = pageReplica((args) => pageRow(args));
     synced.zero = replica;
     render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
     act(() => replica.publish(() => undefined));
-    expect(fallbacks()).toEqual([]);
-    act(() => { vi.advanceTimersByTime(ROW_HOLD_MS); });
     expect(fallbacks()).toEqual(["leaderboards.page: withdrawn"]);
   });
 

@@ -37,11 +37,8 @@ from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import run_group_visibility
 from ge_api.services.run_group_visibility import (
     _hidden_shared_group_ids,
+    group_list_visibility,
     trial_data_visible_to_group_list,
-)
-from ge_api.services.sync_reads import (
-    GroupListSelection,
-    readable_group_lists,
 )
 from ge_api.services.task_access import visible_to
 from ge_api.testing import statement_log
@@ -502,29 +499,33 @@ async def test_visibility_query_shape_parity_matches_literal_expected_ids(
         is True
     )
 
-    # (2) readable_group_lists across all three sources in one statement per viewer
-    selections = [
-        GroupListSelection(dataset_id=dataset_id),
-        GroupListSelection(dataset_id=dataset_id, own=True),
-        GroupListSelection(custom_benchmark_id=priv_bm.benchmark_id),
-        GroupListSelection(custom_benchmark_id=pub_bm.benchmark_id),
-    ]
+    # (2) the list rule across all three sources, and the viewer's own dataset groups
+    sources = (dataset_id, priv_bm.benchmark_id, pub_bm.benchmark_id)
 
     async def grants(principal: Principal) -> dict[str, set[UUID]]:
-        """Collect grants by kind and verify one SQL statement per call."""
-        with statement_log(session) as statements:
-            resources = await readable_group_lists(session, principal, selections)
-        reads = [
-            s for s in statements if not s.lstrip().upper().startswith("SAVEPOINT")
-        ]
-        assert len(reads) == 1, reads
-        by_kind: dict[str, set[UUID]] = {
-            "run_group_list": set(),
-            "own_run_group_list": set(),
+        """The groups of the three sources *principal* lists, and its own of the
+        dataset's among them."""
+        rows = (
+            await session.execute(
+                sa.select(
+                    RunGroup.group_id,
+                    RunGroup.dataset_id,
+                    RunGroup.submitted_by == principal.user_id,
+                ).where(
+                    sa.or_(
+                        RunGroup.dataset_id.in_(sources),
+                        RunGroup.custom_benchmark_id.in_(sources),
+                    ),
+                    *group_list_visibility(principal),
+                )
+            )
+        ).all()
+        return {
+            "run_group_list": {group for group, _dataset, _mine in rows},
+            "own_run_group_list": {
+                group for group, dataset, mine in rows if mine and dataset == dataset_id
+            },
         }
-        for item in resources:
-            by_kind[item.kind].add(item.id)
-        return by_kind
 
     owner_grants = await grants(Principal(user_id=USER, role=Role.CONTRIBUTOR))
     assert owner_grants == {

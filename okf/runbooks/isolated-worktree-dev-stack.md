@@ -227,7 +227,7 @@ GE_API_ZERO_ENABLED=true \
   uv run uvicorn ge_api.main:app --host 127.0.0.1 --port 8020 \
   >"logs/api-8020-$(date +%F).log" 2>&1 &
 # Zero, in its own session like the web
-PORT=3090 GE_API_INTERNAL_URL=http://localhost:8020 \
+PORT=3090 \
   nohup perl -MPOSIX -e 'fork and exit; setsid() > 0 or die "setsid: $!"; exec @ARGV' \
   mise run dev:zero >/dev/null 2>&1 &
 # the web: section 1's command with NEXT_PUBLIC_GE_ZERO_URL=http://localhost:4938 added
@@ -235,10 +235,8 @@ PORT=3090 GE_API_INTERNAL_URL=http://localhost:8020 \
 
 The API mints a sync token and Zero's query server checks it, so both commands read the
 exported secret, which never leaves that shell; `dev:zero` stops when it is unset or under 32
-bytes. For the kinds the stored permission list does not answer, zero-cache asks
-`http://127.0.0.1:<API port>/sync/authorize` directly,
-with the port from `GE_API_INTERNAL_URL`; a URL that names no port stops the start, and
-its replica lives in `.ge-data/zero/<checkout folder name>-<12 hex of its path>/`, so a
+bytes. Zero calls no API route, so `dev:zero` reads no API address.
+Its replica lives in `.ge-data/zero/<checkout folder name>-<12 hex of its path>/`, so a
 worktree whose `.ge-data` links to another checkout's, even one with the same folder
 name, still keeps its own. Its log is
 `logs/zero-<date>.log`. Each start takes one logical slot (`ge_display_0_a` on the first

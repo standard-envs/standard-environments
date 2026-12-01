@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_analyze_board_public import _dataset, _round
 from test_leaderboard_model_lifetime import _setup
 from test_run_ends import _slot
+from zero_key_support import keyed_pages
 
 from ge_api.db.tables import (
     AnalyzeBoardTrial,
@@ -50,7 +51,6 @@ from ge_api.services.analyze_stats import (
 )
 from ge_api.services.custom_benchmarks import set_member_order
 from ge_api.services.leaderboard_model_groups import (
-    allowed_setup_page_ids,
     reads_stored_setup,
 )
 from ge_api.services.leaderboard_model_refresh import (
@@ -695,11 +695,11 @@ async def test_dropping_a_compared_member_stops_zero_serving_the_old_page(
     session, users
 ):
     """A member change marks a benchmark's setups by definition, as it marks Standard's
-    saved groups, so Zero stops granting the old page while the REST read refuses it."""
+    saved groups, so the old page carries no key while the REST read refuses it."""
     _, context = await _setup(session, "benchmark", evidence=True)
     owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
-    settings_id = context.row.id
-    assert await allowed_setup_page_ids(session, owner, settings_id, "benchmark")
+    stored = await stored_setup(session, context.row)
+    assert await keyed_pages(session, OWNER, [stored.board_id]) == {stored.page_id}
     members = list(
         await session.scalars(
             sa.select(CustomBenchmarkTask.task_id)
@@ -708,7 +708,7 @@ async def test_dropping_a_compared_member_stops_zero_serving_the_old_page(
         )
     )
     await set_member_order(session, owner, context.owner.owner_id, members[1:], members)
-    assert await allowed_setup_page_ids(session, owner, settings_id, "benchmark") == []
+    assert await keyed_pages(session, OWNER, [stored.board_id]) == set()
 
 
 async def test_backfill_marks_each_unstored_setup_once(session, users):

@@ -8,6 +8,7 @@ from analyze_board_support import _scored
 from custom_benchmark_rounds_api_support import OWNER, _benchmark, _group, _trial
 from leaderboard_model_consistency_support import _save
 from test_analyze_board_public import _dataset, _round
+from zero_key_support import keyed_pages
 
 from ge_api.db.tables import (
     AnalyzeDatasetModelStats,
@@ -26,7 +27,6 @@ from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import leaderboard_model_groups as groups
 from ge_api.services import leaderboard_model_refresh
 from ge_api.services.identity import DatabasePrincipalRepository
-from ge_api.services.sync_reads import ModelPageSelection, readable_pages
 from ge_api.testing import build_setup, drain_score_queue, setup_page, stored_setup
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -165,13 +165,9 @@ async def test_account_delete_preserves_shared_setup_and_cleans_personal_setup(
     current = await groups.model_group_context(session, reader)
     assert (await groups.read_model_settings(session, current)).groups == context.groups
     stored_row = await stored_setup(session, surviving)
-    selection = ModelPageSelection(
-        settings_id=saved_id,
-        owner="benchmark" if audience == "benchmark" else "dataset",
-    )
-    assert await readable_pages(session, reader.principal, [selection]) == [
-        {**selection.key(), "page_id": str(stored_row.page_id)}
-    ]
+    assert await keyed_pages(session, OWNER, [stored_row.board_id]) == {
+        stored_row.page_id
+    }
 
     async def forbidden(*args, **kwargs):
         """Require a prepared read after the surviving shared setup rebuilds."""
@@ -324,9 +320,7 @@ async def test_reader_demotion_changes_that_readers_next_read(session, users):
         .values(role=Role.CONTRIBUTOR)
     )
     assert private_tasks[0].task_id not in await choices(Role.CONTRIBUTOR)
-    principal = Principal(user_id=reader.user_id, role=Role.CONTRIBUTOR)
     stored_row = await stored_setup(session, context.row)
-    selection = ModelPageSelection(settings_id=context.row.id, owner="benchmark")
-    assert await readable_pages(session, principal, [selection]) == [
-        {**selection.key(), "page_id": str(stored_row.page_id)}
-    ]
+    assert await keyed_pages(session, reader.user_id, [stored_row.board_id]) == {
+        stored_row.page_id
+    }

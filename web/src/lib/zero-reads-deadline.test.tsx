@@ -6,7 +6,7 @@ import { useActiveRuns, useRuns } from "@/data/runs-hooks";
 import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
 import { fallbacks, visitFresh } from "@/test/beacons";
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
-import { ZeroReadProvider, useZeroAnalysisFiles, useZeroBoardParts, useZeroReplica, useZeroRows, useZeroRunList, useZeroTrialDisplay } from "./zero-reads";
+import { ZeroReadProvider, useZeroBoardParts, useZeroReplica, useZeroRows, useZeroRunList, useZeroTrialDisplay } from "./zero-reads";
 import { connectTo, openRows, pickRow, resetSync, runRow, sync } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
@@ -30,11 +30,10 @@ const slowReplica = () => {
 };
 /** Show a read's answer: pending, REST, its rows' ids or paths, or its one row as JSON (which holds a revocation marker's name). */
 const shownRead = (answer: unknown) => (answer === ZERO_PENDING ? "pending" : answer === undefined ? "rest" : Array.isArray(answer) ? answer.map((row) => row.jobId ?? row.path).join(",") || "empty" : JSON.stringify(answer));
-/** The three producers that share the deadline, each with rows it can be given, the text those rows show and the name its fallback reports under. */
+/** The two producers that share the deadline, each with rows it can be given, the text those rows show and the name its fallback reports under. */
 const READS = [
   { name: "list (useZeroRows)", useRead: () => useZeroRunList({ scope: {} }, true), rows: [runRow("a1")], shows: "a1", reported: "runs.list" },
   { name: "trial display (useZeroDisplay)", useRead: () => useZeroTrialDisplay("t1", "agent/trajectory.json", true), rows: { sourceRevision: "r1" }, shows: "r1", reported: "trials.display" },
-  { name: "analysis files (useZeroAnalysisFiles)", useRead: () => useZeroAnalysisFiles("a1", true), rows: [{ analysisId: "a1", path: "a.md", digest: "sha256:x", sizeBytes: 3, narrative: true }], shows: "a.md", reported: "analyses.files" },
 ];
 /** The deadline's cases by read state, viewer, client and lifecycle, one row per test below (the leaderboard page's are in its own file). */
 const DEADLINE_CASES = {

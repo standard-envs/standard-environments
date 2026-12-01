@@ -1,7 +1,7 @@
 """Stored rows a reader is not served while their run's ask waits: the live rule now
 refuses a keyed run, or the row still holds a reward no longer everyone's."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from uuid import UUID
 
 import pytest
@@ -15,36 +15,23 @@ from run_withheld_test_support import (
     SUBMITTER,
     _answer_asks,
     _asked,
-    _floors,
     _withheld,
 )
 from test_run_audience_keys import VIEWERS, _corpus
 
 from ge_api.db.tables import (
     JobSubmission,
-    RunListFloor,
     RunListKey,
     RunListPart,
     RunListRow,
     Task,
     Trial,
-    User,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
-from ge_api.services import run_list_rows as stored
-from ge_api.services import sync_reads
 from ge_api.services.run_visibility import (
     job_visible_to,
-    run_floors,
     viewer_run_extras,
     viewer_run_keys,
-)
-from ge_api.services.sync_reads import (
-    RunListSelection,
-    SyncAuthorizationRequest,
-    authorize,
-    readable_run_lists,
-    zero_millis,
 )
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
@@ -291,22 +278,6 @@ async def test_a_run_whose_row_no_key_of_the_reader_opens_is_not_named_to_it(
     assert job.job_id in await _withheld(session, NON_OWNER, [job.job_id])
 
 
-async def test_a_runs_selection_answers_each_withheld_run_as_its_own_kind(
-    session, users
-) -> None:
-    """The authorize answer for a runs selection carries `run_withheld` ids, so Zero's
-    context lists them; a reader with none withheld gets none of that kind."""
-    job, _trial, task = await _public_run(session, owner_only=True)
-    task.visibility = TaskVisibility.PRIVATE
-    await session.flush()
-
-    for principal, expected in ((NON_OWNER, [job.job_id]), (SUBMITTER, [])):
-        _keys, resources = await readable_run_lists(
-            session, principal, [RunListSelection()]
-        )
-        assert [r.id for r in resources if r.kind == "run_withheld"] == expected
-
-
 async def test_a_live_share_whose_row_shows_a_hidden_reward_is_withheld_from_its_reader(
     session, users
 ) -> None:
@@ -327,8 +298,6 @@ async def test_a_live_share_whose_row_shows_a_hidden_reward_is_withheld_from_its
 
     assert shared.job_id in await _asked(session)
     assert shared.job_id in await _withheld(session, GRANTEE)
-    _keys, resources = await readable_run_lists(session, GRANTEE, [RunListSelection()])
-    assert shared.job_id in {r.id for r in resources if r.kind == "run_withheld"}
 
 
 async def test_a_share_the_live_rule_still_honours_withholds_nothing_while_asks_wait(
@@ -353,302 +322,3 @@ async def test_a_share_the_live_rule_still_honours_withholds_nothing_while_asks_
     for job_id in waiting:
         assert await _live(session, GRANTEE, job_id)
     assert await _withheld(session, GRANTEE) == set()
-
-
-async def test_a_runs_selection_names_no_withheld_run_the_caller_cannot_reach(
-    session, users
-) -> None:
-    """A legacy run with no task holds no key a stranger has, though its row shows a
-    public trial's reward: the authorize answer must not disclose its id to them."""
-    job, trial, _task = await _public_run(session)
-    job.task_id = None
-    await session.flush()
-    await _answer_asks(session)
-    trial.owner_only = True
-    await session.flush()
-    assert job.job_id in await _asked(session)
-
-    for principal, expected in ((NON_OWNER, set()), (SUBMITTER, {job.job_id})):
-        _keys, resources = await readable_run_lists(
-            session, principal, [RunListSelection()]
-        )
-        assert {r.id for r in resources if r.kind == "run_withheld"} == expected
-
-
-async def _answer_ids(session, principal) -> set[str]:
-    """Every id the `/sync/authorize` answer for a runs ask carries for *principal*, in
-    `allowed`, whatever its kind."""
-    if await session.get(User, principal.user_id) is None:
-        session.add(User(user_id=principal.user_id, role=principal.role))
-        await session.flush()
-    answer = await authorize(
-        session,
-        principal.user_id,
-        SyncAuthorizationRequest(run_lists=[RunListSelection()]),
-    )
-    assert answer is not None
-    return {resource["id"] for resource in answer["allowed"]}
-
-
-async def test_the_answer_never_names_a_run_to_a_stranger_who_holds_no_key_of_it(
-    session, users
-) -> None:
-    """A taskless run no key or share opens for a stranger, its row showing a since
-    owner-only reward, is in none of the stranger's ids and in its submitter's."""
-    job, trial, _task = await _public_run(session)
-    job.task_id = None
-    await session.flush()
-    await _answer_asks(session)
-    trial.owner_only = True
-    await session.flush()
-    assert job.job_id in await _asked(session)
-    assert not await _live(session, NON_OWNER, job.job_id)
-
-    assert str(job.job_id) not in await _answer_ids(session, NON_OWNER)
-    assert str(job.job_id) in await _answer_ids(session, SUBMITTER)
-
-
-async def test_the_answer_names_a_withheld_run_only_to_a_reader_who_read_it_before(
-    session, users
-) -> None:
-    """The one stranger told a run is withheld holds a key of its stored row, so the
-    live rule let it read the run at the last pass: the id is one it already had."""
-    job, _trial, task = await _public_run(session)
-    assert await _live(session, NON_OWNER, job.job_id)
-    task.visibility = TaskVisibility.PRIVATE
-    await session.flush()
-
-    assert str(job.job_id) in await _answer_ids(session, NON_OWNER)
-    assert not await _live(session, NON_OWNER, job.job_id)
-
-
-async def _computed_ms(session, job_id: UUID) -> float:
-    """The epoch milliseconds of *job_id*'s stored row, as Zero's replica carries it."""
-    computed = await session.scalar(
-        sa.select(RunListRow.computed_at).where(RunListRow.job_id == job_id)
-    )
-    return _zero_ms(computed)
-
-
-@pytest.mark.parametrize("narrowing", ["owner only", "purged", "task private"])
-async def test_a_pass_that_narrows_a_run_leaves_its_old_readers_a_floor(
-    session, users, narrowing
-) -> None:
-    """Once the pass deletes the ask, a reader holding a key of the old row still gets
-    a floor its rewritten row meets, so a replica trailing the pass cannot serve it."""
-    job, trial, task = await _public_run(session)
-    if narrowing == "owner only":
-        trial.owner_only = True
-    elif narrowing == "purged":
-        job.purged_at = datetime.now(UTC)
-    else:
-        task.visibility = TaskVisibility.PRIVATE
-    await session.flush()
-
-    await _answer_asks(session)
-
-    assert await _asked(session) == set()
-    assert await _withheld(session, NON_OWNER) == set()
-    floor = (await _floors(session, NON_OWNER))[str(job.job_id)]
-    assert floor <= await _computed_ms(session, job.job_id)
-
-
-async def test_a_revocation_landing_mid_pass_still_floors_the_row_it_narrowed(
-    session, users, monkeypatch
-) -> None:
-    """A trial turned owner-only after the pass's first reads is stored narrowed, so
-    the floor follows the rows the pass wrote, not what the sources were before it."""
-    job, trial, task = await _public_run(session)
-    task.title = "Renamed"
-    await session.flush()
-    store = stored.store_runs
-
-    async def revoke_then_store(worker, job_ids, at=None) -> int:
-        """Turn the trial owner-only between the pass's first reads and its write."""
-        await worker.execute(
-            sa.update(Trial)
-            .where(Trial.trial_id == trial.trial_id)
-            .values(owner_only=True)
-        )
-        return await store(worker, job_ids, at)
-
-    monkeypatch.setattr(stored, "store_runs", revoke_then_store)
-    await _answer_asks(session)
-
-    floor = (await _floors(session, NON_OWNER))[str(job.job_id)]
-    assert floor <= await _computed_ms(session, job.job_id)
-
-
-async def _floor_at(session, job_id: UUID) -> datetime:
-    """The latest floor stored for *job_id*, under any key."""
-    return await session.scalar(
-        sa.select(sa.func.max(RunListFloor.floor_at)).where(
-            RunListFloor.job_id == job_id
-        )
-    )
-
-
-async def test_a_run_narrowed_again_gets_a_floor_past_the_row_it_reopened_with(
-    session, users
-) -> None:
-    """Narrow, widen, narrow again: the second floor passes the widened row's time, so
-    a replica still holding that row cannot serve it, and the last row meets it."""
-    job, trial, _task = await _public_run(session)
-    trial.owner_only = True
-    await session.flush()
-    await _answer_asks(session)
-    trial.owner_only = False
-    await session.flush()
-    await _answer_asks(session)
-    widened = await session.scalar(
-        sa.select(RunListRow.computed_at).where(RunListRow.job_id == job.job_id)
-    )
-    trial.owner_only = True
-    await session.flush()
-
-    await _answer_asks(session)
-
-    floor = await _floor_at(session, job.job_id)
-    assert floor > widened
-    assert floor <= await session.scalar(
-        sa.select(RunListRow.computed_at).where(RunListRow.job_id == job.job_id)
-    )
-
-
-async def test_a_run_that_only_loses_a_key_floors_its_old_key_holders(
-    session, users
-) -> None:
-    """An owner-only run's row holds no reward everyone reads; making its task private
-    still drops `audience:public`, so a reader who held it is given a floor."""
-    job, _trial, task = await _public_run(session, owner_only=True)
-    await _answer_asks(session)
-    await session.execute(sa.delete(RunListFloor))
-    task.visibility = TaskVisibility.PRIVATE
-    await session.flush()
-
-    await _answer_asks(session)
-
-    assert str(job.job_id) in await _floors(session, NON_OWNER)
-
-
-def _zero_ms(at: datetime) -> float:
-    """*at* as zero-cache's `timestampToFpMillis` carries it: whole milliseconds plus
-    the leftover microseconds, so the replica's `computedAt` keeps sub-ms time."""
-    micros = (at - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(microseconds=1)
-    return float(micros // 1000) + float(micros % 1000 * 1000) * 1e-6
-
-
-def _zero_binary_ms(at: datetime) -> float:
-    """*at* as zero-cache's binary-COPY `decodeTimestamp` carries it on initial sync:
-    microseconds since 2000-01-01 divided by 1e3, plus that epoch in milliseconds."""
-    micros = (at - datetime(2000, 1, 1, tzinfo=UTC)) // timedelta(microseconds=1)
-    return float(micros) / 1e3 + 946_684_800_000.0
-
-
-def test_a_floor_is_met_by_either_zero_decoding_and_by_no_earlier_microsecond() -> None:
-    """A replica row may arrive by text replication or binary initial copy, which can
-    round an instant an ulp apart; its floor admits both and neither of the prior µs."""
-    start = datetime(2026, 11, 16, 4, 53, tzinfo=UTC)
-    for step in range(20_000):
-        at = start + timedelta(microseconds=step)
-        floor, earlier = zero_millis(at), at - timedelta(microseconds=1)
-        assert floor <= _zero_ms(at), at
-        assert floor <= _zero_binary_ms(at), at
-        assert floor > max(_zero_ms(earlier), _zero_binary_ms(earlier)), at
-
-
-async def test_a_floor_admits_its_own_row_and_no_row_from_earlier_in_its_millisecond(
-    session, users
-) -> None:
-    """The floor meets the rewritten row's `computedAt` to the microsecond, so a
-    replica row written a microsecond earlier, inside the same millisecond, fails it."""
-    job, trial, _task = await _public_run(session)
-    trial.owner_only = True
-    await session.flush()
-
-    await _answer_asks(session)
-
-    computed = await session.scalar(
-        sa.select(RunListRow.computed_at).where(RunListRow.job_id == job.job_id)
-    )
-    floor = (await _floors(session, NON_OWNER))[str(job.job_id)]
-    assert floor <= min(_zero_ms(computed), _zero_binary_ms(computed))
-    assert floor > _zero_ms(computed - timedelta(microseconds=1))
-
-
-async def test_a_reader_reaching_a_run_only_by_live_share_is_given_its_floor(
-    session, users
-) -> None:
-    """A reader holding no key at all, only the run as a live share, is answered the
-    narrowed run's floor by its id; with neither, no floor."""
-    job, trial, _task = await _public_run(session)
-    trial.owner_only = True
-    await session.flush()
-
-    await _answer_asks(session)
-
-    floored = dict((await session.execute(run_floors([], [job.job_id]))).all())
-    assert floored[job.job_id] == await session.scalar(
-        sa.select(RunListRow.computed_at).where(RunListRow.job_id == job.job_id)
-    )
-    assert not (await session.execute(run_floors([], []))).all()
-
-
-async def test_the_authorize_answer_floors_a_run_its_reader_reaches_by_live_share(
-    session, users, monkeypatch
-) -> None:
-    """`authorize` passes the reader's live-share ids to `run_floors`: dropping the task
-    floors `signed_in` readers, the later owner-only pass only the share's reader."""
-    job, trial, _task = await _public_run(session)
-    job.task_id = None
-    await session.flush()
-    await _answer_asks(session)
-    keyed = (await _floors(session, NON_OWNER))[str(job.job_id)]
-    trial.owner_only = True
-    await session.flush()
-    await _answer_asks(session)
-    latest = zero_millis(await _floor_at(session, job.job_id))
-    assert latest > keyed
-    assert (await _floors(session, NON_OWNER))[str(job.job_id)] == keyed
-
-    async def shared(_session, principal):
-        """The run as *principal*'s one live share, as `live_shared_runs` lends it."""
-        return ([job.job_id] if principal.user_id == NON_OWNER.user_id else []), []
-
-    monkeypatch.setattr(sync_reads, "viewer_run_grants", shared)
-
-    assert (await _floors(session, NON_OWNER))[str(job.job_id)] == latest
-
-
-async def test_a_pass_that_narrows_nothing_leaves_no_floor(session, users) -> None:
-    """A rename moves the run's family key, which only filters, and narrows nothing,
-    so no signed-in reader is given a floor for it (a visitor asks no answer)."""
-    job, _trial, task = await _public_run(session)
-    task.title = "Renamed"
-    await session.flush()
-
-    await _answer_asks(session)
-
-    for name, principal in VIEWERS.items():
-        if principal is not None:
-            assert str(job.job_id) not in await _floors(session, principal), name
-
-
-async def test_a_floor_reaches_no_reader_who_held_no_key_of_the_old_row(
-    session, users
-) -> None:
-    """A taskless run's old row holds no audience key, so a stranger is never told of
-    its floor, while its submitter, who held its key, is."""
-    job, trial, _task = await _public_run(session)
-    job.task_id = None
-    await session.flush()
-    await _answer_asks(session)
-    # Going taskless dropped `audience:public` and floored it; ask only the next pass.
-    await session.execute(sa.delete(RunListFloor))
-    trial.owner_only = True
-    await session.flush()
-
-    await _answer_asks(session)
-
-    assert str(job.job_id) not in await _floors(session, NON_OWNER)
-    assert str(job.job_id) in await _floors(session, SUBMITTER)

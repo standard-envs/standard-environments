@@ -76,7 +76,6 @@ from ge_api.services.pass_timing import pass_lap
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.score_state import scores_state
 from ge_api.services.stored_leaderboard import (
-    COVERAGE_COLUMNS,
     answer_from_store,
     building_page,
     coverage_of,
@@ -638,58 +637,6 @@ async def reads_stored_setup(
             session, principal, benchmark, coverage
         )
     return await viewer_reads_dataset_page(session, principal, coverage)
-
-
-async def allowed_setup_page_ids(
-    session: AsyncSession, principal: Principal, settings_id: UUID, owner: str
-) -> list[UUID]:
-    """The id of a model setup's stored page when the viewer may read it by the REST
-    read's rule, else none. Nothing is written."""
-    from ge_api.services.analyze_parts import marks_of, serves_stored_page
-    from ge_api.services.dataset_reads import publication_exists
-
-    settings = await session.get(LeaderboardModelSettings, settings_id)
-    if settings is None or setup_kind(settings) != owner:
-        return []
-    benchmark = None
-    if settings.custom_benchmark_id is not None:
-        try:
-            benchmark = await load_owned(
-                session, principal, settings.custom_benchmark_id, edit=False
-            )
-        except CustomBenchmarkNotFound:
-            return []
-        if benchmark.deletion_started_at is not None:
-            return []
-    elif (
-        settings.dataset_id is None
-        or not await publication_exists(session, settings.dataset_id)
-        or settings.kind != "public"
-        and settings.created_by != principal.user_id
-    ):
-        return []
-    table = SETUP_KINDS[owner].table
-    stored = (
-        await session.execute(
-            sa.select(
-                table.page_id,
-                table.board_id,
-                *(getattr(table, c.key) for c in COVERAGE_COLUMNS),
-            ).where(
-                table.settings_id == settings_id,
-                table.page.is_not(None),
-                table.page_id.is_not(None),
-            )
-        )
-    ).first()
-    if stored is None or not await reads_stored_setup(
-        session, principal, benchmark, stored
-    ):
-        return []
-    marks = await marks_of(session, [stored.board_id])
-    if any(not serves_stored_page(why) for _, why in marks.values()):
-        return []
-    return [stored.page_id]
 
 
 def _model_rows(

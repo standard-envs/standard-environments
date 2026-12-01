@@ -22,6 +22,7 @@ from run_group_summary_support import VISIBILITY_MIGRATION, _asked, _migration, 
 from run_groups_api_support import USER, _benchmark
 from test_run_audience_keys import VIEWERS
 from test_run_list_rows import _both_reads
+from zero_key_support import keyed_groups
 
 from ge_api.db.tables import (
     CustomBenchmark,
@@ -48,11 +49,6 @@ from ge_api.services.run_group_visibility import (
 )
 from ge_api.services.run_groups import _run_group_reads, read_run_group
 from ge_api.services.score_projection import project_family
-from ge_api.services.sync_reads import (
-    GroupListSelection,
-    SyncResource,
-    readable_group_lists,
-)
 from ge_api.services.visibility import trial_visible_to
 from ge_api.testing import as_user, drain_group_asks
 from ge_core.models.review import ReviewState
@@ -185,17 +181,13 @@ async def test_a_new_benchmark_reader_cannot_read_stale_trial_data(
     owner = await summaries.read_stored_run_group(
         session, group.group_id, Principal(user_id=ADMIN, role=Role.ADMIN)
     )
-    allowed = await readable_group_lists(
-        session,
-        reader,
-        [GroupListSelection(custom_benchmark_id=benchmark.benchmark_id)],
-    )
+    allowed = await keyed_groups(session, STRANGER, [group.group_id])
 
     assert stored.attempts.scored_count is None
     assert total == 1
     assert listed[0].attempts.scored_count is None
     assert owner.attempts.scored_count == 1
-    assert SyncResource(kind="run_group_list", id=group.group_id) in allowed
+    assert allowed == {group.group_id}
     assert await _asked(session, group.group_id) == 0
 
     row = await _row(session, group.group_id)

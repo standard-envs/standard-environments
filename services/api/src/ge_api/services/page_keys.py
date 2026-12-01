@@ -21,12 +21,14 @@ from ge_api.db.tables import (
     AnalyzePageKey,
     AnalyzePageKeyAsk,
     CustomBenchmark,
+    JobSubmission,
     LeaderboardGroup,
     LeaderboardModelSettings,
     RunGroup,
     RunGroupKey,
     Task,
     TaskKey,
+    Trial,
     TrialKey,
     User,
 )
@@ -247,8 +249,8 @@ def _each(ids: Any, name: str) -> Any:
 
 
 def _granted(board_ids: Collection[UUID]) -> sa.Select[Any]:
-    """The keys the pages of *board_ids* carry: each candidate whose holders read every
-    trial, run and task the page covers, on a board with no definition mark."""
+    """The keys the pages of *board_ids* carry: each candidate whose holders are shown
+    every trial, run and task the page covers, on a board with no definition mark."""
     page = _candidates()
     held = sa.any_(page.c.held)
     trials = _each(page.c.trials, "trial")
@@ -263,6 +265,16 @@ def _granted(board_ids: Collection[UUID]) -> sa.Select[Any]:
         page.c.board_id == sa.any_(uuid_array(list(board_ids))),
         ~some(trials).where(
             ~some(TrialKey).where(TrialKey.trial_id == trial, TrialKey.key == held)
+        ),
+        # A purged run's trial keeps its keys but is shown to operators alone, as
+        # `trial_visible_to` answers, so no other key opens a page that covers one.
+        sa.or_(
+            sa.literal(EVIDENCE_KEY) == held,
+            ~some(trials, Trial, JobSubmission).where(
+                Trial.trial_id == trial,
+                JobSubmission.job_id == Trial.job_id,
+                JobSubmission.purged_at.is_not(None),
+            ),
         ),
         ~some(runs).where(
             ~some(RunGroupKey, RunGroup).where(

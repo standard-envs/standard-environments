@@ -14,7 +14,6 @@ from run_withheld_test_support import (
     NON_OWNER,
     _answer_asks,
     _asked,
-    _floors,
     _withheld,
 )
 from test_run_audience_keys import VIEWERS, _corpus
@@ -26,7 +25,6 @@ from ge_api.db.tables import (
     RunGroupJob,
     RunGroupTask,
     RunListAsk,
-    RunListFloor,
     RunListKey,
     RunListPart,
     RunListRow,
@@ -45,10 +43,6 @@ from ge_api.services.run_visibility import (
     withheld_runs,
 )
 from ge_api.services.score_projection import project_family
-from ge_api.services.sync_reads import (
-    RunListSelection,
-    readable_run_lists,
-)
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 
@@ -231,7 +225,7 @@ async def test_a_regrade_whose_source_turned_owner_only_is_withheld_with_its_pre
     client, session, users, monkeypatch, bundle_storage, api_app
 ) -> None:
     """The regrade's row holds the preference its public source gave it, so once that
-    trial is owner-only only its owner is served it, until the pass floors it."""
+    trial is owner-only only its owner is served it, until the pass moves it out."""
     job_ids = await _reviewed_regrade(
         client, session, users, monkeypatch, bundle_storage, api_app
     )
@@ -272,7 +266,6 @@ async def test_a_regrade_whose_source_turned_owner_only_is_withheld_with_its_pre
         )
     )
     assert list(redirects), "the source's preference moved out of the row into parts"
-    assert str(regrade) in await _floors(session, NON_OWNER)
 
 
 async def test_a_regrade_with_a_shared_preference_is_withheld_when_its_source_closes(
@@ -309,7 +302,6 @@ async def test_a_regrade_with_a_shared_preference_is_withheld_when_its_source_cl
     assert regrade in await _withheld(session, reader)
     await _answer_asks(session)
     assert regrade not in await _withheld(session, reader)
-    assert str(regrade) in await _floors(session, reader)
 
 
 async def test_a_preference_live_key_does_not_require_the_sources_list_row(
@@ -346,11 +338,8 @@ async def test_a_preference_live_key_does_not_require_the_sources_list_row(
     )
     await session.flush()
     assert source.job_id not in await viewer_run_extras(session, GRANTEE)
-    keys, resources = await readable_run_lists(session, GRANTEE, [RunListSelection()])
-    assert key not in keys
-    assert any(
-        r.kind == "run_preference_source" and r.id == source.job_id for r in resources
-    )
+    assert key not in await viewer_run_keys(session, GRANTEE)
+    assert key in (await viewer_run_grants(session, GRANTEE))[1]
     viewer = await run_list_reads._viewer(session, GRANTEE)
     selected = (
         sa.select(RunListRow.job_id)
@@ -370,11 +359,8 @@ async def test_a_preference_live_key_does_not_require_the_sources_list_row(
             CustomBenchmarkShare.user_id == GRANTEE.user_id,
         )
     )
-    keys, resources = await readable_run_lists(session, GRANTEE, [RunListSelection()])
-    assert key not in keys
-    assert not any(
-        r.kind == "run_preference_source" and r.id == source.job_id for r in resources
-    )
+    assert key not in await viewer_run_keys(session, GRANTEE)
+    assert key not in (await viewer_run_grants(session, GRANTEE))[1]
 
 
 async def _shared_regrade_without_source_row(session):
@@ -492,15 +478,12 @@ async def test_stale_live_preference_is_withheld_without_a_source_row(
     assert regrade.job_id in set(
         await session.scalars(withheld_runs(GRANTEE, keys, live, preference_keys))
     )
-    _keys, resources = await readable_run_lists(session, GRANTEE, [RunListSelection()])
-    assert regrade.job_id in {r.id for r in resources if r.kind == "run_withheld"}
 
 
-async def test_a_new_review_vote_changes_preferences_and_floors_no_run(
+async def test_a_new_review_vote_changes_the_stored_preferences(
     client, session, users, monkeypatch, bundle_storage, api_app
 ) -> None:
-    """A saved decision moves its runs' vote counts but hides nothing, so its pass
-    writes no floor and no viewer's runs query grows a term for it."""
+    """A saved decision moves its runs' stored vote counts at the next pass."""
     _benchmark, group_id, task_id, _rows = await _cohort(
         client,
         session,
@@ -521,4 +504,3 @@ async def test_a_new_review_vote_changes_preferences_and_floors_no_run(
     await _answer_asks(session)
 
     assert dict((await session.execute(preferences)).all()) != before
-    assert not (await session.execute(sa.select(RunListFloor))).all()

@@ -30,6 +30,7 @@ from run_group_summary_support import (
 )
 from run_groups_api_support import USER, _benchmark, _request
 from test_run_groups_api_regrade import _next_version
+from zero_key_support import keyed_groups
 
 from ge_api.db.tables import (
     Job,
@@ -48,7 +49,6 @@ from ge_api.services.run_groups import (
     _run_group_reads,
     read_run_group,
 )
-from ge_api.services.sync_reads import GroupListSelection, readable_group_lists
 from ge_api.testing import (
     as_user,
     drain_group_asks,
@@ -251,7 +251,6 @@ async def test_a_viewer_outside_the_benchmark_gets_no_stored_row(
     await drain_group_asks(session)
     grantee = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
     outsider = Principal(user_id=READ_SHARE, role=Role.CONTRIBUTOR)
-    source = GroupListSelection(custom_benchmark_id=group.custom_benchmark_id)
 
     granted = await summaries.read_stored_run_group(session, group.group_id, grantee)
     with pytest.raises(RunGroupNotFound):
@@ -264,10 +263,11 @@ async def test_a_viewer_outside_the_benchmark_gets_no_stored_row(
         limit=10,
         offset=0,
     )
-    synced = await readable_group_lists(session, outsider, [source])
+    synced = await keyed_groups(session, READ_SHARE, [group.group_id])
 
     assert granted.children[0].current_job_task_id == newer.task_id
-    assert (listed, synced) == (([], 0), [])
+    assert await keyed_groups(session, STRANGER, [group.group_id]) == {group.group_id}
+    assert (listed, synced) == (([], 0), set())
 
 
 async def test_a_reader_who_cannot_view_a_regrades_version_gets_no_task_id(

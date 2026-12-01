@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 
 import { MeasuredRows } from "@/components/measured-verdicts";
 import { Button } from "@/components/ui/button";
@@ -11,20 +11,8 @@ import type { BenchmarkSource } from "@/data/run-groups-client";
 import { useIdentity } from "@/lib/identity";
 import { replaceUrl } from "@/lib/url-view";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
-import { useZeroImprovementIssues, type ZeroImprovementIssue } from "@/lib/zero-reads";
 
-/** Rows the replica keeps live, as `improvementIssues.viewport` takes at most. */
-const LIVE_ROWS = 100;
 const STATE_LABEL: Record<IssueState, string> = { open: "Open", resolved: "Resolved", dismissed: "Dismissed" };
-
-/** The REST rows with what the replica says now, so a verdict or a dismissal shows at once. */
-function withLiveState(issues: readonly ImprovementIssue[], live: readonly ZeroImprovementIssue[]): ImprovementIssue[] {
-  const rows = new Map(live.map((row) => [row.issueId, row]));
-  return issues.map((issue) => {
-    const row = rows.get(issue.issueId);
-    return row ? { ...issue, state: row.state as IssueState, dismissedReason: row.dismissedReason ?? issue.dismissedReason } : issue;
-  });
-}
 
 /** What an issue applies to, for its one summary line. */
 function issueScope(issue: ImprovementIssue): string {
@@ -111,19 +99,10 @@ export function AnalyzeIssues({ source, reports, canRefine = false }: { source: 
   const refinable = canRefine && source.kind === "custom";
   const issuesOptions = issuesQuery(identity.userId, source, reports.map((report) => `${report.analysisId}:${report.status}`).join());
   const listed = useQuery(issuesOptions);
-  // A report's findings are recorded after it reads ready, and that write notifies its `analysis:` subject.
-  useLiveSubjects(reports.map((report) => liveSubject.analysis(report.analysisId)), issuesOptions.queryKey);
-  const ids = useMemo(() => (listed.data ?? []).slice(0, LIVE_ROWS).map((issue) => issue.issueId), [listed.data]);
-  const live = useZeroImprovementIssues(ids, ids.length > 0);
-  const issues = useMemo(() => withLiveState(listed.data ?? [], Array.isArray(live) ? live : []), [listed.data, live]);
-  const ahead = issues.filter((issue, index) => issue.state !== listed.data?.[index]?.state).map((issue) => `${issue.issueId}:${issue.state}`).join();
-  const { refetch } = listed;
-  useEffect(() => {
-    // Zero carries the state alone; a verdict's numbers come with the list.
-    // Review note (PR 1368): a regrade that leaves the state as it was shows on the next
-    // read. Nothing polls per issue (Code rule 10), and verdict rows are not on Zero.
-    if (ahead) void refetch();
-  }, [ahead, refetch]);
+  const issues = listed.data ?? [];
+  // A report's findings are recorded after it reads ready, a verdict or dismissal moves its issue's row, and a deleted
+  // report takes its issues: each write notifies the benchmark's one subject, which outlives the report that raised the issue.
+  useLiveSubjects([liveSubject.benchmarkAnalyses(source.id)], issuesOptions.queryKey);
   if (listed.error) return <p role="alert">{listed.error.message}</p>;
   if (!issues.length) return null;
   const current = issues.filter((issue) => issue.state !== "dismissed");

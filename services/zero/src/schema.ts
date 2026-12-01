@@ -81,10 +81,6 @@ const datasetLeaderboardPages = table('datasetLeaderboardPages').from('analyze_d
   ...storedPageColumns,
 }).primaryKey('datasetId', 'groupId', 'partitionId');
 const datasetModelLeaderboardPages = table('datasetModelLeaderboardPages').from('analyze_dataset_model_stats').columns(modelPageColumns).primaryKey('settingsId');
-const analysisFiles = table('analysisFiles').from('analysis_files').columns({
-  analysisId: string().from('analysis_id'), path: string(), digest: string(),
-  sizeBytes: number().from('size_bytes'), narrative: boolean(),
-}).primaryKey('analysisId', 'path');
 const analyzeBoardParts = table('analyzeBoardParts').from('analyze_board_parts').columns({
   boardId: string().from('board_id'), part: string(), digest: string(), content: json().from('value'),
 }).primaryKey('boardId', 'part');
@@ -120,11 +116,6 @@ const campaignTasks = table('campaignTasks').from('campaign_tasks').columns({
 const campaignKeys = table('campaignKeys').from('campaign_keys').columns({
   campaignId: string().from('campaign_id'), key: string(),
 }).primaryKey('campaignId', 'key');
-// Named columns only: the suggestion, its tasks and its report stay behind the REST list.
-const improvementIssues = table('improvementIssues').from('improvement_issues').columns({
-  issueId: string().from('issue_id'), state: string(), lastSeenAt: number().from('last_seen_at'),
-  dismissedReason: string().from('dismissed_reason').optional(), dismissedAt: number().from('dismissed_at').optional(),
-}).primaryKey('issueId');
 // Id and source only: lets the browser confirm a source's summary list is complete.
 const runGroups = table('runGroups').from('run_groups').columns({
   groupId: string().from('group_id'), datasetId: string().from('dataset_id').optional(),
@@ -224,11 +215,11 @@ const repoBenchmarkRelations = relationships(repoBenchmarks, /** A link names th
   benchmark: one({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarks}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, accountProfile, apiKeys, repoSources, repoBenchmarks, customBenchmarks, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analysisFiles, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignKeys, improvementIssues, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, accountProfile, apiKeys, repoSources, repoBenchmarks, customBenchmarks, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
   relationships: [taskDisplayRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, repoBenchmarkRelations]});
 export type Schema = typeof schema;
-/** `keys` is the viewer's stored permission list (`users.permissions`); the `allowed` lists are the permission endpoint's answer. */
-export type SyncContext = {userId: string; keys?: string[]; allowedIssues?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]};
+/** `keys` is the viewer's stored permission list (`users.permissions`); a client evaluating a query has none. */
+export type SyncContext = {userId: string; keys?: string[]};
 export const zql = createBuilder(schema);
 
 declare module '@rocicorp/zero' {

@@ -23,7 +23,6 @@ from ge_api.db.tables import (
     RunGroupAttemptExecution,
     RunGroupJob,
     RunListAsk,
-    RunListFloor,
     RunListKey,
     RunListPart,
     RunListRow,
@@ -633,8 +632,8 @@ def withheld_runs(
 ) -> sa.Select:
     """Asked runs withheld until the pass: a refused run, a narrowed reward, or an
     unlocked preference whose source the reader can no longer read."""
-    # Review finding (no production caller) shown invalid: Zero's authorization and
-    # stored REST pages both call this rule via readable_run_lists and run_list_reads.
+    # Review finding (no production caller) shown invalid: stored REST pages call this
+    # rule via run_list_reads.
     # Review finding (`keyed` used twice) shown invalid: both uses predate the lateral,
     # and this change added neither.
     keyed = (
@@ -716,25 +715,6 @@ def stale_preference(
             readable.is_not(True),
         )
         .correlate(RunListRow)
-    )
-
-
-def run_floors(keys: Sequence[str], live: Sequence[UUID]) -> sa.Select:
-    """Each run whose old row a holder of *keys* or a reader of *live* shares read, and
-    the time of the last pass that narrowed it (`RunListFloor`)."""
-    # Review finding (a later key holder learns old run ids) stands as accepted: an id
-    # is opaque and opens nothing, as `run_withheld` already sends unreadable ids, and
-    # every by-id read re-checks the live rule; tracking past holders buys nothing.
-    return (
-        sa.select(RunListFloor.job_id, sa.func.max(RunListFloor.floor_at))
-        .where(
-            sa.or_(
-                RunListFloor.key == sa.any_(text_array(keys)),
-                RunListFloor.job_id == sa.any_(uuid_array(live)),
-            )
-        )
-        .group_by(RunListFloor.job_id)
-        .order_by(RunListFloor.job_id)
     )
 
 

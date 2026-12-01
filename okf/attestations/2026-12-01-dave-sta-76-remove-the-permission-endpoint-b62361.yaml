@@ -1,0 +1,259 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:55:01.424151Z"
+  kind: reread
+  status: pass
+  method: "Read each edited paragraph against services/zero/src (queries.ts KEYED_QUERIES, schema.ts, handler.ts, server.ts, config.ts zeroEnvironment, publication.json), web/src/lib/zero-reads.tsx and zero-leaderboard-page.ts, web/src/data/analysis-files-hooks.ts, web/src/components/analyze-issues.tsx, services/api routers/sync_reads.py, services/sync_reads.py, services/page_keys.py (_granted), services/run_list_rows.py and the migration 20261130_live_improvement_issues.py; the zero-cache 300 s defaults were read in the installed @rocicorp/zero 1.12.0 package. Paragraphs this change did not edit were not re-read."
+  details: "POST /sync/authorize, the web bridge /api/zero/authorize, GE_ZERO_AUTHORIZE_URL in the launcher and both five-second intervals are removed; analysis files and improvement issues read REST (issues by the live subject analysis:<origin_analysis_id>); the leaderboard row hold is gone; release floors are no longer written; a page covering a purged run's trial keeps the operators' key alone. States that a rebuild with the page open on a running Zero was not checked end to end."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:55:03.153228Z"
+  kind: reread
+  status: pass
+  method: "Read the four edited sentences against services/api/src/ge_api/services/board_keys.py, analyze_stats.zero_readable_boards (its one caller) and routers/sync_reads.py. The rest of the note was not re-read."
+  details: "The Zero permission pass and its analyze_board kind are gone; the per-viewer rule is asked by the key writer alone."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:55:04.659832Z"
+  kind: reread
+  status: pass
+  method: "Read the four edited sentences against routers/sync_reads.py (POST /sync/token only), services/zero/src/token.ts, handler.ts and config.ts, and web/src/lib/zero-reads.tsx. The rest of the note was not re-read."
+  details: "A sync token is accepted by Zero's query server alone; a tab that ignores its list's change is bounded by zero-cache's 300 s re-transform and the token's five-minute expiry; analysis files and issues left Zero; the Zero VM calls no API route."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:55:06.153637Z"
+  kind: reread
+  status: pass
+  method: "Read the three edited sentences against services/zero/src/queries.ts and web/src/components/analyze-issues.tsx. The rest of the note was not re-read."
+  details: "No permission endpoint; the Analyze panel's issues read REST."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:55:07.556874Z"
+  kind: reread
+  status: pass
+  method: "Searched services/api/src for record_user( (three callers, all in deps.py) and read routers/sync_reads.py. The rest of the note was not re-read."
+  details: "record_user's callers no longer include /sync/authorize, and sync tokens left the covered list."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:55:08.988687Z"
+  kind: reread
+  status: pass
+  method: "Read the edited ID-06 sentence against services/zero/src/config.ts and web/src/lib/zero-reads.tsx (viewer.generation). The rest of the note was not re-read."
+  details: "Zero reads a changed list by event, with zero-cache's 300 s re-transform as the bound; auth-recheck.ts is deleted."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:55:10.306145Z"
+  kind: reread
+  status: pass
+  method: "Read the edited floor sentences against services/api/src/ge_api/services/run_list_rows.py (_withhold, _answer), run_visibility.py (viewer_run_keys, withheld_runs) and db/tables/run_list_rows.py (RunListFloor kept). The rest of the note was not re-read."
+  details: "run_list_floors.py is deleted and the pass writes no release floor; the run_list_floors table is left unread and unwritten."
+- note: "okf/architectures/live-events.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:55:11.662651Z"
+  kind: reread
+  status: pass
+  method: "Read the edited timer passages against services/zero/src/config.ts and services/zero/proof/auth-events.ts. The Analyze-board rebuild sentences were shortened, not re-verified, and the rest of the note was not re-read."
+  details: "Zero sets neither authorization interval; the server-side invalidation hook is not built."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:55:12.935555Z"
+  kind: reread
+  status: pass
+  method: "Read the one edited clause against okf/architectures/zero-display-sync.md. The rest of the note was not re-read."
+  details: "The pointer names the stored-key rule instead of the permission endpoint."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:55:14.177403Z"
+  kind: reread
+  status: pass
+  method: "Read the two edited passages against scripts/dev_zero.py and ran cli/tests/test_dev_zero.py. The rest of the note was not re-read."
+  details: "dev:zero is started with PORT alone and reads no API address."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:55:15.399855Z"
+  kind: reread
+  status: pass
+  method: "Read the edited clause against packages/ge-core/tests/test_build_hosted_image_script.py, which walks the web client's Zero imports. The rest of the note was not re-read."
+  details: "The staged-directory sentence no longer names the handler and kinds.ts as web imports."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:55:16.659775Z"
+  kind: reread
+  status: pass
+  method: "Read the edited clause against web/src/proxy.ts and proxy.test.ts. The rest of the note was not re-read."
+  details: "api/zero/authorize is no longer an example of a route outside the AuthKit matcher."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:55:17.915999Z"
+  kind: reread
+  status: pass
+  method: "Searched web/src for request-limits (six files, none under api/zero). The rest of the note was not re-read."
+  details: "request-limits.ts is no longer described as used by api/zero/authorize."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:58:16.186960Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because CLAUDE.md changed (Code rule 11 lost its Zero-timer clause). Searched both for rule 11 and for sync/authorize, zero/authorize, permission endpoint, five-second, AUTH_RECHECK, GE_ZERO_AUTHORIZE, run_list_floors, release floor, ROW_HOLD, analyses.files, analysisFiles, improvementIssues, authorization timer and kinds.ts: agent-and-review.md item 17 restates rules 10 and 11 without the Zero clause, and pre-push-reviews.md names rule 11 only for how an allowed wait is marked. Neither was re-read."
+  details: "No claim in either note moves."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:58:16.186960Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because CLAUDE.md changed (Code rule 11 lost its Zero-timer clause). Searched both for rule 11 and for sync/authorize, zero/authorize, permission endpoint, five-second, AUTH_RECHECK, GE_ZERO_AUTHORIZE, run_list_floors, release floor, ROW_HOLD, analyses.files, analysisFiles, improvementIssues, authorization timer and kinds.ts: agent-and-review.md item 17 restates rules 10 and 11 without the Zero clause, and pre-push-reviews.md names rule 11 only for how an allowed wait is marked. Neither was re-read."
+  details: "No claim in either note moves."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:58:17.635342Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a note each depends on was edited (analyze-board, auth-byok-run-security-spec, gcp-control-plane, run-submission, zero-display-sync). Searched each for sync/authorize, zero/authorize, permission endpoint, five-second, AUTH_RECHECK, GE_ZERO_AUTHORIZE, run_list_floors, release floor, ROW_HOLD, analyses.files, analysisFiles, improvementIssues, authorization timer and kinds.ts and found none (auth-byok-spec-review.md's 'Five-second' is a gateway cutoff target, unrelated). None was re-read."
+  details: "No claim in these notes moves."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:58:17.635342Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a note each depends on was edited (analyze-board, auth-byok-run-security-spec, gcp-control-plane, run-submission, zero-display-sync). Searched each for sync/authorize, zero/authorize, permission endpoint, five-second, AUTH_RECHECK, GE_ZERO_AUTHORIZE, run_list_floors, release floor, ROW_HOLD, analyses.files, analysisFiles, improvementIssues, authorization timer and kinds.ts and found none (auth-byok-spec-review.md's 'Five-second' is a gateway cutoff target, unrelated). None was re-read."
+  details: "No claim in these notes moves."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:58:17.635342Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a note each depends on was edited (analyze-board, auth-byok-run-security-spec, gcp-control-plane, run-submission, zero-display-sync). Searched each for sync/authorize, zero/authorize, permission endpoint, five-second, AUTH_RECHECK, GE_ZERO_AUTHORIZE, run_list_floors, release floor, ROW_HOLD, analyses.files, analysisFiles, improvementIssues, authorization timer and kinds.ts and found none (auth-byok-spec-review.md's 'Five-second' is a gateway cutoff target, unrelated). None was re-read."
+  details: "No claim in these notes moves."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:58:17.635342Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a note each depends on was edited (analyze-board, auth-byok-run-security-spec, gcp-control-plane, run-submission, zero-display-sync). Searched each for sync/authorize, zero/authorize, permission endpoint, five-second, AUTH_RECHECK, GE_ZERO_AUTHORIZE, run_list_floors, release floor, ROW_HOLD, analyses.files, analysisFiles, improvementIssues, authorization timer and kinds.ts and found none (auth-byok-spec-review.md's 'Five-second' is a gateway cutoff target, unrelated). None was re-read."
+  details: "No claim in these notes moves."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:58:17.635342Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a note each depends on was edited (analyze-board, auth-byok-run-security-spec, gcp-control-plane, run-submission, zero-display-sync). Searched each for sync/authorize, zero/authorize, permission endpoint, five-second, AUTH_RECHECK, GE_ZERO_AUTHORIZE, run_list_floors, release floor, ROW_HOLD, analyses.files, analysisFiles, improvementIssues, authorization timer and kinds.ts and found none (auth-byok-spec-review.md's 'Five-second' is a gateway cutoff target, unrelated). None was re-read."
+  details: "No claim in these notes moves."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:58:17.635342Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a note each depends on was edited (analyze-board, auth-byok-run-security-spec, gcp-control-plane, run-submission, zero-display-sync). Searched each for sync/authorize, zero/authorize, permission endpoint, five-second, AUTH_RECHECK, GE_ZERO_AUTHORIZE, run_list_floors, release floor, ROW_HOLD, analyses.files, analysisFiles, improvementIssues, authorization timer and kinds.ts and found none (auth-byok-spec-review.md's 'Five-second' is a gateway cutoff target, unrelated). None was re-read."
+  details: "No claim in these notes moves."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:58:17.635342Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a note each depends on was edited (analyze-board, auth-byok-run-security-spec, gcp-control-plane, run-submission, zero-display-sync). Searched each for sync/authorize, zero/authorize, permission endpoint, five-second, AUTH_RECHECK, GE_ZERO_AUTHORIZE, run_list_floors, release floor, ROW_HOLD, analyses.files, analysisFiles, improvementIssues, authorization timer and kinds.ts and found none (auth-byok-spec-review.md's 'Five-second' is a gateway cutoff target, unrelated). None was re-read."
+  details: "No claim in these notes moves."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:58:17.635342Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a note each depends on was edited (analyze-board, auth-byok-run-security-spec, gcp-control-plane, run-submission, zero-display-sync). Searched each for sync/authorize, zero/authorize, permission endpoint, five-second, AUTH_RECHECK, GE_ZERO_AUTHORIZE, run_list_floors, release floor, ROW_HOLD, analyses.files, analysisFiles, improvementIssues, authorization timer and kinds.ts and found none (auth-byok-spec-review.md's 'Five-second' is a gateway cutoff target, unrelated). None was re-read."
+  details: "No claim in these notes moves."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:58:18.884737Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md was edited. Searched for sync/authorize, zero/authorize, permission endpoint, five-second, AUTH_RECHECK, GE_ZERO_AUTHORIZE, run_list_floors, release floor, ROW_HOLD, analyses.files, analysisFiles, improvementIssues, authorization timer and kinds.ts: line 436 says an earlier change touched no 'Zero authorization timer', a dated statement about that change, left as written. The note was not re-read."
+  details: "No claim in the note moves."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:58:20.110751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because zero-display-sync.md was edited. Searched for sync/authorize, zero/authorize, permission endpoint, five-second, AUTH_RECHECK, GE_ZERO_AUTHORIZE, run_list_floors, release floor, ROW_HOLD, analyses.files, analysisFiles, improvementIssues, authorization timer and kinds.ts: its one match is the run-group polling it measured on 2026-10-20, a dated measurement. The note was not re-read."
+  details: "Dated research; no claim moves."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:58:21.275216Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because live-events.md was edited and because it lists web/src/proxy.test.ts, where one case now asserts /api/zero/authorize is no longer exempt. Searched the note for proxy, matcher and sync/authorize, zero/authorize, permission endpoint, five-second, AUTH_RECHECK, GE_ZERO_AUTHORIZE, run_list_floors, release floor, ROW_HOLD, analyses.files, analysisFiles, improvementIssues, authorization timer and kinds.ts: only the path in its covers list matches. The note was not re-read."
+  details: "No claim in the note moves."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:58:22.391974Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because it lists services/api/src/ge_api/docs_seed/runs.json, where the runs-list-waiting paragraph's share bound changed from five seconds to five minutes. Searched the note for runs-list, five seconds and sync/authorize, zero/authorize, permission endpoint, five-second, AUTH_RECHECK, GE_ZERO_AUTHORIZE, run_list_floors, release floor, ROW_HOLD, analyses.files, analysisFiles, improvementIssues, authorization timer and kinds.ts and found none. The note was not re-read."
+  details: "The note describes how guides are written and seeded; no claim moves."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T04:58:23.547842Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because it lists web/rest-inventory.json, regenerated with pnpm rest-inventory after POST /sync/authorize was deleted. Searched the note for sync/, authorize and sync/authorize, zero/authorize, permission endpoint, five-second, AUTH_RECHECK, GE_ZERO_AUTHORIZE, run_list_floors, release floor, ROW_HOLD, analyses.files, analysisFiles, improvementIssues, authorization timer and kinds.ts and found none. The note was not re-read."
+  details: "The inventory lost the POST /sync/authorize row; the note names no route."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T05:18:45.432283Z"
+  kind: reread
+  status: pass
+  method: "Read the corrected purged-page sentence against _granted in services/api/src/ge_api/services/page_keys.py, _answer, _purged_trials and _withhold in run_list_rows.py, and store_covering_board_keys in board_keys.py; ran tests/test_leaderboard_model_run_delete.py, which reads the stored analyze_page_keys rows after drain_run_asks (red without the _answer change, green with it). The rest of the note was not re-read."
+  details: "The earlier sentence said the run pass stored a purged trial's keys back; that is _withhold, which runs only when a run's rewrite fails. A purge moves no trial key, so _answer now names the purged runs' trials to the board rule itself."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T05:18:46.614541Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sentence of the trial_keys paragraph against _answer and _purged_trials in services/api/src/ge_api/services/run_list_rows.py. The rest of the note was not re-read."
+  details: "The run pass also asks the board rule for each stored board covering a trial of an asked run that was purged."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T06:32:26.884200Z"
+  kind: reread
+  status: pass
+  method: "Read the two edited sentences against the code and a run: the files sentence against useAnalysisFiles in web/src/data/analysis-files-hooks.ts and useZeroListChangedAt and the watch listener in web/src/lib/zero-reads.tsx (tests analysis-files-hooks.test.tsx and zero-reads-rekey.test.tsx, red before the change, green after); the end-to-end sentence against a walk on a worktree stack on 2026-12-01 with a real Zero client on leaderboards.datasetModelPage through POST /runs/delete, drain_run_asks and rebuild_all_marked. Also read the conflicted Zero 1.12 paragraph after the rebase onto main. The rest of the note was not re-read."
+  details: "Analysis files are hidden and read again when the viewer's permission list moves; the stored page with no row hold is now checked end to end."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T07:12:57.551158Z"
+  kind: reread
+  status: pass
+  method: "Read the Issue state paragraph and the standalone report paragraph of ge-analyze-implementation.md, and the analysis files sentence of zero-display-sync.md, against web/src/data/analysis-queries.ts, analysis-files-hooks.ts, analysis-view.tsx, analyze-issues.tsx and the improvement_issues trigger migration; the rest of both notes was not re-read in this round."
+  details: "Analysis files and issue state no longer come from Zero: files are a REST read keyed by when the viewer's permission list last moved, and issues re-read on the analysis live subject."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T07:12:57.551158Z"
+  kind: reread
+  status: pass
+  method: "Read the Issue state paragraph and the standalone report paragraph of ge-analyze-implementation.md, and the analysis files sentence of zero-display-sync.md, against web/src/data/analysis-queries.ts, analysis-files-hooks.ts, analysis-view.tsx, analyze-issues.tsx and the improvement_issues trigger migration; the rest of both notes was not re-read in this round."
+  details: "Analysis files and issue state no longer come from Zero: files are a REST read keyed by when the viewer's permission list last moved, and issues re-read on the analysis live subject."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T08:41:40.162111Z"
+  kind: reread
+  status: pass
+  method: "Read the analysis files paragraph, the improvement issues paragraph and the proof section's launcher sentence of zero-display-sync.md, the Issue state and standalone report paragraphs of ge-analyze-implementation.md, and the benchmark_analyses row of live-events.md against web/src/lib/zero-reads.tsx (the watch and connect), analysis-files-hooks.ts, analysis-queries.ts, analyze-issues.tsx, analysis-view.tsx, services/zero/src/config.ts zeroEnvironment, proof/auth-events.ts, the improvement_issues trigger in revision e7b3c1d9a4f2 and live_changes.py REST_READS. The rest of each note was not re-read."
+  details: "Review round 3: the files read is keyed by the generation the viewer's list moved to, which a refreshed token can name first; issue changes notify the benchmark's subject, not the raising report's; the launcher passes neither auth interval through; a ready report is followed by no event."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T08:41:40.162111Z"
+  kind: reread
+  status: pass
+  method: "Read the analysis files paragraph, the improvement issues paragraph and the proof section's launcher sentence of zero-display-sync.md, the Issue state and standalone report paragraphs of ge-analyze-implementation.md, and the benchmark_analyses row of live-events.md against web/src/lib/zero-reads.tsx (the watch and connect), analysis-files-hooks.ts, analysis-queries.ts, analyze-issues.tsx, analysis-view.tsx, services/zero/src/config.ts zeroEnvironment, proof/auth-events.ts, the improvement_issues trigger in revision e7b3c1d9a4f2 and live_changes.py REST_READS. The rest of each note was not re-read."
+  details: "Review round 3: the files read is keyed by the generation the viewer's list moved to, which a refreshed token can name first; issue changes notify the benchmark's subject, not the raising report's; the launcher passes neither auth interval through; a ready report is followed by no event."
+- note: "okf/architectures/live-events.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T08:41:40.162111Z"
+  kind: reread
+  status: pass
+  method: "Read the analysis files paragraph, the improvement issues paragraph and the proof section's launcher sentence of zero-display-sync.md, the Issue state and standalone report paragraphs of ge-analyze-implementation.md, and the benchmark_analyses row of live-events.md against web/src/lib/zero-reads.tsx (the watch and connect), analysis-files-hooks.ts, analysis-queries.ts, analyze-issues.tsx, analysis-view.tsx, services/zero/src/config.ts zeroEnvironment, proof/auth-events.ts, the improvement_issues trigger in revision e7b3c1d9a4f2 and live_changes.py REST_READS. The rest of each note was not re-read."
+  details: "Review round 3: the files read is keyed by the generation the viewer's list moved to, which a refreshed token can name first; issue changes notify the benchmark's subject, not the raising report's; the launcher passes neither auth interval through; a ready report is followed by no event."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T10:06:02.123330Z"
+  kind: reread
+  status: pass
+  method: "Read the two edited clauses of the analysis files paragraph against the code and a run: the restart clause against lastMinted and connect in web/src/lib/zero-reads.tsx (test 'tells its readers when the token minted after a refused replica is the first to name a newer list' in zero-reads-rekey.test.tsx, red before the change, green after), and the first-token clause against analysisFilesQuery and analysisSummaryQuery in web/src/data/analysis-queries.ts (staleTime 30_000 on both)."
+  details: "Review round 4 on PR 3080. The rest of the note was not re-read."

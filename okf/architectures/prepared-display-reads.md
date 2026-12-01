@@ -144,8 +144,8 @@ queries are bounded by count, bytes and time, and keys include user and revision
 ## Zero reads
 
 Zero is disabled unless both deployment configuration and the browser endpoint enable
-it. No database activation is needed: the permission endpoint writes nothing and no
-authorization trigger exists.
+it. No database activation is needed beyond the migrations: access follows the stored permission
+list and the key tables (`okf/architectures/zero-display-sync.md`).
 Since 2026-11-29 (STA-73) the task document asks no endpoint: `tasks.display` gives a
 ready document when the task's stored keys (`task_keys`) hold one of the viewer's, on
 every lane ([zero display sync](zero-display-sync.md), Task documents). The trial
@@ -180,9 +180,8 @@ is filtered to the answered list, and Zero asks again at its retransform interva
 
 Zero replicates a column allowlist for metadata and prepared displays. Since 2026-10-28
 `web/src/lib/zero-reads.tsx` also exposes `useZeroBoardParts`, one Analyze board's parts,
-since 2026-10-31 `useZeroCampaign`, `useZeroCampaignTasks` and `useZeroCampaignCards`, a campaign's row, its tiles and the Campaigns tab's cards (the row carrying `firedAt` since 2026-11-01, and `customBenchmarkId` beside a nullable `datasetId` since 2026-11-06),
-and since 2026-11-01 `useZeroImprovementIssues`, the state of the issues on the Analyze panel
-(`okf/architectures/zero-display-sync.md`). The board parts and the tiles share one row hook,
+and since 2026-10-31 `useZeroCampaign`, `useZeroCampaignTasks` and `useZeroCampaignCards`, a campaign's row, its tiles and the Campaigns tab's cards (the row carrying `firedAt` since 2026-11-01, and `customBenchmarkId` beside a nullable `datasetId` since 2026-11-06)
+(`okf/architectures/zero-display-sync.md`). The Analyze panel's issues read REST since 2026-11-30 (STA-76). The board parts and the tiles share one row hook,
 `useZeroRows`, which returns undefined until rows arrive complete, then a revocation marker if
 they go. Three options, each off unless a reader names it, change that: `emptyIsPending` (board parts: a
 replicated board always has parts, so an empty first answer waits for the grant), `keepWhilePending` (a

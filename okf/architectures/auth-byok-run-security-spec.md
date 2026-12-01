@@ -225,8 +225,8 @@ active status and permissions; no fabricated default principal may authorize wor
 **ID-06.** GE-local revocations are checked on new sensitive requests/resolutions.
 Shared invalidation follows committed state. The live stream (`/live/stream`) checks a
 resource at subscribe and revalidates owner and operator subjects on events, and Zero
-re-checks each viewer's allow list every five seconds (`AUTH_RECHECK_SECONDS` in
-`services/zero/src/auth-recheck.ts`). Provider-originated suspension events are
+reads a viewer's stored permission list again when it changes: the open tab mints a fresh token as its
+`permissions_generation` moves, and zero-cache's own 300 s re-transform bounds a tab that does not. Provider-originated suspension events are
 authenticated/idempotent and reconciled. Lost events may leave a window bounded by
 the verified token/session policy; do not advertise universal instantaneous logout.
 

@@ -9738,45 +9738,6 @@
         "title": "DatasetPage",
         "type": "object"
       },
-      "DatasetPageSelection": {
-        "additionalProperties": false,
-        "description": "A dataset group's stored page a viewer asks to read; a dataset page always names\nits group, as its REST read does.",
-        "properties": {
-          "datasetId": {
-            "format": "uuid",
-            "title": "Datasetid",
-            "type": "string"
-          },
-          "groupId": {
-            "format": "uuid",
-            "title": "Groupid",
-            "type": "string"
-          },
-          "includeBoard": {
-            "default": false,
-            "title": "Includeboard",
-            "type": "boolean"
-          },
-          "partitionId": {
-            "anyOf": [
-              {
-                "maxLength": 256,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Partitionid"
-          }
-        },
-        "required": [
-          "datasetId",
-          "groupId"
-        ],
-        "title": "DatasetPageSelection",
-        "type": "object"
-      },
       "DatasetPipelineDefinitionRead": {
         "description": "A logical portfolio row; worker checkout paths are intentionally absent.",
         "properties": {
@@ -13748,43 +13709,6 @@
           "version"
         ],
         "title": "GradingTaskVersionRead",
-        "type": "object"
-      },
-      "GroupListSelection": {
-        "additionalProperties": false,
-        "description": "A source whose run group list a viewer asks to read: exactly one of a dataset\nand a custom benchmark, and `own` to read only the viewer's own groups of it.",
-        "properties": {
-          "customBenchmarkId": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Custombenchmarkid"
-          },
-          "datasetId": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Datasetid"
-          },
-          "own": {
-            "default": false,
-            "title": "Own",
-            "type": "boolean"
-          }
-        },
-        "title": "GroupListSelection",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -17800,36 +17724,6 @@
         "title": "ModelChoice",
         "type": "object"
       },
-      "ModelPageSelection": {
-        "additionalProperties": false,
-        "description": "A model setup's stored page a viewer asks to read, with the owner kind whose\ntable stores it.",
-        "properties": {
-          "includeBoard": {
-            "default": false,
-            "title": "Includeboard",
-            "type": "boolean"
-          },
-          "owner": {
-            "enum": [
-              "benchmark",
-              "dataset"
-            ],
-            "title": "Owner",
-            "type": "string"
-          },
-          "settingsId": {
-            "format": "uuid",
-            "title": "Settingsid",
-            "type": "string"
-          }
-        },
-        "required": [
-          "settingsId",
-          "owner"
-        ],
-        "title": "ModelPageSelection",
-        "type": "object"
-      },
       "ModelSetMemberRead": {
         "properties": {
           "member_id": {
@@ -18992,51 +18886,6 @@
           "title"
         ],
         "title": "PageIn",
-        "type": "object"
-      },
-      "PageSelection": {
-        "additionalProperties": false,
-        "description": "A stored leaderboard page a viewer asks to read: the benchmark, and a group and\npartition (the first group and its default partition when none).",
-        "properties": {
-          "benchmarkId": {
-            "format": "uuid",
-            "title": "Benchmarkid",
-            "type": "string"
-          },
-          "groupId": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Groupid"
-          },
-          "includeBoard": {
-            "default": false,
-            "title": "Includeboard",
-            "type": "boolean"
-          },
-          "partitionId": {
-            "anyOf": [
-              {
-                "maxLength": 256,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Partitionid"
-          }
-        },
-        "required": [
-          "benchmarkId"
-        ],
-        "title": "PageSelection",
         "type": "object"
       },
       "PageSnapshot": {
@@ -27355,26 +27204,6 @@
         "title": "RunGroupTaskDraft",
         "type": "object"
       },
-      "RunListSelection": {
-        "additionalProperties": false,
-        "description": "A runs query a viewer asks to read, with the custom benchmark it filters to when\nit names one.",
-        "properties": {
-          "customBenchmarkId": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Custombenchmarkid"
-          }
-        },
-        "title": "RunListSelection",
-        "type": "object"
-      },
       "RunPurgeCountRead": {
         "properties": {
           "count": {
@@ -29595,92 +29424,6 @@
         ],
         "title": "SubmissionTarget",
         "type": "string"
-      },
-      "SyncAuthorizationRequest": {
-        "description": "A bounded set; empty requests still revalidate the caller's identity.",
-        "properties": {
-          "group_lists": {
-            "items": {
-              "$ref": "#/components/schemas/GroupListSelection"
-            },
-            "maxItems": 100,
-            "title": "Group Lists",
-            "type": "array"
-          },
-          "pages": {
-            "items": {
-              "anyOf": [
-                {
-                  "$ref": "#/components/schemas/PageSelection"
-                },
-                {
-                  "$ref": "#/components/schemas/DatasetPageSelection"
-                },
-                {
-                  "$ref": "#/components/schemas/ModelPageSelection"
-                }
-              ]
-            },
-            "maxItems": 8,
-            "title": "Pages",
-            "type": "array"
-          },
-          "resources": {
-            "items": {
-              "$ref": "#/components/schemas/SyncResource"
-            },
-            "maxItems": 100,
-            "title": "Resources",
-            "type": "array"
-          },
-          "run_lists": {
-            "items": {
-              "$ref": "#/components/schemas/RunListSelection"
-            },
-            "title": "Run Lists",
-            "type": "array"
-          }
-        },
-        "title": "SyncAuthorizationRequest",
-        "type": "object"
-      },
-      "SyncResource": {
-        "description": "One opaque resource selected by a visible page or viewport.",
-        "properties": {
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "kind": {
-            "enum": [
-              "task",
-              "trial",
-              "job",
-              "run_group",
-              "run_group_list",
-              "own_run_group_list",
-              "run_group_withheld",
-              "analysis",
-              "analysis_evidence",
-              "analyze_board",
-              "campaign",
-              "improvement_issue",
-              "run_extra",
-              "run_preference_source",
-              "run_benchmark_filter",
-              "run_withheld"
-            ],
-            "title": "Kind",
-            "type": "string"
-          }
-        },
-        "required": [
-          "kind",
-          "id"
-        ],
-        "title": "SyncResource",
-        "type": "object"
       },
       "SystemErrorKind": {
         "enum": [
@@ -55586,50 +55329,6 @@
         "summary": "One skill overlay",
         "tags": [
           "runs"
-        ]
-      }
-    },
-    "/sync/authorize": {
-      "post": {
-        "description": "Answer which asked resources and stored pages the current identity may read now,\nwriting and locking nothing; a marked board on a screen asks for its rebuild.",
-        "operationId": "authorize",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SyncAuthorizationRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Authorize",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Authorize",
-        "tags": [
-          "sync"
         ]
       }
     },

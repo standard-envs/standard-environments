@@ -19,5 +19,5 @@ export function proxy(request: NextRequest, event: NextFetchEvent) {
 export const config = {
   // WorkOS, Slack and GitHub call api/workos/webhook, api/slack/interactions and api/github/review-runners with a signature and no session;
   // LiteLLM's hook calls api/internal/gateway/saved-keys with its token and no session. The API checks each signature and token.
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon$|opengraph-image$|api/zero/authorize$|api/blog/|api/workos/webhook$|api/slack/interactions$|api/github/review-runners$|api/internal/gateway/saved-keys$|api/ge/(?:harnesses/versions|bundles|docs/images|docs/videos|skill-overlays|rounds/[^/]+/analyses|analyses|uploads/[^/]+/files/\\d+)$).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon$|opengraph-image$|api/blog/|api/workos/webhook$|api/slack/interactions$|api/github/review-runners$|api/internal/gateway/saved-keys$|api/ge/(?:harnesses/versions|bundles|docs/images|docs/videos|skill-overlays|rounds/[^/]+/analyses|analyses|uploads/[^/]+/files/\\d+)$).*)"],
 };

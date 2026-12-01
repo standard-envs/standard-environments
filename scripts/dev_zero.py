@@ -21,7 +21,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from urllib.parse import urlsplit
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -43,8 +42,6 @@ ROOT = Path(__file__).resolve().parent.parent
 ZERO = ROOT / "services" / "zero"
 #: zero-cache's own default port, the root stack's; every other stack shifts it.
 ZERO_PORT = 4848
-#: The API the web's `/api/ge` bridge reads when GE_API_INTERNAL_URL is unset.
-DEFAULT_API_URL = "http://localhost:8001"
 #: Where the settings read the stack's database URL, in any letter case.
 DATABASE_URL_NAME = "GE_API_DATABASE_URL"
 
@@ -157,14 +154,11 @@ def zero_environment(
     checkout: Path,
     upstream: str,
     web_port: int | None,
-    api_url: str,
     signing_secret: str | None,
 ) -> dict[str, str]:
-    """What the launcher reads: this stack's database, API, token secret, replica file
-    and ports, and the admin password zero-cache requires, made for this start only."""
+    """What the launcher reads: this stack's database, token secret, replica file and
+    ports, and the admin password zero-cache requires, made for this start only."""
     zero, streamer, query = zero_ports(web_port)
-    if (api_port := urlsplit(api_url).port) is None:
-        raise Refused(f"GE_API_INTERNAL_URL names no port: {api_url}")
     if len((signing_secret or "").encode()) < 32:
         raise Refused(
             "GE_API_ZERO_SIGNING_SECRET must hold the 32 bytes or more this stack's "
@@ -174,7 +168,6 @@ def zero_environment(
         "ZERO_ADMIN_PASSWORD": secrets.token_hex(32),
         "GE_API_ZERO_SIGNING_SECRET": signing_secret or "",
         "ZERO_UPSTREAM_DB": upstream,
-        "GE_ZERO_AUTHORIZE_URL": f"http://127.0.0.1:{api_port}/sync/authorize",
         "ZERO_REPLICA_FILE": str(replica_folder(checkout) / "replica.db"),
         "ZERO_PORT": str(zero),
         "ZERO_CHANGE_STREAMER_PORT": str(streamer),
@@ -318,7 +311,6 @@ def start(
     *,
     database_url: str,
     web_port: int | None,
-    api_url: str,
     signing_secret: str | None,
     read_server: Callable[[str], ServerFacts] = read_server,
     bootstrap: Callable[[str], None] = bootstrap_publication,
@@ -328,9 +320,7 @@ def start(
     Zero; anything missing stops the start with what to do."""
     try:
         upstream = upstream_url(database_url)
-        zero_env = zero_environment(
-            checkout, upstream, web_port, api_url, signing_secret
-        )
+        zero_env = zero_environment(checkout, upstream, web_port, signing_secret)
         with holding(checkout, "start"):
             facts = read_server(upstream)
             if statements := setup_statements(facts):
@@ -406,9 +396,9 @@ def main(argv: Sequence[str]) -> int:
     database_url = settings.required_database_url()
     if args.action == "drop":
         return drop(ROOT, database_url=database_url)
-    # Review note (2026-11-16): the web reads PORT and GE_API_INTERNAL_URL from its
-    # process environment too (`scripts/web_dev.py`), and neither mise task loads
-    # `.env`, so the web and its Zero always see the same two values.
+    # Review note (2026-11-16): the web reads PORT from its process environment too
+    # (`scripts/web_dev.py`), and neither mise task loads `.env`, so the web and its
+    # Zero always see the same value.
     port = os.environ.get("PORT")
     # The secret the stack's API reads, from the shell or `.env`: both hold one value.
     secret = settings.zero_signing_secret
@@ -416,7 +406,6 @@ def main(argv: Sequence[str]) -> int:
         ROOT,
         database_url=database_url,
         web_port=int(port) if port else None,
-        api_url=os.environ.get("GE_API_INTERNAL_URL") or DEFAULT_API_URL,
         signing_secret=secret.get_secret_value() if secret else None,
     )
 

@@ -15,13 +15,13 @@ it("starts login in a route handler instead of mutating cookies during page rend
 });
 
 it("loads GE permissions server-side and never passes tokens into the client identity", async () => {
-  vi.mocked(withAuth).mockResolvedValue({ user: { id: "workos-alice" }, accessToken: "secret-session-token" } as never);
+  vi.mocked(withAuth).mockResolvedValue({ user: { id: "workos-alice", email: "alice@example.test" }, accessToken: "secret-session-token" } as never);
   const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({
     user_id: "ge-alice", role: "contributor", capabilities: ["can_review"], display_name: "Alice",
   })));
   vi.stubGlobal("fetch", fetcher);
   const identity = await authenticatedIdentity();
-  expect(identity).toEqual({ userId: "ge-alice", role: "contributor", canReview: true, displayName: "Alice" });
+  expect(identity).toEqual({ userId: "ge-alice", role: "contributor", canReview: true, displayName: "Alice", email: "alice@example.test" });
   expect(JSON.stringify(identity)).not.toContain("secret-session-token");
   expect(fetcher.mock.calls[0][1]).toMatchObject({ headers: { Authorization: "Bearer secret-session-token" }, cache: "no-store", redirect: "error" });
 });

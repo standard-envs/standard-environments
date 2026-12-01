@@ -181,8 +181,8 @@ class RunListAsk(Base):
 
 
 class RunListFloor(Base):
-    """A pass that narrowed a run, kept per key of its old row: Zero serves the run to a
-    holder of *key* only from a replica row computed at or after *floor_at*."""
+    """Release floors (2026-11-16), neither written nor read since Zero lists a run by
+    its stored keys (STA-76); the table stays until a later release drops it."""
 
     __tablename__ = "run_list_floors"
     __table_args__ = (sa.Index("ix_run_list_floors_key", "key"),)

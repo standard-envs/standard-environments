@@ -28,7 +28,7 @@ export function analysisQuery(userId: string | undefined, analysisId: string) {
   });
 }
 
-/** The analysis without its files, for a view that reads them from the replica or REST. */
+/** The analysis without its files, for a view that reads them in their own REST read. */
 export function analysisSummaryQuery(userId: string | undefined, analysisId: string) {
   return queryOptions({
     queryKey: ["analyses", userId, analysisId, "summary"] as const,
@@ -37,10 +37,11 @@ export function analysisSummaryQuery(userId: string | undefined, analysisId: str
   });
 }
 
-/** An analysis's files from REST, walked a page at a time. */
-export function analysisFilesQuery(userId: string | undefined, analysisId: string) {
+/** An analysis's files from REST, walked a page at a time; *listChange*, the generation the viewer's permission
+ *  list last moved to, keys the read, so an answer asked for under an older list is never the one shown. */
+export function analysisFilesQuery(userId: string | undefined, analysisId: string, listChange = 0) {
   return queryOptions({
-    queryKey: ["analyses", userId, analysisId, "files"] as const,
+    queryKey: ["analyses", userId, analysisId, "files", listChange] as const,
     queryFn: ({ signal }) => fetchAnalysisFiles(analysisId, signal),
     staleTime: 30_000,
   });

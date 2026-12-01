@@ -15,13 +15,9 @@ export const datasetPageArgs = z.object({
 }).strict();
 /** A model setup's page, which `leaderboards.modelPage` or `leaderboards.datasetModelPage` reads by its owner kind's table. */
 export const modelPageArgs = z.object({settingsId: z.uuid()}).strict();
-/** Every stored page the permission endpoint answers: a Standard or dataset group's, or a model setup's with the owner kind storing it. */
+/** Every stored page a reader names: a Standard or dataset group's, or a model setup's with the owner kind storing it. */
 const modelSelection = z.object({settingsId: z.uuid(), owner: z.enum(['benchmark', 'dataset'])}).strict();
 export const pageSelection = z.union([leaderboardPageArgs, datasetPageArgs, modelSelection]);
-/** An authorization selection may also request the readable page's board id. */
-const authorizationFields = {includeBoard: z.boolean().optional()};
-export const authorizationPageSelection = z.union([leaderboardPageArgs.extend(authorizationFields),
-  datasetPageArgs.extend(authorizationFields), modelSelection.extend(authorizationFields)]);
 const PAGE_EVIDENCE = 'pageEvidence';
 /** One row's evidence, named by its board and the page version; `page` is what the reader's REST read names, and no key match reads it. */
 export const evidenceArgs = z.object({page: pageSelection, pageId: z.uuid(), boardId: z.uuid(), part: z.string()}).strict()
@@ -36,7 +32,7 @@ type StandardSelection = {benchmarkId: string; groupId: string | null; partition
 type DatasetSelection = {datasetId: string; groupId: string; partitionId: string | null};
 type ModelSelection = {settingsId: string; owner: 'benchmark' | 'dataset'};
 type PageSelection = StandardSelection | DatasetSelection | ModelSelection;
-/** A page selection with its ids lower-cased, the form Zero queries and the permission endpoint compare. */
+/** A page selection with its ids lower-cased, the form Zero queries compare. */
 export const normalizedPage = (page: PageSelection): PageSelection => 'settingsId' in page
   ? {settingsId: page.settingsId.toLowerCase(), owner: page.owner}
   : 'datasetId' in page
@@ -93,7 +89,7 @@ const viewerArgs = z.strictObject({});
 // only about 7,000 account ids fill zero-cache's 256 KiB transform body, and no incident calls for it (Code rule 12).
 /** The account ids a page shows: the identity provider's text, with no maximum, as no incident asks for one (Code rule 12). */
 const personNamesArgs = z.strictObject({userIds: z.array(z.string().min(1)).min(1)});
-/** Each query a verified token and the viewer's stored list answer, with its arguments: none asks the permission endpoint. */
+/** Every query, with its arguments: a verified token and the viewer's stored keys or own id answer each, and none asks the API. */
 // Review finding (keep the old limit of 8 distinct pages a request) does not hold: that limit sized the page list posted to the
 // permission endpoint, which a keyed page query no longer reaches, and it carried no dated incident (Code rule 12). A page query is one of
 // the 100 queries a request may name, as a run or task query is, and the handler answers with the query, never with the page's rows.
@@ -172,23 +168,9 @@ function pagedRuns(rows: RunRows, {sort, order, start}: z.output<typeof runListA
   const page = sorted.orderBy('jobId', 'desc').limit(RUN_WINDOW);
   return start ? page.start(start) : page;
 }
-const analysisPage = z.object({analysisId: z.uuid(), after: z.string().min(1).max(4096).optional()});
-/** Files a page holds, as `GET /analyses/{id}/files` returns at most. */
-export const ANALYSIS_FILE_PAGE = 1000;
-
-// A `KEYED_QUERIES` root ends in a match on `ctx.keys` or `ctx.userId` (`viewer.generation`), bar `people.names`, open to any signed-in
-// account; every other root ends in `IN ctx.allowedX`, the permission endpoint's lists. Revocation lands at the next retransform.
+// Every root ends in a match on `ctx.keys`, or on the token's own `ctx.userId` (`viewer.generation`), bar `people.names`, open to any
+// signed-in account. Revocation lands at the next retransform, which a tab's fresh token asks for when its account's stored list changes.
 export const queries = defineQueries({
-  analyses: {
-    // Narrative files for every reader of the analysis; evidence only when the endpoint allowed it.
-    files: defineQuery(analysisPage, ({args, ctx}) => {
-      const page = zql.analysisFiles.where('analysisId', args.analysisId).where('analysisId', 'IN', ctx.allowedAnalyses ?? [args.analysisId])
-        // A client evaluates without the server's lists; the server always passes them.
-        .where(({or, cmp}) => or(cmp('narrative', true), cmp('analysisId', 'IN', ctx.evidenceAnalyses ?? [args.analysisId])))
-        .orderBy('path', 'asc').limit(ANALYSIS_FILE_PAGE);
-      return args.after === undefined ? page : page.start({analysisId: args.analysisId, path: args.after});
-    }),
-  },
   analyzeBoards: {
     // Every part of one stored Analyze board, which the page assembles into the document.
     // A board is read through its stored keys (`board_keys.py`); a client has no keys and keeps what the server synced.
@@ -221,11 +203,6 @@ export const queries = defineQueries({
       const rows = zql.campaignTasks.where('campaignId', args.campaignId);
       return (keys ? rows.whereExists('keys', /** One of the viewer's keys. */ held => held.where('key', 'IN', keys)) : rows).orderBy('ordinal', 'asc');
     }),
-  },
-  improvementIssues: {
-    // The page's listed issues, so a verdict or a dismissal reaches an open panel.
-    viewport: defineQuery(z.object({issueIds: z.array(z.uuid()).min(1).max(100)}), ({args, ctx}) => zql.improvementIssues
-      .where('issueId', 'IN', args.issueIds).where('issueId', 'IN', ctx.allowedIssues ?? args.issueIds).limit(100)),
   },
   leaderboards: {
     // A stored page and its evidence are read through the keys of its page version (`page_keys.py`), whichever viewer asks;

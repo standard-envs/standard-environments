@@ -45,8 +45,6 @@ from ge_api.services.dataset_reads import run_datasets
 from ge_api.services.human_review_results import launch_preferences, regrade_sources
 from ge_api.services.run_group_summaries import without_prose
 from ge_api.services.run_groups import canonical_run_group_digest
-from ge_api.services.run_list_floors import job_ids_bound as _bound
-from ge_api.services.run_list_floors import store_with_floors
 from ge_api.services.run_visibility import (
     EVIDENCE_KEY,
     HARBOR_RUN_KIND,
@@ -81,6 +79,12 @@ from ge_api.services.trial_policy import (
 from ge_api.services.visibility import job_evidence_allowed, public_task_trial_clause
 
 logger = logging.getLogger(__name__)
+
+
+def _bound(job_ids: Iterable[UUID]) -> sa.ColumnElement[Any]:
+    """*job_ids* as one array bind, however many there are."""
+    return sa.any_(sa.literal(sorted(set(job_ids)), sa.ARRAY(sa.Uuid)))
+
 
 #: The worker wake a new ask sends, on the channel every live change uses.
 RUN_LIST_SUBJECT = "queue:run-list"
@@ -1211,6 +1215,15 @@ async def _store_changed(
         )
 
 
+def _purged_trials(job_ids: Collection[UUID]) -> sa.Select[Any]:
+    """The trials of the purged runs among *job_ids*."""
+    return sa.select(Trial.trial_id).where(
+        Trial.job_id == JobSubmission.job_id,
+        JobSubmission.job_id == _bound(job_ids),
+        JobSubmission.purged_at.is_not(None),
+    )
+
+
 async def _answer(
     factory: async_sessionmaker[AsyncSession], asked: Sequence[tuple[int, UUID]]
 ) -> None:
@@ -1219,7 +1232,10 @@ async def _answer(
     async with factory() as session, session.begin():
         await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
         jobs = {job_id for _ask, job_id in asked}
-        await store_with_floors(session, jobs, store_runs)
+        # Read after the lock, not `now()`: a pass that waited on the lock must not
+        # stamp its rows before the rows the lock's last holder committed.
+        at = await session.scalar(sa.select(sa.func.clock_timestamp()))
+        await store_runs(session, jobs, at)
         # Every asked job's trials, a grading job's too, which no stored row lists.
         moved = await store_trial_keys(session, jobs)
         # Review finding (a narrowing write leaves a trial its old keys until this
@@ -1227,7 +1243,9 @@ async def _answer(
         # same way, REST applies the live rule, and dropping keys at each ask would
         # blank a live run's trial documents until its pass.
 
-        # A stored board covering a trial whose keys changed is asked in this commit.
+        # A stored board covering a trial whose keys changed is asked in this commit,
+        # and one covering a purged run's trial, which keeps its keys (`_granted`).
+        moved |= set(await session.scalars(_purged_trials(jobs)))
         await store_covering_board_keys(session, moved)
         await session.execute(
             sa.delete(RunListAsk).where(
@@ -1239,9 +1257,7 @@ async def _answer(
         )
 
 
-async def _drop(
-    session: AsyncSession, job_ids: Collection[UUID], at: datetime | None = None
-) -> None:
+async def _drop(session: AsyncSession, job_ids: Collection[UUID]) -> None:
     """Drop the stored rows of *job_ids* with their keys and parts, as `store_runs`
     drops an unlisted run's."""
     await session.execute(
@@ -1252,8 +1268,8 @@ async def _drop(
 async def _withhold(
     factory: async_sessionmaker[AsyncSession], asked: Sequence[tuple[int, UUID]]
 ) -> None:
-    """Drop the stored row of the run *asked* names, floored as a narrowing, while one
-    of those asks is left: it is in no Zero list until a pass stores it, asks kept."""
+    """Drop the stored row of the run *asked* names while one of those asks is left: it
+    is in no Zero list until a pass stores it, asks kept."""
     asks = sa.literal([ask for ask, _job in asked], sa.ARRAY(sa.BigInteger))
     async with factory() as session, session.begin():
         await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
@@ -1262,7 +1278,7 @@ async def _withhold(
         left = sa.select(RunListAsk.ask_id).where(RunListAsk.ask_id == sa.any_(asks))
         if await session.scalar(left.limit(1)) is not None:
             jobs = {job for _ask, job in asked}
-            await store_with_floors(session, jobs, _drop)
+            await _drop(session, jobs)
             await drop_trial_keys(session, jobs)
             # The pass that stores these keys back may be far off, so the boards
             # covering them are asked now, by the rule the stored rows left.

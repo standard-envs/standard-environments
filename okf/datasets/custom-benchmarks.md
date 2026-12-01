@@ -1688,7 +1688,7 @@ replica result and require a fresh authorized REST read. Background detail reads
 authorize editing. Off-page Metrics, CSV exports, analysis history, public catalogs and
 other lists retain their REST reads. The client replica is memory-only; this does not
 guarantee instant cold navigation or offline reloads. The
-[Zero contract](../architectures/zero-display-sync.md) records the permission endpoint, the
+[Zero contract](../architectures/zero-display-sync.md) records the stored-key rule, the
 measured cost of one page row and the separate publication/image rollout required before
 live use.
 

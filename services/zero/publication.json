@@ -25,16 +25,6 @@
       ]
     },
     {
-      "table": "analysis_files",
-      "columns": [
-        "analysis_id",
-        "digest",
-        "narrative",
-        "path",
-        "size_bytes"
-      ]
-    },
-    {
       "table": "analyze_board_keys",
       "columns": [
         "board_id",
@@ -186,16 +176,6 @@
       "columns": [
         "archived_at",
         "benchmark_id"
-      ]
-    },
-    {
-      "table": "improvement_issues",
-      "columns": [
-        "dismissed_at",
-        "dismissed_reason",
-        "issue_id",
-        "last_seen_at",
-        "state"
       ]
     },
     {
