@@ -69,6 +69,14 @@ export interface AnalysisDetail extends Analysis {
   readonly customBenchmarkId: string | null;
   readonly configDigest: string | null;
   readonly roundNumber: number | null;
+  /** Shared task id when a jobs analysis targets one task; null if mixed or deleted. */
+  readonly taskId?: string | null;
+  /** Shared task name when a jobs analysis targets one task. */
+  readonly taskName?: string | null;
+  /** Shared evaluated harness when a jobs analysis targets one configuration. */
+  readonly targetAgent?: string | null;
+  /** Shared evaluated model when a jobs analysis targets one configuration. */
+  readonly targetModel?: string | null;
   /** The file the analysis opens on, at the root of its tree. */
   readonly entryFile: string;
   readonly files: readonly ManifestEntry[];
@@ -120,6 +128,10 @@ const analysisDetailWireSchema = analysisWireSchema.extend({
   custom_benchmark_id: z.string().uuid().nullable().optional(),
   config_digest: z.string().nullable().optional(),
   round_number: z.number().int().positive().nullable().optional(),
+  task_id: z.string().uuid().nullable().optional(),
+  task_name: z.string().nullable().optional(),
+  target_agent: z.string().nullable().optional(),
+  target_model: z.string().nullable().optional(),
   entry_file: z.string().min(1),
 });
 
@@ -247,6 +259,10 @@ export async function fetchAnalysis(
     customBenchmarkId: wire.custom_benchmark_id ?? null,
     configDigest: wire.config_digest ?? null,
     roundNumber: wire.round_number ?? null,
+    taskId: wire.task_id ?? null,
+    taskName: wire.task_name ?? null,
+    targetAgent: wire.target_agent ?? null,
+    targetModel: wire.target_model ?? null,
     entryFile: wire.entry_file,
     files,
   };

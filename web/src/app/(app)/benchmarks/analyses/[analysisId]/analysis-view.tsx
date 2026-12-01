@@ -35,6 +35,17 @@ function targetOf(detail: AnalysisDetail): AnalysisTarget | null {
   return { kind: "jobs", jobIds: detail.jobIds, trialIds: detail.trialIds };
 }
 
+/** The evaluated harness and model label for a jobs analysis, when uniform across runs. */
+function targetConfigLabel(detail: AnalysisDetail): string | null {
+  const parts = [detail.targetAgent, detail.targetModel ? displayModelName(detail.targetModel) : null].filter(Boolean);
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+/** Label for `analyses.model`: the analyst on analysis targets, else the plugin model. */
+function modelRoleLabel(targetKind: AnalysisDetail["targetKind"]): string {
+  return targetKind === "event" || targetKind === "refinement" ? "model" : "analyst";
+}
+
 /** The header's link back, title and what the analysis read, per target kind. */
 function heading(detail: AnalysisDetail): { href: string; eyebrow: string; title: string } {
   // Event and refinement analyses are plugin runs, stored as `name@version` (plugin_runs.py).
@@ -65,7 +76,19 @@ function heading(detail: AnalysisDetail): { href: string; eyebrow: string; title
     };
   }
   const count = detail.jobIds.length;
-  return { href: "/tasks", eyebrow: "evaluations / analysis", title: `Analysis of ${count} task run${count === 1 ? "" : "s"}` };
+  const config = targetConfigLabel(detail);
+  const href = detail.taskId
+    ? count === 1
+      ? `/tasks/${detail.taskId}?job=${detail.jobIds[0]}`
+      : `/tasks/${detail.taskId}`
+    : "/tasks";
+  const eyebrow = detail.taskId ? "task / analysis" : "evaluations / analysis";
+  if (detail.taskName) {
+    const base = config ? `${detail.taskName} · ${config}` : detail.taskName;
+    return { href, eyebrow, title: count > 1 ? `${base} (${count} runs)` : base };
+  }
+  const base = `Analysis of ${count} task run${count === 1 ? "" : "s"}`;
+  return { href, eyebrow, title: config ? `${base} · ${config}` : base };
 }
 
 /** One analysis of a round, run group or chosen jobs: its summary, sections and results. */
@@ -134,7 +157,7 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
         actions={detail ? <AnalysisDeleteMenu analysis={detail} onDeleted={leaveDeletedAnalysis} /> : null}
         description={
           detail
-            ? `${detail.producer}${detail.model ? ` · ${displayModelName(detail.model)}` : ""} · by ${detail.author} · ${formatViewerDate(detail.createdAt)}`
+            ? `${detail.producer}${detail.model ? ` · ${modelRoleLabel(detail.targetKind)}: ${displayModelName(detail.model)}` : ""} · by ${detail.author} · ${formatViewerDate(detail.createdAt)}`
             : "An analysis of a round, a run group or chosen task runs."
         }
         meta={

@@ -27,6 +27,7 @@ from ge_api.db.tables import (
     CompletedRound,
     JobSubmission,
     RunGroup,
+    Task,
     Trial,
     User,
 )
@@ -80,9 +81,11 @@ __all__ = [
     "AnalysisRefused",
     "AnalysisTargetMissing",
     "AnalysisTargetSpec",
+    "JobsTargetContext",
     "analysis_facts",
     "analysis_file_page",
     "find_analysis_file",
+    "jobs_target_context",
     "index_analysis_files",
     "iter_analysis_files",
     "list_analyses",
@@ -524,6 +527,110 @@ async def retained_refinement_analysis_ids(
         )
         if analysis_id is not None
     }
+
+
+@dataclass(frozen=True)
+class JobsTargetContext:
+    """Evaluated task and configuration shared by a jobs analysis's target runs."""
+
+    task_id: UUID | None = None
+    task_name: str | None = None
+    target_agent: str | None = None
+    target_model: str | None = None
+
+
+def _sole_value[T](values: set[T | None]) -> T | None:
+    """Return the single non-None item in *values*, or None when empty or mixed."""
+    if len(values) != 1:
+        return None
+    return next(iter(values))
+
+
+async def jobs_target_context(
+    session: AsyncSession,
+    job_ids: Sequence[UUID],
+    trial_ids: Sequence[UUID] = (),
+) -> JobsTargetContext:
+    """Resolve the shared task and evaluated config for a jobs-targeted analysis."""
+    if not job_ids:
+        return JobsTargetContext()
+    stmt = sa.select(
+        Trial.job_id,
+        Trial.task_id,
+        Trial.task_name,
+        Trial.agent_name,
+        Trial.model_name,
+    )
+    if trial_ids:
+        stmt = stmt.where(Trial.job_id.in_(job_ids), Trial.trial_id.in_(trial_ids))
+    else:
+        stmt = stmt.where(Trial.job_id.in_(job_ids))
+    trial_rows = (await session.execute(stmt)).all()
+
+    task_ids: set[UUID | None] = set()
+    task_names: set[str | None] = set()
+    agents: set[str | None] = set()
+    models: set[str | None] = set()
+    seen_jobs: set[UUID] = set()
+
+    for job_id, task_id, task_name, agent_name, model_name in trial_rows:
+        seen_jobs.add(job_id)
+        task_ids.add(task_id)
+        task_names.add(task_name or None)
+        agents.add(agent_name or None)
+        models.add(model_name or None)
+
+    missing_jobs = (
+        [job_id for job_id in job_ids if job_id not in seen_jobs]
+        if not trial_ids
+        else []
+    )
+    if missing_jobs:
+        fallback_rows = (
+            await session.execute(
+                sa.select(
+                    JobSubmission.job_id,
+                    JobSubmission.task_id,
+                    Task.org,
+                    Task.name,
+                    JobSubmission.harbor_job_config,
+                )
+                .outerjoin(Task, Task.task_id == JobSubmission.task_id)
+                .where(JobSubmission.job_id.in_(missing_jobs))
+            )
+        ).all()
+        found_jobs: set[UUID] = set()
+        for job_id, task_id, org, name, config in fallback_rows:
+            found_jobs.add(job_id)
+            task_ids.add(task_id)
+            task_names.add(f"{org}/{name}" if org and name else None)
+            configured = (
+                [
+                    entry
+                    for entry in (config.get("agents") or [])
+                    if isinstance(entry, dict)
+                ]
+                if isinstance(config, dict)
+                else []
+            )
+            if not configured:
+                agents.add(None)
+                models.add(None)
+            for entry in configured:
+                agents.add(entry.get("name") or None)
+                models.add(entry.get("model_name") or None)
+        if len(found_jobs) < len(set(missing_jobs)):
+            task_ids.add(None)
+            task_names.add(None)
+            agents.add(None)
+            models.add(None)
+
+    return JobsTargetContext(
+        task_id=_sole_value(task_ids),
+        task_name=_sole_value(task_names),
+        target_agent=_sole_value(agents),
+        target_model=_sole_value(models),
+    )
 
 
 async def analysis_facts(
