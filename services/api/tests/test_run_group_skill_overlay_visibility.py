@@ -33,6 +33,7 @@ class _Result:
     """Minimal SQLAlchemy execute() result wrapper for unit tests."""
 
     def __init__(self, rows: list[object]) -> None:
+        """Store pre-seeded rows to return from `.all()`."""
         self._rows = rows
 
     def all(self) -> list[object]:
