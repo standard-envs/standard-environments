@@ -1562,6 +1562,36 @@ describe("fetchTaskRuns", () => {
     });
   });
 
+  /** The paged sharing read keeps the agent-name order it had before the family read. */
+  it("orders the paged sharing read by agent, not by start", async () => {
+    /** One `GET /trials` row of the requested task, run by the given agent. */
+    const row = (trialId: string, agent: string, startedAt: string) => ({
+      trial_id: trialId,
+      task_id: TASK_ID,
+      agent_name: agent,
+      model_name: "gpt-6.1-sol",
+      exception_type: null,
+      started_at: startedAt,
+      finished_at: startedAt,
+      cost_usd: 0.4,
+      reward: 1,
+      reward_dimension: "reward",
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        trialsPage([
+          row("9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f", "codex", "2026-11-20T12:00:00Z"),
+          row("7875f342-8b96-4d95-9e99-d9273939aa23", "aider", "2026-10-01T12:00:00Z"),
+        ]),
+      ),
+    );
+
+    const runs = await fetchTaskRuns(TASK_ID, DIGEST, undefined, { offset: 0 });
+
+    expect(runs.items.map((run) => run.agent)).toEqual(["aider", "codex"]);
+  });
+
   /** A task's runs read as one history across versions, as the API's family scope lists them. */
   it("reads every version of the task, newest first, naming each run's version", async () => {
     /** One `GET /trials` row on the given task id and version. */

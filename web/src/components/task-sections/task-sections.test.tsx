@@ -434,6 +434,7 @@ describe("TaskRunsSection", () => {
     expect(await screen.findByText("v2")).toBeInTheDocument();
     expect(screen.getByText("v1")).toBeInTheDocument();
     expect(screen.queryByText("v0")).toBeNull();
+    expect(screen.queryByText("vnull")).toBeNull();
     expect(screen.getByText(/^3 runs/)).toBeInTheDocument();
   });
 

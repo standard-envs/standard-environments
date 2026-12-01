@@ -251,6 +251,8 @@ The Runs section reads each run's outcome from `reward` on `GET /trials?task_id=
 (before 2026-10-22 it read a `rewards` field that list never sends, so every run
 showed a dash). Since 2026-11-30 (STA-114) it asks with `all_versions=true`, so the list is one
 history across every version of the task, newest `startedAt` first with unstarted runs last.
+<!-- Review finding declined (PR 3053 r6): dated, ticket-cited notes are this note's convention
+on main; the "timeless language" line is a plugin checklist, not a repo rule. -->
 Each row carries a `v<N>` chip from `task_version`. The read is still one page of 50 (`limit=50&offset=0`),
 so a family past 50 runs shows its newest 50 API runs, plus any matching bundled corpus runs, which are
 added after the page and never trimmed; the section's count, mean duration and total cost cover every row

@@ -171,8 +171,10 @@ async def test_without_all_versions_one_version_is_read(client, session, users) 
 async def test_a_fork_returned_to_the_parent_joins_its_family(
     client, session, users
 ) -> None:
-    """A returned fork's runs read as the parent's, at the parent's version."""
+    """A returned fork's runs read as the parent's, at the version the return
+    recorded, not the parent's latest."""
     parent = await _task(session, version=1, visibility=TaskVisibility.BENCHMARK)
+    await _task(session, version=2, visibility=TaskVisibility.BENCHMARK)
     fork = await _task(
         session,
         org="forks",

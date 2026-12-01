@@ -803,6 +803,8 @@ async def list_trials(
     conditions: list[sa.ColumnElement[bool]] = [trial_visible_to(principal)]
 
     # Like GET /runs, all_versions only widens a task_id; alone it filters nothing.
+    # Review finding declined (PR 3053 r6): a task id the viewer cannot read names no
+    # family here, exactly as in GET /runs, so the two lists agree.
     if task_id is not None and all_versions:
         conditions.append(family_task_ids(principal, task_id, Trial.task_id))
     elif task_id is not None:
@@ -867,6 +869,8 @@ async def list_trials(
             )
         )
     }
+    # Review finding declined (PR 3053 r6): one primary-key read per page, and every
+    # list read names its version; skipping it needs a measured cost first.
     versions = await family_versions(
         session, [row.task_id for row in rows if row.task_id]
     )

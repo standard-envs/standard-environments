@@ -1704,6 +1704,11 @@ function newestFirst(a: TaskRun, b: TaskRun) {
   return Date.parse(b.startedAt) - Date.parse(a.startedAt);
 }
 
+/** Orders a sharing page by agent name, as that read always did. */
+function byAgent(a: TaskRun, b: TaskRun) {
+  return a.agent.localeCompare(b.agent);
+}
+
 /** Reads one API-only page for manual sharing selection. */
 export function fetchTaskRuns(
   taskId: string,
@@ -1727,7 +1732,7 @@ export async function fetchTaskRuns(
   const offset = page ? z.number().int().nonnegative().parse(page.offset) : 0;
   // The task page reads every version of the task; the paged sharing read stays on one.
   const family = page ? "" : "&all_versions=true";
-  // One page of 50, as this read always was: a family past 50 shows its newest 50 (STA-114 keeps the size).
+  // One page of 50, as this read always was: a family past 50 shows its newest 50.
   const wire = trialPageWireSchema.parse(
     await datasetJson(
       `/trials?task_id=${encodeURIComponent(taskId)}${family}&limit=50&offset=${offset}`,
@@ -1743,13 +1748,14 @@ export async function fetchTaskRuns(
   ) {
     throw new Error("Invalid task trial page");
   }
-  // A corpus run joins by the requested task's id and digest and those of the rows this read returned,
-  // so another version with no row here has no corpus runs; they add to the page, which is never trimmed.
-  // Learning the family's other ids from the API would be a second read, which this read does not make.
+  // Review findings declined (PR 3053 r3, r6): a bundled run joins by the ids and digests of the requested task and
+  // of the rows this read returned. A version with no API row here matches no bundled run; learning the family's
+  // other ids would take a second read.
   const taskIds = new Set([taskId, ...wire.items.map((trial) => trial.task_id)]);
   const digests = new Set([taskDigest, ...wire.items.map((trial) => trial.task_digest)]);
-  // Task ids and digests never collide, so one map gives a corpus run its version by either;
-  // one that no row names has no known version, so it gets no chip.
+  // Task ids and digests never collide, so one map gives a corpus run its version by either. A run no row names
+  // has no known version and no chip (review finding declined, PR 3053 r6): seeding it from the viewed task's version
+  // would mislabel a returned fork, whose family version is the one its return recorded.
   const versions = new Map<string, number | null>();
   for (const trial of wire.items) {
     for (const key of [trial.task_id, trial.task_digest]) {
@@ -1812,7 +1818,7 @@ export async function fetchTaskRuns(
       href: `/trials/${trial.trial_id}`,
     }));
 
-  const items = [...corpus, ...api].sort(newestFirst);
+  const items = [...corpus, ...api].sort(page ? byAgent : newestFirst);
   return page
     ? { items, total: wire.total, limit: wire.limit, offset: wire.offset }
     : { items };

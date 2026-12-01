@@ -532,6 +532,8 @@ async def family_versions(
 ) -> dict[UUID, int]:
     """Each task's version in its run family: a returned fork's is its parent's, as
     `run_family` counts it."""
+    # Review finding declined (PR 3053 r6): a readable trial already carries its task's
+    # id, name and digest, so its version is no new disclosure.
     rows = await session.execute(
         sa.select(
             Task.task_id, sa.func.coalesce(TaskRunReturn.parent_version, Task.version)
