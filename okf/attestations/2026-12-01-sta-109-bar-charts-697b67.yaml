@@ -32,3 +32,10 @@
   status: pass
   method: "After the local review's measure-order finding, read the composition card's measure switch passage against board-cards.tsx sec-mix list (sorted by INFO) and analyze_sectors.py's cell loop, which skips a key with no values. Passages naming neither were not re-read."
   details: "STA-109: the measure switch orders stored sector keys by INFO, so reward leads even when a run group's first cell is cost."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-109-bar-charts"
+  at: "2026-12-01T09:19:51.809981Z"
+  kind: reread
+  status: pass
+  method: "After the Sonnet local review, read the measure switch passage against board-cards.tsx sec-mix list (INFO order, reward alone with no cell) and analyze-board.tsx's section filter, which drops a card whose list is empty. Passages naming neither were not re-read."
+  details: "STA-109: with no sector cell stored, the switch offers reward alone so the composition card keeps its ring."

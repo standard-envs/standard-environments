@@ -757,6 +757,16 @@ it("draws the term bars inside the composition card through the board's own char
   expect(card.querySelectorAll("p.text-xs.text-muted:empty")).toHaveLength(0);
 });
 
+it("draws the composition card's ring alone when the board stores no sector cell for any measure", async () => {
+  /** A domain sector as the build stores it. */
+  const term = (key: string, tasks: number) => ({ key, label: key.toUpperCase(), tasks, thin: false, task_keys: [] });
+  const axis = { axis: "domain", primaries: true, unlabelled: 0, overall_order: [], terms: [term("s1", 20), term("s2", 16)], cells: [], marks: [], ranks: [], balanced: [] };
+  serve({ board: { ...stored, sectors: { gate: { ok: true, tasks: 36, labelled: 36, sectors: 2, min_tasks: 30, min_sectors: 2, thin: 5 }, axes: [axis], cross: [] } } });
+  mount([]);
+  const card = (await screen.findByRole("heading", { name: /^What the benchmark is made of/ })).closest("article")!;
+  expect(within(card).getByRole("img", { name: "What the benchmark is made of, by domain" })).toBeTruthy();
+});
+
 /** The Sector section the board drew, for the docs reader's anchor. */
 const sectorSection = async () => (await screen.findByRole("heading", { level: 2, name: "Sector" })).closest("section")!;
 
