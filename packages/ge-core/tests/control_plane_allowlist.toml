@@ -166,6 +166,13 @@ reason = "local-lane preparers and claim-time reference resolution; image builds
 
 [[allow]]
 module = "services/worker/src/ge_worker/service.py"
+function = "JobService._require_job_compose"
+names = ["bundle_root"]
+host = "EH"
+reason = "Docker and GKE read their materialized bundle for Compose admission. Batch reads only its bounded CAS view."
+
+[[allow]]
+module = "services/worker/src/ge_worker/service.py"
 function = "JobService._bound_bundle_cache"
 names = ["bundle_root"]
 host = "EH"
