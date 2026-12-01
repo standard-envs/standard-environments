@@ -14,3 +14,6 @@ export const APP_ORIGIN = vars.APP_ORIGIN;
 
 /** The Zero origin the public Benchmarks page opens its socket to. */
 export const ZERO_ORIGIN = vars.ZERO_ORIGIN;
+
+/** The address the contact form mails and the terms page names, the Worker's CONTACT_TO. */
+export const CONTACT_EMAIL = vars.CONTACT_TO;

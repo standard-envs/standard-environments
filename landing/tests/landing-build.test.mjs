@@ -7,6 +7,7 @@ import { before, test } from "node:test";
 import vm from "node:vm";
 import { parseHTML } from "linkedom";
 import { fillCounts } from "../worker/counts.ts";
+import { workerVars } from "../src/lib/site-config.ts";
 import { buildSite, readAssets, readBuilt } from "./build-fixture.mjs";
 
 let site;
@@ -799,9 +800,17 @@ test("the terms page is built at /terms/ with its title and the sections it cove
   }
 });
 
+test("the terms page has no placeholder left, and names the Worker's contact address", () => {
+  const html = readBuilt(site.out, "terms/index.html");
+  assert.doesNotMatch(html, /\[pending/, "a placeholder is still in the page");
+  assert.doesNotMatch(html, /data-placeholder/, "a placeholder mark is still in the page");
+  const contact = workerVars().CONTACT_TO;
+  assert.ok(html.includes(`href="mailto:${contact}"`), "the contact link does not name the Worker's CONTACT_TO");
+});
+
 test("every built page with a footer other than the terms page links to the terms page", () => {
   const pages = readdirSync(site.out, { recursive: true }).filter((file) => file.endsWith(".html"));
-  const withFooter = pages.filter((file) => readBuilt(site.out, file).includes('class="footer"'));
+  const withFooter = pages.filter((file) => /<footer\b/.test(readBuilt(site.out, file)));
   assert.ok(withFooter.length >= 4, `only ${withFooter.length} built pages have a footer`);
   for (const file of withFooter.filter((page) => page !== "terms/index.html")) {
     assert.match(readBuilt(site.out, file), /href="\/terms\/"/, `${file} footer does not link to /terms/`);
