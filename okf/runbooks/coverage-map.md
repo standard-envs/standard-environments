@@ -1,7 +1,7 @@
 ---
 type: runbook
 title: "Coverage map"
-description: "Run every suite under coverage on demand and list tests that cover no line another test misses."
+description: "Run every suite under coverage on demand, time every test, and list tests that cover no line another test misses."
 resource: "scripts/coverage_map.py"
 tags: [runbook, testing, tooling]
 timestamp: "2026-11-30T21:30:00Z"
@@ -32,6 +32,16 @@ reads it, and nothing sets a threshold (Dave, STA-107, 2026-11-30).
 
 A red test does not stop the other suites (the recipes ignore the test command's exit
 status), and Vitest writes its report on failure. Read the run's own output for failures.
+
+## Times
+
+Each recipe writes its suite's wall-clock seconds to `<suite>/wall_seconds`. The pytest
+run passes `--durations=0 --durations-min=0` and keeps its output in `py/run.log`; Vitest
+adds its JSON reporter as `web/results.json`. `report.json` gives each suite a `times`
+section: total test seconds, seconds and test count per file (slowest first), and the 50
+slowest tests. A test's seconds add its setup, call and teardown, and a chunk the runner
+repeats a file at a time keeps the repeat's times. Zero gets its wall time only.
+`coverage-map` prints each suite's wall time and its 20 slowest files.
 
 ## How the Python run is measured
 
