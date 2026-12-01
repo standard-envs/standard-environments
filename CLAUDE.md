@@ -81,9 +81,9 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 
 ## Plans
 
-1. A plan is written to `.notes/plans/` by absolute path, and a Claude Code session also publishes it as a private Claude doc the principal can comment on, gives the full URL, and applies each comment to the doc and the file together.
+1. A plan is written to `.notes/plans/` by absolute path and posted to its Linear issue (in the description, or in a Linear document linked from it), where the principal comments, and each comment is applied to that Linear copy and the file together.
 2. Start from what already runs: the first design offered is the smallest change to existing code and infrastructure, and a new component (proxy, service, platform, sidecar) is proposed only with the reason the existing pieces cannot do the job.
-3. Every piece of work keeps one logbook, a private Claude doc linked from its plan (a session that cannot make one writes `.notes/logbooks/<work>.md`), updated as the work happens and written like a tutorial someone could rebuild the work from: each step and its command, what was tried, what failed, why, and what fixed it, with secret values never written down.
+3. Every piece of work keeps one logbook, a Linear document linked from its issue (a session that cannot reach Linear writes `.notes/logbooks/<work>.md`), updated as the work happens and written like a tutorial someone could rebuild the work from: each step and its command, what was tried, what failed, why, and what fixed it, with secret values never written down.
 
 ## Git and pull requests
 
