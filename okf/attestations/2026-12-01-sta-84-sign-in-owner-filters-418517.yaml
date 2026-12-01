@@ -89,3 +89,10 @@
   status: unknown
   method: "Dependency-only: named because okf/datasets/custom-benchmarks.md changed. Searched each body for job_evidence_allowed, _source_job, owner-only job, skill overlay the caller, and replayable. analyze-board.md and benchmark-builder.md mention owner-only for board reads and audience, not the round source query. The research note had no hits. These notes were not otherwise read."
   details: "Attestation only: custom-benchmarks.md now says round replay leaves out another user owner-only job. These notes do not describe that sentence."
+- note: "okf/architectures/run-submission.md"
+  by: "grok/sta-84-sign-in-owner-filters"
+  at: "2026-12-01T06:19:43.536953Z"
+  kind: reread
+  status: pass
+  method: "Read the _source_job paragraph against the refusal at the end of _source_job. The rest of the note was not re-read."
+  details: "When no visible live source can be replayed, the refusal says no run is one the caller may replay. A retired lane is named only from a job they may see, and the message does not say that lane was the only run."

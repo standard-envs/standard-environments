@@ -1492,37 +1492,29 @@ async def _source_job(
         raise RoundCompletionRefused(_UNLOADED_OVERLAY)
     retired: Sequence[str] = ()
     if not jobs:
-        # A live job the caller cannot see is still a live source, so it is not a
-        # retired lane. The lane name itself stays on a job the caller may see.
-        live = list(
+        # Review note (PR 3072): reading a live job the caller cannot see, only to
+        # choose this sentence, tells them that job exists. The sentence stays the
+        # same either way, and a retired lane is named only from a job they may see.
+        retired = list(
             await session.scalars(
-                sa.select(JobSubmission.job_id)
+                sa.select(JobSubmission.environment)
                 .join(Trial, Trial.job_id == JobSubmission.job_id)
-                .where(*produced, JobSubmission.environment.in_(LIVE_LANES))
-                .limit(1)
+                .where(
+                    *produced,
+                    JobSubmission.environment.not_in(LIVE_LANES),
+                    job_evidence_allowed(principal),
+                )
+                .distinct()
             )
         )
-        if not live:
-            retired = list(
-                await session.scalars(
-                    sa.select(JobSubmission.environment)
-                    .join(Trial, Trial.job_id == JobSubmission.job_id)
-                    .where(
-                        *produced,
-                        JobSubmission.environment.not_in(LIVE_LANES),
-                        job_evidence_allowed(principal),
-                    )
-                    .distinct()
-                )
-            )
     if names := sorted(retired):
+        lanes = ", ".join(names)
         raise RoundCompletionRefused(
-            f"this round ran only on a retired lane ({', '.join(names)}),"
-            " so there is no launch to replay"
+            f"a run you can see is on a retired lane ({lanes}), and no run of"
+            " this round is one you may replay, so there is no launch to replay"
         )
     raise RoundCompletionRefused(
-        "no platform run produced this round (for example, only CLI imports),"
-        " so there is no launch to replay"
+        "no run of this round is one you may replay, so there is no launch to replay"
     )
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -13,111 +14,234 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.services.identity import can_sign_in
 from ge_api.services.orgs import OrgRefused, add_member
 from ge_api.services.round_completion import RoundCompletionRefused, _source_job
-from ge_api.services.visibility import job_evidence_allowed
+from ge_core.config import LIVE_LANES
 from ge_core.ports.identity import Principal, Role
 
 _CALLER = Principal(user_id="caller-1", role=Role.CONTRIBUTOR)
+_EMAIL = "Person@Example.com"
+_DIGESTS = frozenset({f"sha256:{'ab' * 32}"})
+_REPLAY = "no run of this round is one you may replay"
 
 
-def _sql(clause: sa.ClauseElement) -> str:
-    """Render *clause* with values inlined, so a predicate can be found inside it."""
+def _sql(clause: sa.ClauseElement, *, where: bool = False) -> str:
+    """Render *clause* with values inlined, the way the database would match a row."""
+    # A predicate compiled on its own matches the WHERE, not the whole SELECT.
+    target = getattr(clause, "whereclause", None) if where else None
+    if target is None:
+        target = clause
     return str(
-        clause.compile(
+        target.compile(
             dialect=postgresql.dialect(),
             compile_kwargs={"literal_binds": True},
         )
     )
 
 
-def _where(statement: sa.Select[Any]) -> sa.ClauseElement:
-    """The lookup's WHERE clause, which both of these selects always set."""
-    clause = statement.whereclause
-    assert clause is not None
-    return clause
+@dataclass(frozen=True)
+class _Account:
+    """One signed-in account the email lookup can return."""
+
+    user_id: str
+    email: str
+    can_sign_in: bool
 
 
-async def test_add_member_skips_accounts_that_cannot_sign_in(monkeypatch) -> None:
-    """A tombstoned or inactive account that shares the email is not a candidate."""
-    captured: list[sa.Select[tuple[str]]] = []
+def _matching_accounts(statement: sa.Select[Any], rows: list[_Account]) -> list[str]:
+    """The account ids *statement* would return from *rows*."""
+    sql = _sql(statement, where=True)
+    found = [row for row in rows if row.email.lower() in sql.lower()]
+    if _sql(can_sign_in()) in sql:
+        found = [row for row in found if row.can_sign_in]
+    return [row.user_id for row in found]
 
-    async def scalars(statement: sa.Select[tuple[str]]) -> SimpleNamespace:
-        """Record the email lookup and hand back one live account."""
-        captured.append(statement)
-        return SimpleNamespace(all=lambda: ["live-user"])
 
-    monkeypatch.setattr(
-        "ge_api.services.orgs._owned",
-        _async_return(SimpleNamespace()),
-    )
-    monkeypatch.setattr("ge_api.services.orgs._view", _async_return(SimpleNamespace()))
+def _session_for_accounts(rows: list[_Account]) -> tuple[AsyncSession, list[str]]:
+    """A session whose lookups return *rows*, recording the member id it inserts."""
+    inserted: list[str] = []
+
+    async def scalars(statement: sa.Select[Any]) -> SimpleNamespace:
+        """Return the accounts this lookup's own predicate keeps."""
+        found = _matching_accounts(statement, rows)
+        return SimpleNamespace(all=lambda: found)
+
+    async def execute(statement: sa.ClauseElement) -> None:
+        """Record the member id on the insert."""
+        inserted.append(_sql(statement))
+
     session = cast(
         AsyncSession,
         SimpleNamespace(
             scalars=scalars,
-            execute=_async_return(None),
+            execute=execute,
             flush=_async_return(None),
         ),
     )
-
-    await add_member(session, "owner", "acme", "Person@Example.com")
-
-    assert _sql(can_sign_in()) in _sql(_where(captured[0]))
+    return session, inserted
 
 
-async def test_add_member_does_not_call_a_dead_account_unsigned_in(monkeypatch) -> None:
-    """An account that cannot sign in is refused as closed, not as never signed in."""
+async def test_add_member_adds_the_account_that_can_sign_in(monkeypatch) -> None:
+    """A closed account that shares the email is not the member who gets added."""
+    rows = [
+        _Account("closed-user", _EMAIL, can_sign_in=False),
+        _Account("live-user", _EMAIL, can_sign_in=True),
+    ]
+    session, inserted = _session_for_accounts(rows)
+    monkeypatch.setattr("ge_api.services.orgs._owned", _async_return(SimpleNamespace()))
+    monkeypatch.setattr("ge_api.services.orgs._view", _async_return(SimpleNamespace()))
 
-    async def scalars(statement: sa.Select[tuple[str]]) -> SimpleNamespace:
-        """The sign-in lookup misses; a later lookup still finds the dead account."""
-        clause = _sql(_where(statement))
-        found = [] if "is_active" in clause else ["dead-user"]
-        return SimpleNamespace(all=lambda: found)
+    await add_member(session, "owner", "acme", _EMAIL)
 
+    assert len(inserted) == 1
+    assert "live-user" in inserted[0]
+    assert "closed-user" not in inserted[0]
+
+
+async def test_add_member_says_a_closed_account_cannot_sign_in(monkeypatch) -> None:
+    """The only account for the email, one that cannot sign in, is refused as closed."""
+    session, _inserted = _session_for_accounts(
+        [_Account("closed-user", _EMAIL, can_sign_in=False)]
+    )
+    monkeypatch.setattr("ge_api.services.orgs._owned", _async_return(SimpleNamespace()))
+
+    with pytest.raises(OrgRefused, match="cannot sign in") as caught:
+        await add_member(session, "owner", "acme", _EMAIL)
+
+    assert "nobody has signed in" not in str(caught.value)
+
+
+async def test_add_member_says_when_nobody_has_the_email(monkeypatch) -> None:
+    """An email with no account is refused as never signed in."""
+    session, _inserted = _session_for_accounts([])
+    monkeypatch.setattr("ge_api.services.orgs._owned", _async_return(SimpleNamespace()))
+
+    with pytest.raises(OrgRefused, match="nobody has signed in"):
+        await add_member(session, "owner", "acme", _EMAIL)
+
+
+@dataclass(frozen=True)
+class _Job:
+    """One source job the replay lookup can return."""
+
+    job_id: str
+    environment: str
+    submitted_by: str
+    harbor_job_config: dict[str, Any]
+
+
+def _private(job: _Job) -> bool:
+    """Whether *job* carries owner-only evidence, on the run or its skill overlay."""
+    overlay = job.harbor_job_config.get("skill_overlay")
+    return job.harbor_job_config.get("owner_only") is True or (
+        isinstance(overlay, dict) and overlay.get("owner_only") is True
+    )
+
+
+def _kept(job: _Job, sql: str) -> bool:
+    """Whether this compiled lookup would return *job*."""
+    if "NOT IN" in sql:
+        on_lane = job.environment not in LIVE_LANES
+    elif "environment IN" in sql:
+        on_lane = job.environment in LIVE_LANES
+    else:
+        on_lane = True
+    if not on_lane:
+        return False
+    if _private(job) and ("owner_only" in sql or "skill_overlay" in sql):
+        return job.submitted_by == _CALLER.user_id
+    return True
+
+
+def _session_for_jobs(rows: list[_Job]) -> AsyncSession:
+    """A session whose source and retired lookups return the jobs their SQL keeps."""
+
+    async def execute(statement: sa.Select[Any]) -> SimpleNamespace:
+        """Return kept source jobs, or the trial document of one that was kept."""
+        if "GROUP BY" not in _sql(statement):
+            return SimpleNamespace(one=lambda: ({}, "digest-1"))
+        kept = [job for job in rows if _kept(job, _sql(statement, where=True))]
+        return SimpleNamespace(all=lambda: [(job, 0, True) for job in kept])
+
+    async def scalars(statement: sa.Select[Any]) -> list[str]:
+        """Return the environments of the jobs this follow-up lookup keeps."""
+        sql = _sql(statement, where=True)
+        return [job.environment for job in rows if _kept(job, sql)]
+
+    return cast(AsyncSession, SimpleNamespace(execute=execute, scalars=scalars))
+
+
+# Review note (PR 3072): the lane rule is a mocked row, not a database. The fake
+# returns the jobs this query's own predicate keeps, and the assertion is which
+# job is replayed. A database case would repeat that and exceed the one-second bound.
+async def test_source_job_replays_the_job_the_caller_may_see(monkeypatch) -> None:
+    """Another user's owner-only run, and an owner-only overlay, are not the replay."""
     monkeypatch.setattr(
-        "ge_api.services.orgs._owned",
-        _async_return(SimpleNamespace()),
+        "ge_api.services.round_completion.execution_snapshot",
+        lambda _job: None,
     )
-    session = cast(AsyncSession, SimpleNamespace(scalars=scalars))
-
-    with pytest.raises(OrgRefused, match="cannot sign in"):
-        await add_member(session, "owner", "acme", "Person@Example.com")
-
-
-async def test_source_job_skips_another_users_owner_only_job() -> None:
-    """The source query leaves out a job whose evidence the caller may not see."""
-    captured: list[sa.Select[tuple[Any, ...]]] = []
-
-    async def execute(statement: sa.Select[tuple[Any, ...]]) -> SimpleNamespace:
-        """Record the source lookup and report that it matched nothing."""
-        captured.append(statement)
-        return SimpleNamespace(all=lambda: [])
-
-    session = cast(
-        AsyncSession,
-        SimpleNamespace(execute=execute, scalars=_async_return([])),
+    session = _session_for_jobs(
+        [
+            _Job("hidden-run", "docker", "other", {"owner_only": True}),
+            _Job(
+                "hidden-overlay",
+                "docker",
+                "other",
+                {"skill_overlay": {"owner_only": True}},
+            ),
+            _Job("visible", "docker", "other", {}),
+        ]
     )
 
-    with pytest.raises(RoundCompletionRefused):
-        await _source_job(session, _CALLER, frozenset({f"sha256:{'ab' * 32}"}))
+    job, _document, _digest = await _source_job(session, _CALLER, _DIGESTS)
 
-    assert _sql(job_evidence_allowed(_CALLER)) in _sql(_where(captured[0]))
+    assert job.job_id == "visible"
 
 
-async def test_source_job_does_not_call_a_hidden_live_job_retired() -> None:
-    """A live job the caller cannot see is not described as a retired lane."""
+async def test_source_job_does_not_describe_a_hidden_live_job_as_missing() -> None:
+    """The only live job, someone else's owner-only run, is not called a missing run."""
+    session = _session_for_jobs(
+        [_Job("hidden-run", "docker", "other", {"owner_only": True})]
+    )
 
-    async def execute(statement: sa.Select[tuple[Any, ...]]) -> SimpleNamespace:
-        """The visible source lookup matches nothing."""
-        return SimpleNamespace(all=lambda: [])
+    with pytest.raises(RoundCompletionRefused, match=_REPLAY) as caught:
+        await _source_job(session, _CALLER, _DIGESTS)
 
-    async def scalars(statement: sa.Select[tuple[Any, ...]]) -> list[str]:
-        """Any follow-up lookup still finds a row, as a hidden live job would."""
-        return ["ec2"]
+    message = str(caught.value)
+    assert "no platform run" not in message
+    assert "hidden-run" not in message
+    assert "other" not in message
 
-    session = cast(AsyncSession, SimpleNamespace(execute=execute, scalars=scalars))
 
-    with pytest.raises(RoundCompletionRefused, match="no platform run"):
-        await _source_job(session, _CALLER, frozenset({f"sha256:{'ab' * 32}"}))
+async def test_source_job_names_a_retired_lane_the_caller_can_see() -> None:
+    """A visible retired lane is named, and a hidden live job does not change that."""
+    session = _session_for_jobs(
+        [
+            _Job("hidden-run", "docker", "other", {"owner_only": True}),
+            _Job("old-run", "ec2", "someone", {}),
+        ]
+    )
+
+    with pytest.raises(
+        RoundCompletionRefused, match="retired lane \\(ec2\\)"
+    ) as caught:
+        await _source_job(session, _CALLER, _DIGESTS)
+
+    message = str(caught.value)
+    assert _REPLAY in message
+    assert "only" not in message
+    assert "hidden-run" not in message
+    assert "no platform run" not in message
+
+
+async def test_source_job_does_not_name_a_hidden_retired_lane() -> None:
+    """A retired lane on a job the caller cannot see is left out of the refusal."""
+    session = _session_for_jobs(
+        [_Job("secret", "awsbatch", "other", {"owner_only": True})]
+    )
+
+    with pytest.raises(RoundCompletionRefused, match=_REPLAY) as caught:
+        await _source_job(session, _CALLER, _DIGESTS)
+
+    assert "awsbatch" not in str(caught.value)
 
 
 def _async_return(value: object):
