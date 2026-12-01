@@ -793,7 +793,7 @@ async def test_reconcile_isolates_local_recovery_and_remote_lane_failures(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A failure in one folded recovery step never skips the other."""
-    remote = AsyncMock()
+    remote = AsyncMock(return_value=None)
     service = SimpleNamespace(reconcile_remote_lanes=remote)
     activities = JobActivities(
         service,  # type: ignore[arg-type]
