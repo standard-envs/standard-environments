@@ -89,3 +89,38 @@
   status: unknown
   method: "Dependency-only: Read the runbook's whole body (lines 22-82) against this PR's diff of test_durability.py, which changes only test_ingest_reads_tasks_from_the_store_and_a_local_root_only_locally (stubs _judge_usage, asserts ingest gets judge_usage). The tests the runbook describes (rollback poll order, capacity lock, slow-launch cancellation, gcpbatch refs) are untouched; their code was not re-read."
   details: "Attestation only (STA-101 judge spend): the ingest spy test also checks the worker hands the judge key's reading to ingest; nothing this runbook describes changes."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T20:38:52.958683Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: scripts/lanes/bounded_suite.py changed only by rewrapping one comment over two lines (#3139's E501, wrapped as #3143 does); its AST equals main's. Searched the note for the comment's text (1159, queue_idle); no match. The note's 1.5 GB and one-core lines describe the limit, not the comment. Not re-read otherwise."
+  details: "Attestation only (STA-101 judge spend, inherited from #3139): a comment rewrap in bounded_suite.py; nothing this runbook describes changes."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T20:38:54.621677Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: test_jobs_api.py gains two assertions on job_submissions.judge_estimated_usd (launch stores the judge share, agent retry copies it). Searched the body for judge, estimated, retry-agent, cheaperinference and spend; no setup step reads them. Not re-read otherwise."
+  details: "Attestation only (STA-101 judge spend): test_jobs_api.py asserts the stored judge share; no WorkOS setup step changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T20:38:56.273485Z"
+  kind: reread
+  status: pass
+  method: "Read the automatic-ceiling paragraph against submit_task_job's JobSubmission (judge_estimated_usd=additional_estimated_usd), retry_agent_job, _build_frozen_replacement, _build_frozen_grading_replacement, _build_version_regrade_retry, _per_slot, _retained_group_spend and _paid_judge_spend. The rest of the note was not re-read."
+  details: "STA-101 judge spend (Rjqi): the ceiling paragraph now says the launch stores its judge share in job_submissions.judge_estimated_usd, which every retry builder carries (a slot replacement one slot's part), and a paid judge counts the larger of judge_cost_usd and that share because the worker's one read can fall short; a row with no share counts judge_cost_usd alone."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T20:38:57.929522Z"
+  kind: reread
+  status: pass
+  method: "Read the STA-101 judge-key paragraph against _paid_judge_spend and _retained_group_spend in run_group_retries.py. The rest of the note was not re-read."
+  details: "STA-101 judge spend (Rjqi): the judge-key paragraph now says the retry ceiling counts a paid judge never below the judge share the launch budgeted (job_submissions.judge_estimated_usd)."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T20:38:59.581030Z"
+  kind: reread
+  status: pass
+  method: "Read the TM-26 row against _paid_judge_spend and _retained_group_spend in run_group_retries.py and the launch's judge_estimated_usd write in jobs.py. Other rows were not re-read."
+  details: "STA-101 judge spend (Rjqi): TM-26's mitigation now says the retry ceiling counts a paid judge never below its launch's budgeted judge share (job_submissions.judge_estimated_usd)."
