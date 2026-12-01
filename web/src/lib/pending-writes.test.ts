@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { addPendingWrite, applyPending, clearPendingWrites, PENDING_WRITE_MS, pendingWrites, usePendingWrites, useWriteExpired } from "./pending-writes";
+import { addPendingWrite, applyPending, clearPendingWrites, expiredWrites, PENDING_WRITE_MS, pendingWrites, usePendingWrites, useWriteExpired } from "./pending-writes";
 
 beforeEach(/** Start each test with no pending writes. */ () => clearPendingWrites());
 afterEach(/** Restore real timers. */ () => { vi.useRealTimers(); });
@@ -50,7 +50,7 @@ it("shows a write added while a hook is mounted", /** The store wakes the mounte
   expect(result.current).toHaveLength(1);
 });
 
-it("asks REST after an unmatched one shot, and stops once the replica changes", /** Expiry falls back, a new row recovers. */ () => {
+it("asks REST after an unmatched one shot until the replica confirms it", /** Expiry falls back; a matching value recovers. */ () => {
   vi.useFakeTimers();
   const { result, rerender } = renderHook(/** Render the expiry view for a replica value. */ ({ replica }) => useWriteExpired("probe", replica), {
     initialProps: { replica: 1 },
@@ -60,6 +60,7 @@ it("asks REST after an unmatched one shot, and stops once the replica changes", 
     matches: /** The replica holds two. */ (replica) => replica === 2,
   }));
   act(/** End its one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
+  expect(expiredWrites("probe")).toHaveLength(1);
   expect(result.current).toBe(true);
   rerender({ replica: 2 });
   expect(result.current).toBe(false);

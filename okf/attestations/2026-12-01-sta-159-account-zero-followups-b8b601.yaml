@@ -1,0 +1,33 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "pi/agent10-sta-159"
+  at: "2026-12-01T12:09:22.322739Z"
+  kind: reread
+  status: pass
+  method: "Re-read the repository-write sentence against markRepoWrite and the pending store; the rest of the note was not re-read."
+  details: "STA-159: connect waits for the listed source; remove drops at once and waits for absence, with REST after the one shot."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "pi/agent10-sta-159"
+  at: "2026-12-01T12:10:18.333482Z"
+  kind: reread
+  status: pass
+  method: "Re-read the pending-write sentences against the per-write expiry and markRepoWrite code; the rest of each note was not re-read."
+  details: "STA-159: unmatched writes read REST; a removal confirms on absence."
+- note: "okf/architectures/repo-sources.md"
+  by: "pi/agent10-sta-159"
+  at: "2026-12-01T12:10:18.333482Z"
+  kind: reread
+  status: pass
+  method: "Re-read the pending-write sentences against the per-write expiry and markRepoWrite code; the rest of each note was not re-read."
+  details: "STA-159: unmatched writes read REST; a removal confirms on absence."
+- note: "okf/architectures/campaigns.md"
+  by: "pi/agent10-sta-159"
+  at: "2026-12-01T12:10:41.199600Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes these notes describe; this slice touches the owner read hooks and the repository write store, and these notes were not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "pi/agent10-sta-159"
+  at: "2026-12-01T12:10:41.199600Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff for changes these notes describe; this slice touches the owner read hooks and the repository write store, and these notes were not re-read."

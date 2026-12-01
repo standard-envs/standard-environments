@@ -44,7 +44,7 @@ function profileFromZero(row: ZeroViewerProfile, owner: ProfileOwner): Profile {
 export function useProfile(userId: string, owner: ProfileOwner) {
   const zero = useZeroViewerProfile(!!userId, "viewer.profile");
   const row = zero && typeof zero === "object" && "userId" in zero ? (zero as ZeroViewerProfile) : undefined;
-  // A write that outlives its one shot asks REST until the replica changes.
+  // A write that outlives its one shot asks REST until the replica shows its commit.
   const expired = useWriteExpired(profileWriteKey(userId), row);
   // A read that withdrew sends the page back to REST, which rechecks the session.
   const rest = useQuery({

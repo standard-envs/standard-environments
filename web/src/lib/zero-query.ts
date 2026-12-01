@@ -10,7 +10,7 @@ export function zeroQueryStatus(
   const pending = !fromZero && rest.isPending;
   return {
     isPending: pending,
-    isLoading: zeroPending || (!fromZero && rest.isLoading),
+    isLoading: (zeroPending && rest.isPending) || (!fromZero && rest.isLoading),
     isError: !fromZero && rest.isError,
     error: fromZero ? null : rest.error,
   };

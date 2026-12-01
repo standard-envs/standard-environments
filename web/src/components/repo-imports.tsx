@@ -41,27 +41,24 @@ export const repoImportKeys = {
 /** The pending-write key for one account's repository list. */
 export const repoSourcesWriteKey = (userId: string) => `repo-sources:${userId}`;
 
-/** Register a repository write: an add matches the returned fields, a remove waits to see
- * the row before it takes its later absence as confirmation. */
+/** Register a repository write: an add matches the returned fields, a remove confirms
+ * when the replica no longer lists the source. */
 export function markRepoWrite(
   userId: string,
   source: RepoSource,
   kind: "add" | "remove",
   sequence?: number,
 ): void {
-  const seen = { value: false };
   addPendingWrite<RepoSource[] | undefined>(repoSourcesWriteKey(userId), {
     subject: `source:${source.source_id}`,
     sequence,
     apply: /** Put or drop this source in the rows shown. */ (rows) => kind === "add"
       ? [source, ...(rows ?? []).filter((each) => each.source_id !== source.source_id)]
       : (rows ?? []).filter((each) => each.source_id !== source.source_id),
-    matches: /** Whether the replica confirms the add, or the remove after seeing it. */ (replica) => {
+    matches: /** Whether the replica lists the added source, or no longer lists the removed one. */ (replica) => {
       if (!Array.isArray(replica)) return false;
       const present = replica.some((row) => repoSourceMatches(row, source));
-      if (kind === "add") return present;
-      if (present) { seen.value = true; return false; }
-      return seen.value;
+      return kind === "add" ? present : !present;
     },
   });
 }

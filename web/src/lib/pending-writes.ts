@@ -59,9 +59,8 @@ function forget(key: string, write: PendingWrite<unknown>, expiredWrite = false)
   emit();
 }
 
-/** Keep a write's answer shown until the replica matches it or its one shot ends; returns
- * false when a later-started request already owns this subject, so its cache is not touched.
- * The one shot starts here, at the write's answer, and is never re-armed. */
+/** Keep a write's answer until the replica matches it or its one shot ends; false when a
+ * later-started request owns the subject. Starts at the answer; never re-armed. */
 export function addPendingWrite<T>(key: string, write: PendingWrite<T>): boolean {
   const stored = write as PendingWrite<unknown>;
   const subject = stored.subject;
@@ -81,6 +80,8 @@ export function addPendingWrite<T>(key: string, write: PendingWrite<T>): boolean
     timers.delete(old);
     return false;
   });
+  // A newer write for the subject supersedes its own expired fallback; other subjects keep theirs.
+  setExpired(key, (expired.get(key) ?? []).filter(/** An expired write for another subject. */ (old) => !subject || old.subject !== subject));
   pending.set(key, [...kept, stored]);
   timers.set(stored, setTimeout(/** End the write's one shot. */ () => forget(key, stored, true), PENDING_WRITE_MS));
   emit();
