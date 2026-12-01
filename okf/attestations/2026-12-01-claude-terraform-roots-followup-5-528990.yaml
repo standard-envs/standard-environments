@@ -61,3 +61,10 @@
   status: pass
   method: "reread against code"
   details: "Reread the Deploy root-check paragraph against _commands in scripts/terraform_roots.py: a closing } now keeps its group's status, so { false; } && apply is skipped and { false; } || apply counts; an apply after another command's || stays refused."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup-5"
+  at: "2026-12-01T10:08:08.251885Z"
+  kind: reread
+  status: pass
+  method: "reread against code"
+  details: "Reread the Deploy root-check paragraph against _fails, _command_start, _word_end and _read_prefix in scripts/terraform_roots.py: a pipeline's last command decides, a false after a case pattern fails, an & ends a command, and a <(...) or >(...) redirection operand reads as a /dev/fd path."

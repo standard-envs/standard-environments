@@ -48,7 +48,7 @@ VARIABLE_ROOT = re.compile(
 #: `NAME=word` assignment, or a redirection such as `2>/dev/null`, `<&0` or `> log`.
 WHILE = re.compile(r"\bwhile\s+")
 ASSIGNMENT = re.compile(r"([A-Za-z_]\w*)=")
-REDIRECTION = re.compile(r"\d*(?:<<<|&>>|&>|>>|<>|>\||<&|>&|<|>)\s*")
+REDIRECTION = re.compile(r"\d*(?:<<<|&>>|&>|>>|<>|>\||<&|>&|<|>)(?!\()\s*")
 #: `read` as a whole command word, and `esac` as one where a case pattern goes.
 READ = re.compile(r"read(?![^\s;&|()<>])")
 ESAC = re.compile(r"esac(?![^\s;&|()<>])")
@@ -220,6 +220,10 @@ def _word_end(code: str, i: int) -> int:
         elif code.startswith(("$(", "${"), i):
             closers.append(")" if code[i + 1] == "(" else "}")
             i += 1
+        # `<(...)` and `>(...)` put a path into the word, but are text inside `"`.
+        elif ch in "<>" and code.startswith("(", i + 1) and _unquoted(closers):
+            closers.append(")")
+            i += 1
         # A `'` opens a quote except where a `"` holds it, as in `"${x:-'}"`.
         elif ch in '"`' or (ch == "'" and _unquoted(closers)):
             closers.append(ch)
@@ -241,12 +245,43 @@ def _unquoted(closers: list[str]) -> bool:
     return True
 
 
-def _fails(code: str) -> bool:
-    """Whether *code* runs `false`, which fails whatever its arguments, once the words
-    opening a compound, its leading assignments and its redirections are set aside."""
-    i = 0
-    while opened := OPENER.match(code, i):
-        i = opened.end()
+def _command_start(code: str, i: int, pattern: bool) -> int:
+    """Where the command at *i* starts, past the words opening compounds around it, a
+    `case WORD in` and the case pattern leading it (*pattern* if one leads at once)."""
+    while True:
+        if pattern and (patterned := _pattern_end(code, i)) is not None:
+            i, pattern = patterned, False
+        elif opened := OPENER.match(code, i):
+            i = opened.end()
+        elif (
+            (word := LEADING_WORD.match(code, i))
+            and word[1] == "case"
+            and (end := _word_end(code, start := _skip_space(code, word.end()))) > start
+            and (head := CASE_IN.match(code, end))
+        ):
+            i, pattern = head.end(), True
+        else:
+            return i
+
+
+def _fails(code: str, pattern: bool, failed: bool) -> bool:
+    """Whether *code* fails: a pipeline's last command decides, `false` fails whatever
+    its arguments, a `}` keeps *failed* and an `&` with nothing after succeeds."""
+    i = stage = _command_start(code, 0, pattern)
+    # Without pipefail the last command decides, and with it any `false` does, so only
+    # a last `false` fails either way; what follows a `&` runs as its own command.
+    while i < len(code):
+        redirect = REDIRECTION.match(code, i)
+        end = _word_end(code, redirect.end() if redirect else i)
+        if end > i:
+            i = end
+        elif code.startswith(("||", "&&"), i):
+            i += 2
+        elif code[i] in "|&":
+            i = stage = i + 1 + code.startswith("|&", i)
+        else:
+            i += 1
+    i = _command_start(code, stage, False)
     words: list[str] = []
     i = _skip_space(code, i)
     while i < len(code):
@@ -257,7 +292,7 @@ def _fails(code: str) -> bool:
         if not redirect and (words or not ASSIGNMENT.match(code, i)):
             words.append(code[i:end])
         i = _skip_space(code, end)
-    return words[:1] == ["false"]
+    return failed if words[:1] == ["}"] else words[:1] == ["false"]
 
 
 def _skip_space(code: str, i: int) -> int:
@@ -483,13 +518,14 @@ def _commands(run: str) -> list[str]:
             and (ch == ";" or run.startswith(("&&", "||"), i))
             and not (frame.conditional and ch != ";")
         ):
+            # Whether a case pattern leads this command, as the last split left it.
+            leads = frames[0].start_pattern
             kept = _guard(frames, code)
             lines += [kept] if code.strip() else []
             # Bash runs what `&&` joins after a success and `||` after a failure; only
-            # `false` is known to fail, and a skipped command, or the `}` closing a
-            # group, keeps the status it found.
-            kept_status = kept.lstrip().startswith("||") or code.split()[:1] == ["}"]
-            failed = failed if kept_status else _fails(code)
+            # `false` is known to fail, and a skipped command keeps the status it found.
+            if not kept.lstrip().startswith("||"):
+                failed = _fails(code, leads, failed)
             operator = "" if ch == ";" else run[i : i + 2]
             # Review note: any other command counts as succeeding, so an apply after
             # `cmd ||` stays skipped; it runs only when `cmd` fails, never every run.
@@ -528,6 +564,10 @@ def _read_prefix(words: list[str]) -> tuple[str | None, list[str]]:
     assigned = False
     for word in reversed(words):
         if not (assignment := ASSIGNMENT.match(word)):
+            # A `<(...)` or `>(...)` operand is the path bash passes in its place.
+            redirect = REDIRECTION.match(word)
+            if redirect and word[redirect.end() :][:2] in ("<(", ">("):
+                word = word[: redirect.end()] + "/dev/fd/63"
             redirections.insert(0, word)
         elif assignment[1] == "IFS" and not assigned:
             value, assigned = word[assignment.end() :], True

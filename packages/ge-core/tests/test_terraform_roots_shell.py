@@ -479,6 +479,35 @@ from test_terraform_roots import (
             )
             for failing in ("(false)", "{ false; }", "{ true; false; }")
         ),
+        # A `false` after a case pattern fails as any other does.
+        (
+            "gateway",
+            DEPLOY.replace(
+                'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+                "false || case x in x) false && "
+                'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan;; esac',
+            ),
+        ),
+        (
+            "gateway",
+            DEPLOY.replace(
+                'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+                "case x in y) :;; x) false && "
+                'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan;; esac',
+            ),
+        ),
+        # A pipeline's last command decides its status.
+        *(
+            (
+                "gateway",
+                DEPLOY.replace(
+                    'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+                    f"{joined}"
+                    'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+                ),
+            )
+            for joined in ("true | false && ", "false | true || ")
+        ),
     ],
     ids=[
         "check-only",
@@ -558,6 +587,10 @@ from test_terraform_roots import (
         "apply-after-and-after-false-subshell-closed",
         "apply-after-and-after-false-group-closed",
         "apply-after-and-after-group-ending-false",
+        "apply-after-and-after-false-in-case-pattern",
+        "apply-after-and-after-false-in-later-case-pattern",
+        "apply-after-and-after-pipeline-ending-false",
+        "apply-after-or-after-pipeline-ending-true",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
@@ -636,6 +669,15 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         # A group ending in `false` fails, so the `||` after it runs.
         "|\n          { false; } || "
         'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # A pipeline's last command decides its status, so these succeed.
+        "false | tee /dev/null && "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        "|\n          { false; } | true && "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        "(false) | true && "
+        'terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
+        # The command after a `&` runs on its own, and its status follows.
+        'false & true && terraform -chdir="$TF_ROOT" apply -input=false gateway.tfplan',
     ],
     ids=[
         "after-and",
@@ -655,6 +697,10 @@ def test_a_job_with_its_own_fixed_root_may_apply_that_root(tmp_path: Path) -> No
         "after-case-in-substitution-after-or",
         "after-and-after-negated-false-in-group",
         "after-or-after-group-ending-false",
+        "after-and-after-pipeline-starting-false",
+        "after-and-after-group-piped-to-true",
+        "after-and-after-subshell-piped-to-true",
+        "after-and-after-backgrounded-false",
     ],
 )
 def test_an_apply_joined_to_another_command_applies(tmp_path: Path, run: str) -> None:
@@ -721,6 +767,8 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         ('while FOO="$(printf "a b")" read -r root; do', "$root"),
         # A `(` inside `${...}` is text, so the `}` ends the assignment.
         ("while IFS=${unset:-(} read -r root; do", "$root"),
+        # A `>(...)` operand is a path, leaving the loop's input alone.
+        ("while 2> >(cat >&2) read -r root; do", "$root"),
     ],
     ids=[
         "first-read",
@@ -740,6 +788,7 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         "read-after-adjacent-redirections",
         "read-after-quoted-substitution-with-quotes",
         "read-after-paren-in-expansion",
+        "read-after-process-substitution-redirection",
     ],
 )
 def test_the_loops_read_sets_its_root(
