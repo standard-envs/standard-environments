@@ -20,8 +20,11 @@ test('a missing first secret version retries with a fresh token and starts after
   const directory = mkdtempSync(join(tmpdir(), 'ge-zero-start-'));
   const bin = join(directory, 'bin');
   const config = join(directory, 'config');
+  const dataDir = join(directory, 'data');
   mkdirSync(bin);
   mkdirSync(config);
+  writeFileSync(join(config, '.env'), 'GE_ZERO_BLUE_IMAGE=img:v1\nGE_ZERO_GREEN_IMAGE=img:v1\n');
+  writeFileSync(join(config, 'active-slot'), 'green\n');
   const curl = `#!/usr/bin/env bash
 set -euo pipefail
 for url in "$@"; do :; done
@@ -46,12 +49,18 @@ set -euo pipefail
 printf '%s\\n' "$*" >>"$TEST_STATE/docker-calls"
 if test "$1" = login; then cat >"$TEST_STATE/login-token"; fi
 `;
+  const nft = `#!/usr/bin/env bash
+set -euo pipefail
+cat >"$TEST_STATE/nft-rule"
+`;
   writeFileSync(join(bin, 'curl'), curl);
   writeFileSync(join(bin, 'docker'), docker);
+  writeFileSync(join(bin, 'nft'), nft);
   chmodSync(join(bin, 'curl'), 0o700);
   chmodSync(join(bin, 'docker'), 0o700);
+  chmodSync(join(bin, 'nft'), 0o700);
   const options = {encoding: 'utf8' as const, env: {...process.env, PATH: `${bin}:${process.env.PATH}`,
-    GE_ZERO_CONFIG_DIR: config, TEST_STATE: directory}};
+    GE_ZERO_CONFIG_DIR: config, GE_ZERO_DATA_DIR: dataDir, GE_NFT_BIN: join(bin, 'nft'), TEST_STATE: directory}};
   const helper = new URL('../../../infra/zero/start.sh', import.meta.url);
   try {
     const missing = spawnSync('bash', [helper.pathname], options);
@@ -59,6 +68,7 @@ if test "$1" = login; then cat >"$TEST_STATE/login-token"; fi
     assert.equal(existsSync(join(config, 'zero.env')), false);
     assert.equal(existsSync(join(config, 'zero.env.new')), false);
     assert.equal(existsSync(join(directory, 'docker-calls')), false);
+    assert.equal(existsSync(join(directory, 'nft-rule')), false);
     const environment = 'ZERO_ADMIN_PASSWORD=fixture-only\n';
     writeFileSync(join(directory, 'published'), JSON.stringify({payload: {data: Buffer.from(environment).toString('base64')}}));
     const retry = spawnSync('bash', [helper.pathname], options);
@@ -68,8 +78,12 @@ if test "$1" = login; then cat >"$TEST_STATE/login-token"; fi
     assert.equal(readFileSync(join(directory, 'tokens'), 'utf8').trim(), '2');
     assert.equal(readFileSync(join(directory, 'login-token'), 'utf8'), 'fresh-token-2');
     const calls = readFileSync(join(directory, 'docker-calls'), 'utf8');
-    assert.match(calls, /compose .* pull/);
-    assert.match(calls, /compose .* up --detach --wait/);
+    assert.match(calls, /compose .* stop zero-blue/);
+    assert.match(calls, /compose .* pull zero-green/);
+    assert.match(calls, /compose .* up --detach --wait zero-green/);
+    assert.match(readFileSync(join(directory, 'nft-rule'), 'utf8'), /tcp dport 4848 redirect to :24848/);
+    assert.equal(existsSync(join(dataDir, 'green')), true);
+    assert.equal(existsSync(join(dataDir, 'litestream')), true);
     rmSync(join(directory, 'published'));
     const unavailable = spawnSync('bash', [helper.pathname], options);
     assert.notEqual(unavailable.status, 0);

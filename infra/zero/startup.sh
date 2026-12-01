@@ -36,8 +36,12 @@ MOUNT
 mountpoint -q /var/lib/ge-zero || mount /var/lib/ge-zero
 chown 1000:1000 /var/lib/ge-zero
 metadata ge-zero-compose >/etc/ge-zero/compose.yaml
-# The metadata image is only the first-boot default; ge-zero-release.sh keeps .env on the released image.
-[ -s /etc/ge-zero/.env ] || printf 'GE_ZERO_IMAGE=%s\n' "$(metadata ge-zero-image)" >/etc/ge-zero/.env
+# The metadata image is only the first-boot default; ge-zero-release.sh keeps .env on the active slot's image.
+if [ ! -s /etc/ge-zero/.env ]; then
+  default_image="$(metadata ge-zero-image)"
+  printf 'GE_ZERO_BLUE_IMAGE=%s\nGE_ZERO_GREEN_IMAGE=%s\n' "$default_image" "$default_image" >/etc/ge-zero/.env
+  printf 'blue\n' >/etc/ge-zero/active-slot
+fi
 metadata ge-zero-release >/usr/local/bin/ge-zero-release
 chmod 0700 /usr/local/bin/ge-zero-release
 metadata ge-zero-start >/usr/local/bin/ge-zero-start

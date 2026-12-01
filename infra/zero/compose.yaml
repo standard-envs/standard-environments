@@ -1,30 +1,60 @@
+x-zero-env: &zero-env
+  NODE_ENV: production
+  # Local Litestream v5 lineages let standby forks restore without a full initial_sync.
+  ZERO_LITESTREAM_BACKUP_URL: file:///data/litestream/
+
+x-zero-common: &zero-common
+  init: true
+  restart: unless-stopped
+  network_mode: host
+  user: "1000:1000"
+  env_file: /etc/ge-zero/zero.env
+  volumes:
+    - /var/lib/ge-zero:/data
+  tmpfs:
+    - /run/ge-zero:uid=1000,gid=1000,mode=0700
+  read_only: true
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
 services:
-  zero:
-    image: ${GE_ZERO_IMAGE:?immutable Zero pilot image required}
-    init: true
-    restart: unless-stopped
-    network_mode: host
-    user: "1000:1000"
-    env_file: /etc/ge-zero/zero.env
+  zero-blue:
+    <<: *zero-common
+    image: ${GE_ZERO_BLUE_IMAGE:?blue Zero pilot image required}
     environment:
-      NODE_ENV: production
-      ZERO_REPLICA_FILE: /data/replica.db
-    volumes:
-      - /var/lib/ge-zero:/data
-    tmpfs:
-      - /run/ge-zero:uid=1000,gid=1000,mode=0700
-    read_only: true
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
+      <<: *zero-env
+      ZERO_PORT: "14848"
+      ZERO_CHANGE_STREAMER_PORT: "14849"
+      ZERO_LITESTREAM_PORT: "14850"
+      GE_ZERO_QUERY_PORT: "14870"
+      ZERO_REPLICA_FILE: /data/blue/replica.db
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4848/keepalive').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:14848/keepalive').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
+      start_interval: 5s
       timeout: 5s
       start_period: 10m
-    logging:
-      driver: json-file
-      options:
-        max-size: 10m
-        max-file: "3"
+
+  zero-green:
+    <<: *zero-common
+    image: ${GE_ZERO_GREEN_IMAGE:?green Zero pilot image required}
+    environment:
+      <<: *zero-env
+      ZERO_PORT: "24848"
+      ZERO_CHANGE_STREAMER_PORT: "24849"
+      ZERO_LITESTREAM_PORT: "24850"
+      GE_ZERO_QUERY_PORT: "24870"
+      ZERO_REPLICA_FILE: /data/green/replica.db
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:24848/keepalive').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      start_interval: 5s
+      timeout: 5s
+      start_period: 10m

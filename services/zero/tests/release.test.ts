@@ -8,19 +8,39 @@ import test from 'node:test';
 const REGISTRY = 'us-east1-docker.pkg.dev/general-envs-poc-20260824/ge';
 const OLD = `${REGISTRY}/zero@sha256:${'a'.repeat(64)}`;
 const NEW = `${REGISTRY}/zero@sha256:${'b'.repeat(64)}`;
+const THIRD = `${REGISTRY}/zero@sha256:${'c'.repeat(64)}`;
 const script = new URL('../../../infra/zero/ge-zero-release.sh', import.meta.url).pathname;
 
-/** A VM directory with stub curl and docker; `zero.json` is what Deploy wrote to the bucket (deploy.yml, Point the Zero VM). */
-function vm(zeroJson: string | undefined, dockerFailsOn?: string) {
+type Slot = 'blue' | 'green' | 'legacy';
+
+/** A VM directory with stub curl, docker, and nft; models blue/green slots and nftables redirect. */
+function vm(zeroJson: string | undefined, dockerFailsOn?: string, initialSlot: Slot = 'blue') {
   const directory = mkdtempSync(join(tmpdir(), 'ge-zero-release-'));
   const bin = join(directory, 'bin');
   const config = join(directory, 'config');
+  const dataDir = join(directory, 'data');
+  const containers = join(directory, 'containers');
   mkdirSync(bin);
   mkdirSync(config);
-  writeFileSync(join(config, '.env'), `GE_ZERO_IMAGE=${OLD}\n`);
-  // start.sh writes zero.env from the environment secret on first boot.
+  mkdirSync(dataDir);
+  mkdirSync(containers);
+  if (initialSlot === 'legacy') {
+    writeFileSync(join(config, '.env'), `GE_ZERO_IMAGE=${OLD}\n`);
+    writeFileSync(join(dataDir, 'replica.db'), 'legacy-replica');
+    writeFileSync(join(dataDir, 'replica.db-wal'), 'legacy-wal');
+    writeFileSync(join(dataDir, 'published.fingerprint'), 'legacy-fp');
+    writeFileSync(join(containers, 'ge-zero-zero-1'), OLD);
+  } else {
+    writeFileSync(join(config, '.env'), `GE_ZERO_BLUE_IMAGE=${OLD}\nGE_ZERO_GREEN_IMAGE=${OLD}\n`);
+    writeFileSync(join(config, 'active-slot'), `${initialSlot}\n`);
+    mkdirSync(join(dataDir, initialSlot));
+    writeFileSync(join(dataDir, initialSlot, 'replica.db'), 'active-replica');
+    writeFileSync(join(containers, `zero-${initialSlot}`), OLD);
+  }
+  mkdirSync(join(dataDir, 'litestream'));
   writeFileSync(join(config, 'zero.env'), 'ZERO_UPSTREAM_DB=postgres://zero\n', {mode: 0o600});
   if (zeroJson !== undefined) writeFileSync(join(directory, 'zero.json'), zeroJson);
+
   writeFileSync(join(bin, 'curl'), `#!/usr/bin/env bash
 printf '%s\\n' "$*" >>"$TEST_STATE/curl-calls"
 for url in "$@"; do :; done
@@ -32,42 +52,52 @@ case "$url" in
   */o/zero.json?alt=media) test -f "$TEST_STATE/zero.json" || exit 22; cat "$TEST_STATE/zero.json" ;;
   */guest-attributes/ge/zero-release)
     test ! -f "$TEST_STATE/reports-broken" || exit 22
-    # A PUT records the report and keeps its value; a read answers with the value kept.
     case " $* " in
-      *" PUT "*) echo report >>"$TEST_STATE/order"; printf '%s\\n' "$*" >>"$TEST_STATE/reports"; prev=; for a in "$@"; do [ "$prev" = --data ] && printf '%s' "$a" >"$TEST_STATE/attribute"; prev="$a"; done ;;
+      *" PUT "*)
+        echo report >>"$TEST_STATE/order"
+        printf '%s\\n' "$*" >>"$TEST_STATE/reports"
+        prev=; for a in "$@"; do [ "$prev" = --data ] && printf '%s' "$a" >"$TEST_STATE/attribute"; prev="$a"; done ;;
       *) cat "$TEST_STATE/attribute" 2>/dev/null || exit 22 ;;
     esac ;;
   *) exit 99 ;;
 esac
 `);
-  // The VM's disk: images holds what is pulled, container the image Compose last created a container on.
+
   writeFileSync(join(directory, 'images'), `${OLD}\n`);
-  writeFileSync(join(directory, 'container'), `${OLD}\n`);
-  // Compose takes the image from the environment before .env, and needs zero.env to start.
-  // The stub models the disk: a pull needs room, an up needs its image, and prune -af keeps the container's image. Real Docker is not run.
   writeFileSync(join(bin, 'docker'), `#!/usr/bin/env bash
-image="\${GE_ZERO_IMAGE:-$(sed -n 's/^GE_ZERO_IMAGE=//p' "$GE_ZERO_CONFIG_DIR/.env")}"
+service=""
+for arg in "$@"; do case "$arg" in zero-blue|zero-green|ge-zero-zero-1) service="$arg" ;; esac; done
+case "$service" in
+  zero-blue) image="\${GE_ZERO_BLUE_IMAGE:-}" ;;
+  zero-green) image="\${GE_ZERO_GREEN_IMAGE:-}" ;;
+  *) image="\${GE_ZERO_BLUE_IMAGE:-\${GE_ZERO_GREEN_IMAGE:-$OLD}}" ;;
+esac
 printf '%s | %s\\n' "$*" "$image" >>"$TEST_STATE/docker-calls"
-verb=; for arg in "$@"; do case "$arg" in pull|up|logs|ps) verb="$arg" ;; esac; done; [ "$1 $2" = "image prune" ] && verb=prune
+verb=""; for arg in "$@"; do case "$arg" in pull|up|logs|ps|stop|rm) verb="$arg" ;; esac; done
+[ "$1 $2" = "image prune" ] && verb=prune
 [ "$1 $2" = "image inspect" ] && { grep -qxF -- "$3" "$TEST_STATE/images"; exit; }
 if [ -n "$verb" ] && [ "$verb" = "$(cat "$TEST_STATE/kill-on" 2>/dev/null)" ]; then rm -f "$TEST_STATE/kill-on"; kill -KILL "$PPID"; exit 1; fi
 [ "$verb" = up ] && [ ! -s "$GE_ZERO_CONFIG_DIR/zero.env" ] && exit 1
 images="$TEST_STATE/images"
+containers="$TEST_STATE/containers"
 case "$verb" in
-  ps) cat "$TEST_STATE/container"; exit 0 ;;
+  ps) [ -f "$containers/$service" ] && cat "$containers/$service"; exit 0 ;;
   logs)
-    # Compose reads the log of the container that exists now, whichever image the call names.
-    echo "zero log of $(cat "$TEST_STATE/container")"; exit 0 ;;
+    [ -f "$containers/$service" ] && echo "zero log of $(cat "$containers/$service")" || echo "zero log of $service (not started)"
+    exit 0 ;;
+  stop|rm)
+    echo "$verb:$service" >>"$TEST_STATE/order"
+    rm -f "$containers/$service"; exit 0 ;;
   prune)
     echo prune >>"$TEST_STATE/order"
     test ! -f "$TEST_STATE/prune-fails" || exit 1
     force=; all=; for arg in "$@"; do case "$arg" in -af|-fa) force=1; all=1 ;; -f|--force) force=1 ;; -a|--all) all=1 ;; esac; done
-    # Without -f Docker asks to confirm and a script has no terminal; without -a only dangling images go, and every image here is pulled by digest.
     [ -n "$force" ] || exit 1
     [ -n "$all" ] || exit 0
-    grep -xF -- "$(cat "$TEST_STATE/container")" "$images" >"$images.new"; mv "$images.new" "$images"; exit 0 ;;
+    cat "$containers"/* 2>/dev/null | sort -u >"$images.keep"
+    grep -xFf "$images.keep" "$images" >"$images.new" || true
+    mv "$images.new" "$images"; rm -f "$images.keep"; exit 0 ;;
   pull)
-    # A pull asks the registry even for an image already on the disk.
     test ! -f "$TEST_STATE/registry-down" || exit 1
     grep -qxF -- "$image" "$images" && exit 0
     limit="$(cat "$TEST_STATE/disk-images" 2>/dev/null)"
@@ -75,65 +105,138 @@ case "$verb" in
     printf '%s\\n' "$image" >>"$images"; exit 0 ;;
   up)
     grep -qxF -- "$image" "$images" || { echo "No such image: $image" >&2; exit 1; }
-    # An up that errors before it replaces the container.
     [ "$image" != "$(cat "$TEST_STATE/up-errors" 2>/dev/null)" ] || exit 1
-    printf '%s\\n' "$image" >"$TEST_STATE/container"
-    # One exit that Docker's restart policy recovers: this up fails, the next one succeeds.
-    if [ "$image" = "$(cat "$TEST_STATE/exits-once" 2>/dev/null)" ]; then rm -f "$TEST_STATE/exits-once"; exit 1; fi ;;
+    printf '%s\\n' "$image" >"$containers/$service"
+    if [ "$image" = "$(cat "$TEST_STATE/exits-once" 2>/dev/null)" ]; then rm -f "$TEST_STATE/exits-once"; exit 1; fi
+    if [ -f "$TEST_STATE/next-lineage" ]; then mkdir -p "$GE_ZERO_DATA_DIR/litestream/$(cat "$TEST_STATE/next-lineage")"; fi ;;
 esac
 test -z "${dockerFailsOn ?? ''}" || { grep -q -- "$image" <<<"${dockerFailsOn ?? ''}" && [ "$verb" = up ] && exit 1; }
 exit 0
 `);
-  chmodSync(join(bin, 'curl'), 0o700);
-  chmodSync(join(bin, 'docker'), 0o700);
+
+  writeFileSync(join(bin, 'nft'), `#!/usr/bin/env bash
+rule="$(cat)"
+test ! -f "$TEST_STATE/nft-fails" || { echo "nft failed" >&2; exit 1; }
+port="$(sed -n 's/.*redirect to :\\([0-9]*\\).*/\\1/p' <<<"$rule" | head -n 1)"
+echo "nft:$port" >>"$TEST_STATE/order"
+printf '%s\\n' "$port" >"$TEST_STATE/nft-port"
+printf '%s\\n' "$rule" >"$TEST_STATE/nft-rule"
+`);
+
+  for (const name of ['curl', 'docker', 'nft']) chmodSync(join(bin, name), 0o700);
+
   /** One poll of the release script against this VM's stubs. */
   const run = () => spawnSync('bash', [script, '--once'], {encoding: 'utf8',
-    env: {...process.env, PATH: `${bin}:${process.env.PATH}`, GE_ZERO_CONFIG_DIR: config, TEST_STATE: directory}});
-  /** A file the stubs wrote, or '' when they wrote none. */
+    env: {...process.env, PATH: `${bin}:${process.env.PATH}`, GE_ZERO_CONFIG_DIR: config,
+      GE_ZERO_DATA_DIR: dataDir, GE_NFT_BIN: join(bin, 'nft'), TEST_STATE: directory}});
+  /** Read a stub state file, or '' when absent. */
   const read = (file: string) => existsSync(join(directory, file)) ? readFileSync(join(directory, file), 'utf8') : '';
-  return {run, env: () => readFileSync(join(config, '.env'), 'utf8'), calls: () => read('docker-calls'), reports: () => read('reports'),
+  return {
+    run,
+    env: () => readFileSync(join(config, '.env'), 'utf8'),
+    activeSlot: () => existsSync(join(config, 'active-slot')) ? readFileSync(join(config, 'active-slot'), 'utf8').trim() : 'legacy',
+    activeImage: () => {
+      const slot = existsSync(join(config, 'active-slot')) ? readFileSync(join(config, 'active-slot'), 'utf8').trim() : '';
+      const key = slot === 'green' ? 'GE_ZERO_GREEN_IMAGE' : slot === 'blue' ? 'GE_ZERO_BLUE_IMAGE' : 'GE_ZERO_IMAGE';
+      const match = readFileSync(join(config, '.env'), 'utf8').match(new RegExp(`^${key}=(.*)$`, 'm'));
+      return match ? match[1] : '';
+    },
+    nftPort: () => read('nft-port').trim(),
+    nftRule: () => read('nft-rule'),
+    runningContainers: () => {
+      const result: Record<string, string> = {};
+      for (const name of ['zero-blue', 'zero-green', 'ge-zero-zero-1']) {
+        const p = join(containers, name);
+        if (existsSync(p)) result[name] = readFileSync(p, 'utf8').trim();
+      }
+      return result;
+    },
+    dataExists: (rel: string) => existsSync(join(dataDir, rel)),
+    seedLineage: (name: string, active = false) => {
+      mkdirSync(join(dataDir, 'litestream', name), {recursive: true});
+      writeFileSync(join(dataDir, 'litestream', name, 'snapshot.ltx'), 'ltx');
+      if (active) writeFileSync(join(config, 'active-lineage'), `${name}\n`);
+    },
+    nextLineage: (name: string) => writeFileSync(join(directory, 'next-lineage'), `${name}\n`),
+    lockLineage: (name: string) => chmodSync(join(dataDir, 'litestream', name), 0o555),
+    unlockLineage: (name: string) => {
+      const target = join(dataDir, 'litestream', name);
+      if (existsSync(target)) chmodSync(target, 0o755);
+    },
+    calls: () => read('docker-calls'),
+    reports: () => read('reports'),
     release: (body: string) => writeFileSync(join(directory, 'zero.json'), body),
     breakReports: () => writeFileSync(join(directory, 'reports-broken'), ''),
+    breakNft: () => writeFileSync(join(directory, 'nft-fails'), ''),
     curls: () => read('curl-calls'),
     withoutBootstrap: () => rmSync(join(config, 'zero.env')),
     bootstrap: () => writeFileSync(join(config, 'zero.env'), 'ZERO_UPSTREAM_DB=postgres://zero\n', {mode: 0o600}),
     killAt: (verb: string) => writeFileSync(join(directory, 'kill-on'), verb),
-    /** Makes every pull fail, as an unreachable registry does. */
     registryDown: () => writeFileSync(join(directory, 'registry-down'), ''),
-    /** Makes up fail for this image while the old container stays. */
     upErrors: (image: string) => writeFileSync(join(directory, 'up-errors'), `${image}\n`),
-    /** Makes the first up of this image fail, as a container that exits once and comes back does. */
     exitOnce: (image: string) => writeFileSync(join(directory, 'exits-once'), `${image}\n`),
-    /** Adds stale images and leaves the disk with no room for another. */
     fillDisk: (stale: number) => {
       const old = Array.from({length: stale}, (_, i) => `${REGISTRY}/zero@sha256:${String(i + 1).repeat(64)}`);
       writeFileSync(join(directory, 'images'), [OLD, ...old].map(image => `${image}\n`).join(''));
       writeFileSync(join(directory, 'disk-images'), String(stale + 1));
     },
-    /** The images on disk, one per entry. */
     images: () => read('images').split('\n').filter(Boolean),
-    /** The order in which prune and the report happened. */
     order: () => read('order').split('\n').filter(Boolean),
-    /** Makes every prune call fail, as a Docker error would. */
     breakPrune: () => writeFileSync(join(directory, 'prune-fails'), ''),
-    clean: () => rmSync(directory, {recursive: true, force: true})};
+    clean: () => rmSync(directory, {recursive: true, force: true}),
+  };
 }
 
-/** The Compose calls in order, each as its verb and the first letter of its image's digest. */
+/** Compose pull/up/logs/stop calls in order as "verb digest". */
 function composed(calls: string): string[] {
-  return [...calls.matchAll(/^compose .*? (pull|up|logs)\b.* \| \S+@sha256:(\w)/gm)].map(
+  return [...calls.matchAll(/^compose .*? (pull|up|logs|stop|rm)\b.* \| \S+@sha256:(\w)/gm)].map(
     /** One call as "verb digest". */ call => `${call[1]} ${call[2]}`);
 }
 
-test('a new digest in zero.json moves the VM to it and reports', t => {
+test('a new digest swaps to standby, redirects 4848 atomically before reporting, then retires old slot', t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
   t.after(zero.clean);
   const result = zero.run();
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(zero.env(), `GE_ZERO_IMAGE=${NEW}\n`);
-  assert.match(zero.calls(), /compose .* pull/);
-  assert.match(zero.calls(), /compose .* up --detach --wait/);
+  assert.equal(zero.activeSlot(), 'green');
+  assert.equal(zero.activeImage(), NEW);
+  assert.equal(zero.nftPort(), '24848');
+  assert.match(zero.nftRule(), /chain prerouting[\s\S]*tcp dport 4848 redirect to :24848/);
+  assert.match(zero.nftRule(), /chain output[\s\S]*tcp dport 4848 redirect to :24848/);
+  assert.deepEqual(zero.runningContainers(), {'zero-green': NEW});
+  assert.equal(zero.dataExists('green'), true);
+  assert.equal(zero.dataExists('blue'), false);
+  assert.equal(zero.dataExists('litestream'), true);
   assert.match(zero.reports(), /running .*zero@sha256:b/);
+  assert.deepEqual(zero.order(), ['prune', 'nft:24848', 'report', 'stop:zero-blue', 'rm:zero-blue', 'prune']);
+});
+
+test('an active green slot swaps cleanly back to blue on 14848 and cleans green', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), undefined, 'green');
+  t.after(zero.clean);
+  const first = zero.run();
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(zero.activeSlot(), 'blue');
+  assert.equal(zero.activeImage(), NEW);
+  assert.equal(zero.nftPort(), '14848');
+  assert.deepEqual(zero.runningContainers(), {'zero-blue': NEW});
+  assert.equal(zero.dataExists('green'), false);
+});
+
+test('first transition from legacy container starts green on 24848, installs redirect before retiring ge-zero-zero-1, and cleans legacy files', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), undefined, 'legacy');
+  t.after(zero.clean);
+  const result = zero.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(zero.activeSlot(), 'green');
+  assert.equal(zero.activeImage(), NEW);
+  assert.equal(zero.nftPort(), '24848');
+  assert.deepEqual(zero.runningContainers(), {'zero-green': NEW});
+  assert.equal(zero.dataExists('replica.db'), false);
+  assert.equal(zero.dataExists('replica.db-wal'), false);
+  assert.equal(zero.dataExists('published.fingerprint'), false);
+  assert.equal(zero.order().indexOf('nft:24848') < zero.order().indexOf('report'), true);
+  assert.equal(zero.order().indexOf('report') < zero.order().indexOf('stop:ge-zero-zero-1'), true);
 });
 
 test('the image already running calls nothing', t => {
@@ -143,7 +246,6 @@ test('the image already running calls nothing', t => {
   assert.equal(zero.calls(), '');
 });
 
-/** After a reboot, or a release that kept the digest, Deploy still waits on this report. */
 test('the image already running is reported running when the VM has not said so', t => {
   const zero = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40)}));
   t.after(zero.clean);
@@ -152,7 +254,6 @@ test('the image already running is reported running when the VM has not said so'
   assert.match(zero.reports(), /--data running .*zero@sha256:a/);
 });
 
-/** A report on every 30-second poll would spend the VM's guest-attribute query quota. */
 test('an image already reported running is not reported again on every poll', t => {
   const zero = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40)}));
   t.after(zero.clean);
@@ -162,7 +263,6 @@ test('an image already reported running is not reported again on every poll', t 
 });
 
 test('no zero.json yet, or one without a zero digest, keeps the running image', t => {
-  // A digest from another registry, or one carrying a newline into .env, is never applied.
   for (const body of [undefined, JSON.stringify({image: 'ghcr.io/rocicorp/zero:latest'}), 'not json',
     JSON.stringify({image: `${NEW}\nGE_EXTRA=1`}),
     JSON.stringify({image: `evil.example.test/p/ge/zero@sha256:${'b'.repeat(64)}`}),
@@ -170,70 +270,74 @@ test('no zero.json yet, or one without a zero digest, keeps the running image', 
     const zero = vm(body);
     t.after(zero.clean);
     assert.equal(zero.run().status, 0);
-    assert.equal(zero.env(), `GE_ZERO_IMAGE=${OLD}\n`);
+    assert.equal(zero.activeSlot(), 'blue');
+    assert.equal(zero.activeImage(), OLD);
     assert.equal(zero.calls(), '');
   }
 });
 
-test('a new image that will not start is reported and the previous image comes back', t => {
+test('a failed standby swap leaves the active slot, replica data, and nftables redirect untouched', t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), NEW);
   t.after(zero.clean);
   assert.equal(zero.run().status, 0, 'a failed swap never fails the poller');
-  assert.equal(zero.env(), `GE_ZERO_IMAGE=${OLD}\n`);
-  assert.match(zero.reports(), /could not start .*zero@sha256:b/);
-  assert.match(zero.calls(), /up --detach --wait \| .*zero@sha256:a/);
+  assert.equal(zero.activeSlot(), 'blue');
+  assert.equal(zero.activeImage(), OLD);
+  assert.equal(zero.nftPort(), '');
+  assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+  assert.equal(zero.dataExists('blue/replica.db'), true);
+  assert.equal(zero.dataExists('green'), false);
+  assert.match(zero.reports(), /could not start .*zero@sha256:b.*; keeping .*zero@sha256:a/);
+  assert.deepEqual(composed(zero.calls()), ['pull b', 'up b', 'logs b', 'up b', 'logs b', 'stop b', 'rm b']);
+});
+
+test('a failed nft redirect tears down standby and leaves the old slot running without reporting running', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+  t.after(zero.clean);
+  zero.breakNft();
+  assert.equal(zero.run().status, 0);
+  assert.equal(zero.activeSlot(), 'blue');
+  assert.equal(zero.activeImage(), OLD);
+  assert.equal(zero.nftPort(), '');
+  assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+  assert.equal(zero.dataExists('green'), false);
+  assert.doesNotMatch(zero.reports(), /running /);
+  assert.match(zero.reports(), /could not start .*zero@sha256:b.*; keeping .*zero@sha256:a/);
 });
 
 /** 2026-12-01: one exit during a swap rolled back a good image. Deploy 46653189588. */
-test('a new image that exits once and comes back is kept', t => {
+test('a standby image that exits once and comes back finishes the swap', t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
   t.after(zero.clean);
   zero.exitOnce(NEW);
   const result = zero.run();
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(zero.env(), `GE_ZERO_IMAGE=${NEW}\n`);
+  assert.equal(zero.activeSlot(), 'green');
+  assert.equal(zero.activeImage(), NEW);
   assert.match(zero.reports(), /--data running \S+zero@sha256:b/);
   assert.doesNotMatch(zero.reports(), /could not start/);
-  assert.deepEqual(composed(zero.calls()), ['pull b', 'up b', 'logs b', 'up b']);
+  assert.deepEqual(composed(zero.calls()), ['pull b', 'up b', 'logs b', 'up b', 'stop a', 'rm a']);
   assert.match(result.stderr, /^zero log of \S+zero@sha256:b/m);
 });
 
-/** The restore replaces the failed container, so its log is read first or never. */
-test('a failed swap puts the failed container log in the journal before restoring', t => {
-  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), NEW);
-  t.after(zero.clean);
-  const result = zero.run();
-  assert.match(result.stderr, /^zero log of \S+zero@sha256:b/m);
-  assert.deepEqual(composed(zero.calls()), ['pull b', 'up b', 'logs b', 'up b', 'logs b', 'pull a', 'up a']);
-  assert.match(zero.calls(), /compose .* logs --no-color zero /);
-  assert.match(zero.reports(), /could not start .*; restored /);
-});
-
-/** A restore that fails is the second thing to diagnose, and the next swap deletes its log too. */
-test('a restore that fails puts its container log in the journal too', t => {
-  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), `${NEW} ${OLD}`);
-  t.after(zero.clean);
-  assert.match(zero.run().stderr, /^zero log of \S+zero@sha256:a/m);
-});
-
-/** An `up` that errors early leaves the old container, whose log must not read as the new one's. */
-test('the journal names the image the logged container runs', t => {
+test('an up error on standby logs standby before teardown and keeps the active container untouched', t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
   t.after(zero.clean);
   zero.upErrors(NEW);
-  assert.match(zero.run().stderr, /sha256:b{64} is not healthy; .*sha256:a{64}.*\nzero log of /);
+  const result = zero.run();
+  assert.match(result.stderr, /sha256:b{64} is not healthy; log of zero-green/);
+  assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
 });
 
-/** The old container never changed, so an unreachable registry must not report Zero as down. */
-test('an unreachable registry keeps the running image and says it was restored', t => {
+test('an unreachable registry leaves the active slot running without disturbing it', t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
   t.after(zero.clean);
   zero.registryDown();
   assert.equal(zero.run().status, 0);
-  assert.match(zero.reports(), /could not start \S+sha256:b+; restored \S+sha256:a+/);
+  assert.match(zero.reports(), /could not start \S+sha256:b+; keeping \S+sha256:a+/);
   assert.doesNotMatch(zero.reports(), /may be down/);
-  assert.equal(zero.env(), `GE_ZERO_IMAGE=${OLD}\n`);
-  assert.deepEqual(composed(zero.calls()), ['pull b', 'pull a', 'up a']);
+  assert.equal(zero.activeSlot(), 'blue');
+  assert.equal(zero.activeImage(), OLD);
+  assert.deepEqual(composed(zero.calls()), ['pull b']);
 });
 
 test('a status write that fails is logged, and the poll still succeeds', t => {
@@ -255,14 +359,6 @@ test('a newer release retries a digest that failed before, even an identical one
   assert.notEqual(zero.calls(), afterFirst, 'the new release tries the digest again');
 });
 
-test('a restore that also fails is reported, not passed off as restored', t => {
-  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), `${NEW} ${OLD}`);
-  t.after(zero.clean);
-  assert.equal(zero.run().status, 0);
-  assert.match(zero.reports(), /could not restore .*zero@sha256:a.*Zero may be down/);
-  assert.doesNotMatch(zero.reports(), /; restored /);
-});
-
 test('a digest that would not start is not retried on every poll; the next release is', t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), NEW);
   t.after(zero.clean);
@@ -270,12 +366,12 @@ test('a digest that would not start is not retried on every poll; the next relea
   const afterFirst = zero.calls();
   assert.equal(zero.run().status, 0);
   assert.equal(zero.calls(), afterFirst, 'the healthy container is not stopped again for the same bad digest');
-  zero.release(JSON.stringify({image: `${REGISTRY}/zero@sha256:${'c'.repeat(64)}`, commit: 'd'.repeat(40)}));
+  zero.release(JSON.stringify({image: THIRD, commit: 'd'.repeat(40)}));
   zero.run();
-  assert.equal(zero.env(), `GE_ZERO_IMAGE=${REGISTRY}/zero@sha256:${'c'.repeat(64)}\n`);
+  assert.equal(zero.activeSlot(), 'green');
+  assert.equal(zero.activeImage(), THIRD);
 });
 
-/** Deploy holds the web on this report, so a transient failure must not wait for a newer merge. */
 test('a Deploy rerun of the same release retries a digest that would not start', t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40), attempt: 'a1'}), NEW);
   t.after(zero.clean);
@@ -283,10 +379,9 @@ test('a Deploy rerun of the same release retries a digest that would not start',
   const afterFirst = zero.calls();
   zero.release(JSON.stringify({image: NEW, commit: 'c'.repeat(40), attempt: 'a2'}));
   zero.run();
-  assert.match(zero.calls().slice(afterFirst.length), /up --detach --wait \| .*zero@sha256:b/);
+  assert.match(zero.calls().slice(afterFirst.length), /up --detach --wait zero-green \| .*zero@sha256:b/);
 });
 
-/** Review, #1203: a report from before this attempt must not release the web. */
 test('the report names the attempt Deploy wrote, so Deploy waits for this attempt alone', t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40), attempt: 'a1'}));
   t.after(zero.clean);
@@ -294,7 +389,6 @@ test('the report names the attempt Deploy wrote, so Deploy waits for this attemp
   assert.match(zero.reports(), /--data running \S+zero@sha256:b{64} attempt a1(\s|$)/);
 });
 
-/** A rerun that kept the digest is a new attempt Deploy waits on, with no restart. */
 test('a kept digest is reported again for each new attempt', t => {
   const zero = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40), attempt: 'a1'}));
   t.after(zero.clean);
@@ -325,10 +419,12 @@ test('before the first bootstrap the poller waits instead of recording the diges
   zero.withoutBootstrap();
   assert.equal(zero.run().status, 0);
   assert.equal(zero.calls(), '');
-  assert.equal(zero.env(), `GE_ZERO_IMAGE=${OLD}\n`);
+  assert.equal(zero.activeSlot(), 'blue');
+  assert.equal(zero.activeImage(), OLD);
   zero.bootstrap();
   zero.run();
-  assert.equal(zero.env(), `GE_ZERO_IMAGE=${NEW}\n`);
+  assert.equal(zero.activeSlot(), 'green');
+  assert.equal(zero.activeImage(), NEW);
 });
 
 for (const verb of ['pull', 'up']) {
@@ -337,35 +433,35 @@ for (const verb of ['pull', 'up']) {
     t.after(zero.clean);
     zero.killAt(verb);
     assert.equal(zero.run().signal, 'SIGKILL');
-    assert.equal(zero.env(), `GE_ZERO_IMAGE=${OLD}\n`);
+    assert.equal(zero.activeSlot(), 'blue');
+    assert.equal(zero.activeImage(), OLD);
     assert.equal(zero.run().status, 0);
-    assert.equal(zero.env(), `GE_ZERO_IMAGE=${NEW}\n`);
-    assert.match(zero.calls(), /up --detach --wait \| .*zero@sha256:b/);
+    assert.equal(zero.activeSlot(), 'green');
+    assert.equal(zero.activeImage(), NEW);
+    assert.match(zero.calls(), /up --detach --wait zero-green \| .*zero@sha256:b/);
   });
 }
 
-/** Regression: stale images fill the boot disk, and the next release's pull runs out of space. */
 test('a full disk is freed before the pull, so the swap moves to the new image', t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
   t.after(zero.clean);
   zero.fillDisk(3);
   const result = zero.run();
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(zero.env(), `GE_ZERO_IMAGE=${NEW}\n`);
+  assert.equal(zero.activeSlot(), 'green');
+  assert.equal(zero.activeImage(), NEW);
   assert.match(zero.reports(), /running .*zero@sha256:b/);
 });
 
-/** Deploy waits on the report, so the second prune follows it and leaves the new image alone on disk. */
-test('a good swap prunes before the pull and again after its report, leaving only the new image', t => {
+test('a good swap prunes before pull and after retiring old slot, leaving only the new image', t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
   t.after(zero.clean);
   zero.fillDisk(3);
   assert.equal(zero.run().status, 0);
-  assert.deepEqual(zero.order(), ['prune', 'report', 'prune']);
+  assert.deepEqual(zero.order(), ['prune', 'nft:24848', 'report', 'stop:zero-blue', 'rm:zero-blue', 'prune']);
   assert.deepEqual(zero.images(), [NEW]);
 });
 
-/** A failed removal must not fail the swap Deploy is waiting on. */
 test('a prune that fails is logged, and the swap still reports running', t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
   t.after(zero.clean);
@@ -373,23 +469,22 @@ test('a prune that fails is logged, and the swap still reports running', t => {
   const result = zero.run();
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, /image prune failed/);
-  assert.equal(zero.env(), `GE_ZERO_IMAGE=${NEW}\n`);
+  assert.equal(zero.activeImage(), NEW);
   assert.match(zero.reports(), /running .*zero@sha256:b/);
 });
 
-/** The old container is replaced by the new one, so only the order of the calls keeps the old image for the restore. */
-test('a failed swap frees stale images before the pull but keeps the old image for the restore', t => {
+test('a failed swap frees stale images before the pull and keeps the old image active', t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), NEW);
   t.after(zero.clean);
   zero.fillDisk(3);
   assert.equal(zero.run().status, 0);
-  assert.equal(zero.env(), `GE_ZERO_IMAGE=${OLD}\n`);
-  assert.match(zero.reports(), /could not start .*zero@sha256:b.*; restored .*zero@sha256:a/);
+  assert.equal(zero.activeSlot(), 'blue');
+  assert.equal(zero.activeImage(), OLD);
+  assert.match(zero.reports(), /could not start .*zero@sha256:b.*; keeping .*zero@sha256:a/);
   assert.deepEqual(zero.images(), [OLD, NEW]);
-  assert.deepEqual(zero.order(), ['prune', 'report']);
+  assert.deepEqual(zero.order(), ['prune', 'stop:zero-green', 'rm:zero-green', 'report']);
 });
 
-/** Prune runs once per swap tried, never on the 30-second poll itself. */
 test('a poll that swaps nothing prunes nothing', t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), NEW);
   t.after(zero.clean);
@@ -399,4 +494,52 @@ test('a poll that swaps nothing prunes nothing', t => {
   zero.release(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
   zero.run();
   assert.equal(zero.order().filter(step => step === 'prune').length, 1, 'a digest that already failed prunes nothing');
+});
+
+test('compose.yaml keeps distinct blue/green ports, shared local Litestream, and no grace override', () => {
+  const compose = readFileSync(new URL('../../../infra/zero/compose.yaml', import.meta.url), 'utf8');
+  assert.match(compose, /ZERO_PORT:\s*"14848"/);
+  assert.match(compose, /ZERO_PORT:\s*"24848"/);
+  assert.match(compose, /ZERO_CHANGE_STREAMER_PORT:\s*"14849"/);
+  assert.match(compose, /ZERO_CHANGE_STREAMER_PORT:\s*"24849"/);
+  assert.match(compose, /ZERO_LITESTREAM_PORT:\s*"14850"/);
+  assert.match(compose, /ZERO_LITESTREAM_PORT:\s*"24850"/);
+  assert.match(compose, /GE_ZERO_QUERY_PORT:\s*"14870"/);
+  assert.match(compose, /GE_ZERO_QUERY_PORT:\s*"24870"/);
+  assert.match(compose, /ZERO_REPLICA_FILE:\s*\/data\/blue\/replica\.db/);
+  assert.match(compose, /ZERO_REPLICA_FILE:\s*\/data\/green\/replica\.db/);
+  assert.match(compose, /ZERO_LITESTREAM_BACKUP_URL:\s*file:\/\/\/data\/litestream\//);
+  assert.doesNotMatch(compose, /ZERO_UPSTREAM_PG_RESUME_ORPHANED_SLOT_GRACE_PERIOD_MS/);
+});
+
+test('a healthy swap prunes old Litestream lineages, keeping active and just-retired ones', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+  t.after(zero.clean);
+  zero.seedLineage('lin-oldest');
+  zero.seedLineage('lin-prev');
+  zero.seedLineage('lin-active-blue', true);
+  zero.nextLineage('lin-new-green');
+  const result = zero.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(zero.dataExists('litestream/lin-new-green'), true);
+  assert.equal(zero.dataExists('litestream/lin-active-blue'), true);
+  assert.equal(zero.dataExists('litestream/lin-prev'), false);
+  assert.equal(zero.dataExists('litestream/lin-oldest'), false);
+});
+
+test('a failed Litestream lineage prune is logged and never fails the swap', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+  t.after(() => {
+    zero.unlockLineage('lin-locked');
+    zero.clean();
+  });
+  zero.seedLineage('lin-locked');
+  zero.lockLineage('lin-locked');
+  zero.seedLineage('lin-active-blue', true);
+  zero.nextLineage('lin-new-green');
+  const result = zero.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(zero.activeSlot(), 'green');
+  assert.match(zero.reports(), /running .*zero@sha256:b/);
+  assert.match(result.stderr, /litestream lineage prune failed/);
 });

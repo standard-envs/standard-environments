@@ -1,0 +1,28 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agy/sta-165c-zero-blue-green"
+  at: "2026-12-01T18:27:15.880530Z"
+  kind: reread
+  status: pass
+  method: "Read edited blue/green release swap sections and sources in zero-display-sync.md and main-vm.md against infra/zero/compose.yaml, ge-zero-release.sh, start.sh, startup.sh, README.md, services/zero/src/config.ts, Zero 1.12 change-source-init.js, ge-dev-zero nft -c/litestream-v5 checks, and mocked shell tests in services/zero/tests/release.test.ts and startup.test.ts (33 passed). Did not re-read unrelated sections."
+  details: "Documented blue/green Compose slots, atomic nftables tcp dport 4848 redirect, kept 0 ms grace period, and local file:///data/litestream/ lineage behavior."
+- note: "okf/runbooks/main-vm.md"
+  by: "agy/sta-165c-zero-blue-green"
+  at: "2026-12-01T18:27:15.880530Z"
+  kind: reread
+  status: pass
+  method: "Read edited blue/green release swap sections and sources in zero-display-sync.md and main-vm.md against infra/zero/compose.yaml, ge-zero-release.sh, start.sh, startup.sh, README.md, services/zero/src/config.ts, Zero 1.12 change-source-init.js, ge-dev-zero nft -c/litestream-v5 checks, and mocked shell tests in services/zero/tests/release.test.ts and startup.test.ts (33 passed). Did not re-read unrelated sections."
+  details: "Documented blue/green Compose slots, atomic nftables tcp dport 4848 redirect, kept 0 ms grace period, and local file:///data/litestream/ lineage behavior."
+- note: "okf/architectures/campaigns.md"
+  by: "agy/sta-165c-zero-blue-green"
+  at: "2026-12-01T18:27:17.073942Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md updated release swap notes and sources; searched both files with rg for ge-zero-release, zero-blue, zero-green, litestream, nftables, and Release swaps (0 matches). Not read otherwise."
+  details: "No text change needed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agy/sta-165c-zero-blue-green"
+  at: "2026-12-01T18:27:17.073942Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md updated release swap notes and sources; searched both files with rg for ge-zero-release, zero-blue, zero-green, litestream, nftables, and Release swaps (0 matches). Not read otherwise."
+  details: "No text change needed."
