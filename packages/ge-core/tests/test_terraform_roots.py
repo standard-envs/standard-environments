@@ -227,6 +227,9 @@ jobs:
         # `root` is read's prompt, not a variable it sets.
         ("terraform", DEPLOY.replace("read -r root;", "read -p root -r line;")),
         ("terraform", DEPLOY.replace("read -r root;", "read -p 'a root' -r line;")),
+        # A `read` whose input is another file or descriptor never reads the listing.
+        ("terraform", DEPLOY.replace("read -r root;", "read -r < /dev/null root;")),
+        ("terraform", DEPLOY.replace("read -r root;", "read -r -u 3 root;")),
         # `<<E'OF'` closes on `EOF`, so an `E` line is still body.
         (
             "gateway",
@@ -313,6 +316,8 @@ jobs:
         "applies-another-variable",
         "applies-read-prompt",
         "applies-quoted-read-prompt",
+        "read-from-another-file",
+        "read-from-another-descriptor",
         "partly-quoted-heredoc-marker",
         "numeric-heredoc-marker",
         "hyphenated-heredoc-marker",
@@ -423,6 +428,8 @@ def test_the_loops_read_sets_its_root(
         "echo $((x << y)); (( n << bits ))",
         # A command substitution quotes on its own, so its `'"'` closes no string.
         'echo "$(printf %s \'"\')"',
+        # A `$((` spanning lines keeps `<<` a shift on its later lines.
+        "echo $((\n          1 << 2\n          ))",
         # A heredoc inside `$(...)` ends at its own marker, before the `)`.
         "x=$(cat <<EOF\n          it's\n          EOF\n          )",
     ],
@@ -439,6 +446,7 @@ def test_the_loops_read_sets_its_root(
         "arithmetic-shift",
         "arithmetic-variable-shift",
         "quote-in-substitution",
+        "multiline-arithmetic-shift",
         "heredoc-in-substitution",
     ],
 )

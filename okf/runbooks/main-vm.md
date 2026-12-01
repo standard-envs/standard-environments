@@ -351,7 +351,7 @@ On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `te
   that is `terraform [-chdir=...] apply` or `scripts/terraform_apply_root.sh`
   without `--check`; the `terraform` job counts only while one step pipes
   `terraform_roots.py deploy` into a `while ... read` loop on that line or, after a trailing `|`, the next, or writes it to a file a later
-  loop's `done <` reads, and that loop gives the script the variable its first `read` sets as the root (its words read with shell quoting, an option such as `-p` taking the rest of its word or else the next word, a redirection such as `<&0` taking its operand, `REPLY` when it names none)), or a
+  loop's `done <` reads, and that loop gives the script the variable its first `read` sets as the root (its words read with shell quoting, an option such as `-p` taking the rest of its word or else the next word, a redirection such as `<&0` taking its operand, no root when that `read` takes its input from another file or descriptor (`< file`, `-u 3`), `REPLY` when it names none)), or a
   `google_secret_manager_secret_version` in a root or module without its own top-level
   `deletion_policy = "ABANDON"` (one inside `secret_data`'s object, a heredoc or a `#`, `//`
   or `/* */` comment does not count, and comment markers inside strings, strings nested in a

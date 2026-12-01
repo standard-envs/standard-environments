@@ -40,3 +40,10 @@
   status: pass
   method: "reread"
   details: "Reread the registry-check bullet against _commands after review round 5: arithmetic tracked as a frame closed when its parentheses balance; $'...' strings honor backslash escapes."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup-2"
+  at: "2026-12-01T06:06:36.703424Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the registry-check bullet against _read_names after review round 6: a read redirected from another file or descriptor (< file, <<<, -u N) sets no root; <&0 and output redirects keep it."

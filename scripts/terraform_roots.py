@@ -179,7 +179,8 @@ def _heredoc_end(run: str, i: int, marker: str, tabs: bool, quoted: bool) -> int
 
 def _read_names(opener: re.Match[str] | None) -> set[str]:
     """The variables a `while ... read` opener assigns, as shell words up to its first
-    operator, skipping options, redirections and their operands; else `REPLY`."""
+    operator, skipping options, redirections and their operands; else `REPLY`; none
+    when it reads another file or descriptor than the loop's input."""
     if opener is None:
         return set()
     lexer = shlex.shlex(opener.group(1), posix=True, punctuation_chars=True)
@@ -189,22 +190,33 @@ def _read_names(opener: re.Match[str] | None) -> set[str]:
     except ValueError:
         return set()
     names: set[str] = set()
+    previous = ""
     for word in words:
         if word and set(word) <= set(lexer.punctuation_chars):
             # A redirection (`<&0`, `2>/dev/null`) takes its operand; any other
             # operator ends the command.
-            if set(word) & set("<>"):
-                next(words, None)
-                continue
-            break
+            if not set(word) & set("<>"):
+                break
+            operand = next(words, "")
+            # One replacing its input (no descriptor, or 0) other than `<&0` reads
+            # something other than the listing.
+            stdin = previous == "0" or not previous.isdigit()
+            if "<" in word and stdin and (word, operand) != ("<&", "0"):
+                return set()
+            previous = ""
+            continue
         if word.startswith("-"):
             # The first option letter taking an argument takes the rest of the word,
             # or the next word when it ends this one (`-pRoot`, `-rp Root`).
             taking = next((k for k, c in enumerate(word) if c in READ_ARGUMENT), None)
-            if taking == len(word) - 1:
-                next(words, None)
+            if taking is not None:
+                argument = word[taking + 1 :] or next(words, "")
+                # `-u` other than 0 reads another descriptor, not the loop's input.
+                if word[taking] == "u" and argument != "0":
+                    return set()
         elif READ_NAME.fullmatch(word):
             names.add(word)
+        previous = word
     return names or {"REPLY"}
 
 
