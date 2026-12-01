@@ -668,3 +668,35 @@ def test_a_missing_release_script_does_not_end_the_tick(tmp_path: Path, capsys) 
     handler, killing the tick before its chain repair was decided."""
     assert healer.gateway_owes(healer.REPO, tmp_path, HEALTHY) is False
     assert "gateway check failed" in capsys.readouterr().out
+
+
+def test_a_tick_dispatches_migrate_for_a_live_tip_the_gateway_still_owes(
+    tmp_path: Path,
+) -> None:
+    """main() puts the tick's gateway read into the snapshot: with the apply owed, a
+    live tip past the stall gets its Migrate, which a dropped read would never send."""
+    snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED)
+    read: list[str] = []
+    sent: list[str | None] = []
+
+    def owed(repo: str, checkout: Path, tip: str) -> bool:
+        """The gateway's last apply is older than the tip."""
+        read.append(tip)
+        return True
+
+    def send(repo: str, tip: str, workflow: str, *, rerun: int | None = None) -> bool:
+        """Record the dispatch and report it sent."""
+        sent.append(workflow)
+        return True
+
+    with (
+        patch.object(healer, "fetch", lambda repo: snap),
+        patch.object(healer, "live_release", lambda repo, checkout: HEALTHY),
+        patch.object(healer, "gateway_owes", owed),
+        patch.object(healer, "dispatch", send),
+        patch.object(healer, "landing_changed", lambda checkout: lambda s, h: False),
+    ):
+        assert healer.main(["--checkout", str(tmp_path)]) == 0
+
+    assert read == [HEALTHY]
+    assert sent == [healer.MIGRATE]
