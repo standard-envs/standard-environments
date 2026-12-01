@@ -10,11 +10,16 @@ import {
 } from "./profile-client";
 
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { useRestAheadOfZero, useZeroViewerProfile, type ZeroViewerProfile } from "@/lib/zero-reads";
+import { addPendingWrite, applyPending, usePendingWrites } from "@/lib/pending-writes";
+import { zeroQueryStatus } from "@/lib/zero-query";
+import { useZeroViewerProfile, type ZeroViewerProfile } from "@/lib/zero-reads";
 
 export const profileKeys = {
   own: (userId: string) => ["profile", userId] as const,
 };
+
+/** The pending-write key for one account's profile row. */
+export const profileWriteKey = (userId: string) => `profile:${userId}`;
 
 /** The profile row's owner, as the verified session names them: email, name and role
  * are not copied into the replica, so they come from the same session on every page. */
@@ -42,31 +47,34 @@ export function useProfile(userId: string, owner: ProfileOwner) {
   // A read that withdrew sends the page back to REST, which rechecks the session.
   const rest = useQuery({
     queryKey: profileKeys.own(userId),
-    queryFn: ({ signal }) => fetchProfile(signal),
+    queryFn: /** REST answers when no replica row is held. */ ({ signal }) => fetchProfile(signal),
     enabled: !!userId && row === undefined && zero !== ZERO_PENDING,
   });
   const fromZero = row !== undefined;
-  // A save's answer stays shown until its commit reaches the replica.
-  const restAhead = useRestAheadOfZero(fromZero, rest.dataUpdatedAt, row);
-  const data = row && !restAhead ? profileFromZero(row, owner) : rest.data;
-  const pending = !fromZero && rest.isPending;
-  return {
-    ...rest,
-    data,
-    isPending: pending,
-    isLoading: pending,
-    isError: !fromZero && rest.isError,
-    error: fromZero ? null : rest.error,
-  };
+  const base = row ? profileFromZero(row, owner) : rest.data;
+  // A save's answer stays shown until its commit reaches the replica or its one shot ends.
+  const writes = usePendingWrites<Profile | undefined>(profileWriteKey(userId), row);
+  const data = applyPending(base, writes);
+  return { ...rest, ...zeroQueryStatus(fromZero, rest), data };
 }
 
 export function useWriteProfile(userId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (draft: ProfileDraft) => writeProfile(draft),
-    onSuccess: (profile: Profile) => {
-      // With the replica connected its row arrives from the save's own commit; the
-      // cached answer is what the REST fallback shows meanwhile.
+    mutationFn: /** Save through REST; the replica row follows from its commit. */ (draft: ProfileDraft) => writeProfile(draft),
+    onSuccess: /** Keep the save answer until its commit reaches the replica. */ (profile: Profile) => {
+      // The replica's row is the read; the cached answer is the REST fallback. The pending
+      // write keeps the saved values visible until the row shows that commit.
+      addPendingWrite<Profile | undefined>(profileWriteKey(userId), {
+        apply: /** The saved profile, whatever rows are shown. */ () => profile,
+        matches: /** Whether the replica row shows this save. */ (replica) => {
+          if (!replica || typeof replica !== "object") return false;
+          const row = replica as ZeroViewerProfile;
+          return row.firstName === profile.firstName && row.lastName === profile.lastName
+            && row.githubUsername === profile.githubUsername && row.linkedinUrl === profile.linkedinUrl
+            && row.websiteUrl === profile.websiteUrl && row.profileComplete === profile.profileComplete;
+        },
+      });
       queryClient.setQueryData(profileKeys.own(userId), profile);
       // Names shown elsewhere (Owner column, People, leaderboard credits) are now stale.
       void queryClient.invalidateQueries({ queryKey: personNamesKeys.all });

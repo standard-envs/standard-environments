@@ -4,7 +4,7 @@ import { queryView, useMarkContent } from "@/lib/page-reads";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
-import { RepoImportCell, repoManifestQuery, useRepoSources } from "@/components/repo-imports";
+import { RepoImportCell, repoManifestQuery, repoSourcesWriteKey, useRepoSources } from "@/components/repo-imports";
 import { Button } from "@/components/ui/button";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { orgKeys } from "@/data/orgs-hooks";
@@ -19,6 +19,7 @@ import {
   type RepoSource,
 } from "@/data/repo-sources-client";
 
+import { addPendingWrite } from "@/lib/pending-writes";
 import { useIdentity } from "@/lib/identity";
 
 import {
@@ -94,12 +95,18 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
   }, [moved, queryClient]);
   const remove = useMutation({
     mutationFn: () => removeRepoSource(source.source_id),
-    onSuccess: () =>
-      Promise.all([
+    onSuccess: () => {
+      addPendingWrite(repoSourcesWriteKey(identity.userId), {
+        apply: /** Drop the removed source from the rows shown. */ (base: RepoSource[] | undefined) => (base ?? []).filter((each) => each.source_id !== source.source_id),
+        matches: /** Whether the replica no longer lists the source. */ (replica) => Array.isArray(replica)
+          && replica.every((row) => (row as {sourceId?: string}).sourceId !== source.source_id),
+      });
+      return Promise.all([
         queryClient.invalidateQueries({ queryKey: ["repo-sources"] }),
         // The source's links go with it, and a benchmark read states whether one remains.
         queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.all(identity.userId) }),
-      ]),
+      ]);
+    },
   });
   // One row per eval set; before the read lands, or when the repository is
   // unreadable, a single row says why.
@@ -251,6 +258,16 @@ export function Repositories() {
       const results = await Promise.allSettled(
         picked.map((repository) => addRepoSource(installationId, repository)),
       );
+      for (const result of results) {
+        if (result.status !== "fulfilled") continue;
+        const source = result.value;
+        addPendingWrite(repoSourcesWriteKey(userId), {
+          apply: /** Add the connected source to the rows shown. */ (base: RepoSource[] | undefined) => [source,
+            ...(base ?? []).filter((each) => each.source_id !== source.source_id)],
+          matches: /** Whether the replica no longer lists the source. */ (replica) => Array.isArray(replica)
+            && replica.some((row) => (row as {sourceId?: string}).sourceId === source.source_id),
+        });
+      }
       void queryClient.invalidateQueries({ queryKey: ["repo-sources"] });
       const failed = results.flatMap((result, index) =>
         result.status === "rejected"

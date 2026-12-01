@@ -30,12 +30,12 @@ function wrapper({ children }: { children: ReactNode }) {
   );
 }
 
-beforeEach(() => {
+beforeEach(/** Start each test with no replica row. */ () => {
   replica.row = undefined;
   vi.unstubAllGlobals();
 });
 
-it("adds and removes the name banner as the replica's row changes, with no REST read", async () => {
+it("adds and removes the name banner as the replica's row changes, with no REST read", /** The banner follows the row. */ async () => {
   replica.row = PROFILE;
   const fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);

@@ -2,13 +2,17 @@
 
 import { useState } from "react";
 
+import { repoSourcesWriteKey } from "@/components/repo-imports";
 import { Button } from "@/components/ui/button";
 import {
   addRepoSource,
   githubStart,
   type GithubConnection,
   type GithubRepository,
+  type RepoSource,
 } from "@/data/repo-sources-client";
+import { addPendingWrite } from "@/lib/pending-writes";
+import { useIdentity } from "@/lib/identity";
 
 /** The `postMessage` type the callback popup sends its opener. */
 export const GITHUB_CONNECTION_MESSAGE = "ge-github-connection";
@@ -87,6 +91,7 @@ export function RepoPicker({
    *  picked; without it GitHub's pages open in this window and the return lists them. */
   readonly takesReturns?: boolean;
 }) {
+  const { identity } = useIdentity();
   const [added, setAdded] = useState<ReadonlySet<string>>(new Set());
   const [pending, setPending] = useState<ReadonlySet<number>>(new Set());
   const [error, setError] = useState<string | null>(null);
@@ -98,7 +103,13 @@ export function RepoPicker({
     setError(null);
     setPending((previous) => new Set(previous).add(id));
     try {
-      await addRepoSource(installationId, repository);
+      const source = await addRepoSource(installationId, repository);
+      addPendingWrite(repoSourcesWriteKey(identity.userId), {
+        apply: /** Add the connected source to the rows shown. */ (base: RepoSource[] | undefined) => [source,
+          ...(base ?? []).filter((each) => each.source_id !== source.source_id)],
+        matches: /** Whether the replica holds this source. */ (replica) => Array.isArray(replica)
+          && replica.some((row) => (row as {sourceId?: string}).sourceId === source.source_id),
+      });
       setAdded((previous) =>
         new Set(previous).add(sourceKey(installationId, id)),
       );

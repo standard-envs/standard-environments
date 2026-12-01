@@ -199,17 +199,6 @@ export function useZeroListChange(): number | undefined {
   return useContext(ZeroListChangedContext);
 }
 
-/** The first time this replica row object was seen; a fresh object marks a delivered update. */
-const replicaSeenAt = new WeakMap<object, number>();
-/** Whether a REST answer written after the replica last showed a row should show instead: a write's
- * answer stays visible until the same commit reaches the replica. */
-export function useRestAheadOfZero(fromZero: boolean, restUpdatedAt: number, row: unknown): boolean {
-  if (!fromZero || !row || typeof row !== "object") return false;
-  const at = replicaSeenAt.get(row) ?? Date.now();
-  replicaSeenAt.set(row, at);
-  return restUpdatedAt > at;
-}
-
 type DisplayView = { addListener(listener: (row: unknown, resultType?: string) => void): () => void; destroy(): void };
 
 // Review (viewer-key follow-up), shown invalid: the key is only compared with itself, and a read with no id is disabled before it keys a snapshot,
@@ -285,7 +274,7 @@ export type ZeroViewerProfile = { userId: string; firstName: string | null; last
   profileComplete: boolean; recordGatewayCalls: boolean };
 /** The viewer's own profile row; nothing names another account, so the read takes no id. */
 export function useZeroViewerProfile(enabled: boolean, read?: string): ZeroViewerProfile | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.viewer.profile({}), { ttl: 60 }), []);
+  const materialize = useCallback(/** The viewer's own profile view. */ (zero: Zero<Schema>) => zero.materialize(queries.viewer.profile({}), { ttl: 60 }), []);
   return useZeroDisplay("viewer-profile", materialize, enabled, read) as ZeroViewerProfile | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 }
 

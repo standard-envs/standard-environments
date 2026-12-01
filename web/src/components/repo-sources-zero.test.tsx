@@ -29,12 +29,12 @@ function wrapper({ children }: { children: ReactNode }) {
   );
 }
 
-beforeEach(() => {
+beforeEach(/** Start each test with no replica rows. */ () => {
   replica.sources = undefined;
   vi.unstubAllGlobals();
 });
 
-it("answers the repository list from the replica with its eval-set links and no REST read", async () => {
+it("answers the repository list from the replica with its eval-set links and no REST read", /** The replica rows are the list. */ async () => {
   replica.sources = [SOURCE];
   const fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
@@ -47,7 +47,7 @@ it("answers the repository list from the replica with its eval-set links and no 
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
-it("reads the list over REST when the replica holds no rows", async () => {
+it("reads the list over REST when the replica holds no rows", /** No replica rows fall back to REST. */ async () => {
   const fetchMock = vi.fn(async (url: string) => {
     expect(url).toContain("/repo-sources");
     return Response.json([]);

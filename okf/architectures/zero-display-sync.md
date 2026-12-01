@@ -38,6 +38,7 @@ covers:
   - "web/src/app/(app)/benchmarks/custom/[id]/custom-benchmark-detail.tsx"
   - "web/src/data/custom-benchmarks-hooks.ts"
   - "services/api/migrations/versions/20261201_account_profile_rows.py"
+  - "services/api/migrations/versions/20261201_account_profile_one_writer.py"
   - "services/api/src/ge_api/db/tables/identity.py"
   - "web/src/data/profile-hooks.ts"
   - "web/src/data/api-keys-hooks.ts"
@@ -62,9 +63,12 @@ stale_after: "2026-12-02T00:00:00Z"
 Since 2026-12-01 (STA-130) the owner's own Settings rows read over Zero too, through
 three keyed queries that take no argument and filter on the token's account:
 `viewer.profile`, `apiKeys.own` and `repoSources.own`. The profile row is
-`account_profile_rows`, written by a database trigger from `users` in the writing
-transaction (names, links, `profile_complete` and `record_gateway_calls`; no email,
-hash or token), and the page's email comes from the verified WorkOS session. The key
+`account_profile_rows`, written by `write_account_profile` in the same transaction as
+the user write (names, links, `profile_complete` from the API's own rule and the
+record switch; no email, hash or token), and the page's email comes from the verified
+WorkOS session. Since 2026-12-01 (STA-145) one application writer owns that row: the
+database trigger and its SQL rules are gone
+(`20261201_account_profile_one_writer.py`), so the replica and the API cannot disagree. The key
 and repository tables publish named columns only, the key row's salt and hash never
 among them, and the repository link follows its source through `repoBenchmarks`; a link
 whose benchmark is archived is not read, as REST's live-benchmark join drops it, and the
