@@ -752,6 +752,15 @@ export function catalogUnavailableText(
   return catalogUnavailableReasonLabel(reason, provider) ?? reason ?? "catalog unavailable";
 }
 
+/** Build the disabled option reason for an unrouted catalog harness. */
+function catalogEntryReason(item: AgentCatalogEntry): string {
+  if (item.blockers.length > 0) return item.blockers.join("; ");
+  if (item.status === "validated") {
+    return "Catalog status: validated; not in the runnable roster.";
+  }
+  return `Catalog status: ${item.status}; no Harbor runtime integration yet.`;
+}
+
 /** Append catalog harnesses missing from the roster as unavailable options. */
 export function withCatalogHarnesses(
   verdicts: readonly AgentVerdict[],
@@ -771,12 +780,7 @@ export function withCatalogHarnesses(
       name: item.id,
       state: "unavailable",
       credentialKinds: [],
-      reason:
-        item.blockers.length > 0
-          ? item.blockers.join("; ")
-          : item.status === "validated"
-            ? "Catalog status: validated; not in the runnable roster."
-            : `Catalog status: ${item.status}; no Harbor runtime integration yet.`,
+      reason: catalogEntryReason(item),
       routing: {
         classification: "unproven",
         acceptedProviders: [],

@@ -608,6 +608,8 @@ export function useTargetPick(
     () => rosterWithListings([...agents.rows.values()], credentialListings),
     [agents.rows, credentialListings],
   );
+  // Review note: keep the selector empty/disabled when the roster errors instead of merging the
+  // catalog alone, which would mark runtime harnesses unavailable with "no integration yet".
   const selectorAgents = useMemo(
     () =>
       pluginPicks || agents.isPending || agents.isError

@@ -286,6 +286,8 @@ function BenchmarkRunLauncherIntent({
   );
   const agents = usePickerRoster(devUserId, rawTargets);
   const catalog = useAgentCatalog(devUserId);
+  // Review note: keep the selector empty/disabled when the roster errors instead of merging the
+  // catalog alone, which would mark runtime harnesses unavailable with "no integration yet".
   const selectorAgents = useMemo(
     () =>
       agents.isPending || agents.isError
