@@ -2928,21 +2928,19 @@ class JobService:
                 handle = (
                     await joined(submitted) if submitted is not None else await submit
                 )
-            except asyncio.CancelledError:
+            except (Exception, asyncio.CancelledError):
                 if (
                     submitted is not None
                     and not submitted.cancelled()
                     and submitted.exception() is not None
-                    and await self._runtime_state(job) is RuntimeState.INACTIVE
                 ):
-                    unstarted_inputs.push_async_callback(submitted_inputs.aclose)
-                raise
-            except Exception:
-                if (
-                    task_bundle_root is not None
-                    and await self._runtime_state(job) is RuntimeState.INACTIVE
-                ):
-                    unstarted_inputs.push_async_callback(submitted_inputs.aclose)
+
+                    async def discard_failed_inputs() -> None:
+                        """Close the detached stack after proving shutdown."""
+                        if await self._runtime_state(job) is RuntimeState.INACTIVE:
+                            await submitted_inputs.aclose()
+
+                    await joined(asyncio.create_task(discard_failed_inputs()))
                 raise
         except store.StaleRun:
             raise

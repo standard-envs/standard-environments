@@ -701,6 +701,58 @@ async def test_cancelled_local_submit_releases_only_settled_inactive_inputs(
     assert not launched.parent.exists()
 
 
+@pytest.mark.parametrize(
+    "cancel_during_submit", [False, True], ids=["failed", "cancelled"]
+)
+async def test_cancelling_the_inactive_probe_still_discards_failed_submit_inputs(
+    managed_local_launch, monkeypatch, cancel_during_submit
+) -> None:
+    """Cancellation during the probe still drains the failed attempt's cleanup."""
+    service, session, job, runner, _ = managed_local_launch
+    submitting, finish_submit = asyncio.Event(), asyncio.Event()
+    probing, finish_probe = asyncio.Event(), asyncio.Event()
+    launched = []
+
+    async def submit(spec):
+        """Fail setup only after the test chooses how the claim enters cleanup."""
+        [task] = spec.harbor_job_config["tasks"]
+        launched.append(Path(task["path"]))
+        submitting.set()
+        await finish_submit.wait()
+        raise OSError("setup stopped")
+
+    async def probe(_job_id):
+        """Hold the runtime proof until cancellation has reached the claim."""
+        probing.set()
+        await finish_probe.wait()
+        return RuntimeState.INACTIVE
+
+    runner.submit.side_effect = submit
+    monkeypatch.setattr(runner, "runtime_state", probe)
+    launch = asyncio.create_task(
+        service.claim_and_launch(session, claimed_job=job, run_id="owner")
+    )
+    try:
+        await asyncio.wait_for(submitting.wait(), timeout=5)
+        if cancel_during_submit:
+            launch.cancel()
+            await asyncio.sleep(0)
+        finish_submit.set()
+        await asyncio.wait_for(probing.wait(), timeout=5)
+        launch.cancel()
+        await asyncio.sleep(0)
+        [task_path] = launched
+        assert not launch.done()
+        assert (task_path / "task.toml").read_text() == "# pinned archive\n"
+    finally:
+        finish_submit.set()
+        finish_probe.set()
+        with pytest.raises(asyncio.CancelledError):
+            await launch
+
+    assert not task_path.parent.exists()
+
+
 async def test_the_cache_sweep_keeps_the_skill_overlay_a_live_job_names(
     session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
 ) -> None:

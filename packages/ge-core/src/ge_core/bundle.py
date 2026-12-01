@@ -375,8 +375,7 @@ def resolve_task_path(
     value: Path | str, bundle_root: Path, *, task_bundle_root: Path | None = None
 ) -> Path:
     """Resolve CAS and managed legacy references under the launch root when supplied.
-
-    Unmanaged host paths stay explicit. Local wrappers live under `bundle_root`.
+    Preserve unmanaged host paths and resolve local wrappers under `bundle_root`.
     """
     text = str(value)
     if task_bundle_root is not None and (
@@ -403,7 +402,6 @@ def resolve_task_references(
     task_bundle_root: Path | None = None,
 ) -> dict[str, object]:
     """Copy a Harbor config with local paths for its task and skill references.
-
     Managed tasks may use a private launch root. Skills use the shared bundle root.
     """
     resolved = dict(config)

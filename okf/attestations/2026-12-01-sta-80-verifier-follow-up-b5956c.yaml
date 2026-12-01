@@ -103,13 +103,6 @@
   status: pass
   method: "Read the retained launch and Compose admission passages against _approve_job_verifier, strict_tree_digest and the canonical encoder. Verified encoding on the existing worker thread in the restored-archive cases. The other sections were not reread."
   details: "The bounded build, canonical sort, serialization and hash now run in one shielded thread. The restore digest and approval semantics are unchanged."
-- note: "okf/runbooks/pre-push-reviews.md"
-  by: "codex/sta-80-verifier-follow-up"
-  at: "2026-12-01T20:15:26.950653Z"
-  kind: reread
-  status: pass
-  method: "Read the bounded gate and per-slot passages against bounded_suite.py BUDGETS, CHUNK_FILES and the slot runner. Compared the sole comment wrap with base 914a08590. The rest of the note was not reread."
-  details: "Wrapping the historical 1159 MB measurement leaves the documented 1.5 GB, one-core lane budget and chunking intact."
 - note: "okf/architectures/two-vm-gcp-batch.md"
   by: "codex/sta-80-verifier-follow-up"
   at: "2026-12-01T20:15:28.481988Z"
@@ -124,3 +117,17 @@
   status: pass
   method: "Reread the merged verifier admission and separate campaign queue passages against JobService._require_job_compose, admission_view, serve_asks in campaign_follow_asks, and the isolation test. The rest of the note was not reread."
   details: "The verifier admission rule and independent campaign comparison queue coexist after rebasing onto f111adc87. The probe note distinguishes Batch manifest reads from the local gzip check."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T20:56:31.966160Z"
+  kind: reread
+  status: pass
+  method: "Reread the launch input and related admission paragraphs against the worker failed-submit branch, the joined helper and both forced-cancellation cases. The rest of the notes was not reread."
+  details: "Cancellation drains the runtime proof and detached attempt cleanup after a settled submit failure. Active or uncertain inputs remain under terminal cleanup, and resolver docstrings retain all task and skill root rules."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T20:56:31.966160Z"
+  kind: reread
+  status: pass
+  method: "Reread the launch input and related admission paragraphs against the worker failed-submit branch, the joined helper and both forced-cancellation cases. The rest of the notes was not reread."
+  details: "Cancellation drains the runtime proof and detached attempt cleanup after a settled submit failure. Active or uncertain inputs remain under terminal cleanup, and resolver docstrings retain all task and skill root rules."
