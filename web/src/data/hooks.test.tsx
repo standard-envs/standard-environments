@@ -335,6 +335,72 @@ describe("useDatasetLeaderboard", () => {
     }
   });
 
+  it("does not let an older or errored progress Building response hide a newer finished snapshot", async () => {
+    let now = 1_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const completed: datasetApi.DatasetLeaderboardPage = {
+      items: [{
+        configuration: {
+          digest: "sha256:a", modelProvider: "openai", modelName: "gpt-5", modelQuantization: null,
+          harness: "codex", harnessVersion: "0.100.0", reasoningEffort: "high", agentOptions: {}, judges: [],
+        },
+        contributors: [], roundNumber: 1, score: 0.8, completedAt: "2026-12-01T00:00:00Z", taskCount: 4,
+        costUsd: null, costCoveredTasks: 0, runtimeSeconds: null, runtimeCoveredTasks: 0,
+        attemptCount: 4, importedTaskCount: 0, olderVersionTaskCount: 0,
+        roundId: null, latestAnalysisId: null,
+      }],
+      total: 1, limit: 1000, offset: 0, taskCount: 4,
+      incompleteRoundTotal: 0, incompleteRoundOffset: 0, nearestIncompleteRound: null,
+      building: false,
+    };
+    const buildingProgress: datasetApi.DatasetLeaderboardPage = {
+      items: [], total: 0, limit: 20, offset: 0, taskCount: 0,
+      incompleteRoundTotal: 0, incompleteRoundOffset: 0, nearestIncompleteRound: null,
+      building: true,
+    };
+    vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(completed);
+    const progressRead = vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockImplementation(async () => {
+      now += 100;
+      return buildingProgress;
+    });
+    const { client, Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(
+      () => useDatasetLeaderboard("dataset-1", "dev-contributor", true, {}, true),
+      { wrapper: Wrapper },
+    );
+    try {
+      await waitFor(() => expect(mounted.result.current.data?.building).toBe(true));
+
+      // A failed progress refresh must not keep hiding the completed snapshot or retry control.
+      const error = new Error("Progress offline");
+      progressRead.mockRejectedValueOnce(error);
+      await act(async () => { await mounted.result.current.refreshProgress(); });
+      await waitFor(() => expect(mounted.result.current.progressError).toBe(error));
+      expect(mounted.result.current.data?.building).toBe(false);
+      expect(mounted.result.current.data?.items).toHaveLength(1);
+
+      // Recover progress back to Building, then advance completed past progress.
+      progressRead.mockResolvedValueOnce(buildingProgress);
+      now += 100;
+      await act(async () => { await mounted.result.current.refreshProgress(); });
+      await waitFor(() => expect(mounted.result.current.data?.building).toBe(true));
+
+      now += 100;
+      await act(async () => {
+        await client.refetchQueries({
+          queryKey: [...queryKeys.dataset("dataset-1", "dev-contributor"), "leaderboard", "snapshot"],
+          exact: true,
+        });
+      });
+      await waitFor(() => expect(mounted.result.current.data?.building).toBe(false));
+      expect(mounted.result.current.data?.items).toHaveLength(1);
+    } finally {
+      clock.mockRestore();
+      mounted.unmount();
+      client.clear();
+    }
+  });
+
 });
 
 const COMPARISON_DRAFT_ID = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";

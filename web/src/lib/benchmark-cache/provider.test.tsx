@@ -14,7 +14,7 @@ import { ApiRequestError } from "@/data/client";
 import { useLiveSubjects } from "@/lib/live-events";
 import { FakeSource, installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
 
-const fake = vi.hoisted(() => ({ entries: new Map<string, CacheEntry>(), epoch: 1, changed: false, open: vi.fn(), clear: vi.fn(), get: vi.fn(), puts: vi.fn() }));
+const fake = vi.hoisted(() => ({ entries: new Map<string, CacheEntry>(), epoch: 1, changed: false, open: vi.fn(), clear: vi.fn(), get: vi.fn(), puts: vi.fn(), deletes: vi.fn() }));
 vi.mock("./client", () => ({
   setBenchmarkCache: vi.fn(),
   BenchmarkCache: class {
@@ -29,6 +29,8 @@ vi.mock("./client", () => ({
     async get(key: string) { await fake.get(key); return fake.entries.get(key); }
     /** Persist a fixture only while its generation remains current. */
     async put(entry: CacheEntry) { await fake.puts(entry); if (entry.epoch === fake.epoch) fake.entries.set(entry.key, entry); }
+    /** Remove one persisted fixture only while its generation remains current. */
+    async delete(key: string, epoch = this.epoch) { await fake.deletes(key, epoch); if (epoch === fake.epoch) fake.entries.delete(key); }
     /** Drop saved fixtures and advance their generation. */
     async clear() { await fake.clear(); fake.entries.clear(); this.epoch = ++fake.epoch; }
     /** Mirror the production port cleanup boundary. */
@@ -447,4 +449,31 @@ it("does not persist a Building leaderboard response in the browser cache", asyn
   render(<QueryClientProvider client={client}><IdentityProvider initialIdentity={{ userId: "owner", role: "contributor", displayName: "Owner", canReview: false }}><BenchmarkCacheProvider><BuildingSnapshot /></BenchmarkCacheProvider></IdentityProvider></QueryClientProvider>);
   expect(await screen.findByText("Building")).toBeInTheDocument();
   expect(fake.entries.has(hashKey(key))).toBe(false);
+});
+
+it("evicts a previously persisted snapshot when a Building response arrives so remount does not restore stale rows", async () => {
+  const otherKey = ["datasets", "owner", "other", "leaderboard", "snapshot"];
+  fake.entries.set(hashKey(key), { key: hashKey(key), value: { items: ["old"], total: 1, building: false }, epoch: 1, updatedAt: Date.now() - 31_000 });
+  fake.entries.set(hashKey(otherKey), { key: hashKey(otherKey), value: { items: ["keep"], total: 1, building: false }, epoch: 1, updatedAt: Date.now() });
+  const buildingQuery = vi.fn(async () => ({ items: [], total: 0, building: true }));
+  /** Render a cacheable snapshot that transitions from a cached board to Building. */
+  function BuildingSnapshot() {
+    const result = useBenchmarkQuery({ queryKey: key, queryFn: buildingQuery });
+    if (!result.data) return <p>Loading</p>;
+    return <p>{result.data.building ? "Building" : `Rows:${result.data.total}`}</p>;
+  }
+  const firstClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const first = render(<QueryClientProvider client={firstClient}><IdentityProvider initialIdentity={{ userId: "owner", role: "contributor", displayName: "Owner", canReview: false }}><BenchmarkCacheProvider><BuildingSnapshot /></BenchmarkCacheProvider></IdentityProvider></QueryClientProvider>);
+  expect(await screen.findByText("Building")).toBeInTheDocument();
+  await waitFor(() => expect(fake.entries.has(hashKey(key))).toBe(false));
+  expect(fake.deletes).toHaveBeenCalledWith(hashKey(key), 1);
+  expect(fake.clear).not.toHaveBeenCalled();
+  expect(fake.entries.has(hashKey(otherKey))).toBe(true);
+  first.unmount();
+
+  const secondClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={secondClient}><IdentityProvider initialIdentity={{ userId: "owner", role: "contributor", displayName: "Owner", canReview: false }}><BenchmarkCacheProvider><BuildingSnapshot /></BenchmarkCacheProvider></IdentityProvider></QueryClientProvider>);
+  expect(await screen.findByText("Building")).toBeInTheDocument();
+  expect(screen.queryByText("Rows:1")).not.toBeInTheDocument();
+  expect(buildingQuery).toHaveBeenCalledTimes(2);
 });

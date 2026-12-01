@@ -61,6 +61,11 @@ export class BenchmarkCache {
     await this.call({ operation: "put", entry });
   }
 
+  /** Evict one entry when its generation is still current. */
+  async delete(key: string, epoch = this.epoch): Promise<void> {
+    await this.call({ operation: "delete", key, epoch });
+  }
+
   /** Invalidate storage before allowing new reads to be persisted. */
   async clear(): Promise<void> {
     this.epoch = -1;

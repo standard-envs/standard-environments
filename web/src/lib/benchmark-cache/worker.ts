@@ -119,6 +119,21 @@ async function put(entry: CacheEntry, scope: string): Promise<void> {
   try { await committed(tx); } catch { console.warn("Benchmark cache transaction failed."); }
 }
 
+/** Evict one persisted entry and its metadata only in the active identity and generation. */
+async function remove(key: string, scope: string, epoch?: number): Promise<void> {
+  const database = await db();
+  const active = await current(database);
+  if (active.scope !== scope || (epoch !== undefined && active.epoch !== epoch)) return;
+  if (!database) {
+    memory.delete(key);
+    return;
+  }
+  const tx = database.transaction(["entries", "meta"], "readwrite");
+  tx.objectStore("entries").delete(key);
+  tx.objectStore("meta").delete(key);
+  try { await committed(tx); } catch { console.warn("Benchmark cache transaction failed."); }
+}
+
 /** Hold at most two API slots across tabs, with one expensive leaderboard at a time. */
 async function networkSlot<T>(url: string, work: () => Promise<T>): Promise<T> {
   const slots = async () => {
@@ -170,6 +185,7 @@ async function dispatch(command: CacheCommand): Promise<unknown> {
       case "logout": return clear(database, "");
       case "get": return read(command.key!, command.scope);
       case "put": return put(command.entry!, command.scope);
+      case "delete": return remove(command.key!, command.scope, command.epoch);
     }
   });
 }

@@ -237,3 +237,33 @@ it("adopts shared-worker invalidation without clearing another tab's fresh memor
   expect(await send("synchronize")).toMatchObject({ epoch });
   expect(await send("get", { key: "fresh" })).toEqual(entry);
 });
+
+it("deletes one entry and its metadata in IndexedDB and memory while ignoring stale epochs", async () => {
+  const database = new TestDatabase();
+  await startWorker(database);
+  const { epoch } = await send<{ epoch: number }>("open");
+  const target = { key: "target", epoch, updatedAt: Date.now(), value: { score: 0.5 } };
+  const keep = { key: "keep", epoch, updatedAt: Date.now(), value: { score: 0.9 } };
+  await send("put", { entry: target });
+  await send("put", { entry: keep });
+
+  await send("delete", { key: "target", epoch: epoch - 1 });
+  expect(await send("get", { key: "target" })).toEqual(target);
+
+  await send("delete", { key: "target", epoch });
+  expect(await send("get", { key: "target" })).toBeUndefined();
+  expect(database.stores.get("entries")?.has("target")).toBe(false);
+  expect(database.stores.get("meta")?.has("target")).toBe(false);
+  expect(await send("get", { key: "keep" })).toEqual(keep);
+
+  // Memory fallback behaves the same when IndexedDB is unavailable.
+  await startWorker(undefined);
+  const memoryState = await send<{ epoch: number }>("open");
+  const memTarget = { key: "target", epoch: memoryState.epoch, updatedAt: Date.now(), value: "old" };
+  const memKeep = { key: "keep", epoch: memoryState.epoch, updatedAt: Date.now(), value: "keep" };
+  await send("put", { entry: memTarget });
+  await send("put", { entry: memKeep });
+  await send("delete", { key: "target", epoch: memoryState.epoch });
+  expect(await send("get", { key: "target" })).toBeUndefined();
+  expect(await send("get", { key: "keep" })).toEqual(memKeep);
+});

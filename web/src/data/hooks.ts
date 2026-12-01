@@ -20,6 +20,7 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
 import {
   type QueryClient,
+  type UseQueryResult,
   useInfiniteQuery,
   useMutation,
   useQueries,
@@ -607,6 +608,38 @@ function firstLoadRetries(client: QueryClient, queryKey: readonly unknown[], fai
 }
 
 /** Keep completed snapshots visible while independently loading, paging, and retrying round progress. */
+/** Combine the completed snapshot with progress metadata, propagating a current Building state. */
+function mergeLeaderboardSections(
+  completed: datasetApi.DatasetLeaderboardPage | null | undefined,
+  progress: Pick<UseQueryResult<datasetApi.DatasetLeaderboardPage | null>, "data" | "isError" | "isPlaceholderData" | "dataUpdatedAt">,
+  allCompleted: boolean,
+  completedUpdatedAt: number,
+): datasetApi.DatasetLeaderboardPage | null | undefined {
+  if (!allCompleted || !completed || completed.building || !progress.data) return completed;
+  if (progress.data.building) {
+    if (progress.isError || progress.isPlaceholderData || progress.dataUpdatedAt < completedUpdatedAt) {
+      return completed;
+    }
+    return {
+      ...completed,
+      items: [],
+      total: 0,
+      nearestIncompleteRound: null,
+      incompleteRoundTotal: 0,
+      incompleteRoundOffset: 0,
+      scoresUpdating: false,
+      scoresStale: false,
+      building: true,
+    };
+  }
+  return {
+    ...completed,
+    nearestIncompleteRound: progress.data.nearestIncompleteRound,
+    incompleteRoundTotal: progress.data.incompleteRoundTotal,
+    incompleteRoundOffset: progress.data.incompleteRoundOffset,
+  };
+}
+
 export function useDatasetLeaderboard(
   datasetId: string,
   devUserId: string,
@@ -663,24 +696,7 @@ export function useDatasetLeaderboard(
     ...completed,
     refetch,
     isFetching: completed.isFetching || (allCompleted && progress.isFetching),
-    data: allCompleted && completed.data && progress.data ? (
-      progress.data.building ? {
-        ...completed.data,
-        items: [],
-        total: 0,
-        nearestIncompleteRound: null,
-        incompleteRoundTotal: 0,
-        incompleteRoundOffset: 0,
-        scoresUpdating: false,
-        scoresStale: false,
-        building: true,
-      } : {
-        ...completed.data,
-        nearestIncompleteRound: progress.data.nearestIncompleteRound,
-        incompleteRoundTotal: progress.data.incompleteRoundTotal,
-        incompleteRoundOffset: progress.data.incompleteRoundOffset,
-      }
-    ) : completed.data,
+    data: mergeLeaderboardSections(completed.data, progress, allCompleted, completed.dataUpdatedAt),
     progressError: allCompleted ? progress.error : null,
     progressPending: allCompleted && progress.isPending,
     // True while the progress read shows the page cached under the other `heldRound` key until its own read answers.
