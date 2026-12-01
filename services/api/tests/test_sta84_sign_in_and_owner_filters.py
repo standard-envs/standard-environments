@@ -119,6 +119,16 @@ async def test_add_member_says_when_nobody_has_the_email(monkeypatch) -> None:
 
 
 @dataclass(frozen=True)
+class _Trial:
+    """One trial document the follow-up lookup can return."""
+
+    document: dict[str, Any]
+    owner_only: bool = False
+    submitted_by: str = ""
+    finished: int = 0
+
+
+@dataclass(frozen=True)
 class _Job:
     """One source job the replay lookup can return."""
 
@@ -128,6 +138,7 @@ class _Job:
     harbor_job_config: dict[str, Any]
     trial_owner_only: bool = False
     trial_submitted_by: str = ""
+    trials: tuple[_Trial, ...] = ()
 
 
 def _private(job: _Job) -> bool:
@@ -138,6 +149,27 @@ def _private(job: _Job) -> bool:
     )
 
 
+def _trials(job: _Job) -> tuple[_Trial, ...]:
+    """*job*'s own trials, or one trial built from its job-level fields."""
+    if job.trials:
+        return job.trials
+    return (
+        _Trial(
+            {},
+            owner_only=job.trial_owner_only,
+            submitted_by=job.trial_submitted_by or job.submitted_by,
+        ),
+    )
+
+
+def _trial_kept(trial: _Trial, sql: str) -> bool:
+    """Whether this compiled trial predicate would return *trial*."""
+    if not trial.owner_only or "trials.owner_only" not in sql:
+        return True
+    # The caller id has to be the one compiled into the predicate, not a stand-in.
+    return trial.submitted_by == _CALLER.user_id and _CALLER.user_id in sql
+
+
 def _kept(job: _Job, sql: str) -> bool:
     """Whether this compiled lookup would return *job*."""
     if "NOT IN" in sql:
@@ -146,13 +178,8 @@ def _kept(job: _Job, sql: str) -> bool:
         on_lane = job.environment in LIVE_LANES
     else:
         on_lane = True
-    if not on_lane:
+    if not on_lane or not any(_trial_kept(trial, sql) for trial in _trials(job)):
         return False
-    # The caller id has to be the one compiled into the predicate, not a stand-in.
-    if job.trial_owner_only and "trials.owner_only" in sql:
-        owner = job.trial_submitted_by or job.submitted_by
-        if owner != _CALLER.user_id or _CALLER.user_id not in sql:
-            return False
     return not (
         _private(job)
         and "harbor_job_config" in sql
@@ -160,13 +187,34 @@ def _kept(job: _Job, sql: str) -> bool:
     )
 
 
+def _job_named(sql: str, rows: list[_Job]) -> _Job:
+    """The one job whose id this document lookup names."""
+    chosen: list[_Job] = []
+    seen: set[str] = set()
+    for job in rows:
+        if job.job_id in seen or f"'{job.job_id}'" not in sql:
+            continue
+        seen.add(job.job_id)
+        chosen.append(job)
+    if len(chosen) != 1:
+        raise AssertionError(f"document lookup matched {sorted(seen)}")
+    return chosen[0]
+
+
 def _session_for_jobs(rows: list[_Job]) -> AsyncSession:
     """A session whose source and retired lookups return the jobs their SQL keeps."""
 
     async def execute(statement: sa.Select[Any]) -> SimpleNamespace:
-        """Return kept source jobs, or the trial document of one that was kept."""
+        """Return kept source jobs, or the newest trial document that SQL keeps."""
         if "GROUP BY" not in _sql(statement):
-            return SimpleNamespace(one=lambda: ({}, "digest-1"))
+            where = _sql(statement, where=True)
+            job = _job_named(where, rows)
+            newest = max(
+                (trial for trial in _trials(job) if _trial_kept(trial, where)),
+                key=lambda trial: trial.finished,
+            )
+            picked = (dict(newest.document), "digest-1")
+            return SimpleNamespace(one=lambda: picked)
         kept = [job for job in rows if _kept(job, _sql(statement, where=True))]
         return SimpleNamespace(all=lambda: [(job, 0, True) for job in kept])
 
@@ -266,6 +314,40 @@ async def test_source_job_skips_a_public_job_whose_trial_is_hidden(monkeypatch) 
     job, _document, _digest = await _source_job(session, _CALLER, _DIGESTS)
 
     assert job.job_id == "visible"
+
+
+async def test_source_job_replays_the_older_visible_trial_document(
+    monkeypatch,
+) -> None:
+    """A newer owner-only trial on the same job does not supply the replay document."""
+    monkeypatch.setattr(
+        "ge_api.services.round_completion.execution_snapshot",
+        lambda _job: None,
+    )
+    session = _session_for_jobs(
+        [
+            _Job(
+                "mixed",
+                "docker",
+                "other",
+                {},
+                trials=(
+                    _Trial({"which": "visible"}, finished=1),
+                    _Trial(
+                        {"which": "hidden"},
+                        owner_only=True,
+                        submitted_by="other",
+                        finished=2,
+                    ),
+                ),
+            )
+        ]
+    )
+
+    job, document, _digest = await _source_job(session, _CALLER, _DIGESTS)
+
+    assert job.job_id == "mixed"
+    assert document == {"which": "visible"}
 
 
 async def test_source_job_does_not_describe_a_hidden_live_job_as_missing() -> None:

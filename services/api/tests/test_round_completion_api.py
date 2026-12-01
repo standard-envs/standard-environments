@@ -724,7 +724,7 @@ async def test_completion_refuses_when_versions_cannot_be_pinned(
     assert "cannot pin a CLI version" in refused.json()["detail"]
 
 
-async def test_completion_refuses_a_round_no_platform_run_produced(
+async def test_completion_refuses_a_round_whose_source_cannot_be_replayed(
     client, session, users, fake_catalogs
 ) -> None:
     """A round whose source job cannot be replayed has no launch to copy."""
