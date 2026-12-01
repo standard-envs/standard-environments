@@ -67,6 +67,20 @@ export function summaryHasUnanalyzed(markdown: string | undefined): boolean {
   return Boolean(markdown && /^##\s+Tasks not analyzed\b/m.test(markdown));
 }
 
+/** Extract a SUMMARY.md Scope line when it warns about omitted, unstaged, unreadable or left-out evidence. */
+export function extractEvidenceCoverageNotice(markdown: string | undefined): string | null {
+  if (!markdown) return null;
+  const match = /^Scope:\s*(.+)$/m.exec(markdown);
+  if (!match) return null;
+  const line = match[1].trim();
+  const hasCaveat =
+    /\bleft out\b/i.test(line) ||
+    /\b[1-9]\d*\s+files?\s+left on the platform\b/i.test(line) ||
+    /\bwere not staged\b/i.test(line) ||
+    /\bwere not readable\b/i.test(line);
+  return hasCaveat ? line : null;
+}
+
 /** Match results.csv rows that belong to *unit* via its recorded analysis or attempt paths. */
 export function matchUnitCsvRows(csvText: string | undefined, unit: TaskUnit): { matched: Record<string, string>[]; total: number } {
   if (!csvText) return { matched: [], total: 0 };
@@ -132,7 +146,7 @@ export function readablePaths(files: readonly ManifestEntry[]): ReadonlySet<stri
 
 /** Resolve file-relative citations against an encoded manifest path and retained index. */
 export function reportFile(href: string, current: string, paths: ReadonlySet<string>): { path: string; fragment: string } | null {
-  if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(href)) return null;
+  if (/^(?:[a-z][a-z\d+.-]*:|[/\\])/i.test(href)) return null;
   let url: URL;
   try {
     const encoded = current.split("/").map(encodeURIComponent).join("/");

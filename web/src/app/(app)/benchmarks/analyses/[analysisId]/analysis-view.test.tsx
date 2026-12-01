@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { reportFile } from "@/components/analysis-report";
+import { COMBINED_RENDER_BUDGET_BYTES } from "@/components/analysis-task-report";
 import * as analysesApi from "@/data/analyses-client";
 
 
@@ -700,17 +702,16 @@ describe("AnalysisView", () => {
       "# dev-admin/remotion-video-gen · codex · gpt-6.2-sol · high\n\n## What the task asks\n\nBuild a Remotion generator.\n\n```json\n{\"task_id\": \"t1\", \"realism\": []}\n```\n";
     const attemptMd =
       "# dev-admin/remotion-video-gen · codex · gpt-6.2-sol · high · attempt 1\n\n## Failure analysis\n\nEstimated timeline instead of reference.\n\n```json\n{\"probe\": \"failed\"}\n```\n\n## Typed fields\n\n```json\n{\"execution_id\": \"e1\", \"own_score\": 0.1}\n```\n";
+    const fixtures: Record<string, string> = {
+      "SUMMARY.md": storedSummary,
+      "results.csv": storedCsv,
+      [summaryPath]: taskSummaryMd,
+      [attemptPath]: attemptMd,
+    };
     renderView(singleDetail);
     vi.mocked(analysesApi.fetchAnalysisFile).mockImplementation(async (_id, path) => ({
       path,
-      content:
-        path === "SUMMARY.md"
-          ? storedSummary
-          : path === "results.csv"
-            ? storedCsv
-            : path === summaryPath
-              ? taskSummaryMd
-              : attemptMd,
+      content: fixtures[path] ?? "",
       digest: `sha256:${"a".repeat(64)}`,
       sizeBytes: 100,
       mode: "0644",
@@ -1086,5 +1087,102 @@ describe("AnalysisView", () => {
     await user.click(within(nav).getByRole("button", { name: "Summary" }));
     expect(scrolled).toHaveLength(2);
     expect(scrolled[1].contains(summaryTable)).toBe(true);
+  });
+
+  it("rejects root-relative and backslash-rooted report citations even when the path is retained", () => {
+    const retained = new Set(["SUMMARY.md", "sections/tool_api_use/summary.md"]);
+    expect(reportFile("/sections/tool_api_use/summary.md", "SUMMARY.md", retained)).toBeNull();
+    expect(reportFile("\\sections\\tool_api_use\\summary.md", "SUMMARY.md", retained)).toBeNull();
+    expect(reportFile("sections/tool_api_use/summary.md", "SUMMARY.md", retained)).toEqual({
+      path: "sections/tool_api_use/summary.md",
+      fragment: "",
+    });
+  });
+
+  it("preserves the SUMMARY.md evidence-coverage caveat on collapsed single-task reports", async () => {
+    const base = "sections/coding_software_maintenance/tasks/alpha/codex-sol-11111111";
+    const summaryPath = `${base}/summary.md`;
+    const attemptPath = `${base}/attempt-1.md`;
+    const singleDetail: analysesApi.AnalysisDetail = {
+      ...DETAIL,
+      targetKind: "jobs",
+      roundId: null,
+      roundNumber: null,
+      stale: false,
+      jobIds: ["2a07e380-8e5d-4365-8277-771c07f81f06"],
+      files: [file("SUMMARY.md"), file("results.csv"), file(summaryPath), file(attemptPath)],
+    };
+    const caveat = "jobs 2a07e380. 4 files, 0.2 MB downloaded; 3 files left on the platform (archives and files it does not serve).";
+    const fixtures: Record<string, string> = {
+      "SUMMARY.md": `# Run analysis: org/alpha\n\nScope: ${caveat}\n`,
+      "results.csv": `task_name,configuration,attempt_number,outcome,reward,passed,analysis_path,attempt_path\norg/alpha,codex,0,scored,1.0,True,${summaryPath},${attemptPath}\n`,
+      [summaryPath]: "## Summary prose",
+      [attemptPath]: "## Attempt 1 prose",
+    };
+    renderView(singleDetail);
+    vi.mocked(analysesApi.fetchAnalysisFile).mockImplementation(async (_id, path) => ({
+      path,
+      content: fixtures[path] ?? "",
+      digest: `sha256:${"a".repeat(64)}`,
+      sizeBytes: 100,
+      mode: "0644",
+    }));
+
+    expect(await screen.findByRole("note")).toHaveTextContent(caveat);
+  });
+
+  it("defers oversized attempts past the combined byte budget until clicked", async () => {
+    const user = userEvent.setup();
+    const base = "sections/coding_software_maintenance/tasks/alpha/codex-sol-11111111";
+    const summaryPath = `${base}/summary.md`;
+    const attempt1 = `${base}/attempt-1.md`;
+    const attempt2 = `${base}/attempt-2.md`;
+    const largeBytes = COMBINED_RENDER_BUDGET_BYTES - 100;
+    const singleDetail: analysesApi.AnalysisDetail = {
+      ...DETAIL,
+      targetKind: "jobs",
+      roundId: null,
+      roundNumber: null,
+      stale: false,
+      jobIds: ["2a07e380-8e5d-4365-8277-771c07f81f06"],
+      files: [
+        file("SUMMARY.md"),
+        file("results.csv"),
+        { ...file(summaryPath), sizeBytes: largeBytes },
+        { ...file(attempt1), sizeBytes: largeBytes },
+        { ...file(attempt2), sizeBytes: largeBytes },
+      ],
+    };
+    const fixtures: Record<string, string> = {
+      "SUMMARY.md": "# Run analysis: org/alpha",
+      "results.csv":
+        `task_name,configuration,attempt_number,outcome,reward,passed,analysis_path,attempt_path\n` +
+        `org/alpha,codex,0,scored,1.0,True,${summaryPath},${attempt1}\n` +
+        `org/alpha,codex,1,scored,0.5,False,${summaryPath},${attempt2}\n`,
+      [summaryPath]: "## Task overview",
+      [attempt1]: "## Large attempt one",
+      [attempt2]: "## Large attempt two",
+    };
+    const fetched: string[] = [];
+    renderView(singleDetail);
+    vi.mocked(analysesApi.fetchAnalysisFile).mockImplementation(async (_id, path) => {
+      fetched.push(path);
+      return {
+        path,
+        content: fixtures[path] ?? "",
+        digest: `sha256:${"a".repeat(64)}`,
+        sizeBytes: 100,
+        mode: "0644",
+      };
+    });
+
+    expect(await screen.findByRole("heading", { name: "Task overview" })).toBeInTheDocument();
+    expect(fetched).not.toContain(attempt1);
+    expect(fetched).not.toContain(attempt2);
+
+    await user.click(screen.getByRole("button", { name: "Load attempt 1" }));
+    expect(await screen.findByRole("heading", { name: "Large attempt one" })).toBeInTheDocument();
+    expect(fetched).toContain(attempt1);
+    expect(fetched).not.toContain(attempt2);
   });
 });

@@ -24,6 +24,16 @@ import { useIdentity } from "@/lib/identity";
 /** Attempts fetched per page (security review 2026-12-01, PR #3085): a published
  *  manifest may hold up to 100,000 entries and must not fan out unbounded fetches. */
 const ATTEMPT_PAGE = 5;
+/** Cumulative initial Markdown byte budget (security review 2026-12-01, PR #3085,
+ *  matching the 2 MiB single-file limit from PR #783): keeps combined initial fetch
+ *  and DOM size no larger than the single-file view while normal reports load whole. */
+export const COMBINED_RENDER_BUDGET_BYTES = 2 * 1024 * 1024;
+
+/** Human label for a deferred attempt button in the combined task sheet. */
+function deferredSectionLabel(path: string, unit: TaskUnit): string {
+  const attempt = unit.attempts.find((entry) => entry.path === path);
+  return attempt ? `Load attempt ${attempt.number}` : "Load section";
+}
 
 /** Render a results.csv boolean pass field with distinct ok/err status styling. */
 function renderPassed(value: string | undefined): ReactNode {
@@ -190,6 +200,8 @@ export function CombinedTaskReport({
   entryFile,
   unit,
   hasResultsCsv,
+  fileSizes,
+  evidenceNotice,
   citationPaths,
   headingPrefix,
   opened,
@@ -199,6 +211,8 @@ export function CombinedTaskReport({
   entryFile: string;
   unit: TaskUnit;
   hasResultsCsv: boolean;
+  fileSizes: ReadonlyMap<string, number | null>;
+  evidenceNotice?: string | null;
   citationPaths: ReadonlySet<string>;
   headingPrefix: string;
   opened: OpenedFile | null;
@@ -206,6 +220,8 @@ export function CombinedTaskReport({
 }) {
   const { identity } = useIdentity();
   const [attemptLimit, setAttemptLimit] = useState(ATTEMPT_PAGE);
+  const [expandedPaths, setExpandedPaths] = useState<ReadonlySet<string>>(() => new Set());
+  const normalizedOpenedPath = opened?.path === entryFile ? unit.path : opened?.path;
   const citedAttemptIndex = opened?.path ? unit.attempts.findIndex((attempt) => attempt.path === opened.path) : -1;
   const visibleAttempts = useMemo(() => {
     const paged = unit.attempts.slice(0, attemptLimit);
@@ -218,9 +234,27 @@ export function CombinedTaskReport({
     () => [...(unit.summaryPath ? [unit.summaryPath] : []), ...visibleAttempts.map((a) => a.path)],
     [unit.summaryPath, visibleAttempts],
   );
+  // Enforce COMBINED_RENDER_BUDGET_BYTES before fetching using manifest sizes so oversized
+  // attempts load only on demand, while keeping section 0 and any explicit target fetched.
+  const fetchedSectionSet = useMemo(() => {
+    const allowed = new Set<string>();
+    let bytes = 0;
+    sectionPaths.forEach((sectionPath, index) => {
+      const explicit = index === 0 || sectionPath === normalizedOpenedPath || expandedPaths.has(sectionPath);
+      const size = fileSizes.get(sectionPath) ?? 0;
+      if (explicit || bytes + size <= COMBINED_RENDER_BUDGET_BYTES) {
+        allowed.add(sectionPath);
+        bytes += size;
+      }
+    });
+    return allowed;
+  }, [sectionPaths, normalizedOpenedPath, expandedPaths, fileSizes]);
   const queryPaths = useMemo(
-    () => (hasResultsCsv ? ["results.csv", ...sectionPaths] : sectionPaths),
-    [hasResultsCsv, sectionPaths],
+    () => [
+      ...(hasResultsCsv ? ["results.csv"] : []),
+      ...sectionPaths.filter((sectionPath) => fetchedSectionSet.has(sectionPath)),
+    ],
+    [hasResultsCsv, sectionPaths, fetchedSectionSet],
   );
   const queries = useQueries({
     queries: queryPaths.map((filePath) => ({
@@ -236,6 +270,32 @@ export function CombinedTaskReport({
     return map;
   }, [queryPaths, queries]);
 
+  // Also enforce COMBINED_RENDER_BUDGET_BYTES against fetched Markdown lengths in case a
+  // manifest omitted sizeBytes or understated the payload size.
+  const renderedSectionSet = useMemo(() => {
+    const allowed = new Set<string>();
+    let bytes = 0;
+    sectionPaths.forEach((sectionPath, index) => {
+      if (!fetchedSectionSet.has(sectionPath)) return;
+      const content = byPath.get(sectionPath)?.content;
+      const explicit = index === 0 || sectionPath === normalizedOpenedPath || expandedPaths.has(sectionPath);
+      const size = content?.length ?? 0;
+      if (explicit || bytes + size <= COMBINED_RENDER_BUDGET_BYTES) {
+        allowed.add(sectionPath);
+        bytes += size;
+      }
+    });
+    return allowed;
+  }, [sectionPaths, fetchedSectionSet, byPath, normalizedOpenedPath, expandedPaths]);
+
+  /** Expand one deferred section on demand. */
+  const expandSection = (sectionPath: string) =>
+    setExpandedPaths((prev) => {
+      const next = new Set(prev);
+      next.add(sectionPath);
+      return next;
+    });
+
   const csvEntry = byPath.get("results.csv");
   const unitRows = useMemo(() => matchUnitCsvRows(csvEntry?.content, unit).matched, [csvEntry?.content, unit]);
 
@@ -243,7 +303,6 @@ export function CombinedTaskReport({
   const containerRef = useRef<HTMLDivElement>(null);
   const lastScrolledRef = useRef<OpenedFile | null>(null);
 
-  const normalizedOpenedPath = opened?.path === entryFile ? unit.path : opened?.path;
   const openedContent = normalizedOpenedPath ? byPath.get(normalizedOpenedPath)?.content : undefined;
   useEffect(() => {
     if (!opened?.path || !normalizedOpenedPath || !openedContent || lastScrolledRef.current === opened) return;
@@ -280,6 +339,11 @@ export function CombinedTaskReport({
   const nextCount = Math.min(ATTEMPT_PAGE, remainingAttempts);
   return (
     <div ref={containerRef} className="paper paper-report report rounded-xl border px-6 py-6">
+      {evidenceNotice ? (
+        <p role="note" className="mb-4 rounded-lg border border-border bg-panel px-3 py-2 text-xs text-muted">
+          {evidenceNotice}
+        </p>
+      ) : null}
       {hasResultsCsv && csvEntry?.isError ? (
         <p role="alert" className="mb-4 text-sm text-err">results.csv could not be read.</p>
       ) : null}
@@ -288,23 +352,37 @@ export function CombinedTaskReport({
         {sectionPaths.map((sectionPath, index) => {
           const entry = byPath.get(sectionPath);
           const citations = sectionPath === unit.summaryPath ? summaryCitations : undefined;
+          const deferred = !fetchedSectionSet.has(sectionPath) || (Boolean(entry?.content) && !renderedSectionSet.has(sectionPath));
           return (
             <div
               key={sectionPath}
               data-attempt-path={sectionPath}
               className={index > 0 ? "border-t border-border pt-6" : undefined}
             >
-              {entry?.isError ? <p role="alert" className="text-sm text-err">{sectionPath} could not be read.</p> : null}
-              {entry?.content ? (
-                <SectionMarkdown
-                  path={sectionPath}
-                  content={entry.content}
-                  headingPrefix={`${headingPrefix}s${index}-`}
-                  citationPaths={citationPaths}
-                  overrideCitations={citations}
-                  onOpen={onOpen}
-                />
-              ) : null}
+              {deferred ? (
+                <Button
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  onClick={() => expandSection(sectionPath)}
+                >
+                  {deferredSectionLabel(sectionPath, unit)}
+                </Button>
+              ) : (
+                <>
+                  {entry?.isError ? <p role="alert" className="text-sm text-err">{sectionPath} could not be read.</p> : null}
+                  {entry?.content ? (
+                    <SectionMarkdown
+                      path={sectionPath}
+                      content={entry.content}
+                      headingPrefix={`${headingPrefix}s${index}-`}
+                      citationPaths={citationPaths}
+                      overrideCitations={citations}
+                      onOpen={onOpen}
+                    />
+                  ) : null}
+                </>
+              )}
             </div>
           );
         })}

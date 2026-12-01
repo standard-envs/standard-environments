@@ -431,6 +431,42 @@ def test_single_task_compact_summary_records_errors_and_unanalyzed_state(api, ou
     assert "| Issues by owner | none |" in analyzed_summary
 
 
+def test_single_task_compact_summary_handles_ungraded_attempt(api, out, capsys):
+    """STA-119: compact single-task summary shows ungraded count and omits Mean reward when ungraded."""
+    job_id = next(key.split("/")[2] for key in WORLD if key.startswith("/jobs/36b2c522"))
+    assert ra_fetch.main(["--job", job_id, "--out", str(out), "--json"]) == 0
+    index = ra_common.load_index(out)
+    execution = index["executions"][0]
+    execution["outcome"] = "ungraded"
+    execution["reward"] = None
+    execution["passed"] = False
+    ra_common.write_json(out / ra_common.INDEX_NAME, index)
+    write_analysis(out, index, TASK_PASSED_ONCE)
+
+    code, _ = report("finish", out, capsys)
+
+    assert code == 0
+    summary = (out / "SUMMARY.md").read_text()
+    assert "| Attempts | 1 ran · 1 ungraded |" in summary
+    assert "| Mean reward |" not in summary
+
+
+def test_single_task_compact_summary_renders_custom_pass_rule(api, out, capsys):
+    """STA-119: compact single-task summary renders a configured pass_bar threshold verbatim."""
+    job_id = next(key.split("/")[2] for key in WORLD if key.startswith("/jobs/36b2c522"))
+    assert ra_fetch.main(["--job", job_id, "--out", str(out), "--json"]) == 0
+    index = ra_common.load_index(out)
+    index["pass_bar"] = 0.8
+    ra_common.write_json(out / ra_common.INDEX_NAME, index)
+    write_analysis(out, index, TASK_PASSED_ONCE)
+
+    code, _ = report("finish", out, capsys)
+
+    assert code == 0
+    summary = (out / "SUMMARY.md").read_text()
+    assert "| Pass rule | reward 0.8 or more |" in summary
+
+
 def test_csv_is_byte_identical_across_runs_and_complete_only_with_all_three_levels(analyzed, out, capsys):
     """Csv is byte identical across runs and complete only with all three levels."""
     assert report("finish", out, capsys)[0] == 1

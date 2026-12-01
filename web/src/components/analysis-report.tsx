@@ -6,6 +6,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import {
   RESULT_PAGE,
   analyzeLayout,
+  extractEvidenceCoverageNotice,
   formatMetricCell,
   matchUnitCsvRows,
   readablePaths,
@@ -122,6 +123,10 @@ export function AnalysisReport({ analysisId, detail, opened, onOpen, lead }: {
     () => detail.files.some((entry) => !entry.directory && entry.path === "results.csv"),
     [detail.files],
   );
+  const fileSizes = useMemo(
+    () => new Map(detail.files.filter((entry) => !entry.directory).map((entry) => [entry.path, entry.sizeBytes])),
+    [detail.files],
+  );
 
   // For single-unit candidates, inspect SUMMARY.md and results.csv before collapsing so
   // partial/rejected reports or multi-task partials never hide `## Tasks not analyzed`.
@@ -145,6 +150,10 @@ export function AnalysisReport({ analysisId, detail, opened, onOpen, lead }: {
     return total > 0 && matched.length === total;
   }, [singleUnit, entrySummaryQuery.data, hasResultsCsv, entryCsvQuery.data]);
 
+  const evidenceNotice = useMemo(
+    () => (canCollapseSingle ? extractEvidenceCoverageNotice(entrySummaryQuery.data?.content) : null),
+    [canCollapseSingle, entrySummaryQuery.data?.content],
+  );
   const singleCollapsePending =
     singleUnit !== null &&
     (entrySummaryQuery.isPending || (hasResultsCsv && entryCsvQuery.isPending));
@@ -251,6 +260,8 @@ export function AnalysisReport({ analysisId, detail, opened, onOpen, lead }: {
             entryFile={detail.entryFile}
             unit={combinedUnit}
             hasResultsCsv={hasResultsCsv}
+            fileSizes={fileSizes}
+            evidenceNotice={evidenceNotice}
             citationPaths={citationPaths}
             headingPrefix={headingPrefix}
             opened={opened}
