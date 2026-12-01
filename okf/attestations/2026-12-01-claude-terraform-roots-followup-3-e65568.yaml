@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup-3"
+  at: "2026-12-01T06:13:57.999639Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the registry-check bullet against _commands and WORD_QUOTING: backtick substitutions quote apart from the enclosing string; $'...' quoting is removed from heredoc markers."

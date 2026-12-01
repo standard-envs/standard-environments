@@ -495,8 +495,17 @@ def test_a_job_that_exports_its_root_at_run_time_applies_that_root(
         ("out=$(", ")"),
         # `$'...'` lets `\'` escape the quote, so the string ends on its line.
         ("echo $'it\\'s'", ""),
+        # A backtick substitution quotes on its own, so its `'"'` closes no string.
+        ("echo \"`printf '%s' '\"'`\"", ""),
+        # `<<$'EOF'` closes on `EOF`, its `$'...'` quoting removed.
+        ("cat <<$'EOF' > notes\n          body\n          EOF", ""),
     ],
-    ids=["in-substitution", "after-ansi-c-string"],
+    ids=[
+        "in-substitution",
+        "after-ansi-c-string",
+        "after-backtick-quote",
+        "after-ansi-c-heredoc-marker",
+    ],
 )
 def test_an_apply_bash_runs_on_its_own_line_applies(
     tmp_path: Path, before: str, after: str

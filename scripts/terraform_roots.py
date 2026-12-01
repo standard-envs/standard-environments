@@ -49,8 +49,9 @@ DONE = re.compile(r"^\s*done\b\s*(?:<\s*(\S+))?")
 SHELL_HEREDOC = re.compile(
     r"(?<!<)<<(-?)(?!<)\s*((?:'[^']*'|\"[^\"]*\"|\\.|[^\s<>|;&()'\"\\])+)"
 )
-#: One quoted part of a shell word, or one backslash-escaped character.
-WORD_QUOTING = re.compile(r"'([^']*)'|\"([^\"]*)\"|\\(.)")
+#: One quoted part of a shell word (`$'...'` with its escapes too), or one
+#: backslash-escaped character.
+WORD_QUOTING = re.compile(r"\$'((?:\\.|[^'\\])*)'|'([^']*)'|\"([^\"]*)\"|\\(.)")
 #: An HCL heredoc opener inside an expression, its body starting on the next line.
 HCL_HEREDOC = re.compile(r"<<-?([A-Za-z_]\w*)[ \t]*(?=\n)")
 #: `TF_ROOT=<anything>/infra/<root>` as a step writes it to $GITHUB_ENV.
@@ -93,9 +94,9 @@ def _commands(run: str) -> list[str]:
     lines are joined, without comments or heredoc bodies, which are data."""
     lines: list[str] = []
     code, i, n = "", 0, len(run)
-    # One [quote, open parens, arithmetic] frame per `$(` or `((`, which quotes apart
-    # from its enclosing string; the bottom frame is the command line itself.
-    frames: list[list[Any]] = [[None, 0, False]]
+    # One [quote, open parens, arithmetic, closer] frame per `$(`, `((` or backtick,
+    # which quotes apart from its enclosing string; the bottom frame is the line itself.
+    frames: list[list[Any]] = [[None, 0, False, None]]
     heredoc: tuple[str, bool, bool] | None = None
     while i < n:
         ch, frame = run[i], frames[-1]
@@ -120,12 +121,20 @@ def _commands(run: str) -> list[str]:
             continue
         # `$((` and a bare `((` open arithmetic, closed by its frame's last `)`.
         if ch == "$" and quote in (None, '"') and run.startswith("(", i + 1):
-            frames.append([None, 0, run.startswith("(", i + 2)])
+            frames.append([None, 0, run.startswith("(", i + 2), ")"])
             code, i = code + "$(", i + 2
             continue
         if ch == "(" and quote is None and not frame[2] and run.startswith("(", i + 1):
-            frames.append([None, 0, True])
+            frames.append([None, 0, True, ")"])
             code, i = code + "(", i + 1
+            continue
+        # A backtick substitution, unquoted or in `"..."`, ends at the next backtick.
+        if ch == "`" and (frame[3] == "`" or quote in (None, '"')):
+            if frame[3] == "`":
+                frames.pop()
+            else:
+                frames.append([None, 0, False, "`"])
+            code, i = code + ch, i + 1
             continue
         # An unpaired `'` (`echo it's`) runs to the next `'` in bash too,
         # taking later lines into one string, so keeping quote state across lines
@@ -138,7 +147,7 @@ def _commands(run: str) -> list[str]:
             frame[1] += 1
         elif ch == ")" and frame[1]:
             frame[1] -= 1
-        elif ch == ")" and len(frames) > 1:
+        elif ch == ")" and frame[3] == ")":
             frames.pop()
         elif ch == "#" and (not code or code[-1].isspace()):
             end = run.find("\n", i)
