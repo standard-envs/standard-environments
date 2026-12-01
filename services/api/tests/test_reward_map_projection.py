@@ -10,8 +10,8 @@ import sqlalchemy as sa
 from custom_benchmark_rounds_api_support import OWNER, _trial
 from dataset_reads_api_support import _digest, _publication
 from harbor_dataset_test_support import session_scope_for
+from run_totals_support import _page, _project, _public_family
 from sqlalchemy.exc import IntegrityError
-from test_run_totals import _page, _project, _public_family
 from test_score_projection_check import _run as _check
 
 from ge_api.db.tables import (

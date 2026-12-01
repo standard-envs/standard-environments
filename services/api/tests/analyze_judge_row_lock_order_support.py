@@ -7,8 +7,8 @@ import sqlalchemy as sa
 from analyze_board_support import _copied, _metric_rows, _scored
 from custom_benchmark_rounds_api_support import OWNER, _digest
 from custom_benchmarks_api_support import _runnable
+from rebuild_holds_no_lock_support import _users
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_rebuild_holds_no_lock import _users
 
 from ge_api.db.session import SESSION_AUTOFLUSH
 from ge_api.db.tables import (

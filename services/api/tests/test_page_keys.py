@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_analyze_board_public import _dataset, _group, _round
 from test_leaderboard_model_lifetime import _setup
 from test_run_group_summary_consumer import WAKE_DEADLINE_SECONDS
-from test_transaction_lock_order import _waits_on_a_lock
+from transaction_lock_order_support import _waits_on_a_lock
 
 from ge_api.db.tables import (
     AnalyzeBoardKey,

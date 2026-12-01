@@ -19,7 +19,6 @@ covers:
   - "services/api/tests/test_catalog_search_index.py"
   - "services/api/tests/test_catalog_search_build.py"
   - "services/api/tests/test_catalog_search_holder.py"
-  - "services/worker/tests/test_catalog_search_workflow.py"
 ---
 
 # Catalog search index

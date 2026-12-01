@@ -68,7 +68,6 @@ covers:
   - "services/worker/src/ge_worker/batch_events.py"
   - "infra/gcpbatch/relay_events.tf"
   - "services/api/tests/test_trial_stream_invalidation.py"
-  - "services/api/tests/test_trial_stream_close.py"
   - "services/api/src/ge_api/services/worker_wakes.py"
   - "services/api/migrations/versions/20261105_worker_user_wakes.py"
   - "services/api/migrations/versions/20261105_cli_listing_queue_wakes.py"

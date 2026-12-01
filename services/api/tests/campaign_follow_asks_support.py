@@ -14,7 +14,7 @@ from campaigns_custom_api_support import _community, _seed_committed
 from campaigns_custom_api_support import _start as _start_community
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_round_completion_api import OTHER
-from test_transaction_lock_order import (
+from transaction_lock_order_support import (
     _claimed_world,
     _grade,
     _graded_world,

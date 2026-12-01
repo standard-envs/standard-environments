@@ -10,7 +10,7 @@ from custom_benchmark_leaderboard_support import _launch
 from custom_benchmark_rounds_api_support import (
     _trial,
 )
-from test_public_benchmarks import _parts, _refresh
+from public_benchmarks_support import _parts, _refresh
 from test_run_ends import _fail_retryably, _slot
 
 from ge_api.db.tables import (

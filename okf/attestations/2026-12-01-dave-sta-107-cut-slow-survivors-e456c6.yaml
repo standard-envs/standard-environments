@@ -1,0 +1,24 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-107-cut-slow-survivors"
+  at: "2026-12-01T16:56:34.033871Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board, catalog-search-index, live-events and run-outcome-classification changed. Those edits only drop deleted STA-107 test files from sources or put their citations in the past tense. Searched these four notes for the deleted test paths: none cite them. Not re-read against the code."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-107-cut-slow-survivors"
+  at: "2026-12-01T16:56:34.033871Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board, catalog-search-index, live-events and run-outcome-classification changed. Those edits only drop deleted STA-107 test files from sources or put their citations in the past tense. Searched these four notes for the deleted test paths: none cite them. Not re-read against the code."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-107-cut-slow-survivors"
+  at: "2026-12-01T16:56:34.033871Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board, catalog-search-index, live-events and run-outcome-classification changed. Those edits only drop deleted STA-107 test files from sources or put their citations in the past tense. Searched these four notes for the deleted test paths: none cite them. Not re-read against the code."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/sta-107-cut-slow-survivors"
+  at: "2026-12-01T16:56:34.033871Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board, catalog-search-index, live-events and run-outcome-classification changed. Those edits only drop deleted STA-107 test files from sources or put their citations in the past tense. Searched these four notes for the deleted test paths: none cite them. Not re-read against the code."

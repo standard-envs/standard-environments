@@ -22,7 +22,7 @@ from campaigns_api_support import ADMIN, _bench, _other_run, _start
 from run_groups_api_support import USER
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_round_completion_api import OTHER
-from test_transaction_lock_order import _deadlocks, _waits_on_a_lock
+from transaction_lock_order_support import _deadlocks, _waits_on_a_lock
 
 from ge_api.db import session as db_session
 from ge_api.db.tables import (

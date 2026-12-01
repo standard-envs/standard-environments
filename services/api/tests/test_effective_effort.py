@@ -12,9 +12,9 @@ from analyze_board_support import _boards
 from custom_benchmark_leaderboard_support import _launch, _read
 from custom_benchmark_rounds_api_support import FINISHED, OWNER, _benchmark, _trial
 from leaderboard_model_groups_support import _body, _group, _settings, _setup_row, _url
+from payload_key_writers_support import SUMMARY as RETAINED
 from test_attempt_outcome_backfill_replacements import _batch_job
 from test_attempt_outcome_ingest import _trial_result
-from test_payload_key_writers import SUMMARY as RETAINED
 
 from ge_api.db.tables import ConfigurationObservedEfforts, Job, Trial
 from ge_api.services import results

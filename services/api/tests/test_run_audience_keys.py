@@ -17,9 +17,9 @@ from custom_benchmark_rounds_api_support import (
     _slot_revision,
     _trial,
 )
+from shared_job_walk_up_support import _lineage, _walked
 from skill2env_support import add_generation, stamp_historical_unapproved_tasks
 from sqlalchemy.dialects import postgresql
-from test_shared_job_walk_up import _lineage, _walked
 
 from ge_api.db.tables import (
     CustomBenchmarkTask,

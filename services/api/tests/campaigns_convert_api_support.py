@@ -8,7 +8,7 @@ import sqlalchemy as sa
 from campaigns_api_support import _cells, _range
 from campaigns_custom_api_support import _publish
 from custom_benchmark_publishing_support import _awaiting_review
-from test_private_round_completion_api import (
+from private_round_completion_api_support import (
     _newer_version,
     _private_source,
     _standard_url,

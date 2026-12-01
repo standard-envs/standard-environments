@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from analyses_api_support import OWNER, _custom_run_group
+from round_identity_migration_support import _alembic
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_plugin_runs_api import (
     ADMIN,
@@ -25,7 +26,6 @@ from test_plugin_runs_api import _catalog_admits_the_model as _catalog_admits_th
 from test_plugin_runs_api import (
     _deployment_has_its_gateway as _deployment_has_its_gateway,
 )
-from test_round_identity_migration import _alembic
 
 from ge_api.db.tables import (
     Analysis,

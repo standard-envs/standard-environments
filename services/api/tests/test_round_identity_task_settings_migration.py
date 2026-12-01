@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_round_identity_migration import (
+from round_identity_migration_support import (
     API_ROOT,
     _alembic,
     _dataset,

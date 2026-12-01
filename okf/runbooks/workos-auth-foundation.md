@@ -302,7 +302,7 @@ Protected signed downloads require their own later review. The one provider even
 Focused backend suites: `packages/ge-core/tests/test_oidc_identity.py`,
 `packages/ge-core/tests/test_config_factory.py`,
 `packages/ge-core/tests/test_queue_and_identity.py`,
-`services/api/tests/test_workos_identity.py`, and worker shutdown tests. Every test
+and worker shutdown tests (STA-107 deleted `services/api/tests/test_workos_identity.py`). Every test
 process uses its own `GE_API_TEST_DATABASE_URL`; temporary committing-test databases
 are cloned from a migrated `<base>_tpl_<migrations hash>` template owned by that
 isolated base (rebuilt when any migration changes) and removed by the fixture.

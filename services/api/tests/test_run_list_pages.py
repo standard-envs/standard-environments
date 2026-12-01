@@ -18,9 +18,9 @@ from benchmark_sharing_execution_support import _grant
 from custom_benchmark_rounds_api_support import ADMIN, OWNER, STRANGER
 from custom_benchmarks_api_support import _benchmark_with_forks
 from dataset_reads_api_support import _member, _publication, _run
+from runs_surface_support import visitors  # noqa: F401 -- a fixture
 from test_run_audience_keys import STATES, VIEWERS, _grant_state
 from test_run_list_rows import _asked, _parity_corpus, _runs, _stored
-from test_runs_surface import visitors  # noqa: F401 -- a fixture
 
 from ge_api.db.tables import JobSubmission, RunListRow, RunListState, Trial
 from ge_api.db.tables.jobs import ADDITIONAL_GRADING

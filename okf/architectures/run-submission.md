@@ -4241,7 +4241,7 @@ with the requested family it is listed under: the live side by `run_family`, the
 the row's `family:` keys. When the two sets differ (`_moving`), the whole read is the live
 queries' and logs `run_list_live_read reason=pending`, so a run submitted after the build,
 purged, made private, finishing, moving into or out of a filter, or returned from a fork to its
-parent's history is listed or left out at once, total included (`test_run_list_waiting.py`).
+parent's history is listed or left out at once, total included (`test_run_list_waiting.py`, deleted in STA-107).
 Both directions of the comparison read the same materialized sets. On 2026-11-27,
 this cut the local by-tasks build check from 11.3 s to 0.4 s. PostgreSQL's JIT was
 compiling each input twice, even when the unfinished build skipped them.
@@ -4329,10 +4329,10 @@ answers it (PR 2210 review, 2026-11-18). A trial that does not count is in neith
 its run still serves from the rows. In production (census of 2026-11-18: 16
 benchmarks, 519 families, 477 with a graded run) no run holds a counted trial some reader of the
 run cannot read, so no family answers live today; the rule stays for when one does.
-`test_task_graded_counts_readers.py` holds the figures: nine families, four readers (owner,
+`test_task_graded_counts_readers.py` held the figures until STA-107 deleted it: nine families, four readers (owner,
 grantee, stranger, operator) and a visitor, counts written by hand, run on the live statement
 and on the rows. The ninth family is a private-evidence run with no submitter. No key reaches
-it, so its row is stored as open and no reader counts it. The same file holds the waiting-ask
+it, so its row is stored as open and no reader counts it. The same file held the waiting-ask
 cases (a run that stays graded, and one that leaves the graded set, which logs `pending`) and
 compares the rows' counts with the live statement for every viewer and share state over the
 `test_run_audience_keys` corpus, where it pins the two live-checked runs' open counts by hand.

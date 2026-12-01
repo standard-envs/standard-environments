@@ -1076,7 +1076,7 @@ async def calculate_runs(
             "counted_trials": len(held_counted),
             # Review finding (pre-push, an empty `reach` opens every trial) shown
             # invalid: a run no key reaches is read by no viewer, so no count has it;
-            # held by the `unreachable` family of
+            # held by the `unreachable` family of the STA-107-deleted
             # `test_task_graded_counts_readers.py`.
             "counted_trials_open": sum(
                 held is None or reach <= held for held in held_counted
