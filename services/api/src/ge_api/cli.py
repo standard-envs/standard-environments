@@ -1772,11 +1772,11 @@ async def _ensure_user(session: AsyncSession, user_id: str) -> Principal:
     existing = await session.scalar(sa.select(User).where(User.user_id == user_id))
     # No name is made from the id: a page reads an account without one as "Unnamed".
     if existing is None:
-        from ge_api.services.account_profile import write_account_profile
+        from ge_api.services.account_profile import ensure_account_profile
 
         session.add(User(user_id=user_id, role=Role.ADMIN))
         await session.flush()
-        await write_account_profile(session, user_id, create=True)
+        await ensure_account_profile(session, user_id)
         return Principal(user_id=user_id, role=Role.ADMIN)
     # An old "<id> (import)" name is read as stored: nobody has used the CLI, and no
     # production account carries one, so no backfill is needed.

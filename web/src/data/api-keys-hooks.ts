@@ -57,7 +57,7 @@ export function useApiKeys(userId: string) {
   const base = rows ? rows.map(/** One key row in the page's shape. */ (row) => apiKeyFromZero(row, keyPrefix)) : rest.data;
   // A create or revoke answer stays shown until its commit reaches the replica or its one shot ends.
   const writes = usePendingWrites<ApiKey[] | undefined>(apiKeysWriteKey(userId), rows);
-  const data = expired ? rest.data : applyPending(base, writes);
+  const data = expired ? applyPending(rest.data ?? base, writes) : applyPending(base, writes);
   return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest)), data };
 }
 
@@ -131,7 +131,7 @@ export function useRecordGatewayCalls(userId: string) {
   });
   const fromZero = held !== undefined;
   const writes = usePendingWrites<boolean | undefined>(recordWriteKey(userId), zero);
-  const data = expired ? rest.data : applyPending(held ?? rest.data, writes);
+  const data = expired ? applyPending(rest.data ?? held, writes) : applyPending(held ?? rest.data, writes);
   return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest)), data };
 }
 

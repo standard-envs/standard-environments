@@ -79,7 +79,12 @@ async def test_the_token_route_refuses_an_api_key_principal(client, api_app):
         display_name="Dev Contributor",
         profile_complete=True,
     )
-    api_app.dependency_overrides[get_current_user] = lambda: principal
+
+    def principal_for_route():
+        """The verified principal an API key would resolve to."""
+        return principal
+
+    api_app.dependency_overrides[get_current_user] = principal_for_route
     try:
         response = await client.post(
             "/sync/token", headers={"authorization": "Bearer ge-sk-valid"}

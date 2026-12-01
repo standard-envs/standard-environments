@@ -84,10 +84,10 @@ async def seed_identities(session: AsyncSession) -> None:
         )
         .on_conflict_do_nothing()
     )
-    from ge_api.services.account_profile import write_account_profile
+    from ge_api.services.account_profile import ensure_account_profile
 
     for fixture in DEFAULT_FIXTURES:
-        await write_account_profile(session, fixture.user_id, create=True)
+        await ensure_account_profile(session, fixture.user_id)
     await session.execute(
         insert(UserCapability)
         .values(

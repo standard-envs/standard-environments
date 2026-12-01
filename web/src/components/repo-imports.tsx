@@ -45,8 +45,8 @@ export const repoSourcesWriteKey = (userId: string) => `repo-sources:${userId}`;
  * keeps the source id but changes the installation, so the id alone is not the write. */
 export function repoSourceMatches(row: unknown, source: RepoSource): boolean {
   if (!row || typeof row !== "object") return false;
-  const replica = row as { sourceId?: string; installationId?: number; fullName?: string;
-    defaultBranch?: string; manifestPath?: string };
+  const replica = row as Partial<Pick<ZeroRepoSource, "sourceId" | "installationId" | "fullName"
+    | "defaultBranch" | "manifestPath">>;
   return replica.sourceId === source.source_id
     && replica.installationId === source.installation_id
     && replica.fullName === source.full_name
@@ -155,7 +155,7 @@ export function useRepoSources(enabled = true) {
   const base = rows ? rows.map(repoSourceFromZero) : rest.data;
   // A connect or remove answer stays shown until its commit reaches the replica or its one shot ends.
   const writes = usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey(identity.userId), rows);
-  const data = expired ? rest.data : applyPending(base, writes);
+  const data = expired ? applyPending(rest.data ?? base, writes) : applyPending(base, writes);
   return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest)), data };
 }
 

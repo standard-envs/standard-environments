@@ -96,14 +96,12 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
   const remove = useMutation({
     mutationFn: () => removeRepoSource(source.source_id),
     onMutate: /** The request's start order, so a late answer cannot win. */ () => ({ sequence: nextWriteSequence() }),
-    onSuccess: (_done, _vars, context) => {
+    onSuccess: /** Drop the removed row until the replica confirms it. */ (_done, _vars, context) => {
       addPendingWrite(repoSourcesWriteKey(identity.userId), {
         subject: `source:${source.source_id}`,
         sequence: context?.sequence,
-        kind: "remove",
         apply: /** Drop the removed source from the rows shown. */ (base: RepoSource[] | undefined) => (base ?? []).filter((each) => each.source_id !== source.source_id),
-        matches: /** Whether the replica no longer lists the source. */ (replica) => Array.isArray(replica)
-          && replica.every((row) => (row as {sourceId?: string}).sourceId !== source.source_id),
+        matches: /** The one shot is the evidence; a stale snapshot may predate the delete. */ () => false,
       });
       return Promise.all([
         queryClient.invalidateQueries({ queryKey: ["repo-sources"] }),
@@ -269,8 +267,7 @@ export function Repositories() {
         addPendingWrite(repoSourcesWriteKey(userId), {
           subject: `source:${source.source_id}`,
           sequence,
-          kind: "add",
-          apply: /** Add the connected source to the rows shown. */ (base: RepoSource[] | undefined) => [source,
+            apply: /** Add the connected source to the rows shown. */ (base: RepoSource[] | undefined) => [source,
             ...(base ?? []).filter((each) => each.source_id !== source.source_id)],
           matches: /** Whether the replica holds this write's fields. */ (replica) => Array.isArray(replica)
             && replica.some((row) => repoSourceMatches(row, source)),

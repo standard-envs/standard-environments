@@ -84,7 +84,7 @@ it("keeps a repository write until the replica carries its fields", /** A stale 
       Array.isArray(replica) && replica.some((row) => repoSourceMatches(row, updated)),
   };
   addPendingWrite(repoSourcesWriteKey("alice"), write);
-  const { result, rerender } = renderHook(({ rows }) => usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey("alice"), rows), {
+  const { result, rerender } = renderHook(/** Render the pending-write view for a replica snapshot. */ ({ rows }) => usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey("alice"), rows), {
     initialProps: { rows: stale },
   });
   expect(result.current).toHaveLength(1);

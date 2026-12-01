@@ -10,8 +10,6 @@ export type PendingWrite<T> = {
   readonly subject?: string;
   /** The order the caller started the request in, so a late answer cannot win. */
   readonly sequence?: number;
-  /** Add or remove, so a remove can wait for the add it supersedes. */
-  readonly kind?: "add" | "remove";
 };
 
 /** Why the override has to end: a write this replica never receives would pin its answer
@@ -21,6 +19,7 @@ export const PENDING_WRITE_MS = 10_000;
 const pending = new Map<string, PendingWrite<unknown>[]>();
 const timers = new Map<PendingWrite<unknown>, ReturnType<typeof setTimeout>>();
 const expired = new Set<string>();
+const watermarks = new Map<string, Map<string, number>>();
 const listeners = new Set<() => void>();
 const EMPTY: readonly PendingWrite<never>[] = [];
 let nextSequence = 0;
@@ -58,24 +57,26 @@ function forget(key: string, write: PendingWrite<unknown>, expiredWrite = false)
 /** Keep a write's answer shown until the replica matches it or its one shot ends; the one
  * shot starts here, at the write's answer, and is never re-armed. */
 export function addPendingWrite<T>(key: string, write: PendingWrite<T>): void {
-  expired.delete(key);
   const stored = write as PendingWrite<unknown>;
-  const current = (pending.get(key) ?? []).find((old) => write.subject && old.subject === write.subject);
-  // A response that lost the race with a later-started write must not resurrect it.
-  if (current?.sequence !== undefined && stored.sequence !== undefined && stored.sequence < current.sequence) return;
-  // A remove that replaces an add waits for its deadline: absence may predate the add.
-  const keptWrite = current?.kind === "add" && stored.kind === "remove"
-    ? { ...stored, matches: /** Hold until the one shot ends. */ () => false }
-    : stored;
+  const subject = stored.subject;
+  const watermark = subject === undefined ? undefined : watermarks.get(key)?.get(subject);
+  // A response that lost the race with a later-started write must not resurrect it, even
+  // after the later write has matched or expired and left the pending list.
+  if (watermark !== undefined && stored.sequence !== undefined && stored.sequence < watermark) return;
+  if (subject !== undefined && stored.sequence !== undefined) {
+    const held = watermarks.get(key) ?? new Map<string, number>();
+    held.set(subject, Math.max(watermark ?? 0, stored.sequence));
+    watermarks.set(key, held);
+  }
   const kept = (pending.get(key) ?? []).filter((old) => {
-    if (!write.subject || old.subject !== write.subject) return true;
+    if (!subject || old.subject !== subject) return true;
     const timer = timers.get(old);
     if (timer) clearTimeout(timer);
     timers.delete(old);
     return false;
   });
-  pending.set(key, [...kept, keptWrite]);
-  timers.set(keptWrite, setTimeout(/** End the write's one shot. */ () => forget(key, keptWrite, true), PENDING_WRITE_MS));
+  pending.set(key, [...kept, stored]);
+  timers.set(stored, setTimeout(/** End the write's one shot. */ () => forget(key, stored, true), PENDING_WRITE_MS));
   emit();
 }
 
@@ -99,7 +100,8 @@ export function pendingWrites<T>(key: string): readonly PendingWrite<T>[] {
 
 /** Drop pending writes, all of them or one key's, with their timers; tests use this between cases. */
 export function clearPendingWrites(key?: string): void {
-  for (const target of key === undefined ? [...pending.keys()] : [key]) {
+  const targets = key === undefined ? new Set([...pending.keys(), ...expired]) : new Set([key]);
+  for (const target of targets) {
     for (const write of pending.get(target) ?? []) {
       const timer = timers.get(write);
       if (timer) clearTimeout(timer);
@@ -107,6 +109,7 @@ export function clearPendingWrites(key?: string): void {
     }
     pending.delete(target);
     expired.delete(target);
+    watermarks.delete(target);
   }
   emit();
 }

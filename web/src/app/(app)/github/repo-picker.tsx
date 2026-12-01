@@ -108,7 +108,6 @@ export function RepoPicker({
       addPendingWrite(repoSourcesWriteKey(identity.userId), {
         subject: `source:${source.source_id}`,
         sequence,
-        kind: "add",
         apply: /** Add the connected source to the rows shown. */ (base: RepoSource[] | undefined) => [source,
           ...(base ?? []).filter((each) => each.source_id !== source.source_id)],
         matches: /** Whether the replica holds this write's fields. */ (replica) => Array.isArray(replica)

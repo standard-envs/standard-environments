@@ -22,7 +22,7 @@ vi.mock("@/lib/zero-reads", async (importOriginal) => ({
 }));
 
 import { apiKeysWriteKey, useApiKeys, useCreateApiKey, useRecordGatewayCalls, useRevokeApiKey, useSaveRecordGatewayCalls } from "./api-keys-hooks";
-import { useProfile, useWriteProfile } from "./profile-hooks";
+import { profileWriteKey, useProfile, useWriteProfile } from "./profile-hooks";
 
 /** The query client each test can write a save answer into. */
 let client: QueryClient;
@@ -95,6 +95,10 @@ it("shows a profile save's answer until the replica row catches up", /** The wri
   await waitFor(() => expect(read.result.current.data?.firstName).toBe("Alice"));
   write.result.current.mutate({ firstName: "Saved", lastName: "A", githubUsername: "", linkedinUrl: "", websiteUrl: "" });
   await waitFor(() => expect(read.result.current.data?.firstName).toBe("Saved"));
+  replica.profile = { ...PROFILE, firstName: "Saved", githubUsername: null };
+  read.rerender();
+  await waitFor(() => expect(pendingWrites(profileWriteKey("alice"))).toHaveLength(0));
+  expect(read.result.current.data?.firstName).toBe("Saved");
 });
 
 it("shows a created key until the replica catches up, and keeps the replica's prefix", /** A created key joins the replica list once. */ async () => {
@@ -149,7 +153,7 @@ it("keeps a key hidden when its create reaches the replica after its revoke", /*
   replica.keys = [KEY];
   const created = { prefix: "newkey", userId: "alice", label: "new", createdAt: 1_700_000_000_000,
     lastUsedAt: null, expiresAt: null, revokedAt: null };
-  const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => init?.method === "DELETE"
+  const fetchMock = vi.fn(/** Answer the create or revoke call. */ async (_url: string, init?: RequestInit) => init?.method === "DELETE"
     ? new Response(null, { status: 204 })
     : Response.json({
         key: "ge-sk-new.secret",

@@ -21,7 +21,10 @@ from ge_api.db.tables.identity import (
     UserCapability,
 )
 from ge_api.profile_schemas import profile_complete
-from ge_api.services.account_profile import write_account_profile
+from ge_api.services.account_profile import (
+    ensure_account_profile,
+    write_account_profile,
+)
 from ge_api.services.identity_lifecycle import identity_lock, lock_user_identities
 from ge_api.services.workos_users import WorkOSUser, WorkOSUsers
 from ge_core.models.user import ContributorStatus
@@ -78,7 +81,7 @@ async def _create_identity(
         ]
     )
     await session.flush()
-    await write_account_profile(session, user.user_id, create=True)
+    await ensure_account_profile(session, user.user_id)
     return user
 
 

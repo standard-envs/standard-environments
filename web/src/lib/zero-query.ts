@@ -4,12 +4,12 @@ import type { UseQueryResult } from "@tanstack/react-query";
  * REST while rows are shown, and its own status before that. */
 export function zeroQueryStatus(
   fromZero: boolean,
-  rest: Pick<UseQueryResult, "isPending" | "isError" | "error">,
+  rest: Pick<UseQueryResult, "isPending" | "isLoading" | "isError" | "error">,
 ): { isPending: boolean; isLoading: boolean; isError: boolean; error: Error | null } {
   const pending = !fromZero && rest.isPending;
   return {
     isPending: pending,
-    isLoading: pending,
+    isLoading: !fromZero && rest.isLoading,
     isError: !fromZero && rest.isError,
     error: fromZero ? null : rest.error,
   };

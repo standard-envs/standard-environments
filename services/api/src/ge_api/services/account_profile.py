@@ -69,19 +69,11 @@ async def write_account_profile(
     linkedin_url: str | None | _Unset = _UNSET,
     website_url: str | None | _Unset = _UNSET,
     record_gateway_calls: bool | _Unset = _UNSET,
-    create: bool = False,
 ) -> None:
     """Upsert the owner's projection row in the caller's transaction; the one writer.
 
     `create` inserts an empty row; a later call names only the columns it changes.
     """
-    if create:
-        await session.execute(
-            pg_insert(AccountProfileRow)
-            .values(user_id=user_id)
-            .on_conflict_do_nothing(index_elements=[AccountProfileRow.user_id])
-        )
-        return
     values = account_profile_values(
         first_name=first_name,
         last_name=last_name,
@@ -104,4 +96,13 @@ async def write_account_profile(
             index_elements=[AccountProfileRow.user_id],
             set_={key: getattr(statement.excluded, key) for key in values},
         )
+    )
+
+
+async def ensure_account_profile(session: AsyncSession, user_id: str) -> None:
+    """Insert the owner's empty projection row, if it has none yet."""
+    await session.execute(
+        pg_insert(AccountProfileRow)
+        .values(user_id=user_id)
+        .on_conflict_do_nothing(index_elements=[AccountProfileRow.user_id])
     )

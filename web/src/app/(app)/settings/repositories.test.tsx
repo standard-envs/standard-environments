@@ -526,7 +526,7 @@ describe("Repositories", () => {
     let adds = 0;
     routes({
       [`GET ${apiUrl("/repo-sources")}`]: () => response([]),
-      [`GET ${apiUrl(`/repo-sources/${sourceWire.source_id}/manifest`)}`]: () =>
+      [`GET ${apiUrl(`/repo-sources/${sourceWire.source_id}/manifest`)}`]: /** The new row's missing manifest. */ () =>
         response({
           status: "missing",
           commit: null,

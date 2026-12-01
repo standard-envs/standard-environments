@@ -56,7 +56,7 @@ export function useProfile(userId: string, owner: ProfileOwner) {
   const base = row ? profileFromZero(row, owner) : rest.data;
   // A save's answer stays shown until its commit reaches the replica or its one shot ends.
   const writes = usePendingWrites<Profile | undefined>(profileWriteKey(userId), row);
-  const data = expired ? rest.data : applyPending(base, writes);
+  const data = expired ? applyPending(rest.data ?? base, writes) : applyPending(base, writes);
   return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest)), data };
 }
 
@@ -65,7 +65,9 @@ export function useWriteProfile(userId: string) {
   return useMutation({
     mutationFn: /** Save through REST; the replica row follows from its commit. */ (draft: ProfileDraft) => writeProfile(draft),
     onMutate: /** The request's start order, so a late answer cannot win. */ () => ({ sequence: nextWriteSequence() }),
-    onSuccess: /** Keep the save answer until its commit reaches the replica. */ (profile: Profile, _draft, context) => {
+    onSuccess: /** Keep the save answer until its commit reaches the replica. */ async (profile: Profile, _draft, context) => {
+      // A REST read still in flight may predate the save; cancelled, it cannot land over it.
+      await queryClient.cancelQueries({ queryKey: profileKeys.own(userId) });
       // The replica's row is the read; the cached answer is the REST fallback. The pending
       // write keeps the saved values visible until the row shows that commit.
       addPendingWrite<Profile | undefined>(profileWriteKey(userId), {
