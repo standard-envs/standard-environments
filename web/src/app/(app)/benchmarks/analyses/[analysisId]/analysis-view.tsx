@@ -22,6 +22,7 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useAnalysisFiles } from "@/data/analysis-files-hooks";
 import { analysesQuery, analysisSummaryQuery } from "@/data/analysis-queries";
 import { displayModelName } from "@/lib/self-hosted";
+import { taskPageHref } from "@/lib/task-links";
 import { formatViewerDate } from "@/lib/utils";
 
 /** The target an analysis read, as the list routes name it. */
@@ -49,8 +50,9 @@ function modelRoleLabel(targetKind: AnalysisDetail["targetKind"]): string {
 /** Link back to the evaluated task (and exact job for single-job analyses), or /tasks. */
 function taskBackHref(detail: AnalysisDetail): string {
   if (!detail.taskId) return "/tasks";
-  if (detail.jobIds.length === 1) return `/tasks/${detail.taskId}?job=${detail.jobIds[0]}`;
-  return `/tasks/${detail.taskId}`;
+  return detail.jobIds.length === 1
+    ? taskPageHref(detail.taskId, { job: detail.jobIds[0] })
+    : taskPageHref(detail.taskId);
 }
 
 /** The header's link back, title and what the analysis read, per target kind. */

@@ -24,6 +24,10 @@ from ge_core.ports.identity import Principal
 
 __all__ = ["JobsTargetContext", "jobs_target_context"]
 
+# Cap detail-read fan-out so an unbounded target list cannot exhaust DB/API resources.
+_MAX_TARGET_CONTEXT_JOBS = 200
+_MAX_TARGET_CONTEXT_TRIALS = 500
+
 
 @dataclass(frozen=True)
 class JobsTargetContext:
@@ -42,15 +46,25 @@ def _sole_value[T](values: set[T | None]) -> T | None:
     return next(iter(values))
 
 
-def _qualified_trial_model(
-    model_provider: str | None, model_name: str | None
-) -> str | None:
-    """Qualify a bare trial model with its provider to match Harbor config strings."""
-    if not model_name:
-        return None
-    if model_provider and "/" not in model_name:
-        return f"{model_provider}/{model_name}"
-    return model_name
+def _non_empty_str(value: Any) -> str | None:
+    """Return *value* when it is a non-empty string, otherwise None."""
+    return value if isinstance(value, str) and value else None
+
+
+def _add_uniform[T](
+    values: set[T | None],
+    total: int,
+    non_null: int,
+    distinct: int,
+    sole: T | None,
+) -> None:
+    """Add *sole* when every trial agrees, else mark the set as mixed or absent."""
+    if total == 0:
+        return
+    if non_null == total and distinct == 1 and sole is not None:
+        values.add(sole)
+    else:
+        values.add(None)
 
 
 def _collect_config_agents(
@@ -58,15 +72,70 @@ def _collect_config_agents(
     agents: set[str | None],
     models: set[str | None],
 ) -> None:
-    """Collect agent names and model strings from a pre-ingest Harbor config."""
+    """Collect validated agent and model strings from a pre-ingest Harbor config."""
     configured = config_agent_entries(config if isinstance(config, dict) else None)
     if not configured:
         agents.add(None)
         models.add(None)
         return
     for entry in configured:
-        agents.add(entry.get("name") or None)
-        models.add(entry.get("model_name") or None)
+        agents.add(_non_empty_str(entry.get("name")))
+        models.add(_non_empty_str(entry.get("model_name")))
+
+
+def _trial_summary_query(
+    principal: Principal,
+    job_ids: Sequence[UUID],
+    trial_ids: Sequence[UUID],
+) -> sa.Select[Any]:
+    """Build a single-row SQL aggregate over targeted trials and their access checks."""
+    task_id_text = sa.cast(Trial.task_id, sa.String)
+    task_name_val = sa.func.nullif(Trial.task_name, "")
+    agent_val = sa.func.nullif(Trial.agent_name, "")
+    qualified_model_val = sa.case(
+        (sa.or_(Trial.model_name.is_(None), Trial.model_name == ""), None),
+        (
+            sa.and_(
+                Trial.model_provider.is_not(None),
+                Trial.model_provider != "",
+                sa.not_(Trial.model_name.contains("/")),
+            ),
+            Trial.model_provider + "/" + Trial.model_name,
+        ),
+        else_=Trial.model_name,
+    )
+    hidden_task = sa.and_(
+        Trial.task_id.is_not(None),
+        ~sa.exists()
+        .where(Task.task_id == Trial.task_id, visible_to(principal))
+        .correlate(Trial),
+    )
+    stmt = sa.select(
+        sa.func.count().label("trial_count"),
+        sa.func.count(sa.distinct(Trial.trial_id)).label("distinct_trials"),
+        sa.func.count(sa.distinct(Trial.job_id)).label("distinct_jobs"),
+        sa.func.coalesce(
+            sa.func.sum(sa.case((trial_readable_to(principal), 0), else_=1)), 0
+        ).label("unreadable_trials"),
+        sa.func.coalesce(sa.func.sum(sa.case((hidden_task, 1), else_=0)), 0).label(
+            "hidden_task_trials"
+        ),
+        sa.func.count(Trial.task_id).label("task_id_non_null"),
+        sa.func.count(sa.distinct(Trial.task_id)).label("task_id_distinct"),
+        sa.func.min(task_id_text).label("task_id_min"),
+        sa.func.count(task_name_val).label("task_name_non_null"),
+        sa.func.count(sa.distinct(task_name_val)).label("task_name_distinct"),
+        sa.func.min(task_name_val).label("task_name_min"),
+        sa.func.count(agent_val).label("agent_non_null"),
+        sa.func.count(sa.distinct(agent_val)).label("agent_distinct"),
+        sa.func.min(agent_val).label("agent_min"),
+        sa.func.count(qualified_model_val).label("model_non_null"),
+        sa.func.count(sa.distinct(qualified_model_val)).label("model_distinct"),
+        sa.func.min(qualified_model_val).label("model_min"),
+    )
+    if trial_ids:
+        return stmt.where(Trial.job_id.in_(job_ids), Trial.trial_id.in_(trial_ids))
+    return stmt.where(Trial.job_id.in_(job_ids))
 
 
 async def jobs_target_context(
@@ -77,7 +146,13 @@ async def jobs_target_context(
 ) -> JobsTargetContext:
     """Resolve the shared task and evaluated config when *principal* may read every
     targeted job, trial and task; returns nulls otherwise."""
-    if not job_ids:
+    unique_job_ids = list(dict.fromkeys(job_ids))
+    unique_trial_ids = list(dict.fromkeys(trial_ids))
+    if (
+        not unique_job_ids
+        or len(unique_job_ids) > _MAX_TARGET_CONTEXT_JOBS
+        or len(unique_trial_ids) > _MAX_TARGET_CONTEXT_TRIALS
+    ):
         return JobsTargetContext()
 
     readable_job = sa.and_(
@@ -94,69 +169,50 @@ async def jobs_target_context(
                 JobSubmission.job_id,
                 JobSubmission.task_id,
                 JobSubmission.harbor_job_config,
-            ).where(JobSubmission.job_id.in_(job_ids), readable_job)
+            ).where(JobSubmission.job_id.in_(unique_job_ids), readable_job)
         )
     ).all()
     jobs_by_id = {row[0]: row for row in job_rows}
-    if len(jobs_by_id) < len(set(job_ids)):
+    if len(jobs_by_id) < len(unique_job_ids):
         return JobsTargetContext()
 
-    stmt = sa.select(
-        Trial.trial_id,
-        Trial.job_id,
-        Trial.task_id,
-        Trial.task_name,
-        Trial.agent_name,
-        Trial.model_name,
-        Trial.model_provider,
-        trial_readable_to(principal).label("trial_readable"),
-    )
-    if trial_ids:
-        stmt = stmt.where(Trial.job_id.in_(job_ids), Trial.trial_id.in_(trial_ids))
-    else:
-        stmt = stmt.where(Trial.job_id.in_(job_ids))
-    trial_rows = (await session.execute(stmt)).all()
+    summary = (
+        await session.execute(
+            _trial_summary_query(principal, unique_job_ids, unique_trial_ids)
+        )
+    ).one()
+    (
+        trial_count,
+        distinct_trials,
+        distinct_jobs,
+        unreadable_trials,
+        hidden_task_trials,
+        task_id_non_null,
+        task_id_distinct,
+        task_id_min,
+        task_name_non_null,
+        task_name_distinct,
+        task_name_min,
+        agent_non_null,
+        agent_distinct,
+        agent_min,
+        model_non_null,
+        model_distinct,
+        model_min,
+    ) = summary
 
-    task_ids: set[UUID | None] = set()
-    task_names: set[str | None] = set()
-    agents: set[str | None] = set()
-    models: set[str | None] = set()
-    seen_jobs: set[UUID] = set()
-    seen_trials: set[UUID] = set()
-    referenced_task_ids: set[UUID] = {
-        task_id for _, task_id, _ in job_rows if task_id is not None
-    }
-
-    for (
-        trial_id,
-        job_id,
-        task_id,
-        task_name,
-        agent_name,
-        model_name,
-        model_provider,
-        trial_readable,
-    ) in trial_rows:
-        if not trial_readable:
-            return JobsTargetContext()
-        seen_trials.add(trial_id)
-        seen_jobs.add(job_id)
-        task_ids.add(task_id)
-        if task_id is not None:
-            referenced_task_ids.add(task_id)
-        task_names.add(task_name or None)
-        agents.add(agent_name or None)
-        models.add(_qualified_trial_model(model_provider, model_name))
-
-    if trial_ids and len(seen_trials) < len(set(trial_ids)):
+    if unreadable_trials > 0 or hidden_task_trials > 0:
+        return JobsTargetContext()
+    if unique_trial_ids and distinct_trials < len(unique_trial_ids):
         return JobsTargetContext()
 
+    job_task_ids = {task_id for _, task_id, _ in job_rows if task_id is not None}
     visible_tasks: dict[UUID, str | None] = {}
-    if referenced_task_ids:
+    if job_task_ids:
         visible_rows = (
             await session.execute(
                 sa.select(Task.task_id, Task.org, Task.name).where(
-                    Task.task_id.in_(referenced_task_ids),
+                    Task.task_id.in_(job_task_ids),
                     visible_to(principal),
                 )
             )
@@ -165,14 +221,41 @@ async def jobs_target_context(
             task_id: f"{org}/{name}" if org and name else None
             for task_id, org, name in visible_rows
         }
-        if len(visible_tasks) < len(referenced_task_ids):
+        if len(visible_tasks) < len(job_task_ids):
             return JobsTargetContext()
 
-    missing_jobs = (
-        [job_id for job_id in job_ids if job_id not in seen_jobs]
-        if not trial_ids
-        else []
+    task_ids: set[UUID | None] = set()
+    task_names: set[str | None] = set()
+    agents: set[str | None] = set()
+    models: set[str | None] = set()
+
+    sole_task_id = UUID(str(task_id_min)) if task_id_min is not None else None
+    _add_uniform(
+        task_ids, trial_count, task_id_non_null, task_id_distinct, sole_task_id
     )
+    _add_uniform(
+        task_names, trial_count, task_name_non_null, task_name_distinct, task_name_min
+    )
+    _add_uniform(agents, trial_count, agent_non_null, agent_distinct, agent_min)
+    _add_uniform(models, trial_count, model_non_null, model_distinct, model_min)
+
+    missing_jobs: list[UUID] = []
+    if not unique_trial_ids and distinct_jobs < len(jobs_by_id):
+        if trial_count == 0:
+            missing_jobs = unique_job_ids
+        else:
+            seen_job_rows = (
+                await session.execute(
+                    sa.select(Trial.job_id)
+                    .where(Trial.job_id.in_(unique_job_ids))
+                    .distinct()
+                )
+            ).all()
+            seen_jobs = {row[0] for row in seen_job_rows}
+            missing_jobs = [
+                job_id for job_id in unique_job_ids if job_id not in seen_jobs
+            ]
+
     for job_id in missing_jobs:
         _, task_id, config = jobs_by_id[job_id]
         task_ids.add(task_id)
