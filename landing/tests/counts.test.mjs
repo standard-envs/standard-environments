@@ -1,5 +1,4 @@
 // The landing page's counts: the Worker reads the KV key the API writes, or serves the page as built.
-// Test callbacks take no docstring: the test title says what each does.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";

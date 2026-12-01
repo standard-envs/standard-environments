@@ -1,5 +1,4 @@
 // Index, topic pages, feed, article and lab-note pages, built from fixture content.
-// Test and hook callbacks (test, it, afterEach) take no docstring: the test title, or the hook, says what they do.
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
