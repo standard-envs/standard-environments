@@ -33,3 +33,10 @@
   status: pass
   method: "read against code"
   details: "Read the registry-check bullet against scripts/terraform_roots.py after the round-1 #3082 fixes: per-substitution heredoc queues, decoded $'...' marker escapes, # glued to an escape or closed substitution, keyword-in-command-position case detection, escaped backticks in quotes inside backticks, and IO numbers that must touch their operator."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup-3"
+  at: "2026-12-01T06:52:09.925187Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Read the read-loop clause against _read_names after round 2 on #3082: a -d delimiter of newline (decoded from $'\\n') reads whole lines, other -d values give no root, and read -a NAME names both NAME and NAME[0]."

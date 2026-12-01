@@ -48,7 +48,9 @@ READ_LOOP = re.compile(r"\bwhile\b.*?\bread\b(.*)")
 #: A variable or array element `read` assigns.
 READ_NAME = re.compile(r"[A-Za-z_]\w*(?:\[[^]]*\])?")
 #: `read` options whose next word is their argument rather than a variable.
-READ_ARGUMENT = set("dinNptu")
+READ_ARGUMENT = set("adinNptu")
+#: A `$'...'` string, whose escapes bash decodes.
+ANSI_C = re.compile(r"\$'((?:\\.|[^'\\])*)'")
 #: A redirection's descriptor number, which must touch its operator (`2>`, not `2 >`).
 IO_NUMBER = re.compile(r"(?<!\S)(\d+)(?=[<>])")
 DONE = re.compile(r"^\s*done\b\s*(?:<\s*(\S+))?")
@@ -222,10 +224,13 @@ def _commands(run: str) -> list[str]:
 def _unquote(part: re.Match[str]) -> str:
     """One quoted part of a word as bash reads it, with `$'...'` escapes decoded."""
     ansi, *rest = part.groups()
-    if ansi is None:
-        return "".join(filter(None, rest))
-    ansi = ansi.replace("\\e", "\\x1b").replace("\\E", "\\x1b")
-    return codecs.decode(ansi, "unicode_escape", "backslashreplace")
+    return "".join(filter(None, rest)) if ansi is None else _ansi_c(ansi)
+
+
+def _ansi_c(text: str) -> str:
+    """The text of a `$'...'` string with its escapes (`\\x4f`, `\\n`) decoded."""
+    text = text.replace("\\e", "\\x1b").replace("\\E", "\\x1b")
+    return codecs.decode(text, "unicode_escape", "backslashreplace")
 
 
 def _starts_command(code: str) -> bool:
@@ -263,6 +268,8 @@ def _read_names(opener: re.Match[str] | None) -> set[str]:
     # A descriptor number touching its `<` or `>` becomes `@N`, set apart from a
     # numeric word, which shlex would otherwise read the same.
     text = IO_NUMBER.sub(r"@\1", opener.group(1))
+    # shlex reads `$'\n'` as `$\n`, so decode it into a plain quoted string first.
+    text = ANSI_C.sub(lambda m: shlex.quote(_ansi_c(m[1])), text)
     lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     try:
@@ -291,10 +298,18 @@ def _read_names(opener: re.Match[str] | None) -> set[str]:
             taking = next((k for k, c in enumerate(word) if c in READ_ARGUMENT), None)
             if taking is not None:
                 argument = word[taking + 1 :] or next(words, "")
-                # `-n`, `-N` and `-d` read part of a line, and `-u` other than 0 reads
-                # another descriptor, so neither reads a whole listed root.
-                if word[taking] in "nNd" or (word[taking] == "u" and argument != "0"):
+                letter = word[taking]
+                # `-n`, `-N` and a `-d` other than newline read part of a line, and `-u`
+                # other than 0 another descriptor, so none reads a whole listed root.
+                if (
+                    letter in "nN"
+                    or (letter == "d" and not argument.startswith("\n"))
+                    or (letter == "u" and argument != "0")
+                ):
                     return set()
+                # `-a` fills an array from index 0, which `$roots` also names.
+                if letter == "a" and READ_NAME.fullmatch(argument):
+                    names |= {argument, f"{argument}[0]"}
         elif READ_NAME.fullmatch(word):
             names.add(word)
         previous = word

@@ -230,9 +230,10 @@ jobs:
         # A `read` whose input is another file or descriptor never reads the listing.
         ("terraform", DEPLOY.replace("read -r root;", "read -r < /dev/null root;")),
         ("terraform", DEPLOY.replace("read -r root;", "read -r -u 3 root;")),
-        # `-n`, `-N` and `-d` read part of a listed line, never a whole root.
+        # `-n`, `-N` and a `-d` other than newline read part of a line, or (`''`) none.
         ("terraform", DEPLOY.replace("read -r root;", "read -r -n 3 root;")),
         ("terraform", DEPLOY.replace("read -r root;", "read -r -d / root;")),
+        ("terraform", DEPLOY.replace("read -r root;", "read -r -d '' root;")),
         # `<<E'OF'` closes on `EOF`, so an `E` line is still body.
         (
             "gateway",
@@ -360,6 +361,7 @@ jobs:
         "read-from-another-descriptor",
         "read-part-by-count",
         "read-part-by-delimiter",
+        "read-to-nul-delimiter",
         "partly-quoted-heredoc-marker",
         "numeric-heredoc-marker",
         "hyphenated-heredoc-marker",
@@ -436,6 +438,10 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         ("while read -r roots[0]; do", "${roots[0]}"),
         # A descriptor touching its `<` redirects that descriptor, not the input.
         ("while read -r root 2</dev/null; do", "$root"),
+        # A newline delimiter reads whole lines, the same as no `-d`.
+        ("while read -r -d $'\\n' root; do", "$root"),
+        # `-a` fills an array from index 0, so its first element is the root.
+        ("while read -ra roots; do", "${roots[0]}"),
     ],
     ids=[
         "first-read",
@@ -445,6 +451,8 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         "redirect-first",
         "array-element",
         "descriptor-redirect",
+        "explicit-newline-delimiter",
+        "array-read",
     ],
 )
 def test_the_loops_read_sets_its_root(
