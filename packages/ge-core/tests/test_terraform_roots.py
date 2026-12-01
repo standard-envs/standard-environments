@@ -336,6 +336,17 @@ jobs:
         ),
         # `2 <` passes `2` to read and replaces its input; only `2<` is a descriptor.
         ("terraform", DEPLOY.replace("read -r root;", "read -r root 2 < /dev/null;")),
+        # `<<$'é'` closes on `é` as written, so a mis-decoded `Ã©` line is still body.
+        (
+            "gateway",
+            DEPLOY.replace(
+                '      - run: terraform -chdir="$TF_ROOT" apply -input=false '
+                "gateway.tfplan",
+                "      - run: |\n          cat <<$'é' > x\n          Ã©\n"
+                '          terraform -chdir="$TF_ROOT" apply gateway.tfplan\n'
+                "          é",
+            ),
+        ),
     ],
     ids=[
         "check-only",
@@ -372,6 +383,7 @@ jobs:
         "comment-glued-to-substitution",
         "comment-glued-to-escape",
         "read-word-before-redirect",
+        "non-ascii-marker",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
@@ -580,6 +592,13 @@ def test_a_job_that_exports_its_root_at_run_time_applies_that_root(
         ),
         # `$'...'` escapes are decoded, so `<<$'E\\x4fF'` closes on `EOF`.
         ("cat <<$'E\\x4fF' > notes\n          body\n          EOF", ""),
+        # Inside backticks `\\` pairs first, so the backtick after it closes.
+        ("echo `echo 'a\\\\`'b' 2>/dev/null", ""),
+        # After a bare `((...))` a `#` starts a comment, as after any command.
+        ("((1))# it's a comment", ""),
+        # A pattern named `case` opens no nested `case`.
+        ('echo "$(case case in\n          case) printf ok;;\n          esac)"', ""),
+        ("cat <<$'é' > notes\n          body\n          é", ""),
     ],
     ids=[
         "in-substitution",
@@ -592,6 +611,10 @@ def test_a_job_that_exports_its_root_at_run_time_applies_that_root(
         "after-escaped-backtick-in-quotes",
         "after-heredoc-in-substitution",
         "after-ansi-c-escaped-marker",
+        "after-backslash-pair-in-backticks",
+        "after-comment-closing-arithmetic",
+        "after-case-word-as-pattern",
+        "after-non-ascii-marker",
     ],
 )
 def test_an_apply_bash_runs_on_its_own_line_applies(

@@ -4,7 +4,6 @@ list the roots Deploy's terraform job applies, in order."""
 from __future__ import annotations
 
 import argparse
-import codecs
 import re
 import shlex
 import tomllib
@@ -51,6 +50,25 @@ READ_NAME = re.compile(r"[A-Za-z_]\w*(?:\[[^]]*\])?")
 READ_ARGUMENT = set("adinNptu")
 #: A `$'...'` string, whose escapes bash decodes.
 ANSI_C = re.compile(r"\$'((?:\\.|[^'\\])*)'")
+#: One escape in a `$'...'` string: `\xHH`, `\uHHHH`, `\UHHHHHHHH`, `\nnn`, `\cX`
+#: or a backslash and one character.
+ANSI_ESCAPE = re.compile(
+    r"\\(?:x(?P<hex>[0-9a-fA-F]{1,2})|u(?P<hex4>[0-9a-fA-F]{1,4})"
+    r"|U(?P<hex8>[0-9a-fA-F]{1,8})|(?P<oct>[0-7]{1,3})|c(?P<ctl>.)|.)",
+    re.DOTALL,
+)
+#: The one-letter `$'...'` escapes.
+ANSI_SIMPLE = {
+    "a": "\a",
+    "b": "\b",
+    "e": "\x1b",
+    "E": "\x1b",
+    "f": "\f",
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+    "v": "\v",
+}
 #: A redirection's descriptor number, which must touch its operator (`2>`, not `2 >`).
 IO_NUMBER = re.compile(r"(?<!\S)(\d+)(?=[<>])")
 DONE = re.compile(r"^\s*done\b\s*(?:<\s*(\S+))?")
@@ -114,12 +132,18 @@ class _Frame:
     closer: str | None = None
     cases: int = 0
     heredocs: list[tuple[str, bool, bool]] = field(default_factory=list)
+    # A bare `((` is a command of its own, not part of a word as `$(` is.
+    command: bool = False
+    # Inside a `case`, between `in` or `;;` and the pattern's `)`.
+    pattern: bool = False
 
 
-def _close(frames: list[_Frame]) -> None:
+def _close(frames: list[_Frame]) -> _Frame:
     """Close the innermost substitution; heredocs it opened with no newline inside it
     have their bodies read after the enclosing line."""
-    frames[-2].heredocs += frames.pop().heredocs
+    closed = frames.pop()
+    frames[-1].heredocs += closed.heredocs
+    return closed
 
 
 def _commands(run: str) -> list[str]:
@@ -144,8 +168,10 @@ def _commands(run: str) -> list[str]:
                 i = _heredoc_end(run, i, *heredoc)
             frame.heredocs = []
             continue
-        # Inside backticks bash removes the backslash of `\``, even within quotes.
-        backticked = run.startswith("`", i + 1) and any(f.closer == "`" for f in frames)
+        # Inside backticks bash pairs `\`` and `\\` first, even within quotes.
+        backticked = run[i + 1 : i + 2] in ("`", "\\") and any(
+            f.closer == "`" for f in frames
+        )
         if ch == "\\" and (quote != "'" or backticked):
             # Bash drops a backslash-newline outside single quotes, joining the lines;
             # inside `$'...'` a backslash escapes the next character, `'` included.
@@ -169,7 +195,7 @@ def _commands(run: str) -> list[str]:
             and not frame.arithmetic
             and run.startswith("(", i + 1)
         ):
-            frames.append(_Frame(arithmetic=True, closer=")"))
+            frames.append(_Frame(arithmetic=True, closer=")", command=True))
             code, i = code + "(", i + 1
             continue
         # A backtick substitution, unquoted or in `"..."`, ends at the next backtick.
@@ -188,14 +214,19 @@ def _commands(run: str) -> list[str]:
             frame.quote = None if ch == quote[-1] else quote
         elif ch in "'\"":
             frame.quote = ch
-        elif ch == "(":
+        # A pattern's `)` ends the pattern, and its optional leading `(` pairs nothing.
+        elif ch == ")" and frame.pattern:
+            frame.pattern = False
+        elif ch == "(" and not frame.pattern:
             frame.parens += 1
         elif ch == ")" and frame.parens:
             frame.parens -= 1
         # Inside an open `case`, an unpaired `)` ends a pattern, not the substitution.
         elif ch == ")" and frame.closer == ")" and not frame.cases:
-            _close(frames)
-            glued = len(code) + 1
+            glued = -1 if _close(frames).command else len(code) + 1
+        # `;;`, `;&` and `;;&` end a case clause, so a pattern comes next.
+        elif ch == ";" and frame.cases and run.startswith((";;", ";&"), i):
+            frame.pattern = True
         elif (
             ch == "#"
             and len(code) != glued
@@ -204,8 +235,14 @@ def _commands(run: str) -> list[str]:
             end = run.find("\n", i)
             i = n if end < 0 else end
             continue
-        elif (cased := CASE_WORD.match(run, i)) and _starts_command(code):
-            frame.cases = max(0, frame.cases + (1 if cased[1] == "case" else -1))
+        # In a pattern `case` is text and `esac` closes; elsewhere each counts only
+        # where a command starts.
+        elif (cased := CASE_WORD.match(run, i)) and (
+            cased[1] == "esac" if frame.pattern else _starts_command(code)
+        ):
+            opening = cased[1] == "case"
+            frame.cases = max(0, frame.cases + (1 if opening else -1))
+            frame.pattern = opening
         # Inside arithmetic, `<<` is a shift, never a heredoc.
         elif (
             ch == "<"
@@ -228,9 +265,22 @@ def _unquote(part: re.Match[str]) -> str:
 
 
 def _ansi_c(text: str) -> str:
-    """The text of a `$'...'` string with its escapes (`\\x4f`, `\\n`) decoded."""
-    text = text.replace("\\e", "\\x1b").replace("\\E", "\\x1b")
-    return codecs.decode(text, "unicode_escape", "backslashreplace")
+    """The text of a `$'...'` string with its escapes (`\\x4f`, `\\n`) decoded and
+    every other character, non-ASCII included, kept as written."""
+    return ANSI_ESCAPE.sub(_ansi_escape, text)
+
+
+def _ansi_escape(match: re.Match[str]) -> str:
+    """One `$'...'` escape as bash decodes it; an unknown one keeps its backslash."""
+    hexadecimal = match["hex"] or match["hex4"] or match["hex8"]
+    octal, control, other = match["oct"], match["ctl"], match[0]
+    if hexadecimal or octal:
+        code = int(hexadecimal, 16) if hexadecimal else int(octal, 8)
+        return chr(code) if code <= 0x10FFFF else other
+    if control:
+        return chr(ord(control) & 0x1F)
+    letter = other[1]
+    return ANSI_SIMPLE.get(letter, letter if letter in "\\'\"?" else other)
 
 
 def _starts_command(code: str) -> bool:

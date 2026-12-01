@@ -40,3 +40,10 @@
   status: pass
   method: "read against code"
   details: "Read the read-loop clause against _read_names after round 2 on #3082: a -d delimiter of newline (decoded from $'\\n') reads whole lines, other -d values give no root, and read -a NAME names both NAME and NAME[0]."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup-3"
+  at: "2026-12-01T07:02:02.936292Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Read the registry-check bullet against _commands and _ansi_c after round 3 on #3082: backslash pairs inside backticks, # after a bare ((...)) command, case patterns tracked so a pattern named case opens nothing, and $'...' markers decoded escape by escape with non-ASCII text kept."
