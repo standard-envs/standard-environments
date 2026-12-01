@@ -255,7 +255,8 @@ WorkOS delivers subscribed events to `POST /api/workos/webhook`. The web route (
 
 The signed `user.deleted` hint runs `IdentityLifecycle.drain` under its existing process-local lock.
 The signed `session.revoked` hint uses the application and session ID to decide when to acknowledge
-the delivery. A delivery for another application returns 200 and a malformed revocation returns 400.
+the delivery. A delivery for another or unspecified application returns 200. A malformed
+revocation returns 400.
 Both feeds write from the authenticated Events API. A failed catch-up logs ERROR and returns 503.
 A matching revocation that has yet to appear in the feed returns 503 so WorkOS retries. An event
 the webhook misses is recovered by the existing `workos-identity` row. Profile filling runs
@@ -273,8 +274,8 @@ runs. Until the subscription is enabled, the worker's existing reconcile pass pr
 revocations from the Events API. `IdentityLifecycle.drain_revocations` reads a separate cursor,
 writes only sessions for the configured client ID, and commits the page's revocations and cursor
 in one transaction. An idempotent insert preserves existing entries and a conditional cursor
-update preserves a concurrent pass's progress. The provider and session ID form the revocation
-table's primary key.
+update preserves a concurrent pass's progress. The cursor advances across events without
+application attribution. The provider and session ID form the revocation table's primary key.
 
 The next request using that signed session ID is refused once the revocation commits. The existing
 OIDC principal query reads the revocation, including before first login and when a stream

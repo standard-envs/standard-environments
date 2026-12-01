@@ -29,6 +29,7 @@ PROVIDER = "oidc:https://api.workos.com/:client_test"
 
 
 def revocation(sid="session_a", event_id="event_a", client_id="client_test"):
+    """Build a minimal WorkOS revocation delivery."""
     return {
         "event": "session.revoked",
         "id": event_id,
@@ -38,6 +39,7 @@ def revocation(sid="session_a", event_id="event_a", client_id="client_test"):
 
 
 def mock_database():
+    """Supply an async session context and recorded SQL calls."""
     session = MagicMock()
     session.__aenter__.return_value = session
     session.get = AsyncMock(return_value=None)
@@ -47,6 +49,7 @@ def mock_database():
 
 
 async def test_revocation_query_rides_with_the_existing_principal_lookup():
+    """Assert one lookup contains both identity and revocation predicates."""
     sessions, session = mock_database()
     session.execute.return_value.one.return_value = ("ge-alice", True)
     repo = DatabasePrincipalRepository(sessions)
@@ -75,7 +78,10 @@ async def test_revocation_query_rides_with_the_existing_principal_lookup():
 
 
 async def test_feed_uses_client_scoped_idempotent_inserts_and_its_own_cursor():
+    """Unscoped or foreign events never write a revocation or stop cursor progress."""
+
     def respond(request):
+        """Check the authenticated feed request and serve a mixed event page."""
         assert request.url.host == "api.workos.com"
         assert request.url.path == "/events"
         assert request.headers["authorization"] == "Bearer synthetic"
@@ -85,10 +91,14 @@ async def test_feed_uses_client_scoped_idempotent_inserts_and_its_own_cursor():
             "order": "asc",
             "after": "event_previous",
         }
+        unscoped = revocation("session_unscoped", "event_unscoped")
+        del unscoped["context"]
         return httpx.Response(
             200,
             json={
                 "data": [
+                    unscoped,
+                    revocation("session_null", "event_null", None),
                     revocation(),
                     revocation(event_id="event_duplicate"),
                     revocation("session_other", "event_last", "client_other"),
@@ -118,6 +128,7 @@ async def test_feed_uses_client_scoped_idempotent_inserts_and_its_own_cursor():
 
 
 async def test_retry_reads_same_cursor_if_insert_fails():
+    """A failed write leaves the event position available for retry."""
     sessions, session = mock_database()
     session.execute.side_effect = [
         OperationalError(None, None, RuntimeError("write failed")),
@@ -137,6 +148,7 @@ async def test_retry_reads_same_cursor_if_insert_fails():
 
 
 async def test_recovery_reads_past_a_full_page_of_other_applications(monkeypatch):
+    """Recovery reaches a matching revocation on a later page."""
     monkeypatch.setattr("ge_api.services.identity_lifecycle.PAGE_SIZE", 2)
     sessions, session = mock_database()
     session.get.side_effect = [None, SimpleNamespace(event_id="event_second")]
@@ -170,6 +182,7 @@ async def test_recovery_reads_past_a_full_page_of_other_applications(monkeypatch
         ("client_test", True, False, 503),
         ("client_test", False, False, 401),
         ("client_other", True, False, 200),
+        (None, True, False, 200),
     ],
 )
 async def test_webhook_acks_matching_revocation_only_after_it_is_durable(
@@ -179,6 +192,7 @@ async def test_webhook_acks_matching_revocation_only_after_it_is_durable(
     expected,
     monkeypatch,
 ):
+    """Only a signed delivery for this client can trigger the revocation feed."""
     body = json.dumps(revocation(client_id=client_id)).encode()
     stamp = "1700000000000"
     signature = hmac.new(b"synthetic", stamp.encode() + b"." + body, hashlib.sha256)

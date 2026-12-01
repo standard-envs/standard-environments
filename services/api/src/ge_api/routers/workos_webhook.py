@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import cast
+from collections.abc import Awaitable, Callable
+from typing import NamedTuple, cast
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response, status
@@ -39,6 +40,44 @@ def _lock(request: Request) -> asyncio.Lock:
     return cast(asyncio.Lock, lock)
 
 
+class _Hint(NamedTuple):
+    """Verified delivery and dependencies shared by the WorkOS hint handlers."""
+
+    request: Request
+    body: bytes
+    client_id: str | None
+    lifecycle: IdentityLifecycle
+    feed: WorkOSEventFeed
+
+
+async def _drain_deletions(hint: _Hint) -> int:
+    """Apply deletions under the existing per-process webhook lock."""
+    async with _lock(hint.request):
+        await hint.lifecycle.drain(hint.feed.fetch)
+    return status.HTTP_200_OK
+
+
+async def _drain_revocations(hint: _Hint) -> int:
+    """Acknowledge an app-scoped revocation once the Events API row is durable."""
+    try:
+        event = SessionRevokedEvent.model_validate_json(hint.body)
+    except ValidationError:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, "invalid session event"
+        ) from None
+    if event.matches_application(hint.client_id):
+        await hint.lifecycle.drain_revocations(hint.feed.fetch_revocations)
+        if not await hint.lifecycle.session_is_revoked(event.data.id):
+            return status.HTTP_503_SERVICE_UNAVAILABLE
+    return status.HTTP_200_OK
+
+
+HINTS: dict[str, Callable[[_Hint], Awaitable[int]]] = {
+    "user.deleted": _drain_deletions,
+    "session.revoked": _drain_revocations,
+}
+
+
 @router.post("/webhook")
 async def workos_webhook(
     request: Request, api: ApiConfig, services: CoreServices
@@ -52,37 +91,30 @@ async def workos_webhook(
     if not signature_matches(secret, header, body):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid signature")
     event = event_type(body)
-    if event not in ("user.deleted", "session.revoked"):
+    handler = HINTS.get(event) if event is not None else None
+    if handler is None:
         return Response(status_code=status.HTTP_200_OK)
     identity = services.settings.identity
-    revocation = None
-    if event == "session.revoked":
-        try:
-            revocation = SessionRevokedEvent.model_validate_json(body)
-        except ValidationError:
-            raise HTTPException(
-                status.HTTP_400_BAD_REQUEST, "invalid session event"
-            ) from None
-        if revocation.context.client_id != identity.workos_client_id:
-            return Response(status_code=status.HTTP_200_OK)
     sessions = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
     transport = cast(
         httpx.AsyncBaseTransport | None,
         getattr(request.app.state, "workos_events_transport", None),
     )
     try:
-        lifecycle = IdentityLifecycle(sessions, workos_provider(identity))
-        feed = WorkOSEventFeed(key, transport=transport)
-        if revocation is None:
-            async with _lock(request):
-                await lifecycle.drain(feed.fetch)
-        else:
-            await lifecycle.drain_revocations(feed.fetch_revocations)
-            if not await lifecycle.session_is_revoked(revocation.data.id):
-                return Response(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
+        result = await handler(
+            _Hint(
+                request=request,
+                body=body,
+                client_id=identity.workos_client_id,
+                lifecycle=IdentityLifecycle(sessions, workos_provider(identity)),
+                feed=WorkOSEventFeed(key, transport=transport),
+            )
+        )
+    except HTTPException:
+        raise
     except Exception:
         logger.exception("WorkOS webhook catch-up failed")
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, "catch-up failed"
         ) from None
-    return Response(status_code=status.HTTP_200_OK)
+    return Response(status_code=result)

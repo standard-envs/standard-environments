@@ -50,20 +50,36 @@ class DeletionEvent(BaseModel):
 
 
 class RevokedSession(BaseModel):
+    """The session ID WorkOS revoked."""
+
     id: str = Field(pattern=r"^session_[A-Za-z0-9]+$", max_length=256)
 
 
 class WorkOSApplication(BaseModel):
-    client_id: str = Field(pattern=r"^client_[A-Za-z0-9]+$", max_length=256)
+    """Optional application attribution on a WorkOS event."""
+
+    client_id: str | None = Field(
+        default=None, pattern=r"^client_[A-Za-z0-9]+$", max_length=256
+    )
 
 
 class SessionRevokedEvent(BaseModel):
+    """Use only the WorkOS fields needed for revocation and cursor advancement."""
+
     model_config = ConfigDict(hide_input_in_errors=True)
 
     id: str = Field(pattern=r"^event_[A-Za-z0-9]+$", max_length=256)
     event: Literal["session.revoked"]
     data: RevokedSession
-    context: WorkOSApplication
+    context: WorkOSApplication | None = None
+
+    def matches_application(self, client_id: str | None) -> bool:
+        """Accept only a revocation explicitly attributed to this application."""
+        return (
+            client_id is not None
+            and self.context is not None
+            and self.context.client_id == client_id
+        )
 
 
 class OwnerMapping(BaseModel):
@@ -128,6 +144,7 @@ class WorkOSEventFeed:
         return [SessionRevokedEvent.model_validate(row) for row in rows]
 
     async def _fetch(self, event: str, after: str | None) -> list[object]:
+        """Read a bounded page from the authenticated WorkOS endpoint."""
         params = {"events": event, "limit": str(PAGE_SIZE), "order": "asc"}
         if after:
             params["after"] = after
@@ -191,7 +208,7 @@ class IdentityLifecycle:
             if not rows:
                 return read
             session_ids = sorted(
-                {row.data.id for row in rows if row.context.client_id == client_id}
+                {row.data.id for row in rows if row.matches_application(client_id)}
             )
             latest = rows[-1].id
             async with self._sessions() as session, session.begin():

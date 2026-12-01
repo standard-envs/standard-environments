@@ -87,11 +87,13 @@ async def test_valid_token_uses_client_scoped_keys_and_ge_permissions(signing_ke
 async def test_a_committed_revocation_refuses_the_same_signed_session_next_request(
     signing_key,
 ):
+    """A revoked bearer cannot sign in again or pass stream reauthentication."""
     identity, repository, _ = setup_identity(signing_key)
     principal = repository.resolve.return_value
     revoked = False
 
     async def lookup(provider, subject, *, session_id=None, email=None):
+        """Represent the stored principal state for each signed session."""
         if revoked and session_id == "session_1":
             return None
         return principal
