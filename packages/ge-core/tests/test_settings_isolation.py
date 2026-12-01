@@ -125,11 +125,17 @@ def test_collection_ignores_invalid_operator_dotenv(tmp_path):
 
 
 def test_selected_live_mode_reads_dotenv_during_collection(tmp_path):
+    """Live pytest keeps the operator's nonlocal dotenv label and overrides."""
+    oidc = (
+        "GE_IDENTITY__BACKEND=oidc\n"
+        "GE_IDENTITY__WORKOS_CLIENT_ID=client_test\n"
+        "GE_IDENTITY__OIDC_ISSUER=https://workos.example\n"
+    )
     (tmp_path / "fixture.env").write_text(
-        "GE_ENVIRONMENT_NAME=local\n"
+        "GE_ENVIRONMENT_NAME=staging\n"
         "GE_API_DATABASE_POOL_SIZE=19\n"
         "GE_WORKER_MAX_ATTEMPTS=39\n"
-        "GE_DATA_DIR=/fixture-data\n"
+        "GE_DATA_DIR=/fixture-data\n" + oidc
     )
     output = _run_isolated_pytest(
         tmp_path,
@@ -139,21 +145,24 @@ def test_selected_live_mode_reads_dotenv_during_collection(tmp_path):
         "from ge_core.config import Settings\n"
         "from ge_worker.settings import WorkerSettings\n"
         "assert get_api_settings().database_pool_size == 17\n"
+        "assert Settings().environment_name == 'prod'\n"
         "assert Settings().data_dir.as_posix() == '/operator-data'\n"
         "assert WorkerSettings().max_attempts == 37\n"
         "@pytest.mark.live\n"
         "def test_live_settings():\n"
         "    assert ApiSettings().database_pool_size == 17\n"
+        "    assert Settings().environment_name == 'prod'\n"
         "    assert Settings().data_dir.as_posix() == '/operator-data'\n"
         "    assert WorkerSettings().max_attempts == 37\n"
         "    assert ApiSettings(_env_file='fixture.env').database_pool_size == 19\n"
         "    assert WorkerSettings(_env_file='fixture.env').max_attempts == 39\n"
+        "    assert Settings(_env_file='fixture.env').environment_name == 'staging'\n"
         "    assert Settings(_env_file='fixture.env').data_dir.as_posix() "
         "== '/fixture-data'\n",
-        "GE_ENVIRONMENT_NAME=local\n"
+        "GE_ENVIRONMENT_NAME=prod\n"
         "GE_API_DATABASE_POOL_SIZE=17\n"
         "GE_WORKER_MAX_ATTEMPTS=37\n"
-        "GE_DATA_DIR=/operator-data\n",
+        "GE_DATA_DIR=/operator-data\n" + oidc,
         "-m",
         "live",
     )

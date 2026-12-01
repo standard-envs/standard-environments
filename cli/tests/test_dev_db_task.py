@@ -114,7 +114,24 @@ def test_dev_launch_only_supplies_local_when_the_label_is_unset(
 @pytest.mark.parametrize(
     ("name", "entrypoint"),
     [
-        ("dev", ["uvicorn", "ge_api.main:app"]),
+        (
+            "dev",
+            [
+                "uvicorn",
+                "ge_api.main:app",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "8001",
+                "--reload",
+                "--reload-dir",
+                "services",
+                "--reload-dir",
+                "packages",
+                "--reload-dir",
+                "cli",
+            ],
+        ),
         ("worker", ["python", "-m", "ge_worker.main"]),
         ("orchestrator", ["python", "-m", "ge_orchestrator.main"]),
     ],
@@ -141,4 +158,4 @@ def test_dev_service_tasks_call_the_local_launcher(tmp_path, name, entrypoint):
 
     assert result.returncode == 0, result.stderr
     expected = ["run", "python", "scripts/dev_launch.py", *entrypoint]
-    assert log.read_text().splitlines()[: len(expected)] == expected
+    assert log.read_text().splitlines() == expected
