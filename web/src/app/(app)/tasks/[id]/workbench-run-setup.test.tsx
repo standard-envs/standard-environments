@@ -1426,6 +1426,7 @@ describe("continue until budget", () => {
   function renderWorkbench(options?: {
     canRun?: boolean;
     rosterItems?: AgentRosterEntry[];
+    rosterError?: Error;
     resolveJudgeCatalog?: boolean;
     credentials?: Awaited<ReturnType<typeof api.fetchCredentials>>;
   }) {
@@ -1457,7 +1458,8 @@ describe("continue until budget", () => {
     vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(task.id);
     vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
     const rosterItems = options?.rosterItems ?? [];
-    stubAgentRoster({ items: rosterItems, total: rosterItems.length, limit: 100, offset: 0 });
+    const roster = stubAgentRoster({ items: rosterItems, total: rosterItems.length, limit: 100, offset: 0 });
+    if (options?.rosterError) roster.verdicts.mockRejectedValueOnce(options.rosterError);
     if (options?.resolveJudgeCatalog) vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([]);
     else vi.spyOn(api, "fetchJudgeCatalog").mockReturnValue(new Promise(() => undefined));
     vi.spyOn(api, "fetchCredentials").mockResolvedValue(options?.credentials ?? []);
@@ -1478,39 +1480,57 @@ describe("continue until budget", () => {
     ).toBeNull();
   });
 
+  /** Stub GET /agents/catalog with one unadapted catalog entry. */
+  function stubBlockedCatalog() {
+    vi.spyOn(agentCatalogApi, "fetchAgentCatalog").mockResolvedValue({
+      schemaVersion: 1,
+      items: [
+        {
+          id: "handbook-openhands",
+          name: "Handbook OpenHands",
+          family: "handbook",
+          origin: "benchmark_native",
+          description: "Handbook",
+          upstreamUrl: null,
+          upstreamRevision: null,
+          sourcePaths: [],
+          license: null,
+          benchmarkIds: ["handbook"],
+          status: "discovered",
+          blockers: ["Handbook SDK decision pending."],
+          runtimeRequirements: [],
+          docsPath: null,
+          evidence: [],
+          variants: [],
+        },
+      ],
+    });
+  }
+
   it(
     "lists catalog-only harnesses as disabled unavailable options with their blocker",
     /** Render Workbench with mocked catalog entries and verify disabled unavailable options. */
     async () => {
-      vi.spyOn(agentCatalogApi, "fetchAgentCatalog").mockResolvedValue({
-        schemaVersion: 1,
-        items: [
-          {
-            id: "handbook-openhands",
-            name: "Handbook OpenHands",
-            family: "handbook",
-            origin: "benchmark_native",
-            description: "Handbook",
-            upstreamUrl: null,
-            upstreamRevision: null,
-            sourcePaths: [],
-            license: null,
-            benchmarkIds: ["handbook"],
-            status: "discovered",
-            blockers: ["Handbook SDK decision pending."],
-            runtimeRequirements: [],
-            docsPath: null,
-            evidence: [],
-            variants: [],
-          },
-        ],
-      });
+      stubBlockedCatalog();
       renderWorkbench();
 
       const option = await screen.findByRole("option", { name: "handbook-openhands — unavailable" });
       expect(option).toBeDisabled();
       expect(option).toHaveAttribute("title", "Handbook SDK decision pending.");
       expect(screen.getByText(/handbook-openhands — .*Handbook SDK decision pending\./)).toBeInTheDocument();
+    },
+  );
+
+  it(
+    "keeps the Harness selector disabled and empty when the roster read fails even if catalog succeeds",
+    /** Reject the initial Workbench roster read while catalog succeeds and check disabled selector. */
+    async () => {
+      stubBlockedCatalog();
+      renderWorkbench({ rosterError: new Error("agent roster down") });
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("agent roster down");
+      expect(screen.getByRole("combobox", { name: "Harness" })).toBeDisabled();
+      expect(screen.queryByRole("option", { name: /handbook-openhands/ })).not.toBeInTheDocument();
     },
   );
 

@@ -58,8 +58,8 @@ import {
   rosterWithListings,
   studioLoadNoticeText,
   studioLoadNotices,
+  selectorVerdictsWithCatalog,
   studioLoadRefusal,
-  withCatalogHarnesses,
   withSatisfyingCredential,
 } from "@/lib/harness-routing";
 import { cardRow, cardRowKey, rowKeyOf, listingStalledMessage } from "@/lib/harness-versions";
@@ -608,14 +608,19 @@ export function useTargetPick(
     () => rosterWithListings([...agents.rows.values()], credentialListings),
     [agents.rows, credentialListings],
   );
-  // Skip the catalog merge while the roster is pending or errored: an initial roster failure
-  // has no verdicts and would mark runtime harnesses as unintegrated, while a failed refetch
-  // keeps cached verdicts intact without adding unmerged catalog rows.
   const selectorAgents = useMemo(
+    /** Append unavailable catalog harnesses once the roster settles or keeps cached rows. */
     () =>
-      pluginPicks || agents.isPending || agents.isError
-        ? agents.verdicts
-        : withCatalogHarnesses(agents.verdicts, catalog.data?.items, agents.unreadable),
+      selectorVerdictsWithCatalog(
+        {
+          isPending: agents.isPending,
+          isError: agents.isError,
+          verdicts: agents.verdicts,
+          unreadable: agents.unreadable,
+        },
+        catalog.data?.items,
+        !pluginPicks,
+      ),
     [agents.isPending, agents.isError, agents.verdicts, agents.unreadable, catalog.data?.items, pluginPicks],
   );
   const picker = useMemo<PickerView>(

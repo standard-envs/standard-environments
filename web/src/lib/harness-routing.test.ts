@@ -27,6 +27,7 @@ import {
   studioLoadNoticeText,
   studioLoadNotices,
   samplingPendingRefusal,
+  selectorVerdictsWithCatalog,
   withCatalogHarnesses,
   withSamplingPending,
   studioLoadRefusal,
@@ -1221,5 +1222,54 @@ describe("withCatalogHarnesses (STA-108)", () => {
       reason: "Catalog status: discovered; not in the runnable roster.",
     });
   });
+
+  it(
+    "selectorVerdictsWithCatalog preserves catalog on refetch error but skips on initial error or pending",
+    /** Exercise pending, disabled, empty initial error, and cached refetch error states. */
+    () => {
+      const goose = agent({ name: "goose" });
+      const catalog = [
+        {
+          id: "handbook-openhands",
+          name: "Handbook",
+          family: "handbook",
+          origin: "benchmark_native" as const,
+          description: "",
+          upstreamUrl: null,
+          upstreamRevision: null,
+          sourcePaths: [],
+          license: null,
+          benchmarkIds: [],
+          status: "discovered" as const,
+          blockers: ["Needs adapter."],
+          runtimeRequirements: [],
+          docsPath: null,
+          evidence: [],
+          variants: [],
+        },
+      ];
+      expect(
+        selectorVerdictsWithCatalog({ isPending: true, isError: false, verdicts: [], unreadable: [] }, catalog),
+      ).toEqual([]);
+      expect(
+        selectorVerdictsWithCatalog({ isPending: false, isError: false, verdicts: [goose], unreadable: [] }, catalog, false),
+      ).toEqual([goose]);
+      expect(
+        selectorVerdictsWithCatalog({ isPending: false, isError: true, verdicts: [], unreadable: [] }, catalog),
+      ).toEqual([]);
+      expect(
+        selectorVerdictsWithCatalog({ isPending: false, isError: true, verdicts: [goose], unreadable: [] }, catalog).map(
+          /** Read each merged verdict name. */
+          (entry) => entry.name,
+        ),
+      ).toEqual(["goose", "handbook-openhands"]);
+      expect(
+        selectorVerdictsWithCatalog(
+          { isPending: false, isError: true, verdicts: [], unreadable: [{ name: "broken", error: "bad" }] },
+          catalog,
+        ).map(/** Read each merged verdict name. */ (entry) => entry.name),
+      ).toEqual(["handbook-openhands"]);
+    },
+  );
 });
 

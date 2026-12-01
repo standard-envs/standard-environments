@@ -971,12 +971,11 @@ login, and a switch that stops the CLI replacing its binary.
 direct custom-agent bindings), while `GET /agents/catalog` lists the full library
 including unintegrated `okf/agents/catalog.json` research candidates. On both launch
 forms (`benchmark-run-launcher.tsx` and `useTargetPick` in `run-setup.tsx` when `!pluginPicks`),
-`useAgentCatalog` fetches `/agents/catalog` alongside the roster and, once the roster read
-succeeds (`!agents.isPending && !agents.isError`), `withCatalogHarnesses` in
-`web/src/lib/harness-routing.ts` appends any catalog entry absent from `verdicts` and
+`useAgentCatalog` fetches `/agents/catalog` alongside the roster and `selectorVerdictsWithCatalog` in
+`web/src/lib/harness-routing.ts` (via `withCatalogHarnesses`) appends any catalog entry absent from `verdicts` and
 `unreadable` as a disabled `unavailable` `AgentVerdict` carrying its catalog `blockers` (or
 a status-derived fallback) so `AgentSelector` shows every library harness without admitting
-unadapted agents to the runtime roster; a pending or failed initial roster read leaves the
-selector empty/disabled (while a failed refetch preserves cached verdicts without adding
-unmerged catalog rows), and a pending or failed catalog read leaves the runtime roster intact
+unadapted agents to the runtime roster; a pending or failed initial roster read with no cached
+rows leaves the selector empty/disabled (while a failed refetch preserves cached verdicts and
+catalog merges), and a pending or failed catalog read leaves the runtime roster intact
 without blocking launch. Settings › Plugins (`pluginPicks = true`) disables the catalog read.

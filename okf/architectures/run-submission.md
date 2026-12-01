@@ -5126,12 +5126,12 @@ snapshot and transcript retain the original fields.
 
 Both trial-launch surfaces — `BenchmarkRunLauncher` (`web/src/app/(app)/runs/benchmark-run-launcher.tsx`)
 and `useTargetPick` (`web/src/components/run-setup.tsx`, when `pluginPicks` is false) — read
-`useAgentCatalog` (`web/src/data/agent-catalog-hooks.ts`) in addition to `usePickerRoster` and,
-once the roster read succeeds (`!agents.isPending && !agents.isError`), merge missing
-`GET /agents/catalog` items with `withCatalogHarnesses` (`web/src/lib/harness-routing.ts`).
+`useAgentCatalog` (`web/src/data/agent-catalog-hooks.ts`) in addition to `usePickerRoster` and
+merge missing `GET /agents/catalog` items with `selectorVerdictsWithCatalog` / `withCatalogHarnesses`
+(`web/src/lib/harness-routing.ts`).
 Unintegrated catalog harnesses render as disabled `unavailable` options in `AgentSelector` with
 their catalog blockers or status in `title` and `Harness compatibility`, keeping every `/harnesses`
 library entry visible on launch forms while `GET /agents` remains the runtime-discoverable roster;
-a pending or failed initial roster read leaves the selector unpopulated (while a failed refetch
-preserves cached verdicts without merging unverified catalog rows), and a pending or failed catalog
-read leaves the runtime roster intact without blocking launch.
+a pending or failed initial roster read with empty cached `verdicts`/`unreadable` leaves the
+selector unpopulated (while a failed refetch preserves cached verdicts and catalog merges), and a
+pending or failed catalog read leaves the runtime roster intact without blocking launch.

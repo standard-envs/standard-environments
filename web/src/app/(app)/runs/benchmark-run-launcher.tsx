@@ -33,11 +33,11 @@ import { queryKeys, useCorpusTasks, usePickerRoster, useVault, useVersionFallbac
 import {
   credentialListingRefusal,
   rosterWithListings,
+  selectorVerdictsWithCatalog,
   studioLoadNoticeText,
   studioLoadNotices,
   samplingPendingRefusal,
   studioLoadRefusal,
-  withCatalogHarnesses,
   withSamplingPending,
 } from "@/lib/harness-routing";
 import { useExecutionLanes } from "@/data/run-groups-hooks";
@@ -286,15 +286,19 @@ function BenchmarkRunLauncherIntent({
   );
   const agents = usePickerRoster(devUserId, rawTargets);
   const catalog = useAgentCatalog(devUserId);
-  // Skip the catalog merge while the roster is pending or errored: an initial roster failure
-  // has no verdicts and would mark runtime harnesses as unintegrated, while a failed refetch
-  // keeps cached verdicts intact without adding unmerged catalog rows.
   const selectorAgents = useMemo(
+    /** Append unavailable catalog harnesses once the roster settles or keeps cached rows. */
     () =>
-      agents.isPending || agents.isError
-        ? agents.verdicts
-        : withCatalogHarnesses(agents.verdicts, catalog.data?.items, agents.unreadable),
-    [agents.isPending, agents.isError, agents.verdicts, catalog.data?.items, agents.unreadable],
+      selectorVerdictsWithCatalog(
+        {
+          isPending: agents.isPending,
+          isError: agents.isError,
+          verdicts: agents.verdicts,
+          unreadable: agents.unreadable,
+        },
+        catalog.data?.items,
+      ),
+    [agents.isPending, agents.isError, agents.verdicts, agents.unreadable, catalog.data?.items],
   );
   const versionFallbackRows = useVersionFallbackRows(devUserId, rawTargets, agents.rowErrors);
   const [credentialListings, setCredentialListings] = useState<

@@ -5227,4 +5227,50 @@ describe("BenchmarkRunLauncher catalog harnesses (STA-108)", () => {
       expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
     },
   );
+
+  it(
+    "keeps catalog harnesses visible when a roster refetch fails with cached verdicts",
+    /** Reject a follow-up roster refetch after initial success and verify catalog options stay listed. */
+    async () => {
+      vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [task(1)], total: 1, limit: 500, offset: 0 });
+      const roster = stubAgentRoster({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+      const cachedPage = await roster.verdicts();
+      roster.verdicts
+        .mockReset()
+        .mockResolvedValueOnce(cachedPage)
+        .mockRejectedValueOnce(new Error("transient refresh outage"));
+      vi.spyOn(agentCatalogApi, "fetchAgentCatalog").mockResolvedValue({
+        schemaVersion: 1,
+        items: [
+          {
+            id: "handbook-openhands",
+            name: "Handbook OpenHands",
+            family: "handbook",
+            origin: "benchmark_native",
+            description: "Handbook",
+            upstreamUrl: null,
+            upstreamRevision: null,
+            sourcePaths: [],
+            license: null,
+            benchmarkIds: ["handbook"],
+            status: "discovered",
+            blockers: ["Handbook SDK decision pending."],
+            runtimeRequirements: [],
+            docsPath: null,
+            evidence: [],
+            variants: [],
+          },
+        ],
+      });
+
+      const { client } = await renderLauncher();
+      expect(await screen.findByRole("option", { name: "handbook-openhands — unavailable" })).toBeDisabled();
+      await act(/** Invalidate the agent roster query so its follow-up refetch fails. */ async () => {
+        await client.invalidateQueries({ queryKey: ["agents"] });
+      });
+      expect(await screen.findByRole("alert")).toHaveTextContent("transient refresh outage");
+      expect(screen.getByRole("option", { name: "handbook-openhands — unavailable" })).toBeDisabled();
+      expect(screen.getByRole("option", { name: /aider/ })).toBeEnabled();
+    },
+  );
 });
