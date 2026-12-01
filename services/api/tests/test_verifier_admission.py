@@ -102,9 +102,11 @@ async def test_batch_group_serializes_privileged_approval_on_the_shared_session(
 
     @asynccontextmanager
     async def view(_storage, _digest):
+        """Open a bounded archive view within the test directory."""
         yield tmp_path
 
     async def validate(_root, _lane, *, approve_verifier):
+        """Enter the Compose check and require exact-version approval."""
         nonlocal entrants
         entrants += 1
         if entrants == 2:
@@ -112,6 +114,7 @@ async def test_batch_group_serializes_privileged_approval_on_the_shared_session(
         assert await approve_verifier()
 
     async def lookup(query):
+        """Record approval queries while both task checks are in flight."""
         nonlocal active_queries, peak_queries
         active_queries += 1
         peak_queries = max(peak_queries, active_queries)

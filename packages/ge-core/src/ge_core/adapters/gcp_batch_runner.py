@@ -2505,25 +2505,30 @@ class GcpBatchRunner:
         record = typed.live()
         try:
             await admit_before_create()
+            # fobSz: a hold this record already tracks keeps its true time. fpFEU:
+            # one `find()` just recovered carries Compute's own creation time too.
+            acquired_at = (
+                record.capacity_acquired_at
+                if hold is not None
+                and record.reservation == hold.name
+                and record.capacity_acquired_at is not None
+                else (
+                    hold.created_at
+                    if hold is not None and hold.created_at is not None
+                    else (self._clock() if hold is not None else None)
+                )
+            )
+            # Check the owner and cancellation before recording create intent.
+            await checkpoint_runner_preparation(
+                typed.model_dump_json(),
+                preparing=record.runner_preparation_held_at is not None,
+            )
         except Exception:
             # On a hop the record can still name the old job. Terminal cleanup
             # releases recorded holds, so release the new, unrecorded one here.
             if hold is not None and hold.name != record.reservation:
                 await self._release_reservation(hold.name, zone=hold.zone)
             raise
-        # fobSz: a hold this record already tracks keeps its true time. fpFEU:
-        # one `find()` just recovered carries Compute's own creation time too.
-        acquired_at = (
-            record.capacity_acquired_at
-            if hold is not None
-            and record.reservation == hold.name
-            and record.capacity_acquired_at is not None
-            else (
-                hold.created_at
-                if hold is not None and hold.created_at is not None
-                else (self._clock() if hold is not None else None)
-            )
-        )
         # Durable intent before the external create: a crash in between must
         # adopt this exact job on the next poll, never create a twin elsewhere.
         previous = typed.advance_pending
@@ -2535,10 +2540,6 @@ class GcpBatchRunner:
             skip_quota_check=skip_quota_check,
             release_for_quota=previous is not None and previous.release_for_quota,
             capacity_acquired_at=acquired_at,
-        )
-        await checkpoint_runner_preparation(
-            typed.model_dump_json(),
-            preparing=typed.live().runner_preparation_held_at is not None,
         )
         typed = typed.model_copy(update={"advance_pending": intent})
         await self._write_handle(typed)

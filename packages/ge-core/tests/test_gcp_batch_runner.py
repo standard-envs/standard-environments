@@ -7544,8 +7544,13 @@ async def test_a_hop_waiting_on_its_runner_image_joins_the_held_sweep(tmp_path):
     assert handle.placement_held is False
 
 
-async def test_a_refused_replacement_releases_its_reservation(tmp_path):
-    """A refusal before replacement create leaves no reservation to bill."""
+@pytest.mark.parametrize(
+    "cancel_during_admission", [False, True], ids=["refused", "cancelled"]
+)
+async def test_a_stopped_replacement_releases_its_reservation(
+    tmp_path, cancel_during_admission
+):
+    """A refusal or cancellation before create leaves no reservation to bill."""
     from ge_core.runner_images import (
         RunnerPreparationFailed,
         runner_launch_preparation,
@@ -7562,21 +7567,47 @@ async def test_a_refused_replacement_releases_its_reservation(tmp_path):
     handle = await h.runner.status(handle, observer=observer)
     assert first.job_name in h.batch.cancelled
     h.batch.set_state(first.job_name, CANCELLED)
+    admission_entered = asyncio.Event()
+    cancellation_committed = asyncio.Event()
 
     async def prepare():
         """The runner image and VM slot are ready."""
 
-    async def refuse():
-        """Refuse after the replacement has obtained its own hold."""
+    async def admit():
+        """Stop after the replacement has obtained its own hold."""
         assert list(reservations.held.values()) == [("us-central1-a", "e2-standard-4")]
         assert first.reservation not in reservations.held
-        raise RunnerPreparationFailed("refused replacement inputs")
+        if not cancel_during_admission:
+            raise RunnerPreparationFailed("refused replacement inputs")
+        admission_entered.set()
+        await cancellation_committed.wait()
 
-    with (
-        runner_launch_preparation(prepare, admit=refuse),
-        pytest.raises(RunnerPreparationFailed, match="refused replacement inputs"),
-    ):
-        await h.runner.status(handle, observer=observer)
+    async def cancel_owner():
+        """Commit owner cancellation while admission is waiting."""
+        await admission_entered.wait()
+        observer.cancel = True
+        cancellation_committed.set()
+
+    async def checkpoint(_external_ref, _preparing):
+        """Mirror the worker's owner fence at the pre-intent checkpoint."""
+        if observer.cancel:
+            raise RuntimeError("owner cancelled during admission")
+
+    async with asyncio.TaskGroup() as tasks:
+        if cancel_during_admission:
+            tasks.create_task(cancel_owner())
+            error = pytest.raises(
+                RuntimeError, match="owner cancelled during admission"
+            )
+        else:
+            error = pytest.raises(
+                RunnerPreparationFailed, match="refused replacement inputs"
+            )
+        with (
+            runner_launch_preparation(prepare, admit=admit, checkpoint=checkpoint),
+            error,
+        ):
+            await h.runner.status(handle, observer=observer)
 
     assert (
         await h.runner.cancel(handle, observer=observer)

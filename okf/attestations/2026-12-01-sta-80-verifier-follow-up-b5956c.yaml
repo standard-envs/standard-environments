@@ -82,3 +82,24 @@
   status: pass
   method: "Read the ordinary advance and reservation paragraphs against GcpBatchRunner._complete_advance, _create, and _release. Compared the failing-first and passing fake-provider hop. The other sections were not reread."
   details: "A replacement refused before create releases its new, unrecorded hold through the reservation release operation shared with terminal cleanup."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T19:42:12.159904Z"
+  kind: reread
+  status: pass
+  method: "Read the replacement cleanup paragraph against GcpBatchRunner._create and JobService._checkpoint_runner_preparation, and exercised the refused and concurrent-cancellation cases with the fake provider. The other sections were not reread."
+  details: "The pre-intent owner checkpoint rejects cancellation without launching a VM and now shares admission failure cleanup for the unrecorded hold."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T19:42:13.760557Z"
+  kind: reread
+  status: pass
+  method: "Read the retained launch and Compose admission passages against _approve_job_verifier, strict_tree_digest and the canonical encoder. Verified encoding on the existing worker thread in the restored-archive cases. The other sections were not reread."
+  details: "The bounded build, canonical sort, serialization and hash now run in one shielded thread. The restore digest and approval semantics are unchanged."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-80-verifier-follow-up"
+  at: "2026-12-01T19:42:13.760557Z"
+  kind: reread
+  status: pass
+  method: "Read the retained launch and Compose admission passages against _approve_job_verifier, strict_tree_digest and the canonical encoder. Verified encoding on the existing worker thread in the restored-archive cases. The other sections were not reread."
+  details: "The bounded build, canonical sort, serialization and hash now run in one shielded thread. The restore digest and approval semantics are unchanged."

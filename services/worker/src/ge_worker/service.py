@@ -284,6 +284,7 @@ from ge_core.harbor.attempt_outcome import (
     SOURCE_EVIDENCE_INVALID,
     TIMEOUT_ZERO_KEY,
 )
+from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.harbor.local_image_staging import LocalImageUnavailable
 from ge_core.harbor.regrade_policy import (
@@ -295,9 +296,6 @@ from ge_core.lanes import RUNNER_IMAGE_LANES, VM_LANES, finish_queue_for
 from ge_core.layer_manifest import (
     MAX_LAYER_MANIFEST_BYTES,
     LayerManifestError,
-    digest_bytes,
-    encode_layer_manifest,
-    tree_entries,
 )
 from ge_core.live.watcher import TrialWatcher
 from ge_core.live_trajectory import LiveStreamState
@@ -5889,14 +5887,14 @@ class JobService:
         try:
             if await storage.get_prefix(archive_digest, 2) != b"\x1f\x8b":
                 return False
-            entries = await shielded_thread(
-                tree_entries,
+            # The encoder sorts path strings for both this digest and a layered put.
+            restored_digest = await shielded_thread(
+                strict_tree_digest,
                 private_task,
                 max_bytes=MAX_BUNDLE_DECOMPRESSED_BYTES,
                 max_entries=MAX_TREE_ENTRIES,
                 max_manifest_bytes=MAX_LAYER_MANIFEST_BYTES,
             )
-            restored_digest = digest_bytes(encode_layer_manifest(entries))
         except (OSError, ValueError):
             return False
         return await privileged_verifier_approved(session, task_id, restored_digest)

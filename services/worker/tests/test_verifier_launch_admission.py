@@ -2,6 +2,7 @@
 
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
+from threading import get_ident
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -14,6 +15,7 @@ from ge_api.services.bundle_restore import restore_layered_bundles
 from ge_api.services.bundles import harbor_content_digest
 from ge_api.services.jobs import prepare_task_job
 from ge_api.services.sandbox import TaskComposeRunRefused
+from ge_core import layer_manifest
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import materialise_bundle, resolve_task_references, task_reference
@@ -168,7 +170,7 @@ async def test_analysis_retry_materialises_its_saved_archive_for_launch(
 )
 @pytest.mark.parametrize("exact_archive", [False, True])
 async def test_worker_bundle_approval_matches_the_archive(
-    tmp_path, environment, restore, exact_archive
+    tmp_path, monkeypatch, environment, restore, exact_archive
 ):
     """Both worker paths run real Compose admission against the pinned archive."""
     storage = LocalFileStorage(tmp_path / "store")
@@ -232,12 +234,23 @@ async def test_worker_bundle_approval_matches_the_archive(
     session = AsyncMock(
         get=AsyncMock(return_value=None), scalar=AsyncMock(side_effect=lookup)
     )
+    encoding_threads = []
+    loop_thread = get_ident()
+    original_encode = layer_manifest._encode
+
+    def record_encoding(entries, *, version):
+        """Record which thread serializes the admission manifest."""
+        encoding_threads.append(get_ident())
+        return original_encode(entries, version=version)
+
     async with AsyncExitStack() as inputs:
         root = service._fresh_launch_task_root(job, inputs)
         if root is not None:
             await prepare_task_job(
                 job, storage=storage, bundle_root=cache, task_bundle_root=root
             )
+        if restore:
+            monkeypatch.setattr(layer_manifest, "_encode", record_encoding)
         if exact_archive:
             await service._require_job_compose(session, job, task_bundle_root=root)
         else:
@@ -246,6 +259,8 @@ async def test_worker_bundle_approval_matches_the_archive(
             ):
                 await service._require_job_compose(session, job, task_bundle_root=root)
     assert session.scalar.await_count == (2 if restore else 1)
+    if restore:
+        assert encoding_threads and loop_thread not in encoding_threads
 
 
 @pytest.mark.parametrize("environment", ["docker", "gke", "gcpbatch"])
@@ -448,20 +463,25 @@ async def test_a_batch_phase_checks_compose_only_when_creating_a_vm(
     waiting = True
 
     async def image(_session, _job):
+        """Defer the runner image only during the image hold."""
         return 1 if waiting and hold == "image" else None
 
     async def slot(_session, _job):
+        """Keep the worker slot unavailable during its capacity hold."""
         return not (waiting and hold == "worker_capacity")
 
     async def status(_job, handle, *, session):
+        """Advance the fake-provider runner under the worker's callbacks."""
         return await harness.runner.status(handle, observer=observer)
 
     async def placement(*_args, **_kwargs):
+        """Report zero eligible quota until the provider hold clears."""
         if waiting and hold == "provider_quota":
             return SettledPlacement(0, quota_paced={"wave_size": 0})
         return None
 
     async def validate(_session, _job):
+        """Check admission runs before the adapter requests a Batch job."""
         assert not harness.batch.requests
 
     observer.attempt_started.side_effect = placement
