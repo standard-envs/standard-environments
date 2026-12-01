@@ -108,6 +108,11 @@ class RunListPart(Base):
             "key",
             postgresql_where=sa.text("has_preference IS TRUE"),
         ),
+        sa.Index(
+            "ix_run_list_parts_outcomes_key",
+            "key",
+            postgresql_where=sa.text("has_outcomes IS TRUE"),
+        ),
     )
 
     job_id: Mapped[UUID] = mapped_column(
@@ -119,7 +124,7 @@ class RunListPart(Base):
     key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     #: The `RunRead` fields this key changes, laid over `row`.
     body: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
-    #: Only the preference is published; the body may hold restricted rewards.
+    #: Only the preference and outcomes are published; the body may hold more.
     has_preference: Mapped[bool] = mapped_column(
         sa.Boolean, sa.Computed("body ? 'human_preference'", persisted=True)
     )
@@ -131,6 +136,13 @@ class RunListPart(Base):
             "body -> 'human_preference') END",
             persisted=True,
         ),
+    )
+    #: The trial outcomes this key's holders fold into a family's totals, published.
+    has_outcomes: Mapped[bool] = mapped_column(
+        sa.Boolean, sa.Computed("body ? 'trial_outcomes'", persisted=True)
+    )
+    outcomes: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB, sa.Computed("body -> 'trial_outcomes'", persisted=True)
     )
 
 

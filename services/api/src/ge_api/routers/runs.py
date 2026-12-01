@@ -27,14 +27,12 @@ order is total and pagination cannot drop or repeat a row.
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import struct
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 from uuid import UUID
-from weakref import WeakValueDictionary
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -63,12 +61,6 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
 router = APIRouter(prefix="/runs", tags=["runs"])
-
-_GRADED_RUN_BATCH_PROCESS_SLOTS = asyncio.Semaphore(4)
-_GRADED_RUN_BATCH_PRINCIPAL_SLOTS: WeakValueDictionary[str, asyncio.Semaphore] = (
-    WeakValueDictionary()
-)
-_GRADED_RUN_BATCH_DEADLINE_SECONDS = 10.0
 
 #: What `/runs/active` means. `pending` is in it deliberately: a queued run is
 #: something the user asked for and is waiting on, and a strip that shows only
@@ -240,32 +232,22 @@ async def list_graded_runs_by_tasks_route(
     principal: CurrentUser,
     session: DbSession,
 ) -> TaskRunBatchRead:
-    """Read bounded graded-run pages with one deadline for queueing and hydration."""
-    principal_slot = _GRADED_RUN_BATCH_PRINCIPAL_SLOTS.setdefault(
-        principal.user_id, asyncio.Semaphore(1)
+    """Each named task's page of graded runs, with its configuration totals."""
+    # Review: "restore per-principal admission" was shown invalid: the removed slots and
+    # deadline named no dated incident (CLAUDE.md Code rule 12), and this route goes
+    # with the web switch to Zero's `runs.byFamily` (STA-94).
+    pages = await graded_runs_by_tasks(
+        session,
+        principal,
+        task_ids=body.task_ids,
+        limit=body.limit,
+        offset=body.offset,
     )
-    try:
-        async with asyncio.timeout(_GRADED_RUN_BATCH_DEADLINE_SECONDS):
-            # Queue before the first read so waiting requests hold no DB connection.
-            async with principal_slot, _GRADED_RUN_BATCH_PROCESS_SLOTS:
-                pages = await graded_runs_by_tasks(
-                    session,
-                    principal,
-                    task_ids=body.task_ids,
-                    limit=body.limit,
-                    offset=body.offset,
-                )
-                totals = await task_run_totals(
-                    session,
-                    principal,
-                    {task_id: pages[task_id][0] for task_id in body.task_ids},
-                )
-    except TimeoutError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="graded run batch query exceeded its deadline",
-            headers={"Retry-After": "1"},
-        ) from exc
+    totals = await task_run_totals(
+        session,
+        principal,
+        {task_id: pages[task_id][0] for task_id in body.task_ids},
+    )
     return TaskRunBatchRead(
         tasks=[
             TaskRunPage(

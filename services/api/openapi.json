@@ -53087,7 +53087,7 @@
     },
     "/runs/by-tasks": {
       "post": {
-        "description": "Read bounded graded-run pages with one deadline for queueing and hydration.",
+        "description": "Each named task's page of graded runs, with its configuration totals.",
         "operationId": "listGradedRunsByTasksRoute",
         "requestBody": {
           "content": {

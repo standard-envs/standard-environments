@@ -23,7 +23,7 @@ function replica(running: number[] = [], hidden: number[] = [], held: Record<num
   db.exec(`CREATE TABLE "runList" ("jobId" TEXT PRIMARY KEY, "row" TEXT, "submittedBy" TEXT, "submittedAt" REAL, "status" TEXT, "statusRank" REAL,
     "hasReward" INTEGER, "bestReward" REAL, "taskId" TEXT, "grouped" INTEGER, "graded" INTEGER, "purged" INTEGER, "computedAt" REAL)`);
   db.exec('CREATE TABLE "runListKeys" ("jobId" TEXT, "key" TEXT, PRIMARY KEY ("jobId", "key"))');
-  db.exec('CREATE TABLE "runListParts" ("jobId" TEXT, "part" TEXT, "key" TEXT, "hasPreference" INTEGER, "preference" TEXT, PRIMARY KEY ("jobId", "part", "key"))');
+  db.exec('CREATE TABLE "runListParts" ("jobId" TEXT, "part" TEXT, "key" TEXT, "hasPreference" INTEGER, "preference" TEXT, "hasOutcomes" INTEGER, "outcomes" TEXT, PRIMARY KEY ("jobId", "part", "key"))');
   db.exec('CREATE TABLE "jobs" ("jobId" TEXT PRIMARY KEY, "taskId" TEXT, "kind" TEXT, "status" TEXT, "submittedAt" REAL, "startedAt" REAL, "finishedAt" REAL)');
   for (const [n, reward] of RUNS) {
     const status = running.includes(n) ? 'running' : 'succeeded';
@@ -35,10 +35,10 @@ function replica(running: number[] = [], hidden: number[] = [], held: Record<num
     }
   }
   db.prepare(`INSERT INTO "jobs" VALUES (?, NULL, 'harbor_run', 'running', 1006, NULL, NULL)`).run(job(6));
-  db.prepare('INSERT INTO "runListParts" VALUES (?, ?, ?, ?, ?)').run(job(1), 'submitter_part', 'user:alice', 1, JSON.stringify({human_preference: {preferred_count: 2}}));
-  db.prepare('INSERT INTO "runListParts" VALUES (?, ?, ?, ?, ?)').run(job(1), 'submitter_part', 'user:bob', 1, JSON.stringify({human_preference: null}));
-  db.prepare('INSERT INTO "runListParts" VALUES (?, ?, ?, ?, ?)').run(job(1), 'share_part', `live:${job(4)}`, 1, JSON.stringify({human_preference: {preferred_count: 7}}));
-  db.prepare('INSERT INTO "runListParts" VALUES (?, ?, ?, ?, ?)').run(job(1), 'evidence_part', 'audience:evidence', 0, null);
+  db.prepare('INSERT INTO "runListParts" ("jobId", "part", "key", "hasPreference", "preference", "hasOutcomes") VALUES (?, ?, ?, ?, ?, 0)').run(job(1), 'submitter_part', 'user:alice', 1, JSON.stringify({human_preference: {preferred_count: 2}}));
+  db.prepare('INSERT INTO "runListParts" ("jobId", "part", "key", "hasPreference", "preference", "hasOutcomes") VALUES (?, ?, ?, ?, ?, 0)').run(job(1), 'submitter_part', 'user:bob', 1, JSON.stringify({human_preference: null}));
+  db.prepare('INSERT INTO "runListParts" ("jobId", "part", "key", "hasPreference", "preference", "hasOutcomes") VALUES (?, ?, ?, ?, ?, 0)').run(job(1), 'share_part', `live:${job(4)}`, 1, JSON.stringify({human_preference: {preferred_count: 7}}));
+  db.prepare('INSERT INTO "runListParts" ("jobId", "part", "key", "hasPreference", "preference", "hasOutcomes") VALUES (?, ?, ?, ?, ?, 0)').run(job(1), 'evidence_part', 'audience:evidence', 0, null);
   return new QueryDelegate(silent, db, schema);
 }
 

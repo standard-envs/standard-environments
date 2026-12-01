@@ -545,7 +545,8 @@ function requireOpenTo(ast: QueryAST, keys: string[]): void {
   assert.equal(conjuncts(ast.where).some(condition => condition.type === 'or'), false, `${ast.table} opens by nothing else`);
 }
 
-const everyRunsQuery = [{name: 'runs.list', args: {}}, {name: 'runs.active', args: {}}, {name: 'runs.byIds', args: {jobIds: [taskId]}}];
+const everyRunsQuery = [{name: 'runs.list', args: {}}, {name: 'runs.active', args: {}}, {name: 'runs.byIds', args: {jobIds: [taskId]}},
+  {name: 'runs.byFamily', args: {family: 'acme/sort'}}];
 const everyGroupQuery = [{name: 'runGroups.reviewEvents', args: {groupId: taskId}}, {name: 'runGroups.forSource', args: {datasetId: taskId}},
   {name: 'runGroups.idsForSource', args: {customBenchmarkId: benchmarkId}}, {name: 'runGroups.ownForSource', args: {customBenchmarkId: benchmarkId}}];
 
@@ -582,16 +583,31 @@ test('a key taken from the stored list between two transforms is gone from the s
   assert.deepEqual(await opened(), expected(kept));
 });
 
+/** Every `run_list_parts` subquery a runs query attaches. */
+const attachedParts = (ast: QueryAST & {related?: {subquery: QueryAST}[]}): QueryAST[] =>
+  (ast.related ?? []).map(related => related.subquery).filter(subquery => subquery.table === 'run_list_parts');
+/** The attached parts subquery that keeps only rows whose *flag* column is true. */
+const partsGatedBy = (attached: QueryAST[], flag: string): QueryAST | undefined => attached.find(parts => conjuncts(parts.where).some(condition =>
+  isDeepStrictEqual(condition, {type: 'simple', op: '=', left: {type: 'column', name: flag}, right: {type: 'literal', value: true}})));
+
 /** A preference part carries the key of the audience it was built for, so it attaches under the same list. */
 test('a run\'s preference parts attach under the viewer\'s stored keys alone', async () => {
   const keys = ['audience:public', `user:${ACCOUNT}`];
   const {asts} = await runsAsts(everyRunsQuery, keys);
   for (const ast of asts) {
-    const parts = ast.related?.find(related => related.subquery.table === 'run_list_parts')?.subquery;
-    assert.ok(parts, `${ast.table} must attach its preference parts`);
-    requireScalar(parts, 'has_preference', '=', true);
-    requireScalar(parts, 'key', 'IN', keys);
+    const attached = attachedParts(ast);
+    assert.ok(partsGatedBy(attached, 'has_preference'), `${ast.table} must attach its preference parts`);
+    for (const parts of attached) requireScalar(parts, 'key', 'IN', keys);
   }
+});
+
+/** An outcome part carries the key of the readers its trials are restricted to, so a family's runs attach it under the same list. */
+test('a family\'s outcome parts attach under the viewer\'s stored keys alone', async () => {
+  const keys = ['audience:public', `user:${ACCOUNT}`];
+  const {asts: [ast]} = await runsAsts([{name: 'runs.byFamily', args: {family: 'acme/sort'}}], keys);
+  const outcomes = partsGatedBy(attachedParts(ast), 'has_outcomes');
+  assert.ok(outcomes, 'runs.byFamily must attach its outcome parts');
+  requireScalar(outcomes, 'key', 'IN', keys);
 });
 
 /** The acceptance target of STA-71: a page's runs and jobs queries cost no call to Python. */
