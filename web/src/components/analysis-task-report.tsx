@@ -15,11 +15,12 @@ import {
   type OpenedFile,
   type TaskUnit,
 } from "@/components/analysis-report-layout";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { Markdown, MarkdownLink } from "@/components/ui/markdown";
 import { fetchAnalysisFile } from "@/data/analyses-client";
 import { useIdentity } from "@/lib/identity";
+import { cn } from "@/lib/utils";
 
 /** Attempts fetched per page (security review 2026-12-01, PR #3085): a published
  *  manifest may hold up to 100,000 entries and must not fan out unbounded fetches. */
@@ -28,6 +29,12 @@ const ATTEMPT_PAGE = 5;
  *  matching the 2 MiB single-file limit from PR #783): keeps combined initial fetch
  *  and DOM size no larger than the single-file view while normal reports load whole. */
 export const COMBINED_RENDER_BUDGET_BYTES = 2 * 1024 * 1024;
+const UTF8 = new TextEncoder();
+
+/** Return the UTF-8 byte length of *text*, not its UTF-16 code unit length. */
+function utf8ByteLength(text: string): number {
+  return UTF8.encode(text).byteLength;
+}
 
 /** Human label for a deferred attempt button in the combined task sheet. */
 function deferredSectionLabel(path: string, unit: TaskUnit): string {
@@ -164,7 +171,14 @@ export function useCitations(current: string | undefined, paths: ReadonlySet<str
         if (!destination && href && !/^(?:[a-z][a-z\d+.-]*:|[/\\#])/i.test(href)) return <span>{children}</span>;
         if (!destination) return <MarkdownLink href={href}>{children}</MarkdownLink>;
         return (
-          <button type="button" className="text-accent underline underline-offset-2" onClick={() => openRef.current(destination)}>
+          <button
+            type="button"
+            className={cn(
+              buttonVariants({ variant: "default", size: "sm" }),
+              "h-auto px-1.5 py-0 align-baseline text-accent",
+            )}
+            onClick={() => openRef.current(destination)}
+          >
             {children}
           </button>
         );
@@ -270,7 +284,7 @@ export function CombinedTaskReport({
     return map;
   }, [queryPaths, queries]);
 
-  // Also enforce COMBINED_RENDER_BUDGET_BYTES against fetched Markdown lengths in case a
+  // Also enforce COMBINED_RENDER_BUDGET_BYTES against fetched UTF-8 byte lengths in case a
   // manifest omitted sizeBytes or understated the payload size.
   const renderedSectionSet = useMemo(() => {
     const allowed = new Set<string>();
@@ -279,7 +293,7 @@ export function CombinedTaskReport({
       if (!fetchedSectionSet.has(sectionPath)) return;
       const content = byPath.get(sectionPath)?.content;
       const explicit = index === 0 || sectionPath === normalizedOpenedPath || expandedPaths.has(sectionPath);
-      const size = content?.length ?? 0;
+      const size = content ? utf8ByteLength(content) : 0;
       if (explicit || bytes + size <= COMBINED_RENDER_BUDGET_BYTES) {
         allowed.add(sectionPath);
         bytes += size;

@@ -467,6 +467,35 @@ def test_single_task_compact_summary_renders_custom_pass_rule(api, out, capsys):
     assert "| Pass rule | reward 0.8 or more |" in summary
 
 
+def test_single_task_compact_summary_aggregates_multiple_attempts(api, out, capsys):
+    """STA-119: compact single-task summary aggregates multi-attempt grader ratings and mean gap."""
+    job_id = next(key.split("/")[2] for key in WORLD if key.startswith("/jobs/36b2c522"))
+    assert ra_fetch.main(["--job", job_id, "--out", str(out), "--json"]) == 0
+    index = ra_common.load_index(out)
+    first = index["executions"][0]
+    second = {**first, "execution_id": "exec-second-attempt", "attempt_number": 2, "reward": 0.5}
+    index["executions"].append(second)
+    ra_common.write_json(out / ra_common.INDEX_NAME, index)
+    block = block_for(index, TASK_PASSED_ONCE)
+    cited = evidence(out)
+    block["executions"][0] |= {"own_score": 0.90, "grader": {"rating": "good", "missed": []}}
+    block["executions"][1] |= {
+        "own_score": 0.36,
+        "failures": [{"tier": 1, "item": "wrong answer", "output_said": "A", "source_says": "B", "evidence": cited}],
+        "grader": {"rating": "fair", "missed": []},
+    }
+    write_analysis(out, index, TASK_PASSED_ONCE, block)
+
+    code, _ = report("finish", out, capsys)
+
+    assert code == 0
+    summary = (out / "SUMMARY.md").read_text()
+    assert "| Attempts | 2 ran · 2 scored · 2 passed |" in summary
+    assert "| Analyzed | 2 of 2 |" in summary
+    assert "| Worst failure | Tier 1, Domain reasoning |" in summary
+    assert "| Grader | 1 Good, 1 Fair (gap 0.12) |" in summary
+
+
 def test_csv_is_byte_identical_across_runs_and_complete_only_with_all_three_levels(analyzed, out, capsys):
     """Csv is byte identical across runs and complete only with all three levels."""
     assert report("finish", out, capsys)[0] == 1
