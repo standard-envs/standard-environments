@@ -271,3 +271,10 @@
   status: pass
   method: "Read the two edited passages (the improvement-issues paragraph and the benchmark_analyses subject row) against services/api/src/ge_api/services/analysis_findings.py (project_findings, _record_verdicts), services/live_changes.py (notify_benchmark_analyses), migrations/versions/20261130_live_improvement_issues.py and web/src/components/analyze-issues.tsx. The rest of each note was not re-read."
   details: "project_findings now sends benchmark_analyses:<id> in the transaction that writes a report's issues and verdicts, because a verdict can leave state and dismissed_reason as they were."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-76-remove-the-permission-endpoint"
+  at: "2026-12-01T14:02:50.985264Z"
+  kind: reread
+  status: pass
+  method: "Read the overlay-read list in the read_fallback paragraph against KEYED_QUERIES in services/zero/src/queries.ts and a search of web/src for each query name"
+  details: "Removed improvementIssues.viewport from the overlay list: the query is gone from queries.ts and AnalyzeIssues reads over REST. The other five listed queries are in KEYED_QUERIES. Nothing else in the note was re-read for this stamp."
