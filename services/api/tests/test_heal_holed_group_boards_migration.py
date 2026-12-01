@@ -11,7 +11,6 @@ from alembic import command
 from migration_seed import insert_migration_row
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.orm import Session
-from test_benchmark_share_queue_migration import _benchmark
 from test_benchmark_sharing_authoring_locks import _wait_locked
 from test_migrations import _alembic_config
 from test_replacement_failure_messages_migration import _seed_user
@@ -119,8 +118,34 @@ def _board(session: Session, benchmark: UUID, group: UUID, partition: str) -> No
     )
 
 
+def _benchmark(session: Session, name: str, members: list[UUID]) -> UUID:
+    """Seed a benchmark owned by `owner` over *members*, pinned to their digests."""
+    benchmark_id = insert_migration_row(
+        session,
+        "custom_benchmarks",
+        owner_id="owner",
+        name=name,
+        domain_keys=[],
+        capability_keys=[],
+        taxonomy_version="v1",
+    )["benchmark_id"]
+    for ordinal, task_id in enumerate(members):
+        digest = session.scalar(
+            sa.text("SELECT digest FROM tasks WHERE task_id = :id"), {"id": task_id}
+        )
+        insert_migration_row(
+            session,
+            "custom_benchmark_tasks",
+            benchmark_id=benchmark_id,
+            ordinal=ordinal,
+            task_id=task_id,
+            task_digest=digest,
+        )
+    return benchmark_id
+
+
 # Review finding shown invalid (2026-11-26): the sibling migration tests leave `engine`
-# untyped (test_benchmark_share_queue_migration.py:79), mypy passes on this file, and
+# untyped, mypy passes on this file, and
 # tests here import each other's helpers throughout.
 def _seed(engine) -> dict[str, UUID]:
     """Store benchmarks whose groups have a board row, lack one or split theirs over
