@@ -75,3 +75,17 @@
   status: unknown
   method: "Dependency-only: named by the impact check only. Searched each note for GET /trials, task_version, all_versions, fetchTaskRuns, TrialRead, trialWireSchema, workbench-runs-p and Runs section; the hits in campaigns, temporal-orchestration and run-outcome-classification concern other reads (campaign comparison, attestation history, GET /trials/{id}) and none states what this change touched; the notes were not read in full."
   details: "Two code comments, two test lines and an HTML comment in three notes changed; nothing these notes say changed."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-114-review-followups"
+  at: "2026-12-01T06:34:21.483693Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only. Searched each note for list_trials, GET /trials, family_versions, task_version, all_versions and fetchTaskRuns; live-events.md has no hit and dataset-loading-pipeline.md has two, both GET /trials/{id}/files routes this change does not touch; the notes were not read in full."
+  details: "Three review-finding comments in trials.py and run_visibility.py and a sort fix in dataset-client.ts changed; nothing these notes say changed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-114-review-followups"
+  at: "2026-12-01T06:34:21.483693Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only. Searched each note for list_trials, GET /trials, family_versions, task_version, all_versions and fetchTaskRuns; live-events.md has no hit and dataset-loading-pipeline.md has two, both GET /trials/{id}/files routes this change does not touch; the notes were not read in full."
+  details: "Three review-finding comments in trials.py and run_visibility.py and a sort fix in dataset-client.ts changed; nothing these notes say changed."

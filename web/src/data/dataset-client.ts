@@ -1701,6 +1701,11 @@ function newestFirst(a: TaskRun, b: TaskRun) {
   return Date.parse(b.startedAt) - Date.parse(a.startedAt);
 }
 
+/** Orders a sharing page by agent name, as that read always did. */
+function byAgent(a: TaskRun, b: TaskRun) {
+  return a.agent.localeCompare(b.agent);
+}
+
 /** Reads one API-only page for manual sharing selection. */
 export function fetchTaskRuns(
   taskId: string,
@@ -1740,13 +1745,12 @@ export async function fetchTaskRuns(
   ) {
     throw new Error("Invalid task trial page");
   }
-  // A corpus run joins by the requested task's id and digest and those of the rows this read returned,
-  // so another version with no row here has no corpus runs; they add to the page, which is never trimmed.
-  // Learning the family's other ids from the API would be a second read, which this read does not make.
+  // Review findings declined (PR 3053 r3, r6): a corpus run joins by the requested task's id and digest and
+  // those of the rows this read returned, so a version with no row here has none; the family's ids need a second read.
   const taskIds = new Set([taskId, ...wire.items.map((trial) => trial.task_id)]);
   const digests = new Set([taskDigest, ...wire.items.map((trial) => trial.task_digest)]);
-  // Task ids and digests never collide, so one map gives a corpus run its version by either;
-  // one that no row names has no known version, so it gets no chip.
+  // Task ids and digests never collide, so one map gives a corpus run its version by either. A run no row names
+  // has no known version and no chip (review finding declined, PR 3053 r6): the web Task.version is a label string.
   const versions = new Map<string, number | null>();
   for (const trial of wire.items) {
     for (const key of [trial.task_id, trial.task_digest]) {
@@ -1809,7 +1813,7 @@ export async function fetchTaskRuns(
       href: `/trials/${trial.trial_id}`,
     }));
 
-  const items = [...corpus, ...api].sort(newestFirst);
+  const items = [...corpus, ...api].sort(page ? byAgent : newestFirst);
   return page
     ? { items, total: wire.total, limit: wire.limit, offset: wire.offset }
     : { items };
