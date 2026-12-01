@@ -224,6 +224,8 @@ jobs:
         ),
         # The loop reads `root` but applies another variable.
         ("terraform", DEPLOY.replace('root.sh "$root"', 'root.sh "$other"')),
+        # `root` is read's prompt, not a variable it sets.
+        ("terraform", DEPLOY.replace("read -r root;", "read -p root -r line;")),
         # `<<END-MARKER` closes only on `END-MARKER`, so an `END` line is still body.
         (
             "gateway",
@@ -264,6 +266,7 @@ jobs:
         "step-off-unspaced",
         "in-heredoc-indented-marker",
         "applies-another-variable",
+        "applies-read-prompt",
         "hyphenated-heredoc-marker",
         "in-multiline-string",
     ],
@@ -318,6 +321,17 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
     assert _roots().problems(repo) == []
 
 
+def test_the_loops_first_read_sets_its_root(tmp_path: Path) -> None:
+    """A second `read` on the opener's line took the loop's name, so its `$root`
+    apply did not count."""
+    deploy = DEPLOY.replace(
+        "while read -r root; do", "while read -r root; do read -r skip < /dev/null"
+    )
+    repo = _write(_repo(tmp_path), {".github/workflows/deploy.yml": deploy})
+
+    assert _roots().problems(repo) == []
+
+
 @pytest.mark.parametrize(
     "line",
     [
@@ -330,6 +344,11 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         "cat <<'EOF' > notes\n          note \\\n          EOF",
         # An unquoted one joins them, so the first `EOF` is body and the second closes.
         "cat <<EOF > notes\n          note \\\n          EOF\n          EOF",
+        # `<<\EOF` quotes `EOF`, and `<<''` closes on an empty line.
+        "cat <<\\EOF > notes\n          note \\\n          EOF",
+        "cat <<'' > notes\n          note\n",
+        # An arithmetic shift opens no heredoc.
+        "echo $((1<<2))",
     ],
     ids=[
         "double-quoted",
@@ -339,6 +358,9 @@ def test_a_listing_piped_into_the_apply_loop_applies_each_root(
         "hyphenated-marker",
         "quoted-body-ends-in-backslash",
         "unquoted-body-continues",
+        "backslash-marker",
+        "empty-quoted-marker",
+        "arithmetic-shift",
     ],
 )
 def test_a_heredoc_marker_inside_quotes_or_a_comment_hides_no_apply(

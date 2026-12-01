@@ -346,7 +346,7 @@ On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `te
   copy of the merge's `infra/litellm/gcp`; either job counts only while the job and a step of
   it, neither turned off with `if: false` or `${{ false }}` in any spacing, have a
   command outside a shell heredoc body (opened only by an
-  unquoted `<<` before any comment and closed only by a line that is exactly its whole marker word, `<<-` stripping tabs and an unquoted marker's body joining backslash-newlines first) and before any trailing `#` comment, continuations
+  unquoted `<<` before any comment, never an arithmetic `1<<2`, and closed only by a line that is exactly its whole marker word with its quotes and backslashes removed, `<<-` stripping tabs and an unquoted marker's body joining backslash-newlines first) and before any trailing `#` comment, continuations
   and quoted strings that span lines joined into one command,
   that is `terraform [-chdir=...] apply` or `scripts/terraform_apply_root.sh`
   without `--check`; the `terraform` job counts only while one step pipes

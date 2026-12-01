@@ -5,3 +5,10 @@
   status: pass
   method: "Re-read the terraform job's registry-check bullet against terraform_roots.py _commands, _heredoc_end, _read_names, _applies_listing, SHELL_HEREDOC, READ_LOOP, VARIABLE_ROOT and _string_end's HCL_HEREDOC branch; did not reread unrelated sections."
   details: "A shell heredoc now closes only on its whole marker word (an unquoted body joins backslash-newlines first), quoted strings spanning lines are one command, the loop must apply the variable its read sets, and a heredoc inside a ${...} template hides no brace."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup-2"
+  at: "2026-12-01T04:50:21.144977Z"
+  kind: reread
+  status: pass
+  method: "Re-read the registry-check bullet's heredoc and read-loop clauses against terraform_roots.py SHELL_HEREDOC, _commands' marker handling, READ_LOOP and _read_names; did not reread unrelated sections."
+  details: "A backslash or empty quoted heredoc marker now closes like bash, an arithmetic << opens no heredoc, and the loop's first read sets its root, skipping option arguments such as -p prompt."

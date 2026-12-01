@@ -38,13 +38,15 @@ LISTED = re.compile(r"terraform_roots\.py deploy\s*(?:>\s*(\S+)|\|)")
 VARIABLE_ROOT = re.compile(r'terraform_apply_root\.sh\s+"?\$\{?([A-Za-z_]\w*)')
 #: A `while ... read` loop's opener with the words after `read`, and its `done` with
 #: the file it reads, if any.
-READ_LOOP = re.compile(r"\bwhile\b.*\bread\b([^;|&]*)")
-READ_NAME = re.compile(r"(?<!\S)[A-Za-z_]\w*(?!\S)")
+READ_LOOP = re.compile(r"\bwhile\b.*?\bread\b([^;|&<>]*)")
+READ_NAME = re.compile(r"[A-Za-z_]\w*")
+#: `read` options whose next word is their argument rather than a variable.
+READ_ARGUMENT = set("dinNptu")
 DONE = re.compile(r"^\s*done\b\s*(?:<\s*(\S+))?")
-#: A shell heredoc opener (`<<EOF`, `<<-'END-X'`), not a `<<<` here-string: its whole
-#: delimiter word, quoted (body kept as written) or bare (backslash-newlines joined).
+#: A shell heredoc opener (`<<EOF`, `<<-'END-X'`, `<<\EOF`), not a `<<<` here-string
+#: or an arithmetic `1<<2`: its whole delimiter word, quoted or bare.
 SHELL_HEREDOC = re.compile(
-    r"(?<!<)<<(-?)(?!<)\s*(?:'([^']*)'|\"([^\"]*)\"|([^\s<>|;&()'\"]+))"
+    r"(?<!<)<<(-?)(?!<)\s*(?:'([^']*)'|\"([^\"]*)\"|([A-Za-z_\\][^\s<>|;&()'\"]*))"
 )
 #: An HCL heredoc opener inside an expression, its body starting on the next line.
 HCL_HEREDOC = re.compile(r"<<-?([A-Za-z_]\w*)[ \t]*(?=\n)")
@@ -101,6 +103,9 @@ def _commands(run: str) -> list[str]:
             code += " " if run.startswith("\n", i + 1) else run[i : i + 2]
             i += 2
             continue
+        # Review note: an unpaired `'` (`echo it's`) runs to the next `'` in bash too,
+        # taking later lines into one string, so keeping quote state across lines
+        # matches bash; such a step would hide its apply from bash as well.
         if quote:
             quote = None if ch == quote else quote
         elif ch in "'\"":
@@ -110,8 +115,11 @@ def _commands(run: str) -> list[str]:
             i = n if end < 0 else end
             continue
         elif ch == "<" and heredoc is None and (opened := SHELL_HEREDOC.match(run, i)):
-            marker = opened.group(2) or opened.group(3) or opened.group(4)
-            heredoc = (marker, bool(opened.group(1)), opened.group(4) is None)
+            # Any quoting, a backslash included, keeps the body as written.
+            single, double, bare = opened.group(2, 3, 4)
+            marker = bare.replace("\\", "") if bare is not None else single or double
+            quoted = bare is None or "\\" in bare
+            heredoc = (marker or "", bool(opened.group(1)), quoted)
         code += ch
         i += 1
     return lines + ([code] if code.strip() else [])
@@ -135,8 +143,17 @@ def _heredoc_end(run: str, i: int, marker: str, tabs: bool, quoted: bool) -> int
 
 
 def _read_names(opener: re.Match[str] | None) -> set[str]:
-    """The variables a `while ... read` opener assigns, without its options."""
-    return set(READ_NAME.findall(opener.group(1))) if opener else set()
+    """The variables a `while ... read` opener assigns, without its options or the
+    words those options take (`-p prompt`)."""
+    names: set[str] = set()
+    words = iter(opener.group(1).split() if opener else [])
+    for word in words:
+        if word.startswith("-"):
+            if word[-1] in READ_ARGUMENT:
+                next(words, None)
+        elif READ_NAME.fullmatch(word):
+            names.add(word)
+    return names
 
 
 def _applies_listing(lines: list[str]) -> bool:
