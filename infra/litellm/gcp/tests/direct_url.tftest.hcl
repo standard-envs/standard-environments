@@ -2,7 +2,8 @@ mock_provider "google" {
   override_during = plan
   mock_resource "google_service_account" {
     defaults = {
-      name = "projects/ge-security-test/serviceAccounts/mock-control@ge-security-test.iam.gserviceaccount.com"
+      name  = "projects/ge-security-test/serviceAccounts/mock-control@ge-security-test.iam.gserviceaccount.com"
+      email = "ge-litellm-poc@ge-security-test.iam.gserviceaccount.com"
     }
   }
   mock_resource "google_sql_database_instance" {
@@ -49,6 +50,14 @@ run "gateway_direct_url_uses_socket_and_secret" {
   assert {
     condition     = google_secret_manager_secret_version.direct_database_url.secret == "projects/ge-security-test/secrets/ge-litellm-poc-direct-database-url"
     error_message = "The direct URL version must belong to the secret read by the gateway."
+  }
+
+  assert {
+    condition = (
+      google_secret_manager_secret_iam_member.gateway_reads["direct-database-url"].secret_id == "projects/ge-security-test/secrets/ge-litellm-poc-direct-database-url" &&
+      google_secret_manager_secret_iam_member.gateway_reads["direct-database-url"].member == "serviceAccount:ge-litellm-poc@ge-security-test.iam.gserviceaccount.com"
+    )
+    error_message = "The direct URL secret grant must target the gateway account and its secret."
   }
 
   assert {
