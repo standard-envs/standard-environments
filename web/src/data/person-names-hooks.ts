@@ -1,8 +1,8 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
 
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { useZeroPersonNames } from "@/lib/zero-reads";
+import { useZeroPersonNames, type ZeroPersonRow } from "@/lib/zero-reads";
 
 import { fetchPersonNames, type PersonName } from "./person-names-client";
 
@@ -15,21 +15,27 @@ export const personNamesKeys = {
 /** The names read for a page's ids, and whether they answer the whole set asked. */
 export type PersonNames = { readonly data: ReadonlyMap<string, PersonName> | undefined; readonly isSuccess: boolean };
 
+/** A replicated account row as the names map holds it. */
+const nameEntry = ({ userId, displayName, role }: ZeroPersonRow): [string, PersonName] => [userId, { name: displayName ?? null, role }];
+
+// Review finding (no in-app guide says an open page's names update), shown invalid: STA-129's spec adds none ("Names look the same"),
+// and no check or option of any page changes.
 /**
  * Names for the account ids a page shows: the replica's account rows, live, or a REST read of the distinct ids where no replica
- * answers. While a new set loads, `data` keeps the names already read (an id never replaces a shown name) and `isSuccess` stays false.
+ * answers. Until the set asked is answered, `data` keeps the names last shown (an id never replaces one) and `isSuccess` is false.
  */
 export function usePersonNames(userIds: readonly string[]): PersonNames {
-  const distinct = [...new Set(userIds)].sort();
+  // An empty id is no account, and the replica query refuses one.
+  const distinct = [...new Set(userIds.filter(Boolean))].sort();
   const { rows, held } = useZeroPersonNames(distinct);
-  const synced = useMemo(() => (Array.isArray(rows) ? new Map(rows.map((row) => [row.userId, { name: row.displayName ?? null, role: row.role }])) : undefined), [rows]);
+  const synced = useMemo(/** One map for each delivery of replica rows. */ () => (Array.isArray(rows) ? new Map(rows.map(nameEntry)) : undefined), [rows]);
   const query = useQuery({
     queryKey: personNamesKeys.of(distinct),
     queryFn: ({ signal }) => fetchPersonNames(distinct, signal),
     enabled: distinct.length > 0 && !synced && rows !== ZERO_PENDING,
-    placeholderData: keepPreviousData,
   });
-  if (synced) return { data: synced, isSuccess: !held };
-  if (rows === ZERO_PENDING) return { data: undefined, isSuccess: false };
-  return query.isPlaceholderData ? { ...query, isSuccess: false as const } : query;
+  const answered = synced ?? query.data;
+  const [shown, setShown] = useState(answered);
+  if (answered && answered !== shown) setShown(answered);
+  return { data: answered ?? shown, isSuccess: synced ? !held : rows !== ZERO_PENDING && query.isSuccess };
 }

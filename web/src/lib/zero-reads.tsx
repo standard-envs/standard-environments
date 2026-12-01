@@ -380,7 +380,8 @@ export function useZeroReplica(): boolean {
 /** How a list read takes an empty or changing answer; each is off unless a list names it, and an empty answer is pending or an answer, never both.
  *  `read` names a read whose REST fallback is reported; an overlay that REST always answers beside leaves it out.
  *  Review finding shown invalid: names are free strings declared beside their query (ticket 02), so a lane adding a read edits no shared list. */
-type ZeroRowsOptions = { readonly keepWhilePending?: boolean | ((fromId: string, toId: string) => boolean); readonly read?: string } & (
+type ZeroRowsOptions = { readonly keepWhilePending?: boolean | ((fromId: string, toId: string) => boolean); readonly read?: string;
+  /** Held rows run the deadline too, for a read whose caller cannot show them as the asked id's answer. */ readonly heldExpires?: boolean } & (
   | { readonly emptyIsPending?: boolean; readonly emptyIsAnswer?: false }
   | { readonly emptyIsPending?: false; readonly emptyIsAnswer: true }
 );
@@ -394,9 +395,9 @@ export function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schem
 /** `useZeroRows`' answer, and whether its rows are held by `keepWhilePending` while this id waits rather than this id's complete answer. */
 function useZeroRowsHeld<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, options: ZeroRowsOptions): { rows: Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; held: boolean } {
   // Review finding (`keepWhilePending` holds a silent replica's old window) stands for held rows: they are rows shown, which the spec
-  // keeps through a silent replica. A held empty window shows nothing, so `KEPT_EMPTY` still runs the deadline.
+  // keeps through a silent replica. A held empty window shows nothing, so `KEPT_EMPTY` still runs the deadline, as `heldExpires` does.
   const { answer, held } = useZeroRowsAnswer(id, open, pick, enabled, options);
-  return { rows: useZeroPendingDeadline(answer, useDeadlineKey(id), answer === KEPT_EMPTY, options.read), held };
+  return { rows: useZeroPendingDeadline(answer, useDeadlineKey(id), answer === KEPT_EMPTY || (held && options.heldExpires), options.read), held };
 }
 
 /** The empty window `keepWhilePending` holds for an id still waiting; the one array the deadline takes for no rows shown. */
@@ -641,7 +642,7 @@ const pickPersonRow = ({ userId, displayName, role }: ZeroPersonRow): ZeroPerson
 
 /** The account rows for the ids a page shows, `held` while they are still the previous set's; undefined (REST answers) when it shows none. */
 export function useZeroPersonNames(userIds: readonly string[]): { rows: ZeroPersonRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; held: boolean } {
-  return useZeroRowsHeld(userIds.length ? JSON.stringify(userIds) : undefined, openPersonNames, pickPersonRow, true, { emptyIsAnswer: true, keepWhilePending: true, read: "people.names" });
+  return useZeroRowsHeld(userIds.length ? JSON.stringify(userIds) : undefined, openPersonNames, pickPersonRow, true, { emptyIsAnswer: true, keepWhilePending: true, heldExpires: true, read: "people.names" });
 }
 
 /** Remove a freshly rejected client from every display lane before attempting new credentials. */

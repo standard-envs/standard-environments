@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { ZERO_WAIT_DEADLINE_MS } from "@/lib/zero-connection";
 import { ZeroReadProvider } from "@/lib/zero-reads";
 import { resetSync, sync } from "@/lib/zero-reads.test-support";
 import { fallbacks, visitFresh } from "@/test/beacons";
@@ -15,7 +16,7 @@ vi.mock("../../../services/zero/src/schema", async () => (await import("@/lib/ze
 vi.mock("../../../services/zero/src/queries", async () => (await import("@/lib/zero-reads.test-support")).queriesModule);
 vi.mock("@rocicorp/zero", async () => (await import("@/lib/zero-reads.test-support")).zeroModule);
 
-afterEach(() => { vi.restoreAllMocks(); resetSync(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); resetSync(); });
 
 /** A fresh query client around each hook render. */
 function wrapper({ children }: { children: ReactNode }) {
@@ -100,6 +101,73 @@ it("keeps the replica's names while a new set of ids waits on it", async () => {
   act(() => sync.listeners[1]([{ userId: "a", displayName: "Alice", role: "contributor" }, { userId: "b", displayName: "Bob", role: "contributor" }], "complete"));
   expect(result.current.isSuccess).toBe(true);
   expect(result.current.data?.get("b")?.name).toBe("Bob");
+  expect(rest).not.toHaveBeenCalled();
+});
+
+/** Move the fake clock on inside React's act, so what a timer changes is rendered before the next step. */
+const elapse = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+/** What a names read shows: the names it holds, then whether the set asked is answered. */
+function Probe({ ids }: { ids: string[] }) {
+  const { data, isSuccess } = usePersonNames(ids);
+  return <span data-testid="names">{`${[...(data?.values() ?? [])].map(/** One shown name. */ (person) => person.name).join(",")}|${isSuccess}`}</span>;
+}
+
+/** Render the probe over the fake replica on a stopped clock, and give a way to change its ids and read what it shows. */
+function watchNames(ids: string[]) {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  stubReplica();
+  const queries = new QueryClient();
+  /** The probe for *next* under one query client. */
+  const tree = (next: string[]) => <QueryClientProvider client={queries}><ZeroReadProvider><Probe ids={next} /></ZeroReadProvider></QueryClientProvider>;
+  const view = render(tree(ids));
+  return { ask: (next: string[]) => view.rerender(tree(next)), shown: () => screen.getByTestId("names").textContent };
+}
+
+/** A grown set the replica leaves unanswered goes to REST at the deadline; the names shown stay until REST answers. */
+it("reads REST for a grown id set the replica leaves unanswered, keeping the names shown meanwhile", async () => {
+  visitFresh("/runs");
+  let release: (names: ReturnType<typeof named>) => void = () => undefined;
+  const rest = vi.spyOn(client, "fetchPersonNames").mockImplementation(() => new Promise((resolve) => { release = resolve; }));
+  const { ask, shown } = watchNames(["a"]);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  act(() => sync.listeners[0]([{ userId: "a", displayName: "Alice", role: "contributor" }], "complete"));
+
+  ask(["a", "b"]);
+  await elapse(ZERO_WAIT_DEADLINE_MS);
+  expect(rest).toHaveBeenCalledWith(["a", "b"], expect.anything());
+  expect(shown()).toBe("Alice|false");
+
+  await act(async () => release(named(["a", "Alice"], ["b", "Bob"])));
+  await elapse(100);
+  expect(shown()).toBe("Alice,Bob|true");
+  expect(fallbacks()).toEqual(["people.names: slow"]);
+});
+
+/** Names REST gave stay shown while the replica is waited on for a grown set. */
+it("keeps REST's names while the replica is waited on for a grown id set", async () => {
+  vi.spyOn(client, "fetchPersonNames").mockResolvedValue(named(["a", "Alice"]));
+  const { ask, shown } = watchNames(["a"]);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  await elapse(ZERO_WAIT_DEADLINE_MS);
+  await elapse(100);
+  expect(shown()).toBe("Alice|true");
+
+  ask(["a", "b"]);
+  expect(shown()).toBe("Alice|false");
+});
+
+/** An empty id is no account: neither source is asked for it, and the replica query would refuse it. */
+it("drops an empty id before asking either source", async () => {
+  stubReplica();
+  const rest = vi.spyOn(client, "fetchPersonNames");
+  const { rerender } = renderHook(({ ids }) => usePersonNames(ids), { wrapper: replicaWrapper, initialProps: { ids: [""] } });
+  await waitFor(() => expect(sync.options).toHaveLength(1));
+  expect(sync.queries).toHaveLength(0);
+
+  rerender({ ids: ["", "a"] });
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  expect(sync.queries).toEqual([{ userIds: ["a"] }]);
   expect(rest).not.toHaveBeenCalled();
 });
 
