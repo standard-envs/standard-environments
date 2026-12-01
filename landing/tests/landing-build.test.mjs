@@ -47,6 +47,7 @@ test("the Worker fills every slot in the built page and shows the strip", () => 
   assert.match(filled, /fork tasks from <span data-count="benchmarks">271<\/span> open benchmarks/);
 });
 
+/** Checks the built page ships an empty as-of line and the Worker's fill writes the stored date into it. */
 test("the built page ships an empty as-of line, which the Worker fills with the stored date", () => {
   const html = readBuilt(site.out, "index.html");
   assert.match(html, /<p[^>]*\bdata-as-of\b[^>]*><\/p>/, "the as-of line is missing or not empty");

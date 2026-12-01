@@ -72,12 +72,14 @@ test("the page is served with the stored counts in every slot and the strip show
   assert.equal(res.headers.get("etag"), null, "a kept ETag would let the browser keep old numbers");
 });
 
+/** Checks the as-of slot shows the UTC day of the API's own microsecond timestamp, formatted as `As of Nov 28, 2026`. */
 test("the as-of slot shows the UTC day the stored counts last moved, from the API's own timestamp format", async () => {
   const stored = kvWith({ ...ROW, updated_at: "2026-11-28T17:56:56.621720Z" });
   const res = await landingPage(new Request(`${SITE}/`), envWith(stored).env);
   assert.match(await res.text(), /<p data-as-of>As of Nov 28, 2026<\/p>/);
 });
 
+/** Checks a real leap day in the stored date is shown as written, not rolled into March. */
 test("the as-of slot keeps a February 29 that exists", async () => {
   const res = await landingPage(new Request(`${SITE}/`), envWith(kvWith({ ...ROW, updated_at: "2028-02-29T09:00:00Z" })).env);
   assert.match(await res.text(), /<p data-as-of>As of Feb 29, 2028<\/p>/);
@@ -93,6 +95,7 @@ for (const [name, updated_at] of [
   ["names a February 29 in a year that is not a leap year", "2026-02-29T12:00:00+00:00"],
   ["has a real day but a time that is not a time, which Date reads as Invalid Date", "2026-11-28Tnot-a-time"],
 ]) {
+  /** Checks a stored date that cannot be read leaves the as-of slot empty and the counts shown. */
   test(`the counts still show and the as-of slot stays empty when the stored date ${name}`, async () => {
     const res = await landingPage(new Request(`${SITE}/`), envWith(kvWith({ ...ROW, updated_at })).env);
     const html = await res.text();
