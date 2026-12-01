@@ -38,6 +38,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 6. Before blaming a change for a red test, re-run it alone on a freshly created test database.
 7. Run each test suite and gate on one lane per 25 test files, up to four and only from free slots, at most ten lanes at a time, each on its slot's worker database, as [pre-push reviews](okf/runbooks/pre-push-reviews.md) describes.
 8. Never write a tautological test, one that still passes when the code under test is broken (it asserts only that a mock returned what it was given, or compares against a value the code itself computed); if you cannot write one that catches a real break, write none and hand the test to a Haiku subagent (Luna in Codex; an exception to Agents rule 1) that follows the `test-driven-development` skill and checks its work with `test-guard`.
+9. Every test runs in under a second: unit-test the function with mocks, never build real database rows, boards or API flows where a mock exercises the same behavior, and a test file averaging over five seconds a test is deleted, not sped up (STA-107, 2026-11-30: the Python suite had grown to hours).
 
 ## Evidence
 
