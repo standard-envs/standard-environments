@@ -126,6 +126,13 @@ const childWireSchema = z.object({
   current_job_task_id: z.string().uuid().nullable().optional(),
   status: runStatusSchema.nullable(),
   error: z.string().nullable().default(null),
+  failure_stage: z
+    .enum(["agent", "grader"])
+    .nullable()
+    .optional()
+    .default(null),
+  failure_reason: z.string().nullable().optional().default(null),
+  failure_trial_id: z.string().uuid().nullable().optional().default(null),
   stage: sandboxStageSchema.nullable().optional().default(null),
   phase: z.enum(["agent", "grader"]).nullable().optional().default(null),
   // Optional so an API one release behind still parses.
@@ -179,6 +186,7 @@ export const groupWireSchema = z.object({
   trial_data_visible: z.boolean().optional().default(false),
   root_error: z.string().nullable().default(null),
   root_error_trial_id: z.string().uuid().nullable().optional().default(null),
+  root_error_task_id: z.string().uuid().nullable().optional().default(null),
   max_concurrency: z.number().int().positive().nullable().optional().default(null),
   targets: z.array(
     z.object({
@@ -373,6 +381,11 @@ export interface RunGroupChild {
   /** Which VM `stage` describes; null when `stage` is null. */
   readonly phase?: SandboxPhase | null;
   readonly error?: string | null;
+  /** STA-67: the failed execution's own stage and reason (e.g. grader, verifier_not_scored). */
+  readonly failureStage?: "agent" | "grader" | null;
+  readonly failureReason?: string | null;
+  /** STA-67: the trial whose stored text carries *error*; the only trial when one. */
+  readonly failureTrialId?: string | null;
   /** The task's trials by outcome, net of reruns. */
   readonly outcomes?: TrialOutcomeCounts | null;
   /** The task's void trials not yet rerun. */
@@ -486,6 +499,8 @@ export interface RunGroup {
   // doc-comment idiom (`/** 458: …` below), which Code rule 1 says to match.
   /** #2281: the failed trial *rootError* came from, whose build log the error box opens. */
   readonly rootErrorTrialId?: string | null;
+  /** STA-67: the failed child *rootError* came from; its trace names the task. */
+  readonly rootErrorTaskId?: string | null;
   /** A user-set cap on concurrent trials for a subscription-routed run
    *  (429); pair with `progress.runningCount` for "N of M running". */
   readonly maxConcurrency?: number | null;
@@ -753,12 +768,16 @@ function withholdTrialData(group: RunGroup): RunGroup {
     trialDataVisible: false,
     rootError: null,
     rootErrorTrialId: null,
+    rootErrorTaskId: null,
     children: group.children.map((child) => ({
       ...child,
       status: null,
       stage: null,
       phase: null,
       error: null,
+      failureStage: null,
+      failureReason: null,
+      failureTrialId: null,
       outcomes: null,
       voidTrials: [],
     })),
@@ -830,6 +849,7 @@ export function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
     trialDataVisible: wire.trial_data_visible,
     rootError: wire.root_error,
     rootErrorTrialId: wire.root_error_trial_id,
+    rootErrorTaskId: wire.root_error_task_id,
     maxConcurrency: wire.max_concurrency,
     targets: wire.targets.map((target) => ({
       harness: target.harness,
@@ -852,6 +872,9 @@ export function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
       stage: child.stage ?? null,
       phase: child.phase ?? null,
       error: child.error,
+      failureStage: child.failure_stage,
+      failureReason: child.failure_reason,
+      failureTrialId: child.failure_trial_id,
       outcomes: child.outcomes,
       voidTrials: child.void_trials.map(voidTrialFromWire),
     })),

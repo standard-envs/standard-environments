@@ -1361,6 +1361,7 @@ it("fails closed on a markerless REST group response", () => {
   const wire: Record<string, unknown> = groupWire({
     root_error: "private failure",
     root_error_trial_id: TASK_ID,
+    root_error_task_id: TASK_ID,
     children: [
       {
         task_id: TASK_ID,
@@ -1369,6 +1370,9 @@ it("fails closed on a markerless REST group response", () => {
         current_job_id: JOB_ID,
         status: "failed",
         error: "private child error",
+        failure_stage: "grader",
+        failure_reason: "verifier_not_scored",
+        failure_trial_id: TASK_ID,
         outcomes: { scored: 1, void: 0, unscored: 0, failed: 0 },
         void_trials: [
           {
@@ -1387,8 +1391,12 @@ it("fails closed on a markerless REST group response", () => {
   expect(group.trialDataVisible).toBe(false);
   expect(group.rootError).toBeNull();
   expect(group.rootErrorTrialId).toBeNull();
+  expect(group.rootErrorTaskId).toBeNull();
   expect(group.children[0]).toMatchObject({
     error: null,
+    failureStage: null,
+    failureReason: null,
+    failureTrialId: null,
     outcomes: null,
     voidTrials: [],
   });

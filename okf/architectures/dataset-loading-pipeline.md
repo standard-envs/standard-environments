@@ -992,12 +992,21 @@ serves it. When either tree's lane storage is unreachable or its credentials can
 the whole list is a 503, because a partial list would look complete. A tree whose stored copy
 is gone adds no rows, because the routes answer 404 for it and no retry could bring the log back.
 
-`RunGroupRead.root_error_trial_id` names an indexed trial of the failed execution whose
-`last_error` is the group's `root_error`. `run_groups._trial_by_job` picks it, a trial with an
-exception first, in at most one query per read. The Runs page shows a **Build log** button under
-the red failure to the group's submitter and admins, and the button lists those logs with View
-and Download. A regrade of a trial from another job is not covered, because its source tree
-belongs to that other job.
+`RunGroupRead.root_error_trial_id` names the indexed trial whose evidence supplied the failed
+execution's `last_error`, and `root_error_task_id` the task that execution ran.
+`run_groups._failure_trials` links each failed child's trial by matching its stored attempt
+message or exception detail to `last_error`, from one read of the attempts' text: the only
+trial when a job has one, none when several attempts disagree (never another attempt's log).
+The child read carries the stage and reason stored on the same job row as `last_error`
+(`failure_stage`, `failure_reason`), so the Runs page renders a trace rather than a bare line:
+the failed task, its stage and reason, the reason's sentence, and the stored failure text. The
+group's submitter and admins get **Download verifier log** for a grader failure, which fetches
+the failed trial's `verifier/test-stdout.txt` from its run folder; an agent failure offers
+none. A role that withholds trial data blanks these fields with the rest of the child's
+trial-derived values. The Runs page shows a
+**Build log** button under the red failure to the group's submitter and admins, and the button
+lists those logs with View and Download. A regrade of a trial from another job is not covered,
+because its source tree belongs to that other job.
 
 A finished trial's projected transcript (the 181 re-fold) is a `trial_transcript_projections`
 row (SN-U7b, migration `3b8d5f2a6c1e`): the live stream parses the transcript as the run

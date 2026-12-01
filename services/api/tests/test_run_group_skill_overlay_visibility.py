@@ -122,7 +122,7 @@ def _patch_calc_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         run_groups, "retained_trial_cost_totals", AsyncMock(return_value={})
     )
-    monkeypatch.setattr(run_groups, "_trial_by_job", AsyncMock(return_value={}))
+    monkeypatch.setattr(run_groups, "_failure_trials", AsyncMock(return_value={}))
     monkeypatch.setattr(
         run_groups,
         "_trial_data_visibility",

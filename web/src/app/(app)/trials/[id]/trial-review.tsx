@@ -42,6 +42,7 @@ import {
 import { OutputLinkBoundary, TrialOutputs } from "@/components/trial-outputs";
 import { TASK_ID } from "@/data/fixtures";
 import { fetchJob, isApiTrialId } from "@/data/client";
+import { referenceFailureMeaning } from "@/data/failure-reasons";
 import {
   queryKeys,
   transcriptFromAtif,
@@ -168,6 +169,12 @@ export function TrialReview({ trialId }: { trialId: string }) {
 
   const transcript = resources.transcript;
   const verifierData = verifier.data ?? null;
+  /** A verifier refusal that blames the task's own reference solution says what that means. */
+  const referenceMeaning = referenceFailureMeaning(
+    verifierData?.attemptFailure?.message,
+    verifierData?.attemptFailure?.phase,
+    verifierData?.attemptFailure?.code,
+  );
 
   return (
     <div className="grid h-full grid-cols-1 grid-rows-[auto_auto_1fr] min-h-0 min-w-0 overflow-clip">
@@ -213,6 +220,14 @@ export function TrialReview({ trialId }: { trialId: string }) {
           >
             {verifierData.attemptFailure.phase ?? "attempt"} failed · {verifierData.attemptFailure.code}
           </Chip>
+        ) : null}
+        {referenceMeaning ? (
+          <span
+            className="max-w-[44rem] truncate font-mono text-[10.5px] text-err"
+            title={referenceMeaning}
+          >
+            {referenceMeaning}
+          </span>
         ) : null}
         <LeaderboardUnrecordedNotice
           reasons={verifierData?.leaderboardUnrecorded ? [verifierData.leaderboardUnrecorded] : []}

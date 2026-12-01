@@ -1,0 +1,117 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "pi/sta-67-error-traces"
+  at: "2026-12-01T03:04:46.798360Z"
+  kind: reread
+  status: pass
+  method: "Read the changed failure-trace paragraphs against run_groups.read_run_groups (the child rows' failure_stage/failure_reason/error alignment, error_trials over every failed child, root_error_task_id), RunGroupChildRead/RunGroupRead in schemas.py, run_group_visibility.withhold_trial_derived_data, web failure-trace.tsx/failure-reasons.ts/run-groups-table.tsx/runs-table.tsx/trial-review.tsx, and the two API tests plus the web tests named in the PR; the rest of each note was not re-read."
+  details: "STA-67: a run group's failure is a trace (failed task, stored stage and reason, meaning sentence, stored text, and Open verifier log), the child read carries failure_stage/failure_reason/failure_trial_id, and a reference-solution refusal gets the task-defect meaning."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "pi/sta-67-error-traces"
+  at: "2026-12-01T03:04:46.798360Z"
+  kind: reread
+  status: pass
+  method: "Read the changed failure-trace paragraphs against run_groups.read_run_groups (the child rows' failure_stage/failure_reason/error alignment, error_trials over every failed child, root_error_task_id), RunGroupChildRead/RunGroupRead in schemas.py, run_group_visibility.withhold_trial_derived_data, web failure-trace.tsx/failure-reasons.ts/run-groups-table.tsx/runs-table.tsx/trial-review.tsx, and the two API tests plus the web tests named in the PR; the rest of each note was not re-read."
+  details: "STA-67: a run group's failure is a trace (failed task, stored stage and reason, meaning sentence, stored text, and Open verifier log), the child read carries failure_stage/failure_reason/failure_trial_id, and a reference-solution refusal gets the task-defect meaning."
+- note: "okf/architectures/run-submission.md"
+  by: "pi/sta-67-error-traces"
+  at: "2026-12-01T03:04:46.798360Z"
+  kind: reread
+  status: pass
+  method: "Read the changed failure-trace paragraphs against run_groups.read_run_groups (the child rows' failure_stage/failure_reason/error alignment, error_trials over every failed child, root_error_task_id), RunGroupChildRead/RunGroupRead in schemas.py, run_group_visibility.withhold_trial_derived_data, web failure-trace.tsx/failure-reasons.ts/run-groups-table.tsx/runs-table.tsx/trial-review.tsx, and the two API tests plus the web tests named in the PR; the rest of each note was not re-read."
+  details: "STA-67: a run group's failure is a trace (failed task, stored stage and reason, meaning sentence, stored text, and Open verifier log), the child read carries failure_stage/failure_reason/failure_trial_id, and a reference-solution refusal gets the task-defect meaning."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "pi/sta-67-error-traces"
+  at: "2026-12-01T03:04:46.798360Z"
+  kind: reread
+  status: pass
+  method: "Read the changed failure-trace paragraphs against run_groups.read_run_groups (the child rows' failure_stage/failure_reason/error alignment, error_trials over every failed child, root_error_task_id), RunGroupChildRead/RunGroupRead in schemas.py, run_group_visibility.withhold_trial_derived_data, web failure-trace.tsx/failure-reasons.ts/run-groups-table.tsx/runs-table.tsx/trial-review.tsx, and the two API tests plus the web tests named in the PR; the rest of each note was not re-read."
+  details: "STA-67: a run group's failure is a trace (failed task, stored stage and reason, meaning sentence, stored text, and Open verifier log), the child read carries failure_stage/failure_reason/failure_trial_id, and a reference-solution refusal gets the task-defect meaning."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "pi/sta-67-error-traces"
+  at: "2026-12-01T03:04:51.512680Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for failure_stage, failure_reason, failure_trial_id, root_error_task_id, RunGroupChildRead, RunGroupRead, run-groups-table, failure-trace, verifier log, reference solution and runs.json. None describes the new read fields or the failure trace; the named dependencies changed only in schemas.py, run_groups.py, run_group_visibility.py, run-groups-client.ts and two docs_seed guides this diff edits. Not re-read otherwise."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "pi/sta-67-error-traces"
+  at: "2026-12-01T03:04:51.512680Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for failure_stage, failure_reason, failure_trial_id, root_error_task_id, RunGroupChildRead, RunGroupRead, run-groups-table, failure-trace, verifier log, reference solution and runs.json. None describes the new read fields or the failure trace; the named dependencies changed only in schemas.py, run_groups.py, run_group_visibility.py, run-groups-client.ts and two docs_seed guides this diff edits. Not re-read otherwise."
+- note: "okf/architectures/docs-authoring.md"
+  by: "pi/sta-67-error-traces"
+  at: "2026-12-01T03:04:51.512680Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for failure_stage, failure_reason, failure_trial_id, root_error_task_id, RunGroupChildRead, RunGroupRead, run-groups-table, failure-trace, verifier log, reference solution and runs.json. None describes the new read fields or the failure trace; the named dependencies changed only in schemas.py, run_groups.py, run_group_visibility.py, run-groups-client.ts and two docs_seed guides this diff edits. Not re-read otherwise."
+- note: "okf/architectures/task-qa.md"
+  by: "pi/sta-67-error-traces"
+  at: "2026-12-01T03:04:51.512680Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for failure_stage, failure_reason, failure_trial_id, root_error_task_id, RunGroupChildRead, RunGroupRead, run-groups-table, failure-trace, verifier log, reference solution and runs.json. None describes the new read fields or the failure trace; the named dependencies changed only in schemas.py, run_groups.py, run_group_visibility.py, run-groups-client.ts and two docs_seed guides this diff edits. Not re-read otherwise."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "pi/sta-67-error-traces"
+  at: "2026-12-01T03:04:51.512680Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for failure_stage, failure_reason, failure_trial_id, root_error_task_id, RunGroupChildRead, RunGroupRead, run-groups-table, failure-trace, verifier log, reference solution and runs.json. None describes the new read fields or the failure trace; the named dependencies changed only in schemas.py, run_groups.py, run_group_visibility.py, run-groups-client.ts and two docs_seed guides this diff edits. Not re-read otherwise."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "pi/sta-67-error-traces"
+  at: "2026-12-01T03:04:51.512680Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for failure_stage, failure_reason, failure_trial_id, root_error_task_id, RunGroupChildRead, RunGroupRead, run-groups-table, failure-trace, verifier log, reference solution and runs.json. None describes the new read fields or the failure trace; the named dependencies changed only in schemas.py, run_groups.py, run_group_visibility.py, run-groups-client.ts and two docs_seed guides this diff edits. Not re-read otherwise."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "pi/sta-67-error-traces"
+  at: "2026-12-01T03:04:51.512680Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for failure_stage, failure_reason, failure_trial_id, root_error_task_id, RunGroupChildRead, RunGroupRead, run-groups-table, failure-trace, verifier log, reference solution and runs.json. None describes the new read fields or the failure trace; the named dependencies changed only in schemas.py, run_groups.py, run_group_visibility.py, run-groups-client.ts and two docs_seed guides this diff edits. Not re-read otherwise."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "pi/sta-67-error-traces"
+  at: "2026-12-01T03:04:51.512680Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for failure_stage, failure_reason, failure_trial_id, root_error_task_id, RunGroupChildRead, RunGroupRead, run-groups-table, failure-trace, verifier log, reference solution and runs.json. None describes the new read fields or the failure trace; the named dependencies changed only in schemas.py, run_groups.py, run_group_visibility.py, run-groups-client.ts and two docs_seed guides this diff edits. Not re-read otherwise."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "pi/sta-67-error-traces"
+  at: "2026-12-01T03:04:51.512680Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for failure_stage, failure_reason, failure_trial_id, root_error_task_id, RunGroupChildRead, RunGroupRead, run-groups-table, failure-trace, verifier log, reference solution and runs.json. None describes the new read fields or the failure trace; the named dependencies changed only in schemas.py, run_groups.py, run_group_visibility.py, run-groups-client.ts and two docs_seed guides this diff edits. Not re-read otherwise."
+- note: "okf/architectures/run-submission.md"
+  by: "pi/sta-67-error-traces"
+  at: "2026-12-01T03:32:33.358543Z"
+  kind: reread
+  status: pass
+  method: "Re-read the failure-trace sentence against failure-trace.tsx (the stage-dependent Open verifier log / Open trial files label), run_groups.read_run_groups (failure_stage, failure_reason, failure_trial_id, root_error_task_id) and the child read schema; the rest of the note was not re-read."
+  details: "The trace's log button reads Open verifier log for a grader failure and Open trial files for an agent failure."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "pi/sta-67-error-traces"
+  at: "2026-12-01T05:46:34.684666Z"
+  kind: reread
+  status: pass
+  method: "Re-read the failure-trace paragraphs against run_groups._failure_trials and _matching_failure_trial (stored attempt message or exception detail equals last_error; the only trial when one; none when several disagree), RunGroupChildRead.failure_trial_id, failure-trace.tsx's stage-gated Download verifier log (fetchTrialFileDownload of verifier/test-stdout.txt, submitter/admin only), and the web and unit tests named in the PR; the rest of each note was not re-read."
+  details: "The trace links only the attempt whose stored text supplied last_error and, for a grader failure, lets the submitter or an admin download that trial's verifier log; an agent failure offers none."
+- note: "okf/architectures/run-submission.md"
+  by: "pi/sta-67-error-traces"
+  at: "2026-12-01T05:46:34.684666Z"
+  kind: reread
+  status: pass
+  method: "Re-read the failure-trace paragraphs against run_groups._failure_trials and _matching_failure_trial (stored attempt message or exception detail equals last_error; the only trial when one; none when several disagree), RunGroupChildRead.failure_trial_id, failure-trace.tsx's stage-gated Download verifier log (fetchTrialFileDownload of verifier/test-stdout.txt, submitter/admin only), and the web and unit tests named in the PR; the rest of each note was not re-read."
+  details: "The trace links only the attempt whose stored text supplied last_error and, for a grader failure, lets the submitter or an admin download that trial's verifier log; an agent failure offers none."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "pi/sta-67-error-traces"
+  at: "2026-12-01T05:49:19.679216Z"
+  kind: reread
+  status: pass
+  method: "Re-read the failure-trace paragraphs against run_groups._failure_trials/_matching_failure_trial (stored attempt text or exception detail equals last_error; the only trial when one; none when several disagree), the stage enum on RunGroupChildRead, failure-trace.tsx's submitter-admin Download verifier log (fetchTrialFileDownload of verifier/test-stdout.txt), and the fast unit tests in test_run_group_failure_trace.py and failure-trace.test.tsx; the rest of each note was not re-read."
+  details: "The trace links only the attempt whose evidence named last_error and downloads its verifier log for a grader failure to the submitter or an admin; an agent failure offers none and never gets the task-defect meaning."
+- note: "okf/architectures/run-submission.md"
+  by: "pi/sta-67-error-traces"
+  at: "2026-12-01T05:49:19.679216Z"
+  kind: reread
+  status: pass
+  method: "Re-read the failure-trace paragraphs against run_groups._failure_trials/_matching_failure_trial (stored attempt text or exception detail equals last_error; the only trial when one; none when several disagree), the stage enum on RunGroupChildRead, failure-trace.tsx's submitter-admin Download verifier log (fetchTrialFileDownload of verifier/test-stdout.txt), and the fast unit tests in test_run_group_failure_trace.py and failure-trace.test.tsx; the rest of each note was not re-read."
+  details: "The trace links only the attempt whose evidence named last_error and downloads its verifier log for a grader failure to the submitter or an admin; an agent failure offers none and never gets the task-defect meaning."

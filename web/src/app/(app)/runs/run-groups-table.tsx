@@ -9,6 +9,7 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import { useIdentity } from "@/lib/identity";
 import { AnalyzeControl } from "@/components/analyze-control";
+import { FailureTrace } from "@/components/failure-trace";
 import { PersonName } from "@/components/person-name";
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import type { PersonName as PersonNameData } from "@/data/person-names-client";
@@ -333,6 +334,10 @@ function GroupRow({
   const taskNames = new Map(group.children.map((child) => [child.taskId, child.taskName]));
   /** The task's org/name as the group ran it, else its short id. */
   const taskLabel = (taskId: string) => taskNames.get(taskId) ?? `task ${taskId.slice(0, 8)}`;
+  /** The failed child the root error came from; absent until the detail read lands. */
+  const rootFailureChild = group.rootErrorTaskId
+    ? group.children.find((child) => child.taskId === group.rootErrorTaskId) ?? null
+    : null;
   /** A cohort exists once every trial of a fingerprinted group is graded; both the fetch and the box read it. */
   const showCohort = group.trialDataVisible && !hasNonterminalChild && group.comparisonFingerprint != null;
   const cohort = useRunGroupCohort(devUserId, group.groupId, expanded && showCohort);
@@ -689,13 +694,17 @@ function GroupRow({
               )}
               <LeaderboardUnrecordedNotice reasons={group.leaderboardUnrecorded ?? []} />
               {group.rootError == null ? null : (
-                <p
-                  role="alert"
-                  aria-label="Run group failure"
-                  className="rounded border border-err/40 px-2 py-1 text-err"
-                >
-                  {group.rootError}
-                </p>
+                <div role="alert" aria-label="Run group failure">
+                  <FailureTrace
+                    taskLabel={rootFailureChild ? taskLabel(rootFailureChild.taskId) : null}
+                    stage={rootFailureChild?.failureStage ?? null}
+                    reason={rootFailureChild?.failureReason ?? null}
+                    message={group.rootError}
+                    trialId={group.rootErrorTrialId ?? rootFailureChild?.failureTrialId ?? null}
+                    devUserId={devUserId}
+                    canReadRunFolder={mayControl}
+                  />
+                </div>
               )}
               {/* Review (2026-11-18), shown invalid: any failure with a trial gets the button, since
                   matching "buildx" in the error text would be a special case; its logs are listed
@@ -1118,14 +1127,19 @@ function GroupRow({
                   <div className="basis-full">
                     <VoidTrialLinks trials={child.voidTrials ?? []} />
                   </div>
-                  {child.error == null ? null : (
-                    <p
-                      role="alert"
-                      aria-label="Child run failure"
-                      className="text-err"
-                    >
-                      {child.error}
-                    </p>
+                  {isNil(child.error) &&
+                  isNil(child.failureStage) &&
+                  isNil(child.failureReason) ? null : (
+                    <div role="alert" aria-label="Child run failure" className="basis-full">
+                      <FailureTrace
+                        stage={child.failureStage}
+                        reason={child.failureReason}
+                        message={child.error ?? null}
+                        trialId={child.failureTrialId}
+                        devUserId={devUserId}
+                        canReadRunFolder={mayControl}
+                      />
+                    </div>
                   )}
                 </li>
               ))}
@@ -1429,4 +1443,9 @@ function quotaPacedLabel(quotaPaced: NonNullable<RunGroup["quotaPaced"]>): strin
     `quota-paced by ${quotaPaced.metric} (last snapshot: ${inUse}/${quotaPaced.limit} in use, ` +
     `${waiting} VM${waiting === 1 ? "" : "s"} waiting); raise the quota`
   );
+}
+
+/** True for null or undefined, as an optional wire field may be either. */
+function isNil(value: unknown): value is null | undefined {
+  return value === null || value === undefined;
 }

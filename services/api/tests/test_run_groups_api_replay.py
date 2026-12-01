@@ -59,6 +59,7 @@ from ge_api.testing import as_user
 from ge_core.config import RunnerEnvironment
 from ge_core.gcp_batch.handle import BatchPhase, GcpBatchHandle, PhaseRecord
 from ge_core.gcp_batch.placement import STOCKOUT_TTL_SECONDS
+from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
@@ -910,6 +911,9 @@ async def test_replacement_is_current_slot_execution_but_task_child_identity_is_
             "stage": None,
             "phase": None,
             "error": None,
+            "failure_stage": None,
+            "failure_reason": None,
+            "failure_trial_id": None,
             "outcomes": {"scored": 1, "void": 0, "unscored": 0, "failed": 0},
             "void_trials": [],
         }
@@ -1388,6 +1392,8 @@ async def test_run_group_retains_originating_failure_on_child_and_group(
         "harbor exited 1: Docker daemon is not running. "
         "Please start Docker and try again."
     )
+    failed.failure_stage = "agent"
+    failed.failure_reason = "agent_execution"
     await session.commit()
 
     response = await client.get(
@@ -1399,8 +1405,29 @@ async def test_run_group_retains_originating_failure_on_child_and_group(
     assert detail["root_error"] == failed.last_error
     assert detail["children"][0]["error"] == failed.last_error
     assert detail["children"][1]["error"] is None
+    # STA-67: the trace names the failed task and carries the job's own
+    # stage and reason, so the box never shows a bare grader line.
+    assert detail["root_error_task_id"] == detail["children"][0]["task_id"]
+    assert detail["children"][0]["failure_stage"] == "agent"
+    assert detail["children"][0]["failure_reason"] == "agent_execution"
+    assert detail["children"][1]["failure_stage"] is None
     # No trial was indexed for the failed job, so there is no build log to open.
     assert detail["root_error_trial_id"] is None
+    assert detail["children"][0]["failure_trial_id"] is None
+
+    # A classified failure with no Harbor text keeps its stage and reason on the
+    # child at the SQL/API boundary, and the group's error stays empty (STA-67).
+    failed.last_error = None
+    failed.failure_reason = "run_result_missing"
+    await session.commit()
+    response = await client.get(
+        f"/run-groups/{created.json()['group_id']}", headers=as_user(USER)
+    )
+    detail = response.json()
+    assert detail["root_error"] is None
+    assert detail["children"][0]["error"] is None
+    assert detail["children"][0]["failure_stage"] == "agent"
+    assert detail["children"][0]["failure_reason"] == "run_result_missing"
 
 
 async def test_run_group_names_the_trial_its_root_error_came_from(
@@ -1420,13 +1447,11 @@ async def test_run_group_names_the_trial_its_root_error_came_from(
     assert failed is not None
     failed.status = RunStatus.FAILED
     failed.terminal_status = RunStatus.FAILED
-    failed.last_error = (
-        "environment: docker buildx failed (exit 1); see image-build-environment.jsonl"
-    )
+    # The stored attempt message is what `last_error` carries, so the trace can
+    # tell this trial's evidence from the passing sibling's (STA-67).
+    failed.last_error = "[grade] NOT SCORED: the reference fails here too"
     session.add(Job(job_id=failed.job_id, n_total_trials=2, harbor_payload={}))
     await session.flush()
-    # The passing sibling sorts first by id, so only the failed-first order names
-    # the failed one; Python and Postgres both order UUIDs by their bytes.
     passed_id, failed_id = sorted([uuid4(), uuid4()])
     session.add_all(
         Trial(
@@ -1442,11 +1467,55 @@ async def test_run_group_names_the_trial_its_root_error_came_from(
             submitted_by=USER,
             credential_source=CredentialSource.UNKNOWN,
             exception_type=exception_type,
-            harbor_payload={},
+            harbor_payload=payload,
         )
-        for trial_id, suffix, exception_type in (
-            (passed_id, "pA55ed1", None),
-            (failed_id, "k8htxN3", "RegradeError"),
+        for trial_id, suffix, exception_type, payload in (
+            (passed_id, "pA55ed1", None, {}),
+            (
+                failed_id,
+                "k8htxN3",
+                "RegradeError",
+                {
+                    ATTEMPT_FAILURE_KEY: {
+                        "phase": "verifier",
+                        "code": "verifier_not_scored",
+                        "message": "[grade] NOT SCORED: the reference fails here too",
+                        "retryable": True,
+                    },
+                    "exception_info": {
+                        "exception_message": "docker buildx failed (exit 1)"
+                    },
+                },
+            ),
+        )
+    )
+    # The second child fails with only an exception detail: the query's other
+    # evidence branch must link its trial too (STA-67).
+    second = await session.get(JobSubmission, child_ids[1])
+    assert second is not None
+    second.status = RunStatus.FAILED
+    second.terminal_status = RunStatus.FAILED
+    second.last_error = "RegradeError: evidence was refused"
+    session.add(Job(job_id=second.job_id, n_total_trials=1, harbor_payload={}))
+    await session.flush()
+    second_trial_id = uuid4()
+    session.add(
+        Trial(
+            trial_id=second_trial_id,
+            job_id=second.job_id,
+            trial_name="sha256-1ba43482fd460a649cb67fb94__s3c0nd1",
+            task_id=tasks[1].task_id,
+            task_name=tasks[1].name,
+            task_digest=tasks[1].digest,
+            agent_name="codex",
+            model_name="gpt-6.2-sol",
+            model_provider="openai",
+            submitted_by=USER,
+            credential_source=CredentialSource.UNKNOWN,
+            exception_type="RegradeError",
+            harbor_payload={
+                "exception_info": {"exception_message": "evidence was refused"}
+            },
         )
     )
     await session.commit()
@@ -1458,6 +1527,9 @@ async def test_run_group_names_the_trial_its_root_error_came_from(
     assert response.status_code == 200, response.text
     assert response.json()["root_error"] == failed.last_error
     assert response.json()["root_error_trial_id"] == str(failed_id)
+    # STA-67: each child names the failed trial its trace opens.
+    assert response.json()["children"][0]["failure_trial_id"] == str(failed_id)
+    assert response.json()["children"][1]["failure_trial_id"] == str(second_trial_id)
 
 
 async def test_run_group_serializes_quota_paced_from_its_placement_decision(

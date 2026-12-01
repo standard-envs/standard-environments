@@ -25235,6 +25235,44 @@
             ],
             "title": "Error"
           },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Reason"
+          },
+          "failure_stage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "agent",
+                  "grader"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Stage"
+          },
+          "failure_trial_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Trial Id"
+          },
           "job_id": {
             "format": "uuid",
             "title": "Job Id",
@@ -26783,6 +26821,18 @@
               }
             ],
             "title": "Root Error"
+          },
+          "root_error_task_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Root Error Task Id"
           },
           "root_error_trial_id": {
             "anyOf": [

@@ -245,6 +245,8 @@ export const judgeSelectorsWireSchema = z.object({
 /** Exported so the corpus browser can read a task's runs off `GET /trials`. */
 export const trialWireSchema = z.object({
   task_name: z.string().nullable().optional().default(null),
+  /* The trial's run-folder directory, which a job-relative file path starts with. */
+  trial_name: z.string().nullable().optional().default(null),
   trial_id: z.string().uuid(),
   /* The run (job) the trial belongs to; GE analyze on the trial page analyzes it. */
   job_id: z.string().uuid().nullable().optional().default(null),

@@ -516,11 +516,60 @@ describe("RunsSurface table", () => {
     expect(screen.queryByText(/unrecognized reason/)).toBeNull();
   });
 
+  it("says a reference-solution refusal is a task defect and opens the failed log (STA-67)", async () => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+      pageOf([
+        run({
+          status: "failed",
+          failureStage: "grader",
+          failureReason: "verifier_not_scored",
+          failureRetryable: false,
+          lastError: "[grade] NOT SCORED: the reference fails here too",
+        }),
+      ]),
+    );
+
+    renderRuns();
+
+    expect(
+      await screen.findByText(
+        /The task's own reference solution fails this check in this environment/,
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText("The verifier did not score the run.")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Download verifier log" }),
+    ).toBeVisible();
+  });
+
+  it("labels a failed trial's stored files for an agent-stage failure (STA-67)", async () => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+      pageOf([
+        run({
+          status: "failed",
+          failureStage: "agent",
+          failureReason: "rate_limit",
+          failureRetryable: true,
+          lastError: "429 Too Many Requests from the model provider",
+        }),
+      ]),
+    );
+
+    renderRuns();
+
+    expect(
+      await screen.findByText("The model provider rate-limited the run."),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Download verifier log" }),
+    ).toBeNull();
+  });
+
   it.each([
     ["verifier_not_scored", "The verifier did not score the run."],
     [
       "grader_exception",
-      "The grader raised an error; its text is shown above.",
+      "The grader raised an error; its text is shown with this failure.",
     ],
   ])(
     "names a grader failure Harbor recorded as %s, never a lost connection",

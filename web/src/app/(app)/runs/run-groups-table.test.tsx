@@ -865,6 +865,66 @@ it("renders a retained originating failure for the group and failed child", asyn
   expect(screen.queryByRole("button", { name: "Build log" })).toBeNull();
 });
 
+it("traces a failed group to its task, stage, reason and verifier log (STA-67)", async () => {
+  const rootError = "[grade] NOT SCORED: the reference fails here too";
+  const trialId = "589eafc6-6cfd-4a09-9be4-0d2a4e0c2f11";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(
+        groupWire({
+          root_error: rootError,
+          root_error_trial_id: trialId,
+          root_error_task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+          children: [
+            {
+              task_id: "238920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+              task_name: "acme/passes",
+              job_id: "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+              status: "succeeded",
+              error: null,
+            },
+            {
+              task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+              task_name: "acme/fix-login",
+              job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+              status: "failed",
+              error: rootError,
+              failure_stage: "grader",
+              failure_reason: "verifier_not_scored",
+              failure_trial_id: trialId,
+            },
+          ],
+        }),
+      ),
+    ),
+  );
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+
+  const groupTrace = await screen.findByRole("alert", {
+    name: "Run group failure",
+  });
+  expect(groupTrace).toHaveTextContent(
+    "acme/fix-login · grader failed · verifier_not_scored",
+  );
+  expect(groupTrace).toHaveTextContent(
+    "The task's own reference solution fails this check in this environment",
+  );
+  expect(groupTrace).toHaveTextContent(rootError);
+  expect(
+    within(groupTrace).getByRole("button", { name: "Download verifier log" }),
+  ).toBeVisible();
+
+  const childTrace = screen.getByRole("alert", { name: "Child run failure" });
+  expect(childTrace).toHaveTextContent("grader failed · verifier_not_scored");
+  expect(childTrace).toHaveTextContent(rootError);
+  expect(
+    within(childTrace).getByRole("button", { name: "Download verifier log" }),
+  ).toBeVisible();
+});
+
 it("offers the failed trial's build log under the group failure to its owner (#2281)", async () => {
   const rootError = "environment: docker buildx failed (exit 1); see image-build-environment.jsonl";
   /** The failed group as the API sends it, submitted by *submittedBy*. */
