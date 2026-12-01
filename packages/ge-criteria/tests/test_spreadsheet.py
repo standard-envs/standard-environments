@@ -851,3 +851,168 @@ def test_html_xls_refuses_mht_companion_traversal_and_ssrf_urls(tmp_path, monkey
     )
     with pytest.raises(RefusedArtifact):
         load_grid(ws, "mht_tab_ssrf.xls")
+
+
+def test_iter_companion_entries_closes_sub_fd_on_listdir_error(tmp_path, monkeypatch):
+    """Failing os.listdir on a newly entered subdir closes its directory fd."""
+    import os
+
+    from ge_criteria import _sheets
+    from ge_criteria._evidence import open_directory, open_root_dir
+
+    comp = tmp_path / "report_files"
+    sub = comp / "nested"
+    sub.mkdir(parents=True)
+    events = []
+    real_open_sub = _sheets.open_subdirectory_at
+    real_listdir = os.listdir
+
+    def tracked_open_sub(dir_fd, name, resolved_parent):
+        """Track explicit __enter__/__exit__ calls on nested directory contexts."""
+        inner = real_open_sub(dir_fd, name, resolved_parent)
+
+        class _TrackedCtx:
+            """Context wrapper recording explicit __exit__ invocations."""
+
+            def __enter__(self):
+                """Enter wrapped context and record open event."""
+                val = inner.__enter__()
+                events.append(("enter", name))
+                return val
+
+            def __exit__(self, exc_type, exc_val, exc_tb):
+                """Exit wrapped context and record deterministic __exit__ event."""
+                events.append(("exit", name))
+                return inner.__exit__(exc_type, exc_val, exc_tb)
+
+        return _TrackedCtx()
+
+    def fail_nested_listdir(fd):
+        """Raise PermissionError on the nested subdir fd to expose leaks."""
+        if events and events[-1] == ("enter", "nested"):
+            raise PermissionError("unreadable subdir")
+        return real_listdir(fd)
+
+    monkeypatch.setattr(_sheets, "open_subdirectory_at", tracked_open_sub)
+    monkeypatch.setattr(_sheets.os, "listdir", fail_nested_listdir)
+
+    with (
+        open_root_dir(tmp_path) as (resolved_root, root_fd),
+        open_directory(
+            comp, root=tmp_path, root_fd=root_fd, resolved_root=resolved_root
+        ) as (comp_fd, comp_resolved),
+        pytest.raises(PermissionError, match="unreadable subdir"),
+    ):
+        list(_sheets._iter_companion_entries(comp, comp_fd, comp_resolved))
+    assert events == [("enter", "nested"), ("exit", "nested")]
+
+
+def test_offline_xls2xlsx_guards_refuse_network_and_escape_directly(
+    tmp_path, monkeypatch
+):
+    """Runtime offline wrappers on xls2xlsx block fetches directly under conversion."""
+    import urllib.request
+
+    import requests
+    import xls2xlsx.htmlxls2xlsx as htmlxls2xlsx_mod
+
+    from ge_criteria import _sheets
+
+    def forbid_network(*args, **kwargs):
+        """Fail if any network library call reaches socket/HTTP layers."""
+        raise AssertionError(f"unexpected network fetch: {args} {kwargs}")
+
+    monkeypatch.setattr(requests, "get", forbid_network)
+    monkeypatch.setattr(urllib.request, "urlopen", forbid_network)
+
+    XLS2XLSX = _sheets._offline_xls2xlsx_factory()
+    temp_root = tmp_path.resolve()
+    outside = tmp_path.parent / "outside.htm"
+    outside.write_text("bad", encoding="utf-8")
+
+    token = _sheets._ACTIVE_XLS_ROOT.set(temp_root)
+    try:
+        with pytest.raises(_sheets.RefusedArtifact):
+            htmlxls2xlsx_mod.CSSStyle.read("http://127.0.0.1:9/x.css")
+        with pytest.raises(_sheets.RefusedArtifact):
+            htmlxls2xlsx_mod.CSSStyle.read(str(outside))
+        with pytest.raises(_sheets.RefusedArtifact):
+            XLS2XLSX.read("http://127.0.0.1:9/book.xls")
+        with pytest.raises(_sheets.RefusedArtifact):
+            htmlxls2xlsx_mod.cssutils.parseString(
+                '@import url("http://127.0.0.1:9/evil.css");', validate=False
+            )
+        with pytest.raises(_sheets.RefusedArtifact):
+            htmlxls2xlsx_mod.cssutils.parseString(
+                '@import url("file:///etc/passwd");', validate=False
+            )
+    finally:
+        _sheets._ACTIVE_XLS_ROOT.reset(token)
+
+    # Prove non-.css stylesheets (<link href="styles.txt">) never fetch either.
+    ws = tmp_path / "ws_txt_css"
+    ws.mkdir()
+    comp = ws / "report_files"
+    comp.mkdir()
+    (ws / "report.xls").write_text(
+        '<html><frameset><frame src="report_files/tabstrip.htm">'
+        "</frameset><table></table></html>",
+        encoding="utf-8",
+    )
+    (comp / "tabstrip.htm").write_text(
+        '<table><tr><td><a href="sheet001.htm">Details</a></td></tr></table>',
+        encoding="utf-8",
+    )
+    (comp / "styles.txt").write_text(
+        '@import url("http://127.0.0.1:9/evil.css");', encoding="utf-8"
+    )
+    (comp / "sheet001.htm").write_text(
+        '<link rel="stylesheet" href="styles.txt">'
+        "<table><tr><td>safe-cell</td></tr></table>",
+        encoding="utf-8",
+    )
+    assert _sheets.load_grid(ws, "report.xls", sheet="Details").rows == [["safe-cell"]]
+
+    # Local CSS @import staged inside the conversion dir resolves locally cleanly.
+    local_comp = ws / "local_css_files"
+    local_comp.mkdir()
+    (local_comp / "local.css").write_text(
+        ".accent { font-weight: bold; }", encoding="utf-8"
+    )
+    (ws / "local_css.xls").write_text(
+        '<style>@import "local_css_files/local.css";</style>'
+        '<table><tr><td class="accent">bold-cell</td></tr></table>',
+        encoding="utf-8",
+    )
+    assert _sheets.load_grid(ws, "local_css.xls").rows == [["bold-cell"]]
+    token = _sheets._ACTIVE_XLS_ROOT.set(ws.resolve())
+    try:
+        imported_sheet = htmlxls2xlsx_mod.cssutils.parseString(
+            '@import "local_css_files/local.css";', validate=False
+        )
+        nested = imported_sheet.cssRules[0].styleSheet.cssRules
+        assert any(getattr(r, "selectorText", None) == ".accent" for r in nested)
+    finally:
+        _sheets._ACTIVE_XLS_ROOT.reset(token)
+
+
+def test_open_verified_artifact_closes_pinned_root_fd_on_exit(tmp_path):
+    """Exiting or failing open_verified_artifact releases the duplicated root_fd."""
+    import errno
+    import os
+
+    from ge_criteria import _sheets
+
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    target = ws / "book.xls"
+    target.write_text("ok", encoding="utf-8")
+
+    with _sheets.open_verified_artifact(ws, target, "book.xls") as opened:
+        pinned_fd = opened.root_fd
+        assert pinned_fd is not None
+        assert os.fstat(pinned_fd).st_ino == ws.stat().st_ino
+    assert opened.root_fd is None
+    with pytest.raises(OSError) as exc_info:
+        os.fstat(pinned_fd)
+    assert exc_info.value.errno == errno.EBADF

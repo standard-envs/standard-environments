@@ -490,6 +490,11 @@ def _iter_companion_entries(
                     if not allow_missing:
                         raise
                     continue
+                try:
+                    sub_names = iter(sorted(os.listdir(sub_fd)))
+                except BaseException:
+                    sub_ctx.__exit__(None, None, None)
+                    raise
                 dir_stack.append(
                     (
                         sub_ctx,
@@ -497,7 +502,7 @@ def _iter_companion_entries(
                         dir_path / name,
                         sub_fd,
                         sub_resolved,
-                        iter(sorted(os.listdir(sub_fd))),
+                        sub_names,
                     )
                 )
     finally:
@@ -795,12 +800,12 @@ def _offline_xls2xlsx_factory():
         orig_css_read = htmlxls2xlsx_mod.CSSStyle.read
         orig_xls_read = xls2xlsx_mod.XLS2XLSX.read
 
-        def _guard_target(target: Any) -> None:
+        def _guard_target(target: Any) -> Path | None:
             """Refuse URL schemes and out-of-temp-dir local reads during conversion."""
             active_root = _ACTIVE_XLS_ROOT.get()
             if active_root is None or not isinstance(target, str):
-                return
-            _check_staged_ref(target, active_root, active_root, "xls")
+                return None
+            return _check_staged_ref(target, active_root, active_root, "xls")
 
         def _offline_css_read(
             f: Any, mode: str = "", quiet: bool = False, retries: int = 3
@@ -826,20 +831,62 @@ def _offline_xls2xlsx_factory():
 
             @staticmethod
             def parseString(cssText: Any, validate: bool = True):
-                """Parse CSS with a custom fetcher blocking ``@import`` egress."""
-                if _ACTIVE_XLS_ROOT.get() is None:
+                """Parse CSS cleanly with local-only ``@import`` resolution."""
+                active_root = _ACTIVE_XLS_ROOT.get()
+                if active_root is None:
                     return cssutils.parseString(cssText, validate=validate)
 
-                def _deny_fetch(url: str):
-                    """Refuse CSS ``@import`` fetches outside active temp dir."""
-                    _guard_target(url)
-                    raise RefusedArtifact(
-                        "agent artifact 'xls' refused: "
-                        "external CSS @import fetches are not allowed"
-                    )
+                blocked: list[RefusedArtifact] = []
 
-                parser = cssutils.CSSParser(fetcher=_deny_fetch, validate=validate)
-                return parser.parseString(cssText)
+                def _local_fetch(url: str):
+                    """Resolve only local staged ``@import`` files under active dir."""
+                    import urllib.parse
+
+                    from bs4 import UnicodeDammit
+
+                    parsed = urllib.parse.urlparse(url)
+                    resolved: Path | None
+                    if parsed.scheme:
+                        if parsed.scheme.lower() != "file" or parsed.netloc:
+                            ext_err = RefusedArtifact(
+                                "agent artifact 'xls' refused: "
+                                "external CSS @import fetches are not allowed"
+                            )
+                            blocked.append(ext_err)
+                            raise ext_err
+                        resolved = Path(urllib.parse.unquote(parsed.path)).resolve(
+                            strict=False
+                        )
+                    else:
+                        try:
+                            resolved = _guard_target(url)
+                        except RefusedArtifact as err:
+                            blocked.append(err)
+                            raise
+                        if resolved is None:
+                            return ("utf-8", "")
+                    if not resolved.is_relative_to(active_root):
+                        esc_err = RefusedArtifact(
+                            "agent artifact 'xls' refused: "
+                            "CSS @import path escapes conversion directory"
+                        )
+                        blocked.append(esc_err)
+                        raise esc_err
+                    if not resolved.is_file():
+                        return ("utf-8", "")
+                    css_body = (
+                        UnicodeDammit(
+                            resolved.read_bytes(), is_html=False
+                        ).unicode_markup
+                        or ""
+                    )
+                    return ("utf-8", css_body)
+
+                parser = cssutils.CSSParser(fetcher=_local_fetch, validate=validate)
+                sheet = parser.parseString(cssText, href=f"{active_root.as_uri()}/")
+                if blocked:
+                    raise blocked[0]
+                return sheet
 
         htmlxls2xlsx_mod.CSSStyle.read = staticmethod(_offline_css_read)
         xls2xlsx_mod.XLS2XLSX.read = staticmethod(_offline_xls_read)
