@@ -240,8 +240,21 @@ def test_run_list_projector_shape_and_asks_cover_failure_trial_backfill() -> Non
     ]
 
 
+def test_split_whitespace_clip_makes_version_five_run_rows_stale() -> None:
+    """Stored run-list rows from version 5 miss a trial the new clip can match."""
+    stored_at_five = run_list_rows.canonical_run_group_digest(
+        [
+            5,
+            run_list_rows.without_prose(RunRead.model_json_schema()),
+            run_list_rows.without_prose(runs.RunOwnerPart.model_json_schema()),
+        ]
+    )
+    assert stored_at_five != run_list_rows.SHAPE
+
+
 # Review note: Tests rule 9 (STA-107) keeps new tests pure-mock and under 1s rather
 # than adding DB-backed tests where SQL compilation and unit assertions cover the logic.
+# The sqlalchemy imports stay inside the test, as the other SQL-compile tests here do.
 def test_failure_evidence_columns_normalize_and_bound_to_max_message_chars() -> None:
     """SQL projection collapses whitespace before trimming and keeps full step text."""
     import re
@@ -308,6 +321,67 @@ def test_failure_evidence_columns_normalize_and_bound_to_max_message_chars() -> 
         )
         == failed_trial
     )
+
+
+def _project_bounded_exception(raw: str, pattern: str, limit: int) -> str:
+    """Apply the compiled SQL whitespace pattern, then the same head/tail clip."""
+    if pattern == r"\s+":
+        space = set(" \t\n\r\v\f")
+    elif pattern.startswith("[") and pattern.endswith("]+"):
+        space = set(pattern[1:-2])
+    else:
+        raise AssertionError(f"unexpected regexp pattern {pattern!r}")
+    parts: list[str] = []
+    token: list[str] = []
+    for ch in raw:
+        if ch in space:
+            if token:
+                parts.append("".join(token))
+                token = []
+        else:
+            token.append(ch)
+    if token:
+        parts.append("".join(token))
+    norm = " ".join(parts)
+    if len(norm) > limit:
+        return norm[:limit] + " " + norm[-limit:]
+    return norm
+
+
+# Review note: the projector applies the pattern and limit the compiled statement
+# binds. A database is barred; the match fails if the class regresses to POSIX \s.
+def test_bounded_exception_sql_collapses_python_split_whitespace_before_clip() -> None:
+    """A no-break-space run Python collapses still correlates after the SQL bound."""
+    import sqlalchemy as sa
+    from sqlalchemy.dialects import postgresql
+
+    from ge_core.harbor.attempt_outcome import MAX_MESSAGE_CHARS
+
+    pad = "\u00a0" * (MAX_MESSAGE_CHARS + 1)
+    raw = f"head{pad}MIDDLE{pad}tail"
+    detail = exception_detail("VerifierError", {"exception_message": raw})
+    assert "MIDDLE" in detail
+    compiled = sa.select(*runs.failure_evidence_columns()).compile(
+        dialect=postgresql.dialect()
+    )
+    pattern = compiled.params["regexp_replace_1"]
+    limit = compiled.params["char_length_1"]
+    assert compiled.params["left_1"] == limit == compiled.params["right_1"]
+    projected = _project_bounded_exception(raw, pattern, limit)
+    other_trial, failed_trial = uuid4(), uuid4()
+    assert (
+        matching_failure_trial(
+            [
+                FailureTrialEvidence(other_trial, None, None, None),
+                FailureTrialEvidence(failed_trial, None, "VerifierError", projected),
+            ],
+            detail,
+        )
+        == failed_trial
+    )
+    split_ws = {chr(cp) for cp in range(0x10000) if chr(cp).isspace()}
+    assert pattern.startswith("[") and pattern.endswith("]+")
+    assert set(pattern[1:-2]) == split_ws
 
 
 async def test_trial_evidence_by_job_skips_failure_columns_for_non_failed_runs(

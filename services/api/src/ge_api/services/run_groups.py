@@ -95,6 +95,13 @@ from ge_api.services.custom_benchmarks import (
     load_launchable,
 )
 from ge_api.services.evaluation_config import reasoning_effort_kwarg
+from ge_api.services.failure_evidence import (
+    FailureTrialEvidence,
+    failure_evidence_columns,
+)
+from ge_api.services.failure_evidence import (
+    matching_failure_trial as _matching_failure_trial,
+)
 from ge_api.services.group_trial_outcomes import (
     net_of_reruns,
     regraded_no_answers,
@@ -122,13 +129,8 @@ from ge_api.services.run_group_visibility import (
     withhold_trial_derived_data,
 )
 from ge_api.services.runs import (
-    FailureTrialEvidence,
-    failure_evidence_columns,
     retained_trial_cost_totals,
     skill_overlay_read,
-)
-from ge_api.services.runs import (
-    matching_failure_trial as _matching_failure_trial,
 )
 from ge_api.services.sandbox_stage import (
     SandboxPhase,
