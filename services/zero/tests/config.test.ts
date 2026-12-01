@@ -64,3 +64,14 @@ test('operator swap timing values override zeroEnvironment defaults', /** Verify
   assert.equal(parsed.upstream.pgResumeOrphanedSlotGracePeriodMs, 2500);
   assert.equal(parsed.replicationLag.initialReadinessThresholdMs, 1000);
 });
+
+test('empty swap timing overrides fall back to Zero defaults', /** Verify blank operator values pass through to Zero defaults. */ () => {
+  const empty = zeroEnvironment({
+    ZERO_UPSTREAM_DB: 'postgresql://localhost/ge_test',
+    ZERO_UPSTREAM_PG_RESUME_ORPHANED_SLOT_GRACE_PERIOD_MS: '',
+    ZERO_REPLICATION_LAG_INITIAL_READINESS_THRESHOLD_MS: '',
+  }, '/data/operators', 4912);
+  const parsed = parseOptions(zeroOptions, {envNamePrefix: ZERO_ENV_VAR_PREFIX, emitDeprecationWarnings: false, env: empty, argv: []});
+  assert.equal(parsed.upstream.pgResumeOrphanedSlotGracePeriodMs, 20_000);
+  assert.equal(parsed.replicationLag.initialReadinessThresholdMs, 1000);
+});

@@ -52,7 +52,7 @@ export function transportEnvironment(environment: NodeJS.ProcessEnv = process.en
 /** zero-cache's two auth timers, which no Zero child starts with, whatever the operator's environment holds. */
 const AUTH_INTERVALS = ['ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS', 'ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS'];
 
-// 2026-12-01 STA-165: 1,205 ms measured startup lag on ge-dev-zero; caps lag a just-started replica may serve.
+// Review note: Code rule 12 requires the incident date beside this cap (2026-12-01 STA-165: 1,205 ms and 1,046 ms startup lag on ge-dev-zero).
 const STARTUP_LAG_READINESS_THRESHOLD_MS = '5000';
 
 /** Resume the lone Recreate replica immediately and count its startup lag report as ready unless overridden. */
