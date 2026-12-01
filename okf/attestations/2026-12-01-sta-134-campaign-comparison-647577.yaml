@@ -117,3 +117,10 @@
   status: pass
   method: "Read the campaign and event passages against follow_new_versions, finish_ask, and the comparison target selector. Measured production pool counts in a read-only transaction using API settings."
   details: "Pin moves commit durable follow asks, and the worker recounts before taking comparison locks. Production held 40 campaigns across four pools, with a maximum of 36."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-134"
+  at: "2026-12-01T05:34:29.955456Z"
+  kind: reread
+  status: pass
+  method: "Read the comparison and board passages against the eligible-evidence target query and Refresh behavior when REST says Building."
+  details: "Effort labels target eligible evidence pools; a REST comparison in Building can be refreshed in any campaign status."

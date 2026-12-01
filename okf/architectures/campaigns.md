@@ -174,8 +174,8 @@ read. If that query fails, the durable follow ask discovers its targets on repla
 join, expiry, or repair that carries an outside trial
 marks its comparison after recounting the campaign. Republishing marks the benchmark's
 historical campaigns by benchmark id, even if their pinned tasks differ from its members.
-New observed reasoning levels queue the digest. The follow worker marks comparisons
-that include it or are still being built.
+New observed reasoning levels queue the digest. The follow worker marks saved comparisons
+that contain it and pending builds in pools reached by its eligible scores.
 
 The campaign follow worker runs separate follow and comparison queues under one lifecycle.
 Comparison marks send `queue:campaign-comparisons`; builds use the existing forced custom
@@ -199,6 +199,7 @@ unreadable campaigns. The GET keeps its existing admission slots. Zero publishes
 same payload through the campaign's stored key.
 Standings show Building until the first result arrives, then rank the live tiles with
 `campaignStanding`. When Zero disconnects during Building, REST reads the stored snapshot.
+When REST still shows Building, Refresh is available for campaigns of any status.
 Neither read runs the aggregate or asks the worker to build.
 
 ## Joining

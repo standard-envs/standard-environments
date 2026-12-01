@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.base import uuid_array
+from ge_api.db.tables import JobSubmission
 from ge_api.routers.campaigns import read_campaign_comparison_route
 from ge_api.schemas import CampaignComparisonRead
 from ge_api.services import (
@@ -84,9 +85,37 @@ async def test_campaign_inputs_coalesce_and_withdraw_in_the_marking_commit():
     assert CAMPAIGN_COMPARISON_SUBJECT in mark.params.values()
 
 
+async def test_effort_refresh_limits_pending_builds_to_scored_digest_pools():
+    """Saved labels refresh across pools; only affected pending builds restart."""
+    session = AsyncMock()
+    digests = {"sha256:" + "a" * 64, "sha256:" + "b" * 64}
+
+    await mark_campaign_comparisons(session, configs=digests)
+
+    session.execute.assert_awaited_once()
+    statement = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    sql = str(statement)
+    assert "campaign_comparisons.pending AND campaigns.campaign_id IN" in sql
+    assert (
+        "trial_outcomes.eligible AND trial_outcomes.evaluation_config_digest = ANY"
+    ) in sql
+    assert sorted(digests) in statement.params.values()
+    assert "OR (campaign_comparisons.payload[" in sql
+    assert [{"config_digest": digest} for digest in sorted(digests)] == [
+        value[0]
+        for value in statement.params.values()
+        if isinstance(value, list) and value and isinstance(value[0], dict)
+    ]
+    assert "trial_outcomes.root_agent_job_id" in sql
+    assert "run_group_attempt_executions" in sql
+    assert "task_run_returns.parent_name" in sql
+
+
 def test_campaign_pool_discovery_includes_returns_and_credited_attempts():
     """Projected evidence reaches returned forks and credited group attempts."""
-    query = comparison_campaign_targets(uuid_array([UUID(int=2)]), {("org", "task")})
+    query = comparison_campaign_targets(
+        JobSubmission.job_id == uuid_array([UUID(int=2)]).any_(), {("org", "task")}
+    )
     sql = str(query.compile(dialect=postgresql.dialect()))
     assert "task_run_returns.parent_name" in sql
     assert "run_group_attempt_executions" in sql

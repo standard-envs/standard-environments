@@ -1616,7 +1616,9 @@ async def follow_score_candidates(
         from ge_api.services.campaign_comparison import comparison_campaign_targets
 
         arms.append(
-            comparison_campaign_targets(jobs, families).add_columns(
+            comparison_campaign_targets(
+                JobSubmission.job_id == sa.any_(jobs), families
+            ).add_columns(
                 sa.cast(sa.null(), sa.Uuid), *no_score, sa.literal("comparison")
             )
         )

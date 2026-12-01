@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection
-from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -176,12 +175,12 @@ async def build_campaign_comparison(
 
 
 def comparison_campaign_targets(
-    job_ids: sa.ColumnElement[Any], families: Collection[tuple[str, str]]
+    job_match: sa.ColumnElement[bool], families: Collection[tuple[str, str]]
 ) -> sa.Select[tuple[UUID]]:
     """Find comparisons reached by projected evidence or a whole-family change."""
     outcomes = sa.exists().where(TrialOutcome.job_id == JobSubmission.job_id)
     jobs = sa.select(JobSubmission.job_id).where(
-        JobSubmission.job_id == sa.any_(job_ids),
+        job_match,
         sa.or_(JobSubmission.purged_at.is_not(None), outcomes),
     )
     roots = sa.union(
@@ -267,6 +266,12 @@ async def mark_campaign_comparisons(
         targets.append(Campaign.custom_benchmark_id == sa.any_(uuid_array(benchmarks)))
     if configs:
         # A pending build may have read the old label before publishing its payload.
+        scored = sa.select(TrialOutcome.job_id).where(
+            TrialOutcome.eligible,
+            TrialOutcome.evaluation_config_digest
+            == sa.any_(text_array(sorted(configs))),
+        )
+        pools = comparison_campaign_targets(JobSubmission.job_id.in_(scored), ())
         matching = [
             CampaignComparison.payload["rows"].contains([{"config_digest": digest}])
             for digest in sorted(configs)
@@ -274,7 +279,12 @@ async def mark_campaign_comparisons(
         targets.append(
             sa.exists().where(
                 CampaignComparison.campaign_id == Campaign.campaign_id,
-                sa.or_(CampaignComparison.pending, *matching),
+                sa.or_(
+                    sa.and_(
+                        CampaignComparison.pending, Campaign.campaign_id.in_(pools)
+                    ),
+                    *matching,
+                ),
             )
         )
     marked = insert(CampaignComparison).from_select(

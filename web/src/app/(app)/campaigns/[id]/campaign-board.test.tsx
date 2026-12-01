@@ -721,6 +721,27 @@ describe("the finish", () => {
     expect(screen.queryByText("Drag across open tasks to pick a range.")).not.toBeInTheDocument();
   });
 
+  it("refreshes a finished REST comparison that is still building", async () => {
+    zero.client = {};
+    zero.tiles = [finished(0, 1)];
+    vi.spyOn(campaignsApi, "fetchCampaign").mockResolvedValue(campaign({ status: "complete", publishedAt: 5 }));
+    const comparison = vi.spyOn(campaignsApi, "fetchCampaignComparison")
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ rows: [run("other", 1, 0.5)], outsideTrials: 0 });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    render(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Building")).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Refresh" }));
+
+    expect(await screen.findByText("1st of 2 on these 1 tasks")).toBeInTheDocument();
+    expect(comparison).toHaveBeenCalledTimes(2);
+  });
+
   it("marks the score provisional only while the campaign runs", async () => {
     renderBoard(campaign(), [finished(0, 1), finished(1, 1)], [run("other", 2, 0.5)]);
 

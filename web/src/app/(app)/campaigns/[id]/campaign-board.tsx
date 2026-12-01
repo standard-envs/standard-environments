@@ -40,6 +40,11 @@ function revokedAt(read: object | null | undefined): number | undefined {
   return read && "zeroReadRevokedAt" in read ? Number(read.zeroReadRevokedAt) : undefined;
 }
 
+/** Whether the replica has no comparison payload yet. */
+function isPendingComparisonPayload(payload: unknown): boolean {
+  return payload === null || payload === undefined;
+}
+
 /** The finish line: where the team landed, and whether it has reached the leaderboard. */
 function FinishBanner({
   campaign,
@@ -162,7 +167,7 @@ export function CampaignBoard({
     if (storedStatus === "filling" && liveStatus === "open") void reread({ cancelRefetch: false });
   }, [liveStatus, storedStatus, reread]);
   const liveComparison = useZeroCampaignComparison(campaignId, true);
-  const pendingWhileOffline = Array.isArray(liveComparison) && liveComparison[0]?.payload == null && !connected;
+  const pendingWhileOffline = Array.isArray(liveComparison) && isPendingComparisonPayload(liveComparison[0]?.payload) && !connected;
   const paused = !replica || pendingWhileOffline || (liveTiles !== undefined && liveTiles !== ZERO_PENDING && !live);
   const comparisonUsesRest = liveComparison === undefined || pendingWhileOffline;
   const comparison = useCampaignComparison(
@@ -173,7 +178,7 @@ export function CampaignBoard({
     if (comparisonUsesRest) return comparison.data;
     if (!Array.isArray(liveComparison)) return undefined;
     const payload = liveComparison[0]?.payload;
-    return payload == null ? null : campaignComparisonFromWire(payload);
+    return isPendingComparisonPayload(payload) ? null : campaignComparisonFromWire(payload);
   }, [liveComparison, comparison.data, comparison.isFetching, comparison.isError, pendingWhileOffline, comparisonUsesRest]);
   const tiles = useMemo(() => (live ? liveTiles : (storedTiles.data ?? [])), [live, liveTiles, storedTiles.data]);
   const tilesLoaded = live || storedTiles.data !== undefined;
@@ -233,7 +238,12 @@ export function CampaignBoard({
         <section aria-label="Setup" className="rounded-lg border border-border-soft bg-panel px-4 py-3">
           <CampaignSetupFields campaign={campaign} />
         </section>
-        {paused && isLive ? <LivePaused onRefresh={() => void refresh()} refreshing={stored.isFetching || storedTiles.isFetching} /> : null}
+        {(paused && isLive) || (comparisonUsesRest && comparisonData === null) ? (
+          <LivePaused
+            onRefresh={() => void refresh()}
+            refreshing={stored.isFetching || storedTiles.isFetching || comparison.isFetching}
+          />
+        ) : null}
         {duplicateOf ? (
           <p role="status" className="rounded-lg border border-warn/40 bg-panel p-3 font-mono text-[11.5px] text-text">
             This campaign already holds this setup, so no second one was made.
