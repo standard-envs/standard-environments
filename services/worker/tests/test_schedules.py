@@ -257,8 +257,9 @@ async def test_poll_interval_does_not_change_the_reconcile_tick(
     assert (await handle.describe()).status == WorkflowExecutionStatus.RUNNING
 
 
-def test_a_disabled_estate_scan_keeps_local_recovery_scheduled() -> None:
-    """Zero turns the provider scan off and keeps local recovery, five minutes apart."""
+def test_a_disabled_estate_scan_keeps_single_reconcile_scheduled() -> None:
+    """Zero disables provider scans inside the single reconcile, which stays scheduled
+    every five minutes for local workflow recovery."""
     on = reconcile_input(
         housekeeping(WorkerSettings(reconcile_interval_seconds=300)), PROD, 120.0
     )
@@ -266,13 +267,12 @@ def test_a_disabled_estate_scan_keeps_local_recovery_scheduled() -> None:
         housekeeping(WorkerSettings(reconcile_interval_seconds=0)), PROD, 120.0
     )
 
-    assert {"recover_local", "reconcile_remote_lanes"} <= {
-        row.method for row in on.rows
-    }
+    assert "recover_local" not in {row.method for row in on.rows}
+    assert "reconcile_remote_lanes" in {row.method for row in on.rows}
     off_rows = {row.method: row for row in off.rows}
-    assert "reconcile_remote_lanes" not in off_rows
+    assert "recover_local" not in off_rows
     assert timedelta(
-        seconds=off_rows["recover_local"].every_ticks * off.tick_seconds
+        seconds=off_rows["reconcile_remote_lanes"].every_ticks * off.tick_seconds
     ) == timedelta(minutes=5)
 
 
@@ -605,7 +605,7 @@ OWN_EVENT_ROWS = frozenset(
         "campaign-reconcile",
         "gateway-sync-asks",
         "image-build-progress",
-        "local-recovery",
+        "remote-lane-reconcile",
         "usage-close",
     }
 )
@@ -675,18 +675,21 @@ def test_the_human_review_repair_row_waits_on_storage_not_on_our_own_event() -> 
     assert rows["human-review-repair"].kind == Kind.OUTSIDE_SYSTEM
 
 
-def test_local_recovery_and_the_provider_scan_are_separate_rows() -> None:
-    """Each row runs on its own at the reconcile interval and names its wait."""
+def test_local_recovery_is_folded_into_remote_lane_reconcile() -> None:
+    """`local-recovery` folds into the single `remote-lane-reconcile` row."""
     rows = {
         row.schedule_id: row
         for row in housekeeping(WorkerSettings(reconcile_interval_seconds=420))
     }
-    local, remote = rows["local-recovery"], rows["remote-lane-reconcile"]
+    assert "local-recovery" not in rows
+    remote = rows["remote-lane-reconcile"]
 
-    assert (local.method, local.every) == ("recover_local", timedelta(seconds=420))
-    assert local.kind == Kind.OWN_EVENT | Kind.OUTSIDE_SYSTEM
-    assert "delete wakes" in local.reason
-    assert remote.kind == Kind.OUTSIDE_SYSTEM and "end event" in remote.reason
+    assert (remote.method, remote.every) == (
+        "reconcile_remote_lanes",
+        timedelta(seconds=420),
+    )
+    assert remote.kind == Kind.OWN_EVENT | Kind.OUTSIDE_SYSTEM
+    assert "delete wakes" in remote.reason and "end event" in remote.reason
 
 
 def test_live_events_note_matches_the_reconcile_registry_and_revocation_paths() -> None:
@@ -707,8 +710,8 @@ def test_live_events_note_matches_the_reconcile_registry_and_revocation_paths() 
     ).read_text()
     note = " ".join(note.split())
 
-    assert len(unconditional) == 7 and gated == 7
-    assert "seven unconditional rows and seven settings-gated rows" in note
+    assert len(unconditional) == 7 and gated == 6
+    assert "seven unconditional rows and six settings-gated rows" in note
     assert "a settings revoke canceled queued plugin rows" in note
     assert "now it asks after commit even with no chat mark" in note
     assert (
@@ -727,8 +730,9 @@ def test_live_events_note_matches_the_reconcile_registry_and_revocation_paths() 
     assert "Neither cancel is limited to the writer's deployment" in note
     assert "that deployment's next dispatcher pass (nudged every 30 s) wakes it" in note
     assert (
-        "now its `local-recovery` row marks and wakes its own revoked plugin runs "
-        "and Task QA chats, as a child separate from `remote-lane-reconcile`"
+        "now `remote-lane-reconcile` runs local recovery (marking and waking its own "
+        "revoked plugin runs and Task QA chats) as an isolated step before live "
+        "remote-lane scans"
     ) in note
 
 

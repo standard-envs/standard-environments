@@ -1198,12 +1198,12 @@ authorization and durable evidence rules.
    shared reconcile's `exited` step runs only in a worker serving both `host` and `control`.
    Because only `ESRCH` (`ProcessLookupError` on `os.killpg`) proves a process group
    `INACTIVE` and the last member's exit event fires while that member is still an unreaped
-   zombie, `JobActivities.recover_local` (the `local-recovery` row) retains
+   zombie, `JobActivities.recover_local` (now folded into `remote-lane-reconcile`) retains
    `JobService.mark_exited_supervisors` until ticket `zombie-fence` provides the post-reap
-   event. The legacy `sweep_batch_status` history keeps
-   its old step, but no registry row starts that 10 s sweep. Production serves no local runner
+   event. The legacy `recover_local` and `sweep_batch_status` histories keep
+   their old steps, but no registry row starts them. Production serves no local runner
    on its control plane. A row whose runtime is still live under an armed waiter is woken again
-   by each `local-recovery` run (300 s by default), because the mark sets no `due_at`.
+   by each `remote-lane-reconcile` run (300 s by default), because the mark sets no `due_at`.
    Existing process-group cleanup, receipt authority and macOS process handling remain.
 10. Removed on 2026-11-21 with the Skill2Env conversion: its local runner and runtime
     rechecked child and runtime state every 200 ms, and its vendored generator checked a
@@ -1278,11 +1278,13 @@ authorization and durable evidence rules.
   rule 10 allows. The one `reconcile.<deployment>` workflow, `ReconcileWorkflow`, is the
   one recurring timer: its tick is 30 s, the dispatcher's nudge period, and it starts the
   registry rows whose periods it crossed as `HousekeepingWorkflow` children without
-  awaiting them. The registry has seven unconditional rows and seven settings-gated rows.
-  `local-recovery` is unconditional; the remote-lane reconcile (a `reconcile_interval_seconds`
-  above 0), secret GC and harness release sync are enabled by default, while
-  usage close, WorkOS identity sync, plugin-trigger renewal and review-runner relaunch need
-  their settings. The 10 s `batch-status-sweep` row was removed on 2026-11-27. Before this
+  awaiting them. The registry has seven unconditional rows and six settings-gated rows.
+  `remote-lane-reconcile` is unconditional (folding in the former `local-recovery` row as
+  an isolated step so later slices fold into one place; at `reconcile_interval_seconds=0`
+  it still runs local recovery every 300 s and skips remote provider scans). Secret GC and
+  harness release sync are enabled by default, while usage close, WorkOS identity sync,
+  plugin-trigger renewal and review-runner relaunch need their settings. The 10 s
+  `batch-status-sweep` row was removed on 2026-11-27. Before this
   change, a settings revoke canceled queued plugin rows but asked for a dispatcher pass only
   when it marked a live Task QA chat. It marks local launched plugin runs before cancelling
   them, and now it asks after commit even with no chat mark. Before this change, probe
@@ -1296,17 +1298,19 @@ authorization and durable evidence rules.
   its own. A run cancelled on another deployment gets its `look_at` from the status trigger,
   and that deployment's next dispatcher pass (nudged every 30 s) wakes it. Before this
   change a deployment's 10 s row found the chats and inactive people another stack's write
-  had ended; now its `local-recovery` row marks and wakes its own revoked plugin runs and Task QA
-  chats, as a child separate from `remote-lane-reconcile`, so a provider scan that is slow,
-  failing or disabled holds none of this back. The row runs every `reconcile_interval_seconds`
+  had ended; now `remote-lane-reconcile` runs local recovery (marking and waking its own
+  revoked plugin runs and Task QA chats) as an isolated step before live remote-lane scans,
+  so a provider scan that is failing or disabled holds none of this back. The row runs
+  every `reconcile_interval_seconds`
   (300 s by default and when set to 0, never under 60 s). Another deployment's chats, held
   launched runs and access lost with no write that marks or cancels the row wait up to that
   long, plus the run's own time; a run still open at a tick is not started again until it
   ends, within its activity's 30-minute limit and heartbeat timeout. The legacy
-  `sweep_batch_status` activity remains callable for histories already open at deploy.
+  `recover_local` and `sweep_batch_status` activities remain callable for histories already
+  open at deploy.
   Analysis and custom-benchmark delete routes wake every exact workflow concurrently after
-  commit; `local-recovery` signals a deleted row's still-open workflow when that wake failed
-  and wakes held group heads, so both wait for its next run.
+  commit; `remote-lane-reconcile`'s local-recovery step signals a deleted row's still-open
+  workflow when that wake failed and wakes held group heads, so both wait for its next run.
   `JobDispatcherWorkflow` holds no timer: it waits for a `wake` signal or its earliest
   stored `look_at`/`due_at`, and the loop's 30 s signal recovers a lost dispatcher wake
   (`wake_dispatcher` starts one).

@@ -16,8 +16,9 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -1438,6 +1439,271 @@ async def test_reconcile_deletes_only_what_no_live_job_explains(tmp_path: Path) 
     )
     assert f"ge-job-{live.job_id}" in h.secrets.payloads
     assert f"ge-job-{foreign.job_id}" in h.secrets.payloads
+
+
+async def test_reconcile_live_only_lists_only_live_jobs_and_preserves_full_default(
+    tmp_path: Path,
+) -> None:
+    """`live_only=True` skips terminal jobs while still catching lost leases and
+    leaked reservations/secrets; default `live_only=False` keeps retention cleanup."""
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    live = h.spec()
+    await h.launch(live)
+    live_name = h.job_name(live.job_id, BatchPhase.AGENT)
+
+    ghost = h.spec()
+    await h.launch(ghost)
+    ghost_name = h.job_name(ghost.job_id, BatchPhase.AGENT)
+    h.batch.set_state(ghost_name, RUNNING)
+
+    foreign = h.spec()
+    await h.launch(foreign)
+    foreign_name = h.job_name(foreign.job_id, BatchPhase.AGENT)
+    h.batch.set_state(foreign_name, RUNNING)
+
+    recent = h.spec()
+    await h.launch(recent)
+    recent_name = h.job_name(recent.job_id, BatchPhase.AGENT)
+    h.batch.set_state(recent_name, SUCCEEDED, at=h.now - timedelta(minutes=5))
+
+    past = h.spec()
+    await h.launch(past)
+    past_name = h.job_name(past.job_id, BatchPhase.AGENT)
+    h.batch.set_state(past_name, SUCCEEDED, at=h.now - timedelta(days=2))
+
+    known = [live.job_id, ghost.job_id, recent.job_id, past.job_id]
+    live_report = await h.runner.reconcile(
+        active_job_ids=[live.job_id], known_job_ids=known, live_only=True
+    )
+    assert 'status.state="RUNNING"' in h.batch.listed_filters[-1]
+    assert live_report.deleted_jobs == []
+    assert past_name in h.batch.jobs
+    assert sorted(live_report.kept_jobs) == sorted([live_name, ghost_name])
+    assert live_report.foreign_jobs == [foreign_name]
+    assert ghost_name in h.batch.cancelled
+    assert foreign_name not in h.batch.cancelled
+    assert f"{batch_job_id(ghost.job_id, BatchPhase.AGENT)}-res" in (
+        live_report.released_reservations
+    )
+    assert f"ge-job-{ghost.job_id}" in live_report.deleted_secrets
+
+    full_report = await h.runner.reconcile(
+        active_job_ids=[live.job_id], known_job_ids=known
+    )
+    assert full_report.deleted_jobs == [past_name]
+    assert recent_name in full_report.kept_jobs
+    assert full_report.foreign_jobs == [foreign_name]
+
+
+async def test_reconcile_resolves_known_lazily_and_skips_lookup_when_idle(
+    tmp_path: Path,
+) -> None:
+    """A callable `known_job_ids` is not invoked when idle and receives only returned
+    non-active UUIDs when the estate holds items."""
+    h = Harness(tmp_path)
+    looked_up: list[set[UUID]] = []
+
+    async def empty_lookup(ids: set[UUID]) -> set[UUID]:
+        """Record candidate lookups when nothing is live."""
+        looked_up.append(set(ids))
+        return set()
+
+    assert (
+        await h.runner.reconcile([], empty_lookup, live_only=True) == ReconcileReport()
+    )
+    assert looked_up == []
+
+    live = h.spec()
+    await h.launch(live)
+    ghost = h.spec()
+    await h.launch(ghost)
+    ghost_name = h.job_name(ghost.job_id, BatchPhase.AGENT)
+    h.batch.set_state(ghost_name, RUNNING)
+    foreign = h.spec()
+    await h.launch(foreign)
+    foreign_name = h.job_name(foreign.job_id, BatchPhase.AGENT)
+    h.batch.set_state(foreign_name, RUNNING)
+
+    async def known_lookup(ids: set[UUID]) -> set[UUID]:
+        """Return only the known ghost id among the candidates asked for."""
+        looked_up.append(set(ids))
+        return {job_id for job_id in ids if job_id == ghost.job_id}
+
+    report = await h.runner.reconcile([live.job_id], known_lookup, live_only=True)
+    assert looked_up == [{ghost.job_id, foreign.job_id}]
+    assert ghost_name in h.batch.cancelled
+    assert report.foreign_jobs == [foreign_name]
+    assert report.deleted_secrets == [f"ge-job-{ghost.job_id}"]
+
+
+async def test_reconcile_cancels_lost_leases_even_when_secret_listing_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Secret Manager listing outage must not prevent cancelling lost-lease VMs."""
+    h = Harness(tmp_path)
+    ghost = h.spec()
+    await h.launch(ghost)
+    ghost_name = h.job_name(ghost.job_id, BatchPhase.AGENT)
+    h.batch.set_state(ghost_name, RUNNING)
+    monkeypatch.setattr(
+        h.secrets,
+        "list_secret_ids",
+        AsyncMock(side_effect=RuntimeError("secret manager unavailable")),
+    )
+
+    async def lookup(ids: set[UUID]) -> set[UUID]:
+        """Mark the ghost job id as known."""
+        return {job_id for job_id in ids if job_id == ghost.job_id}
+
+    with pytest.raises(RuntimeError, match="secret manager unavailable"):
+        await h.runner.reconcile([], lookup, live_only=True)
+
+    assert ghost_name in h.batch.cancelled
+
+
+async def test_reconcile_cancels_lost_leases_even_when_reservation_listing_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Compute reservation listing outage must not prevent lost-lease cancellation."""
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    ghost = h.spec()
+    await h.launch(ghost)
+    ghost_name = h.job_name(ghost.job_id, BatchPhase.AGENT)
+    h.batch.set_state(ghost_name, RUNNING)
+    monkeypatch.setattr(
+        h.reservations,
+        "list_reservations",
+        AsyncMock(side_effect=RuntimeError("compute reservations unavailable")),
+    )
+
+    async def lookup(ids: set[UUID]) -> set[UUID]:
+        """Mark the ghost job id as known."""
+        return {job_id for job_id in ids if job_id == ghost.job_id}
+
+    with pytest.raises(RuntimeError, match="compute reservations unavailable"):
+        await h.runner.reconcile([], lookup, live_only=True)
+
+    assert ghost_name in h.batch.cancelled
+
+
+async def test_reconcile_lazily_resolves_reservation_and_secret_only_owners(
+    tmp_path: Path,
+) -> None:
+    """Reservations and secrets with no listed live Batch job still resolve ownership
+    lazily and clean up known leaks while leaving foreign resources untouched."""
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    res_only = h.spec()
+    await h.launch(res_only)
+    h.batch.set_state(h.job_name(res_only.job_id, BatchPhase.AGENT), SUCCEEDED)
+    h.secrets.payloads.pop(f"ge-job-{res_only.job_id}", None)
+
+    sec_only = h.spec()
+    await h.launch(sec_only)
+    h.batch.set_state(h.job_name(sec_only.job_id, BatchPhase.AGENT), SUCCEEDED)
+    h.reservations.held.pop(
+        f"{batch_job_id(sec_only.job_id, BatchPhase.AGENT)}-res", None
+    )
+
+    foreign = h.spec()
+    await h.launch(foreign)
+    h.batch.set_state(h.job_name(foreign.job_id, BatchPhase.AGENT), SUCCEEDED)
+
+    looked_up: list[set[UUID]] = []
+    known_ids = {res_only.job_id, sec_only.job_id}
+
+    async def lookup(ids: set[UUID]) -> set[UUID]:
+        """Record resource-only lookups and return known terminal owners."""
+        looked_up.append(set(ids))
+        return {job_id for job_id in ids if job_id in known_ids}
+
+    report = await h.runner.reconcile([], lookup, live_only=True)
+
+    assert looked_up == [{res_only.job_id, foreign.job_id}, {sec_only.job_id}]
+    assert report.released_reservations == [
+        f"{batch_job_id(res_only.job_id, BatchPhase.AGENT)}-res"
+    ]
+    assert report.deleted_secrets == [f"ge-job-{sec_only.job_id}"]
+    assert f"{batch_job_id(foreign.job_id, BatchPhase.AGENT)}-res" in (
+        h.reservations.held
+    )
+    assert f"ge-job-{foreign.job_id}" in h.secrets.payloads
+
+
+async def test_google_batch_list_jobs_reads_regions_concurrently() -> None:
+    """`GoogleBatchClient.list_jobs` queries candidate regions in parallel."""
+    import threading
+
+    from ge_core.gcp_batch.client import GoogleBatchClient
+
+    barrier = threading.Barrier(2, timeout=2.0)
+
+    class _ConcurrentBatch:
+        """Blocks until two region list calls overlap."""
+
+        def list_jobs(self, *, request: Any) -> list[Any]:
+            """Wait for the peer region call so sequential listing times out."""
+            barrier.wait()
+            return []
+
+    client = GoogleBatchClient.__new__(GoogleBatchClient)
+    client._project = "proj"
+    client._client = _ConcurrentBatch()  # type: ignore[assignment]
+    listed = await client.list_jobs('labels.ge-managed="true"', regions=["r1", "r2"])
+    assert listed == []
+
+
+async def test_google_reservation_and_secret_lists_send_prefix_filters() -> None:
+    """Reservation and secret lists push prefix filters to GCP and re-check prefix."""
+    from ge_core.gcp_batch.client import GoogleReservationClient
+
+    seen_res: list[Any] = []
+
+    class _FakeResClient:
+        """Captures `AggregatedListReservationsRequest` and returns two rows."""
+
+        def aggregated_list(self, *, request: Any) -> list[tuple[str, Any]]:
+            """Record *request* and return one matching and one non-matching row."""
+            seen_res.append(request)
+            return [
+                (
+                    "zones/us-east1-b",
+                    SimpleNamespace(
+                        reservations=[
+                            SimpleNamespace(name="ge-abc-res"),
+                            SimpleNamespace(name="other-res"),
+                        ]
+                    ),
+                )
+            ]
+
+    res_client = GoogleReservationClient.__new__(GoogleReservationClient)
+    res_client._project = "proj"
+    res_client._compute = SimpleNamespace(
+        AggregatedListReservationsRequest=lambda **kw: SimpleNamespace(**kw)
+    )
+    res_client._client = _FakeResClient()  # type: ignore[assignment]
+    assert await res_client.list_reservations("ge-") == [("ge-abc-res", "us-east1-b")]
+    assert seen_res[0].project == "proj"
+    assert seen_res[0].filter == 'name eq "^ge-.*"'
+
+    seen_sec: list[Any] = []
+
+    class _FakeSecClient:
+        """Captures `list_secrets` requests and returns two secrets."""
+
+        def list_secrets(self, *, request: Any) -> list[Any]:
+            """Record *request* and return one matching and one substring-only row."""
+            seen_sec.append(request)
+            return [
+                SimpleNamespace(name="projects/proj/secrets/ge-job-123"),
+                SimpleNamespace(name="projects/proj/secrets/other-ge-job-456"),
+            ]
+
+    sec_client = GoogleSecretClient.__new__(GoogleSecretClient)
+    sec_client._project = "proj"
+    sec_client._client = _FakeSecClient()  # type: ignore[assignment]
+    assert await sec_client.list_secret_ids("ge-job-") == ["ge-job-123"]
+    assert seen_sec == [{"parent": "projects/proj", "filter": 'name:"ge-job-"'}]
 
 
 def test_google_batch_job_mounts_socket_and_work_at_identical_paths() -> None:

@@ -88,7 +88,10 @@ ROW_FIELDS: dict[str, tuple[tuple[Counted, ...], tuple[Lapped, ...]]] = {
     "recover_local": (get_args(RecoveryCount), get_args(SweepStep)),
     "sweep_batch_status": (get_args(SweepCount), get_args(SweepStep)),
     "register_completed_rounds": (get_args(RoundCount), get_args(RoundStep)),
-    "reconcile_remote_lanes": (get_args(LaneCount), get_args(LaneStep)),
+    "reconcile_remote_lanes": (
+        (*get_args(RecoveryCount), *get_args(LaneCount)),
+        (*get_args(SweepStep), *get_args(LaneStep)),
+    ),
 }
 
 

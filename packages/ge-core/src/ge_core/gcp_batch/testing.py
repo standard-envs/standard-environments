@@ -7,6 +7,7 @@ import asyncio
 import errno
 import hashlib
 import json
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -221,11 +222,17 @@ class FakeBatch:
     async def list_jobs(
         self, label_filter: str, *, regions: Sequence[str]
     ) -> list[BatchJobView]:
+        """Return matching jobs in *regions*, honoring `status.state` filters."""
         if self.list_jobs_error is not None:
             raise self.list_jobs_error
         self.listed_regions = list(regions)
         self.listed_filters.append(label_filter)
-        return [v for v in self.jobs.values() if v.region in regions]
+        states = set(re.findall(r'status\.state="([^"]+)"', label_filter))
+        return [
+            v
+            for v in self.jobs.values()
+            if v.region in regions and (not states or v.state in states)
+        ]
 
     def set_state(
         self,

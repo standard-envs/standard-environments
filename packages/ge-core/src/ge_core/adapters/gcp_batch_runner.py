@@ -4382,27 +4382,50 @@ class GcpBatchRunner:
         )
 
     async def reconcile(
-        self, active_job_ids: Iterable[UUID], known_job_ids: Iterable[UUID]
+        self,
+        active_job_ids: Iterable[UUID],
+        known_job_ids: (
+            Iterable[UUID] | Callable[[Collection[UUID]], Awaitable[Iterable[UUID]]]
+        ),
+        *,
+        live_only: bool = False,
     ) -> ReconcileReport:
-        """Provider-first sweep over the jobs this database knows.
-
-        A managed job with no row here belongs to another deployment sharing
-        the project; it is reported, never cancelled (two workers on two
-        databases cancelled each other's runs on 2026-08-28).
-        """
+        """Provider sweep over managed Batch jobs, reservations and secrets; `live_only`
+        filters jobs to `LIVE_STATES` and a callable `known_job_ids` resolves lazily."""
         clients = await self._c()
         active = {str(job_id) for job_id in active_job_ids}
-        known = {str(job_id) for job_id in known_job_ids} | active
         now = self._clock()
         retention = timedelta(seconds=self._settings.job_retention_seconds)
         report = ReconcileReport()
-        # Only a list finds the jobs no row here names, such as another deployment's,
-        # so the reconcile keeps it; the looks read their rows' jobs by name instead.
-        # Batch's list grammar wants the value quoted; `=true` is rejected.
+        # Batch's list grammar wants values quoted; `live_only` skips retained jobs.
+        label_filter = f'labels.{MANAGED_LABEL}="true"'
+        if live_only:
+            states = " OR ".join(f'status.state="{s}"' for s in sorted(LIVE_STATES))
+            label_filter = f"{label_filter} AND ({states})"
         jobs = await self._list_jobs(
-            f'labels.{MANAGED_LABEL}="true"', regions=candidate_regions(self._settings)
+            label_filter, regions=candidate_regions(self._settings)
         )
+        known: set[str] = (
+            set(active)
+            if callable(known_job_ids)
+            else ({str(job_id) for job_id in known_job_ids} | active)
+        )
+        checked: set[UUID] = set()
+
+        async def resolve(raw_ids: Iterable[str]) -> None:
+            """Lazily resolve any unchecked non-active ids into *known*."""
+            if not callable(known_job_ids):
+                return
+            candidates = _unchecked_uuids(raw_ids, active, checked)
+            if not candidates:
+                return
+            checked.update(candidates)
+            known.update(str(job_id) for job_id in await known_job_ids(candidates))
+
+        await resolve(view.labels.get(JOB_LABEL) or "" for view in jobs)
         for view in jobs:
+            if live_only and view.state not in LIVE_STATES:
+                continue
             job_id = view.labels.get(JOB_LABEL)
             if job_id not in known:
                 report.foreign_jobs.append(view.name)
@@ -4420,19 +4443,40 @@ class GcpBatchRunner:
             await self._delete_job(view.name)
             report.deleted_jobs.append(view.name)
         if clients.reservations is not None:
-            for name, zone in await self._list_reservations():
+            reservations = await self._list_reservations()
+            await resolve(name[3:39] for name, _ in reservations)
+            for name, zone in reservations:
                 owner = name[3:39]  # ge-<uuid>-...
                 if owner in active or owner not in known:
                     continue
                 await self._release_reservation(name, zone=zone)
                 report.released_reservations.append(name)
-        for secret_id in await self._list_secret_ids("ge-job-"):
+        secret_ids = await self._list_secret_ids("ge-job-")
+        await resolve(secret_id.removeprefix("ge-job-") for secret_id in secret_ids)
+        for secret_id in secret_ids:
             job_id = secret_id.removeprefix("ge-job-")
             if job_id in active or job_id not in known:
                 continue
             await self._delete_secret_id(secret_id)
             report.deleted_secrets.append(secret_id)
         return report
+
+
+def _unchecked_uuids(
+    raw_ids: Iterable[str], active: set[str], checked: set[UUID]
+) -> set[UUID]:
+    """Parse valid non-active UUIDs from *raw_ids* not yet present in *checked*."""
+    candidates: set[UUID] = set()
+    for raw in raw_ids:
+        if not raw or raw in active:
+            continue
+        try:
+            parsed = UUID(raw)
+        except ValueError:
+            continue
+        if parsed not in checked:
+            candidates.add(parsed)
+    return candidates
 
 
 class BatchLook(NamedTuple):
