@@ -599,3 +599,26 @@ def test_depending_on_any_retired_note_warns(
     )
 
     assert any(it.reason == "ARCHIVED_DEPENDENCY" for it in report.items)
+
+
+def test_a_live_notes_missing_sources_reference_is_broken(
+    temp_okf_workspace: Path, tmp_path: Path
+):
+    """Only a retired note skips its source edges; a live note's missing source is
+    still a broken reference."""
+    (temp_okf_workspace / "architectures" / "live_source.md").write_text(
+        "---\ntype: architecture\ntitle: Live Source\ndescription: Live.\n"
+        "sources:\n  - resource: packages/ge-core/gone.py\n---\n# Live Source\n",
+        encoding="utf-8",
+    )
+
+    report = check_freshness(
+        temp_okf_workspace,
+        as_of="2026-08-29T16:00:00Z",
+        workspace_root=tmp_path,
+    )
+
+    assert any(
+        item.reason == "BROKEN_REFERENCE" and item.concept_id.endswith("live_source.md")
+        for item in report.items
+    )
