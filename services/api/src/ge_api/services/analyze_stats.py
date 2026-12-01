@@ -3347,7 +3347,7 @@ async def lock_family_owners(session: AsyncSession, families: Iterable[Family]) 
     """Take the owner locks of every owner holding these families or a returned fork's
     parent, which is the set `mark_family_boards` marks, before any mark."""
     with drain_board_lap("holdings"):
-        changed = await _with_returned_parents(session, families)
+        changed = await with_returned_parents(session, families)
         held = {owner for _, owner in await family_owners(session, changed)}
     # Review (Codex P2, #2492) does not hold: a pass repeats only when a benchmark
     # committed between its lock and re-read, and `held` only grows, so a bound on
@@ -3366,7 +3366,7 @@ async def lock_family_owners(session: AsyncSession, families: Iterable[Family]) 
         held |= found
 
 
-async def _with_returned_parents(
+async def with_returned_parents(
     session: AsyncSession, families: Iterable[Family]
 ) -> set[Family]:
     """*families* plus the family each returned fork among them counts under."""
@@ -3452,7 +3452,7 @@ async def mark_family_boards(
     """Mark the boards of these families or a returned fork's parent (a score mark with
     *changes*) that may count *jobs*, only held ones if *held_only*; returns owners."""
     with drain_board_lap("holdings"):
-        changed = await _with_returned_parents(session, families)
+        changed = await with_returned_parents(session, families)
     # A board cannot count a run its builder may not read, and a mark replicates to
     # every reader, so such a run would show another account's activity (issue 1830).
     # The projection rewrites each job's whole lineage, so its retries count too.
