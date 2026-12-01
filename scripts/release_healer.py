@@ -54,9 +54,9 @@ class Snapshot:
     gateway_owed: bool = False
     #: Whether Deploy's terraform job has yet to attempt the tip (`terraform_owes`).
     terraform_owed: bool = False
-    #: The tip's newest Deploy run when its terraform job was cancelled while it waited
-    #: in `terraform-apply` (`terraform_displaced`), so it never attempted; else None.
-    terraform_displaced: int | None = None
+    #: The tip's newest Deploy run when an owed lane's job (terraform or gateway) was
+    #: cancelled while it waited in its apply group (`displaced_deploy`); else None.
+    displaced: int | None = None
 
 
 @dataclass(frozen=True)
@@ -218,10 +218,10 @@ def chain_decision(
             )
     # A displaced job never ran, so dispatching again cannot repeat a failed apply; its
     # own record keeps that retry to one per displaced Deploy when its run lists late.
-    retry = f"{MIGRATE}@{snap.terraform_displaced}"
+    retry = f"{MIGRATE}@{snap.displaced}"
     again = (
-        snap.terraform_owed
-        and snap.terraform_displaced is not None
+        (snap.terraform_owed or snap.gateway_owed)
+        and snap.displaced is not None
         and retry not in snap.dispatched
     )
     if not again and (
@@ -400,11 +400,11 @@ def terraform_owes(repo: str, checkout: Path, tip: str) -> bool:
         return False
 
 
-def terraform_displaced(
-    repo: str, snap: Snapshot, gh: Callable[..., Any] = _gh
+def displaced_deploy(
+    repo: str, snap: Snapshot, lanes: set[str], gh: Callable[..., Any] = _gh
 ) -> int | None:
-    """The tip's newest Deploy run, started after its newest Migrate, when it ended with
-    its terraform job cancelled before any step ran; else (or on a failed read) None."""
+    """The tip's newest Deploy run, started after its newest Migrate, when one of its
+    `lanes` jobs was cancelled before any step ran; else (or on a failed read) None."""
     deploy = _newest(
         run
         for run in snap.runs[DEPLOY]
@@ -427,7 +427,7 @@ def terraform_displaced(
         print(f"release-healer: job read failed ({exc!r}); not displaced", flush=True)
         return None
     displaced = any(
-        job["name"] == "terraform"
+        job["name"] in lanes
         and job["conclusion"] == "cancelled"
         and not job.get("steps")
         for job in jobs
@@ -513,9 +513,11 @@ def main(argv: list[str] | None = None) -> int:
         gateway_owed=gateway_owes(args.repo, args.checkout, snap.tip),
         terraform_owed=terraform_owes(args.repo, args.checkout, snap.tip),
     )
-    if snap.terraform_owed:
-        displaced = terraform_displaced(args.repo, snap, _gh)
-        snap = replace(snap, terraform_displaced=displaced)
+    # Both lanes wait in a one-slot apply group that an older merge's job can take.
+    lanes = {"terraform"} if snap.terraform_owed else set()
+    lanes |= {"gateway"} if snap.gateway_owed else set()
+    if lanes:
+        snap = replace(snap, displaced=displaced_deploy(args.repo, snap, lanes, _gh))
 
     def send(decision: Decision) -> bool:
         """Send the decision's repair for this tick's tip."""

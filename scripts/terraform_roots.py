@@ -32,8 +32,12 @@ APPLY = re.compile(
 )
 #: A step's `if:` that turns it off.
 STEP_OFF = {"false", "${{ false }}"}
-#: The terraform job's registry-driven list of the roots it applies.
-DEPLOY_LIST = "terraform_roots.py deploy"
+#: The terraform job's registry listing and its output: a file, or (no group) a pipe.
+LISTED = re.compile(r"terraform_roots\.py deploy\s*(?:>\s*(\S+)|\|)")
+#: The apply script given a shell variable as its root, as a loop over a listing does.
+VARIABLE_ROOT = re.compile(r'terraform_apply_root\.sh\s+"?\$')
+#: A shell heredoc opener (`<<EOF`, `<<-'EOF'`), not a `<<<` here-string.
+SHELL_HEREDOC = re.compile(r"(?<!<)<<-?(?!<)\s*(['\"]?)(\w+)\1")
 #: `TF_ROOT=<anything>/infra/<root>` as a step writes it to $GITHUB_ENV.
 EXPORTED_ROOT = re.compile(r"TF_ROOT=\S*?(infra/[\w./-]*\w)")
 
@@ -69,18 +73,48 @@ def _applied_roots(repo: Path) -> dict[str, str | None] | None:
     }
 
 
+def _commands(run: str) -> list[str]:
+    """A step's shell lines with continuations joined, without comment lines or
+    heredoc bodies, which are data the step writes rather than commands it runs."""
+    lines, heredoc = [], None
+    for line in run.replace("\\\n", " ").splitlines():
+        if heredoc is not None:
+            heredoc = None if line.strip() == heredoc else heredoc
+        elif not line.lstrip().startswith("#"):
+            lines.append(line)
+            opened = SHELL_HEREDOC.search(line)
+            heredoc = opened.group(2) if opened else None
+    return lines
+
+
+def _applies_listing(lines: list[str]) -> bool:
+    """Whether a step applies each root the registry lists: the listing, piped or read
+    back from the file it wrote, feeds the apply script a variable root."""
+    for k, line in enumerate(lines):
+        listed = LISTED.search(line)
+        if not listed:
+            continue
+        out = listed.group(1)
+        read = re.compile(r"<\s*" + re.escape(out)) if out else None
+        fed = read is None or any(read.search(x) for x in lines[k + 1 :])
+        if fed and any(
+            APPLY.search(x) and VARIABLE_ROOT.search(x) for x in lines[k + 1 :]
+        ):
+            return True
+    return False
+
+
 def _runs_apply(name: str, spec: dict[str, Any]) -> bool:
-    """Whether a job's enabled steps run an apply command (continuation lines joined);
-    the terraform job must also list its roots from the registry, which it applies."""
-    lines = [
-        line
+    """Whether a job's enabled steps run an apply command; the terraform job's must
+    apply the roots the registry lists, since that listing is what it applies."""
+    steps = [
+        _commands(step.get("run") or "")
         for step in spec.get("steps") or []
         if str(step.get("if", "")).strip().lower() not in STEP_OFF
-        for line in (step.get("run") or "").replace("\\\n", " ").splitlines()
-        if not line.lstrip().startswith("#")
     ]
-    applies = any(APPLY.search(line) for line in lines)
-    return applies and (name != TERRAFORM_JOB or any(DEPLOY_LIST in x for x in lines))
+    if name == TERRAFORM_JOB:
+        return any(_applies_listing(lines) for lines in steps)
+    return any(APPLY.search(line) for lines in steps for line in lines)
 
 
 def _job_root(spec: dict[str, Any]) -> str | None:

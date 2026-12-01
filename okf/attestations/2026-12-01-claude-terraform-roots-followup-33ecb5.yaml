@@ -33,3 +33,10 @@
   status: pass
   method: "Re-read the registry-check bullet against terraform_roots.py _string_end and _strip_comments, and the healer paragraph against release_healer.py chain_decision, _repair(marker), act and terraform_displaced."
   details: "Strings nested in ${...} or %{...} templates are now skipped as text, and the displaced retry is recorded as <tip>:migrate-database.yml@<run id> so it is sent once per displaced Deploy even when GitHub lists the new Migrate late."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/terraform-roots-followup"
+  at: "2026-12-01T02:52:55.374168Z"
+  kind: reread
+  status: pass
+  method: "Re-read the registry-check bullet against terraform_roots.py _commands, _applies_listing, LISTED, VARIABLE_ROOT and SHELL_HEREDOC, and the healer paragraph against release_healer.py displaced_deploy, main's lanes and chain_decision."
+  details: "An apply line inside a shell heredoc body no longer counts; the terraform job counts only while its listing feeds the apply script a variable root; the displaced retry now covers the gateway lane's job in gateway-apply as well as terraform's."

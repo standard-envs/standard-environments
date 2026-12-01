@@ -157,7 +157,7 @@ jobs:
             DEPLOY.replace("    scripts/terraform", "    # scripts/terraform"),
         ),
         ("gateway", DEPLOY.replace(" apply -input", " plan -input")),
-        # Review finding 2026-12-01: these read as applying too.
+        # A mention of apply that runs none.
         (
             "gateway",
             DEPLOY.replace('terraform -chdir="$TF_ROOT" apply', "echo terraform apply"),
@@ -174,6 +174,24 @@ jobs:
                 "      - run: terraform", "      - if: false\n        run: terraform"
             ),
         ),
+        (
+            "gateway",
+            DEPLOY.replace(
+                '      - run: terraform -chdir="$TF_ROOT" apply -input=false '
+                "gateway.tfplan",
+                "      - run: |\n          cat <<'EOF' > later.sh\n"
+                '          terraform -chdir="$TF_ROOT" apply gateway.tfplan\n'
+                "          EOF",
+            ),
+        ),
+        # A registry listing that feeds no apply: discarded, or read from another file.
+        (
+            "terraform",
+            DEPLOY.replace("deploy > roots.txt", "deploy > /dev/null").replace(
+                'root.sh "$root"', "root.sh infra/app"
+            ),
+        ),
+        ("terraform", DEPLOY.replace("done < roots.txt", "done < old-roots.txt")),
     ],
     ids=[
         "check-only",
@@ -183,13 +201,16 @@ jobs:
         "echo-only",
         "check-on-continuation",
         "step-off",
+        "in-heredoc",
+        "listing-discarded",
+        "listing-unread",
     ],
 )
 def test_a_job_whose_apply_steps_were_removed_applies_nothing(
     tmp_path: Path, job: str, deploy: str
 ) -> None:
-    """CodeRabbit 2026-11-30: a job named for a root passed with no apply step, so a
-    root could stay registered while nothing applied it."""
+    """A job named for a root passed with no apply step, so a root could stay
+    registered while nothing applied it."""
     path = "infra/other" if job == "gateway" else "infra/app"
     registry = (
         '[[roots]]\npath = "infra/app"\njob = "terraform"\n\n'
@@ -323,7 +344,7 @@ def test_only_the_versions_own_policy_keeps_it(tmp_path: Path, data: str) -> Non
 def test_a_comment_marker_inside_a_string_or_comment_hides_no_policy(
     tmp_path: Path, body: str
 ) -> None:
-    """Review finding 2026-12-01: block comments were stripped by regex, so a `/*` that
+    """Block comments were stripped by regex, so a `/*` that
     opened no comment hid the version's own ABANDON and failed the check."""
     kept = (
         'resource "google_secret_manager_secret_version" "pw" {\n'
@@ -347,7 +368,7 @@ def test_a_comment_marker_inside_a_string_or_comment_hides_no_policy(
 def test_a_string_inside_an_interpolation_hides_no_later_resource(
     tmp_path: Path, local: str
 ) -> None:
-    """Review finding 2026-12-01: an inner quote in `${...}` ended the outer string, so
+    """An inner quote in `${...}` ended the outer string, so
     its literal `/*` blanked the rest of the file and a later unsafe version passed."""
     text = (
         f"locals {{\n  {local}\n}}\n"

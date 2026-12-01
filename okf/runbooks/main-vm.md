@@ -344,9 +344,11 @@ On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `te
   apply it (only `terraform`, or a job whose `TF_ROOT` is that root, does: set in the job's
   `env`, or written to `$GITHUB_ENV` by a step, as the gateway job does for its archived
   copy of the merge's `infra/litellm/gcp`; either job counts only while a step not turned off
-  with `if: false` has an uncommented line, continuations joined, whose command is
-  `terraform [-chdir=...] apply` or `scripts/terraform_apply_root.sh` without `--check`, and
-  the `terraform` job also lists its roots with `terraform_roots.py deploy`), or a
+  with `if: false` has an uncommented line outside a shell heredoc body, continuations
+  joined, whose command is `terraform [-chdir=...] apply` or `scripts/terraform_apply_root.sh`
+  without `--check`; the `terraform` job counts only while one step pipes
+  `terraform_roots.py deploy`, or writes it to a file a later line reads with `<`, into that
+  script given a `$variable` root), or a
   `google_secret_manager_secret_version` in a root or module without its own top-level
   `deletion_policy = "ABANDON"` (one inside `secret_data`'s object, a heredoc or a `#`, `//`
   or `/* */` comment does not count, and comment markers inside strings, strings nested in a
@@ -642,9 +644,10 @@ Deploy a Migrate dispatch starts applies the tip. The same holds for Deploy's te
 (`terraform_owes`): every merge's job records a `terraform-release` attempt, so the tip is owed
 while `last-release.sh terraform-sha` names another commit, as when an older merge's job
 replaced the tip's in `terraform-apply`. A failed read counts as not owing, so a blip never re-releases a live tip; the next
-tick reads it again. The one repair per tip has one exception: when Terraform is still owed and the
-tip's newest Deploy, started after its newest Migrate, ended with its `terraform` job `cancelled`
-before any step ran (`terraform_displaced`, as GitHub ends a pending job another merge's job
+tick reads it again. The one repair per tip has one exception: when Terraform or the gateway is
+still owed and the tip's newest Deploy, started after its newest Migrate, ended with that lane's
+`terraform` or `gateway` job `cancelled` before any step ran (`displaced_deploy`, as GitHub ends a
+pending job another merge's job
 replaced), the healer dispatches Migrate again, since that job never attempted and so cannot repeat
 a failed apply. It records that retry under the displaced Deploy's run id
 (`<tip>:migrate-database.yml@<run id>`), so a tick that runs before GitHub lists the new Migrate
