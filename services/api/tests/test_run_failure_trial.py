@@ -108,6 +108,8 @@ def test_matching_failure_trial_correlates_multi_trial_and_ambiguous_failures() 
 
     sole = [RunFailureTrialEvidence(t_ok, None, None, None)]
     assert matching_failure_trial(sole, "unrelated transport error") == t_ok
+    assert matching_failure_trial(sole, None) == t_ok
+    assert matching_failure_trial(rows, None) is None
 
 
 def test_subset_run_read_keeps_visible_failure_trial_and_hides_private_one() -> None:

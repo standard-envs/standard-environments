@@ -223,27 +223,30 @@ class RunFailureTrialEvidence(NamedTuple):
     exception_message: str | None
 
 
+# Review note (STA-67 finding 7): kept local rather than editing run_groups.py to
+# avoid conflicting with sibling stacked PR #3110's run_group_failures.py extraction.
 def matching_failure_trial(
-    rows: Sequence[RunFailureTrialEvidence], error: str
+    rows: Sequence[RunFailureTrialEvidence], error: str | None
 ) -> UUID | None:
     """The trial whose stored failure names *error*, or the lone trial;
     None when several trials match or disagree."""
-    ids = [
-        row.trial_id
-        for row in rows
-        if row.attempt_message == error
-        or (
-            row.exception_type is not None
-            and exception_detail(
-                row.exception_type, {"exception_message": row.exception_message}
+    if error is not None:
+        ids = [
+            row.trial_id
+            for row in rows
+            if row.attempt_message == error
+            or (
+                row.exception_type is not None
+                and exception_detail(
+                    row.exception_type, {"exception_message": row.exception_message}
+                )
+                == error
             )
-            == error
-        )
-    ]
-    if len(ids) == 1:
-        return ids[0]
-    if ids:
-        return None
+        ]
+        if len(ids) == 1:
+            return ids[0]
+        if ids:
+            return None
     return rows[0].trial_id if len(rows) == 1 else None
 
 
@@ -1651,7 +1654,7 @@ async def _hydrate_run_rows(
             matching_failure_trial(
                 evidence.failure_evidence.get(row.job.job_id, ()), row.job.last_error
             )
-            if row.job.last_error
+            if (row.job.last_error or row.job.failure_stage or row.job.failure_reason)
             else None,
         )
         for failure_trial_id in (
