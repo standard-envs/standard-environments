@@ -94,6 +94,9 @@ def gateway_decision(
     # nothing orders it against head; retrying head is the one way out of that record.
     known = ["git", "cat-file", "-e", f"{failed}^{{commit}}"]
     if failed and subprocess.run(known, cwd=cwd, check=False).returncode != 0:
+        # A head older than the last success would still undo that success.
+        if since and contains(since, head) and not contains(head, since):
+            return False, f"the gateway apply at {since} already carries {head}"
         return True, f"the newest gateway apply attempt, at {failed}, did not succeed"
     if failed and contains(head, failed):
         return True, f"the newest gateway apply attempt, at {failed}, did not succeed"

@@ -616,7 +616,7 @@ def test_a_failed_newest_release_attempt_leaves_nothing_live() -> None:
 
 
 def test_a_live_tip_the_gateway_has_not_applied_is_dispatched_after_the_stall() -> None:
-    """Review finding 2026-11-30: an older merge's gateway job can replace a newer one
+    """An older merge's gateway job can replace a newer one
     waiting in `gateway-apply`, so a live tip may still owe the gateway its apply."""
     snap = dataclasses.replace(
         _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED, live=HEALTHY),
@@ -630,7 +630,7 @@ def test_a_live_tip_the_gateway_has_not_applied_is_dispatched_after_the_stall() 
 
 
 def test_a_failed_gateway_read_does_not_count_as_owing(tmp_path: Path, capsys) -> None:
-    """Review finding 2026-11-30: counted as owing, one failed read re-released a live
+    """Counted as owing, one failed read re-released a live
     tip once its Deploy was older than the stall, and used up that tip's one repair."""
     script = tmp_path / "infra" / "main-vm" / "last-release.sh"
     script.parent.mkdir(parents=True)
@@ -642,7 +642,7 @@ def test_a_failed_gateway_read_does_not_count_as_owing(tmp_path: Path, capsys) -
 
 
 def test_a_missing_release_script_does_not_end_the_tick(tmp_path: Path, capsys) -> None:
-    """Review finding 2026-11-30: a missing last-release.sh raised OSError past the
+    """A missing last-release.sh raised OSError past the
     handler, killing the tick before its chain repair was decided."""
     assert healer.gateway_owes(healer.REPO, tmp_path, HEALTHY) is False
     assert "gateway check failed" in capsys.readouterr().out

@@ -555,7 +555,7 @@ jobs:
       TF_IN_AUTOMATION: "true"
     steps:
       # The helpers come from this revision, as the apply job's do; a delayed run for an
-      # older commit would otherwise run that commit's (review finding 2026-11-30).
+      # older commit would otherwise run that commit's.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -584,7 +584,7 @@ jobs:
           echo "TF_ROOT=$RUNNER_TEMP/target/infra/litellm/gcp" >> "$GITHUB_ENV"
 
       # mise.toml states the Terraform pin once; the merge's own pin, since its archived
-      # root requires that exact version (review finding 2026-11-30).
+      # root requires that exact version.
       - name: Read the Terraform pin
         if: steps.decide.outputs.gateway == 'true'
         id: terraform-pin

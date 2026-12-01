@@ -284,7 +284,7 @@ def test_with_no_gateway_apply_on_record_the_answer_is_empty(
 
 
 def test_a_failed_attempt_git_cannot_place_is_retried_with_the_head(repo: Path) -> None:
-    """Review findings 2026-11-30: an unknown commit read as "not an ancestor" skipped
+    """An unknown commit read as "not an ancestor" skipped
     the retry, and stopping on it instead failed every later Deploy on that record."""
     mod = _load()
     base = _git(repo, "rev-parse", "HEAD")
@@ -296,6 +296,22 @@ def test_a_failed_attempt_git_cannot_place_is_retried_with_the_head(repo: Path) 
     )
 
 
+def test_an_unknown_failed_attempt_never_reapplies_a_head_older_than_the_last_success(
+    repo: Path,
+) -> None:
+    """A queued run for a merge older than the last successful apply would roll the
+    gateway back, even when the failed record names a commit git cannot place."""
+    mod = _load()
+    older = _commit(repo, "infra/litellm/config.yaml")
+    since = _commit(repo, "infra/litellm/gcp/main.tf")
+
+    apply, reason = mod.gateway_decision(since, older, failed="f" * 40, cwd=repo)
+    retried = mod.gateway_decision(since, since, failed="f" * 40, cwd=repo)
+
+    assert (apply, since in reason) == (False, True)
+    assert retried[0] is True
+
+
 def test_a_head_git_cannot_place_stops_the_decision(repo: Path) -> None:
     """Only the failed record's commit may be unknown; an unknown head is an error."""
     mod = _load()
@@ -305,18 +321,39 @@ def test_a_head_git_cannot_place_stops_the_decision(repo: Path) -> None:
         mod.gateway_decision("", "e" * 40, failed=failed, cwd=repo)
 
 
-def test_the_whole_root_plan_shows_its_own_failure() -> None:
-    """Review finding 2026-11-30: the whole-root plan's output went to /dev/null, so a
-    state lock or auth error behind its warning never reached the run's log."""
+def test_the_whole_root_plan_shows_its_own_failure(tmp_path: Path) -> None:
+    """The whole-root plan's own output and error reach the run's log beside its
+    warning, and the step still succeeds, so a failed plan shows why but never blocks."""
     plan = _workflow()["jobs"]["gateway"]["steps"]
     run = next(s["run"] for s in plan if s.get("id") == "plan")
-    whole = run[run.index("if ! terraform") : run.index("--pending")]
+    start = run.index("if ! terraform")
+    block = run[start : run.index("\nfi", start) + 3]
+    stub = tmp_path / "terraform"
+    stub.write_text(
+        "#!/bin/sh\necho 'Acquiring state lock.'\n"
+        "echo 'Error acquiring the state lock' >&2\nexit 1\n"
+    )
+    stub.chmod(0o755)
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    env |= {"TF_ROOT": str(tmp_path), "RUNNER_TEMP": str(tmp_path), "SERVICE": "s"}
 
-    assert "/dev/null" not in whole
+    done = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", block],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    log = done.stdout + done.stderr
+    assert done.returncode == 0
+    assert "Acquiring state lock." in log
+    assert "Error acquiring the state lock" in log
+    assert "::warning::the whole-root plan failed" in log
 
 
 def test_the_gateway_job_runs_this_revisions_helpers_on_the_commits_inputs() -> None:
-    """Review finding 2026-11-30: a delayed run for a commit older than the gateway job
+    """A delayed run for a commit older than the gateway job
     checked that commit out, and its tree lacked the helpers the job calls."""
     job = _workflow()["jobs"]["gateway"]
     steps = job["steps"]
@@ -334,7 +371,7 @@ def test_the_gateway_job_runs_this_revisions_helpers_on_the_commits_inputs() -> 
 def test_the_inputs_step_plans_the_commits_own_gateway_tree(
     repo: Path, tmp_path: Path
 ) -> None:
-    """Review finding 2026-11-30: run the step itself, so Terraform reads the merge's
+    """Run the step itself, so Terraform reads the merge's
     infra/litellm/ files, not the checkout's, and nothing outside that tree."""
     target = _commit(repo, "infra/litellm/gcp/main.tf", "services/api/app.py")
     _commit(repo, "infra/litellm/gcp/main.tf", "infra/litellm/gcp/later.tf")
@@ -363,7 +400,7 @@ def test_the_inputs_step_plans_the_commits_own_gateway_tree(
 def test_the_terraform_pin_comes_from_the_merge_it_plans(
     repo: Path, tmp_path: Path
 ) -> None:
-    """Review finding 2026-11-30: a queued older merge read the workflow revision's
+    """A queued older merge read the workflow revision's
     newer pin, and its archived root, pinned exactly, refused that Terraform."""
     (repo / "mise.toml").write_text('[tools]\nterraform = "1.16.4"\n')
     target = _commit(repo, "infra/litellm/gcp/versions.tf")

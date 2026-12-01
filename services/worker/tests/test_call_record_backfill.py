@@ -298,7 +298,7 @@ async def test_a_job_call_gets_the_one_trial_whose_agent_window_holds_it(
 async def test_a_dry_run_counts_the_links_its_own_fills_make(
     sessions,  # noqa: ANN001
 ) -> None:
-    """Review finding 2026-11-30: a call whose start comes only from its object was
+    """A call whose start comes only from its object was
     linked by an apply run but not counted by a dry run, which rolled the start back."""
     record = _record()
     old = _old_row(record)
@@ -353,7 +353,7 @@ async def test_a_dry_run_counts_the_links_its_own_fills_make(
 async def test_a_backfilled_call_with_no_start_confirms_no_key(
     sessions,  # noqa: ANN001
 ) -> None:
-    """Review finding 2026-11-30: a record with no start stamped the backfill's own run
+    """A record with no start stamped the backfill's own run
     time as its SE key's minted_at, which the minted_at IS NULL guard then kept."""
     record = {**_record(), "started_at": None}
     await _seed(sessions, _old_row(record))
@@ -376,7 +376,7 @@ async def test_a_backfilled_call_with_no_start_confirms_no_key(
 async def test_a_job_call_the_new_callback_wrote_stays_unlinked(
     sessions,  # noqa: ANN001
 ) -> None:
-    """Review finding 2026-11-30: the link matched every job row with no trial, so a
+    """The link matched every job row with no trial, so a
     new call inside one trial's window was linked, though new calls are not."""
     job_id, trial_id = uuid4(), uuid4()
     async with sessions() as session:
