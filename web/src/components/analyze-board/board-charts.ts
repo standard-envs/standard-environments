@@ -362,7 +362,12 @@ export function taskGaps(v: View, key: string, ids: readonly string[]) {
     const values = ids.map((id) => v.m.cell(key, id, task)?.mean);
     const got = values.filter((x): x is number => !bad(x));
     const hi = Math.max(...got), lo = Math.min(...got);
-    return { task, values, gap: got.length < 2 ? null : ratio ? (lo > 0 ? hi / lo : null) : hi - lo };
+    let gap: number | null = null;
+    if (got.length >= 2) {
+      if (!ratio) gap = hi - lo;
+      else if (lo > 0) gap = hi / lo;
+    }
+    return { task, values, gap };
   }) };
 }
 
