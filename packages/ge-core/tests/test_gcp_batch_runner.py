@@ -7831,7 +7831,7 @@ async def test_fresh_probe_checks_replacement_after_contract_mismatch(
 async def test_fresh_tag_inspection_returns_the_digest_for_a_job_local_pin(
     tmp_path, monkeypatch
 ):
-    """A moved configured tag gives a later job its own verified digest."""
+    """A moved tag is inspected twice; the pinned launch reads the registry no further."""
     h, resolver, _, _, repository, old, new, _ = _fresh_probe_harness(
         tmp_path, monkeypatch
     )
@@ -7845,7 +7845,7 @@ async def test_fresh_tag_inspection_returns_the_digest_for_a_job_local_pin(
     handle = await candidate.submit(h.spec())
     await candidate.status(handle)
     assert h.batch.requests[0].image == repository + "@" + new
-    assert resolver._head.await_count == 4
+    assert resolver._head.await_count == 2
 
 
 @pytest.mark.parametrize("handoff", ["moved", "concurrent"])

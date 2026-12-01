@@ -729,16 +729,16 @@ policy covers, this estate's own (`GE_GCPBATCH__REGISTRY_HOST`, `GE_GCPBATCH__PR
 JSON's `repository`, which Terraform's `repository_id` reads too; `images.cleaned_repository`,
 `ImagePathReserved`); another registry's or project's names stay free. The resolver sends the
 worker's token only to Artifact Registry hosts (`*-docker.pkg.dev`), and a `:tag@sha256:` pin
-is read by its repository path alone. Every launch HEADs a configured digest pin uncached (`RegistryImageResolver.confirm`): a
-404 is refused by name, naming the setting to repoint (the runner or the egress sidecar image),
-and any other fault fails open like a tag lookup.
+is read by its repository path alone. A digest pin that is not the job's stored runner image is still
+HEADed uncached (`RegistryImageResolver.confirm`): a 404 is refused by name, naming the setting to
+repoint (the egress sidecar image), and any other fault fails open like a tag lookup.
 Since 2026-11-21 the resolver holds nothing between lookups (Code rule 13): every tag lookup
 HEADs the registry and every `metadata_for` call fetches the manifest and config again, returning
 the labels and the Entrypoint from that one config. A prepared launch takes its runner digest from
-its stored `preparation_builds` row, and its three steps (inspect, submit, phase check) each make
-one such read, so a launch makes three config reads. Inspect and submit run in one worker
-activity and still read the same digest twice: sharing that read needs a change to the
-`RunnerImagePreparation` port. Adopting a signed `toolchain-*` replacement reads its config once:
+its stored `preparation_builds` row and makes no registry call (2026-11-30); a deleted image fails
+when Batch pulls it, and the verdict stays. Probe, build, and a missing binding still read the
+registry. Harness and dataset images have no stored binding, so they stay on the registry.
+Adopting a signed `toolchain-*` replacement reads its config once:
 `compatible_publication` returns the digest with the `ImageMetadata` it matched, and the provenance
 check (`_check_source_commit`) reuses it. During a registry outage the runner now refuses a launch whose egress
 sidecar is a tag (`egress sidecar image … did not resolve to a digest`), where the old

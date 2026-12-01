@@ -3104,7 +3104,7 @@ class JobService:
     async def _prepared_launch_runner(
         self, job: JobSubmission, session: AsyncSession
     ) -> JobRunner:
-        """Freshly check the row's current immutable image before VM allocation."""
+        """Pin the stored runner digest. Launch does not read the registry."""
         runner = self._runner_for(job, session=session)
         if job.environment not in RUNNER_IMAGE_LANES:
             return runner
@@ -3145,29 +3145,8 @@ class JobService:
         assert digest is not None
         if repository_of(digest) != request.repository:
             raise RunnerPreparationFailed("stored runner digest is foreign")
-        reasons, verified = await runner.inspect_runner_image(digest)
-        missing = bool(reasons) and all(
-            reason.startswith(f"runner_image_missing: {digest}") for reason in reasons
-        )
-        if missing:
-            # The registry lost the image: drop it and the shared verdict naming it,
-            # so the next look prepares again instead of waiting for it.
-            job.runner_image_digest = None
-            await session.execute(
-                sa.delete(PreparationBuild).where(
-                    PreparationBuild.deployment == self.deployment,
-                    PreparationBuild.workflow_id == request.workflow_id,
-                    PreparationBuild.digest == digest,
-                )
-            )
-        if missing or probe_failed(reasons):
-            raise RunnerPreparationPending(
-                "prepared launch image unavailable: " + "; ".join(reasons)
-            )
-        if reasons or verified != digest:
-            raise RunnerPreparationFailed(
-                "prepared launch image unavailable: " + "; ".join(reasons)
-            )
+        # The binding was checked when it was stored. A deleted image fails when
+        # Batch pulls it, not in this launch.
         return runner.for_runner_image(digest)
 
     def _runner_image_profiles(self) -> dict[str, tuple[str, RunnerImagePreparation]]:

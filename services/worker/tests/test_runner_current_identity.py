@@ -18,7 +18,6 @@ from ge_core.runner_contract import worker_runner_contract_digest
 from ge_core.runner_images import RunnerImageRequest, RunnerPreparationFailed
 from ge_worker import store
 from ge_worker.runner_policy import preparation_identity
-from ge_worker.service import HOLD_RETRY
 from ge_worker.settings import WorkerSettings
 from ge_worker.testing import select_runner_policy
 from ge_worker.workflows.payloads import Phase
@@ -169,11 +168,10 @@ async def test_unsupported_vm_fails_clearly_but_local_runner_skips(
     assert job.wait_reason is None
 
 
-@pytest.mark.parametrize("resume", ["recover", "expire"])
 @pytest.mark.parametrize("attempt", ["first", "last"])
 @pytest.mark.parametrize("unavailable", [False, True])
 async def test_restarted_initial_worker_launch_keeps_the_rows_digest(
-    session, tmp_path, monkeypatch, unavailable, attempt, resume
+    session, tmp_path, monkeypatch, unavailable, attempt
 ):
     """Worker submission and GCP creation retain A after the tag becomes B."""
     repository = "us-east1-docker.pkg.dev/proj/ge/runner"
@@ -227,45 +225,13 @@ async def test_restarted_initial_worker_launch_keeps_the_rows_digest(
     if unavailable:
         await session.commit()
         await session.refresh(row)
-        assert row.external_ref is None
-        assert not h.batch.requests
-        assert row.last_error and "prepared launch image unavailable" in row.last_error
-        assert row.status is RunStatus.PENDING
-        assert row.wait_reason == "runner_image"
-        assert row.workflow_run_id == "owner"
-        assert row.attempts == charged_attempt - 1
+        assert row.external_ref
+        assert row.status is RunStatus.RUNNING
         assert row.runner_image_digest == first
-        assert row.runner_image_workflow_id == preparation_identity(
-            request.workflow_id, reference
-        )
-        held_at = row.runner_image_started_at
-        assert held_at is not None
-        assert await service._prepare_runner_image(session, row) == HOLD_RETRY
-        assert row.attempts == charged_attempt - 1
-        assert row.runner_image_started_at == held_at
-        if resume == "expire":
-            row.runner_image_started_at = held_at - timedelta(minutes=46)
-            assert await service._check_runner_image(session, row) is None
-            assert row.status is RunStatus.FAILED
-            assert row.failure_reason == "runner_image_preparation_failed"
-            assert row.failure_retryable is False
-            assert row.last_error == (
-                "runner image inspection exceeded 45 minutes: "
-                "gcpbatch_probe_failed: ImageResolveError: registry unavailable"
-            )
-            assert row.attempts == charged_attempt - 1
-            assert row.runner_image_digest == first
-            assert not h.batch.requests
-            return
-        assert await service._prepare_runner_image(session, row) == HOLD_RETRY
-        # Each look probes the exact image afresh: no verdict outlives the look.
-        unavailable = False
-        assert await service._prepare_runner_image(session, row) is None
         assert row.runner_image_started_at is None
-        assert row.runner_image_digest == first
-        assert row.attempts == charged_attempt - 1
-        assert row.wait_reason is None
-        assert h.runner.runner_image_reference == reference
+        assert row.wait_reason != "runner_image"
+        assert row.attempts == charged_attempt
+        assert row.workflow_run_id == "owner"
         return
     assert row.external_ref and row.status is RunStatus.RUNNING
     await service.poll(session, row)
@@ -275,10 +241,10 @@ async def test_restarted_initial_worker_launch_keeps_the_rows_digest(
     assert reasons == [] and inspected == second
 
 
-async def test_held_launch_does_not_reset_outage_clock_from_older_verdict(
+async def test_a_registry_outage_does_not_hold_a_bound_launch(
     session, tmp_path, monkeypatch
 ):
-    """A stored verdict cannot restart a failed launch's inspection deadline."""
+    """A registry outage does not hold a launch that already has its digest."""
     repository = "us-east1-docker.pkg.dev/proj/ge/runner"
     digest = repository + "@sha256:" + "a" * 64
     h = Harness(tmp_path, batch_settings(runner_image=repository + ":main"))
@@ -341,26 +307,15 @@ async def test_held_launch_does_not_reset_outage_clock_from_older_verdict(
     await service.claim_and_launch(session, claimed_job=row, run_id="owner")
     await session.commit()
     await session.refresh(row)
-    assert row.status is RunStatus.PENDING and row.runner_image_started_at is not None
-    assert row.runner_image_digest == digest and not h.batch.requests
-    started = row.runner_image_started_at
-    job_id = row.job_id
-    await session.commit()
-    assert await service.prepare_wait(job_id, "owner") is True
-    assert await service.prepare_wait(job_id, "owner") is True
-    await session.refresh(row)
-    assert row.runner_image_started_at == started
-    assert row.runner_image_digest == digest and row.wait_reason == "runner_image"
-    row.runner_image_started_at = started - timedelta(minutes=46)
-    row.runner_image_retry_at = datetime.now(UTC) - timedelta(seconds=1)
-    row.due_at = row.runner_image_retry_at
-    await session.commit()
-    assert await service.prepare_wait(job_id, "owner") is False
-    await session.refresh(row)
-    assert row.status is RunStatus.FAILED
-    assert row.failure_reason == "runner_image_preparation_failed"
-    assert "inspection exceeded 45 minutes" in row.last_error
-    assert not h.batch.requests
+    assert row.status is RunStatus.RUNNING
+    assert row.external_ref
+    assert row.runner_image_digest == digest
+    assert row.runner_image_started_at is None
+    assert row.wait_reason != "runner_image"
+    verdict = await session.get(
+        PreparationBuild, (service.deployment, request.workflow_id)
+    )
+    assert verdict is not None and verdict.digest == digest
 
 
 @pytest.mark.parametrize(
@@ -374,16 +329,17 @@ async def test_held_launch_does_not_reset_outage_clock_from_older_verdict(
 async def test_launch_refusals_do_not_become_transient_preparation_holds(
     preparation, reason
 ):
-    """Permanent launch refusals retain failure classification at the fresh gate."""
+    """A stored digest is pinned without asking the fresh probe that would refuse it."""
     service, job, runner, _, _, request = preparation
-    job.runner_image_digest = request.repository + "@sha256:" + "c" * 64
+    digest = request.repository + "@sha256:" + "c" * 64
+    job.runner_image_digest = digest
     job.runner_image_started_at = None
     runner._probe_mock.side_effect = None
     runner._probe_mock.return_value = reason
-    with pytest.raises(
-        RunnerPreparationFailed, match="prepared launch image unavailable"
-    ):
-        await service._prepared_launch_runner(job, preparation[4])
+    pinned = await service._prepared_launch_runner(job, preparation[4])
+    assert pinned._job_runner_image == digest
+    assert runner._probe_mock.await_count == 0
+    assert job.runner_image_digest == digest
 
 
 @pytest.mark.parametrize("environment", ["docker", "gcpbatch"])

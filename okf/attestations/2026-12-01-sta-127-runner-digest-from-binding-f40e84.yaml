@@ -1,0 +1,28 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "grok/sta-127-runner-digest-from-binding"
+  at: "2026-12-01T04:06:01.501915Z"
+  kind: reread
+  status: pass
+  method: "Read the edited launch sentences against _prepared_launch_runner and GcpBatchRunner._runner_image: a job pin returns the stored digest with no registry read, and probe, build, and a missing binding still call inspect_runner_image. test_a_bound_runner_launch_makes_no_registry_call fails before the change and passes after. The rest of each note was not re-read."
+  details: "A prepared launch uses the preparation_builds digest and makes no registry call. A deleted image fails when Batch pulls it."
+- note: "okf/architectures/security-threat-model.md"
+  by: "grok/sta-127-runner-digest-from-binding"
+  at: "2026-12-01T04:06:01.501915Z"
+  kind: reread
+  status: pass
+  method: "Read the edited launch sentences against _prepared_launch_runner and GcpBatchRunner._runner_image: a job pin returns the stored digest with no registry read, and probe, build, and a missing binding still call inspect_runner_image. test_a_bound_runner_launch_makes_no_registry_call fails before the change and passes after. The rest of each note was not re-read."
+  details: "A prepared launch uses the preparation_builds digest and makes no registry call. A deleted image fails when Batch pulls it."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "grok/sta-127-runner-digest-from-binding"
+  at: "2026-12-01T04:06:01.501915Z"
+  kind: reread
+  status: pass
+  method: "Read the edited launch sentences against _prepared_launch_runner and GcpBatchRunner._runner_image: a job pin returns the stored digest with no registry read, and probe, build, and a missing binding still call inspect_runner_image. test_a_bound_runner_launch_makes_no_registry_call fails before the change and passes after. The rest of each note was not re-read."
+  details: "A prepared launch uses the preparation_builds digest and makes no registry call. A deleted image fails when Batch pulls it."
+- note: "okf/runbooks/worker-loop.md"
+  by: "grok/sta-127-runner-digest-from-binding"
+  at: "2026-12-01T04:06:01.501915Z"
+  kind: reread
+  status: pass
+  method: "Read the edited launch sentences against _prepared_launch_runner and GcpBatchRunner._runner_image: a job pin returns the stored digest with no registry read, and probe, build, and a missing binding still call inspect_runner_image. test_a_bound_runner_launch_makes_no_registry_call fails before the change and passes after. The rest of each note was not re-read."
+  details: "A prepared launch uses the preparation_builds digest and makes no registry call. A deleted image fails when Batch pulls it."
