@@ -4247,6 +4247,14 @@ them took a median 14.4 s (3.8 to 22.4 s, 1,078 statements). One pass over all 1
 the backfill, took 22.2 s once. Those figures are for one commit over all the runs; a pass now
 commits every 500, and only a failing batch's runs go alone, 1 to 7 minutes at those medians.
 
+### Builder run times (2026-11-30)
+
+`run_visibility.account_run_keys()` names the stored keys every non-operator account holds
+whoever it is: its audiences (`audience:public`, `audience:signed_in`) and `bench:open`. The
+benchmark builder's `task_times`, which takes no principal, counts a run whose `run_list_keys`
+hold one of them ([benchmark builder](benchmark-builder.md), Run times), so it reads what any
+signed-in account could, for admins too.
+
 ### Member counts (2026-11-18)
 
 `graded_counts` (`services/run_list_reads.py`) gives `task_graded_counts`' per-family graded-run

@@ -1,6 +1,6 @@
 name = "benchmark-builder"
 title = "Benchmark builder"
-version = "0.2.0"
+version = "0.3.0"
 description = "Interview a user about what they want to measure, pick tasks from the public catalog and published Community benchmarks, and build a private custom benchmark."
 conversational = true
 agent_timeout_sec = 3600
@@ -13,6 +13,7 @@ operations = [
   "search_tasks",
   "grep_tasks",
   "read_task",
+  "task_times",
   "show_picks",
   "build_benchmark",
   "chat_state",
@@ -39,6 +40,13 @@ internet, language, compose, gpus, steps. ^mcp_servers:.*slack holds a pattern \
 to one line. A task with no generated metadata cannot match. \
 read_task takes task_id and returns the task's instruction, task.toml and \
 whole metadata document; offset continues a long instruction. \
+task_times takes task_ids, or one benchmark name with offset, and returns how \
+long those tasks took on runs every signed-in user can see: runs, median and \
+p90 seconds of agent time (whole_trial, which adds setup, when no run \
+recorded agent time), pooled over every version and fork of a task; a \
+benchmark lists agent-timed tasks longest first, then whole_trial ones, and \
+timed_tasks says how many tasks its own figures come from. runs 0 means no \
+visible run with a usable time, not a short task. \
 show_picks takes request_id UUID, name, description, domain_keys, \
 capability_keys, optional environment_keys and tags, and picks of task_id \
 and reason; after a conflict it also takes settles, and keep with member \

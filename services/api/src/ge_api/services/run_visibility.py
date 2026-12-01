@@ -331,6 +331,14 @@ def audience_keys(principal: Principal | None) -> list[str]:
     return [f"audience:{name}" for name in reach]
 
 
+def account_run_keys() -> list[str]:
+    """The stored run keys every non-operator account holds, whoever it is: its
+    audiences and `OPEN_BENCHMARK_KEY` (see `viewer_run_keys`)."""
+    names = list(AUDIENCES)
+    reach = names[: names.index("signed_in") + 1]
+    return [*(f"audience:{name}" for name in reach), OPEN_BENCHMARK_KEY]
+
+
 async def viewer_run_keys(
     session: AsyncSession, principal: Principal | None
 ) -> list[str]:
