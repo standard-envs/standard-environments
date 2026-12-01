@@ -53,6 +53,7 @@ async def notify_stream_retirement(
     payload = RETIRE_PREFIX + json.dumps([user_id, str(stream_id)])
     await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, payload)))
 
+
 #: `sync` and `rest` follow read rules; `comparison` admits a public owner UUID or
 #: that UUID addressed to this account, and the other rules name their audiences.
 LIVE_KINDS: dict[

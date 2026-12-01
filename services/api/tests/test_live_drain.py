@@ -53,9 +53,7 @@ async def test_disconnect_makes_existing_and_new_streams_unsafe_until_reconnect(
 async def test_unsafe_retiring_stream_continues_receiving_after_reconnect():
     """A gap removes the drain guarantee, not the old stream's event delivery."""
     wakes = LiveWakes()
-    with wakes.subscribe(
-        frozenset({"job:a"}), user_id="alice", stream_id="old"
-    ) as old:
+    with wakes.subscribe(frozenset({"job:a"}), user_id="alice", stream_id="old") as old:
         wakes.receive(None, 0, LIVE_CHANNEL, retirement("alice", "old"))
         wakes.notify("job:a")
         assert old.take()[0] == []
