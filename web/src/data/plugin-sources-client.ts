@@ -4,6 +4,8 @@ import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
 
+import { ApiRequestError } from "./client";
+
 const valuesSchema = z.record(z.string(), z.unknown());
 
 const viewSchema = z.object({
@@ -51,7 +53,7 @@ async function parsed(response: Response): Promise<unknown> {
       const { message, field } = detail as { message: unknown; field?: unknown };
       throw new SourceRefusal(String(message), typeof field === "string" ? field : "");
     }
-    throw new Error(typeof detail === "string" ? detail : `Sources request failed (${response.status}).`);
+    throw new ApiRequestError(typeof detail === "string" ? detail : `Sources request failed (${response.status}).`, response.status);
   }
   return payload;
 }

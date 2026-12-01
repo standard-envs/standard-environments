@@ -5,9 +5,15 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useLiveSubjects } from "@/lib/live-events";
 import { FakeSource, installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
 
-import { fetchApiTrial, fetchJobLogs, fetchJudgeCatalog } from "./client";
+import { fetchApiTrial, fetchJobLogs, fetchJudgeCatalog, fetchTaskList } from "./client";
 import { fetchHarborChecks } from "./harbor-checks";
+import { harnessRequest, harnessText, harnessVersionsSchema } from "./harness-client";
+import { fetchPersonNames } from "./person-names-client";
+import { fetchPluginSettings } from "./plugin-settings-client";
+import { fetchSources } from "./plugin-sources-client";
 import { preparedDisplayQuery } from "./prepared-display";
+import { fetchTrialRecord } from "./real";
+import { fetchTrialSetObservability } from "./run-observability";
 import {
   fetchRunGroup,
   fetchRunGroupCohort,
@@ -26,8 +32,16 @@ import {
   fetchTrialTraceDownload,
 } from "./trial-stream";
 
-/** Live-updated reads outside the shared client error classes, with the status the API refuses each with. */
+/** Query reads outside the shared client error classes, with the status the API refuses each with. */
 const reads: [string, number, () => Promise<unknown>][] = [
+  ["task list", 403, () => fetchTaskList()],
+  ["harness versions", 403, () => harnessRequest("/versions", harnessVersionsSchema)],
+  ["harness file", 403, () => harnessText("/harnesses/codex/file")],
+  ["person names", 403, () => fetchPersonNames(["user-1"])],
+  ["plugin settings", 403, () => fetchPluginSettings()],
+  ["plugin sources", 403, () => fetchSources("plugin-1")],
+  ["bench trial record", 403, () => fetchTrialRecord("trial-1")],
+  ["trial set observability", 403, () => fetchTrialSetObservability("group-1", ["trial-1"], new AbortController().signal)],
   ["trial detail", 403, () => fetchApiTrial("11111111-1111-4111-8111-111111111111", "dev-contributor")],
   ["job logs", 403, () => fetchJobLogs("job-1")],
   ["judge catalog", 403, () => fetchJudgeCatalog()],

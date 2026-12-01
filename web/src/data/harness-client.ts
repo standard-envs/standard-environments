@@ -2,6 +2,8 @@ import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
 
+import { ApiRequestError } from "./client";
+
 export const HARNESS_VIEWS = ["original", "adapter"] as const;
 export type HarnessView = (typeof HARNESS_VIEWS)[number];
 
@@ -37,10 +39,11 @@ export async function harnessRequest<T>(
   const response = await fetch(`${API_BASE_URL}/harnesses${path}`, init);
   if (!response.ok) {
     const body = await response.json().catch(/** Treat an unreadable error body as missing error details. */ () => null);
-    throw new Error(
+    throw new ApiRequestError(
       typeof body?.detail === "string"
         ? body.detail
         : `Request failed (${response.status})`,
+      response.status,
     );
   }
   const payload: unknown = await response.json().catch(/** Let schema validation report malformed success JSON. */ () => null);
@@ -84,7 +87,7 @@ export async function harnessText(url: string, signal?: AbortSignal): Promise<st
   const response = await fetch(url, { signal });
   if (!response.ok) {
     const body = await response.json().catch(/** Treat an unreadable file error body as missing error details. */ () => null);
-    throw new Error(typeof body?.detail === "string" ? body.detail : `Request failed (${response.status})`);
+    throw new ApiRequestError(typeof body?.detail === "string" ? body.detail : `Request failed (${response.status})`, response.status);
   }
   return response.text();
 }

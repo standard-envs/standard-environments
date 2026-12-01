@@ -192,15 +192,16 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   messages the account's other tabs (`reread` in `live-events.tsx`); a 401, 403 or 404 answer
   still purges them and tells other tabs, as for any benchmark read. An API refusal is not
   retried: an error whose `status` is 400 to 499, other than 408 and 429, whichever web client
-  threw it (`refused` in `web/src/lib/live-events.tsx`). The rule reads that status, so a web
-  read that runs again on an event puts the response's status on the error it throws for a
-  failed response. On every page, a 403 on any read also drops the rows that query had cached
-  (`createQueryClient` in `web/src/lib/query-client.ts`). A viewer who lost access (a run or
-  benchmark made private, removal from an org, a revoked key) then sees the page's failure view
-  instead of those rows. A 401, a 5xx or a network failure keeps the rows, because a refreshed
-  token or the next read brings them back. When the benchmark cache clears results after a
-  401, 403 or 404, it gives a
-  query with no error of its own a stand-in marked `purged`. The stand-in is not a refusal, so
+  threw it (`refused` in `web/src/lib/live-events.tsx`). The rule reads that status, so every
+  web read a page queries puts the response's status on the error it throws for a failed
+  response; `web/src/data/live-refused-reads.test.tsx` checks each read outside the shared
+  request error classes. On every page, a 403 on any read also drops the rows that query had
+  cached, and the read is not retried (`createQueryClient` in `web/src/lib/query-client.ts`).
+  A viewer who lost access (a run or benchmark made private, removal from an org, a revoked
+  key) then sees the page's failure view instead of those rows. A 401, a 5xx or a network
+  failure keeps the rows, because a refreshed token or the next read brings them back. When
+  the benchmark cache clears results after a 401, 403 or 404, it gives a query with no error
+  of its own a stand-in marked `purged`. The stand-in is not a refusal, so
   that query is asked again. Only a query a page has mounted is retried: an error left under a
   key the viewer paged away from is skipped, so it cannot keep the page's other reads repeating.
   A hidden tab keeps its stream and its Zero replica. Changes that arrive while it is hidden

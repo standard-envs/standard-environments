@@ -11,3 +11,40 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because it sources live-events.md. Searched it for live events, 403, refusal, cached rows, query-client, queryView and keepsData: it covers documentation persistence and the docs API, not a client's cached rows after a refusal. Not re-read in full."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/sta-160-clear-cache-on-403"
+  at: "2026-12-01T18:11:59.650093Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/client.ts changed (fetchTaskList's error). Read the Studio load/unload passage, the only body text naming client.ts (EndpointModel.loadOptions), and searched for fetchTaskList, task list, 403 and refusal; the change only gives a failed read's error the response status (ApiRequestError) so a 403 drops the query's cached rows, which the note does not describe. The rest was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-160-clear-cache-on-403"
+  at: "2026-12-01T18:12:00.908885Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/client.ts and plugin-settings-client.ts changed. Both appear only in its sources list; searched the body for those files, fetchPluginSettings, settings/plugins and fetchTaskList and found only the conversations download route; the change only gives a failed read's error the response status (ApiRequestError) so a 403 drops the query's cached rows. The rest was not read."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-160-clear-cache-on-403"
+  at: "2026-12-01T18:12:02.279473Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/harness-client.ts changed. Searched it for refusal, error, failure and status: it says catalog failures expose a retry action and invalid payloads show a retryable error, both still true; the change only gives a failed read's error the response status (ApiRequestError) so a 403 drops the query's cached rows. Not re-read in full."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-160-clear-cache-on-403"
+  at: "2026-12-01T18:12:03.722468Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/run-observability.ts changed. Read the export passage naming fetchTrialSetObservability and loadRunTraces and the lines naming run-observability.ts; none describes the read's failure error; the change only gives a failed read's error the response status (ApiRequestError) so a 403 drops the query's cached rows. The rest was not read."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/sta-160-clear-cache-on-403"
+  at: "2026-12-01T18:12:05.005025Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/run-observability.ts changed; it lists that file only as a source and its body never names the read or its errors (searched run-observability, fetchTrialSetObservability, error); the change only gives a failed read's error the response status (ApiRequestError) so a 403 drops the query's cached rows. Not re-read in full."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-160-clear-cache-on-403"
+  at: "2026-12-01T18:12:06.320628Z"
+  kind: reread
+  status: pass
+  method: "Reread the failed re-read paragraph again after the review fix, against refused() in web/src/lib/live-events.tsx, createQueryClient in web/src/lib/query-client.ts and the reads listed in web/src/data/live-refused-reads.test.tsx; the rest of the note was not re-read."
+  details: "Every query read now puts the response status on its error (eight reads moved to ApiRequestError), and a 403 is not retried before its rows drop."

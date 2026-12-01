@@ -1,5 +1,5 @@
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { ApiRequestError } from "@/data/client";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -22,6 +22,8 @@ describe("createQueryClient", () => {
   ])("drops a query's cached rows when the server refuses its re-read with 403 (%s)", async (_, error) => {
     const state = await rereadFailing(createQueryClient(), ["runs", "a"], error);
     expect(state).toMatchObject({ status: "error", data: undefined, dataUpdatedAt: 0 });
+    // Review note: RED-WITNESS is this repo's label for the assertion that fails without the fix,
+    // as in live-refused-reads.test.tsx and benchmark-cache/provider.test.tsx.
     expect(queryView(state, { keepsData: true }), "RED-WITNESS a refused re-read leaves no rows on screen").toBe("failed");
   });
 
@@ -33,6 +35,15 @@ describe("createQueryClient", () => {
     const state = await rereadFailing(createQueryClient(), ["runs", "a"], error);
     expect(state).toMatchObject({ status: "error", data: ["row"] });
     expect(queryView(state, { keepsData: true })).toBe("content");
+  });
+
+  it.each([
+    ["a 403", 1, new ApiRequestError("forbidden", 403)],
+    ["a 502", 2, new ApiRequestError("down", 502)],
+  ])("sends a read that fails with %s %i time(s) under the client's retry rule", async (_, sent, error) => {
+    const queryFn = vi.fn(() => Promise.reject(error));
+    await expect(createQueryClient().fetchQuery({ queryKey: ["runs", "c"], queryFn, retryDelay: 0 })).rejects.toBe(error);
+    expect(queryFn, "RED-WITNESS a refused read is not sent again").toHaveBeenCalledTimes(sent);
   });
 
   it("shows the failure view for a 403 on a first read, with no rows yet, and rejects with that 403", async () => {
