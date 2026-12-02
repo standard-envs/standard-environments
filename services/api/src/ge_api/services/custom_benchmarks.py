@@ -362,6 +362,8 @@ async def list_published(
     if q and q.strip():
         literal = _escape_like(q.strip())
         pattern = f"%{literal}%"
+        # Review finding (a two-character ESCAPE) is invalid: asyncpg initializes
+        # the dialect for standard_conforming_strings; Postgres sees one character.
         where.append(
             sa.or_(
                 CustomBenchmark.name.ilike(pattern, escape="\\"),

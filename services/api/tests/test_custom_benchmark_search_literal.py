@@ -42,9 +42,12 @@ async def test_community_search_compiles_literal_patterns(monkeypatch):
         q=r"  a_b%\c  ",
     )
     predicate = page.await_args.args[2][1]
-    compiled = predicate.compile(dialect=postgresql.dialect())
+    dialect = postgresql.asyncpg.dialect()
+    # A connected asyncpg dialect detects standard_conforming_strings=on.
+    dialect._backslash_escapes = False
+    compiled = predicate.compile(dialect=dialect)
     sql = str(compiled)
     assert "custom_benchmarks.name ILIKE" in sql
     assert "custom_benchmarks.description ILIKE" in sql
-    assert sql.count("ESCAPE '\\\\'") == 2
+    assert sql.count("ESCAPE '\\'") == 2
     assert list(compiled.params.values()) == [r"%a\_b\%\\c%", r"%a\_b\%\\c%"]
