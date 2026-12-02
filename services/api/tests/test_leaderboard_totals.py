@@ -582,6 +582,30 @@ async def test_no_owner_reads_no_returned_parents(monkeypatch):
     session.execute.assert_not_awaited()
 
 
+async def test_each_returned_fork_maps_to_its_own_parents():
+    """Forks with distinct parents each map to their own, unpacked from the select's
+    parent-then-fork columns, so no owner rewrites another fork's parent."""
+    first, second = ("org", "fork-a"), ("org", "fork-b")
+    rows = [
+        ("org", "parent-a", *first),
+        ("org", "parent-b", *second),
+        ("other", "parent-c", *first),
+    ]
+    session = SimpleNamespace(execute=AsyncMock(return_value=rows))
+    parents = await analyze_stats.returned_parents(session, {first, second, FAMILY})
+    assert parents == {
+        first: {("org", "parent-a"), ("other", "parent-c")},
+        second: {("org", "parent-b")},
+    }
+    (statement,) = session.execute.await_args_list[0].args
+    assert [(c.table.name, c.name) for c in statement.selected_columns] == [
+        ("task_run_returns", "parent_org"),
+        ("task_run_returns", "parent_name"),
+        ("tasks", "org"),
+        ("tasks", "name"),
+    ]
+
+
 async def test_one_call_reads_the_fork_pairs_once_for_every_owner(monkeypatch):
     """One totals call reads the returned-fork pairs once over every owner's families,
     and an owner holding only a fork rewrites that fork's parent too."""
