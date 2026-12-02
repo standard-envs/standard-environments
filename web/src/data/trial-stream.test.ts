@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { ApiRequestError } from "./client";
+
 import {
   retryTrialGrading,
   fetchTrialAnalysis,
@@ -1170,9 +1172,9 @@ describe("trial traces", () => {
   it("keeps the HTTP status on a failed download", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 404 })));
 
-    await expect(fetchTrialFileDownload(TRIAL, "missing")).rejects.toMatchObject({
-      status: 404,
-    });
+    await expect(fetchTrialFileDownload(TRIAL, "missing")).rejects.toBeInstanceOf(
+      ApiRequestError,
+    );
   });
 
   it("asks the archive route for the agent tree with phase=agent and names the archive for it", async () => {

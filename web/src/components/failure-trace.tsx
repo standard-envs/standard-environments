@@ -9,8 +9,8 @@ import {
 import { fetchTrialFileDownload, fetchTrialFiles } from "@/data/trial-stream";
 import { cn } from "@/lib/utils";
 
-//: A 1,025-step trial issues 2,050 listings; four workers bound the fan-out
-//: without serializing every step.
+//: 2026-12-01, STA-67: a 1,025-step trial issues 2,050 listings; four workers
+//: bound the fan-out without serializing every step.
 const STEP_LISTING_BATCH = 4;
 
 /** Find a step's verifier log from the run folder, refusing an ambiguous scan. */

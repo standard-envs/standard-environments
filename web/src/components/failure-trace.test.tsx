@@ -165,6 +165,39 @@ it("finds a verifier log after the first listing batch", async () => {
   expect(saveBlob).toHaveBeenCalledWith(file.filename, file.blob);
 });
 
+/** A truncated root step listing cannot prove a unique log either. */
+it("refuses a step log when the root step listing is truncated", async () => {
+  vi.mocked(client.fetchApiTrial).mockResolvedValue({
+    trial_name: TRIAL_FOLDER,
+  } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
+  vi.mocked(trialStream.fetchTrialFileDownload).mockRejectedValue(
+    new client.ApiRequestError("missing", 404),
+  );
+  vi.mocked(trialStream.fetchTrialFiles).mockResolvedValue({
+    files: [],
+    truncated: true,
+    directories: [`${TRIAL_FOLDER}/steps/step-0`],
+  });
+  render(
+    <FailureTrace
+      stage="grader"
+      reason="verifier_not_scored"
+      message="the verifier refused"
+      trialId={TRIAL}
+      devUserId="dev-contributor"
+      canReadRunFolder
+    />,
+  );
+
+  await userEvent.click(
+    screen.getByRole("button", { name: "Download verifier log" }),
+  );
+
+  expect(await screen.findByText("Download failed")).toBeVisible();
+  expect(trialStream.fetchTrialFiles).toHaveBeenCalledTimes(1);
+  expect(saveBlob).not.toHaveBeenCalled();
+});
+
 /** An incomplete listing cannot prove a unique log, so nothing is downloaded. */
 it("refuses a step log when its listing is truncated", async () => {
   vi.mocked(client.fetchApiTrial).mockResolvedValue({

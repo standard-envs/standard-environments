@@ -115,9 +115,8 @@ export function referenceFailureMeaning(
         /\b(?:under|on|with)\b[^.;]*\b(?:python|version|platform|environment)\b/i.test(
           after,
         );
-      const qualified = currentEnvironment
-        ? !otherEnvironment
-        : qualifiesAfter(after);
+      const qualified =
+        qualifiesAfter(after) && !(currentEnvironment && otherEnvironment);
       if (!NEGATED_REFERENCE.test(clause) && !qualified) return true;
     }
     return false;
