@@ -946,9 +946,10 @@ async def _receipt_replay_outcome(
     scrub: Callable[[str], str],
     model_catalogs: ModelCatalogService | None = None,
     catalog_cache: dict[str, Any] | None = None,
+    judge_usage: GatewayUsage | None = None,
 ) -> IngestSummary | None:
-    """Validate receipt identity before backfilling derived usage.
-    Conflicts preserve rows; matching receipts preserve grades, costs and timestamps."""
+    """Validate receipt identity before backfilling derived usage. Conflicts preserve
+    rows; matching ones keep grades, costs and timestamps, and may raise judge spend."""
     protected = [
         candidate
         for candidate in candidates
@@ -1077,6 +1078,10 @@ async def _receipt_replay_outcome(
     await _backfill_replayed_usage(
         session, existing_job, protected, model_catalogs, catalog_cache
     )
+    # Judge spend is the gateway's reading, not the receipt's, so a replay may raise it.
+    judge_cost = _judge_cost_values(judge_usage, existing_job.judge_cost_usd)
+    if judge_cost:
+        existing_job.judge_cost_usd = judge_cost["judge_cost_usd"]
     reward_count = await session.scalar(
         sa.select(sa.func.count())
         .select_from(TrialReward)
@@ -1349,6 +1354,7 @@ async def ingest_job_result(
         scrub=scrub,
         model_catalogs=model_catalogs,
         catalog_cache=catalog_cache,
+        judge_usage=judge_usage,
     )
     if replay_outcome is not None:
         return replay_outcome

@@ -1598,7 +1598,9 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   `project_retained_job_metrics` writes as `cost_usd` when the harness reported no cost
   of its own, so nothing is added for it. When that `cost_usd` came from the harness
   instead, such a judge stays uncounted, as before STA-101. A row
-  written before the share column has none and counts `judge_cost_usd` alone. Other
+  written before the share column has none: a measured one counts its `judge_cost_usd`
+  alone, and an unmeasured retry counts the larger of its estimate and its
+  `judge_cost_usd`, since that estimate holds a share of unknown size. Other
   submit paths store no share, but the sum reads only jobs with a run-group execution
   row, which only `submit_task_job` and the three retry builders write.
   A CheaperInference judge's calls therefore count against the ceiling on every lane,

@@ -2365,6 +2365,10 @@ async def _retained_group_spend(
                     JobSubmission.judge_estimated_usd,
                     lineage_jobs.c.attempt_number,
                     JobEnv.value.label("judge_selector"),
+                    # Review finding shown invalid: a regrade's judge runs on its
+                    # route's only key, whose metered spend is the job's cost_usd, so
+                    # it needs no share floor; that floor is for a judge-only key
+                    # read apart from the agent's.
                     JobGatewayRoute.judge_token_id.is_not(None).label("judge_key"),
                 )
                 .select_from(JobSubmission)
@@ -2389,7 +2393,7 @@ async def _retained_group_spend(
             Decimal(str(actual)) + _paid_judge_spend(judge, share, selector, judge_key)
             if actual is not None
             else Decimal(str(estimate))
-            + _judge_above_share(judge, share, selector, judge_key)
+            + _judge_above_share(judge, share, estimate, selector, judge_key)
             for actual, judge, estimate, share, attempt_number, selector, judge_key in (
                 retained
             )
@@ -2414,14 +2418,20 @@ def _paid_judge_spend(
 
 
 def _judge_above_share(
-    judge: float | None, share: float | None, selector: str | None, judge_key: bool
+    judge: float | None,
+    share: float | None,
+    estimate: float,
+    selector: str | None,
+    judge_key: bool,
 ) -> Decimal:
-    """What an unmeasured job's paid judge read past the share its estimate holds."""
-    if judge is None or share is None or not judge_key:
+    """What an unmeasured job's paid judge read past the share its estimate holds, or
+    past the whole estimate when a row from before the share column stores none."""
+    if judge is None or not judge_key:
         return Decimal(0)
     if not _billed_gateway_judge(selector):
         return Decimal(0)
-    return max(Decimal(str(judge)) - Decimal(str(share)), Decimal(0))
+    held = estimate if share is None else share
+    return max(Decimal(str(judge)) - Decimal(str(held)), Decimal(0))
 
 
 def _target_ordinal(slot: RunGroupAttemptSlot, attempt_number: int) -> int:

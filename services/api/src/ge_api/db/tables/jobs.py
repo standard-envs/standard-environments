@@ -319,6 +319,10 @@ class JobSubmission(Base):
             name="estimated_usd_non_negative",
         ),
         sa.CheckConstraint(
+            "judge_estimated_usd IS NULL OR judge_estimated_usd >= 0",
+            name="judge_estimated_usd_non_negative",
+        ),
+        sa.CheckConstraint(
             "terminal_status IS NULL OR terminal_status IN "
             "('succeeded', 'failed', 'cancelled')",
             name="terminal_status_is_terminal",
@@ -592,8 +596,8 @@ class JobSubmission(Base):
 
     # --- metering (SPEC 5.5): refused before starting, not reconciled after -
     estimated_usd: Mapped[float | None] = mapped_column(sa.Float)
-    #: The judge share `_launch_estimate_usd` budgets into `estimated_usd`; the retry
-    #: ceiling counts a paid judge at no less. NULL where no judge was budgeted.
+    #: `_launch_estimate_usd`'s judge share of `estimated_usd`, 0.0 with no paid judge
+    #: and NULL when none was stored; the retry ceiling counts a paid judge at no less.
     judge_estimated_usd: Mapped[float | None] = mapped_column(sa.Float)
     #: The per-run virtual key model traffic was routed through (D10).
     litellm_key: Mapped[str | None] = mapped_column(sa.Text)
