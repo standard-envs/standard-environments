@@ -60,6 +60,9 @@ def _job(job_id: UUID | None, purpose: str, day: int, **fields: Any) -> JobSubmi
     )
 
 
+# The counted-grade and visibility SQL is not asserted: STA-264 rules out SQL text and
+# database rows, so the rows below carry the counted flag and the tests pin how Python
+# orders and projects them.
 def _session(
     rows: list[tuple[Trial, JobSubmission | None, bool | None]],
     *,

@@ -37,6 +37,8 @@ def rule(monkeypatch: pytest.MonkeyPatch) -> _Rule:
     return recorder
 
 
+# The delete and insert statements are not asserted: STA-264 rules out SQL text and
+# database rows, so these tests pin which jobs the key rule is asked about.
 def _session(*reads: list[UUID]) -> AsyncSession:
     """A session whose successive `scalars` reads answer *reads*, then fail."""
     return cast(
@@ -55,7 +57,7 @@ async def test_jobs_with_no_stored_run_row_are_named_unlisted(rule: _Rule) -> No
     """The rule is asked for the jobs the run list holds no row for, and only those."""
     listed, unlisted_a, unlisted_b = uuid4(), uuid4(), uuid4()
     moved = uuid4()
-    session = _session([listed], [moved, moved])
+    session = _session([listed], [moved])
     changed = await keys.store_trial_keys(session, [listed, unlisted_a, unlisted_b])
     assert rule.asked == [([listed, unlisted_a, unlisted_b], {unlisted_a, unlisted_b})]
     assert changed == {moved}

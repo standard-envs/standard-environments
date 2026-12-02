@@ -570,6 +570,7 @@ async def test_a_trial_whose_files_are_gone_keeps_its_current_saved_display(
     session = _session(loaded, scalar=(1, loaded[0].trial_id), get=(job, job))
     await display.save_trial_display(session, loaded[0].trial_id, cast(Any, None))
     assert session.scalar.await_count == 2
+    assert session.execute.await_count == 1
 
 
 async def test_a_trial_whose_files_are_gone_with_no_current_display_fails_to_save(
