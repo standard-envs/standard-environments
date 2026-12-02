@@ -357,6 +357,28 @@ def test_a_gcp_template_mail_writes_case_ref_policy_and_logger() -> None:
     assert generate.mail_refusal(generate.found(), case) is None
 
 
+def test_main_waits_on_the_trust_directory_and_the_sidecar_has_no_health_check() -> None:
+    """start.sh watches the trust directory for create and moved_to under the bundle's own deadline, then copies
+    the certificate; the sidecar image has no HEALTHCHECK and compose does not wait on service_healthy."""
+    bundle = tomllib.loads(generate.BUNDLE.read_text(encoding="utf-8"))
+    trust = generate.sidecar.TRUST
+    script = generate.start_sh(bundle)
+    wait, _copied = script.split("cp ", 1)
+    watched = [line for line in wait.splitlines() if "inotifywait" in line]
+    assert len(watched) == 1
+    watched = watched[0]
+    apt = "apt-get update && apt-get install -y --no-install-recommends {package} && rm -rf /var/lib/apt/lists/*"
+    world = generate.world_dockerfile(bundle, SLUG, ["packages"])
+    assert "HEALTHCHECK" not in world and "service_healthy" not in generate.compose(bundle)
+    assert "depends_on" not in generate.compose(bundle)
+    assert f"timeout {bundle['ready_timeout_sec']} " in wait
+    assert f"trust={trust}\n" in wait and 'sh "$trust" "$name"' in wait
+    assert 'inotifywait -m -e create -e moved_to --format %f "$1"' in watched
+    assert "authority.pem" not in watched
+    assert apt.format(package="git") in world
+    assert apt.format(package="inotify-tools") in generate.main_dockerfile(bundle)
+
+
 @pytest.mark.parametrize("slug", TASKS)
 def test_the_task_passes_the_platforms_compose_check(fresh_tasks: dict[str, Path], slug: str) -> None:
     """Bundle admission's own call, which reads each Compose file's role and network from the task itself."""
