@@ -3,7 +3,7 @@ import { Chip, type ChipProps } from "@/components/ui/chip";
 /** The columns of every benchmark card grid: one, two from `sm`, three from `lg`. */
 export const BENCHMARK_CARD_GRID = "grid gap-3 sm:grid-cols-2 lg:grid-cols-3";
 
-/** Chips a card shows before it folds the rest into "+N" (2026-12-02, STA-290: the principal's ask for a capped
+/** Chips a card shows before it replaces the rest with "+N" (2026-12-02, STA-290: the principal's ask for a capped
     tag row is the need Code rule 12 asks for). */
 const CARD_CHIP_LIMIT = 2;
 
