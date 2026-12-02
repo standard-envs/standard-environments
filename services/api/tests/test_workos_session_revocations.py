@@ -309,12 +309,18 @@ async def test_identity_write_uses_its_own_revocation_snapshot(
     assert notify_pages.await_count == int(allowed and write == "profile")
 
 
-async def test_revocation_blocks_signed_email_and_profile_lookup_writes(monkeypatch):
-    """Sign-in writes after the principal read must also see a committed revocation."""
+@pytest.mark.parametrize(
+    "write_target", ["users", "identities"], ids=["email", "claim"]
+)
+async def test_revocation_blocks_sign_in_writes_and_principal(
+    monkeypatch, write_target
+):
+    """Either guarded sign-in write can see revocation after the principal read."""
     sessions, session = mock_database()
     user = User(user_id="ge-alice", role=Role.CONTRIBUTOR, is_active=True)
     workos = MagicMock(spec=WorkOSUsers)
     workos.get.return_value = None
+    attempted_writes = []
     stored_writes = []
 
     def write(statement):
@@ -322,11 +328,12 @@ async def test_revocation_blocks_signed_email_and_profile_lookup_writes(monkeypa
         query = statement.compile(dialect=postgresql.dialect())
         sql = str(query)
         guard = "NOT (EXISTS"
-        table = statement.table.name if statement.is_update else "identities"
+        table = "users" if "UPDATE users" in sql else "identities"
         if statement.is_select:
-            assert "UPDATE identities" in sql
+            assert f"UPDATE {table}" in sql
             assert "THEN NULL" in sql
-            guard = "NOT (SELECT profile_lookup_session.revoked"
+            guard = "NOT (SELECT identity_write_session.revoked"
+        attempted_writes.append(table)
         if guard not in sql or not {
             PROVIDER,
             "session_a",
@@ -344,11 +351,15 @@ async def test_revocation_blocks_signed_email_and_profile_lookup_writes(monkeypa
     session.scalar.side_effect = write
     monkeypatch.setattr(identity_service, "lock_user_identities", AsyncMock())
 
-    repo = DatabasePrincipalRepository(sessions, workos_users=workos)
+    repo = DatabasePrincipalRepository(
+        sessions, workos_users=workos if write_target == "identities" else None
+    )
+    email = "signed@example.com" if write_target == "users" else None
     principal = await repo.resolve(
-        PROVIDER, "user_alice", email="signed@example.com", session_id="session_a"
+        PROVIDER, "user_alice", email=email, session_id="session_a"
     )
 
+    assert attempted_writes == [write_target]
     assert stored_writes == []
     assert principal is None
     workos.get.assert_not_awaited()

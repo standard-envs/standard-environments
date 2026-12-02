@@ -183,6 +183,21 @@ def missing_profile_fields() -> sa.ColumnElement[bool]:
     )
 
 
+async def _guarded_identity_update(
+    session: AsyncSession, statement: sa.Update, session_revoked: sa.Exists | None
+) -> bool | None:
+    """Return whether a returning update wrote a row, or None for revocation."""
+    if session_revoked is None:
+        return await session.scalar(statement) is not None
+    state = sa.select(session_revoked.label("revoked")).cte("identity_write_session")
+    written = statement.where(~sa.select(state.c.revoked).scalar_subquery()).cte(
+        "identity_write"
+    )
+    return await session.scalar(
+        sa.select(sa.case((state.c.revoked, None), else_=sa.select(written).exists()))
+    )
+
+
 async def claim_profile_lookup(
     session: AsyncSession,
     provider: str,
@@ -205,17 +220,7 @@ async def claim_profile_lookup(
         .values(profile_lookup_at=now)
         .returning(Identity.subject)
     )
-    if session_revoked is None:
-        return await session.scalar(statement) is not None
-    state = sa.select(session_revoked.label("revoked")).cte("profile_lookup_session")
-    claim = statement.where(~sa.select(state.c.revoked).scalar_subquery()).cte(
-        "profile_lookup_claim"
-    )
-    return await session.scalar(
-        sa.select(
-            sa.case((state.c.revoked, None), else_=sa.select(claim.c.subject).exists())
-        )
-    )
+    return await _guarded_identity_update(session, statement, session_revoked)
 
 
 async def apply_workos_profile(
@@ -358,10 +363,10 @@ class DatabasePrincipalRepository:
                     sa.update(User)
                     .where(User.user_id == user_id, User.email.is_distinct_from(email))
                     .values(email=email)
+                    .returning(User.user_id)
                 )
-                if revoked is not None:
-                    statement = statement.where(~revoked)
-                await session.execute(statement)
+                if await _guarded_identity_update(session, statement, revoked) is None:
+                    return None
             lookup_due = (
                 self._workos_users is not None
                 and profile_missing(user, signed_email=email)

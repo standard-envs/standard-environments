@@ -19,3 +19,10 @@
   status: pass
   method: "Read the lookup claim revocation rule against the guarded claim statement, its blocked result in resolve, and the regression asserting no principal is returned. Other sections were outside this read."
   details: "Recorded that the lookup claim can refuse the session using its own snapshot."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/sta-190"
+  at: "2026-12-02T10:47:31.527795Z"
+  kind: reread
+  status: pass
+  method: "Read the two sign-in guards in resolve and claim_profile_lookup against their shared SQL write result and the separate revoked principal regressions. Other sections were outside this read."
+  details: "Documented that the signed-email update also refuses an observed revoked session."
