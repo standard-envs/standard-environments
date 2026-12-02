@@ -17,6 +17,7 @@ sources:
   - "scripts/polling_parser_install.py"
   - "scripts/review_receipt.py"
   - "scripts/run_touched_tests.py"
+  - "scripts/terraform_roots.py"
   - "scripts/compile_graph.py"
   - "scripts/run_zero_tests.py"
   - "cli/tests/test_zero_node_checks.py"
@@ -621,6 +622,12 @@ recipe takes no lane slot, while the shared recipe runs the bounded slot runner.
 Older Makefiles without the completion signal may conservatively repeat the
 guard. Standalone current Make invocations still execute the guard; only that
 gate invocation reuses its completion path.
+
+`contracts-terraform` runs `init -backend=false` and `test` in each root
+`infra/terraform-roots.toml` names with a `tests/` folder, in registry order, as
+`scripts/terraform_roots.py tested` lists them. The selector adds it for a `.tf`, `.tf.json`,
+`.tftest.hcl`, `.tfvars` or `.terraform.lock.hcl` file under `infra/`, for the registry and
+that script, and for the mise pin.
 
 Terraform's plugins listen on a unix socket made under `TMPDIR`, and macOS refuses a
 socket path over 104 bytes. A gate's contracts folder is 83 bytes (with a `/Users/djb`

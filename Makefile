@@ -44,9 +44,13 @@ contracts-okf:
 	uv run ge-okf impact okf/ --policy okf/coverage-policy.json --base origin/main
 	uv run ge-okf freshness okf/ --no-strict --external-root .notes --base origin/main
 
+# Each root infra/terraform-roots.toml names with a tests/ folder, in registry order.
 contracts-terraform:
-	test ! -d infra/litellm/gcp || $(TF_RUN) -chdir=infra/litellm/gcp init -backend=false -input=false
-	test ! -d infra/litellm/gcp || $(TF_RUN) -chdir=infra/litellm/gcp test -no-color
+	roots="$$(uv run --quiet python scripts/terraform_roots.py tested)" || exit 1; \
+	for root in $$roots; do \
+		$(TF_RUN) -chdir="$$root" init -backend=false -input=false || exit 1; \
+		$(TF_RUN) -chdir="$$root" test -no-color || exit 1; \
+	done
 
 contracts-locks:
 	uv lock --check

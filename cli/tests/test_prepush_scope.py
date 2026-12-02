@@ -1853,6 +1853,12 @@ def test_shared_runtime_input_keeps_the_changed_source_owner(
     [
         ("mise.toml", ["contracts-policy", "contracts-terraform"]),
         ("mise.lock", ["contracts-policy", "contracts-terraform"]),
+        ("infra/gcpbatch/main.tf", ["contracts-policy", "contracts-terraform"]),
+        ("infra/control-plane/dev/tests/zero.tftest.hcl", ["contracts-terraform"]),
+        ("infra/gcpbatch/poc.auto.tfvars", ["contracts-terraform"]),
+        ("infra/terraform-roots.toml", ["contracts-terraform"]),
+        ("scripts/terraform_roots.py", ["contracts-terraform"]),
+        ("infra/gcpbatch/README.md", []),
         (".github/workflows/build.yml", []),
         ("images/web/Dockerfile", ["contracts-policy"]),
         ("ruff.toml", []),

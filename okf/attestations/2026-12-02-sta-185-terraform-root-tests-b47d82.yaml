@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "sta-185-terraform-root-tests"
+  at: "2026-12-02T02:48:09.420701Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Read the new contracts-terraform paragraph against the Makefile recipe (init -backend=false then test per root from scripts/terraform_roots.py tested), terraform_roots.tested (registry roots, applied or exempt, with tests/), and run_touched_tests.contract_targets (TERRAFORM_INPUTS under infra/ plus TERRAFORM_TOOLING). Also re-read the socket paragraph after it; unchanged. Did not re-read other sections."

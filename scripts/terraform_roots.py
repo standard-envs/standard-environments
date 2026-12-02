@@ -1,5 +1,5 @@
-"""Check infra/terraform-roots.toml against the .tf directories under infra/, list the
-roots a Deploy job applies, and refuse a saved plan that would lose a secret version."""
+"""Check infra/terraform-roots.toml against infra/'s .tf directories, list a Deploy
+job's roots or the roots with tests, and refuse a plan that loses a secret version."""
 
 from __future__ import annotations
 
@@ -91,6 +91,14 @@ def deployed(repo: Path = REPO_ROOT, job: str = "terraform") -> list[str]:
     return [entry["path"] for entry in roots if entry.get("job") == job]
 
 
+def tested(repo: Path = REPO_ROOT) -> list[str]:
+    """Each registry root, applied or exempt, that has a tests/ folder, in order."""
+    roots = _registry(repo).get("roots", [])
+    return [
+        entry["path"] for entry in roots if (repo / entry["path"] / "tests").is_dir()
+    ]
+
+
 def lost_versions(plan: dict[str, Any]) -> list[str]:
     """Each managed secret version the plan destroys on a state policy but ABANDON, or
     leaves on such a policy for a later replace; names addresses, never values."""
@@ -145,10 +153,10 @@ def _check_plan() -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """`check` prints an error annotation per problem, `deploy` lists a job's roots
-    and `check-plan` judges a saved plan's JSON on stdin."""
+    """`check` prints an error per problem, `deploy` lists a job's roots, `tested` lists
+    the roots with tests, and `check-plan` judges a saved plan's JSON on stdin."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["check", "deploy", "check-plan"])
+    parser.add_argument("command", choices=["check", "deploy", "tested", "check-plan"])
     parser.add_argument("--repo", type=Path, default=REPO_ROOT)
     parser.add_argument("--job", choices=JOBS, default="terraform")
     parser.add_argument(
@@ -157,6 +165,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "check-plan":
         return _check_plan()
+    if args.command == "tested":
+        print("\n".join(tested(args.repo)))
+        return 0
     if args.command == "deploy":
         roots = deployed(args.repo, args.job)
         if args.one and len(roots) != 1:

@@ -97,6 +97,20 @@ def test_deploy_lists_the_roots_each_job_takes() -> None:
     assert roots.deployed(ROOT, "terraform") == roots.deployed(ROOT)
 
 
+def test_the_gate_tests_each_root_with_a_tests_folder(tmp_path: Path) -> None:
+    """Each root with tests/ is tested, applied or exempt; a module is not."""
+    repo = _repo(
+        tmp_path,
+        **{
+            "infra/app/tests/app.tftest.hcl": "",
+            "infra/app/bootstrap/tests/state.tftest.hcl": "",
+            "infra/modules/db/tests/db.tftest.hcl": "",
+        },
+    )
+
+    assert _roots().tested(repo) == ["infra/app", "infra/app/bootstrap"]
+
+
 def test_registered_roots_and_modules_pass(tmp_path: Path) -> None:
     """A registry naming each root and module under infra/ passes."""
     assert _roots().problems(_repo(tmp_path)) == []
