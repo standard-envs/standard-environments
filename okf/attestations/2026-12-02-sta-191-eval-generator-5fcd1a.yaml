@@ -26,3 +26,10 @@
   status: pass
   method: "Read the generator/generate.py bullet's refusal sentence against generate.py's _copy (resolve, normpath, is_relative_to) and world_layout; ran tests/test_eval_generate.py (18 passed; the new link test failed before the change with DID NOT RAISE). The rest of the note was not re-read."
   details: "The generator refuses a file for the sidecar's layout that is reached through a link or whose path leaves the repository (review of PR 3185)."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane1/sta-191-eval-generator"
+  at: "2026-12-02T04:42:02.542686Z"
+  kind: reread
+  status: pass
+  method: "Read the generator bullet's Compose sentence and its Open list against generate.py's compose(), the regenerated docker-compose.yaml, ge_core compose_networks.validate_compose_networks (named volumes without options), Harbor's docker.py (--project-name per session, down --volumes), world/*.py (no reader of codex) and execute/finish.py gate_setup with images/plugin-run/start-test-postgres.sh (runuser); ran tests/test_eval_generate.py (20 passed; the validator test failed before the change). The rest of the note was not re-read."
+  details: "Compose declares both volumes without options, as the platform's Compose check requires; the Open list names the missing Codex review and gate_setup needing root as the agent's user (review of PR 3185)."

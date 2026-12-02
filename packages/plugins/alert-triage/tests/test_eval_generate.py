@@ -14,6 +14,8 @@ import pytest
 import yaml
 from at_support import PLUGIN, REPO_ROOT, generator, world_module
 
+from ge_core.harbor.compose_networks import validate_compose_networks
+
 generate = generator()
 world_builder = world_module("world")
 Replay = generate.Replay
@@ -259,3 +261,10 @@ def test_a_link_or_a_path_out_of_the_repo_is_not_copied(tmp_path: Path, monkeypa
             generate._copy(out, path)
     assert sorted(p.name for p in (out / "world").iterdir()) == ["plain.txt"]
     assert not (base / "a" / "b" / "outside").exists()
+
+
+@pytest.mark.parametrize("egress_controlled", [False, True])
+def test_the_compose_file_passes_the_platforms_validator(fresh: Path, egress_controlled: bool) -> None:
+    """Bundle admission and the guarded environment run this check; the step's verifier runs apart."""
+    compose = fresh / "environment" / "docker-compose.yaml"
+    assert validate_compose_networks(compose, egress_controlled=egress_controlled, dedicated_verifier=True)

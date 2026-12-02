@@ -245,11 +245,12 @@ def settings(b: dict[str, Any], case: dict[str, Any], slug: str) -> Replay:
 
 
 def compose(b: dict[str, Any]) -> str:
-    """`main` waits for the sidecar, which answers under every host its fakes serve; both volumes live in memory."""
+    """`main` waits for the sidecar, which answers under every host its fakes serve; both volumes are the trial's own."""
     aliases = "\n".join(f"          - {host}" for host in world.hosts())
     trust, keys = sidecar.TRUST, sidecar.KEYS
     return f"""# harbor-canary GUID {b["canary"]}
-# `main` mounts the world's authority and the job's key read-only; the volumes live in memory, so no run sees another's.
+# `main` mounts the world's authority and the job's key read-only. The platform allows named volumes without options;
+# Harbor gives each trial its own Compose project, so no run sees another's volumes.
 services:
   main:
     depends_on:
@@ -271,14 +272,8 @@ services:
 {aliases}
 
 volumes:
-  {trust.name}:
-    driver_opts:
-      type: tmpfs
-      device: tmpfs
-  {keys.name}:
-    driver_opts:
-      type: tmpfs
-      device: tmpfs
+  {trust.name}: {{}}
+  {keys.name}: {{}}
 """
 
 

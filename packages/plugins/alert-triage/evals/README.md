@@ -282,7 +282,8 @@ the world's packages at `uv.lock`'s versions, and a `COPY` of `case-commit.git` 
 build without the copy fails naming it. A run without `--source` keeps an earlier copy only when
 its `main` is the case's commit; a copy of any other commit goes with the old task, so the build
 fails naming it rather than serving another commit. Compose starts `main` once the sidecar is healthy,
-mounts both volumes (tmpfs, so no run sees another's) read-only in `main`, and gives the sidecar
+mounts both volumes read-only in `main` (declared without options, as the platform's Compose check
+requires; each trial is its own Compose project, so no run sees another's), and gives the sidecar
 one network alias per host its fakes answer for (`world.hosts`, read from their classes).
 The step's verifier runs apart and offline. Two collect hooks feed it: `closing.py` on `main` as
 root, with the key on its command line, then `sidecar.py state` on the sidecar.
@@ -303,7 +304,12 @@ Open:
   60 tries each) are not measured;
 - the oracle is a stub;
 - the case's commit is copied in only by a local `--source` run (`.gitignore` keeps it out of
-  git), so no hosted run builds the sidecar yet.
+  git), so no hosted run builds the sidecar yet;
+- the world posts no Codex review yet: nothing reads the case's `codex = "finishes"`, so a fixer
+  waiting for Codex's summary on its head cannot finish, and the verifier's check that reviews on
+  the head finished misses;
+- the target's `gate_setup` runs `start-test-postgres`, which needs root, as the agent's user
+  `triage`, so a publish ends `needs_you` before its push.
 
 `/var/world` as the artifacts' path inside a step's separate verifier is
 the benchmark-builder task's and is not yet seen in a trial. A failed closing hook does not stop
