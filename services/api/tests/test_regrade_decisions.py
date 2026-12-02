@@ -521,11 +521,21 @@ async def test_a_task_without_a_stored_bundle_has_no_toml_to_read(
 ) -> None:
     """A task whose bundle was never stored answers no task.toml, whatever the store
     holds, while a stored bundle answers its own."""
-    files = {"task.toml": b"[verifier]\n"}
-    monkeypatch.setattr(regrade, "read_bundle_files", AsyncMock(return_value=files))
+    stored = Task(archive_digest="sha256:" + "e" * 64)
+    held = {
+        None: {"task.toml": b"[stray]\n"},
+        stored.archive_digest: {"task.toml": b"[verifier]\n", "task.yaml": b"x"},
+    }
+
+    async def read(storage: ObjectStorage, digest: str, names: list[str]) -> Any:
+        """Answer only the requested members of the bundle that *_STORE* holds at
+        *digest*."""
+        bundle = held.get(digest, {}) if storage is _STORE else {}
+        return {name: bundle[name] for name in names if name in bundle}
+
+    monkeypatch.setattr(regrade, "read_bundle_files", read)
 
     assert await stored_task_toml(Task(archive_digest=None), storage=_STORE) is None
-    stored = Task(archive_digest="sha256:" + "e" * 64)
     assert await stored_task_toml(stored, storage=_STORE) == "[verifier]\n"
 
 
@@ -603,10 +613,19 @@ async def test_the_session_hook_runs_before_any_bundle_is_read(
     own = Task(task_id=uuid4(), org="acme", name="sort", version=2)
     older = Task(task_id=uuid4(), org="acme", name="sort", version=1)
     trial = Trial(trial_id=uuid4(), task_id=own.task_id)
-    session = _session(
-        get=AsyncMock(return_value=own), scalars=AsyncMock(return_value=[own, older])
-    )
     events: list[str] = []
+
+    async def get(*_: Any) -> Task:
+        """Record the session's read of the trial's own task."""
+        events.append("read task")
+        return own
+
+    async def scalars(*_: Any) -> list[Task]:
+        """Record the session's read of the task's versions."""
+        events.append("read versions")
+        return [own, older]
+
+    session = _session(get=get, scalars=scalars)
 
     async def refusals(*_: Any) -> dict[UUID, list[Trial]]:
         """Record the session's refused-regrade read; there are none."""
@@ -630,5 +649,6 @@ async def test_the_session_hook_runs_before_any_bundle_is_read(
         session, trial, principal=principal(), storage=_STORE, before_io=release
     )
 
-    assert events[:2] == ["read refusals", "release"]
-    assert sorted(events[2:]) == ["read v1", "read v2"]
+    released = events.index("release")
+    assert sorted(events[:released]) == ["read refusals", "read task", "read versions"]
+    assert sorted(events[released + 1 :]) == ["read v1", "read v2"]

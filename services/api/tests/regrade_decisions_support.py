@@ -1,17 +1,24 @@
-"""Payload builders shared by the regrade and run-group retry decision tests."""
+"""Payload builders and rows shared by the regrade and run-group decision tests."""
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
+from uuid import uuid4
 
 from harbor.models.trial.result import ExceptionInfo, StepResult
 
+from ge_api.db.tables import JobSubmission
+from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_core.harbor.attempt_outcome import AGENT_ENVIRONMENT_ERROR, AttemptFailure
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunStatus
 
 FAILED_REFUSAL = "source agent failed; rerun the agent"
 FINISHED = "2026-11-21T00:00:00Z"
+NOW = datetime(2026, 12, 1, tzinfo=UTC)
+OWNER = "owner"
+GRADING_CONFIG = {"source_jobs": [{"action": "regrade", "type": "cas"}]}
 
 
 def ran(**extra: Any) -> dict[str, Any]:
@@ -58,3 +65,17 @@ def step_raised(kind: str, message: str = "raised") -> dict[str, Any]:
 def principal(user_id: str = "user-1") -> Principal:
     """A signed-in contributor."""
     return Principal(user_id=user_id, role=Role.CONTRIBUTOR)
+
+
+def failed_batch_run(**fields: Any) -> JobSubmission:
+    """A failed Batch Harbor run of one agent and one attempt, changed by *fields*."""
+    values: dict[str, Any] = {
+        "job_id": uuid4(),
+        "kind": HARBOR_RUN_KIND,
+        "environment": "gcpbatch",
+        "status": RunStatus.FAILED,
+        "harbor_job_config": {"agents": [{"name": "codex"}], "n_attempts": 1},
+        "sandbox_graded_in_place": False,
+        **fields,
+    }
+    return JobSubmission(**values)
