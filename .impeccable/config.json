@@ -1,3 +1,18 @@
 {
-  "buildPath": "comp"
+  "buildPath": "comp",
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "landing/src/styles/blog.css"
+        ],
+        "createdAt": "2026-12-02T13:17:37.057Z",
+        "reason": "STA-124 orchestrator ruling in plans/agent6-STA-124-diff.md: existing blog side-tab border is out of scope for this one-purpose privacy-policy PR."
+      }
+    ]
+  }
 }

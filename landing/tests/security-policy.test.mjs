@@ -19,6 +19,11 @@ before(/** Builds the public site once for the policy checks. */ () => {
 test("the privacy policy renders its disclosures at /privacy/", /** Checks policy copy in Astro's generated HTML, not just its source. */ () => {
   const html = readBuilt(site.out, "privacy/index.html");
   assert.ok(html, "privacy/index.html was not built");
+  const mainNavigation = html.match(/<nav\b(?=[^>]*aria-label="Main navigation")[^>]*>[\s\S]*?<\/nav>/)?.[0] ?? "";
+  assert.ok(mainNavigation, "main navigation was not built");
+  for (const [anchor] of mainNavigation.matchAll(/<a\b[^>]*>/g)) {
+    assert.ok(/class="button"/.test(anchor), "main navigation links are not visibly styled as buttons");
+  }
   assert.match(html, /<h1[^>]*>Privacy policy<\/h1>/);
   for (const detail of [
     "Cloudflare Turnstile",
@@ -27,11 +32,12 @@ test("the privacy policy renders its disclosures at /privacy/", /** Checks polic
     "does not store a copy of the submission",
     "Model calls on the hosted platform run through your subscription",
     "request as your client sent it, including system prompts and tool definitions",
-    "replaces occurrences of the provider API key in the serialized record",
+    "The callback replaces occurrences of the active provider API-key value in the serialized record",
     "&lt;redacted&gt;",
-    "when the key is a string at least eight characters long",
-    "Shorter or non-string keys are not replaced by this rule",
-    "For SE keys, record metadata stores the public prefix, not the full credential",
+    "only if that value is a string of at least eight characters",
+    "does not search request or response content for other credentials",
+    "those may remain in the record",
+    "For an SE key, record metadata stores its public prefix, not its full credential",
     "A failed call can also include an error class and message",
     "records already stored remain",
   ]) {

@@ -40,8 +40,12 @@ test("privacy policy route, contact facts, and navigation are documented", /** C
 
 test("the privacy policy describes metadata stored with gateway call records", /** Checks policy and guide copy against gateway call-record fields. */ () => {
   const privacy = readFileSync(privacyPath, "utf8");
-  assert.match(privacy, /The gateway replaces occurrences of the provider API key in the serialized record with <code>&lt;redacted&gt;<\/code> when the key is a string at least eight characters long\. Shorter or non-string keys are not replaced by this rule\. For SE keys, record metadata stores the public prefix, not the full credential\./);
-  assert.match(apiKeysGuide, /The gateway replaces occurrences of the provider API key in the serialized record with the redaction value <redacted> when the key is a string at least eight characters long\. Shorter or non-string keys are not replaced by this rule\. For SE keys, record metadata stores the public prefix, not the full credential\./);
+  assert.match(privacy, /The callback replaces occurrences of the active provider API-key value in the serialized record with <code>&lt;redacted&gt;<\/code> only if that value is a string of at least eight characters\./);
+  assert.match(privacy, /For an SE key, record metadata stores its public prefix, not its full credential\./);
+  assert.match(apiKeysGuide, /The callback replaces occurrences of the active provider API-key value in the serialized record with the redaction value <redacted> only if that value is a string of at least eight characters\./);
+  assert.match(apiKeysGuide, /For an SE key, record metadata stores its public prefix, not its full credential\./);
+  assert.match(privacy, /It does not search request or response content for other credentials, so those may remain in the record\./);
+  assert.match(apiKeysGuide, /It does not search request or response content for other credentials, so those may remain in the record\./);
   assert.match(privacy, /status and user ID/);
   assert.match(privacy, /metadata includes key kind/);
   assert.match(privacy, /Other metadata can include fields such as/);
@@ -58,6 +62,10 @@ test("the privacy policy describes metadata stored with gateway call records", /
     /"error": None\s*if status == "success"\s*else \{\s*"code": error\.get\("error_code"\),\s*"class": error\.get\("error_class"\),\s*"message": error\.get\("error_message"\) or slo\.get\("error_str"\),/s,
   );
   assert.match(gatewayCallback, /if isinstance\(provider_key, str\) and len\(provider_key\) >= 8:\s*text = text\.replace\(provider_key, "<redacted>"\)/);
+  assert.match(gatewayCallback, /"body": client_body\(body, request\.get\(CLIENT_FIELDS\)\)/);
+  assert.match(gatewayCallback, /"response": slo\.get\("response"\)/);
+  // Runtime prefix mapping is exercised in packages/ge-core/tests/test_ge_call_records.py:
+  // test_object_metadata_emits_se_key_trace_timing_cache_and_error_fields.
   assert.match(gatewayRoutes, /Public prefix of the SE key that made the call/);
   for (const field of [
     "user_id",

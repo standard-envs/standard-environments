@@ -26,7 +26,8 @@ import "../styles/blog.css";
 
       <h2>Gateway call records</h2>
       <p>Call recording is on until you turn it off in the API key settings. While it is on, calls through the hosted gateway made with an SE key, by a job (including its judges) or by a plugin run are recorded. Each record includes the request as your client sent it, including system prompts and tool definitions, the response, status and user ID. Its metadata includes key kind. Other metadata can include fields such as an SE key's public prefix, job and trial IDs, saved-key name, session, agent and parent-agent identifiers, trace identifiers, model and provider, and an error code. A failed call can also include an error class and message. Token counts, cost and timing values are recorded when present.</p>
-      <p>The gateway replaces occurrences of the provider API key in the serialized record with <code>&lt;redacted&gt;</code> when the key is a string at least eight characters long. Shorter or non-string keys are not replaced by this rule. For SE keys, record metadata stores the public prefix, not the full credential. Turning recording off stops new call records after the gateway applies the change; records already stored remain.</p>
+      <p>The callback replaces occurrences of the active provider API-key value in the serialized record with <code>&lt;redacted&gt;</code> only if that value is a string of at least eight characters. It does not search request or response content for other credentials, so those may remain in the record.</p>
+      <p>For an SE key, record metadata stores its public prefix, not its full credential. Turning recording off stops new call records after the gateway applies the change; records already stored remain.</p>
 
       <h2>Contact us</h2>
       <p>Questions about this policy can go to <a class="button" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> or to {MAILING_ADDRESS}.</p>
