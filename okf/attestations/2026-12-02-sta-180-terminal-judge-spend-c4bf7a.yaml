@@ -82,3 +82,17 @@
   status: unknown
   method: "Dependency-only: Searched the named notes for judge spend fields, retry ceilings, metering, receipts, missing Harbor results and terminal ingest. Checked the matching campaign, Temporal and worker clauses. Other passages were outside this read."
   details: "The updated upstream notes describe overlap and separate spend on terminal jobs with no result. The dependent notes name neither behavior."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/agent4"
+  at: "2026-12-02T04:54:47.809616Z"
+  kind: reread
+  status: pass
+  method: "Read the metering and missing-result passages against _finish_terminal, _retry_after_terminal_error, _retry_terminalization and the mock coverage. Other sections were outside this read."
+  details: "Available spend commits after the last missing-result retry. Earlier retries preserve collection without writing a Job row."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/agent4"
+  at: "2026-12-02T04:54:47.809616Z"
+  kind: reread
+  status: pass
+  method: "Read the metering and missing-result passages against _finish_terminal, _retry_after_terminal_error, _retry_terminalization and the mock coverage. Other sections were outside this read."
+  details: "Available spend commits after the last missing-result retry. Earlier retries preserve collection without writing a Job row."

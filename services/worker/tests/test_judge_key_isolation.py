@@ -627,6 +627,61 @@ async def test_a_terminal_job_missing_result_and_usage_writes_no_spend_row(
     session.commit.assert_awaited_once()
 
 
+@pytest.mark.parametrize("exhausted", [False, True], ids=["retry", "exhausted"])
+async def test_missing_success_result_records_spend_only_when_retries_exhaust(
+    exhausted: bool,
+) -> None:
+    """A missing success result keeps retrieval open until its retry limit."""
+    job_id = uuid4()
+    judge_id = role_route_id(job_id, JUDGE_ROLE)
+    gateway = Meter({f"token-{job_id}": 0.25, f"token-{judge_id}": 0.07})
+    route = _route(gateway, job_id, judge_token_id=f"token-{judge_id}")
+    service, job, session, handle = _terminal_case(
+        gateway, route, status=RunStatus.SUCCEEDED, missing_result=True
+    )
+    job.terminalization_attempts = job.max_attempts - 1 if exhausted else 0
+    job.failure_reason = None
+    job.retry_of_trial_id = None
+    job.source_agent_job_id = None
+    session.rollback = AsyncMock()
+    service._relock_owned = AsyncMock(return_value=job)
+    service._retry_after_terminal_error = (
+        JobService._retry_after_terminal_error.__get__(service)
+    )
+    service._commit_serving_providers = AsyncMock()
+
+    async def cleanup_before_ack(_: object) -> SimpleNamespace:
+        """Spend is committed in the owned terminal transaction before cleanup."""
+        session.execute.assert_awaited_once()
+        session.commit.assert_awaited_once()
+        return SimpleNamespace(complete=True)
+
+    service._discard_run_secrets = AsyncMock(side_effect=cleanup_before_ack)
+    service._ack_terminal = AsyncMock()
+    service._discard_run_output = AsyncMock()
+
+    outcome = await service._finish_terminal(session, job, handle, handle)
+
+    session.rollback.assert_awaited_once()
+    service._relock_owned.assert_awaited_once_with(session, job_id, job.workflow_run_id)
+    if exhausted:
+        assert outcome.status is RunStatus.FAILED
+        statement = session.execute.await_args.args[0].compile(
+            dialect=postgresql.dialect()
+        )
+        assert statement.params["cost_usd"] == 0.25
+        assert statement.params["judge_cost_usd"] == 0.07
+        service._ack_terminal.assert_awaited_once_with(
+            session, job, status=RunStatus.FAILED
+        )
+    else:
+        assert outcome.status is RunStatus.RUNNING
+        session.execute.assert_not_awaited()
+        session.commit.assert_awaited_once()
+        service._discard_run_secrets.assert_not_awaited()
+        service._ack_terminal.assert_not_awaited()
+
+
 async def test_terminal_ingest_overlaps_the_agent_and_judge_reads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

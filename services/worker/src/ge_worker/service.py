@@ -5130,7 +5130,12 @@ class JobService:
                 # The retry below rolls this session back, so the totals commit alone.
                 await self._commit_serving_providers(job.job_id, gateway_usage)
                 error = f"harbor reported success but wrote no result: {exc}"
-                return await self._retry_after_terminal_error(session, job, error)
+                return await self._retry_after_terminal_error(
+                    session,
+                    job,
+                    error,
+                    missing_result_usage=(gateway_usage, judge_usage),
+                )
             await record_job_spend_without_result(
                 session, job.job_id, gateway_usage, judge_usage
             )
@@ -5688,12 +5693,24 @@ class JobService:
             await session.commit()
 
     async def _retry_terminalization(
-        self, session: AsyncSession, job: JobSubmission, error: str
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        error: str,
+        *,
+        missing_result_usage: tuple[GatewayUsage | None, GatewayUsage | None]
+        | None = None,
     ) -> PollOutcome:
         """Bound result persistence retries without reopening launch spend."""
         job.terminalization_attempts += 1
         job.last_error = error
         if job.terminalization_attempts >= job.max_attempts:
+            if missing_result_usage is not None:
+                # A Job row would stop collection on any earlier retry.
+                await record_job_spend_without_result(
+                    session, job.job_id, *missing_result_usage
+                )
+                await session.commit()
             return await self._finalize_terminalization_failure(session, job)
         await session.commit()
         return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING, error=error)
@@ -5714,6 +5731,8 @@ class JobService:
         error: str,
         *,
         cause: BaseException | None = None,
+        missing_result_usage: tuple[GatewayUsage | None, GatewayUsage | None]
+        | None = None,
     ) -> PollOutcome:
         """Roll back partial ingest and relock the row for this run."""
         job_id = job.job_id
@@ -5728,7 +5747,9 @@ class JobService:
             await session.commit()
             await assert_database_schema_current(self._sessionmaker)
             raise WorkerRestartRequired(error)
-        return await self._retry_terminalization(session, claimed, error)
+        return await self._retry_terminalization(
+            session, claimed, error, missing_result_usage=missing_result_usage
+        )
 
     async def _finalize_terminalization_failure(
         self, session: AsyncSession, job: JobSubmission
