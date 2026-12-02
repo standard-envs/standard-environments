@@ -301,6 +301,40 @@ it("leaves an expired resend when a later replica expiry is the answer", /** An 
   expect(result.current.invitations.data?.[0]?.expiresAt).toBe(later);
 });
 
+it("drops an expired resend once the replica no longer lists it", /** An expired resend leaves when the replica drops that invitation. */ async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+  const sent = new Date(NOW + 86_400_000).toISOString();
+  replica.accounts = [ACCOUNT];
+  replica.invitations = [INVITE];
+  replica.state = [state(NOW)];
+  vi.stubGlobal("fetch", vi.fn(async /** The resend, then the stale row REST still holds. */ (_url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      return Response.json({
+        id: INVITE.invitationId, email: INVITE.email, state: "pending",
+        expires_at: sent, created_at: new Date(NOW).toISOString(),
+      });
+    }
+    return Response.json([{
+      id: INVITE.invitationId, email: INVITE.email, state: "pending",
+      expires_at: new Date(NOW).toISOString(), created_at: new Date(NOW).toISOString(),
+    }]);
+  }));
+  const { result, rerender } = renderHook(
+    () => ({ invitations: useInvitations(), change: useChangeInvitation() }),
+    { wrapper },
+  );
+  await act(async () => {
+    await result.current.change.mutateAsync({ id: INVITE.invitationId, action: "resend" });
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10_000);
+  });
+  replica.invitations = [];
+  rerender();
+  expect(result.current.invitations.data).toEqual([]);
+});
+
 it("leaves an expired role write when a later replica role is the answer", /** An expired role write yields to a later replica role. */ async () => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);

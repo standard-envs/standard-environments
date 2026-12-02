@@ -292,6 +292,41 @@ async def test_a_bad_oidc_config_answers_503_for_a_signed_webhook() -> None:
     assert caught.value.status_code == 503
 
 
+async def test_an_unversioned_read_does_not_replace_a_stored_snapshot() -> None:
+    """A page read, which carries no token, does not replace a stored snapshot."""
+    session = Session(epoch=1)
+    session.state.snapshot_stored = 2
+    await store_directory_state(
+        session,
+        provider=None,
+        configured=True,
+        interval_seconds=300,
+        pending=[INVITE],
+        replace_epoch=1,
+    )
+    assert not _replaced(session)
+
+
+async def test_a_page_read_after_a_send_keeps_the_stored_invitation() -> None:
+    """A send's row stays when a later page read has no snapshot token."""
+    session = Session(epoch=1)
+    session.state.snapshot_stored = 1
+    await store_invitation(session, INVITE, identity=IDENTITY, interval_seconds=300)
+    written = len(session.statements)
+    await store_directory_state(
+        session,
+        provider=None,
+        configured=True,
+        interval_seconds=300,
+        pending=[],
+        replace_epoch=session.state.invitation_epoch,
+    )
+    assert not any(
+        getattr(getattr(statement, "table", None), "name", None) == "people_invitations"
+        for statement in session.statements[written:]
+    )
+
+
 async def test_an_older_snapshot_does_not_replace_a_newer_list() -> None:
     """A fetch that started first cannot put its list back after a later one stored."""
     session = Session(epoch=1)

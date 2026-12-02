@@ -1,0 +1,12 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent8"
+  at: "2026-12-02T23:23:41.678181Z"
+  kind: reread
+  status: pass
+  method: "Read the People snapshot sentences against store_directory_state: an unversioned read does not replace a stored list, an older non-null checked_at is kept, and a missing cursor clears it. The rest of each note was not re-read."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "agent8"
+  at: "2026-12-02T23:23:41.678181Z"
+  kind: reread
+  status: pass
+  method: "Read the People snapshot sentences against store_directory_state: an unversioned read does not replace a stored list, an older non-null checked_at is kept, and a missing cursor clears it. The rest of each note was not re-read."
