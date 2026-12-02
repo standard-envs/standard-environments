@@ -217,6 +217,42 @@ async def test_worker_reopens_storage_on_notice_and_waits_without_idle_reads(
     assert session.__aenter__.await_count == 3
 
 
+@pytest.mark.anyio
+async def test_worker_retries_due_credential_after_database_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed query backs off, then a fresh session commits the due warning."""
+    credential = dated_key()
+    failed_session = AsyncMock()
+    recovered_session = AsyncMock()
+    for session in (failed_session, recovered_session):
+        session.__aenter__.return_value = session
+        session.execute.return_value = Mock(scalar_one=Mock(return_value=WARNING))
+    failed_session.scalars.side_effect = OSError("database disconnected")
+    recovered_session.scalars.return_value = [credential.credential_id]
+    recovered_session.scalar.side_effect = [credential, 86400.0]
+    factory = Mock(side_effect=[failed_session, recovered_session])
+
+    stop = asyncio.Event()
+    wakes = WorkerWakes()
+    wakes.resync()
+    backoff = AsyncMock(side_effect=[None])
+    wait = AsyncMock(side_effect=lambda *_: stop.set())
+    monkeypatch.setattr(displays, "worker_wakes", wakes)
+    monkeypatch.setattr(displays, "rest", backoff)
+    monkeypatch.setattr(displays, "wait_for_change", wait)
+
+    await displays.credential_display_deadlines(factory, stop)
+
+    backoff.assert_awaited_once_with(stop, displays.FIRST_BACKOFF_SECONDS)
+    failed_session.commit.assert_not_awaited()
+    recovered_session.commit.assert_awaited_once()
+    assert credential.display_health is CredentialHealth.EXPIRING_SOON
+    assert credential.display_next_at == EXPIRY
+    assert wait.await_count == 1
+    assert wait.await_args.args[2] == 86400.0
+
+
 @pytest.mark.parametrize(
     ("provider", "kind", "previous", "expected"),
     [
