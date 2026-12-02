@@ -324,6 +324,7 @@ async def _lock_publication_identities(
     """Take every lock this publication needs, in one deterministic order."""
     dataset = validated.manifest.dataset
     revision = dataset.source_revision
+    await _advisory_lock(session, f"ge:dataset-name:{dataset.name}")
     await lock_publication_identity(
         session, dataset.name, dataset.version, revision.kind, revision.value
     )
@@ -347,6 +348,26 @@ async def _lock_publication_identities(
     await lock_task_identities(session, identities)
     for entry in sorted(validated.components, key=lambda value: value.record.identity):
         await _advisory_lock(session, f"ge:component:{entry.record.identity}")
+
+
+async def _mark_publication_current(
+    session: AsyncSession, name: str, dataset_id: UUID
+) -> None:
+    """Clear prior current rows for *name* and mark *dataset_id* current."""
+    await session.execute(
+        sa.update(CanonicalDatasetPublication)
+        .where(
+            CanonicalDatasetPublication.name == name,
+            CanonicalDatasetPublication.is_current.is_(True),
+            CanonicalDatasetPublication.dataset_id != dataset_id,
+        )
+        .values(is_current=False)
+    )
+    await session.execute(
+        sa.update(CanonicalDatasetPublication)
+        .where(CanonicalDatasetPublication.dataset_id == dataset_id)
+        .values(is_current=True)
+    )
 
 
 async def _resolve_app_locked(
@@ -1322,6 +1343,7 @@ class PostgresDatasetPublisher:
                 license_source=manifest.provenance.license_source,
                 notices=list(manifest.provenance.notices),
                 created_by=self._principal.user_id,
+                is_current=False,
             )
         )
         # Flushed before its children rather than with them: neither child
@@ -1403,6 +1425,9 @@ class PostgresDatasetPublisher:
         from ge_api.services.publication_ranking import refresh_publication_run_counts
 
         await refresh_publication_run_counts(session, dataset_ids=[dataset.dataset_id])
+        await _mark_publication_current(
+            session, manifest.dataset.name, dataset.dataset_id
+        )
         return dataset.dataset_id
 
     async def _update_license_locked(

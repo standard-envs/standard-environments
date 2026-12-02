@@ -86,6 +86,8 @@ const campaignArgs = z.object({campaignId: z.uuid()});
 const campaignViewportArgs = z.object({campaignIds: z.array(z.uuid()).min(1).max(100)});
 /** One custom benchmark header, by id. */
 const benchmarkArgs = z.object({benchmarkId: lowerUuid}).strict();
+/** One canonical dataset publication header, by id. */
+const datasetArgs = z.object({datasetId: lowerUuid}).strict();
 /** The viewer's own row takes no argument: the account is the token's, never one a client names. */
 const viewerArgs = z.strictObject({});
 /** How long a GitHub App grant proves org membership; `GITHUB_MEMBERSHIP_LIFETIME` in `services/api/src/ge_api/services/orgs.py` is the API's authority. */
@@ -142,6 +144,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'campaigns.get': campaignArgs, 'campaigns.viewport': campaignViewportArgs, 'campaigns.tasks': campaignArgs, 'campaigns.comparison': campaignArgs, 'people.names': personNamesArgs,
   'people.accounts': viewerArgs, 'people.invitations': viewerArgs, 'people.state': viewerArgs,
   'customBenchmarks.get': benchmarkArgs, 'customBenchmarks.community': viewerArgs,
+  'datasets.list': viewerArgs, 'datasets.get': datasetArgs,
 };
 // Review finding (RUN_WINDOW is a cap with no incident) does not hold: a page size refuses nothing, and every later page starts after its cursor row.
 // `GET /runs` pages with `limit` the same way: default 50 and no server maximum (routers/runs.py); the Runs table asks for 50 (PAGE_SIZE in
@@ -416,6 +419,18 @@ export const queries = defineQueries({
       const rows = visibleRuns(keyed(zql.runList.where('purged', false), `family:${args.family}`), ctx);
       return withRunOutcomes(withRunPreferences(rows.orderBy('submittedAt', 'desc').orderBy('jobId', 'desc'), ctx), ctx);
     }),
+  },
+  datasets: {
+    // Current publications only, so historical re-publishes stay out of the browser replica.
+    list: defineQuery(viewerArgs, /** Current canonical publications with their legacy dataset fields, ordered by shared signed-in count. */ () =>
+      zql.canonicalDatasetPublications.where('isCurrent', true)
+        .related('dataset', /** Legacy org, task_count, and description for each card. */ dataset => dataset)
+        .orderBy('signedInScoredRunCount', 'desc').orderBy('name', 'asc').orderBy('datasetId', 'asc')),
+    // Direct detail lookup admits any publication UUID (current or historical) matching `get_publication`.
+    get: defineQuery(datasetArgs, /** One canonical publication and its legacy dataset row by id. */ ({args}) =>
+      zql.canonicalDatasetPublications.where('datasetId', args.datasetId)
+        .related('dataset', /** Legacy org, task_count, and description for the header. */ dataset => dataset)
+        .one()),
   },
   customBenchmarks: {
     /** Published, live benchmarks with only the viewer's access metadata. */

@@ -136,9 +136,19 @@ test('org tables publish their display columns, and grants only non-secret colum
   assert.deepEqual(columns('github_installation_grants'), ['account_login', 'account_type', 'installation_id', 'user_id', 'verified_at']);
 });
 
-test('campaign datasets publish their id, name and org only', /** Pin the campaign card's dataset fields. */ () => {
+test('canonical datasets and publications publish approved Library and header columns only', /** Pin datasets and canonical_dataset_publications allowlists. */ () => {
   const columns = /** One table's published columns. */ (name: string) => committed.tables.find(/** The table of that name. */ (entry: {table: string}) => entry.table === name)?.columns;
-  assert.deepEqual(columns('datasets'), ['dataset_id', 'name', 'org']);
+  assert.deepEqual(columns('datasets'), ['dataset_id', 'description', 'name', 'org', 'task_count']);
+  assert.deepEqual(columns('canonical_dataset_publications'), [
+    'converter_name', 'converter_version', 'created_at', 'dataset_id', 'harbor_version', 'is_current',
+    'license_expression', 'license_source', 'name', 'notices', 'signed_in_scored_run_count',
+    'source_digest', 'source_published_at', 'source_revision_kind', 'source_revision_value', 'source_upstream', 'version',
+  ]);
+  for (const hidden of ['created_by', 'manifest_digest', 'manifest_format', 'public_scored_run_count']) {
+    assert.equal(columns('canonical_dataset_publications')?.includes(hidden), false, `${hidden} must stay unpublished`);
+  }
+  assert.equal(columns('canonical_dataset_tasks'), undefined);
+  assert.equal(columns('canonical_dataset_components'), undefined);
 });
 
 /** One published table's columns, for the People directory pin beside the accounts pin. */

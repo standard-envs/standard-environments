@@ -1035,7 +1035,14 @@ reconciles every publication once at process startup alongside
 `catalog_search_changed` (`UPDATE OF dataset_id, name, created_at`) keeps validation
 and search index notifications intact without rescanning membership or rebuilding
 search on count updates. Ordering digests and filtered totals retain their existing
-meaning.
+meaning. `canonical_dataset_publications` also stores `is_current` (enforced by the
+partial unique index `uq_canonical_dataset_publications_current_name` on `name` where
+`is_current` is true and flipped in `harbor_dataset_publish` under the
+`ge:dataset-name:<name>` advisory lock after family locks and count seeding). Signed-in
+unfiltered Benchmark Library cards (`useDatasets`) and canonical detail headers
+(`useDataset`) read `datasets.list` (`is_current = true`) and `datasets.get` over Zero
+with REST fallback, while filtered Library queries and signed-out visitors read REST
+directly.
 
 The browser reads completed rounds from `GET /datasets/{id}/leaderboard/snapshot`,
 which returns at most 1,000 rows and a generation timestamp. Progress is a separate

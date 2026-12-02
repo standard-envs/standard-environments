@@ -103,7 +103,7 @@ export function BenchmarksIndex() {
         <BenchmarkFilters filters={filters} update={update} facets={facets.data} facetsLoading={facets.isPending} />
         {facets.error ? <p role="alert" className="mt-3 text-xs text-err">Domain and capability options could not be loaded. <button type="button" className="underline" onClick={() => void facets.refetch()}>Retry</button></p> : null}
 
-        {view === "content" ? <BenchmarkFreshness query={benchmarks} /> : null}
+        {view === "content" && !benchmarks.fromZero ? <BenchmarkFreshness query={benchmarks} /> : null}
         {view === "failed" ? (
           <p role="alert" className="mt-5 font-mono text-[11.5px] text-err">
             {benchmarks.error?.message}

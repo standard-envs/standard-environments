@@ -1,6 +1,6 @@
 "use client";
 
-import { useZeroTaskDisplay } from "@/lib/zero-reads";
+import { useZeroDataset, useZeroDatasets, useZeroTaskDisplay } from "@/lib/zero-reads";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { refusedAccess } from "@/lib/query-client";
 
@@ -77,6 +77,7 @@ import type { RunLaunchRequest } from "./run-setup";
 import * as authoringApi from "./authoring-client";
 import * as fixtures from "./fixtures";
 import * as datasetApi from "./dataset-client";
+import { datasetCollectionFromZero, datasetDetailFromZero } from "./datasets-zero";
 import * as forkComparisonApi from "./fork-comparison-client";
 import {
   fetchRecordedTrajectory,
@@ -585,22 +586,97 @@ export function useDatasetFacets(devUserId: string, filters: datasetApi.DatasetF
   });
 }
 
+/** Read Library cards from Zero when unfiltered and signed in, falling back to REST otherwise. */
 export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilters = {}) {
-  return useBenchmarkQuery({
+  const isFiltered = datasetApi.datasetFilterParams(filters).size > 0;
+  const zeroEnabled = Boolean(devUserId) && !isFiltered;
+  const zero = useZeroDatasets(zeroEnabled);
+  const zeroData = useMemo(
+    /** Map current replicated publications into the REST-ordered Library collection. */
+    () => (Array.isArray(zero) ? datasetCollectionFromZero(zero) : undefined),
+    [zero],
+  );
+  const zeroWaiting = zeroEnabled && zero === ZERO_PENDING;
+  const restEnabled = !zeroWaiting && zeroData === undefined;
+  const query = useBenchmarkQuery({
     queryKey: [...queryKeys.datasets(devUserId), filters],
     queryFn: ({ signal }) => datasetApi.fetchDatasets(signal, filters),
+    enabled: restEnabled,
   });
+  if (zeroData !== undefined) {
+    return {
+      ...query,
+      data: zeroData,
+      error: null,
+      isError: false as const,
+      isPending: false as const,
+      isLoading: false as const,
+      isSuccess: true as const,
+      status: "success" as const,
+      fromZero: true as const,
+    };
+  }
+  if (zeroWaiting) {
+    return {
+      ...query,
+      data: undefined,
+      error: null,
+      isError: false as const,
+      isPending: true as const,
+      isLoading: true as const,
+      isSuccess: false as const,
+      status: "pending" as const,
+      fromZero: false as const,
+    };
+  }
+  return { ...query, fromZero: false as const };
 }
 
+/** Read one canonical benchmark header from Zero when signed in, falling back to REST otherwise. */
 export function useDataset(datasetId: string, devUserId: string) {
-  return useBenchmarkQuery({
+  const zeroEnabled = Boolean(devUserId) && datasetId !== datasetApi.DERIVED_CORPUS_ID;
+  const zero = useZeroDataset(datasetId, zeroEnabled);
+  const zeroData = useMemo(
+    /** Map one replicated publication into the canonical header contract. */
+    () => (zero && typeof zero === "object" && "datasetId" in zero ? datasetDetailFromZero(zero) : undefined),
+    [zero],
+  );
+  const zeroWaiting = zeroEnabled && zero === ZERO_PENDING;
+  const restEnabled = !zeroWaiting && zeroData === undefined;
+  const query = useBenchmarkQuery({
     queryKey: queryKeys.dataset(datasetId, devUserId),
     // `null` rather than `undefined`: TanStack Query treats an `undefined`
     // resolution as a bug and throws, and "the route is not deployed" is a
     // legitimate answer this surface has to render.
     queryFn: async ({ signal }) =>
       (await datasetApi.fetchDataset(datasetId, signal)) ?? null,
+    enabled: restEnabled,
   });
+  if (zeroData !== undefined) {
+    return {
+      ...query,
+      data: zeroData,
+      error: null,
+      isError: false as const,
+      isPending: false as const,
+      isLoading: false as const,
+      isSuccess: true as const,
+      status: "success" as const,
+    };
+  }
+  if (zeroWaiting) {
+    return {
+      ...query,
+      data: undefined,
+      error: null,
+      isError: false as const,
+      isPending: true as const,
+      isLoading: true as const,
+      isSuccess: false as const,
+      status: "pending" as const,
+    };
+  }
+  return query;
 }
 
 /** Apply the retry policy configured for this read. */

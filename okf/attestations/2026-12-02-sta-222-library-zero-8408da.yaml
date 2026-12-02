@@ -1,0 +1,56 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent9/sta-222-library-zero"
+  at: "2026-12-02T16:29:17.562655Z"
+  kind: reread
+  status: pass
+  method: "Read the added Library/header Zero paragraph against services/zero/src/schema.ts, services/zero/src/queries.ts, services/zero/publication.json, web/src/lib/zero-reads.tsx, web/src/data/datasets-zero.ts, and web/src/data/hooks.ts; verified with dataset-library.test.ts, publication.test.ts, handler.test.ts, and datasets-zero.test.tsx."
+  details: "Documented datasets/canonical_dataset_publications published columns, datasets.list (is_current=true) and datasets.get queries, Zero-first useDatasets/useDataset with REST fallback, and signed-out visitor REST routing."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent9/sta-222-library-zero"
+  at: "2026-12-02T16:29:19.408323Z"
+  kind: reread
+  status: pass
+  method: "Read the updated Catalog query work paragraph against canonical_datasets.py, 20261202_publication_is_current.py, harbor_dataset_publish.py, and web/src/data/hooks.ts; verified with test_publication_is_current.py and datasets-zero.test.tsx."
+  details: "Documented stored is_current column, uq_canonical_dataset_publications_current_name partial unique index, harbor_dataset_publish writer flip, and Zero-first Library/header reads."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent9/sta-222-library-zero"
+  at: "2026-12-02T16:29:21.719069Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched security-threat-model.md for harbor_dataset_publish, canonical_dataset_publications, and datasets; verified only non-secret provenance columns publish and datasets.list/get require verified sync token plus non-empty stored permissions. Rest of note not re-read."
+  details: "No security boundary or threat model claim changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent9/sta-222-library-zero"
+  at: "2026-12-02T16:29:23.704985Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched run-outcome-classification.md for benchmarks-index, useDatasets, and useDataset; diff touches only BenchmarkFreshness visibility when fromZero is true and dataset list/header hooks. Rest of note not re-read."
+  details: "No run outcome classification or leaderboard rule changed."
+- note: "okf/architectures/live-events.md"
+  by: "agent9/sta-222-library-zero"
+  at: "2026-12-02T16:29:26.074714Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched live-events.md for ZeroReadProvider, useZeroRows, and useZeroDisplay; diff adds datasets.list/get hooks using existing useZeroRows/useZeroDisplay with no new timers or polling. Rest of note not re-read."
+  details: "No live-event subject or polling policy changed."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "agent9/sta-222-library-zero"
+  at: "2026-12-02T16:29:28.237706Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched prepared-display-reads.md for useZeroRows and useZeroDisplay; diff does not alter task/trial prepared display hooks or useZeroRows/useZeroDisplay behavior. Rest of note not re-read."
+  details: "No prepared display read contract changed."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-222-library-zero"
+  at: "2026-12-02T16:29:30.139885Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for datasets.list, datasets.get, and canonical_dataset_publications; both are named only transitively through zero-display-sync.md and no campaign or comparison claim changed. Rest of notes not re-read."
+  details: "Transitive dependency on zero-display-sync.md; unchanged."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/sta-222-library-zero"
+  at: "2026-12-02T16:29:30.139885Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for datasets.list, datasets.get, and canonical_dataset_publications; both are named only transitively through zero-display-sync.md and no campaign or comparison claim changed. Rest of notes not re-read."
+  details: "Transitive dependency on zero-display-sync.md; unchanged."
