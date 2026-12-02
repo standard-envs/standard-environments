@@ -1,0 +1,7 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-totals-slots-type"
+  at: "2026-12-02T14:08:14.284297Z"
+  kind: reread
+  status: pass
+  method: "Reread the 'Leaderboard totals' section (lines 901-960) against store_owner_totals in leaderboard_totals.py: an owner with rows is cleared and inserted per family through family_slots, and an unstored owner is stored whole through the None slot. Did not reread the rest of the note, which this diff does not touch."
+  details: "Type-only: the slot list is built as a list display so mypy accepts list[Family | None]; no behavior or text change."
