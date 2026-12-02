@@ -13,9 +13,8 @@ import type { CampaignTask } from "@/data/campaigns-client";
 import type { Role } from "@/contracts";
 import { API_BASE_URL } from "@/lib/api-base";
 import { useIdentity } from "@/lib/identity";
+import { MAX_TIMEOUT_MS } from "@/lib/timers";
 
-/** The largest delay `setTimeout` accepts (about 24.8 days); a timer set longer fires at once. */
-const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 /** A hidden tab keeps its replica, so showing it costs nothing: as long as Zero's timer can wait. */
 export const HIDDEN_TAB_DISCONNECT_MS = MAX_TIMEOUT_MS;
 

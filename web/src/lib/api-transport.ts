@@ -1,5 +1,6 @@
 import { pageLabel } from "@/lib/page-label";
 import { SITE_SHORT_NAME } from "@/lib/site";
+import { MAX_TIMEOUT_MS } from "@/lib/timers";
 
 /** Mirrors MAX_BUNDLE_BYTES in services/api/src/ge_api/routers/bundles.py. */
 export const MAX_BUNDLE_BYTES = 256 * 1024 * 1024;
@@ -239,8 +240,7 @@ export async function forwardAuthenticatedRequest(
   const live = request.method === "GET" && path.length === 2 && path[0] === "live" && path[1] === "stream";
   const expiry = live ? liveTokenExpiry(accessToken) : null;
   const remaining = expiry === null ? null : expiry - Date.now();
-  // Node timers cannot represent a delay above 2^31-1 ms without firing early.
-  if (live && (remaining === null || remaining <= 0 || remaining > 2_147_483_647)) {
+  if (live && (remaining === null || remaining <= 0 || remaining > MAX_TIMEOUT_MS)) {
     return Response.json({ detail: "Live session credential has no usable expiry" }, { status: 401, headers: { "Cache-Control": "no-store" } });
   }
   const deadline = live ? new AbortController() : undefined;

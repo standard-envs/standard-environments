@@ -8,12 +8,10 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { useApiKeys, useCreateApiKey, useRevokeApiKey } from "@/data/api-keys-hooks";
 import { API_KEYS_GUIDE, guideHref } from "@/lib/guide-links";
 import { capabilitiesFor, useIdentity } from "@/lib/identity";
+import { MAX_TIMEOUT_MS } from "@/lib/timers";
 import { formatViewerDate } from "@/lib/utils";
 
 import { settingsSectionHref } from "./settings-sections";
-
-/** setTimeout's longest delay, about 24.8 days; a further deadline re-arms there. */
-const LONGEST_TIMEOUT_MS = 2_147_483_647;
 
 /** The user's own keys for the `ge` CLI: create one (secret shown once), list, revoke. */
 export function ApiKeys() {
@@ -38,13 +36,14 @@ export function ApiKeys() {
   const [now, setNow] = useState(() => Date.now());
   // One wait at the nearest key expiry, re-armed when the rows change (Code rule 11).
   useEffect(() => {
+    const current = Date.now();
     const deadlines = (keys.data ?? [])
       .flatMap(/** A live key's expiry time, if it has one. */ (key) =>
         key.revokedAt === null && key.expiresAt !== null ? [Date.parse(key.expiresAt)] : [])
-      .filter(/** A deadline already reached needs no wait. */ (at) => at > now);
+      .filter(/** A deadline the shown clock already passed needs no wait. */ (at) => at > now);
     if (deadlines.length === 0) return;
-    const next = Math.min(...deadlines);
-    const timer = setTimeout(() => setNow(Date.now()), Math.min(next - now, LONGEST_TIMEOUT_MS));
+    const delay = Math.min(...deadlines) - current;
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, Math.min(delay, MAX_TIMEOUT_MS)));
     return () => clearTimeout(timer);
   }, [keys.data, now]);
   // A revoked or expired key no longer counts as live.
