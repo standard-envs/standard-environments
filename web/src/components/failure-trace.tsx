@@ -19,20 +19,31 @@ async function findStepVerifierLog(
   folder: string,
 ): Promise<string | null> {
   const steps = await fetchTrialFiles(trialId, `${folder}/steps`);
+  if (steps.unavailable || steps.truncated) return null;
   const queue = [...steps.directories];
   const withStdout: string[] = [];
   let stop = false;
-  /** Take the next step until the queue empties or two matches stop it. */
+  let incomplete = false;
   const worker = async () => {
     try {
       while (!stop) {
         const step = queue.shift();
         if (step === undefined) return;
         const listing = await fetchTrialFiles(trialId, step);
+        if (listing.unavailable || listing.truncated) {
+          incomplete = true;
+          stop = true;
+          return;
+        }
         for (const dir of listing.directories) {
           if (stop) return;
           if (!dir.endsWith("/verifier")) continue;
           const verifier = await fetchTrialFiles(trialId, dir);
+          if (verifier.unavailable || verifier.truncated) {
+            incomplete = true;
+            stop = true;
+            return;
+          }
           if (
             verifier.files.some((file) =>
               file.path.endsWith("/test-stdout.txt"),
@@ -52,7 +63,9 @@ async function findStepVerifierLog(
     }
   };
   await Promise.all(Array.from({ length: STEP_LISTING_BATCH }, worker));
-  return withStdout.length === 1 ? `${withStdout[0]}/test-stdout.txt` : null;
+  return !incomplete && withStdout.length === 1
+    ? `${withStdout[0]}/test-stdout.txt`
+    : null;
 }
 
 /**

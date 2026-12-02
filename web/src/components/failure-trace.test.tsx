@@ -165,6 +165,49 @@ it("finds a verifier log after the first listing batch", async () => {
   expect(saveBlob).toHaveBeenCalledWith(file.filename, file.blob);
 });
 
+/** An incomplete listing cannot prove a unique log, so nothing is downloaded. */
+it("refuses a step log when its listing is truncated", async () => {
+  vi.mocked(client.fetchApiTrial).mockResolvedValue({
+    trial_name: TRIAL_FOLDER,
+  } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
+  vi.mocked(trialStream.fetchTrialFileDownload).mockRejectedValue(
+    Object.assign(new Error("missing"), { status: 404 }),
+  );
+  vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
+    /** A truncated step listing hides a possible second verifier. */
+    async (_trialId, directory) => ({
+      files: [],
+      truncated: directory.endsWith("/step-0"),
+      directories:
+        directory === `${TRIAL_FOLDER}/steps`
+          ? [`${TRIAL_FOLDER}/steps/step-0`]
+          : [`${directory}/verifier`],
+    }),
+  );
+  render(
+    <FailureTrace
+      stage="grader"
+      reason="verifier_not_scored"
+      message="the verifier refused"
+      trialId={TRIAL}
+      devUserId="dev-contributor"
+      canReadRunFolder
+    />,
+  );
+
+  await userEvent.click(
+    screen.getByRole("button", { name: "Download verifier log" }),
+  );
+
+  expect(await screen.findByText("Download failed")).toBeVisible();
+  expect(
+    vi
+      .mocked(trialStream.fetchTrialFileDownload)
+      .mock.calls.some(([, path]) => path.includes("/steps/")),
+  ).toBe(false);
+  expect(saveBlob).not.toHaveBeenCalled();
+});
+
 /** A failed step listing stops the sibling workers taking more steps. */
 it("stops sibling listings after a step listing fails", async () => {
   const requested: string[] = [];
@@ -332,6 +375,11 @@ it("refuses to pick between two step verifier logs", async () => {
   );
 
   expect(await screen.findByText("Download failed")).toBeVisible();
+  expect(
+    vi
+      .mocked(trialStream.fetchTrialFileDownload)
+      .mock.calls.some(([, path]) => path.includes("/steps/")),
+  ).toBe(false);
   expect(saveBlob).not.toHaveBeenCalled();
 });
 

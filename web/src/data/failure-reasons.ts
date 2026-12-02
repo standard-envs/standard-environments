@@ -93,10 +93,11 @@ export function referenceFailureMeaning(
       const clause =
         line.slice(0, at).split(/[;:]|because|\.(?:\s|$)/).pop() ?? "";
       const after = line.slice(at + mark.length);
+      const currentEnvironment = /in (?:this|the) environment/i.test(clause + after);
       return (
         at >= 0 &&
         !NEGATED_REFERENCE.test(clause) &&
-        !QUALIFIED_AFTER.test(after)
+        (currentEnvironment || !QUALIFIED_AFTER.test(after))
       );
     }),
   )
