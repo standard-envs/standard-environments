@@ -4,8 +4,9 @@ and counted in the automatic retry's spend. Mocked, no database."""
 from __future__ import annotations
 
 import importlib.util
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -167,6 +168,116 @@ async def test_a_copied_harness_estimate_keeps_the_largest_gateway_reading(
     assert _judge_cost_values(_usage(2, 0.30), previous=None) == {
         "judge_cost_usd": 0.30
     }
+
+
+async def test_reimporting_a_recovered_result_keeps_metered_agent_spend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Re-import keeps the measured job amount after ingest removes the spend marker."""
+    job_id = uuid4()
+    source = CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+    candidate = results._TrialCandidate(
+        {"id": str(uuid4()), "agent_result": {"cost_usd": 0.25}},
+        results._TrialEvidence(
+            retained_metrics={
+                "total_trajectories": 1,
+                "trajectories": [
+                    {
+                        "metrics": {
+                            "estimated_cost_usd": 0.25,
+                            "extra": {"cost_source": "litellm_estimate"},
+                        }
+                    }
+                ],
+            }
+        ),
+    )
+    submission = SimpleNamespace(
+        source_agent_job_id=None,
+        environment="local",
+        harbor_job_config={},
+        submitted_at=datetime(2026, 12, 2, tzinfo=UTC),
+    )
+    result = {"n_total_trials": 1, "stats": {"cost_usd": 0.25}}
+    retained_trial = (
+        {"total_trajectories": 1},
+        None,
+        None,
+        None,
+        0.05,
+        CostMeasurementSource.HARBOR_CONTEXT,
+    )
+    reported_job = SimpleNamespace(
+        cost_usd=0.25, cost_measurement_source=CostMeasurementSource.HARBOR_CONTEXT
+    )
+    monkeypatch.setattr(
+        results, "_receipt_replay_outcome", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr(results, "prelock_trial_identities", AsyncMock())
+    monkeypatch.setattr(results, "_agent_route_of", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        results, "ingest_trial_result", AsyncMock(return_value=(0, False))
+    )
+    monkeypatch.setattr(results, "record_trial_serving_providers", AsyncMock())
+    monkeypatch.setattr(results, "notify_leaderboard_pages", AsyncMock())
+
+    @asynccontextmanager
+    async def savepoint() -> AsyncIterator[None]:
+        """Keep the trial write isolated in the mock transaction."""
+        yield
+
+    async def ingest(previous: SimpleNamespace) -> SimpleNamespace:
+        """Return the row from the normal ingest and projection writes."""
+        session: Any = SimpleNamespace(
+            scalar=AsyncMock(side_effect=[submission, None]),
+            begin_nested=savepoint,
+            flush=AsyncMock(),
+            execute=AsyncMock(
+                side_effect=[
+                    Mock(one_or_none=Mock(return_value=previous)),
+                    None,
+                    Mock(tuples=Mock(return_value=[])),
+                    Mock(one_or_none=Mock(return_value=None)),
+                    Mock(all=Mock(return_value=[])),
+                    Mock(all=Mock(return_value=[retained_trial])),
+                    Mock(one=Mock(return_value=reported_job)),
+                    None,
+                ]
+            ),
+        )
+        await results.ingest_job_result(
+            session, job_id, result, _trial_candidates=[candidate]
+        )
+        dialect = postgresql.dialect()
+        upsert = session.execute.await_args_list[1].args[0].compile(dialect=dialect)
+        update = session.execute.await_args.args[0].compile(dialect=dialect)
+        payload = upsert.params["harbor_payload"]
+        return SimpleNamespace(
+            cost_usd=update.params["cost_usd"],
+            cost_measurement_source=update.params["cost_measurement_source"],
+            judge_cost_usd=None,
+            has_ingested_result=Job(harbor_payload=payload).has_ingested_result,
+            reported_cost=payload["stats"]["cost_usd"],
+            gateway_cost=payload.get(results.GATEWAY_USAGE_KEY, {}).get("spend_usd"),
+        )
+
+    recovered = await ingest(
+        SimpleNamespace(
+            cost_usd=0.25,
+            cost_measurement_source=source,
+            judge_cost_usd=None,
+            has_ingested_result=False,
+            reported_cost=None,
+            gateway_cost=None,
+        )
+    )
+    assert recovered.has_ingested_result
+    assert recovered.gateway_cost is None
+    assert (recovered.cost_usd, recovered.cost_measurement_source) == (0.25, source)
+
+    replayed = await ingest(recovered)
+
+    assert (replayed.cost_usd, replayed.cost_measurement_source) == (0.25, source)
 
 
 async def test_a_protected_replay_raises_the_judge_spend_but_never_lowers_it(
