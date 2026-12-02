@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables.identity import (
@@ -126,6 +127,29 @@ async def _new_directory_state(
     )
 
 
+async def _insert_directory(
+    session: AsyncSession, state: PeopleDirectoryState
+) -> PeopleDirectoryState:
+    """Insert the directory row if it is missing, then lock the committed row."""
+    await session.execute(
+        pg_insert(PeopleDirectoryState)
+        .values(
+            state_id=state.state_id,
+            checked_at=state.checked_at,
+            interval_seconds=state.interval_seconds,
+            configured=state.configured,
+            invitations_at=state.invitations_at,
+            invitation_epoch=state.invitation_epoch,
+            owner_key=state.owner_key,
+        )
+        .on_conflict_do_nothing(index_elements=["state_id"])
+    )
+    locked = await _directory_state(session)
+    if locked is None:
+        raise RuntimeError("people directory row missing after insert")
+    return locked
+
+
 async def store_invitation(
     session: AsyncSession,
     item: Invitation,
@@ -134,15 +158,16 @@ async def store_invitation(
     interval_seconds: int,
 ) -> None:
     """Keep one invitation the owner just sent, resent or revoked."""
+    state = await _directory_state(session)
+    if state is None:
+        state = await _insert_directory(
+            session, await _new_directory_state(session, identity, interval_seconds)
+        )
     await session.execute(
         sa.delete(PeopleInvitation).where(PeopleInvitation.invitation_id == item.id)
     )
     if item.state == "pending":
         session.add(_invitation_row(item))
-    state = await _directory_state(session)
-    if state is None:
-        state = await _new_directory_state(session, identity, interval_seconds)
-        session.add(state)
     state.invitation_epoch += 1
 
 
@@ -181,12 +206,17 @@ async def store_directory_state(
     cursor = await session.get(IdentityEventCursor, provider) if provider else None
     state = await _directory_state(session)
     if state is None:
-        state = PeopleDirectoryState(
-            state_id=DIRECTORY_STATE_ID,
-            owner_key=OWNER_AUDIENCE_KEY,
-            invitation_epoch=0,
+        state = await _insert_directory(
+            session,
+            PeopleDirectoryState(
+                state_id=DIRECTORY_STATE_ID,
+                owner_key=OWNER_AUDIENCE_KEY,
+                invitation_epoch=0,
+                interval_seconds=interval_seconds,
+                configured=configured,
+                checked_at=cursor.checked_at if cursor is not None else None,
+            ),
         )
-        session.add(state)
     state.checked_at = cursor.checked_at if cursor is not None else None
     state.interval_seconds = interval_seconds
     state.configured = configured

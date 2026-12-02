@@ -166,7 +166,7 @@ def upgrade() -> None:
             "INSERT INTO people_directory_state ("
             " state_id, checked_at, interval_seconds, configured, invitations_at,"
             " invitation_epoch, owner_key)"
-            " SELECT 'directory', c.checked_at, :interval, true, NULL, 0, 'audience:owner'"
+            " SELECT 'directory', NULL, :interval, true, NULL, 0, 'audience:owner'"
             " FROM identity_event_cursors c ORDER BY c.checked_at DESC LIMIT 1"
         ).bindparams(interval=_INTERVAL)
     )

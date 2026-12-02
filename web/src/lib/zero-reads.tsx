@@ -383,8 +383,11 @@ export type ZeroPersonInvitation = { invitationId: string; email: string; state:
 /** The owner's deletion-sync facts and when the pending list was stored. */
 export type ZeroPeopleState = { stateId: string; checkedAt: number | null; intervalSeconds: number;
   configured: boolean; invitationsAt: number | null; ownerKey: string };
+/** Open the owner's account view. */
 const openPeopleAccounts = (zero: Zero<Schema>) => zero.materialize(queries.people.accounts({}), { ttl: 60 }) as FileView;
+/** Open the owner's pending-invitation view. */
 const openPeopleInvitations = (zero: Zero<Schema>) => zero.materialize(queries.people.invitations({}), { ttl: 60 }) as FileView;
+/** Open the owner's directory-state view. */
 const openPeopleState = (zero: Zero<Schema>) => zero.materialize(queries.people.state({}), { ttl: 60 }) as FileView;
 /** An account row unchanged. A new function each render would reopen the view. */
 const pickPersonAccount = (row: ZeroPersonAccount): ZeroPersonAccount => row;

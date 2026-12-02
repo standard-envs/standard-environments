@@ -116,13 +116,22 @@ export function usePeople() {
     queryFn: ({ signal }) => fetchPeople(signal),
     enabled: !refused && !fromReplica && !pending,
   });
-  const live = useLiveDeletionSync(ownerReady ? syncInput(stateRow) : rest.data?.deletionSync ?? null);
-  const answered = rest.data ? { ...rest.data, deletionSync: live } : undefined;
-  const held = refused
-    ? { people: [], deletionSync: null }
+  const syncSource = expired && rest.data
+    ? rest.data.deletionSync
     : ownerReady
-      ? { people: accountRows.map(personFromZero), deletionSync: live }
-      : answered;
+      ? syncInput(stateRow)
+      : rest.data?.deletionSync ?? null;
+  const live = useLiveDeletionSync(syncSource);
+  const answered = rest.data ? { ...rest.data, deletionSync: live } : undefined;
+  /** The list on screen: a refusal, the replica, or the REST answer. */
+  const heldPeople = (): People | undefined => {
+    if (refused) return { people: [], deletionSync: null };
+    if (ownerReady && accountRows) {
+      return { people: accountRows.map(personFromZero), deletionSync: live };
+    }
+    return answered;
+  };
+  const held = heldPeople();
   const writes = usePendingWrites<People | undefined>(PEOPLE_WRITES, accountRows);
   const data = applyPending(expired ? answered ?? held : held, writes);
   return { ...rest, ...zeroQueryStatus(refused || fromReplica, rest, pending), data };
@@ -176,7 +185,13 @@ export function useInvitations() {
     queryFn: ({ signal }) => fetchInvitations(signal),
     enabled: !refused && !fromReplica && !pending,
   });
-  const held = refused ? [] : synced ? inviteRows.map(invitationFromZero) : rest.data;
+  /** The invitations on screen: a refusal, the replica, or the REST answer. */
+  const heldInvitations = (): Invitation[] | undefined => {
+    if (refused) return [];
+    if (synced && inviteRows) return inviteRows.map(invitationFromZero);
+    return rest.data;
+  };
+  const held = heldInvitations();
   const writes = usePendingWrites<Invitation[] | undefined>(INVITE_WRITES, inviteRows);
   const data = applyPending(expired ? rest.data ?? held : held, writes);
   return { ...rest, ...zeroQueryStatus(refused || fromReplica, rest, pending), data };
@@ -227,7 +242,7 @@ export function useChangeInvitation() {
         matches: (replica) => {
           if (!Array.isArray(replica)) return false;
           const row = replica.find((each) => (each as ZeroPersonInvitation).invitationId === id);
-          if (action === "revoke") return row === undefined && replica.length > 0;
+          if (action === "revoke") return row === undefined;
           return row !== undefined && (row as ZeroPersonInvitation).expiresAt === Date.parse(changed.expiresAt);
         },
       });

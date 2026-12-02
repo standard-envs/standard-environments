@@ -66,8 +66,21 @@ class Session:
         return self.state
 
     async def execute(self, statement):
-        """Remember one statement. Nothing is sent to a database."""
+        """Remember one statement. A directory insert fills a missing row."""
         self.statements.append(statement)
+        table = getattr(statement, "table", None)
+        name = getattr(table, "name", None)
+        if name != "people_directory_state" or self.state is not None:
+            return
+        params = statement.compile().params
+        self.state = PeopleDirectoryState(
+            state_id="directory",
+            owner_key=params.get("owner_key", "audience:owner"),
+            invitation_epoch=params.get("invitation_epoch", 0),
+            interval_seconds=params.get("interval_seconds", 300),
+            configured=bool(params.get("configured", False)),
+            checked_at=params.get("checked_at"),
+        )
 
     def add(self, row) -> None:
         """Accept a new directory row. Invitation rows are not the directory."""
@@ -182,7 +195,15 @@ async def test_a_refused_invitation_fetch_keeps_the_stored_list(
     session = MagicMock()
     session.__aenter__.return_value = session
     session.begin.return_value = session
-    session.get = AsyncMock(return_value=None)
+    session.get = AsyncMock(
+        return_value=PeopleDirectoryState(
+            state_id="directory",
+            owner_key="audience:owner",
+            invitation_epoch=1,
+            interval_seconds=300,
+            configured=True,
+        )
+    )
     session.execute = AsyncMock()
     sessions = MagicMock(return_value=session)
     monkeypatch.setattr(IdentityLifecycle, "drain", AsyncMock(return_value=0))

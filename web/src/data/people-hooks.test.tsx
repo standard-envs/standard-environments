@@ -19,9 +19,9 @@ vi.mock("@/lib/zero-reads", async (importOriginal) => ({
   useZeroPeopleState: () => replica.state,
 }));
 
-import { clearPendingWrites } from "@/lib/pending-writes";
+import { clearPendingWrites, pendingWrites } from "@/lib/pending-writes";
 
-import { useChangeInvitation, useInvitations, usePeople, useSetPersonRole } from "./people-hooks";
+import { INVITE_WRITES, useChangeInvitation, useInvitations, usePeople, useSetPersonRole } from "./people-hooks";
 
 const NOW = Date.parse("2026-12-02T00:00:00Z");
 
@@ -42,6 +42,7 @@ function state(checkedAt: number): ZeroPeopleState {
   };
 }
 
+/** A fresh query client for one People hook render. */
 function wrapper({ children }: { children: ReactNode }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
@@ -153,6 +154,9 @@ it("drops a revoked invitation from the held replica", async () => {
     await result.current.change.mutateAsync({ id: INVITE.invitationId, action: "revoke" });
   });
   expect(result.current.invitations.data).toEqual([]);
+  replica.invitations = [];
+  result.rerender();
+  await waitFor(() => expect(pendingWrites(INVITE_WRITES)).toEqual([]));
 });
 
 it("reads REST when the replica has no answer", async () => {
