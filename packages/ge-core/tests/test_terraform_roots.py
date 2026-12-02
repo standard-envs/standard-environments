@@ -140,7 +140,7 @@ def _reading(path: str) -> str:
 
 def test_reads_resolves_the_files_each_tested_root_reads(tmp_path: Path) -> None:
     """A tested root's `${path.module}` reads in .tf and test files resolve, split over
-    lines or interpolated; untested roots, modules and .tf under tests/ go unread."""
+    lines, commented or interpolated; untested roots, modules, tests/*.tf go unread."""
     asserted = (
         'run "r" {\n  assert {\n'
         '    condition     = file("${path.module}/tests/fixture.json") != ""\n'
@@ -153,6 +153,10 @@ def test_reads_resolves_the_files_each_tested_root_reads(tmp_path: Path) -> None
     heredoc = (
         'locals {\n  h = <<EOT\n${templatefile("${path.module}/h.tpl", {})}\nEOT\n}\n'
     )
+    commented = (
+        'locals {\n  c = file(\n    "${path.module}/c.txt" # why\n  )\n'
+        '  d = file("${path.module}/d.txt" /* why */)\n}\n'
+    )
     repo = _repo(
         tmp_path,
         **{
@@ -162,6 +166,7 @@ def test_reads_resolves_the_files_each_tested_root_reads(tmp_path: Path) -> None
             "infra/app/split.tf": split,
             "infra/app/quoted.tf": quoted,
             "infra/app/heredoc.tf": heredoc,
+            "infra/app/commented.tf": commented,
             "infra/app/tests/helper.tf": _reading("fixture.json"),
             "infra/litellm/gcp/reads.tf": _reading("../config.yaml"),
             "infra/modules/db/reads.tf": _reading("schema.sql"),
@@ -169,6 +174,8 @@ def test_reads_resolves_the_files_each_tested_root_reads(tmp_path: Path) -> None
     )
 
     assert _roots().reads(repo) == [
+        "infra/app/c.txt",
+        "infra/app/d.txt",
         "infra/app/h.tpl",
         "infra/app/root.json",
         "infra/app/tests/fixture.json",

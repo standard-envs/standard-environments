@@ -29,7 +29,10 @@ KEPT = "ABANDON"
 #: Terraform's functions that read a file or folder by path: templatefile and file*.
 READ_CALL = re.compile(r"\b(file\w*|templatefile)\s*\(\s*")
 #: The one path argument the selection resolves: a literal path from `${path.module}`.
-LITERAL = re.compile(r'"\$\{path\.module\}/([^"$%\\]+)"\s*[,)]')
+LITERAL = re.compile(r'"\$\{path\.module\}/([^"$%\\]+)"')
+#: The `,` or `)` that ends that argument, matched in `_code`'s output, where a comment
+#: between the path and it is already blank.
+ARGUMENT_END = re.compile(r"\s*[,)]")
 #: A heredoc's opening `<<MARKER` or `<<-MARKER`, its template body starting next line.
 HEREDOC = re.compile(r"<<-?([A-Za-z_][\w-]*)\n")
 #: Where `terraform test` finds a root's test files: the root itself and its tests/.
@@ -65,10 +68,10 @@ def _code(text: str, template: bool = False) -> str:
         top = stack[-1] if stack else ""
         end = i + 1
         if len(top) > 2 and top.startswith("<<") and text[i - 1] == "\n":
-            # Review (#3197), shown invalid: "a CRLF closing marker never matches".
-            # `_read_calls` reads with `read_text()`, whose universal newlines turn
-            # `\r\n` into `\n` first, so no line ends in `\r`; the refused-read test's
-            # `crlf` case holds this.
+            # Review (#3197), shown invalid: "a CRLF closing marker never matches" and
+            # "only `<<-` may indent it". `read_text()` turns `\r\n` into `\n` first,
+            # and Terraform 1.17 closes a plain `<<EOT` at an indented `EOT` too; the
+            # refused-read test's `crlf` and `indented` cases hold both.
             marker = re.compile(rf"[ \t]*{re.escape(top[2:])}[ \t]*$", re.M)
             if close := marker.match(text, i):
                 stack.pop()
@@ -92,10 +95,8 @@ def _code(text: str, template: bool = False) -> str:
         elif text[i] == '"':
             stack.append('"')
         elif heredoc := HEREDOC.match(text, i):
-            # Review (#3197), shown invalid: "only `<<-` may indent its closing marker".
-            # Terraform 1.17 ends a plain `<<EOT` at an indented `EOT` line too, so both
-            # forms share one marker rule; the refused-read test's `indented` case
-            # holds this.
+            # Review (#3197), shown invalid: the stack need not keep `<<-` apart from
+            # `<<`, since both close at the same marker (see the closing-marker note).
             stack.append("<<" + heredoc[1])
             end = heredoc.end()
         elif text[i] == "{" and stack:
@@ -115,9 +116,12 @@ def _read_calls(
     kinds = ("*.tf", "*.tf.json", *(TEST_FILES if tests else ()))
     for tf in sorted(path for kind in kinds for path in folder.glob(kind)):
         text = tf.read_text()
-        for call in READ_CALL.finditer(_code(text)):
+        code = _code(text)
+        for call in READ_CALL.finditer(code):
             line = text.count("\n", 0, call.start()) + 1
             literal = LITERAL.match(text, call.end())
+            if literal and not ARGUMENT_END.match(code, literal.end()):
+                literal = None
             read = posixpath.normpath(f"{base}/{literal[1]}") if literal else None
             yield f"{tf.relative_to(repo).as_posix()}:{line}", read
             if call[1] == "templatefile" and read and (repo / read).is_file():
