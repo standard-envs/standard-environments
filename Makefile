@@ -45,7 +45,10 @@ contracts-okf:
 	uv run ge-okf freshness okf/ --no-strict --external-root .notes --base origin/main
 
 # The pushed tree's own script checks its registry by that tree's rules; this Makefile's script
-# lists the roots with a tests/ folder, as an older tree's own script has no `tested`.
+# lists the roots with a test file, as an older tree's own script has no `tested`.
+# Review (pre-push), shown invalid: "--no-project drops requires-python, so tomllib may be
+# missing". `uv run --no-project` still picks the tree's .python-version, 3.13 in every tree
+# since 0a46d5360a (2026-08-18).
 contracts-terraform:
 	test -f infra/terraform-roots.toml || exit 0; \
 	uv run --no-project --quiet python scripts/terraform_roots.py check --repo . || exit 1; \

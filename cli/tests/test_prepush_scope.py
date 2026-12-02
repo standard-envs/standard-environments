@@ -1884,6 +1884,7 @@ def test_a_file_below_a_folder_a_tested_root_lists_selects_terraform(
     selects the contract, and a sibling folder sharing the name's prefix does not."""
     root = tmp_path / "infra" / "app"
     (root / "tests").mkdir(parents=True)
+    (root / "tests" / "app.tftest.hcl").write_text("")
     (root / "main.tf").write_text(
         'locals {\n  hooks = fileset("${path.module}/../hooks", "*.sh")\n}\n'
     )
@@ -1907,6 +1908,29 @@ def test_a_registry_change_selects_terraform_without_reading_a_broken_registry(
     assert "contracts-terraform" in gate.contract_targets(
         ["infra/terraform-roots.toml"]
     )
+
+
+@pytest.mark.parametrize(
+    ("registry", "main_tf"),
+    [
+        ('[[roots]]\njob = "terraform"\n', b""),
+        ('[[roots]]\npath = "infra/app"\njob = "terraform"\n', b"locals {} # \xff\n"),
+    ],
+    ids=["entry-without-path", "undecodable-tf"],
+)
+def test_a_tree_whose_reads_cannot_be_listed_selects_terraform(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registry: str, main_tf: bytes
+) -> None:
+    """A push touching no Terraform input still selects the contract when the tree's
+    reads cannot be listed, so its `check` reports why instead of the hook crashing."""
+    root = tmp_path / "infra" / "app"
+    (root / "tests").mkdir(parents=True)
+    (root / "tests" / "app.tftest.hcl").write_text("")
+    (root / "main.tf").write_bytes(main_tf)
+    (tmp_path / "infra" / "terraform-roots.toml").write_text(registry)
+    monkeypatch.chdir(tmp_path)
+
+    assert "contracts-terraform" in gate.contract_targets(["docs/x.py"])
 
 
 @pytest.mark.parametrize(

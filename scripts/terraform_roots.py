@@ -121,6 +121,9 @@ def _read_calls(
         for start, source, template in _evaluated(tf, text):
             code = _code(source, template)
             for call in READ_CALL.finditer(code):
+                # Review (pre-push), shown invalid: "a JSON read's line counts raw text
+                # at a decoded offset". JSON forbids a raw newline in a string and
+                # decoding never lengthens one, so the offset stays on the token's line.
                 line = text.count("\n", 0, start + call.start()) + 1
                 # Review (#3197), shown invalid: "a comment between `(` and the
                 # path hides it". READ_CALL matches `_code`'s output, where that
@@ -143,7 +146,11 @@ def _evaluated(path: Path, text: str) -> Iterator[tuple[int, str, bool]]:
         return
     for token in JSON_STRING.finditer(text):
         if token[1] is None:
-            yield token.start(), json.loads(token[0]), True
+            # A string JSON cannot decode is skipped: Terraform refuses the file anyway.
+            try:
+                yield token.start(), json.loads(token[0]), True
+            except ValueError:
+                continue
 
 
 def _through_link(repo: Path, read: str) -> bool:
@@ -243,8 +250,8 @@ def deployed(repo: Path = REPO_ROOT, job: str = "terraform") -> list[str]:
 
 
 def tested(repo: Path = REPO_ROOT) -> list[str]:
-    """Each registry root, applied or exempt, with a test file in its tests/ folder, in
-    order; `terraform test` passes a folder holding none without running a test."""
+    """Each registry root, applied or exempt, with a test file beside its .tf files or
+    in tests/, in order; `terraform test` passes a root holding none without a test."""
     # Review (Open Code Review), shown invalid: the registry is a reviewed file of the
     # same tree as the Makefile that runs this list, so a root outside infra/ runs only
     # that tree's own code, as one under infra/ would; contracts-terraform runs `check`
@@ -253,11 +260,7 @@ def tested(repo: Path = REPO_ROOT) -> list[str]:
     return [
         entry["path"]
         for entry in roots
-        if any(
-            next((repo / entry["path"]).glob(kind), None)
-            for kind in TEST_FILES
-            if kind.startswith("tests/")
-        )
+        if any(next((repo / entry["path"]).glob(kind), None) for kind in TEST_FILES)
     ]
 
 
@@ -347,7 +350,7 @@ def main(argv: list[str] | None = None) -> int:
         if not roots:
             print(
                 f"::error title=No Terraform root tested::{REGISTRY} names no root"
-                " with a tests/ folder",
+                " with a .tftest.hcl or .tftest.json file",
                 file=sys.stderr,
             )
             return 1

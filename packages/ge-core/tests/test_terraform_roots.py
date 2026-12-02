@@ -114,6 +114,14 @@ def test_the_gate_tests_each_root_with_a_tests_folder(tmp_path: Path) -> None:
     assert _roots().tested(repo) == ["infra/app", "infra/app/bootstrap"]
 
 
+def test_a_root_with_a_test_file_beside_its_tf_files_is_tested(tmp_path: Path) -> None:
+    """`terraform test` also runs a test file in the root itself, so a root holding one
+    is tested without a tests/ folder, and its parent root is not."""
+    repo = _repo(tmp_path, **{"infra/app/bootstrap/state.tftest.json": "{}"})
+
+    assert _roots().tested(repo) == ["infra/app/bootstrap"]
+
+
 @pytest.mark.parametrize(
     ("files", "code", "out"),
     [({"infra/app/tests/app.tftest.hcl": ""}, 0, "infra/app\n"), ({}, 1, "")],
@@ -195,6 +203,22 @@ def test_reads_resolves_the_files_each_tested_root_reads(tmp_path: Path) -> None
         "infra/in/string.sh",
         "infra/scripts/start.sh",
     ]
+
+
+def test_a_json_string_terraform_cannot_decode_is_skipped(tmp_path: Path) -> None:
+    """A JSON string with an invalid escape is skipped, as Terraform refuses the file
+    anyway; a later string's read is listed, and refused on its own raw line."""
+    text = (
+        r'{"locals": {"a": "\q",' + "\n"
+        r'  "b": "\n\n${file(var.p)} ${file(\"${path.module}/b.txt\")}"}}'
+    )
+    repo = _repo(
+        tmp_path,
+        **{"infra/app/tests/app.tftest.hcl": "", "infra/app/main.tf.json": text},
+    )
+
+    assert _roots().reads(repo) == ["infra/app/b.txt"]
+    assert UNFOLLOWED.format("infra/app/main.tf.json:2") in _roots().problems(repo)
 
 
 @pytest.mark.parametrize(

@@ -5,3 +5,10 @@
   status: pass
   method: "Read the contracts-terraform section (from '`contracts-terraform` first runs' to the TMPDIR paragraph) against this branch's scripts/terraform_roots.py (tested, TEST_FILES, reads, _read_calls, _evaluated, _through_link, problems) and the Makefile's contracts-terraform recipe; the rest of the runbook was not reread."
   details: "A tested root now needs a .tftest.hcl or .tftest.json file in tests/, not just the folder; JSON string values are decoded before reads are found; check refuses a read through a symlink."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-185-reads-followup"
+  at: "2026-12-02T09:32:33.241480Z"
+  kind: reread
+  status: pass
+  method: "Reread the contracts-terraform section (from its first paragraph to the TMPDIR paragraph) against scripts/terraform_roots.py (tested, TEST_FILES, reads, _read_calls, _evaluated, _through_link, problems), scripts/run_touched_tests.py (_terraform_read_changed, contract_targets) and the Makefile recipe; the rest of the runbook was not reread."
+  details: "A root counts as tested with a test file beside its .tf files or in tests/; an undecodable JSON string is skipped; a tree whose reads cannot be listed selects contracts-terraform."
