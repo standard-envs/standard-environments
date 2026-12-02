@@ -111,6 +111,7 @@ function withOrgMembers(rows: Query<'orgs', Schema>) {
 // only about 7,000 account ids fill zero-cache's 256 KiB transform body, and no incident calls for it (Code rule 12).
 /** The account ids a page shows: the identity provider's text, with no maximum, as no incident asks for one (Code rule 12). */
 const personNamesArgs = z.strictObject({userIds: z.array(z.string().min(1)).min(1)});
+// Review (REST's page-size cap): a client can request more windows even with a cap, and no measured incident calls for one here (Code rule 12).
 /** A bounded definitions window, starting after the previous window's last row. */
 export const pipelineDefinitionsArgs = z.strictObject({limit: z.int().positive(), start: z.strictObject({
   catalogDatasetId: z.string(), manifestPath: z.string(), definitionId: lowerUuid,
