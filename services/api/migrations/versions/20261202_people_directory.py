@@ -1,6 +1,6 @@
 """Publish the owner's People directory and grant `audience:owner` (c7d4e1a9b2f6).
 
-Chains on 3c7f1a9d5e24. If #3200 merges first, rechain onto e6a3f9d12c84.
+Chains on e6a3f9d12c84, the credential display health migration.
 """
 
 from collections.abc import Sequence
@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "c7d4e1a9b2f6"
-down_revision: str | Sequence[str] | None = "3c7f1a9d5e24"
+down_revision: str | Sequence[str] | None = "e6a3f9d12c84"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
