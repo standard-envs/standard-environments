@@ -133,6 +133,10 @@ def test_the_tested_command_lists_roots_and_refuses_none(
     assert (done, printed.out, "::error" in printed.err) == (code, out, code == 1)
 
 
+# Review (#3197), shown invalid: "split the read tests out before 1,000 lines".
+# CLAUDE.md sets no file length, Code rule 12 keeps no cap without an incident, and the
+# owner ruled this finding a nit (test_plugin_role_runs.py's note); these tests share
+# `_roots` and `_repo` with the rest of the file.
 def _reading(path: str) -> str:
     """A .tf file whose one local reads *path* below its own folder."""
     return 'locals {\n  x = file("${path.module}/' + path + '")\n}\n'
@@ -263,8 +267,28 @@ UNFOLLOWED = (
             "locals {\n  a = <<EOT\nx\n  EOT\n  y = file(var.x)\n}\n",
             UNFOLLOWED.format("infra/app/reads.tf:5"),
         ),
+        (
+            "infra/app/tests/reads.tftest.json",
+            '{\n  "variables": {"x": "${file(var.x)}"}\n}\n',
+            UNFOLLOWED.format("infra/app/tests/reads.tftest.json:2"),
+        ),
+        (
+            "infra/app/reads.tftest.json",
+            '{"variables": {"x": "${file(var.x)}"}}\n',
+            UNFOLLOWED.format("infra/app/reads.tftest.json:1"),
+        ),
     ],
-    ids=["variable", "interpolated", "module", "json", "crlf", "test-file", "indented"],
+    ids=[
+        "variable",
+        "interpolated",
+        "module",
+        "json",
+        "crlf",
+        "test-file",
+        "indented",
+        "test-json",
+        "root-test-json",
+    ],
 )
 def test_a_read_the_selection_cannot_follow_is_refused(
     tmp_path: Path, path: str, text: str, problem: str
