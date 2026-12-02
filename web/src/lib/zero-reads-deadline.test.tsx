@@ -109,6 +109,24 @@ it("the Community hook falls back on disconnect until its new snapshot completes
     vi.useRealTimers();
   }
 });
+it("the empty Community snapshot falls back when the replica disconnects", /** An empty live list can gain rows while disconnected. */ async () => {
+  slowReplica();
+  try {
+    /** Show whether Community is empty or needs its fallback. */
+    function Probe() {
+      const rows = useZeroCommunityBenchmarks(true);
+      return <span data-testid="community">{rows === undefined ? "rest" : Array.isArray(rows) ? "empty" : "pending"}</span>;
+    }
+    render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    await waitFor(/** Wait for the Community view. */ () => expect(sync.listeners).toHaveLength(1));
+    act(/** Deliver a complete empty snapshot. */ () => sync.listeners[0]([], "complete"));
+    expect(screen.getByTestId("community")).toHaveTextContent("empty");
+    act(/** Lose the replica. */ () => connectTo("disconnected", "offline"));
+    expect(screen.getByTestId("community")).toHaveTextContent("rest");
+  } finally {
+    vi.useRealTimers();
+  }
+});
 /** A test of one table row, titled by it. */
 const deadlineCase = (row: keyof typeof DEADLINE_CASES, run: () => Promise<void>) => { covered.add(row); it(`row ${row}: ${DEADLINE_CASES[row]}`, run); };
 /** A test of one table row, run once for each of the three reads. */

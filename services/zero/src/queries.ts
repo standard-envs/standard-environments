@@ -125,8 +125,9 @@ function visibleCustomBenchmarks(rows: Query<'customBenchmarks', Schema>, ctx: S
   const userId = ctx?.userId;
   const isAdmin = keys?.includes('audience:evidence') ?? false;
   if (keys) rows = rows.whereExists('keys', /** Keep rows open to the viewer. */ held => held.where('key', 'IN', keys));
+  const countKeys = isAdmin ? ['audience:evidence'] : keys;
   rows = rows.related('unapprovedCounts', /** Limit counts to the viewer's keys. */ counts =>
-    keys ? counts.where('key', 'IN', isAdmin ? ['audience:evidence'] : keys) : counts);
+    countKeys ? counts.where('key', 'IN', countKeys) : counts);
   if (!keys || userId) rows = rows.related('viewerShare', /** Limit shares to the viewer. */ share => userId ? share.where('userId', userId) : share);
   if (!keys || isAdmin) rows = rows.related('publicListing');
   return rows;
