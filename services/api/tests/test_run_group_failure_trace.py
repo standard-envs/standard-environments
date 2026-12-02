@@ -232,8 +232,8 @@ class _ViewerSession:
 async def _runs_page_failure_id(
     monkeypatch, *, viewer_opens_failed: bool
 ) -> tuple[UUID | None, UUID, _ViewerSession]:
-    """`failure_trial_id` `GET /runs` gives a failed run of two trials, the second one
-    holding the failure text, that trial's id and the session the page read through."""
+    """Return what `GET /runs` gives as `failure_trial_id` for a failed two-trial run
+    (the second trial holds the failure text), that trial's id, and the session."""
     from ge_api.routers import runs as runs_router
     from ge_api.schemas import RunRead
     from ge_api.services.run_list_reads import RunFilters
