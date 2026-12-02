@@ -213,14 +213,18 @@ rows are never rewritten.
    endpoint), `NewProxy` (must be `tcp`, exactly the allocated port, proxy
    name `<user>.models` or bare `models`) → `connected`; `CloseProxy` →
    `disconnected`. `Login` authenticates the connector. A bound `Ping` or a valid
-   `NewProxy` renews `last_seen_at`. Once a minute the
-   shared reconcile sets a connected relay to `disconnected` if its heartbeat is absent
-   or older than `RELAY_LIVE` (three minutes). Its timestamp marks that disconnect as a
-   lapse, so a heartbeat from the owning connector can restore it. A bind, close,
-   probe that sets status, or revoke clears the lapse timestamp. The owner's endpoint
-   list re-reads on a stored status or probe change through `endpoints:<user>`
-   ([live events](live-events.md)). Recovery before reconcile sends the same notice
-   when a bound `Ping` or a valid `NewProxy` makes the relay live again.
+   `NewProxy` renews `last_seen_at`. The control worker's deadline consumer
+   (`relay_lapses` in `services/relay_lapses.py`) sets a connected relay to
+   `disconnected` when its heartbeat is absent or older than `RELAY_LIVE` (three
+   minutes), waking at the earliest connected relay's deadline and sleeping with no
+   timer when none are connected (woken on commit by `queue:relay-lapses` on
+   `ge_worker_queues` when a relay transitions to `connected`). Its timestamp marks
+   that disconnect as a lapse, so a heartbeat from the owning connector can restore
+   it. A bind, close, probe that sets status, or revoke clears the lapse timestamp.
+   The owner's endpoint list re-reads on a stored status or probe change through
+   `endpoints:<user>` ([live events](live-events.md)). Recovery before the deadline
+   consumer runs sends the same notice when a bound `Ping` or a valid `NewProxy`
+   makes the relay live again.
 3. **Refresh** — resolve the target (relay: `internal_host:port`; public:
    re-resolve, all addresses public), run the probe, upsert
    `endpoint_models`, register each model on LiteLLM

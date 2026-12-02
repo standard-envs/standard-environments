@@ -148,8 +148,8 @@ A rejected login logs the plugin's reason. Common ones:
 Endpoint rows (`model_endpoints.status`, `last_seen_at`, `relay_lapsed_at`)
 and assigned `relay_slots` hold the relay state. `Login` authenticates the
 connector. A valid `NewProxy` binds the proxy and sets `last_seen_at`. A `Ping`
-from the bound connector renews that timestamp and can restore a relay that
-reconcile disconnected after a heartbeat lapse. `CloseProxy` marks the relay
+from the bound connector renews that timestamp and can restore a relay that the
+lapse consumer disconnected after a heartbeat lapse. `CloseProxy` marks the relay
 disconnected and clears its lapse timestamp.
 
 ## Slot exhaustion

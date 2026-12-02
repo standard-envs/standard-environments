@@ -717,8 +717,9 @@ def test_live_events_note_matches_the_reconcile_registry_and_revocation_paths() 
     ).read_text()
     note = " ".join(note.split())
 
-    assert len(unconditional) == 4 and gated == 6
-    assert "four unconditional rows and six settings-gated rows" in note
+    assert len(unconditional) == 3 and gated == 6
+    assert "relay-lapses" not in {row.schedule_id for row in _every_row()}
+    assert "three unconditional rows and six settings-gated rows" in note
     assert "a settings revoke canceled queued plugin rows" in note
     assert "now it asks after commit even with no chat mark" in note
     assert (

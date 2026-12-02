@@ -585,6 +585,7 @@ async def serve(settings: WorkerSettings) -> None:
         credential_display_deadlines,
     )
     from ge_api.services.display_preparation import run_display_preparation
+    from ge_api.services.relay_lapses import relay_lapses
     from ge_api.services.run_group_summaries import run_group_summaries
     from ge_api.services.run_list_rows import run_list_rows
     from ge_api.services.score_projection import project_queued
@@ -659,6 +660,11 @@ async def serve(settings: WorkerSettings) -> None:
             )
             credential_displays = (
                 asyncio.create_task(credential_display_deadlines(sessionmaker, stop))
+                if "control" in queues
+                else None
+            )
+            relay_lapse_checks = (
+                asyncio.create_task(relay_lapses(sessionmaker, stop))
                 if "control" in queues
                 else None
             )
@@ -832,6 +838,7 @@ async def serve(settings: WorkerSettings) -> None:
                     ("behind fork ask", behind_forks),
                     ("campaign expiry", expiries),
                     ("credential display deadlines", credential_displays),
+                    ("relay lapses", relay_lapse_checks),
                     ("compute usage", usage),
                     ("run list rows", run_rows),
                     ("gateway sync", gateway_sync),

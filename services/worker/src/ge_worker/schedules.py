@@ -97,13 +97,6 @@ def housekeeping(
             "Repairs cells a commit missed, and ends claims and starts that expire.",
         ),
         Sweep(
-            "relay-lapses",
-            timedelta(minutes=1),
-            "reconcile_relay_lapses",
-            Kind.OUTSIDE_SYSTEM | Kind.KNOWN_TIME,
-            "A relay can miss CloseProxy and lapse after its last heartbeat.",
-        ),
-        Sweep(
             "orphan-reconcile",
             timedelta(minutes=5),
             "reconcile_orphans",

@@ -12,6 +12,7 @@ from sqlalchemy.orm import selectinload
 
 from ge_api.db.tables import ModelEndpoint
 from ge_api.services.endpoints import _invalidate_studio_lane_facts, effective_status
+from ge_api.services.relay_lapses import notify_relay_lapses
 from ge_api.services.worker_wakes import LIVE_CHANNEL
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
 from ge_core.ports.secrets import SecretNotFound, SecretStore
@@ -145,11 +146,17 @@ async def decide(
         return accept()
     await session.flush()
     if (
+        not was_connected
+        and endpoint.status is EndpointStatus.CONNECTED
+        and endpoint.revoked_at is None
+    ):
+        await notify_relay_lapses(session)
+    if (
         was_connected
         and effective is EndpointStatus.DISCONNECTED
         and endpoint.status is EndpointStatus.CONNECTED
     ):
-        # This recovery leaves the stored status unchanged before the sweep runs.
+        # Recovery leaves the stored status unchanged before the lapse consumer runs.
         await session.execute(
             sa.select(sa.func.pg_notify(LIVE_CHANNEL, f"endpoints:{endpoint.user_id}"))
         )
