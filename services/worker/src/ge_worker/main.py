@@ -611,6 +611,7 @@ async def serve(settings: WorkerSettings) -> None:
     from ge_api.services.se_key_access import run_gateway_sync
     from ge_api.services.trace_metrics_refresh import refresh_stale_metrics
     from ge_api.services.trial_records import refresh_stale_records
+    from ge_api.services.vault_endpoint_rows import vault_endpoint_rows
     from ge_worker.call_record_deletion import (
         bucket_for_subscription,
         run_record_work,
@@ -699,6 +700,11 @@ async def serve(settings: WorkerSettings) -> None:
             )
             credential_displays = (
                 asyncio.create_task(credential_display_deadlines(sessionmaker, stop))
+                if "control" in queues
+                else None
+            )
+            endpoint_displays = (
+                asyncio.create_task(vault_endpoint_rows(sessionmaker, stop))
                 if "control" in queues
                 else None
             )
@@ -891,6 +897,7 @@ async def serve(settings: WorkerSettings) -> None:
                     ("behind fork ask", behind_forks),
                     ("campaign expiry", expiries),
                     ("credential display deadlines", credential_displays),
+                    ("endpoint displays", endpoint_displays),
                     ("relay lapses", relay_lapse_checks),
                     ("compute usage", usage),
                     ("run list rows", run_rows),

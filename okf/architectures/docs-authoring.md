@@ -197,7 +197,9 @@ Anthropic, CheaperInference, DeepSeek, Google and OpenAI API key's stored provid
 which page reads do not fetch live. Its catalog refresh description says the public list serves all pickers,
 while each gateway list serves pickers using that gateway. Its `settings-credentials-expiry-stops-conversations` paragraph says a
 conversation on a key or sign-in that is never refreshed stops when its expiry passes, and a Codex or
-Grok sign-in sets no such stop (`task-qa.md`). Its Sign Codex in for the platform section
+Grok sign-in sets no such stop (`task-qa.md`). The Self-hosted servers section says
+server status updates automatically and a connected relay may read "seen recently".
+Its Sign Codex in for the platform section
 (2026-11-26) gives the steps for the dedicated login ADR-0008 requires. They use a separate
 `CODEX_HOME` with `cli_auth_credentials_store="file"`, so Codex writes `auth.json` where it would
 otherwise use the system keychain, and add `--device-auth` and `scp` for a machine reached over SSH.

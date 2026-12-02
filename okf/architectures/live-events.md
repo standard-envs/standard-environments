@@ -294,14 +294,15 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   rolls back drops the wake with its mark. Each event goes through the cache wrapper, which clears
   the persistent benchmark cache, re-reads the active reads under that dataset's
   `leaderboard` key and tells the account's other tabs to do the same.
-- The endpoint list re-reads when an endpoint's stored status or probe changes. The control
+- The Vault's REST fallback re-reads when an endpoint's stored status or probe changes. The control
   worker's deadline consumer (`relay_lapses` in `services/relay_lapses.py`) records silent
   relay lapses at the earliest connected relay's `last_seen_at + RELAY_LIVE`, so the status
   trigger emits `endpoints:<user>` even when no CloseProxy arrives. With no connected relay
   it sleeps with no timer until a relay transitions to `connected` (`queue:relay-lapses` on
   `ge_worker_queues`). If a bound Ping or proxy bind restores a relay before the consumer
-  records the lapse, its transaction sends `endpoints:<user>`. A heartbeat that keeps a
-  relay connected sends no notice.
+  records the lapse, its transaction sends `endpoints:<user>`. The Vault's Zero feed sees
+  the liveness transition on its display row. A heartbeat that keeps a relay connected
+  sends no notice and leaves the display row alone.
 - Job logs re-read when the job's status or stage changes, plus a Refresh logs button,
   until the job-log live tail lands.
 
@@ -318,7 +319,7 @@ every writer (worker, API, Temporal activities) is covered without being edited.
 table is one more registry row. A purge or owned-run delete stamps `job_submissions.purged_at`,
 which is watched, so open run lists drop the row at its commit. An owner's sampling or quantization
 edit (`sampling_*`, `quantization`, `declared_quantization` on `endpoint_models`) is watched
-too, so another tab's endpoint list re-reads it, as is `quantization_unrecognized`, which a
+too, so another tab using the REST fallback re-reads it, as is `quantization_unrecognized`, which a
 worker's status read can flip alone (migration `20261129_watch_unrecognized_quantization`). A job's group is found through `run_group_jobs`
 or, for a retried slot, through `run_group_attempt_executions` (the replacement job has no
 `run_group_jobs` row), so a retry's job, trial and grade writes wake its group too. A

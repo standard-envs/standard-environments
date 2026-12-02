@@ -2170,7 +2170,7 @@ const endpointModelWireSchema = z.object({
     )
     .default([]),
 });
-const endpointWireSchema = z.object({
+export const endpointWireSchema = z.object({
   endpoint_id: z.string().uuid(),
   label: z.string(),
   access: z.enum(["relay", "public_url"]),
@@ -2217,7 +2217,7 @@ const endpointCreatedWireSchema = z.object({
 });
 
 /** One endpoint read from the wire, its snake_case fields mapped to camelCase. */
-function endpointFromWire(
+export function endpointFromWire(
   wire: z.infer<typeof endpointWireSchema>,
 ): ModelEndpoint {
   return {

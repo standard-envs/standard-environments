@@ -424,6 +424,7 @@ export function useZeroRepoSources(enabled: boolean): ZeroRepoSource[] | { zeroR
 }
 
 export type ZeroVaultCredential = Row<typeof schema.tables.userCredentials>;
+export type ZeroVaultEndpoint = Row<typeof schema.tables.vaultEndpoints>;
 export type ZeroVaultOptions = Row<typeof schema.tables.credentialVaultOptions>;
 
 /** Open the signed-in account's live credential rows. */
@@ -440,6 +441,23 @@ export function useZeroVaultCredentials(userId: string) {
   const health = useZeroPendingDeadline(repairing ? ZERO_PENDING : undefined,
     `vault-health:${userId}`, false, "vault.credentials");
   return repairing ? health : rows;
+}
+
+/** Open the token owner's live endpoint display rows. */
+const openVaultEndpoints = (zero: Zero<Schema>) =>
+  zero.materialize(queries.vault.endpoints({}), { ttl: 60 }) as FileView;
+/** The authoritative columns and display payload are decoded together by the Vault. */
+const pickVaultEndpoint = (row: ZeroVaultEndpoint): ZeroVaultEndpoint => row;
+
+/** A new endpoint waits for its initial display build under the existing bounded deadline. */
+export function useZeroVaultEndpoints(userId: string) {
+  const rows = useZeroRows(userId, openVaultEndpoints, pickVaultEndpoint, !!userId,
+    { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "vault.endpoints" });
+  const repairing = Array.isArray(rows) && rows.some(/** Only this owner's live rows can require a display build. */
+    (row) => row.userId === userId && row.revokedAt === null && row.display === null);
+  const display = useZeroPendingDeadline(repairing ? ZERO_PENDING : undefined,
+    `vault-endpoints:${userId}`, false, "vault.endpoints");
+  return repairing ? display : rows;
 }
 
 /** Read the deployment's credential options and display facts through Zero. */

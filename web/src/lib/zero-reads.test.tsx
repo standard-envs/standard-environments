@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
-import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts,useZeroCampaignCards, useZeroCampaignTasks, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials } from "./zero-reads";
+import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts,useZeroCampaignCards, useZeroCampaignTasks, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints } from "./zero-reads";
 import { connectTo, openRows, pickRow, resetSync, runRow, sync } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
@@ -12,6 +12,7 @@ vi.mock("../../../services/zero/src/queries", /** Name the Vault query alongside
   const { queriesModule } = await import("./zero-reads.test-support");
   return { queries: { ...queriesModule.queries, vault: {
     credentials: vi.fn(/** Identify the owner credential query. */ (args) => ({ vaultCredentials: args })),
+    endpoints: vi.fn(/** Identify the owner endpoint query. */ (args) => ({ vaultEndpoints: args })),
   } } };
 });
 vi.mock("@rocicorp/zero", async () => (await import("./zero-reads.test-support")).zeroModule);
@@ -677,6 +678,37 @@ it("waits for credential health repair, falls back at the deadline and accepts r
     expect(screen.getByTestId("vault-health")).toHaveTextContent("rest");
     act(/** Deliver the repair without another fetch or timer. */ () => sync.listeners[0]([{ credentialId: "one", displayHealth: "valid" }], "complete"));
     expect(screen.getByTestId("vault-health")).toHaveTextContent('"displayHealth":"valid"');
+  } finally {
+    view.unmount();
+    vi.useRealTimers();
+  }
+});
+
+
+it("bounds the initial endpoint display wait and follows ready, disconnect and empty updates", /** Exercise the real endpoint hook without a network cache. */ async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
+  /** Expose each endpoint hook answer. */
+  function Probe() {
+    const rows = useZeroVaultEndpoints("alice");
+    return <span data-testid="vault-endpoints">{rows === ZERO_PENDING ? "pending" : rows === undefined ? "rest" : JSON.stringify(rows)}</span>;
+  }
+  const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  try {
+    await waitFor(/** Wait for the endpoint subscription. */ () => expect(sync.listeners).toHaveLength(1));
+    expect(sync.queries[0]).toEqual({ vaultEndpoints: {} });
+    vi.useFakeTimers();
+    act(/** Initial JSON is built after the source transaction. */ () => sync.listeners[0]([{ endpointId: "one", userId: "alice", revokedAt: null, display: null }], "complete"));
+    expect(screen.getByTestId("vault-endpoints")).toHaveTextContent("pending");
+    act(/** The shared one-shot deadline selects REST. */ () => vi.advanceTimersByTime(ZERO_WAIT_DEADLINE_MS));
+    expect(screen.getByTestId("vault-endpoints")).toHaveTextContent("rest");
+    act(/** A completed build replaces the fallback immediately. */ () => sync.listeners[0]([{ endpointId: "one", userId: "alice", revokedAt: null, display: { label: "ready" } }], "complete"));
+    expect(screen.getByTestId("vault-endpoints")).toHaveTextContent('"label":"ready"');
+    act(/** Disconnected replicas must stop answering. */ () => connectTo("disconnected"));
+    expect(screen.getByTestId("vault-endpoints")).toHaveTextContent("rest");
+    act(/** Restore the materialized subscription after reconnect. */ () => connectTo("connected"));
+    act(/** An empty list is a complete endpoint answer. */ () => sync.listeners.at(-1)!([], "complete"));
+    expect(screen.getByTestId("vault-endpoints")).toHaveTextContent("[]");
   } finally {
     view.unmount();
     vi.useRealTimers();

@@ -2434,6 +2434,9 @@ export function useVault(
   const queryClient = useQueryClient();
   const replica = useVaultReplica(devUserId, loadCredentialOptions, loadCredentialUsage);
   const restCredentials = replica.metadata === undefined;
+  const endpointRevokedAt = replica.endpoints && typeof replica.endpoints === "object" && "zeroReadRevokedAt" in replica.endpoints
+    ? replica.endpoints.zeroReadRevokedAt : undefined;
+  const restEndpoints = replica.endpoints === undefined || endpointRevokedAt !== undefined;
   const restOptions = loadCredentialOptions && replica.options === undefined;
   const restUsage = loadCredentialUsage && replica.usage === undefined;
   const credentialKey = useMemo(
@@ -2474,15 +2477,19 @@ export function useVault(
 
   const endpointKey = useMemo(() => queryKeys.endpoints(devUserId), [devUserId]);
 
-  /**
-   * Self-hosted servers (ticket 144). The list re-reads when an endpoint's stored
-   * status or probe changes, including a disconnect recorded by reconcile.
-   */
-  useLiveSubjects([liveSubject.endpoints(devUserId)], endpointKey);
+  // REST listens to endpoint changes only while Zero cannot answer this owner.
+  useLiveSubjects([restEndpoints && liveSubject.endpoints(devUserId)], endpointKey);
   const endpoints = useQuery({
     queryKey: endpointKey,
     queryFn: ({ signal }) => api.fetchEndpoints(signal),
+    enabled: restEndpoints,
   });
+  const endpointReauthorizing = endpointRevokedAt !== undefined && endpoints.dataUpdatedAt < endpointRevokedAt;
+  const visibleEndpoints = endpointRevokedAt !== undefined && (endpointReauthorizing || endpoints.error) ? undefined : endpoints.data;
+  const { refetch: refetchEndpoints } = endpoints;
+  useEffect(/** Recheck ownership before reusing REST metadata after replica authority is withdrawn. */ () => {
+    if (endpointRevokedAt !== undefined) void refetchEndpoints({ cancelRefetch: false });
+  }, [endpointRevokedAt, devUserId, refetchEndpoints]);
 
   const invalidatePrivateMetadata = useCallback(
     () =>
@@ -2627,19 +2634,20 @@ export function useVault(
   const credentialData = Array.isArray(replica.metadata) ? replica.metadata : credentials.data;
   const optionData = Array.isArray(replica.options) ? replica.options : credentialOptions.data;
   const usageData = Array.isArray(replica.usage) ? replica.usage : credentialUsage.data;
+  const endpointData = Array.isArray(replica.endpoints) ? replica.endpoints : restEndpoints ? visibleEndpoints : undefined;
   const resources: ResourceEnvelope = useMemo(
     () => ({
       credentials: credentialData,
       credentialOptions: optionData ?? [],
       credentialUsage: usageData ?? [],
-      endpoints: endpoints.data,
+      endpoints: endpointData,
       ...(loadAgentRoster ? { agentRoster: roster.data?.verdicts ?? NO_VERDICTS } : {}),
     }),
     [
       credentialData,
       optionData,
       usageData,
-      endpoints.data,
+      endpointData,
       loadAgentRoster,
       roster.data,
     ],
@@ -2653,8 +2661,10 @@ export function useVault(
       || (restOptions && credentialOptions.isPending && credentialOptions.fetchStatus !== "idle")
       || (restUsage && credentialUsage.isPending && credentialUsage.fetchStatus !== "idle"),
     error: restCredentials ? credentials.error : null,
-    endpointsLoading: endpoints.isPending && endpoints.fetchStatus !== "idle",
-    endpointsError: (endpoints.error as Error | null) ?? null,
+    endpointsLoading: replica.endpoints === ZERO_PENDING
+      || (endpointReauthorizing && !endpoints.error)
+      || (restEndpoints && endpoints.isPending && endpoints.fetchStatus !== "idle"),
+    endpointsError: restEndpoints ? (endpoints.error as Error | null) ?? null : null,
     credentialUsageError: restUsage ? credentialUsage.error : null,
     resources,
     actions,

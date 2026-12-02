@@ -109,7 +109,9 @@ context and build for the model that is loaded, so load it before you press
    the server's label, and "Probing models for" that label while the probe
    runs. The platform detects the server kind, lists
    its models with capability chips (tools, vision, reasoning, context,
-   loaded), and registers each one with the gateway. For llama.cpp GGUF
+   loaded), and registers each one with the gateway. Server status updates
+   in Settings as the relay connects or disconnects. A connected relay may
+   show "seen recently". For llama.cpp GGUF
    servers, the model row also records the active format, exact quantization,
    parameter count, file size, and training context. It derives those facts
    from `/v1/models`, `/props`, and `/slots`. When advertised, the row also

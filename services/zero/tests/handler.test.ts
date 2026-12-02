@@ -361,14 +361,17 @@ test('the profile, keys and repositories open by the token subject alone', async
   assert.equal(asts[2].limit, undefined, 'the repository list carries no limit');
 });
 
-test('vault queries use the token account and refuse a caller-supplied owner', /** Authorize the owner list and authenticated deployment options without an owner argument. */ async () => {
-  const {asts} = await runsAsts([{name: 'vault.credentials', args: {}}, {name: 'vault.options', args: {}}]);
+test('vault queries use the token account and refuse a caller-supplied owner', /** Authorize the owner lists and deployment options without an owner argument. */ async () => {
+  const {asts} = await runsAsts([{name: 'vault.credentials', args: {}}, {name: 'vault.options', args: {}}, {name: 'vault.endpoints', args: {}}]);
   assert.equal(asts[0].table, 'user_credentials');
   requireScalar(asts[0], 'user_id', '=', ACCOUNT);
   requireScalar(asts[0], 'revoked_at', 'IS', null);
   assert.equal(asts[1].table, 'credential_vault_options');
   requireScalar(asts[1], 'id', '=', 'deployment');
-  for (const name of ['vault.credentials', 'vault.options']) {
+  assert.equal(asts[2].table, 'vault_endpoint_rows');
+  requireScalar(asts[2], 'user_id', '=', ACCOUNT);
+  requireScalar(asts[2], 'revoked_at', 'IS', null);
+  for (const name of ['vault.credentials', 'vault.options', 'vault.endpoints']) {
     assert.equal((await handleRequest(request(name, {userId: 'someone-else'}), unread)).status, 400);
     assert.equal((await handleRequest(request(name, {}, ''))).status, 401);
   }
@@ -471,7 +474,7 @@ test('a key taken from the stored list between two transforms is gone from the s
   const asked = [...everyRunsQuery, {name: 'jobs.viewport', args: {jobIds: [taskId]}}, ...everyGroupQuery, {name: 'tasks.display', args: {taskId}},
     {name: 'trials.display', args: {trialId: taskId}}, {name: 'analyzeBoards.parts', args: {boardId: taskId}}, {name: 'viewer.generation', args: {}},
     {name: 'viewer.profile', args: {}}, {name: 'apiKeys.own', args: {}}, {name: 'repoSources.own', args: {}},
-    {name: 'vault.credentials', args: {}}, {name: 'vault.options', args: {}},
+    {name: 'vault.credentials', args: {}}, {name: 'vault.options', args: {}}, {name: 'vault.endpoints', args: {}},
     {name: 'leaderboards.page', args: {benchmarkId}}, {name: 'leaderboards.datasetPage', args: {datasetId: taskId, groupId: deniedId}},
     {name: 'leaderboards.modelPage', args: {settingsId: taskId}}, {name: 'leaderboards.datasetModelPage', args: {settingsId: taskId}},
     {name: 'leaderboards.evidence', args: {page: {benchmarkId, groupId: null, partitionId: null}, pageId, boardId: taskId, part: JSON.stringify(['pageEvidence', pageId, 'row'])}},
@@ -487,7 +490,7 @@ test('a key taken from the stored list between two transforms is gone from the s
   // The own run-group list uses the viewer's own key. The reads below need no permission keys.
   // The People directory filters `owner_key` itself; that test is above, not an EXISTS on a key table.
   const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'repoSources.own', 'people.names',
-    'vault.credentials', 'vault.options', 'organizations.named', 'organizations.github', 'githubOrganizations.own',
+    'vault.credentials', 'vault.options', 'vault.endpoints', 'organizations.named', 'organizations.github', 'githubOrganizations.own',
     'people.accounts', 'people.invitations', 'people.state',
     'datasetPipelines.definitions', 'datasetPipelines.definitionCount', 'datasetPipelines.runs', 'datasetPipelines.runCount'];
   const expected = /** The keys each query opens to while the stored list is *held*. */ (held: string[]) =>

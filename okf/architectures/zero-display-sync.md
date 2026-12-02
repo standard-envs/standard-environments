@@ -22,6 +22,7 @@ sources:
   - resource: "web/src/lib/zero-reads.tsx"
   - resource: "web/src/data/dataset-pipeline-hooks.ts"
   - resource: "web/src/app/(app)/settings/dataset-imports.tsx"
+  - resource: "services/api/src/ge_api/services/vault_endpoint_rows.py"
   - resource: "infra/zero/bootstrap.sql"
   - resource: "infra/zero/compose.yaml"
   - resource: "infra/zero/ge-zero-release.sh"
@@ -31,6 +32,8 @@ sources:
 covers:
   - "services/api/src/ge_api/db/zero_publication.py"
   - "services/api/src/ge_api/db/tables/zero_publication.py"
+  - "services/api/src/ge_api/db/tables/vault_endpoint_rows.py"
+  - "services/api/migrations/versions/20261202_vault_endpoint_rows.py"
   - "services/api/migrations/versions/20261106_zero_publication_revision.py"
   - "services/api/src/ge_api/services/stored_leaderboard.py"
   - "services/api/src/ge_api/services/analyze_stats.py"
@@ -127,8 +130,19 @@ the deployment's option list and display facts from one row built by the API
 from the same settings and registries as REST, including gateway URL validation.
 Credential, options and usage GETs remain available when Zero cannot answer,
 including when an older browser cannot parse a replica payload. A null health
-answer gets time to repair before the credential read falls back. Endpoint and
-roster reads stay on their existing REST paths.
+answer gets time to repair before the credential read falls back. Roster reads
+use REST.
+
+`vault.endpoints` (STA-248) reads the token owner's live endpoint display rows
+oldest first. REST and the stored rows use the same model and endpoint display
+fields. The publication carries whether an upstream key is configured. Connector
+and upstream key references stay in the endpoint source tables. A heartbeat
+that leaves the relay connected updates only its source row. The display row
+changes when the relay connects, disconnects or is revoked. Probe and model
+edits wake the projection worker. An endpoint list whose projection is still
+being built gets time to complete. REST supplies the list when Zero cannot answer.
+A Zero authorization withdrawal clears the visible list until a fresh REST
+read authorizes it.
 
 Since 2026-12-02 (STA-219), Dataset imports reads its existing pipeline definitions
 and runs through Zero, publishing only the display fields from their existing

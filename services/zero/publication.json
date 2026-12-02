@@ -574,6 +574,18 @@
         "role",
         "user_id"
       ]
+    },
+    {
+      "table": "vault_endpoint_rows",
+      "columns": [
+        "created_at",
+        "display",
+        "endpoint_id",
+        "last_seen_at",
+        "revoked_at",
+        "status",
+        "user_id"
+      ]
     }
   ]
 }

@@ -805,3 +805,12 @@ describe("studio load/unload (ticket 144, studio-load layer 2)", () => {
     expect(screen.queryByRole("button", { name: /^unload$/i })).toBeNull();
   });
 });
+
+
+it("shows coarse liveness only for connected relays without a timestamp", /** A Zero relay does not need per-heartbeat writes to report that it is live. */ () => {
+  const view = renderModule([endpoint({ lastSeenAt: undefined })]);
+  expect(screen.getByText(/seen recently/)).toBeInTheDocument();
+  view.unmount();
+  renderModule([endpoint({ status: "disconnected", lastSeenAt: undefined })]);
+  expect(screen.queryByText(/seen recently/)).not.toBeInTheDocument();
+});

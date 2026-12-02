@@ -274,7 +274,8 @@ function EndpointRow({
   const [editing, setEditing] = useState(false);
   const revoked = Boolean(endpoint.revokedAt);
   const status = statusPresentation(endpoint.status);
-  const seen = lastSeenNote(endpoint.lastSeenAt);
+  const seen = lastSeenNote(endpoint.lastSeenAt)
+    ?? (endpoint.access === "relay" && endpoint.status === "connected" ? "seen recently" : null);
   const kindGlyph = (endpoint.serverKind ?? "??").slice(0, 2).toUpperCase();
 
   return (
