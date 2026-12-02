@@ -27,7 +27,9 @@ test("the privacy policy renders its disclosures at /privacy/", /** Checks polic
     "does not store a copy of the submission",
     "Model calls on the hosted platform run through your subscription",
     "request as your client sent it, including system prompts and tool definitions",
-    "Provider API keys and SE keys are not written into call records",
+    "Provider API keys and full SE-key credentials are not written into call records",
+    "the public prefix of an SE key is stored as metadata",
+    "A failed call can also include an error class and message",
     "records already stored remain",
   ]) {
     assert.ok(html.includes(detail), `rendered privacy page is missing: ${detail}`);

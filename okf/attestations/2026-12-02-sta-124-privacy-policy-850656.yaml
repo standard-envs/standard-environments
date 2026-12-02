@@ -19,3 +19,24 @@
   status: pass
   method: "Re-read the changed public-route and footer text against landing/src/pages/privacy.astro, landing/src/pages/terms.astro and landing/src/components/SiteFooter.astro; checked contact and gateway-record statements against the landing contact Worker and the API recording setting and record schema; other main-vm claims were not re-read."
   details: "Documents /privacy/, its shared button footer and Terms link, contact handling, and hosted gateway call-record fields and recording behavior."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/agent6"
+  at: "2026-12-02T11:43:27.611183Z"
+  kind: reread
+  status: unknown
+  method: "Re-read the privacy route and Gateway call-record paragraph against landing/src/pages/privacy.astro and services/api/src/ge_api/db/tables/gateway_routes.py; checked how the Worker maps stored metadata in services/worker/src/ge_worker/batch_events.py and the credential statement against services/api/src/ge_api/docs_seed/settings-api-keys.json; other main-vm claims were not re-read."
+  details: "Documents the SE-key public prefix and optional gateway-call metadata while limiting failure disclosure to the schema's error code.\nRetraction: The previous reread did not inspect infra/litellm/callbacks/ge_call_records.py, which stores failed-call error class and message; retract its verification and re-read the note against that source."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/agent6"
+  at: "2026-12-02T11:51:12.859366Z"
+  kind: reread
+  status: unknown
+  method: "Re-read the /privacy/ route and Gateway call-record paragraph against landing/src/pages/privacy.astro and services/api/src/ge_api/db/tables/gateway_routes.py; checked indexed metadata in services/worker/src/ge_worker/batch_events.py and the corrected credential statement in services/api/src/ge_api/docs_seed/settings-api-keys.json; other main-vm claims were not re-read."
+  details: "Documents the public SE-key prefix and optional indexed metadata while naming only the stored error code.\nRetraction: The previous reread did not inspect infra/litellm/callbacks/ge_call_records.py, which stores failed-call error class and message; retract its verification and re-read the note against that source."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/agent6"
+  at: "2026-12-02T12:00:18.274959Z"
+  kind: reread
+  status: pass
+  method: "Re-read the /privacy/ paragraph and route sources against landing/src/pages/privacy.astro, the GatewayCallRecord schema, the callback writer in infra/litellm/callbacks/ge_call_records.py and the Worker indexer in services/worker/src/ge_worker/batch_events.py; checked the matching in-app guide in services/api/src/ge_api/docs_seed/settings-api-keys.json; other main-vm claims were not re-read."
+  details: "Documents the stored SE-key public prefix and optional indexed metadata, plus the error code, class and message a failed call can include."

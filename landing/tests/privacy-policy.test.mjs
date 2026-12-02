@@ -6,6 +6,10 @@ const privacyPath = new URL("../src/pages/privacy.astro", import.meta.url);
 const terms = readFileSync(new URL("../src/pages/terms.astro", import.meta.url), "utf8");
 const siteFooter = readFileSync(new URL("../src/components/SiteFooter.astro", import.meta.url), "utf8");
 const css = readFileSync(new URL("../src/styles/landing.css", import.meta.url), "utf8");
+const gatewayRoutes = readFileSync(new URL("../../services/api/src/ge_api/db/tables/gateway_routes.py", import.meta.url), "utf8");
+const gatewayIndexer = readFileSync(new URL("../../services/worker/src/ge_worker/batch_events.py", import.meta.url), "utf8");
+const gatewayCallback = readFileSync(new URL("../../infra/litellm/callbacks/ge_call_records.py", import.meta.url), "utf8");
+const apiKeysGuide = readFileSync(new URL("../../services/api/src/ge_api/docs_seed/settings-api-keys.json", import.meta.url), "utf8");
 
 test("privacy policy route, contact facts, and navigation are documented", /** Checks the policy route, verified form handling, and button-styled links. */ () => {
   assert.ok(existsSync(privacyPath), "privacy page route is missing");
@@ -25,11 +29,53 @@ test("privacy policy route, contact facts, and navigation are documented", /** C
   assert.match(privacy, /does not store a copy/);
   assert.match(privacy, /Model calls on the hosted platform/);
   assert.match(privacy, /request as your client sent it, including system prompts and tool definitions/);
-  assert.match(privacy, /response, token counts, cost, timings and status/);
+  assert.match(privacy, /response, status and user ID/);
+  assert.match(privacy, /Token counts, cost and timing values are recorded when present/);
   assert.match(privacy, /Turning recording off stops new call records after the gateway applies the change; records already stored remain/);
-  assert.match(privacy, /Provider API keys and SE keys are not written into call records/);
   assert.match(terms, /<a\b(?=[^>]*href="\/privacy\/")(?=[^>]*class="button")[^>]*>privacy policy<\/a>/);
   assert.match(siteFooter, /\{ label: "Privacy", href: "\/privacy\/" \}/);
   assert.match(siteFooter, /<a class="button" href=\{href\}>/);
   assert.match(css, /\.button,\s*\.footer a\s*\{[^}]*padding:\s*8px 14px[^}]*background:\s*var\(--button\)/s);
+});
+
+test("the privacy policy describes metadata stored with gateway call records", /** Checks policy and guide copy against gateway call-record fields. */ () => {
+  const privacy = readFileSync(privacyPath, "utf8");
+  assert.match(privacy, /Provider API keys and full SE-key credentials are not written into call records; the public prefix of an SE key is stored as metadata/);
+  assert.match(apiKeysGuide, /Your provider API keys and full SE-key credentials are never written into a record\. The public prefix of an SE key is stored as record metadata/);
+  assert.match(privacy, /status and user ID/);
+  assert.match(privacy, /metadata includes key kind/);
+  assert.match(privacy, /Other metadata can include fields such as/);
+  assert.match(privacy, /job and trial IDs/);
+  assert.match(privacy, /saved-key name/);
+  assert.match(privacy, /session, agent and parent-agent identifiers/);
+  assert.match(privacy, /trace identifiers/);
+  assert.match(privacy, /model and provider/);
+  assert.match(privacy, /error code/);
+  assert.match(privacy, /A failed call can also include an error class and message/);
+  assert.match(apiKeysGuide, /A failed call can also include its error code, class and message/);
+  assert.match(
+    gatewayCallback,
+    /"error": None\s*if status == "success"\s*else \{\s*"code": error\.get\("error_code"\),\s*"class": error\.get\("error_class"\),\s*"message": error\.get\("error_message"\) or slo\.get\("error_str"\),/s,
+  );
+  assert.match(gatewayRoutes, /Public prefix of the SE key that made the call/);
+  for (const field of [
+    "user_id",
+    "key_kind",
+    "se_key_prefix",
+    "job_id",
+    "trial_id",
+    "saved_key",
+    "session",
+    "agent",
+    "parent_agent",
+    "trace_id",
+    "traceparent",
+    "model",
+    "provider",
+    "status",
+    "error_code",
+  ]) {
+    assert.match(gatewayRoutes, new RegExp(`\\b${field}: Mapped`), `gateway record schema is missing ${field}`);
+    assert.match(gatewayIndexer, new RegExp(`"${field}"`), `worker does not index ${field}`);
+  }
 });
