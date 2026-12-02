@@ -114,13 +114,16 @@ test('a reset on a Zero connection ends only that connection and its Cloud SQL s
 });
 
 test('a reset on the Cloud SQL stream closes its Zero connection without ending the launcher',
-  /** Reset the Cloud SQL side and wait for its Zero client to close. */ async t => {
+  /** Reset the Cloud SQL side, wait for its Zero client to close, then check the next connection relays. */ async t => {
   const {path, served, upstreams} = await proxy(t);
   const [socket] = await client(path, served);
   const closed = once(socket, 'close', {signal: AbortSignal.timeout(1000)});
   upstreams[0]!.destroy(reset());
   await closed;
   assert.equal(socket.destroyed, true);
+  const [second] = await client(path, served);
+  t.after(/** Close the second client. */ () => second.destroy());
+  await relays(second, upstreams[1]!);
 });
 
 test('a Cloud SQL stream that cannot open closes only the Zero connection that asked for it',
@@ -193,6 +196,8 @@ test('the connector wiring serves IAM streams on the socket the Zero children di
 
 test("the launcher serves its socket through serveConnector, never the connector's own proxy",
   /** Check the launcher source and two samples that use the connector's proxy. */ () => {
+    // A launcher-level path check was asked for and declined (#3204): the fake-connector test above
+    // ties serveConnector's path to cloudSqlEnvironment's PGHOST/PGPORT, and this check keeps the launcher on serveConnector.
     assert.equal(servesThroughPipelineProxy(readFileSync(new URL('../src/launcher.ts', import.meta.url), 'utf8')), true);
     assert.equal(servesThroughPipelineProxy('await connector.startLocalProxy({listenOptions: {path}});'), false);
     assert.equal(servesThroughPipelineProxy('await serveConnector(connector, i, t, dir); connector.startLocalProxy(opts);'), false);
