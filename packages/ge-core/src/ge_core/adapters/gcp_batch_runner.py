@@ -4221,9 +4221,9 @@ class GcpBatchRunner:
                 # agent's own records, with Harbor's exception, are the job's result.
                 typed = typed.model_copy(update={"settled_at_agent": True})
                 return await self._terminal(typed, RunStatus.SUCCEEDED, None)
-            if record.usage is not None and record.usage.trials_with_failed_collection:
+            if _collection_lost_every_gradable_trial(record.usage):
                 # Harbor's regrade refuses a record whose copy failed, so the agent
-                # phase fails as the platform's instead of placing a grader that can't.
+                # phase fails instead of placing a grader with nothing it can score.
                 typed = _with_record(typed, record.model_copy(update={"state": FAILED}))
                 return await self._terminal(
                     typed,
@@ -4765,6 +4765,15 @@ def _no_agent_output(usage: PhaseUsage | None) -> bool:
     if usage is None or not usage.trials:
         return False
     return usage.trials_without_agent_output == usage.trials
+
+
+def _collection_lost_every_gradable_trial(usage: PhaseUsage | None) -> bool:
+    """Whether a trial lost its artifact copy and every other one recorded no agent
+    output, so a grader could score none; a packed job's partial loss is graded."""
+    if usage is None or not usage.trials_with_failed_collection:
+        return False
+    lost = usage.trials_with_failed_collection + usage.trials_without_agent_output
+    return lost == usage.trials
 
 
 def _limits_env(typed: GcpBatchHandle) -> dict[str, str]:

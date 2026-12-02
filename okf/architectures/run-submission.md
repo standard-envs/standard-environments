@@ -1417,7 +1417,8 @@ need be", and "this all needs to be in the database or the bucket". Six gcpbatch
 runs had succeeded on the VM, failed result processing, and read "not retryable".
 
 - **The automatic scheduler keeps the registry; the operator does not.**
-  `SystemErrorKind.PLATFORM_FAILURE` is retry-eligible but is in no registry row, so
+  `SystemErrorKind.PLATFORM_FAILURE` is retry-eligible, and its one registry row,
+  `artifact_collection_failed` (2026-12-02), is not automatic, so
   `schedule_automatic_run_group_retries` never selects it and nothing relaunches
   spend on its own. `_operator_retry_classification` returns the registry kind for a
   retained retryable failure and `platform_failure` for any other failed,

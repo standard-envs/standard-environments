@@ -2,13 +2,59 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from ge_core.harbor.regrade_policy import (
     agent_outputs_recorded,
+    collection_failed,
     harbor_regrade_refusal,
     recorded_trial_complete,
 )
+
+
+def _manifest(unit: Path, text: str) -> Path:
+    """*unit* with *text* as its artifacts manifest, where Harbor's collection does."""
+    (unit / "artifacts").mkdir(parents=True, exist_ok=True)
+    (unit / "artifacts" / "manifest.json").write_text(text)
+    return unit
+
+
+def _copy_row(status: str, service: str | None = None) -> dict[str, object]:
+    """One `/app` row in the shape Harbor's `ArtifactManifestEntry` writes."""
+    return {
+        "source": "/app",
+        "destination": "artifacts/app",
+        "type": "directory",
+        "status": status,
+        "service": service,
+        "exclude": ["node_modules", "__pycache__"],
+        "provenance": 1,
+    }
+
+
+def test_a_missing_or_unreadable_manifest_is_a_lost_collection(tmp_path) -> None:
+    """Harbor's regrade refuses both (`read_artifact_manifest`); a full disk can
+    truncate the manifest write Harbor swallows."""
+    missing = tmp_path / "missing"
+    missing.mkdir()
+    truncated = _manifest(tmp_path / "truncated", '[{"source": "/app", "dest')
+    step = _manifest(tmp_path / "multi" / "steps" / "solve", json.dumps([]))
+    (step.parent / "grade").mkdir()
+
+    assert collection_failed(missing)
+    assert collection_failed(truncated)
+    assert collection_failed(tmp_path / "multi")
+
+
+def test_a_failed_copy_counts_by_service_as_harbor_judges_it(tmp_path) -> None:
+    """A sidecar's colliding `/app` is `skipped` at main's destination (Harbor's
+    collision rule); main's own `failed` row still refuses, a later `ok` clears it."""
+    collided = [_copy_row("failed"), _copy_row("skipped", service="sidecar")]
+    retried = [_copy_row("failed"), _copy_row("ok")]
+
+    assert collection_failed(_manifest(tmp_path / "collided", json.dumps(collided)))
+    assert not collection_failed(_manifest(tmp_path / "retried", json.dumps(retried)))
 
 
 def test_markerless_source_exception_is_not_assumed_safe_to_regrade() -> None:

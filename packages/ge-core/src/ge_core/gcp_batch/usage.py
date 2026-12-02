@@ -118,11 +118,24 @@ def agent_output_counts(job_output: Path) -> tuple[int, int]:
 
 
 def failed_collection_count(job_output: Path) -> int:
-    """Trials under Harbor's *job_output* whose artifacts manifest records a failed
-    copy, such as a boot disk that filled while `/app` was collected (3a9217b9)."""
-    return sum(
-        collection_failed(result.parent) for result in job_output.glob("*/result.json")
-    )
+    """Trials under Harbor's *job_output* whose agent finished without an exception but
+    whose artifacts Harbor's regrade refuses (`collection_failed`; 3a9217b9)."""
+    found = 0
+    for result in job_output.glob("*/result.json"):
+        with contextlib.suppress(OSError, ValueError):
+            recorded = json.loads(result.read_text())
+            if not isinstance(recorded, Mapping) or not agent_outputs_recorded(
+                recorded
+            ):
+                continue
+            steps = recorded.get("step_results")
+            units = [recorded, *(steps if isinstance(steps, list) else [])]
+            # Harbor collects from a dead container after a trial's own exception too.
+            crashed = any(
+                isinstance(u, Mapping) and u.get("exception_info") for u in units
+            )
+            found += not crashed and collection_failed(result.parent)
+    return found
 
 
 async def _output(args: list[str]) -> str:

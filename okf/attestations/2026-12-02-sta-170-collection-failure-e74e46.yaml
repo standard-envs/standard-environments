@@ -63,3 +63,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched each note for usage.json, PhaseUsage, RETRY_POLICY_REGISTRY, platform_failure and collection: only worker-loop names the registry, generically, and live-events' hits are DB-collection loading. None describes the new usage field or registry row. The notes were not re-read in full."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-170-collection-failure"
+  at: "2026-12-02T21:25:49.853523Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'A failed artifact collection fails the agent phase' section after the review fixes against usage.failed_collection_count (agent output and no exception at top or in a step), regrade_policy.collection_failed (per-unit manifest, missing or unreadable refuses, latest row keyed by service, source and destination), gcp_batch_runner._collection_lost_every_gradable_trial, and Harbor's regrade read_artifact_manifest and _artifact_coverage_problems and Trial.run's _recover_outputs at pin 03c7a8d5. The rest of the note was not re-read."
+  details: "The count now covers only trials whose agent finished without an exception, also counts a missing or unreadable manifest, and keys rows as Harbor does; the job fails at the agent stage only when no trial is left for a grader, so a packed job's partial loss is still graded."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-170-collection-failure"
+  at: "2026-12-02T21:25:51.485969Z"
+  kind: reread
+  status: pass
+  method: "Re-read the ticket-445 'automatic scheduler keeps the registry' paragraph against retry_policy.py's RETRY_POLICY_REGISTRY (the one PLATFORM_FAILURE row, automatic=False). The rest of the note was not re-read."
+  details: "PLATFORM_FAILURE now has one registry row, artifact_collection_failed, which is not automatic, so the automatic scheduler still never selects it."

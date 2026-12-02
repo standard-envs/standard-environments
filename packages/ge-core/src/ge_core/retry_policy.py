@@ -361,6 +361,8 @@ RETRY_POLICY_REGISTRY: dict[str, RetryPolicyRow] = {
     ),
     # A Batch agent phase whose artifact copy failed (a full boot disk, 2026-12-01,
     # trial 3a9217b9) cannot be graded; a rerun on a disk that size would likely fail.
+    # Review finding answered: an agent filling its own disk ends here too, so the
+    # user pays (metering's USER_PAID_REASONS); it stays a system failure (ruling).
     "artifact_collection_failed": RetryPolicyRow(
         SystemErrorKind.PLATFORM_FAILURE, frozenset({"agent"}), automatic=False
     ),

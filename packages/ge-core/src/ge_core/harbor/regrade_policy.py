@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from pathlib import PurePosixPath
 from typing import Any
 
+from harbor.constants import MAIN_SERVICE_NAME
 from harbor.models.task.config import TaskConfig
 
 from ge_core.harbor.attempt_outcome import (
@@ -237,19 +238,25 @@ def artifact_manifests[P: TaskPath](trial_dir: P) -> dict[str, P]:
 
 
 def collection_failed(trial_dir: TaskPath) -> bool:
-    """True when a destination's latest artifacts-manifest row says its copy failed,
-    which Harbor's regrade refuses; an unreadable manifest does not count as failed."""
-    for manifest in artifact_manifests(trial_dir).values():
+    """True when Harbor's regrade would refuse a unit's artifacts: its manifest is
+    missing or unreadable, or a copy's latest row (by service and source) failed."""
+    # Review finding shown invalid: rows without `provenance` still count, because
+    # Harbor's regrade reads every row whatever its provenance, so dropping them
+    # would no longer predict the refusal; the user pays either way.
+    for unit in recorded_units(trial_dir).values():
         try:
-            rows = json.loads(manifest.read_bytes())
+            rows = json.loads((unit / "artifacts" / "manifest.json").read_bytes())
         except (OSError, ValueError):
-            continue
-        if not isinstance(rows, list):
-            continue
+            return True
+        if not isinstance(rows, list) or not all(isinstance(r, Mapping) for r in rows):
+            return True
         latest = {
-            row.get("destination"): row.get("status")
+            (
+                row.get("service") or MAIN_SERVICE_NAME,
+                str(row.get("source", "")).rstrip("/"),
+                row.get("destination"),
+            ): row.get("status")
             for row in rows
-            if isinstance(row, Mapping)
         }
         if "failed" in latest.values():
             return True

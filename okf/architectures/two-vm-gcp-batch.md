@@ -427,19 +427,27 @@ not scored, and so is one where no record, the trial's own or any step's, carrie
 Harbor treats artifact collection as best effort. A copy that errors, such as a full
 boot disk while `/app` is copied (2026-12-01, trial 3a9217b9), only writes a `failed`
 row to the trial's artifacts manifest, and the phase still exits 0. Harbor's regrade
-refuses such a record ("collection failed in the source trial"). Each phase's
-`usage.json` now counts the trials where any destination's latest row is `failed`,
-reading the trial's own manifest and each step's (`trials_with_failed_collection`,
-counted by `usage.failed_collection_count` with `regrade_policy.collection_failed`).
-When a split job's agent phase has such a trial and the no-agent-output rule above did
-not settle it, the adapter places no grader VM, marks the agent phase FAILED and fails
-the job at stage `agent` with `artifact_collection_failed`. That reason's retry-policy
+refuses such a record ("collection failed in the source trial"), and a missing or
+unreadable manifest too. Each phase's `usage.json` now counts
+(`trials_with_failed_collection`, `usage.failed_collection_count`) the trials whose
+agent recorded output with no exception at the top or in any step, but whose record the
+regrade would refuse (`regrade_policy.collection_failed`). A unit's manifest (the trial's,
+or each step's) is missing or unreadable, or a copy's latest row, keyed by service,
+source and destination as Harbor keys it, is `failed`. A trial whose own run raised is
+left out, since Harbor also collects from its dead container and its exception is the
+cause. When every trial of a split job's agent phase either lost its copy this way or
+recorded no agent output, and the no-agent-output rule above did not settle it, the
+adapter places no grader VM, marks the agent phase FAILED and fails the job at stage
+`agent` with `artifact_collection_failed`. A packed job with only some trials lost still
+goes to the grader: its other trials are graded, and the lost ones are refused there as
+before (`verifier_not_scored`). That reason's retry-policy
 row is `platform_failure` and not automatic, because a rerun on a disk of the same size
 would most likely fail the same way. Only an operator's Retry failed reruns it. The
 user still pays for the attempt's compute, as before this change: `metering/payer.py`
 lists the reason in `USER_PAID_REASONS`, which overrides the `platform_failure` kind's
 platform payer, because an agent that fills `/app` itself also ends this way. Evaluation
-statistics still count it as a system failure (`failure_class`). A job graded in place was graded on its VM and is unchanged.
+statistics still count it as a system failure (`failure_class`). A job graded in place
+was graded on its VM and is unchanged.
 The local lanes are unchanged too, since they grade in the same trial that collected
 the files.
 No `usage.json`, or one from a VM without the count, keeps the grader hand-off.

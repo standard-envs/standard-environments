@@ -1194,17 +1194,26 @@ async def test_an_agent_phase_with_no_agent_output_settles_without_a_grader(
     assert len(h.batch.requests) == 1
 
 
+@pytest.mark.parametrize(
+    "usage",
+    [
+        PhaseUsage(trials=1, trials_with_failed_collection=1),
+        PhaseUsage(
+            trials=2, trials_without_agent_output=1, trials_with_failed_collection=1
+        ),
+    ],
+    ids=["the-one-trial", "every-trial-lost-or-outputless"],
+)
 async def test_an_agent_phase_whose_collection_failed_ends_as_a_platform_failure(
-    tmp_path: Path,
+    tmp_path: Path, usage: PhaseUsage
 ) -> None:
-    """An agent phase whose trial recorded a failed artifact collection (a full boot
-    disk, trial 3a9217b9) fails the job at the agent phase and places no grader."""
+    """When every trial either lost its artifact copy (a full boot disk, 3a9217b9) or
+    recorded no agent output, the job fails at the agent phase and places no grader."""
     h = Harness(tmp_path)
     spec = h.spec()
     handle = await h.launch(spec)
 
     h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
-    usage = PhaseUsage(trials=1, trials_with_failed_collection=1)
     await h.named.write(
         usage_object(spec.job_id, BatchPhase.AGENT), usage.model_dump_json().encode()
     )
@@ -1230,8 +1239,15 @@ async def test_an_agent_phase_whose_collection_failed_ends_as_a_platform_failure
         PhaseUsage(),
         PhaseUsage(trials=0),
         PhaseUsage(trials=2, trials_without_agent_output=1),
+        PhaseUsage(trials=4, trials_with_failed_collection=1),
     ],
-    ids=["no-usage-json", "vm-without-the-count", "no-trials", "one-trial-of-two"],
+    ids=[
+        "no-usage-json",
+        "vm-without-the-count",
+        "no-trials",
+        "one-trial-of-two",
+        "one-lost-copy-of-four",
+    ],
 )
 async def test_an_agent_phase_without_that_count_hands_off_to_a_grader(
     tmp_path: Path, usage: PhaseUsage | None

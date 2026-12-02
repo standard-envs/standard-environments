@@ -250,3 +250,41 @@ async def test_a_cancelled_docker_read_kills_its_process(tmp_path: Path):
         await task
     with pytest.raises(ProcessLookupError):
         os.kill(int(pid_file.read_text()), 0)
+
+
+def test_only_a_trial_whose_agent_finished_counts_a_lost_collection(tmp_path: Path):
+    """Harbor also collects from a dead container after a trial's own exception, at
+    the top or in a step; that trial, and one with no agent output, keep their cause."""
+    import json
+
+    from ge_core.gcp_batch.usage import failed_collection_count
+
+    crash = {"exception_type": "RuntimeError", "exception_message": "container exited"}
+
+    def trial(name: str, payload: dict) -> None:
+        """One Harbor trial dir: *payload* as result.json and a failed `/app` row."""
+        row = {"source": "/app", "destination": "artifacts/app", "status": "failed"}
+        (tmp_path / name / "artifacts").mkdir(parents=True)
+        (tmp_path / name / "result.json").write_text(json.dumps(payload))
+        (tmp_path / name / "artifacts" / "manifest.json").write_text(json.dumps([row]))
+
+    trial("finished", {"agent_result": {"tokens": 5}, "exception_info": None})
+    trial("crashed", {"agent_result": {"tokens": 5}, "exception_info": crash})
+    trial("no-output", {"agent_result": None, "exception_info": None})
+    trial(
+        "step-crashed",
+        {
+            "agent_result": None,
+            "exception_info": None,
+            "step_results": [
+                {"step_name": "solve", "agent_result": {"tokens": 4}},
+                {
+                    "step_name": "grade",
+                    "agent_result": {"tokens": 1},
+                    "exception_info": crash,
+                },
+            ],
+        },
+    )
+
+    assert failed_collection_count(tmp_path) == 1
