@@ -97,6 +97,7 @@ def _sessions(session: _FakeSession) -> Any:
 
     @asynccontextmanager
     async def _open():  # noqa: ANN202
+        """Yield the fake async session."""
         yield session
 
     return _open
