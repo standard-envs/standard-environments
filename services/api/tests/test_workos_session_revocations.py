@@ -314,10 +314,11 @@ async def test_identity_write_uses_its_own_revocation_snapshot(
 @pytest.mark.parametrize(
     "write_target", ["users", "identities"], ids=["email", "claim"]
 )
-async def test_revocation_blocks_sign_in_writes_and_principal(
-    monkeypatch, write_target
+@pytest.mark.parametrize("revoked", [True, False], ids=["revoked", "active"])
+async def test_guarded_sign_in_distinguishes_revocation_from_a_noop(
+    monkeypatch, write_target, revoked
 ):
-    """Either guarded sign-in write can see revocation after the principal read."""
+    """Refuse a revocation after the principal read and allow a legitimate no-op."""
     sessions, session = mock_database()
     user = User(user_id="ge-alice", role=Role.CONTRIBUTOR, is_active=True)
     workos = MagicMock(spec=WorkOSUsers)
@@ -326,7 +327,7 @@ async def test_revocation_blocks_sign_in_writes_and_principal(
     stored_writes = []
 
     def write(statement):
-        """Record any mutation whose own SQL fails to check the revoked session."""
+        """Model the write result after revocation or an intervening update."""
         query = statement.compile(dialect=postgresql.dialect())
         sql = str(query)
         guard = "NOT (EXISTS"
@@ -336,14 +337,16 @@ async def test_revocation_blocks_sign_in_writes_and_principal(
             assert "THEN NULL" in sql
             guard = "NOT (SELECT identity_write_session.revoked"
         attempted_writes.append(table)
-        if guard not in sql or not {
-            PROVIDER,
-            "session_a",
-        } <= set(query.params.values()):
-            stored_writes.append(table)
+        if not revoked:
+            # The email already matches or the lookup claim is inside its cooldown.
+            return False
+        if guard in sql and {PROVIDER, "session_a"} <= set(query.params.values()):
+            return None
+        stored_writes.append(table)
+        return True
 
     async def execute(statement):
-        """The session is revoked immediately after the principal query's snapshot."""
+        """The principal query takes its snapshot before either write's outcome."""
         if statement.is_update:
             write(statement)
             return MagicMock()
@@ -363,7 +366,11 @@ async def test_revocation_blocks_sign_in_writes_and_principal(
 
     assert attempted_writes == [write_target]
     assert stored_writes == []
-    assert principal is None
+    if revoked:
+        assert principal is None
+    else:
+        assert principal is not None
+        assert principal.user_id == user.user_id
     workos.get.assert_not_awaited()
 
 

@@ -149,7 +149,9 @@ async def test_a_new_identity_gets_its_projection_row() -> None:
     session = MagicMock()
     session.execute = AsyncMock(return_value=MagicMock())
     session.flush = AsyncMock()
-    stored = User(user_id="user-1", role=Role.CONTRIBUTOR, is_active=True)
+    stored = User(
+        user_id="user-1", role=Role.CONTRIBUTOR, is_active=True, email="a@b.c"
+    )
     session.execute.return_value.scalar_one_or_none.return_value = stored
 
     with patch(
