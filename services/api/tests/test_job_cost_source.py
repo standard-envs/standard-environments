@@ -12,12 +12,14 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 from ge_api.services import results
+from ge_api.services.cli_run_import import _set_one_trial_stats
 from ge_api.services.retained_job_metrics import (
     project_retained_job_metrics,
     summed_cost_source,
 )
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.gateway_route import GatewayUsage
+from ge_core.ports.runner import RunStatus
 
 _HARNESS = CostMeasurementSource.HARBOR_CONTEXT
 _ATIF = CostMeasurementSource.ATIF_FINAL_METRICS
@@ -157,6 +159,34 @@ async def test_summed_trial_costs_take_their_sources() -> None:
 
     assert gateway == {"cost_usd": 0.75, "cost_measurement_source": _GATEWAY}
     assert mixed == {"cost_usd": 0.75, "cost_measurement_source": _HARNESS}
+
+
+@pytest.mark.parametrize("trial_source", [_GATEWAY, _ATIF, None])
+async def test_an_imported_job_takes_its_trials_cost_source(
+    trial_source: CostMeasurementSource | None,
+) -> None:
+    """The CLI import replaces the job's cost source with its one trial's, even none."""
+    job = SimpleNamespace(cost_usd=9.0, cost_measurement_source=_HARNESS)
+    trial = SimpleNamespace(
+        n_input_tokens=10,
+        n_cache_tokens=0,
+        n_output_tokens=2,
+        cost_usd=0.5,
+        cost_measurement_source=trial_source,
+        retained_metrics=None,
+        started_at=None,
+        finished_at=None,
+    )
+    session = SimpleNamespace(get=AsyncMock(side_effect=[job, trial]))
+
+    await _set_one_trial_stats(
+        session,  # type: ignore[arg-type]
+        uuid4(),
+        RunStatus.SUCCEEDED,
+        uuid4(),
+    )
+
+    assert (job.cost_usd, job.cost_measurement_source) == (0.5, trial_source)
 
 
 class _Upserted(Exception):
