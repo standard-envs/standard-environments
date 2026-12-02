@@ -16,6 +16,7 @@ sources:
   - resource: "services/api/migrations/versions/20261103_live_changes_notify.py"
   - resource: "services/api/migrations/versions/20261106_studio_in_use_wakes.py"
   - resource: "services/api/migrations/versions/20261127_live_lane_readiness.py"
+  - resource: "services/api/migrations/versions/20261202_credential_display_health.py"
   - resource: "services/api/src/ge_api/services/live_changes.py"
   - resource: "services/api/src/ge_api/routers/live.py"
   - resource: "packages/ge-core/src/ge_core/ports/identity.py"
@@ -520,9 +521,12 @@ that commit hears again when the stored values land. An update that does not nam
 sends nothing; the pass's upsert always names it, so a rewrite with the same digest sends
 too (Postgres's `UPDATE OF` rule, read from the migration and not tested).
 
-Credential inserts, deletes and changes to displayed metadata send only
-`credentials:<owner id>` at commit; last-used-only writes send nothing. The owner's
-open vault, agent roster and judge catalog re-read, and other users cannot subscribe.
+Credential inserts, deletes and changes to displayed metadata send
+`credentials:<owner id>` at commit. The owner's open vault, agent roster and
+judge catalog re-read, and other users cannot subscribe. A legacy insert or change
+to a health input also schedules display repair and sends the internal
+`queue:credential-display` wake at commit. Last-used-only and unchanged writes
+send neither subject.
 
 | Kind | Key | Who may hear it |
 |---|---|---|

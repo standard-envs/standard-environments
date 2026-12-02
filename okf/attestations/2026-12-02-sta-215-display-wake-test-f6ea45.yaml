@@ -1,0 +1,6 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-215-display-wake-test"
+  at: "2026-12-02T08:43:01.565123Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the in-app-docs note for credential, live-events and docs subjects. Read its Live subjects section only. The source-note edit describes a credential worker wake and does not affect the doc notification subjects or their audiences. The rest of the note was not re-read."
