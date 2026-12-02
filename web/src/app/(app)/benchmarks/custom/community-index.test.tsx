@@ -62,7 +62,7 @@ it("lists published benchmarks with their owner, never the caller's private ones
   expect(mine).not.toHaveBeenCalled();
 });
 
-it("shows a Multiple benchmark's card with every capability, not just the first", async () => {
+it("shows a Multiple benchmark's card as two chips and a +N that names the rest", async () => {
   vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(BENCHMARK_TAXONOMY);
   vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([
     customBenchmark({
@@ -70,17 +70,21 @@ it("shows a Multiple benchmark's card with every capability, not just the first"
       visibility: "public",
       taskCount: 330,
       domainKeys: ["multiple"],
-      capabilityKeys: WIDE_CAPABILITIES.map((term) => term.key),
+      capabilityKeys: WIDE_CAPABILITIES.slice(0, 5).map((term) => term.key),
     }),
   ]);
 
   renderPage();
 
-  expect(
-    await screen.findByText(
-      `330 tasks · Multiple · ${WIDE_CAPABILITIES.map((term) => term.label).join(", ")}`,
-    ),
-  ).toBeInTheDocument();
+  const card = within(await screen.findByRole("link", { name: /RandomBench/ }));
+  expect(card.getByText("330 tasks")).toBeInTheDocument();
+  expect(card.getByText("Multiple")).toBeInTheDocument();
+  expect(card.getByText(WIDE_CAPABILITIES[0].label)).toBeInTheDocument();
+  expect(card.getByText("+4")).toHaveAttribute(
+    "title",
+    WIDE_CAPABILITIES.slice(1, 5).map((term) => term.label).join(", "),
+  );
+  expect(card.queryByText(WIDE_CAPABILITIES[1].label)).not.toBeInTheDocument();
 });
 
 it("narrows the list by domain and says when nothing matches", async () => {

@@ -8,13 +8,16 @@ import {
   canDeleteBenchmark,
   useBenchmarkDeletion,
 } from "@/components/benchmark-delete";
+import { BENCHMARK_CARD_GRID, CappedChips } from "@/components/benchmark-card-parts";
 import { BenchmarkSharing, canShareBenchmark } from "@/components/benchmark-sharing";
+import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { RowMenu } from "@/components/ui/row-menu";
 import type { CustomBenchmark } from "@/data/custom-benchmarks-client";
 import { useTaxonomyRegistry } from "@/data/custom-benchmarks-hooks";
 import { opensCampaign } from "@/lib/campaign-target";
 import { useIdentity } from "@/lib/identity";
+import { cn } from "@/lib/utils";
 
 /** Registry labels by key, so a card shows words rather than keys. */
 export function useTaxonomyLabels(): (key: string) => string {
@@ -25,8 +28,8 @@ export function useTaxonomyLabels(): (key: string) => string {
   return (key) => labels.get(key) ?? key;
 }
 
-/** Links to the caller's own, shared or Community custom benchmarks, each with its task count, primary
-    domain, every capability and a ⋯ menu: Share for an owner or operator until published, Delete when allowed. */
+/** Links to the caller's own, shared or Community custom benchmarks, each with its task count, its primary domain and
+    capabilities as two chips and a +N, and a ⋯ menu: Share for an owner or operator until published, Delete when allowed. */
 export function CustomBenchmarkCards({
   benchmarks,
   onStartCampaign,
@@ -47,7 +50,7 @@ export function CustomBenchmarkCards({
   return (
     <>
       {benchmarks.length > 0 ? (
-      <ul className="grid gap-2 p-3 sm:grid-cols-2 lg:grid-cols-3">
+      <ul className={cn(BENCHMARK_CARD_GRID, "p-3")}>
         {benchmarks.map((benchmark) => (
           <BenchmarkCard
             key={benchmark.benchmarkId}
@@ -98,11 +101,12 @@ function BenchmarkCard({
   const [sharing, setSharing] = useState(false);
   const mayShare = canShareBenchmark(benchmark, identity.userId, capabilities.isAdmin);
   const mayDelete = capabilities.canWrite && (benchmark.ownerId === identity.userId || capabilities.isAdmin) && canDeleteBenchmark(benchmark, capabilities.isAdmin);
+  const tags = [...benchmark.domainKeys.slice(0, 1), ...benchmark.capabilityKeys].map((key) => ({ label: label(key), tone: "taxonomy" as const }));
   return (
     <li className="relative flex flex-col gap-1">
       <Link
         href={`/benchmarks/custom/${benchmark.benchmarkId}`}
-        className="flex flex-col gap-1 rounded-xl border border-border-soft bg-panel px-3 py-2.5 pr-10 transition-all hover:-translate-y-px hover:border-accent/45 hover:bg-elev"
+        className="flex flex-1 flex-col gap-1 rounded-xl border border-border-soft bg-panel px-3 py-2.5 pr-10 transition-all hover:-translate-y-px hover:border-accent/45 hover:bg-elev"
       >
         <span className="flex items-center gap-2">
           <span className="text-[13px] font-medium">{benchmark.name}</span>
@@ -111,25 +115,29 @@ function BenchmarkCard({
         {benchmark.visibility === "public" && benchmark.ownerName ? (
           <span className="font-mono text-[11px] text-faint">by {benchmark.ownerName}</span>
         ) : null}
-        {/* The card names the primary domain but every capability; the detail header lists every domain. */}
         <span className="font-mono text-[11px] text-muted">
           {benchmark.taskCount} {benchmark.taskCount === 1 ? "task" : "tasks"}
-          {benchmark.domainKeys[0] ? ` · ${label(benchmark.domainKeys[0])}` : ""}
-          {benchmark.capabilityKeys.length ? ` · ${benchmark.capabilityKeys.map(label).join(", ")}` : ""}
         </span>
+        {/* The chips name the primary domain and the capabilities; the detail header lists every domain. */}
+        {tags.length ? (
+          <span className="flex flex-wrap gap-1">
+            <CappedChips chips={tags} />
+          </span>
+        ) : null}
         {benchmark.description ? (
-          <span className="truncate text-[12px] text-muted">{benchmark.description}</span>
+          <span className="line-clamp-2 text-[12px] text-muted" title={benchmark.description}>{benchmark.description}</span>
         ) : null}
       </Link>
       {onStartCampaign && opensCampaign(benchmark) ? (
-        <button
+        <Button
           type="button"
-          className="self-start px-3 font-mono text-[11px] font-medium text-muted hover:text-accent disabled:opacity-50"
+          size="sm"
+          className="self-start"
           disabled={startHeld}
           onClick={() => onStartCampaign(benchmark.benchmarkId)}
         >
           Start A Campaign
-        </button>
+        </Button>
       ) : null}
       {mayShare || mayDelete ? (
         <span className="absolute right-1.5 top-1.5">

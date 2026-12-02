@@ -1934,6 +1934,22 @@ describe("BenchmarksPage", () => {
     expect(await screen.findByText("Leaderboard unavailable.")).toBeInTheDocument();
   });
 
+  it("gives an open leaderboard its card's whole row, and only that card", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS, AGENCY_BENCH));
+    mockLeaderboard().mockResolvedValue(undefined);
+
+    renderPage();
+    const [apexCard, agencyCard] = await screen.findAllByRole("article");
+    expect(apexCard).not.toHaveClass("lg:col-span-3");
+    await user.click(within(apexCard).getByRole("button", { name: "Show leaderboard" }));
+
+    expect(apexCard).toHaveClass("sm:col-span-2", "lg:col-span-3");
+    expect(agencyCard).not.toHaveClass("lg:col-span-3");
+    await user.click(within(apexCard).getByRole("button", { name: "Hide leaderboard" }));
+    expect(apexCard).not.toHaveClass("lg:col-span-3");
+  });
+
   it("shows a leaderboard request error inline", async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));

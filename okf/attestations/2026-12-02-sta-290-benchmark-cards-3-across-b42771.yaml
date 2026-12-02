@@ -1,0 +1,42 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T16:58:19.452615Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences I changed against benchmarks-index.tsx (BenchmarkCard), custom-benchmark-cards.tsx (tags, CappedChips, line-clamp-2) and benchmark-card-parts.tsx (BENCHMARK_CARD_GRID, CARD_CHIP_LIMIT). The rest of each note was not re-read."
+  details: "Benchmark cards (2026-12-02, STA-290): both notes now say the Library and Community cards sit in one three, two, one column grid, what a card shows, the two-line description, the two chips and +N, and that an open leaderboard spans the row."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T16:58:19.452615Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences I changed against benchmarks-index.tsx (BenchmarkCard), custom-benchmark-cards.tsx (tags, CappedChips, line-clamp-2) and benchmark-card-parts.tsx (BENCHMARK_CARD_GRID, CARD_CHIP_LIMIT). The rest of each note was not re-read."
+  details: "Benchmark cards (2026-12-02, STA-290): both notes now say the Library and Community cards sit in one three, two, one column grid, what a card shows, the two-line description, the two chips and +N, and that an open leaderboard spans the row."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T16:58:20.944117Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for custom-benchmark-cards, benchmarks-index, benchmark-card-parts, card, grid, columns, every capability and the two docs_seed guide names. Hits were database columns and the taxonomy pick rule, none about card layout or what a card prints. The notes were not read in full."
+  details: "Benchmark card layout and two in-app guide paragraphs changed; no statement in these notes changed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T16:58:20.944117Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for custom-benchmark-cards, benchmarks-index, benchmark-card-parts, card, grid, columns, every capability and the two docs_seed guide names. Hits were database columns and the taxonomy pick rule, none about card layout or what a card prints. The notes were not read in full."
+  details: "Benchmark card layout and two in-app guide paragraphs changed; no statement in these notes changed."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T16:58:20.944117Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for custom-benchmark-cards, benchmarks-index, benchmark-card-parts, card, grid, columns, every capability and the two docs_seed guide names. Hits were database columns and the taxonomy pick rule, none about card layout or what a card prints. The notes were not read in full."
+  details: "Benchmark card layout and two in-app guide paragraphs changed; no statement in these notes changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T16:58:20.944117Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for custom-benchmark-cards, benchmarks-index, benchmark-card-parts, card, grid, columns, every capability and the two docs_seed guide names. Hits were database columns and the taxonomy pick rule, none about card layout or what a card prints. The notes were not read in full."
+  details: "Benchmark card layout and two in-app guide paragraphs changed; no statement in these notes changed."

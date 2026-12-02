@@ -19,7 +19,7 @@ import { AnalyzeButton } from "@/components/analyze-control";
 import { IncompleteRoundProgress, contributorsText, heldRound, progressActionKey } from "@/components/round-completion";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
-import { Chip } from "@/components/ui/chip";
+import { BENCHMARK_CARD_GRID, CappedChips } from "@/components/benchmark-card-parts";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import {
   DERIVED_CORPUS_ID,
@@ -35,7 +35,7 @@ import {
 import { prettyBenchmarkName } from "@/lib/benchmark-name";
 import { capabilitiesFor, useIdentity } from "@/lib/identity";
 import { queryView, useMarkContent } from "@/lib/page-reads";
-import { formatSeconds, formatViewerDate } from "@/lib/utils";
+import { cn, formatSeconds, formatViewerDate } from "@/lib/utils";
 
 import { BenchmarkFilters, useBenchmarkFilters } from "./benchmark-filters";
 import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
@@ -129,7 +129,7 @@ export function BenchmarksIndex() {
             {filtered ? "No benchmarks match these filters. Try a broader keyword or clear filters." : "No published benchmarks are visible."}
           </p>
         ) : (
-          <div className="mt-5 flex flex-col gap-3">
+          <div className={cn(BENCHMARK_CARD_GRID, "mt-5")}>
             {rows.map((benchmark) => (
               <BenchmarkCard
                 key={benchmark.id}
@@ -188,33 +188,40 @@ function BenchmarkCard({
 }) {
   const license = knownLicense(benchmark.licenseExpression);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
+  const chips = [
+    ...(license ? [{ label: license }] : []),
+    ...(benchmark.derived ? [{ label: "derived", tone: "warn" as const }] : []),
+  ];
   return (
-    <article className="surface-card group relative overflow-hidden transition-all before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-gradient-to-b before:from-accent before:to-transparent hover:border-accent/55">
+    <article className={cn(
+      "surface-card group relative flex flex-col overflow-hidden transition-all before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-gradient-to-b before:from-accent before:to-transparent hover:border-accent/55",
+      showLeaderboard && "sm:col-span-2 lg:col-span-3",
+    )}>
       <Link
         href={`/benchmarks/${encodeURIComponent(benchmark.id)}`}
-        className="flex flex-col gap-2 p-5 pl-6 hover:bg-elev"
+        className="flex flex-1 flex-col gap-1 p-3 pl-4 hover:bg-elev"
       >
       <div className="flex items-start justify-between gap-2">
-        <h2 className="text-[16px] font-semibold tracking-[-0.02em] transition-colors group-hover:text-accent">
+        <h2 className="line-clamp-2 min-w-0 text-[14px] font-semibold tracking-[-0.02em] transition-colors group-hover:text-accent">
           {prettyBenchmarkName(benchmark)}
         </h2>
-        <div className="flex items-center gap-1.5">
-          {license ? <Chip tone="neutral">{license}</Chip> : null}
-          {benchmark.derived ? <Chip tone="warn">derived</Chip> : null}
+        <div className="flex shrink-0 items-center gap-1.5">
+          <CappedChips chips={chips} />
         </div>
       </div>
 
-      <span className="block font-mono text-[11px] text-faint">
+      <span className="block truncate font-mono text-[11px] text-faint" title={slugLine(benchmark)}>
         {slugLine(benchmark)}
       </span>
 
-      <span className="font-mono text-[11px] font-medium text-muted">
-        {benchmark.matchingTaskCount != null ? `${benchmark.matchingTaskCount} matching tasks · ` : ""}{benchmark.taskCount} tasks{benchmark.matchingTaskCount != null ? " total" : ""}
-      </span>
-
-      <span className="font-mono text-[11px] font-medium text-accent">
-        {benchmark.scoredRunCount} scored runs
-      </span>
+      <div className="flex flex-wrap gap-x-3 font-mono text-[11px] font-medium">
+        <span className="text-muted">
+          {benchmark.matchingTaskCount != null ? `${benchmark.matchingTaskCount} matching tasks · ` : ""}{benchmark.taskCount} tasks{benchmark.matchingTaskCount != null ? " total" : ""}
+        </span>
+        <span className="text-accent">
+          {benchmark.scoredRunCount} scored runs
+        </span>
+      </div>
 
       {benchmark.sourcePublishedAt ? (
         <span className="font-mono text-[10.5px] text-faint">
@@ -223,7 +230,7 @@ function BenchmarkCard({
       ) : null}
 
       {benchmark.description ? (
-        <p className="text-[12px] leading-relaxed text-muted">
+        <p className="line-clamp-2 text-[12px] leading-snug text-muted" title={benchmark.description}>
           {benchmark.description}
         </p>
       ) : (
@@ -232,24 +239,16 @@ function BenchmarkCard({
       </Link>
       {benchmark.id !== DERIVED_CORPUS_ID ? (
         <>
-          {benchmark.derived ? null : (
-            <button
-              type="button"
-              className="w-full border-t border-border-soft px-6 py-2 text-left font-mono text-[11px] font-medium text-muted hover:bg-elev"
-              disabled={startHeld}
-              onClick={() => onStartCampaign(benchmark.id)}
-            >
-              Start A Campaign
-            </button>
-          )}
-          <button
-            type="button"
-            className="w-full border-t border-border-soft px-6 py-2 text-left font-mono text-[11px] font-medium text-accent hover:bg-elev"
-            aria-expanded={showLeaderboard}
-            onClick={() => setShowLeaderboard((shown) => !shown)}
-          >
-            {showLeaderboard ? "Hide leaderboard" : "Show leaderboard"}
-          </button>
+          <div className="flex flex-wrap gap-2 border-t border-border-soft px-3 py-2 pl-4">
+            {benchmark.derived ? null : (
+              <Button type="button" size="sm" disabled={startHeld} onClick={() => onStartCampaign(benchmark.id)}>
+                Start A Campaign
+              </Button>
+            )}
+            <Button type="button" size="sm" aria-expanded={showLeaderboard} onClick={() => setShowLeaderboard((shown) => !shown)}>
+              {showLeaderboard ? "Hide leaderboard" : "Show leaderboard"}
+            </Button>
+          </div>
           {showLeaderboard ? (
             <BenchmarkLeaderboard datasetId={benchmark.id} />
           ) : null}

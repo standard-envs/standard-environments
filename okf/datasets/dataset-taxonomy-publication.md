@@ -134,6 +134,7 @@ covers:
   - "web/src/data/hooks.ts"
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - "web/src/app/(app)/benchmarks/benchmarks-index.tsx"
+  - "web/src/components/benchmark-card-parts.tsx"
   - "web/src/app/(app)/benchmarks/[id]/benchmark-detail.tsx"
   # Deleted with docs/ (2026-10-03); kept so a change at this path still maps here.
   - "docs/runbooks/controlled-taxonomy-rollout.md"
@@ -146,7 +147,11 @@ implements:
 
 # Dataset Taxonomy and Publication Pipeline
 
-The benchmark index is titled “Benchmark Library” and omits the internal SPEC badge.
+The benchmark index is titled “Benchmark Library” and omits the internal SPEC badge. Its cards sit three across
+from the `lg` breakpoint, two from `sm`, one below (`BENCHMARK_CARD_GRID`, shared with the Community cards). A card
+keeps its name, license and derived chips, source line, task and scored-run counts, publication date, Start A Campaign
+and Show leaderboard, with the description clamped to two lines; an open leaderboard makes its card span the whole row
+so its table keeps full width (2026-12-02, STA-290).
 
 ## Controlled benchmark taxonomy
 
