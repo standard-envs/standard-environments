@@ -1,0 +1,7 @@
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "agy/sta-178-mht-write-guard"
+  at: "2026-12-01T22:27:54.623579Z"
+  kind: reread
+  status: pass
+  method: "Read packages/ge-criteria/src/ge_criteria/_sheets.py (_should_inspect_staged_file, _validate_mht_payload, _offline_xls2xlsx_factory write/mkdir guards) and verified against okf/schemas/ctrf-test-results.md; did not re-read unrelated OKF dependencies."
+  details: "Document nested MHT refusal, decoded preflight checks, and runtime htmlxls2xlsx write/mkdir confinement to the temp conversion folder (STA-178)."
