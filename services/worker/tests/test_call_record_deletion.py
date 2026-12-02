@@ -407,13 +407,22 @@ async def test_post_commit_requeues_a_manual_deletion_after_a_late_notice() -> N
 
 
 def test_expired_notice_can_be_indexed_for_cleanup() -> None:
-    """An expired notice remains discoverable until storage cleanup completes."""
-    from sqlalchemy.dialects import postgresql
+    """An expired notice remains discoverable until storage cleanup completes: its
+    creation time is compared only with a deletion request's cutoff, never retention."""
+    from sqlalchemy.sql import operators, visitors
+    from sqlalchemy.sql.elements import BinaryExpression
 
     row = {"object_name": "users/owner/x", "user_id": "owner", "object_created_at": NOW}
     statement = call_record_insert([row])
-    sql = str(statement.compile(dialect=postgresql.dialect())).lower()
-    assert "object_created_at" in sql and " > " not in sql
+    compared = {
+        (node.operator, str(node.right))
+        for node in visitors.iterate(statement.select, {"column_collections": False})
+        if isinstance(node, BinaryExpression) and "object_created_at" in str(node.left)
+    }
+    assert compared == {
+        (operators.is_, "NULL"),
+        (operators.le, "gateway_call_deletions.cutoff"),
+    }
 
 
 def test_nullable_values_are_cast_to_their_database_column_types() -> None:
@@ -896,6 +905,38 @@ def test_retention_zero_is_rejected_instead_of_disabling_expiry() -> None:
         WorkerSettings(gateway_calls_retention_days=0)
 
 
+@pytest.mark.parametrize(
+    ("source", "starts"),
+    [
+        ({}, False),
+        ({"gateway_calls_subscription": "call-records"}, False),
+        ({"gateway_calls_subscription": "projects/p/subscriptions/calls"}, True),
+        ({"gateway_calls_bucket": "p-gateway-calls"}, True),
+    ],
+    ids=["unset", "malformed", "subscription", "bucket"],
+)
+def test_retention_starts_only_with_a_bucket_to_expire_records_in(
+    monkeypatch: pytest.MonkeyPatch, source: dict[str, str], starts: bool
+) -> None:
+    """Expiry work with no bucket could never settle, so retention is refused at start
+    unless the subscription or the explicit setting names the bucket."""
+    from pydantic import ValidationError
+
+    from ge_worker.settings import WorkerSettings
+
+    for name in ("SUBSCRIPTION", "BUCKET"):
+        monkeypatch.delenv(f"GE_WORKER_GATEWAY_CALLS_{name}", raising=False)
+    if starts:
+        settings = WorkerSettings(
+            _env_file=None, gateway_calls_retention_days=30, **source
+        )
+        assert settings.gateway_calls_retention_days == 30
+    else:
+        with pytest.raises(ValidationError, match="bucket"):
+            WorkerSettings(_env_file=None, gateway_calls_retention_days=30, **source)
+    assert WorkerSettings(_env_file=None, **source).gateway_calls_retention_days is None
+
+
 def test_deletion_routes_require_the_authenticated_principal() -> None:
     """Both registered deletion operations depend on the current-user auth guard."""
     from ge_api.deps import get_current_user
@@ -1004,6 +1045,58 @@ async def test_each_record_work_ask_closes_its_storage_client(
             await records.settle_record_work(Mock(), kind, "owner", bucket, 30)
     assert bucket in settle.await_args.args
     bucket.client.close.assert_called_once_with()
+
+
+async def test_the_shared_drain_deletes_only_a_settled_subjects_read_asks() -> None:
+    """Key asks and record work drain through one helper: a subject that fails keeps its
+    asks, and the next settles, then deletes only the ids it read, then commits."""
+    from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock
+
+    import sqlalchemy as sa
+    from sqlalchemy.dialects import postgresql
+
+    from ge_api.db.tables.gateway_routes import GatewayCallWork
+    from ge_api.services.se_key_access import drain_asks_by_subject
+
+    steps: list[str] = []
+    read = Mock()
+    read.execute = AsyncMock(
+        return_value=Mock(all=lambda: [("delete", "a", [1]), ("delete", "b", [2, 3])])
+    )
+    subjects = {}
+    for name in ("a", "b"):
+        subjects[name] = Mock()
+        subjects[name].execute = AsyncMock(
+            side_effect=lambda *_, n=name: steps.append(f"delete {n}")
+        )
+        subjects[name].commit = AsyncMock(
+            side_effect=lambda n=name: steps.append(f"commit {n}")
+        )
+    opened = iter((read, subjects["a"], subjects["b"]))
+
+    @asynccontextmanager
+    async def sessions():
+        """Supply the read session, then each subject's own session."""
+        yield next(opened)
+
+    async def settle(_session, row):
+        """Fail the first subject as a storage permission error would."""
+        steps.append(f"settle {row[1]}")
+        if row[1] == "a":
+            raise Forbidden("no access")
+
+    pending = Mock()
+    asked = sa.select(GatewayCallWork.kind)
+    assert await drain_asks_by_subject(
+        sessions, asked, GatewayCallWork.work_id, settle, pending
+    ) == (True, True)
+    assert steps == ["settle a", "settle b", "delete b", "commit b"]
+    assert pending.call_args.args[0] == ("delete", "a", [1])
+    delete = subjects["b"].execute.await_args.args[0]
+    compiled = delete.compile(dialect=postgresql.dialect())
+    assert str(compiled).startswith("DELETE FROM gateway_call_work")
+    assert [2, 3] in compiled.params.values()
 
 
 async def test_a_failed_ask_stays_queued_and_the_drain_reports_failure() -> None:

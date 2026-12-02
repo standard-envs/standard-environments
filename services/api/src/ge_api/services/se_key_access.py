@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -43,6 +45,7 @@ from ge_core.scrubber import scrub as shape_scrub
 __all__ = [
     "SYNC_RECONCILE_SUBJECT",
     "SYNC_SUBJECT",
+    "drain_asks_by_subject",
     "drain_sync_asks",
     "grant_se_key",
     "hold_on_first_use",
@@ -415,6 +418,34 @@ async def settle_record_switch(
     raise RuntimeError(f"call-record switch for {user_id} kept changing; retried")
 
 
+async def drain_asks_by_subject(
+    sessions: async_sessionmaker[AsyncSession],
+    asked: Any,
+    ids: Any,
+    settle: Callable[[AsyncSession, Any], Awaitable[None]],
+    pending: Callable[[Any, Exception], None],
+) -> tuple[bool, bool]:
+    """Settle each subject *asked* groups (ask ids last) in its own session, deleting
+    those ids only after it succeeds; returns whether any was asked and any failed."""
+    async with sessions() as session:
+        rows = (await session.execute(asked)).all()
+    failed = False
+    for row in rows:
+        try:
+            async with sessions() as session:
+                await settle(session, row)
+                await session.execute(
+                    sa.delete(ids.class_).where(
+                        ids == sa.any_(sa.literal(row[-1], sa.ARRAY(sa.BigInteger)))
+                    )
+                )
+                await session.commit()
+        except Exception as exc:  # noqa: BLE001 -- one subject must not hold up the rest
+            pending(row, exc)
+            failed = True
+    return bool(rows), failed
+
+
 async def drain_sync_asks(
     sessions: async_sessionmaker[AsyncSession],
     lifecycle: GatewayRouteLifecycle,
@@ -424,44 +455,31 @@ async def drain_sync_asks(
 ) -> tuple[bool, bool]:
     """Settle every asked subject once, deleting the asks read before it; returns
     whether any was asked and whether one failed, whose asks stay for the retry."""
-    async with sessions() as session:
-        asked = (
-            await session.execute(
-                sa.select(
-                    GatewaySyncAsk.kind,
-                    GatewaySyncAsk.subject,
-                    sa.func.max(GatewaySyncAsk.gateway_id),
-                    sa.func.array_agg(GatewaySyncAsk.ask_id),
-                ).group_by(GatewaySyncAsk.kind, GatewaySyncAsk.subject)
+
+    async def settle(session: AsyncSession, row: Any) -> None:
+        """Run the settle the ask's kind names for its subject."""
+        kind, subject, gateway_id, _ask_ids = row
+        if kind == "saved_key":
+            await settle_saved_key(
+                session, lifecycle, store, UUID(subject), byok_enabled=byok_enabled
             )
-        ).all()
-    failed = False
-    for kind, subject, gateway_id, ask_ids in asked:
-        try:
-            async with sessions() as session:
-                if kind == "saved_key":
-                    await settle_saved_key(
-                        session,
-                        lifecycle,
-                        store,
-                        UUID(subject),
-                        byok_enabled=byok_enabled,
-                    )
-                elif kind == "record_switch":
-                    await settle_record_switch(session, lifecycle, subject)
-                else:
-                    await stop_se_key(session, lifecycle, subject, gateway_id)
-                await session.execute(
-                    sa.delete(GatewaySyncAsk).where(
-                        GatewaySyncAsk.ask_id
-                        == sa.any_(sa.literal(ask_ids, sa.ARRAY(sa.BigInteger)))
-                    )
-                )
-                await session.commit()
-        except Exception as exc:  # noqa: BLE001 -- one subject must not hold up the rest
-            _log_pending(f"{kind} {subject}", exc)
-            failed = True
-    return bool(asked), failed
+        elif kind == "record_switch":
+            await settle_record_switch(session, lifecycle, subject)
+        else:
+            await stop_se_key(session, lifecycle, subject, gateway_id)
+
+    return await drain_asks_by_subject(
+        sessions,
+        sa.select(
+            GatewaySyncAsk.kind,
+            GatewaySyncAsk.subject,
+            sa.func.max(GatewaySyncAsk.gateway_id),
+            sa.func.array_agg(GatewaySyncAsk.ask_id),
+        ).group_by(GatewaySyncAsk.kind, GatewaySyncAsk.subject),
+        GatewaySyncAsk.ask_id,
+        settle,
+        lambda row, exc: _log_pending(f"{row[0]} {row[1]}", exc),
+    )
 
 
 async def wake_for_waiting_syncs(sessions: async_sessionmaker[AsyncSession]) -> bool:

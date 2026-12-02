@@ -1743,7 +1743,9 @@ after the pass deletes every other object the owner is shown to own. A deletion
 request queues a work row only when none waits for the same user, so repeating a request while
 one waits adds no row and no wake. Each legacy insert lacking a creation time queues its own
 backfill row: a pass reads its NULL rows once, so a row inserted mid-pass keeps an ask the drain
-did not read.
+did not read. Record work and the `gateway_sync_asks` drain share one `drain_asks_by_subject`: each subject
+settles in its own session, which deletes the ask ids it read only after the settle succeeds, so a
+failure keeps them for the retry.
 
 The index insert excludes a tombstoned owner and an object at or before its owner's deletion
 cutoff. A notice lacking its creation time counts as covered by its owner's cutoff, because its age is unknown. A post-commit check requeues a deletion that raced the insert; a generation compare-and-set
@@ -1754,7 +1756,9 @@ A one-time worker pass backfills legacy index times from object metadata; failur
 Unindexed objects are not covered by the index-only expiry pass. A row stored without a creation
 time, from a notice or a legacy worker, enqueues backfill. A later migration can make the
 column NOT NULL after the backfill completes. The setting is unset
-by default: no retention duration is chosen here. A first notice older than the configured cutoff
+by default: no retention duration is chosen here. With it set, the worker refuses to start unless
+`GE_WORKER_GATEWAY_CALLS_SUBSCRIPTION` or `GE_WORKER_GATEWAY_CALLS_BUCKET` names the bucket, because
+expiry work with no bucket could never finish. A first notice older than the configured cutoff
 is indexed and queues expiry in the same transaction, so the object remains discoverable until
 cleanup succeeds. A custom role (`geGatewayCallRecordDeletion`) grants the batch worker's service
 account object list and delete on this bucket only. It is declared in `infra/gcpbatch/main.tf`

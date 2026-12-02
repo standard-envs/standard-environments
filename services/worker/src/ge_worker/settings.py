@@ -215,6 +215,22 @@ class WorkerSettings(BaseSettings):
             raise ValueError("runner build event recovery requires estate reconcile")
         return self
 
+    @model_validator(mode="after")
+    def _retention_requires_a_bucket(self) -> WorkerSettings:
+        """Expiry deletes from the call-record bucket, so retention must name one."""
+        if self.gateway_calls_retention_days is None:
+            return self
+        from ge_worker.call_record_deletion import bucket_name_for_subscription
+
+        if (
+            bucket_name_for_subscription(
+                self.gateway_calls_subscription, self.gateway_calls_bucket
+            )
+            is None
+        ):
+            raise ValueError("call-record retention requires a gateway calls bucket")
+        return self
+
     @field_validator("plugin_run_job", "plugin_run_region", mode="before")
     @classmethod
     def _empty_keeps_default(cls, value: object, info: ValidationInfo) -> object:

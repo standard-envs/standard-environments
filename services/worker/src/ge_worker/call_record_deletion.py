@@ -26,6 +26,7 @@ from ge_api.services.se_key_access import (
     FIRST_BACKOFF_SECONDS,
     SYNC_RECONCILE_SUBJECT,
     SYNC_SUBJECT,
+    drain_asks_by_subject,
 )
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 from ge_core.scrubber import scrub
@@ -351,34 +352,19 @@ async def drain_record_work(
     handle: Callable[[AsyncSession, str, str], Awaitable[None]],
 ) -> tuple[bool, bool]:
     """Process each recorded ask separately, retaining failures for the retry."""
-    async with sessions() as session:
-        asks = (
-            await session.execute(
-                sa.select(
-                    GatewayCallWork.kind,
-                    GatewayCallWork.subject,
-                    sa.func.array_agg(GatewayCallWork.work_id),
-                ).group_by(GatewayCallWork.kind, GatewayCallWork.subject)
-            )
-        ).all()
-    failed = False
-    for kind, subject, ids in asks:
-        try:
-            async with sessions() as session:
-                await handle(session, kind, subject)
-                await session.execute(
-                    sa.delete(GatewayCallWork).where(
-                        GatewayCallWork.work_id
-                        == sa.any_(sa.literal(ids, sa.ARRAY(sa.BigInteger)))
-                    )
-                )
-                await session.commit()
-        except Exception as exc:  # noqa: BLE001 -- leave this ask for its failure retry
-            logger.warning(
-                "gateway call-record work still pending: %s", scrub(str(exc))
-            )
-            failed = True
-    return bool(asks), failed
+    return await drain_asks_by_subject(
+        sessions,
+        sa.select(
+            GatewayCallWork.kind,
+            GatewayCallWork.subject,
+            sa.func.array_agg(GatewayCallWork.work_id),
+        ).group_by(GatewayCallWork.kind, GatewayCallWork.subject),
+        GatewayCallWork.work_id,
+        lambda session, row: handle(session, row[0], row[1]),
+        lambda _row, exc: logger.warning(
+            "gateway call-record work still pending: %s", scrub(str(exc))
+        ),
+    )
 
 
 async def run_record_work(

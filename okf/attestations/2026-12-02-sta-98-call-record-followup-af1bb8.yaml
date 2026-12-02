@@ -12,3 +12,10 @@
   status: pass
   method: "read-against-code"
   details: "Read the call-record notice and deletion paragraphs against batch_events.call_record_notice/handle (an unusable creation time is stored empty and acked), call_record_insert's NULL predicate, the backfill trigger in 20261201_gateway_call_deletion.py, and delete_owner_objects (refusals after the owned deletions); the rest of the note was not re-read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-98-call-record-followup"
+  at: "2026-12-02T07:39:26.406152Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Read the record-work and retention sentences against drain_asks_by_subject in services/api/src/ge_api/services/se_key_access.py (each subject settles in its own session; its read ask ids are deleted there only after the settle, failures keep them) and WorkerSettings._retention_requires_a_bucket (retention set with no bucket from bucket_name_for_subscription refuses start); the rest of the note was not re-read."
