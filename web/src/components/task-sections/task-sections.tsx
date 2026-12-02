@@ -457,14 +457,18 @@ function RunsTable({ runs, devUserId, scrollRoot }: {
                 const showActions = eagerActions || seenActions.has(run.trialId);
                 const preference = preferenceLabel(run.humanPreference, run.reward);
                 const grade = rewardClass(run.reward, run.solved);
+                const failed = run.attemptOutcome === "failed";
+                const rewardStyle = preference === null ? grade : `${grade} ${styles.rewardText}`;
+                const outcomeClass = failed ? styles.rewardFail : rewardStyle;
+                const rewardText = run.reward === null ? "—" : run.reward.toFixed(2);
                 return (
                   <Fragment key={run.trialId}>
                     <tr data-pending-run-actions={hasAnalysis && !showActions ? run.trialId : undefined}>
                       <td>
-                        <span className={run.attemptOutcome === "failed" ? styles.rewardFail : preference === null ? grade : `${grade} ${styles.rewardText}`}>
-                          {run.attemptOutcome === "failed" ? "Failed" : (
+                        <span className={outcomeClass}>
+                          {failed ? "Failed" : (
                             <PreferenceOrReward preference={run.humanPreference} trialId={run.trialId} reward={run.reward} votes={{ shown: votesShown.has(run.trialId), onToggle: () => toggleVotes(run.trialId) }}>
-                              {run.reward === null ? "—" : run.reward.toFixed(2)}
+                              {rewardText}
                             </PreferenceOrReward>
                           )}
                         </span>
