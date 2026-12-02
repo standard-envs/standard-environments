@@ -359,7 +359,11 @@ async def _members_by_org(
             )
             .join(User, User.user_id == OrgMember.user_id)
             .where(OrgMember.org == sa.any_(text_array(by_org)))
-            .order_by(OrgMember.org.collate("C"), OrgMember.role.desc(), User.user_id.collate("C"))
+            .order_by(
+                OrgMember.org.collate("C"),
+                OrgMember.role.desc(),
+                User.user_id.collate("C"),
+            )
         )
     ).all()
     for row in named:
@@ -447,7 +451,11 @@ async def github_organizations(session: AsyncSession, user_id: str) -> list[str]
     return list(
         (
             await session.scalars(
-                sa.select(GithubInstallationGrant.account_login.collate("C").label("account_login"))
+                sa.select(
+                    GithubInstallationGrant.account_login.collate("C").label(
+                        "account_login"
+                    )
+                )
                 .where(
                     GithubInstallationGrant.user_id == user_id,
                     GithubInstallationGrant.account_type == "Organization",
