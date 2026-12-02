@@ -11,6 +11,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
+from fractions import Fraction
 from uuid import UUID
 
 #: Machine family -> the name its core and RAM SKUs start with (catalog names in
@@ -261,21 +262,30 @@ def has_priced_parts(shape: AttemptShape) -> bool:
     return _parts(shape) is not None
 
 
+#: Snaps 28-digit repeating-rate noise (~1e-26) before whole-cent half-up rounding.
+_CENT_SNAP = Decimal("1e-12")
+
+
 def _rate_with_ids(
     shape: AttemptShape, prices: Iterable[PriceRow], on: date
-) -> tuple[Decimal, tuple[UUID, ...]] | None:
-    """Per-second cost in micro-dollars and the price rows used, or None if unpriced."""
+) -> tuple[Fraction, tuple[UUID, ...]] | None:
+    """Exact per-second cost in micro-dollars and the price rows used, or None."""
     parts = _parts(shape)
     if parts is None:
         return None
     rows = list(prices)
-    rate, used = Decimal(0), []
+    rate, used = Fraction(0), []
     for part in parts:
         row = _price_for(part, shape.region, rows, on)
         per = _seconds_per(row.unit) if row is not None else None
         if row is None or per is None:
             return None
-        rate += part.amount * row.unit_price * MICROS_PER_DOLLAR / per
+        rate += (
+            Fraction(part.amount)
+            * Fraction(row.unit_price)
+            * Fraction(MICROS_PER_DOLLAR)
+            / per
+        )
         used.append(row.price_id)
     return rate, tuple(used)
 
@@ -285,7 +295,10 @@ def rate_micros(
 ) -> Decimal | None:
     """*shape*'s cost in micro-dollars per second at the prices in effect *on*."""
     found = _rate_with_ids(shape, prices, on)
-    return None if found is None else found[0]
+    if found is None:
+        return None
+    rate, _ = found
+    return Decimal(rate.numerator) / Decimal(rate.denominator)
 
 
 def estimate_from_rate(
@@ -293,11 +306,8 @@ def estimate_from_rate(
 ) -> int:
     """Whole cents (half up) for *seconds* at *cost_micros_per_second* on *lane*."""
     billed = billable_seconds(lane, seconds)
-    return int(
-        (cost_micros_per_second * billed / MICROS_PER_CENT).quantize(
-            Decimal(1), rounding=ROUND_HALF_UP
-        )
-    )
+    cents = (cost_micros_per_second * billed / MICROS_PER_CENT).quantize(_CENT_SNAP)
+    return int(cents.quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
 def estimate(
@@ -309,4 +319,11 @@ def estimate(
     if found is None:
         return None
     rate, used = found
-    return Estimate(estimate_from_rate(shape.lane, rate, seconds), used)
+    exact = (
+        rate
+        * Fraction(billable_seconds(shape.lane, seconds))
+        / Fraction(MICROS_PER_CENT)
+    )
+    whole, rem = divmod(exact.numerator, exact.denominator)
+    cents = whole + (1 if 2 * rem >= exact.denominator else 0)
+    return Estimate(cents, used)

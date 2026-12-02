@@ -23,7 +23,6 @@ from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import (
     ComputeBillLine,
-    ComputeMonthClose,
     ComputePrice,
     ComputeUsageAmount,
     ComputeUsageAttempt,
@@ -52,7 +51,11 @@ from ge_core.metering.usage import (
     month_of,
     open_month,
 )
-from ge_worker.metering import estimate_amount_row, insert_estimate_amounts
+from ge_worker.metering import (
+    estimate_amount_row,
+    insert_estimate_amounts,
+    load_closed_months,
+)
 
 #: Machine size for the daily split: one GiB counts as this share of a vCPU, from
 #: each service's own unit prices (probe `2026-10-18-sku-units-by-region.txt`:
@@ -118,11 +121,6 @@ def _cents(micros: int) -> int:
     return int((Decimal(micros) / 10_000).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
-async def _closed_months(session: AsyncSession) -> set[str]:
-    """Months the owner has closed; nothing more is booked into them."""
-    return set(await session.scalars(sa.select(ComputeMonthClose.invoice_month)))
-
-
 async def _attempts(
     session: AsyncSession, where: Iterable[sa.ColumnElement[bool]]
 ) -> list[_Attempt]:
@@ -182,7 +180,7 @@ async def write_estimates(session: AsyncSession) -> int:
         if any(a.row.cost_micros_per_second is None for a in pending)
         else []
     )
-    closed = await _closed_months(session)
+    closed = await load_closed_months(session)
     amounts: list[dict[str, Any]] = []
     for attempt in pending:
         row = attempt.row
@@ -433,7 +431,7 @@ async def allocate_day(
     if proposed == await _latest_split(session, service, day):
         return False
     run_id = uuid4()
-    closed = await _closed_months(session)
+    closed = await load_closed_months(session)
     for attempt, part, cents, ratio in shares:
         session.add(
             ComputeUsageAmount(
@@ -498,7 +496,7 @@ async def allocate_usage(
         await _lock_books(session)
         written += await write_billed(session)
     async with sessions() as session:
-        closed = await _closed_months(session)
+        closed = await load_closed_months(session)
         found = await session.execute(
             sa.select(ComputeBillLine.service, ComputeBillLine.usage_date)
             .where(ComputeBillLine.cost_class == CostClass.RUN_COMPUTE)

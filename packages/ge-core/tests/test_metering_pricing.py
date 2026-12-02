@@ -411,3 +411,49 @@ def test_rate_micros_uses_prices_in_effect_at_launch_date() -> None:
     after = rate_micros(_batch(boot_disk_gib=None), raised, OCT)
     assert before is not None and after is not None
     assert after > before
+
+
+def test_half_cent_boundaries_survive_repeating_per_second_rates() -> None:
+    """Repeating per-second rates preserve exact half-up rounding at half-cent edges."""
+    from ge_core.metering.pricing import estimate_from_rate, rate_micros
+
+    spot_g2 = _batch(
+        machine_type="g2-standard-4",
+        provisioning_model="SPOT",
+        boot_disk_gib=None,
+    )
+    # 4 * $0.01/h + 16 * $0.001/h = $0.056/h -> 140/9 µ$/s; 2,250 s = 3.5 c -> 4 c.
+    rows = [
+        _row("Spot Preemptible G2 Instance Core running in Americas", "hour", "0.01"),
+        _row(
+            "Spot Preemptible G2 Instance Ram running in Americas",
+            "gibibyte hour",
+            "0.001",
+        ),
+    ]
+    rate = rate_micros(spot_g2, rows, OCT)
+    found = estimate(spot_g2, Decimal(2250), rows, OCT)
+    assert rate is not None and found is not None
+    assert found.cents == 4
+    assert estimate_from_rate(spot_g2.lane, rate, Decimal(2250)) == 4
+
+    # 4 * $0.001/h + 16 * $0.00025/h = $0.008/h -> 20/9 µ$/s (rounds down at 28 digits).
+    # 2,250 s = 0.5 c exact -> 1 c; 2,249 s = 0.49977... c -> 0 c.
+    down_rows = [
+        _row("Spot Preemptible G2 Instance Core running in Americas", "hour", "0.001"),
+        _row(
+            "Spot Preemptible G2 Instance Ram running in Americas",
+            "gibibyte hour",
+            "0.00025",
+        ),
+    ]
+    down_rate = rate_micros(spot_g2, down_rows, OCT)
+    down_half = estimate(spot_g2, Decimal(2250), down_rows, OCT)
+    down_below = estimate(spot_g2, Decimal(2249), down_rows, OCT)
+    assert down_rate is not None and down_half is not None and down_below is not None
+    assert down_half.cents == 1
+    assert estimate_from_rate(spot_g2.lane, down_rate, Decimal(2250)) == 1
+    assert down_below.cents == 0
+    assert estimate_from_rate(spot_g2.lane, down_rate, Decimal(2249)) == 0
+    # Exact non-repeating half-cent (0.5 c -> 1 c; half-even would yield 0 c).
+    assert estimate_from_rate("cloudrun", Decimal(5_000), Decimal(1)) == 1

@@ -173,7 +173,7 @@ async def insert_estimate_amounts(
     return len(added.all())
 
 
-async def _closed_months(
+async def load_closed_months(
     session: AsyncSession, from_month: str | None = None
 ) -> frozenset[str]:
     """Invoice months already closed, optionally filtered from *from_month* onward."""
@@ -209,7 +209,7 @@ async def _record_estimate(
     # job terminal acks behind billing. close_month and month_lines never read estimate
     # rows, and no reader filters kind='estimate' by booked_month.
     closed = (
-        await _closed_months(session, start_month)
+        await load_closed_months(session, start_month)
         if closed_months is None
         else closed_months
     )
@@ -635,7 +635,7 @@ async def _close_job_attempts(
         priced = [a for a in open_attempts if a.cost_micros_per_second is not None]
         if priced:
             earliest = min(month_of(a.started_at.astimezone(BILL_DAY)) for a in priced)
-            closed_months = await _closed_months(session, earliest)
+            closed_months = await load_closed_months(session, earliest)
     phases = _phase_records(report)
     outcome = JOB_OUTCOMES[status]
     for attempt in open_attempts:
@@ -699,7 +699,7 @@ async def close_terminal_attempts(
     ).all()
     if not jobs:
         return 0
-    closed_months = await _closed_months(session)
+    closed_months = await load_closed_months(session)
     for job in jobs:
         await close_job_attempts(
             session,
@@ -844,7 +844,7 @@ async def _close_cloud_run(
             )
             stranded_keys = stranded.all()
             if stranded_keys:
-                closed_months = await _closed_months(session)
+                closed_months = await load_closed_months(session)
                 for key in stranded_keys:
                     await record_close(
                         session,
@@ -886,6 +886,7 @@ __all__ = [
     "close_job_attempts",
     "estimate_amount_row",
     "insert_estimate_amounts",
+    "load_closed_months",
     "record_close",
     "record_launch",
 ]
