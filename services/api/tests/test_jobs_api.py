@@ -1220,6 +1220,9 @@ async def test_a_cheaperinference_judge_with_a_gateway_route_assigns_no_credenti
         usd_per_million_tokens=settings.job_blended_usd_per_million_tokens,
     )
     assert response.json()["estimated_usd"] == pytest.approx(2 * agent_only)
+    # STA-101: the launch stores the judge share apart, for the retry ceiling to count.
+    job = await session.get(JobSubmission, route.job_id)
+    assert job is not None and job.judge_estimated_usd == pytest.approx(agent_only)
 
 
 async def test_a_cheaperinference_judge_on_a_byok_route_is_refused(
@@ -2719,6 +2722,7 @@ async def test_retryable_agent_failure_creates_one_linked_replacement(
     source.failure_retryable = True
     source.last_error = "runner connection reset"
     source.litellm_key = "plaintext-platform-key-must-not-be-replayed"
+    source.judge_estimated_usd = 0.4
     source.finished_at = datetime.now(UTC)
     await session.flush()
 
@@ -2739,6 +2743,7 @@ async def test_retryable_agent_failure_creates_one_linked_replacement(
     assert replacement is not None
     assert replacement.harbor_job_config == source.harbor_job_config
     assert replacement.litellm_key is None
+    assert replacement.judge_estimated_usd == 0.4
     source_read = await client.get(
         f"/jobs/{source.job_id}", headers=as_user("dev-contributor")
     )

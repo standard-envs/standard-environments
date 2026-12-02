@@ -6,17 +6,22 @@ from __future__ import annotations
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
+import pytest
 from gateway_route_stubs import GatewayRouteLifecycleStubs
 
-from ge_api.db.tables import JobGatewayRoute
+import ge_worker.service as worker_service
+from ge_api.db.tables import JobGatewayRoute, PluginRunGatewayRoute
 from ge_core.ports.gateway_route import (
     GatewayRoute,
     GatewayRouteRequest,
     GatewayRuntime,
+    GatewayUsage,
 )
 from ge_core.run_plugins import JUDGE_ROLE, role_route_id
+from ge_worker import store
 from ge_worker.service import (
     JobService,
     _agent_key_extra_models,
@@ -392,3 +397,182 @@ async def test_a_route_an_older_worker_launched_judges_on_its_agent_key() -> Non
     assert judge is None
     assert events == []
     assert route.judge_token_id is None
+
+
+class Meter(KeyMinter):
+    """A gateway whose spend log answers each minted key with that key's own spend."""
+
+    def __init__(self, spend: dict[str, float], *, fails: bool = False) -> None:
+        """Log *spend* by token id; every read raises when *fails*."""
+        super().__init__()
+        self.spend = spend
+        self.fails = fails
+        self.read: list[GatewayRoute] = []
+
+    async def usage(self, route: GatewayRoute) -> GatewayUsage | None:
+        """Record *route*'s read and answer with the spend logged on its token."""
+        self.read.append(route)
+        if self.fails:
+            raise OSError("spend log unavailable")
+        assert route.token_id is not None
+        return GatewayUsage(
+            requests=2,
+            prompt_tokens=40,
+            completion_tokens=8,
+            spend_usd=self.spend[route.token_id],
+        )
+
+
+def _judge_lookup(route: PluginRunGatewayRoute | None = None) -> SimpleNamespace:
+    """A session whose own-key judge route lookup answers *route*."""
+    return SimpleNamespace(get=AsyncMock(return_value=route))
+
+
+async def test_ingest_reads_the_judge_spend_on_the_judge_only_key() -> None:
+    """The judge's usage is its own key's, never the agent key it was split from."""
+    job_id = uuid4()
+    judge_id = role_route_id(job_id, JUDGE_ROLE)
+    gateway = Meter({f"token-{job_id}": 1.5, f"token-{judge_id}": 0.25})
+    route = _route(gateway, job_id, judge_token_id=f"token-{judge_id}")
+    session = _judge_lookup()
+
+    usage = await _service(gateway)._judge_usage(session, _job(route))
+
+    assert usage is not None and usage.spend_usd == 0.25
+    assert [r.key_alias for r in gateway.read] == [f"ge-job-{judge_id}"]
+    session.get.assert_not_awaited()
+
+
+async def test_ingest_reads_an_own_key_judges_spend_on_its_route_key() -> None:
+    """A judge spending a saved API key is read through its own judge route."""
+    job_id = uuid4()
+    own_id = uuid4()
+    gateway = Meter({f"token-{job_id}": 1.5, "token-own": 0.4})
+    own = PluginRunGatewayRoute(
+        run_id=job_id,
+        role=JUDGE_ROLE,
+        route_id=own_id,
+        gateway_id=gateway.gateway_id,
+        key_alias=f"ge-job-{own_id}",
+        secret_ref=gateway.secret_ref(own_id),
+        token_id="token-own",
+    )
+    session = _judge_lookup(own)
+
+    usage = await _service(gateway)._judge_usage(
+        session, _job(_route(gateway, job_id, judge_key=False))
+    )
+
+    assert usage is not None and usage.spend_usd == 0.4
+    assert [r.key_alias for r in gateway.read] == [f"ge-job-{own_id}"]
+    session.get.assert_awaited_once_with(PluginRunGatewayRoute, (job_id, JUDGE_ROLE))
+
+
+async def test_a_failed_judge_spend_read_still_lets_ingest_run() -> None:
+    """Usage is evidence, so a spend log that refuses gives None instead of raising."""
+    job_id = uuid4()
+    judge_id = role_route_id(job_id, JUDGE_ROLE)
+    gateway = Meter({}, fails=True)
+    route = _route(gateway, job_id, judge_token_id=f"token-{judge_id}")
+
+    usage = await _service(gateway)._judge_usage(_judge_lookup(), _job(route))
+
+    assert usage is None
+    assert [r.key_alias for r in gateway.read] == [f"ge-job-{judge_id}"]
+
+
+async def test_a_job_with_no_minted_judge_key_reads_no_judge_spend() -> None:
+    """A shared-key route, or one an older worker launched, has no judge key to read."""
+    gateway = Meter({})
+    shared = _route(gateway, uuid4(), judge_key=False)
+    older_worker = _route(gateway, uuid4())
+
+    assert await _service(gateway)._judge_usage(_judge_lookup(), _job(shared)) is None
+    assert (
+        await _service(gateway)._judge_usage(_judge_lookup(), _job(older_worker))
+        is None
+    )
+    assert gateway.read == []
+
+
+async def test_a_partial_release_is_finished_by_the_next_release() -> None:
+    """A release that revoked only the judge key leaves the route unreleased; the next
+    try asks for both keys again and then marks the route released."""
+    gateway = KeyMinter(failed_releases=1)
+    job_id = uuid4()
+    judge_id = role_route_id(job_id, JUDGE_ROLE)
+    route = _route(gateway, job_id, judge_token_id=f"token-{judge_id}")
+    route.release_attempts = 0
+    service = _service(gateway)
+
+    assert await service._release_gateway_route(_job(route)) is False
+    assert route.released_at is None and route.release_error is not None
+    gateway.released.clear()
+
+    assert await service._release_gateway_route(_job(route)) is True
+    assert [r.key_alias for r in gateway.released] == [
+        f"ge-job-{job_id}",
+        f"ge-job-{judge_id}",
+    ]
+    assert route.released_at is not None and route.release_error is None
+
+
+def _launchable(job: SimpleNamespace) -> SimpleNamespace:
+    """*job* with the row fields `claim_and_launch` reads on its way to the runner."""
+    job.kind = "harbor_run"
+    job.attempts = 2
+    job.credentials = []
+    job.env = []
+    job.model_route = None
+    job.environment_kwargs = {}
+    job.gateway_launch_retries = 0
+    job.harbor_job_config = {}
+    job.litellm_key = None
+    job.workflow_run_id = "run-owner"
+    return job
+
+
+async def test_the_runner_gets_the_judge_only_key_for_the_verifier_at_launch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`claim_and_launch` on a fresh gateway-judged route submits a spec whose
+    verifier runtime is the judge-only key and whose agent runtime is the agent's."""
+    gateway = KeyMinter()
+    job_id = uuid4()
+    judge_id = role_route_id(job_id, JUDGE_ROLE)
+    route = _route(gateway, job_id, token_id=None, protocol="openai_compatible")
+    job = _launchable(_job(route))
+    service = _service(gateway)
+    service._services.settings.bundle_root = None
+    service._services.storage = None
+    runner = SimpleNamespace(submit=AsyncMock(side_effect=store.StaleRun("stop")))
+    answers: dict[str, Any] = {
+        "_stopped_before_launch": False,
+        "_owner_suspended": False,
+        "_prepare_pledge_quote": None,
+        "_capture_log_redaction_context": None,
+        "_bound_bundle_cache": None,
+        "_task_secret_names": (),
+        "_task_secrets": ({}, ()),
+        "_require_launch_owner": None,
+        "_prepared_launch_runner": runner,
+    }
+    for name, value in answers.items():
+        setattr(service, name, AsyncMock(return_value=value))
+    service._runner_for = lambda _job: runner
+    service._placement_observer = lambda _job, _runner: None
+    monkeypatch.setattr(worker_service, "prepare_task_job", AsyncMock())
+    monkeypatch.setattr(worker_service, "prepare_grading_retry", AsyncMock())
+    rows = iter(
+        [job, job, route]
+    )  # the claim re-read, then the mint's lock and re-read
+    session = SimpleNamespace(
+        scalar=AsyncMock(side_effect=lambda _statement: next(rows)), commit=AsyncMock()
+    )
+
+    with pytest.raises(store.StaleRun):
+        await service.claim_and_launch(session, claimed_job=job, run_id="run-owner")
+
+    spec = runner.submit.await_args.args[0]
+    assert spec.gateway_runtime.key == f"sk-{job_id}"
+    assert spec.judge_gateway_runtime.key == f"sk-{judge_id}"

@@ -1853,10 +1853,14 @@ async def test_copied_job_harness_estimate_yields_to_gateway_receipt(
             if gateway_spend is not None
             else None
         ),
+        judge_usage=GatewayUsage(
+            requests=3, prompt_tokens=40, completion_tokens=8, spend_usd=0.07
+        ),
     )
     job = await session.get(Job, submission.job_id, populate_existing=True)
     expected = 0.26 if source_agent else gateway_spend
     assert job.cost_usd == expected
+    assert job.judge_cost_usd == 0.07
     summary = job.harbor_payload["_ge_retained_metrics"]
     assert summary["estimated_cost_usd"] == (0.26 if gateway_spend is None else None)
     assert summary["known_cost_usd"] == expected
@@ -1870,6 +1874,18 @@ async def test_copied_job_harness_estimate_yields_to_gateway_receipt(
         .all()
     )
     assert costs == [None, None]
+    # STA-101 TLVJ: a later, shorter judge read keeps the stored spend through ingest.
+    await ingest_job_result(
+        session,
+        submission.job_id,
+        payload,
+        _trial_candidates=candidates,
+        judge_usage=GatewayUsage(
+            requests=1, prompt_tokens=5, completion_tokens=1, spend_usd=0.02
+        ),
+    )
+    job = await session.get(Job, submission.job_id, populate_existing=True)
+    assert job.judge_cost_usd == 0.07
 
 
 async def test_distinct_context_cost_is_not_discarded_because_atif_has_an_estimate(

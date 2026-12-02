@@ -1820,7 +1820,10 @@ async def test_ingest_reads_tasks_from_the_store_and_a_local_root_only_locally(
 ) -> None:
     """SN-U11: every lane's ingest gets the task store, so verifier details never
     depend on a cached bundle; only a local lane's own disk holds a wrapper task."""
+    from unittest.mock import AsyncMock
+
     import ge_worker.service as worker_service
+    from ge_core.ports.gateway_route import GatewayUsage
 
     seen: dict[str, object] = {}
     real = worker_service.ingest_job_result
@@ -1834,6 +1837,11 @@ async def test_ingest_reads_tasks_from_the_store_and_a_local_root_only_locally(
     runner = FakeRunner(result=job_result([trial_result()]))
     service = make_service(session, runner, worker_settings)
     monkeypatch.setattr(service, "_runner_for", lambda job, **kwargs: runner)
+    judge = GatewayUsage(
+        requests=3, prompt_tokens=40, completion_tokens=8, spend_usd=0.07
+    )
+    judge_usage = AsyncMock(return_value=judge)
+    monkeypatch.setattr(service, "_judge_usage", judge_usage)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
     job = await launch_next(service, session)
     assert job is not None
@@ -1846,6 +1854,9 @@ async def test_ingest_reads_tasks_from_the_store_and_a_local_root_only_locally(
     assert seen["task_storage"] is service._services.storage
     local_root = service._services.settings.bundle_root
     assert seen["task_bundle_root"] == (None if lane == "gcpbatch" else local_root)
+    # Ingest also gets the judge key's reading, kept apart from the agent's (TM-26).
+    judge_usage.assert_awaited_once_with(session, job)
+    assert seen["judge_usage"] is judge
 
 
 async def test_cancel_rehydrates_terminal_result_without_database_external_ref(

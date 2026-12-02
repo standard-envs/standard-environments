@@ -82,6 +82,7 @@ from ge_api.services.jobs import (
     RETAINED_AGENT_RESULT_MISSING,
     AdmitTaskVersion,
     JobSubmissionRefused,
+    _billed_gateway_judge,
     grading_evidence_refusal,
     grading_replacement_is_active,
     judge_key_secret_ref,
@@ -173,6 +174,7 @@ from ge_core.retry_policy import (
     decide_retry_schedule,
     retry_policy_row,
 )
+from ge_core.task_judge import JUDGE_SELECTOR
 
 logger = logging.getLogger(__name__)
 
@@ -2304,12 +2306,18 @@ def _is_grading_replacement(config: dict[str, Any]) -> bool:
 
 
 def _estimated_slot_spend(source: JobSubmission) -> Decimal:
+    """The source's estimate for one slot, the one a replacement stores."""
     if source.estimated_usd is not None:
         total_estimate = Decimal(str(source.estimated_usd))
     elif source.model_route is not None:
         total_estimate = source.model_route.total_estimated_usd
     else:
         return Decimal(0)
+    return _per_slot(source, total_estimate)
+
+
+def _per_slot(source: JobSubmission, total_estimate: Decimal) -> Decimal:
+    """One slot's part of *total_estimate*, which the source budgeted for all slots."""
     if _is_grading_replacement(source.harbor_job_config):
         return total_estimate  # one slot: the estimate is already per slot
     targets = source.harbor_job_config.get("agents")
@@ -2352,24 +2360,68 @@ async def _retained_group_spend(
             await session.execute(
                 sa.select(
                     Job.cost_usd,
+                    Job.judge_cost_usd,
                     JobSubmission.estimated_usd,
+                    JobSubmission.judge_estimated_usd,
                     lineage_jobs.c.attempt_number,
+                    JobEnv.value.label("judge_selector"),
+                    JobGatewayRoute.judge_token_id.is_not(None).label("judge_key"),
                 )
                 .select_from(JobSubmission)
                 .join(lineage_jobs, lineage_jobs.c.job_id == JobSubmission.job_id)
                 .outerjoin(Job, Job.job_id == JobSubmission.job_id)
+                .outerjoin(
+                    JobEnv,
+                    (JobEnv.job_id == JobSubmission.job_id)
+                    & (JobEnv.name == JUDGE_SELECTOR),
+                )
+                .outerjoin(
+                    JobGatewayRoute, JobGatewayRoute.job_id == JobSubmission.job_id
+                )
             )
         ).tuples()
     )
+    # Review finding shown invalid: a launch job with judge but no agent spend drops out
+    # of this sum and its `initial_only` baseline alike, so the extra ceiling still
+    # holds; an unmeasured retry counts its estimate plus judge spend past its share.
     return sum(
         (
-            Decimal(str(actual if actual is not None else estimate))
-            for actual, estimate, attempt_number in retained
+            Decimal(str(actual)) + _paid_judge_spend(judge, share, selector, judge_key)
+            if actual is not None
+            else Decimal(str(estimate))
+            + _judge_above_share(judge, share, selector, judge_key)
+            for actual, judge, estimate, share, attempt_number, selector, judge_key in (
+                retained
+            )
             if (not initial_only or attempt_number == 0)
             and (actual is not None or (estimate is not None and attempt_number > 0))
         ),
         start=Decimal(0),
     )
+
+
+def _paid_judge_spend(
+    judge: float | None, share: float | None, selector: str | None, judge_key: bool
+) -> Decimal:
+    """A measured job's platform-paid judge spend, no less than its share when the judge
+    has its own key; on the agent's key it is already in that key's metered cost."""
+    if not _billed_gateway_judge(selector):
+        return Decimal(0)
+    # A shared-key judge with a harness-reported cost_usd stays uncounted, as before:
+    # jobs record no cost source (only trials do), so it can't be told apart (STA-177).
+    floor = share if judge_key else None
+    return Decimal(str(max(judge or 0.0, floor or 0.0)))
+
+
+def _judge_above_share(
+    judge: float | None, share: float | None, selector: str | None, judge_key: bool
+) -> Decimal:
+    """What an unmeasured job's paid judge read past the share its estimate holds."""
+    if judge is None or share is None or not judge_key:
+        return Decimal(0)
+    if not _billed_gateway_judge(selector):
+        return Decimal(0)
+    return max(Decimal(str(judge)) - Decimal(str(share)), Decimal(0))
 
 
 def _target_ordinal(slot: RunGroupAttemptSlot, attempt_number: int) -> int:
@@ -2556,6 +2608,11 @@ def _build_frozen_replacement(
         sandbox_graded_in_place=source.sandbox_graded_in_place,
         harbor_job_config=expected_config,
         estimated_usd=(float(slot_estimate) if slot_estimate is not None else None),
+        judge_estimated_usd=(
+            float(_per_slot(source, Decimal(str(source.judge_estimated_usd))))
+            if source.judge_estimated_usd is not None
+            else None
+        ),
         max_attempts=source.max_attempts,
         credential_source=source.credential_source,
         env=[JobEnv(name=row.name, value=row.value) for row in source.env],
@@ -2627,6 +2684,7 @@ def _build_frozen_grading_replacement(
         # The agent never runs; the source's own estimate is a safe (if
         # conservative) ceiling until grading-only cost is split out.
         estimated_usd=source.estimated_usd,
+        judge_estimated_usd=source.judge_estimated_usd,
         max_attempts=source.max_attempts,
         credential_source=source.credential_source,
         env=[JobEnv(name=row.name, value=row.value) for row in source.env],
@@ -2679,6 +2737,7 @@ def _build_version_regrade_retry(
         harbor_job_config=strip_lane_reservation(deepcopy(source.harbor_job_config)),
         retained_output_ref=source.retained_output_ref,
         estimated_usd=source.estimated_usd,
+        judge_estimated_usd=source.judge_estimated_usd,
         max_attempts=source.max_attempts,
         credential_source=source.credential_source,
         env=[JobEnv(name=row.name, value=row.value) for row in source.env],

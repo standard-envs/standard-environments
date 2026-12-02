@@ -1,0 +1,264 @@
+"""STA-101 follow-up: a gateway judge's metered spend is recorded apart from the agent's
+and counted in the automatic retry's spend. Mocked, no database."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+from ge_api.db.tables import JobSubmission, RunGroupAttemptSlot
+from ge_api.services.results import _judge_cost_values
+from ge_api.services.run_group_retries import (
+    HARBOR_RUN_KIND,
+    _build_frozen_grading_replacement,
+    _build_frozen_replacement,
+    _build_version_regrade_retry,
+    _retained_group_spend,
+)
+from ge_core.ports.gateway_route import GatewayUsage
+
+
+def _usage(requests: int, spend_usd: float) -> GatewayUsage:
+    """The judge key's spend log as the gateway reports it."""
+    return GatewayUsage(
+        requests=requests, prompt_tokens=30, completion_tokens=6, spend_usd=spend_usd
+    )
+
+
+def test_a_judge_key_that_answered_calls_records_its_spend() -> None:
+    """The job row gets the judge key's spend in its own column, not `cost_usd`."""
+    assert _judge_cost_values(_usage(4, 0.31)) == {"judge_cost_usd": 0.31}
+
+
+def test_a_judge_key_with_no_reading_or_no_calls_records_nothing() -> None:
+    """No reading, or a key that served no call, leaves any stored judge spend as is."""
+    assert _judge_cost_values(None) == {}
+    assert _judge_cost_values(_usage(0, 0.0)) == {}
+
+
+def test_a_re_ingest_that_reads_less_keeps_the_stored_judge_spend() -> None:
+    """A later, shorter read never lowers the judge spend, as with the agent's cost;
+    a larger one replaces it."""
+    assert _judge_cost_values(_usage(2, 0.30), previous=0.50) == {
+        "judge_cost_usd": 0.50
+    }
+    assert _judge_cost_values(_usage(6, 0.70), previous=0.50) == {
+        "judge_cost_usd": 0.70
+    }
+    assert _judge_cost_values(_usage(2, 0.30), previous=None) == {
+        "judge_cost_usd": 0.30
+    }
+
+
+#: Judge selectors as `job_env` stores them: one the platform pays per token, one on
+#: the caller's own endpoint and one on the caller's own key.
+_PAID_JUDGE = "openai/cheaperinference/glm-5.3-flash"
+_SELF_HOSTED_JUDGE = "openai/sh-a08ef901-judge-model"
+_OWN_KEY_JUDGE = "openai/byok/google/gemini-3.1-pro"
+
+
+def _lineage(
+    *rows: tuple[
+        float | None, float | None, Decimal | None, float | None, int, str | None
+    ],
+    judge_key: bool = True,
+) -> Any:
+    """A session whose lineage read yields (cost, judge cost, estimate, judge share,
+    attempt, judge selector), each job's route holding a judge-only key or not."""
+    keyed = tuple((*row, judge_key) for row in rows)
+    return SimpleNamespace(
+        execute=AsyncMock(return_value=SimpleNamespace(tuples=lambda: keyed))
+    )
+
+
+async def test_retained_spend_counts_each_measured_jobs_judge_spend() -> None:
+    """A measured job's spend is its agent's plus its judge key's; a job with no judge
+    spend counts as before, and an unmeasured retry still counts its estimate."""
+    session = _lineage(
+        (1.0, 0.25, Decimal("2"), None, 0, _PAID_JUDGE),
+        (0.5, None, Decimal("1"), None, 1, _PAID_JUDGE),
+        (None, None, Decimal("0.75"), None, 2, _PAID_JUDGE),
+        (None, None, Decimal("3"), None, 0, None),
+    )
+
+    total = await _retained_group_spend(session, uuid4())
+
+    assert total == Decimal("2.5")
+    selected = session.execute.await_args.args[0].selected_columns
+    assert "judge_cost_usd" in {column.name for column in selected}
+
+
+async def test_the_launch_baseline_counts_its_own_judge_spend() -> None:
+    """The automatic ceiling's baseline, the launch's own attempts, counts judge spend
+    too, so the extra ceiling and the spend held against it count the same costs."""
+    session = _lineage(
+        (1.0, 0.25, Decimal("2"), None, 0, _PAID_JUDGE),
+        (0.5, 0.1, Decimal("1"), None, 1, _PAID_JUDGE),
+    )
+
+    assert await _retained_group_spend(session, uuid4(), initial_only=True) == Decimal(
+        "1.25"
+    )
+
+
+async def test_retained_spend_counts_only_judge_spend_the_platform_pays_for() -> None:
+    """The ceiling budgets only a platform-paid judge, so a self-hosted or own-key
+    judge's metered spend stays out of the spend held against it."""
+    session = _lineage(
+        (1.0, 0.25, Decimal("2"), None, 0, _SELF_HOSTED_JUDGE),
+        (0.5, 0.1, Decimal("1"), None, 1, _OWN_KEY_JUDGE),
+        (0.5, 0.2, Decimal("1"), None, 1, _PAID_JUDGE),
+    )
+
+    assert await _retained_group_spend(session, uuid4()) == Decimal("2.2")
+    statement = session.execute.await_args.args[0]
+    sql = str(statement.compile(compile_kwargs={"literal_binds": True}))
+    assert "job_env.name = 'REWARDKIT_JUDGE'" in sql
+
+
+async def test_a_paid_judge_with_no_reading_counts_its_budgeted_share() -> None:
+    """Rjqi/RqFT: a one-shot judge read can find nothing, so a measured job with a paid
+    judge counts at least its launch's judge share, in the sum and the baseline."""
+    rows = (
+        (1.0, None, Decimal("2"), 0.4, 0, _PAID_JUDGE),
+        (0.5, None, Decimal("1"), 0.2, 1, _PAID_JUDGE),
+    )
+
+    assert await _retained_group_spend(_lineage(*rows), uuid4()) == Decimal("2.1")
+    assert await _retained_group_spend(
+        _lineage(*rows), uuid4(), initial_only=True
+    ) == Decimal("1.4")
+    selected = _lineage(*rows)
+    await _retained_group_spend(selected, uuid4())
+    columns = selected.execute.await_args.args[0].selected_columns
+    assert "judge_estimated_usd" in {column.name for column in columns}
+
+
+async def test_a_short_judge_reading_counts_the_larger_budgeted_share() -> None:
+    """A judge reading below the budgeted share counts the share; one above it counts
+    itself, and an unpaid judge's share stays out as its spend does."""
+    session = _lineage(
+        (1.0, 0.1, Decimal("2"), 0.4, 0, _PAID_JUDGE),
+        (0.5, 0.6, Decimal("1"), 0.2, 1, _PAID_JUDGE),
+        (0.5, 0.1, Decimal("1"), 0.3, 1, _OWN_KEY_JUDGE),
+    )
+
+    assert await _retained_group_spend(session, uuid4()) == Decimal("3.0")
+
+
+async def test_a_judge_only_launch_job_stays_out_of_the_sum_and_its_baseline() -> None:
+    """Rjqc: a launch job with judge spend but no agent spend drops out of both, so
+    the extra ceiling above the baseline is unchanged."""
+    rows = (
+        (None, 0.4, Decimal("2"), 0.4, 0, _PAID_JUDGE),
+        (1.0, 0.25, Decimal("2"), None, 0, _PAID_JUDGE),
+    )
+
+    assert await _retained_group_spend(_lineage(*rows), uuid4()) == Decimal("1.25")
+    assert await _retained_group_spend(
+        _lineage(*rows), uuid4(), initial_only=True
+    ) == Decimal("1.25")
+
+
+async def test_a_judge_on_the_agents_key_adds_no_share() -> None:
+    """TN0b: a judge riding the agent's key is in that key's metered `cost_usd`, so its
+    share is not added again; with a judge-only key the share still floors it."""
+    rows = ((1.0, None, Decimal("2"), 0.5, 1, _PAID_JUDGE),)
+
+    shared = await _retained_group_spend(_lineage(*rows, judge_key=False), uuid4())
+    assert shared == Decimal("1.0")
+    assert await _retained_group_spend(_lineage(*rows), uuid4()) == Decimal("1.5")
+
+
+async def test_an_unmeasured_retry_counts_judge_spend_above_its_share() -> None:
+    """TLVb/TN0j: an unmeasured retry's estimate holds its judge share, so a paid judge
+    reading above it adds the excess; with no stored share it counts as before."""
+    rows = (
+        (None, 0.7, Decimal("1"), 0.4, 1, _PAID_JUDGE),
+        (None, 0.1, Decimal("1"), 0.4, 2, _PAID_JUDGE),
+        (None, 0.5, Decimal("1"), None, 3, _PAID_JUDGE),
+    )
+
+    assert await _retained_group_spend(_lineage(*rows), uuid4()) == Decimal("3.3")
+    shared = await _retained_group_spend(_lineage(*rows, judge_key=False), uuid4())
+    assert shared == Decimal("3")
+
+
+async def test_the_ceiling_joins_hold_their_predicates() -> None:
+    """TLVU: the judge selector and the judge-key route join on the job, the selector
+    by its name, so neither filter can drift into the WHERE clause or vanish."""
+    session = _lineage((1.0, None, Decimal("2"), None, 0, _PAID_JUDGE))
+
+    await _retained_group_spend(session, uuid4())
+
+    statement = session.execute.await_args.args[0]
+    sql = " ".join(
+        str(statement.compile(compile_kwargs={"literal_binds": True})).split()
+    )
+    assert (
+        "LEFT OUTER JOIN job_env ON job_env.job_id = job_submissions.job_id "
+        "AND job_env.name = 'REWARDKIT_JUDGE'"
+    ) in sql
+    assert (
+        "LEFT OUTER JOIN job_gateway_routes "
+        "ON job_gateway_routes.job_id = job_submissions.job_id"
+    ) in sql
+
+
+async def test_the_share_floor_needs_a_minted_judge_key() -> None:
+    """U-4d: a route a pre-STA-101 worker claimed mid-deploy has a judge secret but no
+    judge token, so only a minted `judge_token_id` marks a judge on its own key."""
+    session = _lineage((1.0, None, Decimal("2"), None, 0, _PAID_JUDGE))
+
+    await _retained_group_spend(session, uuid4())
+
+    statement = session.execute.await_args.args[0]
+    (judge_key,) = [c for c in statement.selected_columns if c.name == "judge_key"]
+    assert str(judge_key.element) == "job_gateway_routes.judge_token_id IS NOT NULL"
+
+
+def _frozen_source(**columns: Any) -> JobSubmission:
+    """A run-group source with two targets of two attempts each, four slots."""
+    return JobSubmission(
+        job_id=uuid4(),
+        kind=HARBOR_RUN_KIND,
+        submitted_by="dev-contributor",
+        harbor_job_config={
+            "agents": [{"name": "nop"}, {"name": "goose"}],
+            "n_attempts": 2,
+        },
+        retained_output_ref="cas:sha256:" + "d" * 64,
+        **columns,
+    )
+
+
+def test_a_slot_replacement_stores_one_slots_judge_share() -> None:
+    """A replacement runs one of the source's four slots, so it stores a quarter of
+    the judge share, as it does of the estimate; a source with no share gives none."""
+    slot = RunGroupAttemptSlot(task_id=uuid4(), target_ordinal=1)
+
+    shared = _build_frozen_replacement(
+        _frozen_source(estimated_usd=4.0, judge_estimated_usd=0.8), slot, 0, None
+    )
+    unshared = _build_frozen_replacement(
+        _frozen_source(estimated_usd=4.0), slot, 0, None
+    )
+
+    assert (shared.estimated_usd, shared.judge_estimated_usd) == (1.0, 0.2)
+    assert unshared.judge_estimated_usd is None
+
+
+def test_a_regrade_retry_keeps_its_sources_judge_share() -> None:
+    """A grading replacement and a version regrade rerun the source's judge on one
+    slot, so each keeps the source's whole judge share."""
+    source = _frozen_source(estimated_usd=1.0, judge_estimated_usd=0.3)
+    slot = RunGroupAttemptSlot(task_id=uuid4(), target_ordinal=0)
+
+    grading = _build_frozen_grading_replacement(source, slot, ())
+    version = _build_version_regrade_retry(source, ())
+
+    assert grading.judge_estimated_usd == 0.3
+    assert version.judge_estimated_usd == 0.3

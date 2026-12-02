@@ -1570,7 +1570,36 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   operator's request, and `decide_retry_schedule` skips the spend check when it is
   given no ceiling. A rerun is still bounded by the account ceiling (below). The automatic scheduler keeps the group's
   frozen `retry_spend_ceiling_usd`. A key stored before the migration no longer
-  replays. `retry-state` still returns `retryable_estimated_usd`: each slot priced as a
+  replays. That frozen ceiling is extra spend on top of the launch's own attempts (194).
+  A slot's automatic retry is refused as `spend_ceiling_exceeded` when the group's
+  retained spend plus the replacement's estimate would pass the ceiling plus the launch's
+  own spend (`_retained_group_spend`). Since STA-101 a measured job's retained spend is
+  its `cost_usd` plus its `judge_cost_usd` when the platform pays for its judge: the job's
+  `job_env` `REWARDKIT_JUDGE` passes `_billed_gateway_judge`, the same test by which
+  `_launch_estimate_usd` budgets a judge share into the estimate the ceiling derives from.
+  The launch stores that share in `job_submissions.judge_estimated_usd`; an agent retry,
+  a grading replacement and a version regrade copy it, and a slot replacement stores one
+  slot's part (`_per_slot`, the divisor its estimate uses). A paid judge on its own key
+  counts the larger of its `judge_cost_usd` and that share (`_paid_judge_spend`), since
+  the worker reads the judge key once and that read can return nothing or less than the
+  judge spent. A retry with no `cost_usd` counts its estimate, which holds that share,
+  plus any `judge_cost_usd` past it (`_judge_above_share`). The share counts only when a
+  judge-only key was minted for the job (`job_gateway_routes.judge_token_id`, read by an
+  outer join in the same query). A judge that rides the agent's key has none: a route
+  whose judge model is its model, a regrade's route serving only its judge, a route from
+  before STA-101, or a route a worker from before STA-101 claimed mid-deploy, which has a
+  `judge_secret_ref` but never mints its key. Its calls are in that key's metered spend, which
+  `project_retained_job_metrics` writes as `cost_usd` when the harness reported no cost
+  of its own, so nothing is added for it. When that `cost_usd` came from the harness
+  instead, such a judge stays uncounted, as before STA-101. A row
+  written before the share column has none and counts `judge_cost_usd` alone. Other
+  submit paths store no share, but the sum reads only jobs with a run-group execution
+  row, which only `submit_task_job` and the three retry builders write.
+  A CheaperInference judge's calls therefore count against the ceiling on every lane,
+  since the worker's terminal ingest records them. `judge_cost_usd` also records a
+  self-hosted judge's key and an own-key judge's route, but no estimate budgets those, so
+  the ceiling leaves them out. A judge that calls its provider without a gateway key
+  records no `judge_cost_usd` and stays uncounted, as before. `retry-state` still returns `retryable_estimated_usd`: each slot priced as a
   replacement stores it (`_estimated_slot_spend` through `float`), the sum rounded up
   to 8 places and serialised as fixed point, covering every retryable slot, also past
   one request's replacement limit. The runs table shows it beside the button, rounded

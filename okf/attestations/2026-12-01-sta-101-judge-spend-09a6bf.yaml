@@ -1,0 +1,154 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T10:41:38.936354Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for judge_cost, judge spend, retry_spend, spend ceiling, spend limit, ingest_job_result and gateway_usage; the one hit (line 833, source build failures bounded by the retry count and spend ceiling) still holds. Not re-read otherwise."
+  details: "Attestation only (STA-101 judge spend): run-submission.md and dataset-loading-pipeline.md, which this note depends on, now say the automatic retry ceiling counts jobs.judge_cost_usd and ingest stores it; nothing this note describes changes."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T10:41:40.954564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for spend ceiling, spend limit, retries, judge spend and ingest_job_result; lines 64, 67, 139 and 186 (retries are each pledge's own; retries apply to a contribution unchanged) still hold. Not re-read otherwise."
+  details: "Attestation only (STA-101 judge spend): run-submission.md now says the automatic retry ceiling counts a gateway judge's metered spend; campaign contributions take retries unchanged."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T10:41:42.918430Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for judge_cost, judge spend, retry_spend, spend ceiling, spend limit, retained_group_spend, ingest_job_result and gateway_usage; no body text matched (worker-loop's hits are in its own frontmatter). Not re-read otherwise."
+  details: "Attestation only (STA-101 judge spend): run-submission.md, which these notes depend on, gained sentences on the automatic retry ceiling counting jobs.judge_cost_usd; nothing these notes describe changes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T10:41:42.918430Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for judge_cost, judge spend, retry_spend, spend ceiling, spend limit, retained_group_spend, ingest_job_result and gateway_usage; no body text matched (worker-loop's hits are in its own frontmatter). Not re-read otherwise."
+  details: "Attestation only (STA-101 judge spend): run-submission.md, which these notes depend on, gained sentences on the automatic retry ceiling counting jobs.judge_cost_usd; nothing these notes describe changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T10:41:42.918430Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for judge_cost, judge spend, retry_spend, spend ceiling, spend limit, retained_group_spend, ingest_job_result and gateway_usage; no body text matched (worker-loop's hits are in its own frontmatter). Not re-read otherwise."
+  details: "Attestation only (STA-101 judge spend): run-submission.md, which these notes depend on, gained sentences on the automatic retry ceiling counting jobs.judge_cost_usd; nothing these notes describe changes."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T10:41:44.876756Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for judge_cost, judge spend, answered requests, gateway_usage and ingest_job_result; nothing matched. Not re-read otherwise."
+  details: "Attestation only (STA-101 judge spend): run-outcome-classification.md, which this note depends on, now says the gateway answered-request count is the agent key's and a judge key's usage only sets jobs.judge_cost_usd."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T10:41:46.765266Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for run-setup, Automatic retries, spend limit and docs_seed rules; the one hit (line 268, the run-setup slug among split targets) still holds, and no target binding changed. Not re-read otherwise."
+  details: "Attestation only (STA-101 judge spend): the run-setup guide's Automatic retries row now states the retry spend limit; no seeding, target or authoring rule changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T10:41:59.527856Z"
+  kind: reread
+  status: pass
+  method: "Read the operator-retry and automatic-ceiling sentences against _retained_group_spend and the absolute_ceiling_usd check in run_group_retries.py, RetryScheduleReason in ge_core/retry_policy.py, _default_retry_spend_ceiling_usd in run_groups.py, and the worker's _finish_terminal ingest in service.py. The rest of the note was not re-read."
+  details: "STA-101 judge spend: the operator-retry bullet now states that the automatic retry's frozen ceiling is extra spend on top of the launch's own attempts, refused as spend_ceiling_exceeded, and that a measured job's retained spend is cost_usd plus judge_cost_usd for both gateway judges on every lane."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T10:42:01.454454Z"
+  kind: reread
+  status: pass
+  method: "Read the STA-101 judge-key paragraph and the Own-key judges bullet against _judge_usage, _key_usage and _finish_terminal in service.py and _judge_cost_values in results.py. The rest of the note was not re-read."
+  details: "STA-101 judge spend: the judge-key paragraph now says ingest stores the judge-only key's (or an own-key judge route key's) logged spend in jobs.judge_cost_usd, never cost_usd, that a failed read leaves it unset, and that the automatic retry ceiling counts it."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T10:42:03.524415Z"
+  kind: reread
+  status: pass
+  method: "Read the TM-26 row against _judge_usage in service.py, _judge_cost_values in results.py and _retained_group_spend in run_group_retries.py. Other rows were not re-read."
+  details: "STA-101 judge spend: TM-26's mitigation now names jobs.judge_cost_usd as where the judge key's spend is stored and says the automatic retry ceiling counts it."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T10:42:05.487411Z"
+  kind: reread
+  status: pass
+  method: "Read the Ingest bullet against ingest_job_result's judge_usage parameter and _judge_cost_values in results.py. The rest of the note was not re-read."
+  details: "STA-101 judge spend: the Ingest bullet now says ingest_job_result stores a gateway judge's metered spend in jobs.judge_cost_usd, never cost_usd."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T10:42:07.589008Z"
+  kind: reread
+  status: pass
+  method: "Read that bullet against results.py: gateway_usage feeds _successful_gateway_requests and the per-trial merge, while judge_usage reaches only _judge_cost_values. The rest of the note was not re-read."
+  details: "STA-101 judge spend: the 'Unknown proves nothing' rule now says the gateway answered-request count is the agent key's and a judge key's usage only sets jobs.judge_cost_usd."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T19:17:19.844369Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the runbook's whole body (lines 22-82) against this PR's diff of test_durability.py, which changes only test_ingest_reads_tasks_from_the_store_and_a_local_root_only_locally (stubs _judge_usage, asserts ingest gets judge_usage). The tests the runbook describes (rollback poll order, capacity lock, slow-launch cancellation, gcpbatch refs) are untouched; their code was not re-read."
+  details: "Attestation only (STA-101 judge spend): the ingest spy test also checks the worker hands the judge key's reading to ingest; nothing this runbook describes changes."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T20:38:54.621677Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: test_jobs_api.py gains two assertions on job_submissions.judge_estimated_usd (launch stores the judge share, agent retry copies it). Searched the body for judge, estimated, retry-agent, cheaperinference and spend; no setup step reads them. Not re-read otherwise."
+  details: "Attestation only (STA-101 judge spend): test_jobs_api.py asserts the stored judge share; no WorkOS setup step changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T20:38:56.273485Z"
+  kind: reread
+  status: pass
+  method: "Read the automatic-ceiling paragraph against submit_task_job's JobSubmission (judge_estimated_usd=additional_estimated_usd), retry_agent_job, _build_frozen_replacement, _build_frozen_grading_replacement, _build_version_regrade_retry, _per_slot, _retained_group_spend and _paid_judge_spend. The rest of the note was not re-read."
+  details: "STA-101 judge spend (Rjqi): the ceiling paragraph now says the launch stores its judge share in job_submissions.judge_estimated_usd, which every retry builder carries (a slot replacement one slot's part), and a paid judge counts the larger of judge_cost_usd and that share because the worker's one read can fall short; a row with no share counts judge_cost_usd alone."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T20:38:57.929522Z"
+  kind: reread
+  status: pass
+  method: "Read the STA-101 judge-key paragraph against _paid_judge_spend and _retained_group_spend in run_group_retries.py. The rest of the note was not re-read."
+  details: "STA-101 judge spend (Rjqi): the judge-key paragraph now says the retry ceiling counts a paid judge never below the judge share the launch budgeted (job_submissions.judge_estimated_usd)."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T20:38:59.581030Z"
+  kind: reread
+  status: pass
+  method: "Read the TM-26 row against _paid_judge_spend and _retained_group_spend in run_group_retries.py and the launch's judge_estimated_usd write in jobs.py. Other rows were not re-read."
+  details: "STA-101 judge spend (Rjqi): TM-26's mitigation now says the retry ceiling counts a paid judge never below its launch's budgeted judge share (job_submissions.judge_estimated_usd)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T20:56:00.484780Z"
+  kind: reread
+  status: pass
+  method: "Read the automatic-ceiling paragraph against _retained_group_spend's lineage join (run_group_attempt_executions), the execution writers in run_groups.py (attempt 0, jobs from submit_task_job) and run_group_retries.py (retry builders), and _paid_judge_spend. The rest of the note was not re-read."
+  details: "STA-101 judge spend: the ceiling paragraph's no-share sentence now says a row written before the share column counts judge_cost_usd alone, and that other submit paths store no share but never reach the sum, which reads only jobs with a run-group execution row."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T21:36:37.373878Z"
+  kind: reread
+  status: pass
+  method: "Read the retry-ceiling passage against run_group_retries._retained_group_spend, _paid_judge_spend and _judge_above_share at the round-4 change, retained_job_metrics.project_retained_job_metrics (gateway spend_usd written as Job.cost_usd), jobs.judge_key_secret_ref and jobs._regrade_judge_route."
+  details: "STA-101 #3146 round 4 (TN0b, TLVb): the share floor applies only to a judge with its own key; an unmeasured retry adds judge spend past its share; a judge on the agent's key whose cost came from the harness stays uncounted."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T21:36:39.147489Z"
+  kind: reread
+  status: pass
+  method: "Read the retry-ceiling passage against run_group_retries._retained_group_spend, _paid_judge_spend and _judge_above_share at the round-4 change, retained_job_metrics.project_retained_job_metrics (gateway spend_usd written as Job.cost_usd), jobs.judge_key_secret_ref and jobs._regrade_judge_route."
+  details: "STA-101 #3146 round 4 (TN0b, TLVb): the share floor applies only to a judge with its own key; an unmeasured retry adds judge spend past its share; a judge on the agent's key whose cost came from the harness stays uncounted."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T21:36:41.005201Z"
+  kind: reread
+  status: pass
+  method: "Read the retry-ceiling passage against run_group_retries._retained_group_spend, _paid_judge_spend and _judge_above_share at the round-4 change, retained_job_metrics.project_retained_job_metrics (gateway spend_usd written as Job.cost_usd), jobs.judge_key_secret_ref and jobs._regrade_judge_route."
+  details: "STA-101 #3146 round 4 (TN0b, TLVb): the share floor applies only to a judge with its own key; an unmeasured retry adds judge spend past its share; a judge on the agent's key whose cost came from the harness stays uncounted."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-101-judge-spend"
+  at: "2026-12-01T22:34:19.460382Z"
+  kind: reread
+  status: pass
+  method: "Read the retry-ceiling passage against run_group_retries._retained_group_spend at the U-4d change (judge_token_id outer-join column), worker service.py where launch sets judge_token_id (:1542), _forget_agent_token_without_judge_key (:611) and the pause hand-back that clears it (:4538); release keeps it."
+  details: "STA-101 #3146 round 5 (U-4d): the share floor needs a minted judge-only key (judge_token_id), so a route a pre-STA-101 worker claimed mid-deploy, which has judge_secret_ref but no token, counts its judge in the agent key's metered spend only."

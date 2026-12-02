@@ -125,6 +125,8 @@ class Job(Base):
     n_cache_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     n_output_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     cost_usd: Mapped[float | None] = mapped_column(sa.Float)
+    #: What the gateway metered on the job's judge key (STA-101); never in `cost_usd`.
+    judge_cost_usd: Mapped[float | None] = mapped_column(sa.Float)
 
     started_at: Mapped[datetime | None] = mapped_column(Timestamp)
     updated_at: Mapped[datetime | None] = mapped_column(Timestamp)

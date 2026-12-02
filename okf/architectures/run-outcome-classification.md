@@ -603,7 +603,9 @@ Rules that keep it honest:
 - **Unknown proves nothing.** Zero usage counters conclude "no model calls"
   only when every counter is present and zero, or when the gateway's own
   count of *answered* requests for the job is zero. A request the provider
-  refused (`failed_requests`) reached no model and is not evidence.
+  refused (`failed_requests`) reached no model and is not evidence. That count is
+  the agent key's. A gateway judge's own key (`judge_usage`, STA-101) only sets
+  `jobs.judge_cost_usd`, so the verifier's calls never count as the agent's.
 - **A recorded cost is a model call.** A provider bills only a call it answered, so
   `classify_agent_phase` names no agent failure when an agent record holds a positive,
   finite `cost_usd`, as its total or under one model in `model_usage`, whatever its

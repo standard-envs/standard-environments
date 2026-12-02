@@ -1249,6 +1249,7 @@ async def ingest_job_result(
     _task_id_overrides: Mapping[UUID, UUID] | None = None,
     slot_task_id: UUID | None = None,
     gateway_usage: GatewayUsage | None = None,
+    judge_usage: GatewayUsage | None = None,
     canonical_model_name: str | None = None,
     canonical_model_provider: str | None = None,
     model_catalogs: ModelCatalogService | None = None,
@@ -1381,6 +1382,7 @@ async def ingest_job_result(
         await session.execute(
             sa.select(
                 Job.cost_usd,
+                Job.judge_cost_usd,
                 Job.harbor_payload["stats"]["cost_usd"].label("reported_cost"),
                 Job.harbor_payload[GATEWAY_USAGE_KEY]["spend_usd"].label(
                     "gateway_cost"
@@ -1408,6 +1410,11 @@ async def ingest_job_result(
         and (reported_cost is None or reported_cost < previous_cost)
     ):
         values["cost_usd"] = previous_cost
+    values.update(
+        _judge_cost_values(
+            judge_usage, previous_job.judge_cost_usd if previous_job else None
+        )
+    )
 
     await session.execute(
         pg_insert(Job)
@@ -3417,6 +3424,16 @@ def _successful_gateway_requests(usage: GatewayUsage | None) -> int | None:
     if usage is None:
         return None
     return max(usage.requests - usage.failed_requests, 0)
+
+
+def _judge_cost_values(
+    usage: GatewayUsage | None, previous: float | None = None
+) -> dict[str, float]:
+    """The job row's judge spend when its key answered a call, never below the stored
+    one (as `cost_usd`); not part of the agent's `cost_usd` (TM-26)."""
+    if usage is None or usage.requests == 0:
+        return {}
+    return {"judge_cost_usd": max(usage.spend_usd, previous or 0.0)}
 
 
 def _gateway_metered_cost(
