@@ -28,8 +28,8 @@ function comparePublications(left: ZeroDatasetPublication, right: ZeroDatasetPub
   } else if (hasTimestamp(rightDate)) {
     return 1;
   }
-  // Code-point tie-break matches Zero's `.orderBy('name', 'asc')` deterministically;
-  // mixed-case or non-ASCII names can differ from PostgreSQL's locale collation on REST.
+  // Deterministic code-point tie-break across browser locales; mixed-case or
+  // non-ASCII names can differ from PostgreSQL's locale collation on REST.
   if (left.name < right.name) return -1;
   if (left.name > right.name) return 1;
   if (left.datasetId < right.datasetId) return -1;

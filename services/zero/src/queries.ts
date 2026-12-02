@@ -421,11 +421,10 @@ export const queries = defineQueries({
     }),
   },
   datasets: {
-    // Current publications only, so historical re-publishes stay out of the browser replica.
-    list: defineQuery(viewerArgs, /** Current canonical publications with their legacy dataset fields, ordered by shared signed-in count. */ () =>
+    // Current publications only; client `comparePublications` owns Library card ordering.
+    list: defineQuery(viewerArgs, /** Current canonical publications with their legacy dataset fields. */ () =>
       zql.canonicalDatasetPublications.where('isCurrent', true)
-        .related('dataset', /** Legacy org, task_count, and description for each card. */ dataset => dataset)
-        .orderBy('signedInScoredRunCount', 'desc').orderBy('name', 'asc').orderBy('datasetId', 'asc')),
+        .related('dataset', /** Legacy org, task_count, and description for each card. */ dataset => dataset)),
     // Direct detail lookup admits any publication UUID (current or historical) matching `get_publication`.
     get: defineQuery(datasetArgs, /** One canonical publication and its legacy dataset row by id. */ ({args}) =>
       zql.canonicalDatasetPublications.where('datasetId', args.datasetId)

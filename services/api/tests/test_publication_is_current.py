@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -113,7 +114,9 @@ def _make_validated_import(name: str = "mercor/apex-agents") -> SimpleNamespace:
 
 
 def _patch_publish_dependencies(
-    monkeypatch: pytest.MonkeyPatch, events: list[str]
+    monkeypatch: pytest.MonkeyPatch,
+    events: list[str],
+    locked_families: list[set[tuple[str, str]]],
 ) -> None:
     """Patch sibling services called by `_publish_locked` to record event order."""
     task_obj = SimpleNamespace(org="mercor", name="task-1", task_id=uuid4())
@@ -141,15 +144,23 @@ def _patch_publish_dependencies(
         "refresh_listings",
         AsyncMock(side_effect=lambda *_a, **_k: events.append("refresh_listings")),
     )
+
+    async def fake_lock_families(_s: object, families: set[tuple[str, str]]) -> None:
+        """Record the exact family set locked before projection."""
+        locked_families.append(set(families))
+        events.append("lock_families")
+
+    monkeypatch.setattr(lock_order, "lock_families", fake_lock_families)
     monkeypatch.setattr(
-        lock_order,
-        "lock_families",
-        AsyncMock(side_effect=lambda *_a, **_k: events.append("lock_families")),
+        publication_ranking,
+        "publication_families_for_name",
+        AsyncMock(return_value={("mercor", "prior-task")}),
+        raising=False,
     )
     monkeypatch.setattr(
         publication_ranking,
         "returned_fork_families",
-        AsyncMock(return_value=set()),
+        AsyncMock(return_value={("fork-owner", "prior-fork")}),
     )
     monkeypatch.setattr(
         publication_ranking,
@@ -275,7 +286,8 @@ async def test_publish_locked_inserts_not_current_then_flips_after_count_seed(
     """`_publish_locked` inserts `is_current=False` and flips after count seed."""
     dataset_id = uuid4()
     session = _PublishFakeSession(dataset_id)
-    _patch_publish_dependencies(monkeypatch, session.events)
+    locked_families: list[set[tuple[str, str]]] = []
+    _patch_publish_dependencies(monkeypatch, session.events, locked_families)
 
     async def fake_mark_current(_s: object, name: str) -> None:
         """Record when `_mark_publication_current` runs."""
@@ -301,12 +313,134 @@ async def test_publish_locked_inserts_not_current_then_flips_after_count_seed(
     ]
     assert len(pubs) == 1
     assert pubs[0].is_current is False
+    assert locked_families == [
+        {
+            ("mercor", "task-1"),
+            ("mercor", "prior-task"),
+            ("fork-owner", "prior-fork"),
+        }
+    ]
+    assert session.events.index("lock_families") < session.events.index(
+        "project_then_mark"
+    )
     assert session.events.index("lock_families") < session.events.index(
         "refresh_counts"
     )
     assert session.events.index("refresh_counts") < session.events.index(
         "mark_current:mercor/apex-agents"
     )
+
+
+@pytest.mark.asyncio
+async def test_reconcile_publication_current_flags_repairs_drifted_names_at_startup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Startup reconciler repairs rollout-drifted `is_current` rows one name per tx."""
+
+    class _Rows:
+        """Minimal SQLAlchemy result wrapper for mocked scalar rows."""
+
+        def __init__(self, items: list[object]) -> None:
+            """Store mocked result rows."""
+            self._items = items
+
+        def all(self) -> list[object]:
+            """Return all mocked rows."""
+            return list(self._items)
+
+    lock_conn = Mock()
+    lock_conn.scalar = AsyncMock(return_value=True)
+    lock_conn.scalars = AsyncMock(return_value=_Rows(["gair/agency", "mercor/apex"]))
+    lock_conn.execute = AsyncMock()
+    lock_conn.rollback = AsyncMock()
+    lock_conn.commit = AsyncMock()
+
+    repaired: list[str] = []
+    locked_sets: list[set[tuple[str, str]]] = []
+    tx_execs: list[tuple[object, dict[str, object]]] = []
+
+    async def fake_families(
+        _session: object, name: str, *, current_only: bool = True
+    ) -> set[tuple[str, str]]:
+        """Return mocked task families for *name*."""
+        assert current_only is False
+        return {("org", f"{name}-task")}
+
+    async def fake_forks(
+        _session: object, families: set[tuple[str, str]]
+    ) -> set[tuple[str, str]]:
+        """Return one mocked fork family per call."""
+        return {("fork", "f1")} if families else set()
+
+    async def fake_lock_families(
+        _session: object, families: set[tuple[str, str]]
+    ) -> None:
+        """Capture families locked before flipping `is_current`."""
+        locked_sets.append(set(families))
+
+    async def fake_reconcile_name(_session: object, name: str) -> int:
+        """Record reconciled suite name."""
+        repaired.append(name)
+        return 1
+
+    monkeypatch.setattr(
+        publication_ranking,
+        "publication_families_for_name",
+        fake_families,
+        raising=False,
+    )
+    monkeypatch.setattr(publication_ranking, "returned_fork_families", fake_forks)
+    monkeypatch.setattr(lock_order, "lock_families", fake_lock_families)
+    monkeypatch.setattr(
+        publication_ranking,
+        "reconcile_publication_current_for_name",
+        fake_reconcile_name,
+        raising=False,
+    )
+
+    @asynccontextmanager
+    async def connect():
+        """Yield the pinned lock connection."""
+        yield lock_conn
+
+    class _SessionMaker:
+        """Bound sessionmaker yielding per-name write sessions."""
+
+        kw = {"bind": SimpleNamespace(connect=connect)}
+
+        @asynccontextmanager
+        async def __call__(self, *, bind: object = None):
+            """Yield a mocked session bound to *bind*."""
+            assert bind is lock_conn
+            session = Mock()
+
+            async def fake_exec(
+                stmt: object, params: dict[str, object] | None = None
+            ) -> None:
+                """Record per-name advisory lock statements."""
+                tx_execs.append((stmt, dict(params or {})))
+
+            session.execute = AsyncMock(side_effect=fake_exec)
+            session.commit = AsyncMock()
+            yield session
+
+    updated = await publication_ranking.reconcile_publication_current_flags(
+        _SessionMaker()  # type: ignore[arg-type]
+    )
+    assert updated == 2
+    assert repaired == ["gair/agency", "mercor/apex"]
+    assert [p["identity"] for _, p in tx_execs] == [
+        "ge:dataset-name:gair/agency",
+        "ge:dataset-name:mercor/apex",
+    ]
+    assert locked_sets == [
+        {("org", "gair/agency-task"), ("fork", "f1")},
+        {("org", "mercor/apex-task"), ("fork", "f1")},
+    ]
+    drift_sql = _compile(lock_conn.scalars.await_args.args[0])
+    assert "DISTINCT ON (canonical_dataset_publications.name)" in drift_sql
+    assert "pg_try_advisory_lock" in _compile(lock_conn.scalar.await_args.args[0])
+    assert "pg_advisory_unlock" in _compile(lock_conn.execute.await_args.args[0])
 
 
 def test_publication_is_current_migration_backfills_newest_and_downgrades() -> None:

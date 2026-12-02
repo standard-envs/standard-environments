@@ -54,3 +54,9 @@
   status: unknown
   method: "Dependency-only: Searched both notes for datasets.list, datasets.get, and canonical_dataset_publications; both are named only transitively through zero-display-sync.md and no campaign or comparison claim changed. Rest of notes not re-read."
   details: "Transitive dependency on zero-display-sync.md; unchanged."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent9/sta-222-library-zero"
+  at: "2026-12-02T21:05:45.399326Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched analyze-board.md for _project_queued and startup references (lines 965-970); score_projection._project_queued now calls reconcile_publication_current_flags beside refresh_all_publication_run_counts before backfill_task_totals, leaving Analyze board and task-totals sections untouched. Rest of analyze-board.md was not read."

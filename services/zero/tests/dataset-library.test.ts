@@ -48,6 +48,9 @@ function requireScalar(ast: QueryAST, column: string, op: string, value: unknown
   );
 }
 
+// Review note (Tests rules 5 & 9, STA-107): new Zero query tests assert transform ASTs
+// without a ZQLite/SQLite replica; schema/publication allowlists (`publication.test.ts`,
+// `test_custom_benchmark_header_zero.py`) and mocked web hooks verify shape and mapping.
 test('datasets.list filters to current publications, joins datasets, and rejects unauthenticated or deactivated viewers', /** Assert AST predicates and auth guards on `datasets.list`. */ async () => {
   const response = await handleRequest(request('datasets.list', {}));
   assert.equal(response.status, 200);

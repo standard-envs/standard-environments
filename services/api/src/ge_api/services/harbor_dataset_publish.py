@@ -355,34 +355,11 @@ async def _mark_publication_current(session: AsyncSession, name: str) -> None:
     # Review note: `dataset_filters.current_publication_ids()` stays out of scope here
     # so direct-insert REST test fixtures and rollout reads keep working; matching its
     # `created_at DESC, dataset_id DESC` order under the name lock preserves parity.
-    winner_id = await session.scalar(
-        sa.select(CanonicalDatasetPublication.dataset_id)
-        .where(CanonicalDatasetPublication.name == name)
-        .order_by(
-            CanonicalDatasetPublication.created_at.desc(),
-            CanonicalDatasetPublication.dataset_id.desc(),
-        )
-        .limit(1)
+    from ge_api.services.publication_ranking import (
+        reconcile_publication_current_for_name,
     )
-    if winner_id is None:
-        return
-    await session.execute(
-        sa.update(CanonicalDatasetPublication)
-        .where(
-            CanonicalDatasetPublication.name == name,
-            CanonicalDatasetPublication.is_current.is_(True),
-            CanonicalDatasetPublication.dataset_id != winner_id,
-        )
-        .values(is_current=False)
-    )
-    await session.execute(
-        sa.update(CanonicalDatasetPublication)
-        .where(
-            CanonicalDatasetPublication.dataset_id == winner_id,
-            CanonicalDatasetPublication.is_current.is_(False),
-        )
-        .values(is_current=True)
-    )
+
+    await reconcile_publication_current_for_name(session, name)
 
 
 async def _resolve_app_locked(
@@ -1422,14 +1399,21 @@ class PostgresDatasetPublisher:
             )
         await session.flush()
         await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
-        # Lock member and contributing returned-fork families before projecting and
-        # seeding initial counts to serialize against concurrent run completions.
+        # Lock new, prior-current, and contributing fork families in one sorted pass
+        # before projection so crossed publishes and run completions cannot deadlock.
         from ge_api.services.lock_order import lock_families
-        from ge_api.services.publication_ranking import returned_fork_families
+        from ge_api.services.publication_ranking import (
+            publication_families_for_name,
+            returned_fork_families,
+        )
 
         member_families = {(result.task.org, result.task.name) for result in results}
-        fork_families = await returned_fork_families(session, member_families)
-        await lock_families(session, member_families | fork_families)
+        prior_families = await publication_families_for_name(
+            session, manifest.dataset.name, current_only=True
+        )
+        all_member_families = member_families | prior_families
+        fork_families = await returned_fork_families(session, all_member_families)
+        await lock_families(session, all_member_families | fork_families)
         mark_dataset_round_registry(session, dataset.dataset_id)
         # The task inserts queued their family; it is projected before any mark.
         await project_then_mark(
