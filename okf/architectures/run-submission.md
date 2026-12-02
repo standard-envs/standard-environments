@@ -1718,11 +1718,15 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   account ceiling is the only spend bound on a rerun.
 - **Result recovery is the free rung.** `POST /run-groups/{id}/recover-results`
   (`recover_run_group_results`) selects current slots that are `FAILED` with
-  `terminal_status` `SUCCEEDED`, not cancelled, and no `jobs` row, and resets each to
+  `terminal_status` `SUCCEEDED`, not cancelled, and no ingested result, and resets each to
   what `phase_of` (`ge_worker/phases.py`) routes to the terminalize phase: `RUNNING`, the terminal status kept,
   `terminalization_attempts` zero, no `workflow_run_id`, no failure fields. The
   dispatcher of the row's own `deployment` starts a fresh job workflow, which collects and ingests it; no job is created and no VM runs, so
   a second press finds nothing. `retry-state` reports `recoverable_count`.
+  A `jobs` row carrying only gateway spend remains eligible for collection in both
+  the recovery selector and the worker. A real ingest replaces its spend-only marker.
+  Earlier recorded agent spend survives when the recovered result's copied harness
+  estimate equals the metered amount.
   `GcpBatchRunner.collect` reads `result.json` from the shipped grader manifest
   (`phase_tree`, SN-U11), so any replica collects without a tree on its host.
 - **A regrade may switch to any judge.** When `REWARDKIT_JUDGE` differs from the

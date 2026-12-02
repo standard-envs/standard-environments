@@ -96,3 +96,31 @@
   status: pass
   method: "Read the metering and missing-result passages against _finish_terminal, _retry_after_terminal_error, _retry_terminalization and the mock coverage. Other sections were outside this read."
   details: "Available spend commits after the last missing-result retry. Earlier retries preserve collection without writing a Job row."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/agent4"
+  at: "2026-12-02T05:38:20.033897Z"
+  kind: reread
+  status: pass
+  method: "Read the edited metering, result recovery and retained-evidence sections against Job.has_ingested_result, the cost upsert, worker terminal retries, the recovery clause and their mock tests. Other sections were outside this read."
+  details: "Spend-only Job rows keep the highest available readings across missing-result retries and preserve eligibility for collection and recovery."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/agent4"
+  at: "2026-12-02T05:38:20.033897Z"
+  kind: reread
+  status: pass
+  method: "Read the edited metering, result recovery and retained-evidence sections against Job.has_ingested_result, the cost upsert, worker terminal retries, the recovery clause and their mock tests. Other sections were outside this read."
+  details: "Spend-only Job rows keep the highest available readings across missing-result retries and preserve eligibility for collection and recovery."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-02T05:38:20.033897Z"
+  kind: reread
+  status: pass
+  method: "Read the edited metering, result recovery and retained-evidence sections against Job.has_ingested_result, the cost upsert, worker terminal retries, the recovery clause and their mock tests. Other sections were outside this read."
+  details: "Spend-only Job rows keep the highest available readings across missing-result retries and preserve eligibility for collection and recovery."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-02T05:44:36.318086Z"
+  kind: reread
+  status: pass
+  method: "Read the result recovery and recorded cost statements against the source of previous gateway cost in ingest_job_result and the copied-estimate branch in project_retained_job_metrics. Other sections were outside this read."
+  details: "An equal copied harness estimate does not replace previously metered agent spend when the result is recovered."

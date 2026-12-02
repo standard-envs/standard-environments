@@ -15,7 +15,7 @@ from gateway_route_stubs import GatewayRouteLifecycleStubs
 from sqlalchemy.dialects import postgresql
 
 import ge_worker.service as worker_service
-from ge_api.db.tables import JobGatewayRoute, PluginRunGatewayRoute
+from ge_api.db.tables import Job, JobGatewayRoute, PluginRunGatewayRoute
 from ge_core.models.credential import CredentialRole
 from ge_core.ports.gateway_route import (
     GatewayRoute,
@@ -507,7 +507,7 @@ def _terminal_case(
     status: RunStatus,
     missing_result: bool = False,
 ) -> tuple[Any, SimpleNamespace, SimpleNamespace, RunHandle]:
-    """Stub terminal dependencies while running the real ingest and commit flow."""
+    """Build worker stubs for testing terminalization around a mocked ingest."""
     job = _launchable(_job(route))
     job.terminalization_attempts = 0
     job.max_attempts = 3
@@ -578,7 +578,7 @@ async def test_a_terminal_job_missing_its_result_keeps_agent_and_judge_spend(
     agent: float | None,
     judge: float | None,
 ) -> None:
-    """A missing aggregate still records whichever gateway costs it could read."""
+    """Check the emitted cost upsert for a missing aggregate without a database."""
     job_id = uuid4()
     judge_id = role_route_id(job_id, JUDGE_ROLE)
     gateway = Meter(
@@ -605,6 +605,7 @@ async def test_a_terminal_job_missing_its_result_keeps_agent_and_judge_spend(
     assert statement.params["job_id"] == job_id
     sql = str(statement)
     assert "ON CONFLICT (job_id) DO UPDATE" in sql
+    assert "harbor_payload =" not in sql
     for column, cost in [("cost_usd", agent), ("judge_cost_usd", judge)]:
         monotonic = f"greatest(jobs.{column}, excluded.{column})"
         if cost is None:
@@ -645,10 +646,10 @@ async def test_a_terminal_job_missing_result_and_usage_writes_no_spend_row(
 
 
 @pytest.mark.parametrize("exhausted", [False, True], ids=["retry", "exhausted"])
-async def test_missing_success_result_records_spend_only_when_retries_exhaust(
+async def test_a_missing_success_result_remembers_spend_across_retries(
     exhausted: bool,
 ) -> None:
-    """A missing success result keeps retrieval open until its retry limit."""
+    """Retain spend from an early read where the final attempt may read none."""
     job_id = uuid4()
     judge_id = role_route_id(job_id, JUDGE_ROLE)
     gateway = Meter({f"token-{job_id}": 0.25, f"token-{judge_id}": 0.07})
@@ -666,6 +667,15 @@ async def test_missing_success_result_records_spend_only_when_retries_exhaust(
         JobService._retry_after_terminal_error.__get__(service)
     )
     service._commit_serving_providers = AsyncMock()
+    runner = service._runner_for(job)
+    if exhausted:
+        session.get.return_value = Job(
+            job_id=job_id,
+            harbor_payload={"_ge_terminal_spend_only": True},
+            cost_usd=0.25,
+        )
+        # The final agent read fails after an earlier retry recorded its spend.
+        gateway.spend.pop(f"token-{job_id}")
 
     async def cleanup_before_ack(_: object) -> SimpleNamespace:
         """Spend is committed in the owned terminal transaction before cleanup."""
@@ -681,22 +691,57 @@ async def test_missing_success_result_records_spend_only_when_retries_exhaust(
 
     session.rollback.assert_awaited_once()
     service._relock_owned.assert_awaited_once_with(session, job_id, job.workflow_run_id)
+    runner.collect.assert_awaited_once_with(handle)
+    statement = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    assert statement.params["harbor_payload"] == {"_ge_terminal_spend_only": True}
+    assert statement.params["judge_cost_usd"] == 0.07
     if exhausted:
         assert outcome.status is RunStatus.FAILED
-        statement = session.execute.await_args.args[0].compile(
-            dialect=postgresql.dialect()
-        )
-        assert statement.params["cost_usd"] == 0.25
-        assert statement.params["judge_cost_usd"] == 0.07
+        assert "cost_usd" not in statement.params
         service._ack_terminal.assert_awaited_once_with(
             session, job, status=RunStatus.FAILED
         )
     else:
         assert outcome.status is RunStatus.RUNNING
-        session.execute.assert_not_awaited()
+        assert statement.params["cost_usd"] == 0.25
         session.commit.assert_awaited_once()
         service._discard_run_secrets.assert_not_awaited()
         service._ack_terminal.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "status", [RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED]
+)
+async def test_a_spend_only_row_resumes_collection_or_cleanup(
+    monkeypatch: pytest.MonkeyPatch, status: RunStatus
+) -> None:
+    """A spend-only row keeps success recovery and failure cleanup distinct."""
+    job_id = uuid4()
+    gateway = Meter({f"token-{job_id}": 0.25})
+    route = _route(gateway, job_id, judge_key=False)
+    service, job, session, handle = _terminal_case(gateway, route, status=status)
+    row = Job(
+        job_id=job_id,
+        harbor_payload={"_ge_terminal_spend_only": True},
+        cost_usd=0.25,
+    )
+    session.get.side_effect = lambda table, *_a, **_k: row if table is Job else None
+    ingest = AsyncMock()
+    monkeypatch.setattr(worker_service, "ingest_job_result", ingest)
+    monkeypatch.setattr(worker_service, "record_job_serving_providers", AsyncMock())
+
+    assert await service._finish_terminal(session, job, handle, handle) is handle
+
+    if status is RunStatus.SUCCEEDED:
+        service._runner_for(job).collect.assert_awaited_once_with(handle)
+        ingest.assert_awaited_once()
+        session.commit.assert_awaited_once()
+    else:
+        service._runner_for.assert_not_called()
+        ingest.assert_not_awaited()
+        service._cleanup_and_ack_terminal.assert_awaited_once_with(
+            session, job, handle, ingested=None
+        )
 
 
 async def test_terminal_ingest_overlaps_the_agent_and_judge_reads(

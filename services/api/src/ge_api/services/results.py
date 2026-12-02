@@ -958,7 +958,7 @@ async def _receipt_replay_outcome(
     if not protected:
         return None
     existing_job = await session.get(Job, job_id, populate_existing=True)
-    if existing_job is None:
+    if existing_job is None or not existing_job.has_ingested_result:
         return None
     stored_job_payload = existing_job.harbor_payload
     stored_job_hmac = (
@@ -1392,6 +1392,7 @@ async def ingest_job_result(
                 Job.cost_usd,
                 Job.cost_measurement_source,
                 Job.judge_cost_usd,
+                Job.has_ingested_result.label("has_ingested_result"),
                 Job.harbor_payload["stats"]["cost_usd"].label("reported_cost"),
                 Job.harbor_payload[GATEWAY_USAGE_KEY]["spend_usd"].label(
                     "gateway_cost"
@@ -1407,11 +1408,13 @@ async def ingest_job_result(
         if previous_job
         else None
     )
-    previous_gateway_cost = (
-        atif_number({"cost": previous_job.gateway_cost}, "cost")
-        if previous_job
-        else None
-    )
+    previous_gateway_cost = None
+    if previous_job is not None:
+        previous_gateway_cost = (
+            atif_number({"cost": previous_job.gateway_cost}, "cost")
+            if previous_job.has_ingested_result
+            else previous_cost
+        )
     previous_source = previous_job.cost_measurement_source if previous_job else None
     reported_cost = atif_number(values, "cost_usd")
     if (
@@ -3460,7 +3463,9 @@ async def record_job_spend_without_result(
         costs["cost_usd"] = gateway_usage.spend_usd
     if not costs:
         return
-    statement = pg_insert(Job).values(job_id=job_id, **costs)
+    statement = pg_insert(Job).values(
+        job_id=job_id, harbor_payload=Job.spend_only_payload(), **costs
+    )
     await session.execute(
         statement.on_conflict_do_update(
             index_elements=[Job.job_id],

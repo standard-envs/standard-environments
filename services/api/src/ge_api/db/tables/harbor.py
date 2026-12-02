@@ -37,6 +37,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, Timestamp, created_at, digest_check, pg_enum
@@ -87,7 +88,7 @@ class Model(Base):
 
 
 class Job(Base):
-    """Harbor's `JobResult` for one of our submissions.
+    """A submission's Harbor result or metered spend awaiting result ingest.
 
     Keyed by *our* `job_id`, not Harbor's. `JobSpec.job_id` is generated at
     submit time and indexes our tables from the moment a job is queued -- before
@@ -143,6 +144,22 @@ class Job(Base):
         JSONB, nullable=False, default=dict
     )
     ingested_at: Mapped[datetime] = created_at()
+
+    @staticmethod
+    def spend_only_payload() -> dict[str, bool]:
+        """Mark a Job row written by metering before any result was ingested."""
+        return {"_ge_terminal_spend_only": True}
+
+    @hybrid_property
+    def has_ingested_result(self) -> bool:
+        """Rows that hold only metered spend still need a result."""
+        return self.harbor_payload != self.spend_only_payload()
+
+    @has_ingested_result.inplace.expression
+    @classmethod
+    def _has_ingested_result_expression(cls) -> sa.ColumnElement[bool]:
+        """Distinguish spend-only rows from ingested results in queries."""
+        return cls.harbor_payload != cls.spend_only_payload()
 
 
 class Trial(Base):

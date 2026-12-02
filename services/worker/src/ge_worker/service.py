@@ -5023,9 +5023,12 @@ class JobService:
         if job.terminalization_attempts >= job.max_attempts:
             return await self._finalize_terminalization_failure(session, job)
 
-        # The Job row records a committed result or terminal spend before cleanup.
-        # A cleanup retry must not re-read private state cleanup may have removed.
-        if await session.get(Job, job.job_id, populate_existing=True) is not None:
+        # Failed and cancelled jobs can resume cleanup with spend alone.
+        # A successful runner still needs collection until its result is ingested.
+        held = await session.get(Job, job.job_id, populate_existing=True)
+        if held is not None and (
+            held.has_ingested_result or current.status is not RunStatus.SUCCEEDED
+        ):
             return await self._cleanup_and_ack_terminal(
                 session, job, current, ingested=None
             )
@@ -5702,14 +5705,15 @@ class JobService:
         | None = None,
     ) -> PollOutcome:
         """Bound result persistence retries without reopening launch spend."""
+        if missing_result_usage is not None:
+            await record_job_spend_without_result(
+                session, job.job_id, *missing_result_usage
+            )
         job.terminalization_attempts += 1
         job.last_error = error
         if job.terminalization_attempts >= job.max_attempts:
             if missing_result_usage is not None:
-                # A Job row would stop collection on any earlier retry.
-                await record_job_spend_without_result(
-                    session, job.job_id, *missing_result_usage
-                )
+                # Commit available spend before the exhausted retry discards secrets.
                 await session.commit()
             return await self._finalize_terminalization_failure(session, job)
         await session.commit()

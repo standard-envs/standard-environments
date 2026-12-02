@@ -10,21 +10,23 @@ from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import make_transient_to_detached
 
 from ge_api.db.tables import Job, JobSubmission, RunGroupAttemptSlot, Trial
-from ge_api.services import results
+from ge_api.services import results, retained_job_metrics
 from ge_api.services.results import _judge_cost_values
 from ge_api.services.run_group_retries import (
     HARBOR_RUN_KIND,
     _build_frozen_grading_replacement,
     _build_frozen_replacement,
     _build_version_regrade_retry,
+    _recoverable_result_clause,
     _retained_group_spend,
 )
 from ge_core.models.trial import CostMeasurementSource
@@ -55,6 +57,86 @@ def test_a_re_ingest_that_reads_less_keeps_the_stored_judge_spend() -> None:
     assert _judge_cost_values(_usage(2, 0.30), previous=0.50) == {
         "judge_cost_usd": 0.50
     }
+
+
+def test_recovery_only_excludes_jobs_with_ingested_results() -> None:
+    """The recovery query excludes completed ingest and permits spend-only rows."""
+    selected = _recoverable_result_clause().compile(dialect=postgresql.dialect())
+    assert "jobs.harbor_payload !=" in str(selected)
+    assert {"_ge_terminal_spend_only": True} in selected.params.values()
+    assert Job(harbor_payload={}).has_ingested_result
+    assert not Job(harbor_payload={"_ge_terminal_spend_only": True}).has_ingested_result
+
+
+def test_platform_spend_marker_stays_out_of_the_ingested_result() -> None:
+    """The result reader strips reserved metadata before storing Harbor's fields."""
+    payload = {"id": "harbor-result", "_ge_terminal_spend_only": True}
+    assert results._strip_job_payload(payload) == {"id": "harbor-result"}
+
+
+async def test_a_spend_only_row_does_not_make_first_ingest_a_receipt_replay() -> None:
+    """Stored costs by themselves carry no protected result identity."""
+    row = Job(harbor_payload={"_ge_terminal_spend_only": True}, cost_usd=0.25)
+    session: Any = SimpleNamespace(get=AsyncMock(return_value=row))
+    candidate = results._TrialCandidate(
+        result={"id": str(uuid4())},
+        evidence=results._TrialEvidence(receipt_digest="digest"),
+    )
+
+    outcome = await results._receipt_replay_outcome(
+        session,
+        job_id=uuid4(),
+        job_payload={"id": "result"},
+        job_replay_hmac="new-receipt",
+        candidates=[candidate],
+        n_unreadable=0,
+        scrub=str,
+    )
+
+    assert outcome is None
+
+
+async def test_a_copied_harness_estimate_keeps_matching_prior_gateway_spend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An equal reported estimate does not erase earlier metered agent spend."""
+    session: Any = SimpleNamespace(
+        execute=AsyncMock(
+            side_effect=[
+                Mock(
+                    all=Mock(
+                        return_value=[
+                            ({"total_trajectories": 1}, None, None, None, 0.05)
+                        ]
+                    )
+                ),
+                None,
+            ]
+        ),
+        scalar=AsyncMock(return_value=0.25),
+    )
+    monkeypatch.setattr(
+        retained_job_metrics, "copied_harness_estimate_cost", Mock(return_value=True)
+    )
+
+    await retained_job_metrics.project_retained_job_metrics(
+        session,
+        uuid4(),
+        n_trials=1,
+        expected_trials=1,
+        n_unreadable=0,
+        quarantined=[],
+        trial_candidates=[],
+        reported_cost=0.25,
+        previous_cost=0.25,
+        previous_reported_cost=None,
+        previous_gateway_cost=0.25,
+        gateway_usage=None,
+        harbor_replay_costs={},
+    )
+
+    update = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    assert update.params["cost_usd"] == 0.25
     assert _judge_cost_values(_usage(6, 0.70), previous=0.50) == {
         "judge_cost_usd": 0.70
     }
@@ -120,7 +202,7 @@ async def test_a_conflicting_replay_never_raises_the_judge_spend() -> None:
     """A replay quarantined for a changed receipt leaves the stored judge spend as it
     was, however large its judge reading, since that spend feeds the retry ceiling."""
     trial_id = uuid4()
-    stored = SimpleNamespace(
+    stored = Job(
         harbor_payload={results._EVIDENCE_JOB_HMAC: "receipt"}, judge_cost_usd=0.02
     )
     session: Any = SimpleNamespace(

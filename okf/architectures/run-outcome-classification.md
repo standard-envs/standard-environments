@@ -607,9 +607,9 @@ Rules that keep it honest:
   the agent key's. A gateway judge's own key (`judge_usage`, STA-101) only sets
   `jobs.judge_cost_usd`, so the verifier's calls never count as the agent's.
   A failed or cancelled job with no Harbor result can retain both metered costs.
-  A missing result on a run reported successful keeps retrieval open until the last
-  attempt, when exhaustion records available spend and fails the job.
-  That write creates no trial or reward evidence.
+  For a run reported successful, missing-result retries retain each available
+  reading. The spend-only row creates no trial or reward evidence and leaves
+  result collection open.
 - **A recorded cost is a model call.** A provider bills only a call it answered, so
   `classify_agent_phase` names no agent failure when an agent record holds a positive,
   finite `cost_usd`, as its total or under one model in `model_usage`, whatever its

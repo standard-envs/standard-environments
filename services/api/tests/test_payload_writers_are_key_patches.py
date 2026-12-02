@@ -32,6 +32,12 @@ ALLOWED: list[tuple[str, str, str, str]] = [
         "ingest's upsert stores the trial document it was given",
     ),
     (
+        "services/api/src/ge_api/services/results.py",
+        "record_job_spend_without_result",
+        "keyword",
+        "marks a new spend-only row; conflict updates leave the payload alone",
+    ),
+    (
         "services/api/src/ge_api/services/ingest.py",
         "_upsert_dataset",
         "keyword",
