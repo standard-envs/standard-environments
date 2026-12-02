@@ -1175,6 +1175,13 @@ def test_reserved_files_with_bad_encoding_keep_the_report(tmp_path, monkeypatch)
     assert len([item for item in report.errors if item.rule_id == "VAL-S01"]) == 2
 
 
+def test_markup_free_drops_terminal_control_characters():
+    """An ESC sequence or other control byte in printed text is dropped, not run."""
+    text = "a\x1b[2Jb\x1b]0;x\x07c\x9bd\x7fe\tf\ng"
+
+    assert validator_module.markup_free(text) == "a[2Jb]0;xcde\tf\ng"
+
+
 def test_reserved_files_are_parsed_once(tmp_path, monkeypatch):
     """Each reserved index.md and log.md is parsed once, and its links are kept."""
     _ignore_dot_notes(monkeypatch)

@@ -47,9 +47,19 @@ class ValidationProfile(StrEnum):
     GE_GRAPH = "ge-graph"
 
 
+# Rich drops only a few controls, so ESC and the rest are removed before printing;
+# tab and newline stay.
+_TERMINAL_CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def strip_terminal_controls(value: object) -> str:
+    """Return a value's text without terminal control characters."""
+    return _TERMINAL_CONTROLS.sub("", str(value))
+
+
 def markup_free(value: object) -> str:
-    """Return a value escaped so Rich prints its text without parsing markup."""
-    return escape(str(value))
+    """Return a value Rich prints as written: controls dropped, markup escaped."""
+    return escape(strip_terminal_controls(value))
 
 
 def find_repo_root(path: str | Path | None = None) -> Path:
