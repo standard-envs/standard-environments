@@ -354,6 +354,7 @@ swap_to_standby() {
     [ ! -L "$data_dir/$standby" ] || return 1
     rm -rf "$data_dir/$standby"
   fi
+  rm -f "$config_dir/standby-cleanup-attempted"
   ensure_slot_dir "$data_dir/litestream" && ensure_slot_dir "$data_dir/$standby" || return 1
   pre_lineages="$(list_lineages)"
   # Twice: on 2026-12-01 one exit, which Docker restarted, rolled back a good image.
@@ -394,6 +395,19 @@ retire_active_slot() {
   fi
 }
 
+# Attempt one bounded teardown of an unredirected standby directory left by a pre-redirect crash.
+cleanup_stale_standby() {
+  local standby="$1" current="$2"
+  [ ! -s "$config_dir/pending-retire" ] && [ ! -f "$config_dir/standby-cleanup-attempted" ] || return 0
+  [ -d "$data_dir/$standby" ] || [ -L "$data_dir/$standby" ] || return 0
+  if teardown_slot "$standby" "$current" "$current"; then
+    rm -f "$config_dir/standby-cleanup-attempted"
+  else
+    printf '%s\n' "$standby" >"$config_dir/standby-cleanup-attempted"
+    echo "ge-zero-release: stale standby $standby teardown failed; bounding to one attempt" >&2
+  fi
+}
+
 # Reconcile traffic redirect and one bounded deferred retirement when active slot runs the target image.
 reconcile_active_slot() {
   local active_slot="$1" standby="$2" current="$3" running="$4"
@@ -410,9 +424,8 @@ reconcile_active_slot() {
         && mv "$config_dir/active-slot.new" "$config_dir/active-slot" \
         || { rm -f "$config_dir/active-slot.new"; return 0; }
       active_slot="blue"
-    elif [ -z "$live_port" ] && [ ! -s "$config_dir/pending-retire" ] \
-      && { [ -d "$data_dir/green" ] || [ -L "$data_dir/green" ]; }; then
-      teardown_slot green "$current" "$current" || true
+    elif [ -z "$live_port" ]; then
+      cleanup_stale_standby green "$current"
     fi
   else
     active_port="$(slot_port "$active_slot")"
@@ -421,8 +434,8 @@ reconcile_active_slot() {
       if [ -n "$live_port" ]; then
         teardown_slot "$standby" "$current" "$current" || true
       fi
-    elif [ ! -s "$config_dir/pending-retire" ] && { [ -d "$data_dir/$standby" ] || [ -L "$data_dir/$standby" ]; }; then
-      teardown_slot "$standby" "$current" "$current" || true
+    else
+      cleanup_stale_standby "$standby" "$current"
     fi
   fi
   if [ -s "$config_dir/pending-retire" ]; then

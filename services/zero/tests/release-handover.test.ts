@@ -855,6 +855,20 @@ test('same-image poll cleans up a warmed standby left running by a pre-redirect 
     assert.equal(legacyRes.status, 0, legacyRes.stderr);
     assert.deepEqual(legacy.runningContainers(), {'ge-zero-zero-1': OLD});
     assert.equal(legacy.dataExists('green'), false);
+
+    const bounded = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40)}));
+    t.after(bounded.clean);
+    mkdirSync(join(bounded.directory, 'data', 'green'), {recursive: true});
+    writeFileSync(join(bounded.directory, 'containers', 'zero-green'), `${NEW}\n`);
+    writeFileSync(join(bounded.directory, 'nft-port'), '14848\n');
+    writeFileSync(join(bounded.directory, 'nft-rule'), 'table inet ge_zero_redirect {\n  chain prerouting { tcp dport 4848 redirect to :14848 }\n}\n');
+    bounded.breakTeardown('zero-green');
+    const first = bounded.run();
+    assert.equal(first.status, 0);
+    assert.match(first.stderr, /bounding to one attempt/);
+    const callsAfterFirst = bounded.calls();
+    assert.equal(bounded.run().status, 0);
+    assert.equal(bounded.calls(), callsAfterFirst, 'second poll must not retry failed stale-standby teardown');
   });
 
 test('failed release deduplication and attempt reporting stay intact after simplifying release dispatch',
