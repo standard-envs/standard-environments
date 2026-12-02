@@ -12,6 +12,7 @@ from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.identity_lifecycle import IdentityLifecycle
 from ge_api.services.identity_sync import sync_identities
 from ge_api.services.people import (
+    invitation_epoch,
     store_directory_state,
     store_invitation,
     store_pending_list,
@@ -37,6 +38,8 @@ class Session:
     def __init__(self, epoch: int | None) -> None:
         """Hold no row when `epoch` is None."""
         self.statements: list[object] = []
+        self.committed: PeopleDirectoryState | None = None
+        self.cursor: SimpleNamespace | None = None
         self.state = (
             None
             if epoch is None
@@ -49,9 +52,13 @@ class Session:
             )
         )
 
-    async def get(self, model, key):
-        """Return the directory row. A missing provider looks up no cursor."""
-        del model, key
+    async def get(self, model, key, populate_existing=False, with_for_update=False):
+        """Return the locked directory row, or the cursor when that is asked."""
+        del key, with_for_update
+        if model is IdentityEventCursor:
+            return self.cursor
+        if populate_existing and self.committed is not None:
+            self.state = self.committed
         return self.state
 
     async def execute(self, statement):
@@ -118,9 +125,50 @@ async def test_an_invitation_list_stores_without_an_oidc_issuer() -> None:
 async def test_a_stored_invitation_advances_the_epoch() -> None:
     """A send or revoke moves the count a fetch in flight has to match."""
     session = Session(epoch=1)
-    await store_invitation(session, INVITE)
+    await store_invitation(session, INVITE, identity=IDENTITY, interval_seconds=300)
     assert session.state is not None
     assert session.state.invitation_epoch == 2
+
+
+async def test_a_fetch_sees_an_epoch_committed_on_the_cached_row() -> None:
+    """The list store reads the committed count, not the row it loaded earlier."""
+    session = Session(epoch=1)
+    assert await invitation_epoch(session) == 1
+    session.committed = PeopleDirectoryState(
+        state_id="directory",
+        owner_key="audience:owner",
+        invitation_epoch=2,
+        interval_seconds=300,
+        configured=True,
+    )
+    await store_directory_state(
+        session,
+        provider=None,
+        configured=True,
+        interval_seconds=300,
+        pending=[INVITE],
+        replace_epoch=1,
+    )
+    assert not _replaced(session)
+
+
+async def test_a_first_invitation_is_kept_when_the_list_arrives() -> None:
+    """A send before any directory row exists still blocks that fetch's replace."""
+    session = Session(epoch=None)
+    await store_invitation(session, INVITE, identity=IDENTITY, interval_seconds=300)
+    assert session.state is not None
+    assert session.state.invitation_epoch == 1
+    assert session.state.configured is True
+    session.statements.clear()
+    await store_directory_state(
+        session,
+        provider=None,
+        configured=True,
+        interval_seconds=300,
+        pending=[],
+        replace_epoch=0,
+    )
+    assert not _replaced(session)
 
 
 async def test_a_refused_invitation_fetch_keeps_the_stored_list(
@@ -160,7 +208,7 @@ async def test_a_deletion_webhook_copies_the_cursor_onto_the_directory() -> None
     session = Session(epoch=1)
     cursor = SimpleNamespace(checked_at=checked)
 
-    async def get(model, key):
+    async def get(model, key, **_kwargs):
         """Return the cursor or the directory row, whichever was asked."""
         del key
         if model is IdentityEventCursor:

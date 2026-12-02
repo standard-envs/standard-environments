@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { addPendingWrite, applyPending, nextWriteSequence, usePendingWrites, useWriteExpired } from "@/lib/pending-writes";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { zeroQueryStatus } from "@/lib/zero-query";
 import {
@@ -16,6 +17,7 @@ import {
 import {
   type DeletionSync,
   type Invitation,
+  type People,
   type Person,
   changeInvitation,
   fetchInvitations,
@@ -26,6 +28,11 @@ import {
 import { personNamesKeys } from "./person-names-hooks";
 
 export const peopleKeys = { all: ["people"] as const, invitations: ["people", "invitations"] as const };
+
+/** The pending-write key for the account list. */
+export const PEOPLE_WRITES = "people:directory";
+/** The pending-write key for the pending-invitation list. */
+export const INVITE_WRITES = "people:invitations";
 
 /** Missed reconcile runs before People calls the deletion sync stale. Matches `STALE_AFTER_INTERVALS`. */
 export const DELETION_SYNC_STALE_RUNS = 3;
@@ -101,21 +108,24 @@ export function usePeople() {
   const refused = accountRows !== undefined && accountRows.length === 0 && stateRows !== undefined && stateRows.length === 0;
   const stateRow = stateRows?.length === 1 ? stateRows[0] : undefined;
   const ownerReady = accountRows !== undefined && accountRows.length > 0 && stateRow !== undefined;
+  const expired = useWriteExpired(PEOPLE_WRITES, accountRows);
   const pending = accounts === ZERO_PENDING || state === ZERO_PENDING;
+  const fromReplica = !refused && ownerReady && !expired;
   const rest = useQuery({
     queryKey: peopleKeys.all,
     queryFn: ({ signal }) => fetchPeople(signal),
-    enabled: !refused && !ownerReady && !pending,
+    enabled: !refused && !fromReplica && !pending,
   });
   const live = useLiveDeletionSync(ownerReady ? syncInput(stateRow) : rest.data?.deletionSync ?? null);
-  const data = refused
+  const answered = rest.data ? { ...rest.data, deletionSync: live } : undefined;
+  const held = refused
     ? { people: [], deletionSync: null }
     : ownerReady
       ? { people: accountRows.map(personFromZero), deletionSync: live }
-      : rest.data
-        ? { ...rest.data, deletionSync: live }
-        : undefined;
-  return { ...rest, ...zeroQueryStatus(refused || ownerReady, rest, pending), data };
+      : answered;
+  const writes = usePendingWrites<People | undefined>(PEOPLE_WRITES, accountRows);
+  const data = applyPending(expired ? answered ?? held : held, writes);
+  return { ...rest, ...zeroQueryStatus(refused || fromReplica, rest, pending), data };
 }
 
 /** Move one account between contributor and dev, then refresh the lists that show the role. */
@@ -124,8 +134,23 @@ export function useSetPersonRole() {
   return useMutation({
     mutationFn: ({ userId, role }: { userId: string; role: "contributor" | "dev" }) =>
       setPersonRole(userId, role),
-    onSuccess: () => {
+    onMutate: () => ({ sequence: nextWriteSequence() }),
+    onSuccess: (person, _vars, context) => {
       // The role label beside a name elsewhere (Owner column) is now stale too.
+      /** The changed account, with the role the request returned. */
+      const apply = (base: People | undefined) => base && {
+        ...base,
+        people: base.people.map((row) => row.userId === person.userId ? { ...row, role: person.role } : row),
+      };
+      const accepted = addPendingWrite<People | undefined>(PEOPLE_WRITES, {
+        subject: `role:${person.userId}`,
+        sequence: context?.sequence,
+        apply,
+        matches: (replica) => Array.isArray(replica) && replica.some(
+          (row) => (row as ZeroPersonAccount).userId === person.userId && (row as ZeroPersonAccount).role === person.role,
+        ),
+      });
+      if (accepted) queryClient.setQueryData<People>(peopleKeys.all, apply);
       void queryClient.invalidateQueries({ queryKey: personNamesKeys.all });
       return queryClient.invalidateQueries({ queryKey: peopleKeys.all });
     },
@@ -143,14 +168,18 @@ export function useInvitations() {
   const refused = accountRows !== undefined && accountRows.length === 0 && stateRows !== undefined && stateRows.length === 0;
   const stateRow = stateRows?.length === 1 ? stateRows[0] : undefined;
   const synced = accountRows !== undefined && accountRows.length > 0 && stateRow !== undefined && stateRow.invitationsAt !== null && inviteRows !== undefined;
+  const expired = useWriteExpired(INVITE_WRITES, inviteRows);
   const pending = accounts === ZERO_PENDING || state === ZERO_PENDING || invitations === ZERO_PENDING;
+  const fromReplica = !refused && synced && !expired;
   const rest = useQuery({
     queryKey: peopleKeys.invitations,
     queryFn: ({ signal }) => fetchInvitations(signal),
-    enabled: !refused && !synced && !pending,
+    enabled: !refused && !fromReplica && !pending,
   });
-  const data = refused ? [] : synced ? inviteRows.map(invitationFromZero) : rest.data;
-  return { ...rest, ...zeroQueryStatus(refused || synced, rest, pending), data };
+  const held = refused ? [] : synced ? inviteRows.map(invitationFromZero) : rest.data;
+  const writes = usePendingWrites<Invitation[] | undefined>(INVITE_WRITES, inviteRows);
+  const data = applyPending(expired ? rest.data ?? held : held, writes);
+  return { ...rest, ...zeroQueryStatus(refused || fromReplica, rest, pending), data };
 }
 
 /** Send an invitation and refresh the pending list. */
@@ -158,7 +187,24 @@ export function useSendInvitation() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (email: string) => sendInvitation(email),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: peopleKeys.invitations }),
+    onMutate: () => ({ sequence: nextWriteSequence() }),
+    onSuccess: (created, _email, context) => {
+      /** The sent invitation first, once. */
+      const apply = (base: Invitation[] | undefined) => [
+        created,
+        ...(base ?? []).filter((row) => row.id !== created.id),
+      ];
+      const accepted = addPendingWrite<Invitation[] | undefined>(INVITE_WRITES, {
+        subject: `invite:${created.id}`,
+        sequence: context?.sequence,
+        apply,
+        matches: (replica) => Array.isArray(replica) && replica.some(
+          (row) => (row as ZeroPersonInvitation).invitationId === created.id,
+        ),
+      });
+      if (accepted) queryClient.setQueryData<Invitation[]>(peopleKeys.invitations, apply);
+      return queryClient.invalidateQueries({ queryKey: peopleKeys.invitations });
+    },
   });
 }
 
@@ -168,6 +214,25 @@ export function useChangeInvitation() {
   return useMutation({
     mutationFn: ({ id, action }: { id: string; action: "resend" | "revoke" }) =>
       changeInvitation(id, action),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: peopleKeys.invitations }),
+    onMutate: () => ({ sequence: nextWriteSequence() }),
+    onSuccess: (changed, { id, action }, context) => {
+      /** A revoke drops the row; a resend replaces it with the answer. */
+      const apply = (base: Invitation[] | undefined) => action === "revoke"
+        ? (base ?? []).filter((row) => row.id !== id)
+        : [changed, ...(base ?? []).filter((row) => row.id !== id)];
+      const accepted = addPendingWrite<Invitation[] | undefined>(INVITE_WRITES, {
+        subject: `invite:${id}`,
+        sequence: context?.sequence,
+        apply,
+        matches: (replica) => {
+          if (!Array.isArray(replica)) return false;
+          const row = replica.find((each) => (each as ZeroPersonInvitation).invitationId === id);
+          if (action === "revoke") return row === undefined && replica.length > 0;
+          return row !== undefined && (row as ZeroPersonInvitation).expiresAt === Date.parse(changed.expiresAt);
+        },
+      });
+      if (accepted) queryClient.setQueryData<Invitation[]>(peopleKeys.invitations, apply);
+      return queryClient.invalidateQueries({ queryKey: peopleKeys.invitations });
+    },
   });
 }

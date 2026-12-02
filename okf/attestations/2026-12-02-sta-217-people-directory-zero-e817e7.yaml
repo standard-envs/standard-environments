@@ -187,3 +187,10 @@
   status: pass
   method: "Read the People directory sentence about the user.deleted webhook against workos_webhook._drain_deletions and store_directory_state(pending=None). Read the webhook catch-up sentence in the identity runbook against the same handler. The rest of each note was not re-read."
   details: "A signed user.deleted catch-up copies the deletion cursor onto people_directory_state and leaves the invitation list."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T07:35:36.426968Z"
+  kind: reread
+  status: pass
+  method: "Read the People directory sentences about a first invitation creating the directory row and a write staying on the page against store_invitation, _directory_state, and the pending writes in people-hooks.ts. The rest of the note was not re-read."
+  details: "A first invitation creates the directory row, and a role or invitation write stays shown until the replica has it."

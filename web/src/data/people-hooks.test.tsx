@@ -19,7 +19,9 @@ vi.mock("@/lib/zero-reads", async (importOriginal) => ({
   useZeroPeopleState: () => replica.state,
 }));
 
-import { useInvitations, usePeople } from "./people-hooks";
+import { clearPendingWrites } from "@/lib/pending-writes";
+
+import { useChangeInvitation, useInvitations, usePeople, useSetPersonRole } from "./people-hooks";
 
 const NOW = Date.parse("2026-12-02T00:00:00Z");
 
@@ -53,6 +55,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  clearPendingWrites();
   vi.useRealTimers();
 });
 
@@ -109,6 +112,47 @@ it("keeps a REST deletion sync that is already stale", async () => {
   const { result } = renderHook(() => usePeople(), { wrapper });
   await waitFor(() => expect(result.current.data?.deletionSync?.stale).toBe(true));
   expect(result.current.data?.deletionSync?.checkedAt).toBe(checkedAt);
+});
+
+it("keeps a role change on the held replica until the replica shows it", async () => {
+  replica.accounts = [{ ...ACCOUNT, userId: "user_dev", role: "contributor" }];
+  replica.state = [state(Date.now())];
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+    expect(init?.method).toBe("PUT");
+    return Response.json({
+      user_id: "user_dev", display_name: "Owner", email: "owner@example.com",
+      github_username: null, linkedin_url: null, website_url: null,
+      role: "dev", is_active: true, created_at: new Date(NOW).toISOString(), has_identity: true,
+    });
+  }));
+  const { result } = renderHook(() => ({ people: usePeople(), role: useSetPersonRole() }), { wrapper });
+  expect(result.current.people.data?.people[0]?.role).toBe("contributor");
+  await act(async () => {
+    await result.current.role.mutateAsync({ userId: "user_dev", role: "dev" });
+  });
+  expect(result.current.people.data?.people[0]?.role).toBe("dev");
+});
+
+it("drops a revoked invitation from the held replica", async () => {
+  replica.accounts = [ACCOUNT];
+  replica.invitations = [INVITE];
+  replica.state = [state(Date.now())];
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+    expect(init?.method).toBe("POST");
+    return Response.json({
+      id: INVITE.invitationId, email: INVITE.email, state: "revoked",
+      expires_at: new Date(NOW).toISOString(), created_at: new Date(NOW).toISOString(),
+    });
+  }));
+  const { result } = renderHook(
+    () => ({ invitations: useInvitations(), change: useChangeInvitation() }),
+    { wrapper },
+  );
+  expect(result.current.invitations.data?.[0]?.email).toBe("friend@example.com");
+  await act(async () => {
+    await result.current.change.mutateAsync({ id: INVITE.invitationId, action: "revoke" });
+  });
+  expect(result.current.invitations.data).toEqual([]);
 });
 
 it("reads REST when the replica has no answer", async () => {

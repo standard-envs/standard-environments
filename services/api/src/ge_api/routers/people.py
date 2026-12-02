@@ -123,11 +123,18 @@ async def send_invitation(
     principal: Owner,
     invitations: Invitations,
     session: DbSession,
+    services: CoreServices,
+    api: ApiConfig,
 ) -> InvitationRead:
     """Send one invitation and store it so the owner's replica shows it."""
     del principal
     sent = await _workos(invitations.send(body.email.strip()))
-    await store_invitation(session, sent)
+    await store_invitation(
+        session,
+        sent,
+        identity=services.settings.identity,
+        interval_seconds=api.identity_sync_interval_seconds,
+    )
     await session.flush()
     return InvitationRead.model_validate(sent)
 
@@ -142,11 +149,18 @@ async def resend_invitation(
     principal: Owner,
     invitations: Invitations,
     session: DbSession,
+    services: CoreServices,
+    api: ApiConfig,
 ) -> InvitationRead:
     """Resend one invitation and store the row WorkOS returned."""
     del principal
     sent = await _workos(invitations.resend(invitation_id))
-    await store_invitation(session, sent)
+    await store_invitation(
+        session,
+        sent,
+        identity=services.settings.identity,
+        interval_seconds=api.identity_sync_interval_seconds,
+    )
     await session.flush()
     return InvitationRead.model_validate(sent)
 
@@ -161,10 +175,17 @@ async def revoke_invitation(
     principal: Owner,
     invitations: Invitations,
     session: DbSession,
+    services: CoreServices,
+    api: ApiConfig,
 ) -> InvitationRead:
     """Revoke one invitation and drop it from the stored pending list."""
     del principal
     sent = await _workos(invitations.revoke(invitation_id))
-    await store_invitation(session, sent)
+    await store_invitation(
+        session,
+        sent,
+        identity=services.settings.identity,
+        interval_seconds=api.identity_sync_interval_seconds,
+    )
     await session.flush()
     return InvitationRead.model_validate(sent)
