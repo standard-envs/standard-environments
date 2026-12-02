@@ -65,6 +65,20 @@ def find_repo_root(path: str | Path | None = None) -> Path:
     return Path.cwd().resolve()
 
 
+_REPOSITORY_LOCATION_VARS = frozenset(
+    {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"}
+)
+
+
+def _git_env() -> dict[str, str]:
+    """Return the environment without variables that would name another repository."""
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if key not in _REPOSITORY_LOCATION_VARS
+    }
+
+
 def _check_ignore(root: Path, paths: Sequence[str]) -> set[str] | None:
     """Ask git which of these paths it ignores; None when git cannot answer for them."""
     payload = "".join(f"{path}\0" for path in paths)
@@ -74,6 +88,7 @@ def _check_ignore(root: Path, paths: Sequence[str]) -> set[str] | None:
         capture_output=True,
         text=True,
         check=False,
+        env=_git_env(),
     )
     if result.returncode not in (0, 1):
         return None
@@ -87,6 +102,7 @@ def _in_git_checkout(root: Path) -> bool:
         capture_output=True,
         text=True,
         check=False,
+        env=_git_env(),
     )
     return result.returncode == 0
 

@@ -1,5 +1,6 @@
 """Unit tests for OKF Schema and Link Integrity Validator."""
 
+import os
 import subprocess
 import textwrap
 from io import StringIO
@@ -1240,3 +1241,25 @@ def test_gitignore_spelling_judges_the_in_repo_candidate_the_resolver_reads(tmp_
     )
 
     assert spelling == ".notes/x.md"
+
+
+def test_git_calls_drop_inherited_repository_location(tmp_path, monkeypatch):
+    """Git calls ignore GIT_DIR and GIT_WORK_TREE inherited from another repository."""
+    monkeypatch.setenv("GIT_DIR", "/elsewhere/.git")
+    monkeypatch.setenv("GIT_WORK_TREE", "/elsewhere")
+    seen = []
+
+    def fake_run(args, **kwargs):
+        """Record the environment each git call would run with."""
+        seen.append(kwargs["env"] if kwargs.get("env") is not None else os.environ)
+        return subprocess.CompletedProcess(args, 1, "", "")
+
+    monkeypatch.setattr(validator_module.subprocess, "run", fake_run)
+
+    validator_module._check_ignore(tmp_path, ["a.md"])
+    validator_module._in_git_checkout(tmp_path)
+
+    assert len(seen) == 2
+    for env in seen:
+        assert "GIT_DIR" not in env
+        assert "GIT_WORK_TREE" not in env
