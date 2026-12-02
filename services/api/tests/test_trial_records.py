@@ -191,8 +191,8 @@ def _file(path: str, *, previewable: bool = True) -> TrialFileRead:
 
 def _session(**reads: AsyncMock) -> AsyncSession:
     """A session whose awaited reads are the mocks given by name."""
-    # The where, order_by, offset, limit and between clauses are SQL, and STA-264
-    # asserts no SQL text; each test pins what the code does with the rows returned.
+    # Reads run on mocks: a test pins the values a statement binds and what the code
+    # does with the rows; row order and SQL text are not checkable without a database.
     return cast(AsyncSession, SimpleNamespace(**reads))
 
 
@@ -311,6 +311,12 @@ def _window_session(
     return _session(**reads), scalars
 
 
+def _bound(read: AsyncMock) -> Counter[Any]:
+    """The values the one statement awaited on *read* binds, as a multiset."""
+    [(args, _)] = read.await_args_list
+    return Counter(args[0].compile().params.values())
+
+
 @pytest.mark.parametrize(
     ("chars", "offset", "content_chars", "next_offset"),
     [
@@ -352,8 +358,8 @@ async def test_a_window_past_the_first_chunk_starts_inside_the_chunk_it_reads():
 @pytest.mark.parametrize(("given", "offset"), [(-5, 0), ("7", 7), (None, 0)])
 async def test_a_window_offset_is_a_whole_number_never_below_the_start(given, offset):
     """A negative or text offset from a model's tool call becomes a safe start."""
-    # A non-numeric offset raises at all six `int(args.get("offset", 0))` sites in Task
-    # QA; that shared argument handling owns its test, not this window.
+    # A non-numeric offset raises at every `int(args.get("offset", 0))` site in Task QA;
+    # that shared argument handling owns its test, not this window.
     session, _ = _window_session(texts=[_chunk(100)])
     args = {} if given is None else {"offset": given}
 
@@ -423,6 +429,41 @@ async def test_a_search_starts_from_the_offset_the_reader_gave():
     )
 
     assert window["offset"] == 2 * TEXT_CHUNK_CHARS + 30_000 - SEARCH_LEAD_CHARS
+
+
+async def test_a_search_hit_stays_in_view_when_case_folding_lengthens_the_text():
+    """Folding lengthens `ß`, so the found position runs ahead; the lead covers it."""
+    # A hit behind more than SEARCH_LEAD_CHARS lengthened characters leaves the window:
+    # the limit `_first_match` records, shared by `QaTools.text_window`, not fixed here.
+    text = _chunk(1_500) + "ß" * 40 + "needle" + _chunk(100)
+    session, _ = _window_session(texts=[text], stream=[(0, text)])
+
+    window = await recorded_window(session, _record_file(), {"search": "needle"})
+
+    assert window["offset"] <= text.index("needle")
+    assert "needle" in window["content"]
+
+
+async def test_a_window_read_is_scoped_to_its_file_and_the_chunks_it_spans():
+    """The chunk read binds the file's record and path and the two chunk bounds."""
+    session, scalars = _window_session(texts=[_chunk(100)])
+
+    await recorded_window(session, _record_file(), {"offset": 60_000})
+
+    expected = [RECORD, _record_file().path, 60_000 // TEXT_CHUNK_CHARS]
+    expected.append((60_000 + TEXT_WINDOW_CHARS) // TEXT_CHUNK_CHARS)
+    assert _bound(scalars) == Counter(expected)
+
+
+async def test_a_search_cursor_is_scoped_to_its_file_from_the_offsets_chunk():
+    """The search stream binds the file's record and path and the first chunk."""
+    stream = AsyncMock(return_value=_Stream([]))
+
+    await _first_match(
+        _session(stream=stream), _record_file(), "needle", TEXT_CHUNK_CHARS + 50
+    )
+
+    assert _bound(stream) == Counter([RECORD, _record_file().path, 1])
 
 
 def _trajectory(*members: tuple[str, Any]) -> str:
@@ -892,6 +933,24 @@ async def test_an_outline_page_is_plain_dicts():
 
     assert [type(row) for row in page] == [dict]
     assert page == [columns]
+
+
+@pytest.mark.parametrize(
+    ("read", "answer", "page"),
+    [
+        ("scalars", [], recorded_steps),
+        ("execute", SimpleNamespace(mappings=lambda: []), recorded_outline),
+    ],
+)
+async def test_a_page_read_is_scoped_to_its_file_at_the_offset_and_limit(
+    read, answer, page
+):
+    """Each page read binds the file's record and path, then the offset and limit."""
+    mock = AsyncMock(return_value=answer)
+
+    await page(_session(**{read: mock}), _record_file(), 3, 7)
+
+    assert _bound(mock) == Counter([RECORD, _record_file().path, 3, 7])
 
 
 async def test_saved_groups_name_the_tasks_their_definitions_hold_in_order():
