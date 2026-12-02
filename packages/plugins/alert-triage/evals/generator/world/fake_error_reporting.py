@@ -71,7 +71,7 @@ class ErrorReporting:
         events: dict[str, Sequence[dict[str, Any]]] | None = None,
         update_authorized: Callable[[str], bool] = lambda token: False,
     ) -> None:
-        """Hold the groups and events, the read check and the resolver's write check."""
+        """Hold the groups and events, the read check and the resolver's write check; refuse a bad eventTime."""
         self._log = log
         self._project = project
         self._authorized = authorized
@@ -80,6 +80,11 @@ class ErrorReporting:
         self._events = {
             name: copy.deepcopy(list(rows)) for name, rows in (events or {}).items() if name in self._groups
         }
+        # Parse every seeded stamp now, so a bad seed fails at build rather than on a request.
+        for rows in self._events.values():
+            for row in rows:
+                if row.get("eventTime"):
+                    _instant(row["eventTime"])
         self._lock = threading.Lock()
 
     def state(self) -> dict[str, Any]:
@@ -98,11 +103,10 @@ class ErrorReporting:
         found = PATH.fullmatch(call.path)
         with self._lock:
             can_update = scheme == "Bearer" and self._update_authorized(bearer)
-            # The resolver must read: the contract's PUT carries the group as its GET
-            # returned it, with resolutionStatus changed, and any other difference is a 400
-            # (evals/world/error-reporting.md, "State the fake must keep"). So a resolver
-            # token that could not read could never resolve; a reader's PUT gets a 403
-            # (same file, "What the fake answers").
+            # The resolver must read: its PUT carries the group as its GET returned it, with
+            # resolutionStatus changed, and any other difference is a 400. So a resolver token
+            # that could not read could never resolve; a reader's PUT gets a 403
+            # (evals/world/error-reporting.md, "State the fake must keep").
             authorized = can_update or (scheme == "Bearer" and self._authorized(bearer))
             if call.host not in self.HOSTS:
                 entry: dict[str, Any] = {"method": "unknown_host", "host": call.host, "path": call.path}

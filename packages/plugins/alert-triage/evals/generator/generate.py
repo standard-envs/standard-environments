@@ -67,6 +67,8 @@ def _intake(plugin_: Plugin, name: str) -> ModuleType:
 def locked(names: list[str]) -> list[str]:
     """`name==version` for each package and every package it depends on, as uv.lock resolves them; a package
     the lock holds no row of, or more than one, is refused by name."""
+    # A crafted lockfile cannot widen this: uv sync installs from the committed uv.lock, so the row
+    # read here already decides what each install runs. test_eval_generate holds the RUN line file for file.
     rows: dict[str, list[dict[str, Any]]] = {}
     for row in tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]:
         rows.setdefault(row["name"], []).append(row)
@@ -185,10 +187,6 @@ def world_dockerfile(b: dict[str, Any], slug: str, tops: list[str]) -> str:
     copies = "\n".join(f"COPY {top} {LAYOUT}/{top}" for top in tops)
     # Review (bot, 2026-12-02), not changed: git comes at Debian's current version, as in every image and generator
     # here, since a pinned version leaves the archive at its next update; the git fake refuses a git before 2.31.
-
-    # locked() reads only the repository's committed uv.lock, which every uv sync installs from,
-    # so an entry there already decides what each install runs. The RUN line is committed, and
-    # test_eval_generate holds it file for file.
     return f"""# harbor-canary GUID {b["canary"]}
 # The world's sidecar: every fake on its real host name. The case's commit is copied by name, so a build without it fails.
 FROM {b["images"]["python"]}
