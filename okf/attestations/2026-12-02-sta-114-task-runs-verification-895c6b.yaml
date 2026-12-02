@@ -82,3 +82,24 @@
   status: pass
   method: "Read the Runs error and retry behavior against useTaskRuns, createQueryClient, and the second-page 503 regression."
   details: "The task Runs read inherits the shared client retry once on a failed load. The client does not retry a 403."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:46:28.522089Z"
+  kind: reread
+  status: pass
+  method: "Read the task history passages against the concurrent history reads and the regression cases for a new trial, a queued trial starting and a transient server error."
+  details: "Trial and version histories start together. An overlapping row ID or changing total fails the load and uses the shared retry."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:46:28.522089Z"
+  kind: reread
+  status: pass
+  method: "Read the task history passages against the concurrent history reads and the regression cases for a new trial, a queued trial starting and a transient server error."
+  details: "Trial and version histories start together. An overlapping row ID or changing total fails the load and uses the shared retry."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:46:30.142615Z"
+  kind: reread
+  status: pass
+  method: "Read the Workbench Runs passage against the guide seed and restored the date next to its ticket citation."
+  details: "Restored the dated STA-114 citation."

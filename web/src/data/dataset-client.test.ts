@@ -1534,6 +1534,22 @@ describe("fetchTaskRuns", () => {
     });
   }
 
+  it("starts reading task versions while the first trial page is still pending", async () => {
+    const pendingTrials = Promise.withResolvers<Response>();
+    const fetch = vi.fn<typeof globalThis.fetch>((request) => {
+      if (String(request).includes("/versions?")) return Promise.resolve(json(taskPageWire(0, [])));
+      return pendingTrials.promise;
+    });
+    vi.stubGlobal("fetch", fetch);
+
+    const history = fetchTaskRuns(TASK_RUN_FAMILY);
+    const requestedVersions = fetch.mock.calls.some(([request]) => String(request).includes("/versions?"));
+    pendingTrials.resolve(trialsPage([]));
+    await history;
+
+    expect(requestedVersions).toBe(true);
+  });
+
   it("reads past the first 50 trials and returns the oldest version's row", async () => {
     const older = "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f";
     const recent = Array.from({ length: 50 }, (_, index) => ({
@@ -1568,10 +1584,12 @@ describe("fetchTaskRuns", () => {
 
     expect(result.items).toHaveLength(51);
     expect(result.items.at(-1)).toMatchObject({ trialId: older, taskVersion: 1 });
-    expect(fetch).toHaveBeenCalledWith(
-      apiUrl(`/trials?task_id=${UNCOVERED_TASK_ID}&all_versions=true&limit=50&offset=50`),
-      expect.objectContaining({ signal: controller.signal }),
+    const secondPage = fetch.mock.calls.find(([request]) =>
+      request === apiUrl(`/trials?task_id=${UNCOVERED_TASK_ID}&all_versions=true&limit=50&offset=50`),
     );
+    expect(secondPage?.[1]?.signal?.aborted).toBe(false);
+    controller.abort();
+    expect(secondPage?.[1]?.signal?.aborted).toBe(true);
   });
 
   it("merges the caller's API trials with the bundled corpus, keeping the source", async () => {

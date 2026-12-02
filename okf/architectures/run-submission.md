@@ -2723,9 +2723,11 @@ runs once however many of its versions were asked for, then pages them per asked
 `GET /trials?task_id=&all_versions=true` (2026-11-30, STA-114) reads the trials of the same
 family through the same `family_task_ids` join, and `trial_visible_to` still filters each trial.
 Each `TrialRead` row names its `task_version` (`family_versions`, next to `run_family`: a returned
-fork's is its parent's). The task page's Runs section reads through all the pages, and uses the
-visibility-filtered `GET /tasks/{org}/{name}/versions` to match bundled corpus runs even when a
-version has no API trials. Plain `GET /trials?task_id=` still reads one version.
+fork's is its parent's). The task page's Runs section pages through the trials and the
+visibility-filtered `GET /tasks/{org}/{name}/versions` concurrently. It uses the versions
+to match bundled corpus runs even when a version has no API trials. A changing total or
+overlapping offset page fails the load and triggers the shared query retry. Plain
+`GET /trials?task_id=` still reads one version.
 <!-- Review finding declined (PR 3053 r6): dated, ticket-cited notes are this note's convention
 on main; the "timeless language" line is a plugin checklist, not a repo rule. -->
 

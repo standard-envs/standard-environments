@@ -1737,18 +1737,30 @@ async function readTaskRunPage<Item>(
   return page;
 }
 
-/** Walks the visible rows in each successive window of the read. */
+/** Walks successive visible pages and fails the load when their windows disagree. */
 async function readAllTaskRunPages<Item>(
   path: string,
   schema: z.ZodType<TaskRunReadPage<Item>>,
-  signal?: AbortSignal,
+  rowId: (item: Item) => string,
+  signal: AbortSignal,
 ): Promise<Item[]> {
   const items: Item[] = [];
+  const seen = new Set<string>();
+  let total: number | undefined;
   for (;;) {
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     const page = await readTaskRunPage(path, schema, items.length, signal);
+    total ??= page.total;
+    const nextOffset = items.length + page.items.length;
+    for (const item of page.items) seen.add(rowId(item));
+    if (
+      page.total !== total || seen.size !== nextOffset || nextOffset > total ||
+      (page.items.length === 0 && nextOffset < total)
+    ) {
+      throw new Error("Task run history changed while loading");
+    }
     items.push(...page.items);
-    if (page.items.length === 0 || items.length >= page.total) return items;
+    if (nextOffset === total) return items;
   }
 }
 
@@ -1843,24 +1855,28 @@ export async function fetchTaskRuns(
   }
 
   const [task, signal] = args;
-  const trials = await readAllTaskRunPages(
-    `/trials?task_id=${encodeURIComponent(task.id)}&all_versions=true`,
-    trialPageWireSchema,
-    signal,
-  );
-  const versions = await readAllTaskRunPages(
-    `/tasks/${encodeURIComponent(task.org)}/${encodeURIComponent(task.name)}/versions`,
-    taskPageWireSchema,
-    signal,
-  );
+  const attempt = new AbortController();
+  const readSignal = signal ? AbortSignal.any([signal, attempt.signal]) : attempt.signal;
+  const [trials, versions] = await Promise.all([
+    readAllTaskRunPages(
+      `/trials?task_id=${encodeURIComponent(task.id)}&all_versions=true`,
+      trialPageWireSchema,
+      (trial) => trial.trial_id,
+      readSignal,
+    ),
+    readAllTaskRunPages(
+      `/tasks/${encodeURIComponent(task.org)}/${encodeURIComponent(task.name)}/versions`,
+      taskPageWireSchema,
+      (version) => version.task_id,
+      readSignal,
+    ),
+  ]).catch((error: unknown) => {
+    attempt.abort();
+    throw error;
+  });
   const corpus = taskCorpusRuns(versions);
-  const seen = new Set(corpus.map((run) => run.trialId));
-  const api: TaskRun[] = [];
-  for (const trial of trials) {
-    if (seen.has(trial.trial_id)) continue;
-    seen.add(trial.trial_id);
-    api.push(taskRunFromTrial(trial));
-  }
+  const corpusIds = new Set(corpus.map((run) => run.trialId));
+  const api = trials.filter((trial) => !corpusIds.has(trial.trial_id)).map(taskRunFromTrial);
   return { items: [...corpus, ...api].sort(newestFirst) };
 }
 
