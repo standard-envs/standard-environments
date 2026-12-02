@@ -859,7 +859,8 @@ did not move, and RewardKit is unchanged.
   Upstream Harbor has nothing like it; the patch is one constant and one argument.
 - `test_the_pin_tells_a_collect_hook_the_agent_error` in
   `packages/ge-core/tests/test_harbor_pin_artifacts.py` (Harbor's own single-step `_collect_artifacts` and
-  multi-step `_run_step` collect pass, on a mocked environment, with no recorded error and with
-  `AgentTimeoutError`, `NonZeroAgentExitCodeError` and `AgentSetupTimeoutError`) and
+  multi-step `_run_step` collect pass, on a mocked environment with a `main` hook and a `world`
+  sidecar hook, with no recorded error and with `AgentTimeoutError`, `NonZeroAgentExitCodeError`
+  and `AgentSetupTimeoutError`; it asserts both hooks get the type) and
   `test_the_driver_reads_the_variable_the_pinned_harbor_sets` in
   `packages/plugins/alert-triage/tests/test_eval_closing.py` fail on `c21d007a` and pass on `03c7a8d5`.

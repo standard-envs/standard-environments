@@ -18,6 +18,8 @@ from ge_core.run_plugins import Plugin
 # Review finding shown invalid: the task copy under `tasks/<slug>/environment/replay/` is held to these bytes by
 # `test_eval_generate.py`'s driver test, so an edit to one copy alone fails there.
 
+# Review finding shown invalid: this driver runs on the plugin-run image, whose Harbor (c21d007a) predates
+# harbor-patches#114 and has no `AGENT_EXCEPTION_ENV` to import; `test_eval_closing.py` holds this copy to it.
 #: What Harbor sets on each collect hook when it recorded an error for the agent run: the error's type name.
 AGENT_EXCEPTION = "HARBOR_AGENT_EXCEPTION"
 

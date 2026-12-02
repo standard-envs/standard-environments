@@ -603,8 +603,8 @@ async def test_the_pin_hands_a_path_back_through_an_se_docker_environment(
 async def test_the_pin_tells_a_collect_hook_the_agent_error(
     recorded: str | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Single- and multi-step trials hand each hook the type of any error Harbor
-    recorded for the agent run, or none, through Harbor's own collect pass (#114)."""
+    """Single- and multi-step trials hand each hook, on `main` and on a sidecar, the
+    type of any error Harbor recorded for the agent run, or none (#114)."""
     from harbor.agents.installed.base import NonZeroAgentExitCodeError
     from harbor.models.task.config import VerifierCollectConfig
     from harbor.models.trial.result import ExceptionInfo
@@ -628,10 +628,13 @@ async def test_the_pin_tells_a_collect_hook_the_agent_error(
     def trial() -> MagicMock:
         """A trial whose collect pass is Harbor's own, run on a mocked environment."""
         run = AsyncMock(return_value=MagicMock(return_code=0))
-        made = MagicMock(agent_environment=MagicMock(service_exec=run))
+        environment = MagicMock(service_exec=run, stop_service=AsyncMock())
+        made = MagicMock(agent_environment=environment)
         made._are_artifacts_collected = False
-        hook = VerifierCollectConfig(command="close", service="main")
-        made._collect_hooks_for.return_value = [hook]
+        made._collect_hooks_for.return_value = [
+            VerifierCollectConfig(command="close", service="main"),
+            VerifierCollectConfig(command="state", service="world"),
+        ]
         made._artifact_handler = MagicMock(
             download_artifacts=AsyncMock(),
             sidecar_services=MagicMock(return_value=set()),
@@ -665,5 +668,8 @@ async def test_the_pin_tells_a_collect_hook_the_agent_error(
 
     expected = {"HARBOR_AGENT_EXCEPTION": recorded} if recorded else None
     for made in (single, multi):
-        made.agent_environment.service_exec.assert_awaited_once()
-        assert made.agent_environment.service_exec.await_args.kwargs["env"] == expected
+        calls = made.agent_environment.service_exec.await_args_list
+        assert [(call.kwargs["service"], call.kwargs["env"]) for call in calls] == [
+            ("main", expected),
+            ("world", expected),
+        ]
