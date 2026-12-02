@@ -258,7 +258,8 @@ async def test_a_notice_with_no_usable_creation_time_is_stored_and_acked() -> No
 async def test_request_deletion_is_durable_and_cannot_hide_an_account_tombstone() -> (
     None
 ):
-    """A new request writes a pending cutoff without clearing account deletion."""
+    """A new request writes a pending cutoff without clearing account deletion, and an
+    older request committing late never narrows the stored cutoff."""
     from unittest.mock import AsyncMock
 
     from ge_api.services.gateway_call_deletion import request_call_deletion
@@ -271,6 +272,7 @@ async def test_request_deletion_is_durable_and_cannot_hide_an_account_tombstone(
     assert "on conflict" in statement
     assert "pending" in statement
     assert "account_deleted =" not in statement
+    assert "cutoff = greatest(gateway_call_deletions.cutoff, " in statement
 
 
 async def test_missing_bucket_keeps_the_request_pending() -> None:
@@ -349,16 +351,19 @@ async def test_request_endpoint_records_caller_and_returns_pending(
 
 
 async def test_status_endpoint_shows_pending_until_worker_finishes() -> None:
-    """A request that has not been settled is never presented as deleted."""
+    """A request that has not been settled is never presented as deleted, and only
+    the caller's own request is read."""
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
+    from ge_api.db.tables.gateway_routes import GatewayCallDeletion
     from ge_api.routers.settings import read_gateway_call_deletion
 
     session = Mock()
     session.get = AsyncMock(return_value=SimpleNamespace(pending=True))
     result = await read_gateway_call_deletion(SimpleNamespace(user_id="owner"), session)
     assert result.pending is True
+    session.get.assert_awaited_once_with(GatewayCallDeletion, "owner")
 
 
 def test_index_insert_also_guards_a_users_deletion_cutoff() -> None:
@@ -999,3 +1004,60 @@ async def test_each_record_work_ask_closes_its_storage_client(
             await records.settle_record_work(Mock(), kind, "owner", bucket, 30)
     assert bucket in settle.await_args.args
     bucket.client.close.assert_called_once_with()
+
+
+async def test_a_failed_ask_stays_queued_and_the_drain_reports_failure() -> None:
+    """A handler that raises removes none of its work ids, so the failure retry still
+    finds the ask."""
+    from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock
+
+    from ge_worker.call_record_deletion import drain_record_work
+
+    read = Mock()
+    read.execute = AsyncMock(return_value=Mock(all=lambda: [("delete", "owner", [1])]))
+    write = Mock()
+    write.execute = AsyncMock()
+    write.commit = AsyncMock()
+    sessions = iter((read, write))
+
+    @asynccontextmanager
+    async def records():
+        """Supply the read session, then the ask's own session."""
+        yield next(sessions)
+
+    async def failing(_session, _kind, _subject):
+        """Fail as a storage permission error would."""
+        raise Forbidden("no access")
+
+    assert await drain_record_work(records, failing) == (True, True)
+    write.execute.assert_not_awaited()
+    write.commit.assert_not_awaited()
+
+
+async def test_the_reconcile_wake_counts_waiting_record_work() -> None:
+    """Record work whose notice was lost gets the reconcile's wake, as key asks do."""
+    from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock
+
+    from ge_api.services.se_key_access import wake_for_waiting_syncs
+
+    session = Mock()
+    session.scalar = AsyncMock(return_value=True)
+    session.execute = AsyncMock()
+
+    @asynccontextmanager
+    async def begin():
+        """Stand in for the session's transaction."""
+        yield
+
+    session.begin = begin
+
+    @asynccontextmanager
+    async def sessions():
+        """Supply the mocked reconcile session."""
+        yield session
+
+    assert await wake_for_waiting_syncs(sessions) is True
+    assert "from gateway_call_work" in str(session.scalar.await_args.args[0]).lower()
+    assert "pg_notify" in str(session.execute.await_args.args[0]).lower()

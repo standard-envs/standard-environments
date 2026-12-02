@@ -90,6 +90,9 @@ def upgrade() -> None:
         CREATE TRIGGER gateway_call_deletion_ask AFTER INSERT OR UPDATE
         ON gateway_call_deletions FOR EACH ROW
         EXECUTE FUNCTION gateway_call_deletion_ask();
+        -- Review (#3097), shown invalid: a tombstone older than this trigger gets its
+        -- request from the worker's reconcile, as tombstones_requiring_recovery picks
+        -- every tombstoned owner with no request on each deployment's recovery pass.
         CREATE FUNCTION gateway_call_deletion_identity() RETURNS trigger
         LANGUAGE plpgsql AS $$
         BEGIN
@@ -114,6 +117,9 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Remove the handoff; objects and index rows remain untouched."""
+    # Review (#3097), shown invalid: no workflow runs a downgrade, and a failed release
+    # is never repaired by rolling back the schema (CLAUDE.md After merge rule 3); after
+    # a later upgrade, the worker's reconcile requeues every tombstoned owner's request.
     op.execute("DROP TRIGGER gateway_call_deletion_identity ON identity_deletions")
     op.execute("DROP FUNCTION gateway_call_deletion_identity()")
     op.execute("DROP TRIGGER gateway_call_record_missing_time ON gateway_call_records")
