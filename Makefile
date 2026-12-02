@@ -44,11 +44,12 @@ contracts-okf:
 	uv run ge-okf impact okf/ --policy okf/coverage-policy.json --base origin/main
 	uv run ge-okf freshness okf/ --no-strict --external-root .notes --base origin/main
 
-# Each root the tree's infra/terraform-roots.toml names with a tests/ folder; this Makefile's own
-# script lists them, as the shared hook also runs it in older trees, and no registry means none.
+# The pushed tree's own script checks its registry by that tree's rules; this Makefile's script
+# lists the roots with a tests/ folder, as an older tree's own script has no `tested`.
 contracts-terraform:
 	test -f infra/terraform-roots.toml || exit 0; \
-	roots="$$(uv run --quiet python "$(dir $(abspath $(lastword $(MAKEFILE_LIST))))scripts/terraform_roots.py" tested --repo .)" || exit 1; \
+	uv run --no-project --quiet python scripts/terraform_roots.py check --repo . || exit 1; \
+	roots="$$(uv run --no-project --quiet python "$(dir $(abspath $(lastword $(MAKEFILE_LIST))))scripts/terraform_roots.py" tested --repo .)" || exit 1; \
 	printf '%s\n' "$$roots" | while IFS= read -r root; do \
 		$(TF_RUN) -chdir="$$root" init -backend=false -input=false </dev/null || exit 1; \
 		$(TF_RUN) -chdir="$$root" test -no-color </dev/null || exit 1; \

@@ -41,6 +41,7 @@ try:
     from polling_parser_install import ensure_parser_installed
     from suite_lock import clone_handoff, make_gate_temp_dir
     from surface_map import test_roots
+    from terraform_roots import reads as terraform_reads
 except ModuleNotFoundError:
     from scripts import surface_map
     from scripts.compile_graph import compile_graph, reached, reads_graph
@@ -60,6 +61,7 @@ except ModuleNotFoundError:
     from scripts.polling_parser_install import ensure_parser_installed
     from scripts.suite_lock import clone_handoff, make_gate_temp_dir
     from scripts.surface_map import test_roots
+    from scripts.terraform_roots import reads as terraform_reads
 
 PYTHON_TEST_ROOTS = (
     "packages/",
@@ -599,6 +601,9 @@ def collect_paths(remote_name: str, updates_file: Path, paths_file: Path) -> int
     return status
 
 
+# Review (pre-push), shown invalid: the dependency policy's inputs below and these are
+# two facts sharing some members, as `.tftest.hcl` feeds only this one and `uv.lock`
+# only that one, so a single list would select a contract for files it never reads.
 #: What `terraform test` reads in an infra/ root: code, tests, variables, locks.
 TERRAFORM_INPUTS = (
     ".tf",
@@ -609,12 +614,14 @@ TERRAFORM_INPUTS = (
     ".tfvars.json",
     ".terraform.lock.hcl",
 )
-#: Beyond infra/: the Terraform pin, the registry, and the script listing tested roots.
+#: Beyond infra/: the Terraform pin, the registry, the script that checks it and lists
+#: tested roots, and deploy_decide.py, whose GATEWAY that check reads.
 TERRAFORM_TOOLING = {
     "mise.toml",
     "mise.lock",
     "infra/terraform-roots.toml",
     "scripts/terraform_roots.py",
+    "scripts/deploy_decide.py",
 }
 
 
@@ -645,9 +652,15 @@ def contract_targets(paths: list[str]) -> list[str]:
         targets.append("contracts-policy")
     if python_config:
         targets.append("contracts-locks")
+    # Inputs and tooling first, then files tested roots read (or folders their fileset()
+    # lists), so a registry TOML cannot parse selects the contract instead of crashing.
     if any(
         (path.startswith("infra/") and path.endswith(TERRAFORM_INPUTS))
         or path in TERRAFORM_TOOLING
+        for path in paths
+    ) or any(
+        Path(path).is_relative_to(file)
+        for file in terraform_reads(Path.cwd())
         for path in paths
     ):
         targets.append("contracts-terraform")

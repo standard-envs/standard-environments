@@ -134,6 +134,189 @@ def test_the_tested_command_lists_roots_and_refuses_none(
     assert (done, printed.out, "::error" in printed.err) == (code, out, code == 1)
 
 
+# Review (#3197), shown invalid: "split the read tests out before 1,000 lines".
+# CLAUDE.md sets no file length, Code rule 12 keeps no cap without an incident, and the
+# owner ruled this finding a nit (test_plugin_role_runs.py's note); these tests share
+# `_roots` and `_repo` with the rest of the file.
+def _reading(path: str) -> str:
+    """A .tf file whose one local reads *path* below its own folder."""
+    return 'locals {\n  x = file("${path.module}/' + path + '")\n}\n'
+
+
+def test_reads_resolves_the_files_each_tested_root_reads(tmp_path: Path) -> None:
+    """A tested root's `${path.module}` reads in .tf and test files resolve, split over
+    lines, commented or interpolated; untested roots, modules, tests/*.tf go unread."""
+    asserted = (
+        'run "r" {\n  assert {\n'
+        '    condition     = file("${path.module}/tests/fixture.json") != ""\n'
+        '    error_message = "empty"\n  }\n}\n'
+    )
+    split = (
+        'locals {\n  y = templatefile(\n    "${path.module}/tpl/cfg.yaml", {}\n  )\n}\n'
+    )
+    quoted = 'locals {\n  z = "${file("${path.module}/../in/string.sh")}"\n}\n'
+    heredoc = (
+        'locals {\n  h = <<EOT\n${templatefile("${path.module}/h.tpl", {})}\nEOT\n}\n'
+    )
+    commented = (
+        'locals {\n  c = file(\n    "${path.module}/c.txt" # why\n  )\n'
+        '  d = file("${path.module}/d.txt" /* why */)\n}\n'
+    )
+    repo = _repo(
+        tmp_path,
+        **{
+            "infra/app/tests/app.tftest.hcl": asserted,
+            "infra/app/root.tftest.hcl": _reading("root.json"),
+            "infra/app/reads.tf": _reading("../scripts/start.sh"),
+            "infra/app/split.tf": split,
+            "infra/app/quoted.tf": quoted,
+            "infra/app/heredoc.tf": heredoc,
+            "infra/app/commented.tf": commented,
+            "infra/app/tests/helper.tf": _reading("fixture.json"),
+            "infra/litellm/gcp/reads.tf": _reading("../config.yaml"),
+            "infra/modules/db/reads.tf": _reading("schema.sql"),
+        },
+    )
+
+    assert _roots().reads(repo) == [
+        "infra/app/c.txt",
+        "infra/app/d.txt",
+        "infra/app/h.tpl",
+        "infra/app/root.json",
+        "infra/app/tests/fixture.json",
+        "infra/app/tpl/cfg.yaml",
+        "infra/in/string.sh",
+        "infra/scripts/start.sh",
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'variable "key" {\n  description = "Path to the key file (JSON)"\n}\n',
+        "# copy the file (see docs)\nlocals {}\n",
+        "// file(var.x) is unused\nlocals {}\n",
+        "/* fileset(var.x) */\nlocals {}\n",
+        "locals {\n  s = <<-EOT\n    cp file (backup)\n  EOT\n}\n",
+        'locals {\n  e = "$${file(var.x)}"\n}\n',
+    ],
+    ids=[
+        "string",
+        "hash-comment",
+        "slash-comment",
+        "block-comment",
+        "heredoc",
+        "escape",
+    ],
+)
+def test_prose_that_names_a_file_function_is_not_a_read(
+    tmp_path: Path, text: str
+) -> None:
+    """Text Terraform never evaluates, in a string, comment or heredoc, is not a call,
+    so `check` passes a root that only mentions one."""
+    assert _roots().problems(_repo(tmp_path, **{"infra/app/notes.tf": text})) == []
+
+
+def test_a_tree_without_the_registry_reads_nothing(tmp_path: Path) -> None:
+    """An older pushed tree has no registry, so the selection finds no reads in it."""
+    assert _roots().reads(tmp_path) == []
+
+
+UNFOLLOWED = (
+    '{} reads a path other than "${{path.module}}/<literal>", which the pre-push'
+    " selection cannot follow"
+)
+
+
+@pytest.mark.parametrize(
+    ("path", "text", "problem"),
+    [
+        (
+            "infra/app/reads.tf",
+            "locals {\n  x = file(var.script)\n}\n",
+            UNFOLLOWED.format("infra/app/reads.tf:2"),
+        ),
+        (
+            "infra/app/reads.tf",
+            _reading("${var.name}.sh"),
+            UNFOLLOWED.format("infra/app/reads.tf:2"),
+        ),
+        (
+            "infra/modules/db/reads.tf",
+            _reading("schema.sql"),
+            "infra/modules/db/reads.tf:2 reads a file from a module, which the"
+            " pre-push selection does not follow",
+        ),
+        (
+            "infra/app/main.tf.json",
+            '{"locals": {"x": "${file(\\"${path.module}/x.sh\\")}"}}\n',
+            UNFOLLOWED.format("infra/app/main.tf.json:1"),
+        ),
+        (
+            "infra/app/reads.tf",
+            "locals {\r\n  a = <<EOT\r\nsee file(notes)\r\nEOT\r\n"
+            "  x = file(var.x)\r\n}\r\n",
+            UNFOLLOWED.format("infra/app/reads.tf:5"),
+        ),
+        (
+            "infra/app/tests/reads.tftest.hcl",
+            "variables {\n  x = file(var.x)\n}\n",
+            UNFOLLOWED.format("infra/app/tests/reads.tftest.hcl:2"),
+        ),
+        (
+            "infra/app/reads.tf",
+            "locals {\n  a = <<EOT\nx\n  EOT\n  y = file(var.x)\n}\n",
+            UNFOLLOWED.format("infra/app/reads.tf:5"),
+        ),
+        (
+            "infra/app/tests/reads.tftest.json",
+            '{\n  "variables": {"x": "${file(var.x)}"}\n}\n',
+            UNFOLLOWED.format("infra/app/tests/reads.tftest.json:2"),
+        ),
+        (
+            "infra/app/reads.tftest.json",
+            '{"variables": {"x": "${file(var.x)}"}}\n',
+            UNFOLLOWED.format("infra/app/reads.tftest.json:1"),
+        ),
+        (
+            "infra/app/reads.tf",
+            'locals {\n  x = file("${path.module}/data/" + var.name)\n}\n',
+            UNFOLLOWED.format("infra/app/reads.tf:2"),
+        ),
+    ],
+    ids=[
+        "variable",
+        "interpolated",
+        "module",
+        "json",
+        "crlf",
+        "test-file",
+        "indented",
+        "test-json",
+        "root-test-json",
+        "suffix",
+    ],
+)
+def test_a_read_the_selection_cannot_follow_is_refused(
+    tmp_path: Path, path: str, text: str, problem: str
+) -> None:
+    """`check` names the file and line of a read the pre-push selection would miss, in
+    any root, tested or not, and any read at all in a module."""
+    assert _roots().problems(_repo(tmp_path, **{path: text})) == [problem]
+
+
+def test_a_read_inside_a_template_is_refused(tmp_path: Path) -> None:
+    """A templatefile template can call file() itself, where no `${path.module}` anchors
+    the path, so `check` names each read in its interpolations and none in its text."""
+    calls = 'locals {\n  t = templatefile("${path.module}/t.tftpl", {})\n}\n'
+    template = '#!/bin/sh\necho "file (none)" $${file(x)}\nkey=${file("k.pem")}\n'
+    files = {"infra/app/reads.tf": calls, "infra/app/t.tftpl": template}
+
+    problems = _roots().problems(_repo(tmp_path, **files))
+
+    assert problems == [UNFOLLOWED.format("infra/app/t.tftpl:3")]
+
+
 def test_registered_roots_and_modules_pass(tmp_path: Path) -> None:
     """A registry naming each root and module under infra/ passes."""
     assert _roots().problems(_repo(tmp_path)) == []

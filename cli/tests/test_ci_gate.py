@@ -2,6 +2,7 @@
 
 import os
 import re
+import shutil
 import subprocess
 import tomllib
 from pathlib import Path
@@ -488,23 +489,33 @@ def test_contracts_run_the_okf_freshness_comparison_the_paused_lint_job_ran() ->
     )
 
 
-@pytest.mark.parametrize("registered", [False, True], ids=["no-registry", "old-script"])
+# Review (pre-push), shown invalid: each case runs in 0.12-0.37 s (pytest --durations,
+# twice), as `uv run --no-project` starts from cache and the fake terraform only echoes.
+@pytest.mark.parametrize(
+    "extra",
+    [None, {}, {"pyproject.toml": "[project\n"}],
+    ids=["no-registry", "old-script", "unreadable-project"],
+)
 def test_shared_contracts_run_terraform_in_an_older_pushed_tree(
-    tmp_path: Path, registered: bool
+    tmp_path: Path, extra: dict[str, str] | None
 ) -> None:
     """The shared hook runs this recipe in older pushed trees: one with no registry is
-    skipped, and one whose own script predates `tested` is listed by this Makefile's."""
+    skipped, and the rest pass their own script's check and this Makefile's listing."""
     calls = tmp_path / "calls"
     fake = tmp_path / "terraform"
     fake.write_text(f'#!/bin/sh\necho "$*" >> "{calls}"\n')
     fake.chmod(0o755)
     tree = tmp_path / "tree"
+    registered = extra is not None
     files = {
+        # Job x and no gateway root fail this Makefile's check, so a pass shows the
+        # tree's own older script, which has `check` but no `tested`, judged it.
         "infra/terraform-roots.toml": '[[roots]]\npath = "infra/app"\njob = "x"\n',
         "infra/app/main.tf": "",
         "infra/app/tests/app.tftest.hcl": "",
-        "scripts/terraform_roots.py": "raise SystemExit('no tested command')\n",
-    }
+        "scripts/terraform_roots.py": "import sys\n"
+        "if sys.argv[1] != 'check':\n    sys.exit('no tested command')\n",
+    } | (extra or {})
     tree.mkdir()
     for path, text in files.items() if registered else ():
         (tree / path).parent.mkdir(parents=True, exist_ok=True)
@@ -528,10 +539,14 @@ TERRAFORM_STEPS = ["init -backend=false -input=false", "test -no-color"]
 
 
 def _run_contracts_terraform(
-    tmp_path: Path, roots: list[str], fails: str = "", tests: bool = True
+    tmp_path: Path,
+    roots: list[str],
+    fails: str = "",
+    tests: bool = True,
+    main_tf: str = "",
 ) -> tuple[int, list[str]]:
-    """Run contracts-terraform on a tree registering *roots* (tests/ unless *tests* is
-    False) under a stand-in Terraform that exits 1 on a call containing *fails*."""
+    """Run contracts-terraform with this repo's scripts on a gateway root and *roots*
+    (tests/ if *tests*, main.tf of *main_tf*); a fake Terraform exits 1 on *fails*."""
     calls = tmp_path / "calls"
     fake = tmp_path / "terraform"
     fake.write_text(
@@ -540,13 +555,20 @@ def _run_contracts_terraform(
     )
     fake.chmod(0o755)
     tree = tmp_path / "tree"
-    (tree / "infra").mkdir(parents=True)
+    (tree / "infra/litellm/gcp").mkdir(parents=True)
+    (tree / "infra/litellm/gcp/main.tf").write_text("")
     (tree / "infra/terraform-roots.toml").write_text(
-        "".join(f'[[roots]]\npath = "{root}"\njob = "x"\n\n' for root in roots)
+        '[[roots]]\npath = "infra/litellm/gcp"\njob = "gateway"\n\n'
+        + "".join(
+            f'[[roots]]\npath = "{root}"\njob = "terraform"\n\n' for root in roots
+        )
     )
     for root in roots:
         (tree / root / ("tests" if tests else "")).mkdir(parents=True, exist_ok=True)
-        (tree / root / "main.tf").write_text("")
+        (tree / root / "main.tf").write_text(main_tf)
+    (tree / "scripts").mkdir()
+    for script in ("terraform_roots.py", "deploy_decide.py"):
+        shutil.copy(ROOT / "scripts" / script, tree / "scripts")
 
     result = subprocess.run(
         ["make", "-s", "-f", str(ROOT / "Makefile"), "-C", str(tree)]
@@ -590,3 +612,20 @@ def test_a_registry_with_no_tested_root_fails_the_contract_without_terraform(
     """A registry whose roots have no tests/ folder fails the target, so the contract
     cannot pass by running Terraform on no root at all."""
     assert _run_contracts_terraform(tmp_path, ["infra/app"], tests=False) == (2, [])
+
+
+@pytest.mark.parametrize(
+    ("read", "passes"),
+    [('file("${path.module}/a.txt")', True), ("file(var.x)", False)],
+    ids=["literal", "variable"],
+)
+def test_contracts_terraform_refuses_a_read_the_selection_cannot_follow(
+    tmp_path: Path, read: str, passes: bool
+) -> None:
+    """The tree's own `check` runs before any Terraform, so a read the pre-push
+    selection cannot follow fails the push instead of Deploy after the merge."""
+    main_tf = f"locals {{\n  x = {read}\n}}\n"
+    tested = [f"-chdir=infra/app {step}" for step in TERRAFORM_STEPS]
+    assert _run_contracts_terraform(tmp_path, ["infra/app"], main_tf=main_tf) == (
+        (0, tested) if passes else (2, [])
+    )

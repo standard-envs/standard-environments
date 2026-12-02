@@ -5,12 +5,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import posixpath
+import re
 import sys
 import tomllib
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from deploy_decide import GATEWAY
+# Run as a script the sibling is importable; as `scripts.terraform_roots` it is not.
+try:
+    from deploy_decide import GATEWAY
+except ModuleNotFoundError:
+    from scripts.deploy_decide import GATEWAY
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = "infra/terraform-roots.toml"
@@ -19,6 +26,22 @@ JOBS = ("terraform", "gateway")
 SECRET_VERSION = "google_secret_manager_secret_version"
 #: The one policy that leaves a replaced version mountable: DISABLE strands it too.
 KEPT = "ABANDON"
+#: Terraform's functions that read a file or folder by path: templatefile and file*.
+READ_CALL = re.compile(r"\b(file\w*|templatefile)\s*\(\s*")
+#: The one path argument the selection resolves: a literal path from `${path.module}`.
+LITERAL = re.compile(r'"\$\{path\.module\}/([^"$%\\]+)"')
+#: The `,` or `)` that ends that argument, matched in `_code`'s output, where a comment
+#: between the path and it is already blank.
+ARGUMENT_END = re.compile(r"\s*[,)]")
+#: A heredoc's opening `<<MARKER` or `<<-MARKER`, its template body starting next line.
+HEREDOC = re.compile(r"<<-?([A-Za-z_][\w-]*)\n")
+#: Where `terraform test` finds a root's test files: the root itself and its tests/.
+TEST_FILES = (
+    "*.tftest.hcl",
+    "*.tftest.json",
+    "tests/*.tftest.hcl",
+    "tests/*.tftest.json",
+)
 
 
 def _tf_dirs(repo: Path) -> set[str]:
@@ -33,6 +56,87 @@ def _registry(repo: Path) -> dict[str, Any]:
     return tomllib.loads((repo / REGISTRY).read_text())
 
 
+def _code(text: str, template: bool = False) -> str:
+    """*text* with comments and literal text blanked (offsets and newlines kept), so a
+    call shows only where Terraform evaluates it; a *template* opens in literal text."""
+    out = list(text)
+    # Each open '"', '<<MARKER', '${' or '{', innermost last; a bare '<<' is a
+    # template's own text, which no marker closes.
+    stack: list[str] = ["<<"] if template else []
+    i = 0
+    while i < len(text):
+        top = stack[-1] if stack else ""
+        end = i + 1
+        if len(top) > 2 and top.startswith("<<") and text[i - 1] == "\n":
+            # Review (#3197), shown invalid: "a CRLF closing marker never matches" and
+            # "only `<<-` may indent it". `read_text()` turns `\r\n` into `\n` first,
+            # and Terraform 1.17 closes a plain `<<EOT` at an indented `EOT` too; the
+            # refused-read test's `crlf` and `indented` cases hold both.
+            marker = re.compile(rf"[ \t]*{re.escape(top[2:])}[ \t]*$", re.M)
+            if close := marker.match(text, i):
+                stack.pop()
+                i = close.end()
+                continue
+        if top == '"' or top.startswith("<<"):
+            if text.startswith(("${", "%{"), i):
+                stack.append("${")
+                end = i + 2
+            elif top == '"' and text[i] == '"':
+                stack.pop()
+            else:
+                escaped = top == '"' and text[i] == "\\"
+                end = i + (3 if text.startswith(("$${", "%%{"), i) else 1 + escaped)
+                out[i:end] = [c if c == "\n" else " " for c in text[i:end]]
+        elif text.startswith(("#", "//", "/*"), i):
+            block = text.startswith("/*", i)
+            end = text.find("*/", i + 2) if block else text.find("\n", i)
+            end = len(text) if end < 0 else end + 2 * block
+            out[i:end] = [c if c == "\n" else " " for c in text[i:end]]
+        elif text[i] == '"':
+            stack.append('"')
+        elif heredoc := HEREDOC.match(text, i):
+            # Review (#3197), shown invalid: the stack need not keep `<<-` apart from
+            # `<<`, since both close at the same marker (see the closing-marker note).
+            stack.append("<<" + heredoc[1])
+            end = heredoc.end()
+        elif text[i] == "{" and stack:
+            stack.append("{")
+        elif text[i] == "}" and stack:
+            stack.pop()
+        i = end
+    return "".join(out)
+
+
+def _read_calls(
+    folder: Path, repo: Path, tests: bool = False
+) -> Iterator[tuple[str, str | None]]:
+    """Each read Terraform evaluates in *folder*'s .tf, .tf.json and (with *tests*) test
+    files, as its `file:line` and the repo path read, or None when it is not literal."""
+    base = folder.relative_to(repo).as_posix()
+    kinds = ("*.tf", "*.tf.json", *(TEST_FILES if tests else ()))
+    for tf in sorted(path for kind in kinds for path in folder.glob(kind)):
+        text = tf.read_text()
+        code = _code(text)
+        for call in READ_CALL.finditer(code):
+            line = text.count("\n", 0, call.start()) + 1
+            literal = LITERAL.match(text, call.end())
+            if literal and not ARGUMENT_END.match(code, literal.end()):
+                literal = None
+            read = posixpath.normpath(f"{base}/{literal[1]}") if literal else None
+            yield f"{tf.relative_to(repo).as_posix()}:{line}", read
+            if call[1] == "templatefile" and read and (repo / read).is_file():
+                yield from _template_reads(repo, read)
+
+
+def _template_reads(repo: Path, template: str) -> Iterator[tuple[str, None]]:
+    """Each read in a templatefile *template*'s interpolations, as its `file:line`; no
+    `${path.module}` anchors a path there, so the selection cannot follow one."""
+    text = (repo / template).read_text()
+    for call in READ_CALL.finditer(_code(text, template=True)):
+        line = text.count("\n", 0, call.start()) + 1
+        yield f"{template}:{line}", None
+
+
 def _one_root(job: str, count: int) -> str:
     """Why *job*, which applies exactly one root, cannot take *count* of them."""
     return f"{REGISTRY} gives job {job} {count} roots; it applies exactly one"
@@ -41,8 +145,8 @@ def _one_root(job: str, count: int) -> str:
 def problems(repo: Path = REPO_ROOT) -> list[str]:
     """Each way the registry and the .tf directories under infra/ disagree."""
     # Review 2026-12-01 asked for the old ABANDON scan of .tf files: STA-164 reads no
-    # HCL, and this check runs only in Deploy's terraform job, as check-plan does, so
-    # the scan gave no earlier signal than check-plan's on the plan Deploy applies.
+    # HCL for secret versions, and check-plan refuses a lost one from the plan Deploy
+    # applies.
     registry = _registry(repo)
     roots, modules = registry.get("roots", []), registry.get("modules", [])
     dirs = _tf_dirs(repo)
@@ -82,6 +186,19 @@ def problems(repo: Path = REPO_ROOT) -> list[str]:
         for path in gateway
         if not f"{path}/".startswith(GATEWAY)
     ]
+    for entry in roots:
+        found += [
+            f'{where} reads a path other than "${{path.module}}/<literal>", which the'
+            " pre-push selection cannot follow"
+            for where, read in _read_calls(repo / entry.get("path", ""), repo, True)
+            if read is None
+        ]
+    for entry in modules:
+        found += [
+            f"{where} reads a file from a module, which the pre-push selection does not"
+            " follow"
+            for where, _ in _read_calls(repo / entry.get("path", ""), repo)
+        ]
     return found
 
 
@@ -95,11 +212,27 @@ def tested(repo: Path = REPO_ROOT) -> list[str]:
     """Each registry root, applied or exempt, that has a tests/ folder, in order."""
     # Review (Open Code Review), shown invalid: the registry is a reviewed file of the
     # same tree as the Makefile that runs this list, so a root outside infra/ runs only
-    # that tree's own code, and Deploy's `check` refuses it as holding no .tf files.
+    # that tree's own code, as one under infra/ would; contracts-terraform runs `check`
+    # first, which refuses it as holding no .tf files.
     roots = _registry(repo).get("roots", [])
     return [
         entry["path"] for entry in roots if (repo / entry["path"] / "tests").is_dir()
     ]
+
+
+def reads(repo: Path = REPO_ROOT) -> list[str]:
+    """Each repo path a tested root's own .tf reads, so a change to it runs Terraform's
+    tests; a tree with no registry reads none."""
+    if not (repo / REGISTRY).is_file():
+        return []
+    return sorted(
+        {
+            read
+            for root in tested(repo)
+            for _, read in _read_calls(repo / root, repo, tests=True)
+            if read is not None
+        }
+    )
 
 
 def lost_versions(plan: dict[str, Any]) -> list[str]:

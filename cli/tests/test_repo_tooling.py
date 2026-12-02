@@ -41,6 +41,8 @@ HOOK_TOOLING_FILES = (
     "review_receipt.py",
     "suite_lock.py",
     "polling_parser_install.py",
+    "terraform_roots.py",
+    "deploy_decide.py",
     "ssh_keepalive.sh",
 )
 GE_CORE_SRC = Path(__file__).parents[2] / "packages/ge-core/src"
