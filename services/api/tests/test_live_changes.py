@@ -10,9 +10,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 from uuid import uuid4
 
+import pytest
 import sqlalchemy as sa
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from test_trial_stream_invalidation import _FakeListenerConnection, _wait_until
 
@@ -21,6 +24,7 @@ from ge_api.db.tables import (
     JobSubmission,
     UserCredential,
 )
+from ge_api.schemas import UserCredentialUpdate
 from ge_api.services import live_changes
 from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
@@ -61,6 +65,48 @@ def _live_tables() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
         (table, select, tuple(c for c in columns if c not in dropped))
         for table, select, columns in _registry(MIGRATION, "LIVE_TABLES")
     )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"), [("provider", "openai"), ("kind", "oauth_subscription")]
+)
+def test_legacy_credential_identity_writes_wake_display_repair(
+    field: str, value: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The supported PATCH rejects identity edits while old SQL writes wake repair."""
+    with pytest.raises(ValidationError) as invalid:
+        UserCredentialUpdate.model_validate({"label": "renamed_key", field: value})
+    assert [(error["loc"], error["type"]) for error in invalid.value.errors()] == [
+        ((field,), "extra_forbidden")
+    ]
+
+    migrations = MIGRATION.parent
+    upgrade = _registry(migrations / "20261202_credential_display_health.py", "upgrade")
+    operations = Mock()
+    monkeypatch.setitem(upgrade.__globals__, "op", operations)
+    monkeypatch.setattr(upgrade.__globals__["_DISPLAY_HEALTH"], "create", Mock())
+    upgrade()
+    trigger_sql = operations.execute.call_args.args[0]
+    body, trigger = trigger_sql.split("CREATE TRIGGER credential_display_update")
+    updates, condition = trigger.split("ON user_credentials", 1)
+    assert field in updates.split("UPDATE OF ")[1].strip().split(", ")
+    assert f"OLD.{field}" in condition and f"NEW.{field}" in condition
+    assert "IS DISTINCT FROM" in condition
+    assert f"OLD.{field}" in body and f"NEW.{field}" in body
+    assert "pg_notify('ge_live_changes', 'queue:credential-display')" in body
+
+    operations.reset_mock()
+    owner_upgrade = _registry(migrations / "20261122_live_credentials.py", "upgrade")
+    monkeypatch.setitem(owner_upgrade.__globals__, "op", operations)
+    owner_upgrade()
+    owner_function, _, owner_update = [
+        call.args[0] for call in operations.execute.call_args_list
+    ]
+    assert "SELECT 'credentials:' || r.user_id" in owner_function
+    assert "pg_notify('ge_live_changes', subject)" in owner_function
+    # Review, shown invalid: PATCH rejects provider and kind. Direct SQL edits
+    # to those fields use the repair wake, outside the owner notification contract.
+    assert f"OLD.{field}" not in owner_update and f"NEW.{field}" not in owner_update
 
 
 @asynccontextmanager
