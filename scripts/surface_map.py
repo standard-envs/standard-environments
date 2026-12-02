@@ -651,8 +651,7 @@ def read_facts(tree: Path, cache: Path) -> tuple[dict[str, dict[str, Any]], int]
 
 @dataclass(frozen=True)
 class Change:
-    """What moved in one source file: *names* it touched, or none when opaque; a model
-    field also names its *class*, the only part specific enough to match a route."""
+    """A source change's *names*, model *classes* and whether the whole file counts."""
 
     path: str
     names: frozenset[str]
@@ -661,6 +660,7 @@ class Change:
     fields: frozenset[str] = frozenset()
     gone: bool = False
     routes: frozenset[str] = frozenset()
+    whole: bool = False
 
 
 def _without_docstrings(module: ast.Module) -> ast.Module:
@@ -991,7 +991,10 @@ def select(current: SurfaceMap, changes: Iterable[Change]) -> dict[str, dict[str
                 or _nearest(current, aimed, change.path)
             )
             # Importers add to the tests the rules above chose, dropping none.
-            found = {**_importers(current, change.path, change.names, uses), **found}
+            found = {
+                **_importers(current, change.path, change.names, uses, change.whole),
+                **found,
+            }
             if change.gone:
                 found = {**found, **linked(current, change.path)}
         chosen[change.path] = found
@@ -1017,17 +1020,21 @@ def _aimed_at(
 
 
 def _importers(
-    current: SurfaceMap, path: str, names: frozenset[str], uses: Counter[str]
+    current: SurfaceMap,
+    path: str,
+    names: frozenset[str],
+    uses: Counter[str],
+    whole: bool,
 ) -> dict[str, str]:
-    """Tests importing *path* themselves and mentioning a changed name, whatever their
-    three rarest links (#2537); none for scaffolding or a change that names nothing."""
-    if not names or uses[path] >= SCAFFOLD:
+    """Direct test importers mentioning a changed name, or all for a whole-file change;
+    none for scaffolding or a partial change that names nothing."""
+    if (not names and not whole) or uses[path] >= SCAFFOLD:
         return {}
     return {
         test: current.links[test][path]
         for test in current.tests
         # Only the file its own import resolved to, never one a helper reached.
-        if path in current.direct[test] and names & current.words[test]
+        if path in current.direct[test] and (whole or names & current.words[test])
     }
 
 
@@ -1142,7 +1149,7 @@ def _pick(
     current = build(files, [path for path in named if path not in files])
     whole = {path for path in named if not base or path in set(moved)}
     changes = [
-        Change(path, frozenset(), behaves_differently=True)
+        Change(path, frozenset(), behaves_differently=True, whole=True)
         if path in whole
         else change_in(path, _show(tree, str(base), path), _show(tree, "HEAD", path))
         for path in named
