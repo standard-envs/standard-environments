@@ -1278,8 +1278,8 @@ async def test_the_reconcile_wake_counts_waiting_record_work() -> None:
 async def test_the_recovery_pass_queues_expiry_only_under_a_retention_policy(
     monkeypatch: pytest.MonkeyPatch, days: int | None, expiries: int
 ) -> None:
-    """With retention unset, the default, the recovery pass recovers tombstones and
-    queues no expiry work for any indexed record."""
+    """Retention is unset by default, and the recovery pass then runs no expiry
+    statement; a 30-day policy makes it run one."""
     from contextlib import asynccontextmanager
     from types import SimpleNamespace
     from unittest.mock import AsyncMock

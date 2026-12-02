@@ -228,8 +228,9 @@ def expiry_asks(cutoff: datetime, *, names: list[str] | None = None) -> Any:
 
 async def backfill_creation_times(session: AsyncSession, bucket: Any) -> None:
     """Fill legacy NULL times from GCS, retaining failures for the existing retry."""
-    # Review (#3097), shown invalid: batching these rows is a cap no measured incident
-    # needs (Code rule 12), and they last this one backfill pass (Code rule 13).
+    # Review (#3097), shown invalid: a batch size here is a cap no measured incident
+    # needs (Code rule 12), and the rows are held only for this backfill pass
+    # (Code rule 13).
     rows = (
         await session.execute(
             sa.select(GatewayCallRecord.object_name, GatewayCallRecord.user_id).where(
