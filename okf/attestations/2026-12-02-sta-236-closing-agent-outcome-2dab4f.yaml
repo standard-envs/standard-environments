@@ -2,27 +2,27 @@
   by: "claude/sta-236-closing-agent-outcome"
   at: "2026-12-02T07:09:18.529084Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Re-read the generator/replay paragraph (closing.py) and the generate.py paragraph's collect-hook sentences against evals/generator/replay/closing.py, plugin_exec._finish_role and run_plugin's failed-role branch, and Harbor's _run_collect_hooks on harbor-patches#114; the note's other sections were not re-read."
-  details: "closing.py reads HARBOR_AGENT_EXCEPTION: any value withholds triage's report and fails the step as _finish_role does (timeout text held to the real _finish_role by tests/test_eval_closing.py), so after ends the run needing you."
+  details: "closing.py reads HARBOR_AGENT_EXCEPTION: any value withholds triage's report and fails the step as _finish_role does (timeout text held to the real _finish_role by tests/test_eval_closing.py), so after ends the run needing you.\nRetraction: Retracted: only the sections this record's method names were read against the code, so it does not re-verify the whole note; this PR's edit to the note is what the impact check counts (PR #3210 review round 3)."
 - note: "okf/architectures/harbor-fork-chain.md"
   by: "claude/sta-236-closing-agent-outcome"
   at: "2026-12-02T07:19:40.545448Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read Changing the pin, Pin move history and the 2026-12-01/2026-12-02 pin-move sections against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml, uv.lock (only the five harbor/harbor-rewardkit git entries moved) and harbor-patches diff c21d007a..03c7a8d5 (8 files, src/harbor/constants.py and src/harbor/trial/{trial,single_step,multi_step}.py plus tests); test_harbor_pin.py (76 with test_eval_closing.py) and cli/tests/test_dependency_policy.py (33) pass after the move. Remaining sections were not re-read."
-  details: "pin c21d007a -> 03c7a8d5 for harbor-patches#114 (STA-236): collect hooks get HARBOR_AGENT_EXCEPTION"
+  details: "pin c21d007a -> 03c7a8d5 for harbor-patches#114 (STA-236): collect hooks get HARBOR_AGENT_EXCEPTION\nRetraction: Retracted: only the sections this record's method names were read against the code, so it does not re-verify the whole note; this PR's edit to the note is what the impact check counts (PR #3210 review round 3)."
 - note: "okf/architectures/harbor-fork-pin-history.md"
   by: "claude/sta-236-closing-agent-outcome"
   at: "2026-12-02T07:19:40.545448Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read Changing the pin, Pin move history and the 2026-12-01/2026-12-02 pin-move sections against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml, uv.lock (only the five harbor/harbor-rewardkit git entries moved) and harbor-patches diff c21d007a..03c7a8d5 (8 files, src/harbor/constants.py and src/harbor/trial/{trial,single_step,multi_step}.py plus tests); test_harbor_pin.py (76 with test_eval_closing.py) and cli/tests/test_dependency_policy.py (33) pass after the move. Remaining sections were not re-read."
-  details: "pin c21d007a -> 03c7a8d5 for harbor-patches#114 (STA-236): collect hooks get HARBOR_AGENT_EXCEPTION"
+  details: "pin c21d007a -> 03c7a8d5 for harbor-patches#114 (STA-236): collect hooks get HARBOR_AGENT_EXCEPTION\nRetraction: Retracted: only the sections this record's method names were read against the code, so it does not re-verify the whole note; this PR's edit to the note is what the impact check counts (PR #3210 review round 3)."
 - note: "okf/architectures/harbor-fork-pin-history.md"
   by: "claude/sta-236-closing-agent-outcome"
   at: "2026-12-02T08:00:29.500419Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Re-read the #114 bullets of the 2026-12-02 pin move against test_harbor_pin.py::test_pinned_harbor_tells_a_collect_hook_the_agent_error and harbor's single_step._collect_artifacts, multi_step._run_step/_collect_step_artifacts and trial._collect_artifacts_phased/_run_collect_hooks at 03c7a8d5; other sections not re-read."
-  details: "the pin test now runs single- and multi-step trials' own collect pass with and without a recorded error (PR #3210 review round 1)"
+  details: "the pin test now runs single- and multi-step trials' own collect pass with and without a recorded error (PR #3210 review round 1)\nRetraction: Retracted: only the sections this record's method names were read against the code, so it does not re-verify the whole note; this PR's edit to the note is what the impact check counts (PR #3210 review round 3)."

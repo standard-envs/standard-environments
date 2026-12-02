@@ -857,8 +857,9 @@ did not move, and RewardKit is unchanged.
   still runs the hooks and the verifier after such an error; the alert-triage eval's
   `closing.py` reads the variable and files no report, so `after` ends the run needing you.
   Upstream Harbor has nothing like it; the patch is one constant and one argument.
-- `test_pinned_harbor_tells_a_collect_hook_the_agent_error` in
-  `packages/ge-core/tests/test_harbor_pin.py` (Harbor's own single-step `_collect_artifacts` and
-  multi-step `_run_step` collect pass, with and without a recorded error, on a mocked environment) and
+- `test_the_pin_tells_a_collect_hook_the_agent_error` in
+  `packages/ge-core/tests/test_harbor_pin_artifacts.py` (Harbor's own single-step `_collect_artifacts` and
+  multi-step `_run_step` collect pass, on a mocked environment, with no recorded error and with
+  `AgentTimeoutError`, `NonZeroAgentExitCodeError` and `AgentSetupTimeoutError`) and
   `test_the_driver_reads_the_variable_the_pinned_harbor_sets` in
   `packages/plugins/alert-triage/tests/test_eval_closing.py` fail on `c21d007a` and pass on `03c7a8d5`.
