@@ -326,11 +326,12 @@ async def test_refresh_all_publication_run_counts_reconciles_drifted_per_tx(
     from contextlib import asynccontextmanager
 
     d1, d2 = sorted((uuid4(), uuid4()))
-    scan_session = Mock()
-    scan_session.scalar = AsyncMock(return_value=True)
-    scan_session.scalars = AsyncMock(return_value=_Rows([d1, d2]))
-    scan_session.execute = AsyncMock()
-    scan_session.rollback = AsyncMock()
+    lock_conn = Mock()
+    lock_conn.scalar = AsyncMock(return_value=True)
+    lock_conn.scalars = AsyncMock(return_value=_Rows([d1, d2]))
+    lock_conn.execute = AsyncMock()
+    lock_conn.rollback = AsyncMock()
+    lock_conn.commit = AsyncMock()
 
     tx_sessions: list[Mock] = []
     calls: list[list[UUID]] = []
@@ -344,32 +345,38 @@ async def test_refresh_all_publication_run_counts_reconciles_drifted_per_tx(
         publication_ranking, "refresh_publication_run_counts", fake_refresh
     )
 
-    session_iter = iter([scan_session])
-
     @asynccontextmanager
-    async def sessions():
-        """Yield the scan session first, then one fresh session per drifted dataset."""
-        try:
-            yield next(session_iter)
-        except StopIteration:
+    async def connect():
+        """Yield the pinned lock connection for lock, scan, and unlock."""
+        yield lock_conn
+
+    class _SessionMaker:
+        """Minimal bound sessionmaker yielding fresh per-publication write sessions."""
+
+        kw = {"bind": SimpleNamespace(connect=connect)}
+
+        @asynccontextmanager
+        async def __call__(self):
+            """Yield a fresh write session."""
             s = Mock()
             s.commit = AsyncMock()
             tx_sessions.append(s)
             yield s
 
     updated = await publication_ranking.refresh_all_publication_run_counts(
-        sessions  # type: ignore[arg-type]
+        _SessionMaker()  # type: ignore[arg-type]
     )
     assert updated == 2
     assert calls == [[d1], [d2]]
     assert len(tx_sessions) == 2
     assert all(s.commit.await_count == 1 for s in tx_sessions)
-    advisory_sql = _compile(scan_session.scalar.await_args.args[0])
+    advisory_sql = _compile(lock_conn.scalar.await_args.args[0])
     assert "pg_try_advisory_lock" in advisory_sql
-    unlock_sql = _compile(scan_session.execute.await_args.args[0])
+    unlock_sql = _compile(lock_conn.execute.await_args.args[0])
     assert "pg_advisory_unlock" in unlock_sql
-    assert scan_session.rollback.await_count == 2
-    drift_sql = _compile(scan_session.scalars.await_args.args[0])
+    assert lock_conn.rollback.await_count == 1
+    assert lock_conn.commit.await_count == 1
+    drift_sql = _compile(lock_conn.scalars.await_args.args[0])
     assert "FOR UPDATE" not in drift_sql
     assert "IS DISTINCT FROM" in drift_sql
 
@@ -384,22 +391,29 @@ async def test_refresh_all_publication_run_counts_reconciles_drifted_per_tx(
     assert "unnest(" in fork_sql
 
     # When another worker already holds the startup advisory lock, skip immediately.
-    busy_session = Mock()
-    busy_session.scalar = AsyncMock(return_value=False)
-    busy_session.scalars = AsyncMock()
+    busy_conn = Mock()
+    busy_conn.scalar = AsyncMock(return_value=False)
+    busy_conn.scalars = AsyncMock()
+    busy_conn.rollback = AsyncMock()
 
     @asynccontextmanager
-    async def busy_sessions():
-        """Yield a session that fails to acquire the non-blocking advisory lock."""
-        yield busy_session
+    async def busy_connect():
+        """Yield a connection that fails to acquire the non-blocking advisory lock."""
+        yield busy_conn
+
+    class _BusySessionMaker:
+        """Bound sessionmaker whose advisory lock acquisition returns False."""
+
+        kw = {"bind": SimpleNamespace(connect=busy_connect)}
 
     assert (
         await publication_ranking.refresh_all_publication_run_counts(
-            busy_sessions  # type: ignore[arg-type]
+            _BusySessionMaker()  # type: ignore[arg-type]
         )
         == 0
     )
-    busy_session.scalars.assert_not_awaited()
+    busy_conn.scalars.assert_not_awaited()
+    assert busy_conn.rollback.await_count == 1
 
 
 @pytest.mark.asyncio

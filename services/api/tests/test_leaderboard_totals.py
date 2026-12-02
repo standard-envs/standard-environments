@@ -528,6 +528,10 @@ def _drain(monkeypatch, marked: list) -> AsyncMock:
         score_projection, "project_changes", AsyncMock(return_value={FAMILY: {"d1"}})
     )
     monkeypatch.setattr(completed_rounds, "mark_round_registry", AsyncMock())
+    monkeypatch.setattr(
+        "ge_api.services.publication_ranking.refresh_publication_run_counts",
+        AsyncMock(),
+    )
     monkeypatch.setattr(score_projection, "_note_projection", Mock())
     monkeypatch.setattr(
         analyze_stats, "mark_family_boards", AsyncMock(side_effect=marked)
@@ -605,6 +609,10 @@ def _skipping(monkeypatch) -> AsyncMock:
     skipped families' boards names OWNER, holding FAMILY, and SIBLING_OWNER, SIBLING."""
     monkeypatch.setattr(score_projection, "_dequeue", AsyncMock())
     monkeypatch.setattr(completed_rounds, "mark_round_registry", AsyncMock())
+    monkeypatch.setattr(
+        "ge_api.services.publication_ranking.refresh_publication_run_counts",
+        AsyncMock(),
+    )
 
     marked = AsyncMock(return_value={OWNER: {FAMILY}, SIBLING_OWNER: {SIBLING}})
     monkeypatch.setattr(analyze_stats, "mark_family_boards", marked)

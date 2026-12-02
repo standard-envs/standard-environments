@@ -221,40 +221,41 @@ async def refresh_all_publication_run_counts(
     sessions: async_sessionmaker[AsyncSession],
 ) -> int:
     """Reconcile drifted publication counts once at startup, one publication per tx."""
+    bind = sessions.kw.get("bind")
+    if bind is None:
+        raise RuntimeError(
+            "refresh_all_publication_run_counts requires a bound sessionmaker"
+        )
     lock_key = sa.func.hashtext("ge.publication_ranking.startup")
-    async with sessions() as scan_session:
-        # Hold a session advisory lock through repairs so booting workers run once.
-        acquired = await scan_session.scalar(
-            sa.select(sa.func.pg_try_advisory_lock(lock_key))
+    counts = publication_shared_counts_select().subquery("recounted_publications")
+    pub = CanonicalDatasetPublication
+    drift_stmt = (
+        sa.select(pub.dataset_id)
+        .outerjoin(counts, counts.c.dataset_id == pub.dataset_id)
+        .where(
+            sa.or_(
+                pub.signed_in_scored_run_count.is_distinct_from(
+                    sa.func.coalesce(counts.c.signed_in_count, 0)
+                ),
+                pub.public_scored_run_count.is_distinct_from(
+                    sa.func.coalesce(counts.c.public_count, 0)
+                ),
+            )
+        )
+        .order_by(pub.dataset_id.asc())
+    )
+    # Pin one connection through lock, scan, repairs, and unlock.
+    async with bind.connect() as conn:
+        acquired = bool(
+            await conn.scalar(sa.select(sa.func.pg_try_advisory_lock(lock_key)))
         )
         if not acquired:
+            await conn.rollback()
             return 0
         try:
-            counts = publication_shared_counts_select().subquery(
-                "recounted_publications"
-            )
-            pub = CanonicalDatasetPublication
-            drifted = list(
-                (
-                    await scan_session.scalars(
-                        sa.select(pub.dataset_id)
-                        .outerjoin(counts, counts.c.dataset_id == pub.dataset_id)
-                        .where(
-                            sa.or_(
-                                pub.signed_in_scored_run_count.is_distinct_from(
-                                    sa.func.coalesce(counts.c.signed_in_count, 0)
-                                ),
-                                pub.public_scored_run_count.is_distinct_from(
-                                    sa.func.coalesce(counts.c.public_count, 0)
-                                ),
-                            )
-                        )
-                        .order_by(pub.dataset_id.asc())
-                    )
-                ).all()
-            )
-            # End the read transaction before opening per-publication write txs.
-            await scan_session.rollback()
+            drifted = list((await conn.scalars(drift_stmt)).all())
+            # End the read tx while keeping `conn` checked out for the unlock.
+            await conn.rollback()
             updated = 0
             for dataset_id in drifted:
                 async with sessions() as session:
@@ -264,5 +265,5 @@ async def refresh_all_publication_run_counts(
                     await session.commit()
             return updated
         finally:
-            await scan_session.execute(sa.select(sa.func.pg_advisory_unlock(lock_key)))
-            await scan_session.rollback()
+            await conn.execute(sa.select(sa.func.pg_advisory_unlock(lock_key)))
+            await conn.commit()
