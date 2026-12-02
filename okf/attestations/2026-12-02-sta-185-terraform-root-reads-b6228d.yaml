@@ -1,0 +1,14 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "sta-185-terraform-root-reads"
+  at: "2026-12-02T04:01:02.264463Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Read the contracts-terraform paragraph against scripts/run_touched_tests.py contract_targets (terraform_reads(Path.cwd()) with is_relative_to) and scripts/terraform_roots.py reads/_read_calls/READ_CALL/LITERAL: the selection adds the target for each literal path-module read of a tested root, folders below fileset reads included, from the pushed tree, and none without a registry. Other sections not re-read."
+- note: "okf/runbooks/main-vm.md"
+  by: "sta-185-terraform-root-reads"
+  at: "2026-12-02T04:01:03.733682Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Read the Deploy terraform-job check bullet against scripts/terraform_roots.py problems(): it now also fails, naming file:line, on a templatefile or file* call in a registered root whose path is not a literal path-module path and on any such call in a module; roots and modules still come from the directory listing. Other sections not re-read."
