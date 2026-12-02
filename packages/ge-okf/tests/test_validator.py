@@ -1123,8 +1123,11 @@ def test_gitignored_check_parses_nul_separated_ignored_paths(tmp_path, monkeypat
 def test_gitignored_check_judges_each_path_when_one_fails_the_batch(
     tmp_path, monkeypatch
 ):
-    def fake_run(args, input, **_kwargs):
-        paths = [path for path in input.split("\0") if path]
+    def fake_run(args, input=None, **_kwargs):
+        """Answer the git probe and refuse a batch that holds the symlinked path."""
+        if "rev-parse" in args:
+            return subprocess.CompletedProcess(args, 0, "true\n", "")
+        paths = [path for path in (input or "").split("\0") if path]
         if "link/x" in paths and len(paths) > 1:
             return subprocess.CompletedProcess(args, 128, "", "beyond a symbolic link")
         ignored = [path for path in paths if path.startswith(".notes/")]
@@ -1170,3 +1173,53 @@ def test_gitignore_spelling_follows_the_v02_bundle_root_for_a_leading_slash(tmp_
     )
 
     assert spelling == "okf/x.md"
+
+
+def test_lnk007_judges_a_top_level_resource_at_the_repository_root(
+    tmp_path, monkeypatch
+):
+    """Judge a top-level resource at the repository root, where freshness reads it."""
+    monkeypatch.setattr(
+        validator_module,
+        "_git_ignored_paths",
+        lambda root, paths: {path for path in paths if path == "dist/app.py"},
+    )
+    (tmp_path / "okf" / "dist").mkdir(parents=True)
+    (tmp_path / "okf" / "dist" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    okf_dir = _concept(tmp_path, "resource: dist/app.py\n")
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert len(_lnk007(report)) == 1
+
+
+def test_gitignore_spelling_keeps_a_missing_relative_target_in_repo(tmp_path):
+    """Judge a missing target at its first spelling inside the repository."""
+    okf = tmp_path / "okf"
+    okf.mkdir()
+    validator = OKFValidator(repo_root=tmp_path)
+
+    spelling = validator._gitignore_spelling(
+        okf / "concept.md", "../.notes/missing.md", tmp_path
+    )
+
+    assert spelling == ".notes/missing.md"
+
+
+def test_gitignored_check_probes_git_once_when_it_cannot_use_the_repo(
+    tmp_path, monkeypatch
+):
+    """Outside a git checkout, git is probed once rather than once per path."""
+    calls = []
+
+    def fake_run(args, **_kwargs):
+        """Refuse every git call and record its arguments."""
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 128, "", "not a git repository")
+
+    monkeypatch.setattr(validator_module.subprocess, "run", fake_run)
+
+    ignored = validator_module._git_ignored_paths(tmp_path, ["a.md", "b.md", "c.md"])
+
+    assert ignored == set()
+    assert len(calls) == 2
