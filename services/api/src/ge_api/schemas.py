@@ -2633,6 +2633,14 @@ class DatasetDetail(DatasetRead):
     components: list[DatasetComponentRead]
 
 
+class DatasetTaskCountRead(BaseModel):
+    """One member's viewer-scoped run and graded-trial counts."""
+
+    task_id: UUID
+    run_count: int
+    graded_trial_count: int
+
+
 class DatasetTaskRead(BaseModel):
     """One membership row, in corpus order, with the task it names.
 

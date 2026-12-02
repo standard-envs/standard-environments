@@ -130,6 +130,24 @@ export const pipelineRunsArgs = z.strictObject({limit: z.int().positive(), start
 // applies whole commits in order and a campaign's key is rewritten in the commit that changes its rule, so a trailing replica gives a
 // campaign with the key it held at that commit, never later rows under an earlier key. The endpoint's ids filtered rows of this same
 // replica, and an open view was asked again only every 5 s.
+/** One canonical benchmark's members: keyset by ordinal, REST's filters in the query. */
+const canonicalTaskArgs = z.object({
+  datasetId: lowerUuid,
+  after: z.number().int().nonnegative().optional(),
+  limit: z.number().int().min(1).max(500).default(50),
+  q: z.string().trim().min(1).max(200).optional(),
+  domain: z.string().trim().min(1).max(200).optional(),
+  category: z.string().trim().min(1).max(200).optional(),
+}).strict();
+/** The member rows under one benchmark, after the `after` ordinal and matching the filters. */
+const canonicalTaskRows = (args: z.output<typeof canonicalTaskArgs>, keys: string[] | undefined) => {
+  let rows = zql.canonicalDatasetTaskMembers.where('datasetId', args.datasetId);
+  if (args.after !== undefined) rows = rows.where('ordinal', '>', args.after);
+  if (args.q) rows = rows.where('searchText', 'ILIKE', `%${args.q.replace(/[\\%_]/g, '\\$&')}%`);
+  if (args.domain) rows = rows.where('domain', args.domain);
+  if (args.category) rows = rows.where('category', args.category);
+  return keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows;
+};
 export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'datasetPipelines.definitions': pipelineDefinitionsArgs, 'datasetPipelines.definitionCount': viewerArgs,
   'datasetPipelines.runs': pipelineRunsArgs, 'datasetPipelines.runCount': viewerArgs,
@@ -146,6 +164,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'activity.inFlight': viewerArgs, 'activity.inFlightDeltas': viewerArgs, 'activity.launches': viewerArgs,
   'customBenchmarks.get': benchmarkArgs, 'customBenchmarks.community': viewerArgs,
   'datasets.list': viewerArgs, 'datasets.get': datasetArgs,
+  'canonicalBenchmarks.tasks': canonicalTaskArgs, 'canonicalBenchmarks.taskCount': canonicalTaskArgs,
 };
 // Review note (STA-220): mirrors `ACTIVITY_WINDOW_DAYS = 30` in `ge_api/services/activity.py`
 // and `WINDOWS = [7, 30]` in `activity.tsx`; Node cannot share Python constants without a generated JSON artifact.
@@ -334,6 +353,10 @@ export const queries = defineQueries({
         .where(({cmp}) => args.partitionId === null ? cmp('isDefault', true) : cmp('partitionId', args.partitionId));
       return (keys ? page.whereExists('keys', /** One of the viewer's keys. */ held => held.where('key', 'IN', keys)) : page).one();
     }),
+  },
+  canonicalBenchmarks: {
+    tasks: defineQuery(canonicalTaskArgs, /** One member page, with the visible task document. */ ({args, ctx}) => canonicalTaskRows(args, ctx.keys).orderBy('ordinal', 'asc').limit(args.limit + 1).related('document', document => document)),
+    taskCount: defineQuery(canonicalTaskArgs, /** The filtered member total, without the cursor. */ ({args, ctx}) => canonicalTaskRows({...args, after: undefined}, ctx.keys).count()),
   },
   tasks: {
     // A task is read through its stored keys (`task_keys.py`); a client has no keys and keeps what the server synced.

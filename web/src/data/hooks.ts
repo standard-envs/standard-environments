@@ -1,6 +1,6 @@
 "use client";
 
-import { useZeroDataset, useZeroDatasets, useZeroTaskDisplay } from "@/lib/zero-reads";
+import { useZeroCanonicalMemberPage, useZeroDataset, useZeroDatasets, useZeroTaskDisplay, type ZeroCanonicalMember } from "@/lib/zero-reads";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { refusedAccess } from "@/lib/query-client";
 
@@ -802,6 +802,49 @@ export function useDatasetLeaderboard(
   };
 }
 
+/** Map one replica member onto the corpus row the Tasks table renders. */
+function canonicalTaskFromZero(row: ZeroCanonicalMember): datasetApi.CorpusTask {
+  return {
+    id: row.taskId, org: row.org, name: row.name, title: row.title,
+    domain: row.domain ?? null, category: row.category ?? null, difficulty: row.difficulty ?? null,
+    state: row.state as datasetApi.CorpusTask["state"], version: row.version, digest: row.digest,
+    tags: row.tags, appSlugs: row.appSlugs, createdAt: new Date(row.createdAt).toISOString(),
+    provenance: row.provenance as datasetApi.CorpusTask["provenance"],
+    primaryDomainKey: row.primaryDomainKey ?? null, primaryCapabilityKey: row.primaryCapabilityKey ?? null,
+    visibility: row.visibility as datasetApi.CorpusTask["visibility"],
+    isFork: row.forkedFromDigest != null, sourceBenchmark: null, forkOrigin: null,
+  };
+}
+
+/** One canonical benchmark member page: the replica first, REST when it cannot answer. */
+export function useCanonicalTaskPage(
+  devUserId: string,
+  query: datasetApi.CorpusQuery & { readonly after?: number },
+  enabled = true,
+) {
+  const zeroQuery = query.datasetId === undefined ? undefined : {
+    datasetId: query.datasetId, after: query.after, limit: query.limit ?? 50,
+    ...(query.q ? { q: query.q } : {}), ...(query.domain ? { domain: query.domain } : {}),
+    ...(query.category ? { category: query.category } : {}),
+  };
+  const zero = useZeroCanonicalMemberPage(zeroQuery, enabled && zeroQuery !== undefined);
+  const revoked = zero !== undefined && typeof zero === "object" && "zeroReadRevokedAt" in zero;
+  const rest = useCorpusTasks(devUserId, query, enabled && (zero === undefined || revoked));
+  if (zero === ZERO_PENDING) {
+    return { data: undefined, error: null, isPending: true, isPlaceholderData: false, next: null };
+  }
+  if (zero !== undefined && typeof zero === "object" && !("zeroReadRevokedAt" in zero)) {
+    return {
+      data: {
+        items: zero.items.map(canonicalTaskFromZero),
+        total: zero.total, limit: query.limit ?? 50, offset: query.offset ?? 0,
+      },
+      error: null, isPending: false, isPlaceholderData: false, next: zero.next,
+    };
+  }
+  return { ...rest, next: null };
+}
+
 export function useCorpusTasks(
   devUserId: string,
   query: datasetApi.CorpusQuery,
@@ -889,6 +932,23 @@ export function useBenchmarkTaxonomyFacets(
 
 /** One benchmark's membership and grade counts; `live` re-reads them as the viewer's
  *  own runs finish, which is when a grading lands. */
+/** One page's per-task counts; one batched REST read, never one per task. */
+export function useBenchmarkTaskPageCounts(
+  datasetId: string,
+  taskIds: readonly string[],
+  enabled: boolean,
+) {
+  const ids = [...taskIds].sort();
+  return useQuery({
+    queryKey: ["benchmark-task-counts", datasetId, ...ids],
+    queryFn: ({ signal }) => datasetApi.fetchBenchmarkTaskCounts(datasetId, ids, signal),
+    select: (rows) => new Map(rows.map((row) => [row.taskId, row] as const)),
+    enabled: enabled && ids.length > 0,
+    retry: false,
+    staleTime: 30_000,
+  });
+}
+
 export function useBenchmarkTaskNames(
   datasetId: string,
   devUserId: string,

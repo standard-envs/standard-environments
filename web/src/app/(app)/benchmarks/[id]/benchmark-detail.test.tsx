@@ -127,6 +127,10 @@ beforeEach(() => {
   // Membership feeds the Tasks view's per-task run counts, so every scoped
   // render asks for it. Stubbed here so no test reaches the network for it;
   // the blocks that care about its content override this.
+  // The batched page-counts route is newer than this fixture API; the page falls back to the names walk.
+  vi.spyOn(datasetApi, "fetchBenchmarkTaskCounts").mockRejectedValue(
+    new Error("counts route unavailable"),
+  );
   vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
     ids: new Set<string>(),
     names: new Set<string>(),
@@ -1320,7 +1324,7 @@ describe("BenchmarkDetail", () => {
     const user = userEvent.setup();
     renderDetail(APEX_AGENTS_ID);
     expect(await screen.findByRole("button", { name: "5 graded trials" })).toBeInTheDocument();
-    expect(screen.getByLabelText("0 graded trials")).toBeInTheDocument();
+    expect(await screen.findByLabelText("0 graded trials")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Show all graded runs" }));
     await waitFor(() => expect(batch).toHaveBeenCalledWith(expected.map((item) => item.id), 20, expect.anything()));
     expect(screen.getAllByRole("table", { name: "Graded runs" })).toHaveLength(expected.length);
@@ -1481,7 +1485,7 @@ describe("BenchmarkDetail", () => {
   });
 
   it("refreshes zero grade counts and open results on the viewer's run changes without refreshing static queries", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const grades: Run[] = [];
     const detail = vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     const corpus = vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
@@ -1493,11 +1497,12 @@ describe("BenchmarkDetail", () => {
       items: [...grades], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0,
     }]]));
     const mounted = renderDetail(APEX_AGENTS_ID);
+    await act(async () => vi.advanceTimersByTimeAsync(10));
     await vi.waitFor(() => expect(screen.getByLabelText("0 graded trials")).toBeInTheDocument());
 
     grades.push(run());
     await act(async () => vi.advanceTimersByTimeAsync(120_000));
-    expect(screen.getByLabelText("0 graded trials")).toBeInTheDocument();
+    expect(await screen.findByLabelText("0 graded trials")).toBeInTheDocument();
     await act(async () => { emitChange(["user_runs:dev-contributor"]); await vi.advanceTimersByTimeAsync(1); });
     await vi.waitFor(() => expect(screen.getByRole("button", { name: "1 graded trial" })).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "1 graded trial" }));

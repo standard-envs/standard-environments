@@ -46,6 +46,7 @@ from ge_api.schemas import (
     DatasetPage,
     DatasetRead,
     DatasetRoundKey,
+    DatasetTaskCountRead,
     DatasetTaskRead,
     Page,
     RoundCompletionRead,
@@ -78,6 +79,7 @@ from ge_api.services.dataset_reads import (
     get_publication,
     list_publication_tasks,
     list_publications,
+    membership_counts,
     publication_exists,
 )
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
@@ -537,6 +539,31 @@ async def get_round_completion(
         )
 
     return completion_read(await admitted_round_read(principal, plan))
+
+
+@router.get(
+    "/{dataset_id}/tasks/counts",
+    response_model=list[DatasetTaskCountRead],
+    summary="Viewer-scoped counts for named members",
+)
+async def list_dataset_task_counts(
+    principal: CurrentUser,
+    session: DbSession,
+    dataset_id: UUID,
+    task_ids: Annotated[list[UUID] | None, Query()] = None,
+) -> list[DatasetTaskCountRead]:
+    """One batched read for a Tasks page's per-task counts, never one per task."""
+    if not await publication_exists(session, dataset_id):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"no dataset {dataset_id}"
+        )
+    counts = await membership_counts(session, principal, dataset_id, task_ids or [])
+    return [
+        DatasetTaskCountRead(
+            task_id=task_id, run_count=run_count, graded_trial_count=graded
+        )
+        for task_id, (run_count, graded) in counts.items()
+    ]
 
 
 @router.get(

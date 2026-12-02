@@ -1384,6 +1384,30 @@ const datasetMembershipPageWireSchema = z.object({
   offset: z.number().int().nonnegative(),
 });
 
+/** One page's viewer-scoped run and graded-trial counts, batched by task id. */
+export interface BenchmarkTaskCount {
+  readonly taskId: string;
+  readonly runCount: number;
+  readonly gradedTrialCount: number;
+}
+
+/** One batched counts read for the task ids a page is showing. */
+export async function fetchBenchmarkTaskCounts(
+  datasetId: string,
+  taskIds: readonly string[],
+  signal?: AbortSignal,
+): Promise<readonly BenchmarkTaskCount[]> {
+  const params = new URLSearchParams();
+  for (const taskId of taskIds) params.append("task_ids", taskId);
+  const wire = z.array(z.object({
+    task_id: z.string().uuid(), run_count: z.number().int().nonnegative(),
+    graded_trial_count: z.number().int().nonnegative(),
+  })).parse(await datasetJson(`/datasets/${encodeURIComponent(datasetId)}/tasks/counts?${params.toString()}`, signal));
+  return wire.map(/** The page's counts in the app's names. */ (row) => ({
+    taskId: row.task_id, runCount: row.run_count, gradedTrialCount: row.graded_trial_count,
+  }));
+}
+
 /**
  * Every task name in one benchmark, for deciding which trials belong to it.
  *

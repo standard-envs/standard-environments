@@ -10336,6 +10336,31 @@
         "title": "DatasetRoundKey",
         "type": "object"
       },
+      "DatasetTaskCountRead": {
+        "description": "One member's viewer-scoped run and graded-trial counts.",
+        "properties": {
+          "graded_trial_count": {
+            "title": "Graded Trial Count",
+            "type": "integer"
+          },
+          "run_count": {
+            "title": "Run Count",
+            "type": "integer"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "run_count",
+          "graded_trial_count"
+        ],
+        "title": "DatasetTaskCountRead",
+        "type": "object"
+      },
       "DatasetTaskRead": {
         "description": "One membership row, in corpus order, with the task it names.\n\nThe membership facts (`harbor_name`, `bundle_path`, the counts, the\ndimensions) live only on `canonical_dataset_tasks`: they are what the\nconverter observed about this task *as a member of this dataset*, and\nreading them off the task row would be reading a different question's\nanswer.\n\n`task` is nested rather than flattened so the frontend can reuse the\n`TaskRead` parser it already has, and so a field added to `TaskRead` cannot\nsilently collide with a membership column of the same name.",
         "properties": {
@@ -43761,6 +43786,74 @@
           }
         },
         "summary": "A publication's membership, in corpus order",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/datasets/{dataset_id}/tasks/counts": {
+      "get": {
+        "description": "One batched read for a Tasks page's per-task counts, never one per task.",
+        "operationId": "listDatasetTaskCounts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "task_ids",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Task Ids"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DatasetTaskCountRead"
+                  },
+                  "title": "Response Listdatasettaskcounts",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Viewer-scoped counts for named members",
         "tags": [
           "datasets"
         ]
