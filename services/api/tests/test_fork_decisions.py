@@ -164,8 +164,7 @@ async def test_a_stem_whose_first_two_fork_names_are_taken_takes_the_third() -> 
 async def test_a_long_stem_is_cut_so_the_fork_name_fits() -> None:
     """The stem gives up characters so stem plus -fork is 128."""
     chosen = await _free_fork_name(_names([]), "acme", "a" * 200)
-    assert len(chosen) == 128
-    assert chosen.endswith("-fork")
+    assert chosen == "a" * 123 + "-fork"
 
 
 async def test_two_parents_do_not_share_a_fork_name() -> None:
