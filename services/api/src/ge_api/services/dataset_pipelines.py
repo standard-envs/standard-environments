@@ -211,6 +211,7 @@ async def list_definitions(
             .order_by(
                 DatasetPipelineDefinition.catalog_dataset_id,
                 DatasetPipelineDefinition.manifest_path,
+                DatasetPipelineDefinition.definition_id.asc(),
             )
             .limit(limit)
             .offset(offset)

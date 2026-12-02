@@ -111,6 +111,14 @@ function withOrgMembers(rows: Query<'orgs', Schema>) {
 // only about 7,000 account ids fill zero-cache's 256 KiB transform body, and no incident calls for it (Code rule 12).
 /** The account ids a page shows: the identity provider's text, with no maximum, as no incident asks for one (Code rule 12). */
 const personNamesArgs = z.strictObject({userIds: z.array(z.string().min(1)).min(1)});
+/** A bounded definitions window, starting after the previous window's last row. */
+export const pipelineDefinitionsArgs = z.strictObject({limit: z.int().positive(), start: z.strictObject({
+  catalogDatasetId: z.string(), manifestPath: z.string(), definitionId: lowerUuid,
+}).optional()});
+/** A bounded runs window in creation order, with a stable id tie-break. */
+export const pipelineRunsArgs = z.strictObject({limit: z.int().positive(), start: z.strictObject({
+  createdAt: z.number(), runId: lowerUuid,
+}).optional()});
 /** Every query, with its arguments: a verified token and the viewer's stored keys or own id answer each, and none asks the API. */
 // Review finding (keep the old limit of 8 distinct pages a request) does not hold: that limit sized the page list posted to the
 // permission endpoint, which a keyed page query no longer reaches, and it carried no dated incident (Code rule 12). A page query is one of
@@ -120,6 +128,8 @@ const personNamesArgs = z.strictObject({userIds: z.array(z.string().min(1)).min(
 // campaign with the key it held at that commit, never later rows under an earlier key. The endpoint's ids filtered rows of this same
 // replica, and an open view was asked again only every 5 s.
 export const KEYED_QUERIES: Record<string, z.ZodType> = {
+  'datasetPipelines.definitions': pipelineDefinitionsArgs, 'datasetPipelines.definitionCount': viewerArgs,
+  'datasetPipelines.runs': pipelineRunsArgs, 'datasetPipelines.runCount': viewerArgs,
   'runs.list': runListArgs, 'runs.active': runActiveArgs, 'runs.byIds': runByIdsArgs, 'runs.byFamily': runFamilyArgs,
   'jobs.viewport': jobViewportArgs,
   'runGroups.reviewEvents': groupArgs, 'runGroups.forSource': groupListArgs, 'runGroups.idsForSource': groupListArgs,
@@ -211,9 +221,23 @@ function pagedRuns(rows: RunRows, {sort, order, start}: z.output<typeof runListA
   const page = sorted.orderBy('jobId', 'desc').limit(RUN_WINDOW);
   return start ? page.start(start) : page;
 }
-// Every root ends in a match on `ctx.keys`, or the token's own `ctx.userId` (`viewer.generation`), bar `people.names` for any signed-in account.
-// The People directory matches `ownerKey` when the server has keys. A tab's fresh token asks again when its stored list changes.
+// Every root ends in a match on `ctx.keys`, or on the token's own `ctx.userId` (`viewer.generation`), bar `people.names` and `datasetPipelines`, open to any
+// signed-in account. The People directory matches `ownerKey` when the server has keys. A tab's fresh token asks again when its stored list changes.
 export const queries = defineQueries({
+  datasetPipelines: {
+    definitions: defineQuery(pipelineDefinitionsArgs, /** Active catalog rows, available to every signed-in account as REST is. */ ({args}) => {
+      const rows = zql.datasetPipelineDefinitions.where('active', true).orderBy('catalogDatasetId', 'asc')
+        .orderBy('manifestPath', 'asc').orderBy('definitionId', 'asc').limit(args.limit);
+      return args.start ? rows.start(args.start) : rows;
+    }),
+    definitionCount: defineQuery(viewerArgs, /** Count active definitions without replicating all their rows. */ () =>
+      zql.datasetPipelineDefinitions.where('active', true).count()),
+    runs: defineQuery(pipelineRunsArgs, /** Publication runs, available to every signed-in account as REST is. */ ({args}) => {
+      const rows = zql.datasetPipelineRuns.orderBy('createdAt', 'desc').orderBy('runId', 'asc').limit(args.limit);
+      return args.start ? rows.start(args.start) : rows;
+    }),
+    runCount: defineQuery(viewerArgs, /** Count every publication run without replicating its fields. */ () => zql.datasetPipelineRuns.count()),
+  },
   analyzeBoards: {
     // Every part of one stored Analyze board, which the page assembles into the document.
     // A board is read through its stored keys (`board_keys.py`); a client has no keys and keeps what the server synced.

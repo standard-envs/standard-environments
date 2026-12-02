@@ -478,14 +478,16 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'people.names', args: {userIds: [ACCOUNT]}},
     {name: 'organizations.named', args: {}}, {name: 'organizations.github', args: {}}, {name: 'githubOrganizations.own', args: {}},
     {name: 'people.accounts', args: {}}, {name: 'people.invitations', args: {}}, {name: 'people.state', args: {}},
+    {name: 'datasetPipelines.definitions', args: {limit: 50}}, {name: 'datasetPipelines.definitionCount', args: {}},
+    {name: 'datasetPipelines.runs', args: {limit: 25}}, {name: 'datasetPipelines.runCount', args: {}},
     {name: 'customBenchmarks.get', args: {benchmarkId}}, {name: 'customBenchmarks.community', args: {}}];
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
   // The own run-group list uses the viewer's own key. The reads below need no permission keys.
   // The People directory filters `owner_key` itself; that test is above, not an EXISTS on a key table.
   const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'repoSources.own', 'people.names',
-    'vault.credentials', 'vault.options',
-    'organizations.named', 'organizations.github', 'githubOrganizations.own',
-    'people.accounts', 'people.invitations', 'people.state'];
+    'vault.credentials', 'vault.options', 'organizations.named', 'organizations.github', 'githubOrganizations.own',
+    'people.accounts', 'people.invitations', 'people.state',
+    'datasetPipelines.definitions', 'datasetPipelines.definitionCount', 'datasetPipelines.runs', 'datasetPipelines.runCount'];
   const expected = /** The keys each query opens to while the stored list is *held*. */ (held: string[]) =>
     asked.map(query => noKeys.includes(query.name) ? [] : [query.name === 'runGroups.ownForSource' ? [`user:${ACCOUNT}`] : held]);
   const kept = ['audience:public', `user:${ACCOUNT}`];
@@ -835,4 +837,15 @@ test('a signed-out body over the limit is refused before it is parsed', async ()
 test('a signed-in request cannot name a public query', async () => {
   const response = await handleRequest(request('publicBenchmark.page', {}));
   assert.equal(response.status, 400);
+});
+
+/** Pipeline lists have REST's signed-in audience; neither an anonymous nor a deactivated account can open them. */
+test('pipeline windows and counts require a current signed-in account without an admin-only key', async () => {
+  for (const [name, args] of [['datasetPipelines.definitions', {limit: 50}], ['datasetPipelines.runs', {limit: 25}],
+    ['datasetPipelines.definitionCount', {}], ['datasetPipelines.runCount', {}]] as const) {
+    assert.equal((await handleRequest(request(name, args, ''), unread)).status, 401, `${name} anonymous`);
+    assert.equal((await handleRequest(request(name, args), {secret: SECRET, held: async () => ({keys: [], role: ''})})).status, 401, `${name} deactivated`);
+    assert.equal((await handleRequest(request(name, args), {secret: SECRET, held: async () => ({keys: ['audience:public'], role: 'contributor'})})).status, 200, `${name} contributor`);
+    assert.equal((await handleRequest(request(name, args), {secret: SECRET, held: async () => ({keys: ['audience:evidence'], role: 'admin'})})).status, 200, `${name} admin`);
+  }
 });
