@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -15,10 +16,18 @@ from ge_api.db.tables import (
     ComputePrice,
     ComputeUsageAttempt,
     ComputeUsageClose,
+    JobSubmission,
 )
 from ge_core.metering.payer import PAYER_RULE_VERSION, AttemptOutcome, Payer
 from ge_core.metering.usage import AmountKind, UsageSource
-from ge_worker.metering import Launch, record_close, record_launch
+from ge_core.ports.runner import RunStatus
+from ge_worker.metering import (
+    Launch,
+    close_job_attempts,
+    close_terminal_attempts,
+    record_close,
+    record_launch,
+)
 from ge_worker.usage_allocate import write_estimates
 
 PG = postgresql.dialect()
@@ -27,7 +36,12 @@ LAUNCH_AT = datetime(2026, 10, 15, 18, 0, tzinfo=UTC)
 
 
 def _price_orm(
-    sku: str, unit: str, price: str, region: str = "us-east1"
+    sku: str,
+    unit: str,
+    price: str,
+    region: str = "us-east1",
+    *,
+    effective_from: date = AUG,
 ) -> ComputePrice:
     """One `ComputePrice` ORM row for a mock session."""
     return ComputePrice(
@@ -37,8 +51,10 @@ def _price_orm(
         region=region,
         unit=unit,
         unit_price=Decimal(price),
-        effective_from=AUG,
-        recorded_at=datetime(2026, 8, 1, tzinfo=UTC),
+        effective_from=effective_from,
+        recorded_at=datetime(
+            effective_from.year, effective_from.month, effective_from.day, tzinfo=UTC
+        ),
     )
 
 
@@ -88,8 +104,13 @@ class _FakeSession:
 
     prices: list[ComputePrice] = field(default_factory=list)
     markup: ComputeMarkup | None = None
+    markups: list[ComputeMarkup] = field(default_factory=list)
     closed_months: list[str] = field(default_factory=list)
     attempts: dict[str, ComputeUsageAttempt] = field(default_factory=dict)
+    jobs: list[JobSubmission] = field(default_factory=list)
+    open_attempts_by_job: dict[str, list[ComputeUsageAttempt]] = field(
+        default_factory=dict
+    )
     pending_rows: list[tuple[ComputeUsageAttempt, ComputeUsageClose]] = field(
         default_factory=list
     )
@@ -99,6 +120,12 @@ class _FakeSession:
         default_factory=list
     )
     selects: list[str] = field(default_factory=list)
+    select_params: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+
+    @asynccontextmanager
+    async def begin_nested(self):  # noqa: ANN201
+        """No-op savepoint context manager matching `AsyncSession.begin_nested`."""
+        yield
 
     def _compile(self, stmt: Any) -> tuple[str, dict[str, Any]]:
         """Compile *stmt* under the PostgreSQL dialect and return `(sql, params)`."""
@@ -122,6 +149,7 @@ class _FakeSession:
                 self.inserts.append((table, sql, bound))
             return _ExecuteResult([])
         self.selects.append(sql)
+        self.select_params.append((sql, bound))
         if "FROM compute_usage_attempts" in sql:
             return _ExecuteResult(self.pending_rows)
         return _ExecuteResult([])
@@ -137,7 +165,16 @@ class _FakeSession:
             self.closed_ids.add(attempt_id)
             return attempt_id
         self.selects.append(sql)
+        self.select_params.append((sql, bound))
         if "FROM compute_markups" in sql:
+            if self.markups:
+                on = bound.get("effective_from_1")
+                eligible = [
+                    m for m in self.markups if on is None or m.effective_from <= on
+                ]
+                if not eligible:
+                    return None
+                return max(eligible, key=lambda m: m.effective_from)
             return self.markup
         if "FROM compute_usage_attempts" in sql:
             key = bound.get("attempt_key_1")
@@ -159,10 +196,18 @@ class _FakeSession:
             self.bulk_inserts.append((table, sql, rows))
             return _ScalarsResult([uuid4() for _ in rows])
         self.selects.append(sql)
+        self.select_params.append((sql, bound))
         if "FROM compute_prices" in sql:
-            return _ScalarsResult(self.prices)
+            on = bound.get("effective_from_1")
+            rows = [p for p in self.prices if on is None or p.effective_from <= on]
+            return _ScalarsResult(rows)
         if "FROM compute_month_closes" in sql:
             return _ScalarsResult(self.closed_months)
+        if "FROM job_submissions" in sql:
+            return _ScalarsResult(self.jobs)
+        if "FROM compute_usage_attempts" in sql:
+            subject_id = str(bound.get("subject_id_1", ""))
+            return _ScalarsResult(self.open_attempts_by_job.get(subject_id, []))
         return _ScalarsResult([])
 
 
@@ -186,6 +231,8 @@ def _batch_launch(**overrides: Any) -> Launch:
 
 def _attempt_orm(
     *,
+    attempt_key: str = "ge-job-agent",
+    subject_id: str | None = None,
     lane: str = "gcpbatch",
     cost_rate: Decimal | None = None,
     charge_rate: Decimal | None = None,
@@ -196,13 +243,13 @@ def _attempt_orm(
     """One recorded attempt ORM row ready for `record_close` or `write_estimates`."""
     return ComputeUsageAttempt(
         attempt_id=uuid4(),
-        attempt_key="ge-job-agent",
+        attempt_key=attempt_key,
         source=UsageSource.LIVE,
         user_id=user_id,
         feature="harbor_run",
         lane=lane,
         subject_kind="job" if lane != "cloudrun" else "analysis",
-        subject_id=str(uuid4()),
+        subject_id=subject_id or str(uuid4()),
         machine_type="n2-standard-4" if lane != "cloudrun" else None,
         vcpus=Decimal(4) if lane != "cloudrun" else Decimal(2),
         memory_mib=16384 if lane != "cloudrun" else 8192,
@@ -440,3 +487,137 @@ async def test_write_estimates_prefers_stored_rate_and_backfills_legacy_attempts
         BASE_PRICES[1].price_id,
         BASE_PRICES[3].price_id,
     ]
+
+
+async def test_record_launch_uses_pacific_bill_day_across_utc_midnight() -> None:
+    """A launch at 01:00 UTC uses the prior America/Los_Angeles date for rates."""
+    oct_15 = date(2026, 10, 15)
+    oct_16 = date(2026, 10, 16)
+    prices = [
+        _price_orm(
+            "N2 Instance Core running in Americas",
+            "hour",
+            "0.36",
+            effective_from=oct_15,
+        ),
+        _price_orm(
+            "N2 Instance Ram running in Americas",
+            "gibibyte hour",
+            "0.036",
+            effective_from=oct_15,
+        ),
+        _price_orm(
+            "N2 Instance Core running in Americas",
+            "hour",
+            "0.72",
+            effective_from=oct_16,
+        ),
+        _price_orm(
+            "N2 Instance Ram running in Americas",
+            "gibibyte hour",
+            "0.072",
+            effective_from=oct_16,
+        ),
+    ]
+    markups = [
+        ComputeMarkup(
+            markup_id=uuid4(), multiplier=Decimal("2.0"), effective_from=oct_15
+        ),
+        ComputeMarkup(
+            markup_id=uuid4(), multiplier=Decimal("3.0"), effective_from=oct_16
+        ),
+    ]
+    session = _FakeSession(prices=prices, markups=markups)
+    await record_launch(
+        session,  # type: ignore[arg-type]
+        _batch_launch(started_at=datetime(2026, 10, 16, 1, 0, tzinfo=UTC)),
+    )
+
+    _, _, params = session.inserts[0]
+    assert params["cost_micros_per_second"] == Decimal("560")
+    assert params["charge_micros_per_second"] == Decimal("1120")
+    price_dates = [
+        bound["effective_from_1"]
+        for sql, bound in session.select_params
+        if "FROM compute_prices" in sql
+    ]
+    markup_dates = [
+        bound["effective_from_1"]
+        for sql, bound in session.select_params
+        if "FROM compute_markups" in sql
+    ]
+    assert price_dates == [oct_15]
+    assert markup_dates == [oct_15]
+
+
+async def test_record_launch_keeps_charge_rate_null_without_markup() -> None:
+    """A priced launch with no markup row stores cost rate and leaves charge NULL."""
+    session = _FakeSession(prices=BASE_PRICES, markup=None)
+    await record_launch(session, _batch_launch())  # type: ignore[arg-type]
+
+    _, _, params = session.inserts[0]
+    assert params["cost_micros_per_second"] == Decimal("560")
+    assert params["charge_micros_per_second"] is None
+    assert any("FROM compute_markups" in s for s in session.selects)
+
+
+async def test_close_sweep_queries_closed_months_once() -> None:
+    """Multi-attempt job closes and terminal sweeps read closed months once."""
+    end = LAUNCH_AT + timedelta(seconds=120)
+    job_a = JobSubmission(
+        job_id=uuid4(), status=RunStatus.SUCCEEDED, finished_at=end, failure_reason=None
+    )
+    job_b = JobSubmission(
+        job_id=uuid4(), status=RunStatus.SUCCEEDED, finished_at=end, failure_reason=None
+    )
+    attempts = [
+        _attempt_orm(
+            attempt_key=f"ge-{label}",
+            subject_id=str(job.job_id),
+            cost_rate=Decimal("10000"),
+        )
+        for job, label in ((job_a, "a1"), (job_a, "a2"), (job_b, "b1"), (job_b, "b2"))
+    ]
+
+    async def no_report(_job: JobSubmission | None = None) -> None:
+        """Return no provider report so launch-to-terminal timing applies."""
+        return None
+
+    sweep_session = _FakeSession(
+        jobs=[job_a, job_b],
+        attempts={a.attempt_key: a for a in attempts},
+        open_attempts_by_job={
+            str(job_a.job_id): attempts[:2],
+            str(job_b.job_id): attempts[2:],
+        },
+        closed_months=["2026-10"],
+    )
+    assert (
+        await close_terminal_attempts(
+            sweep_session,  # type: ignore[arg-type]
+            no_report,
+            end,
+        )
+        == 2
+    )
+    assert sum("compute_month_closes" in s for s in sweep_session.selects) == 1
+    assert len(_estimate_rows(sweep_session)) == 4
+    assert all(
+        rows[0]["booked_month"] == "2026-11"
+        for _, rows in _estimate_rows(sweep_session)
+    )
+
+    job_session = _FakeSession(
+        attempts={a.attempt_key: a for a in attempts[:2]},
+        open_attempts_by_job={str(job_a.job_id): attempts[:2]},
+        closed_months=["2026-10"],
+    )
+    await close_job_attempts(
+        job_session,  # type: ignore[arg-type]
+        job_a,
+        RunStatus.SUCCEEDED,
+        no_report,
+        end,
+    )
+    assert sum("compute_month_closes" in s for s in job_session.selects) == 1
+    assert len(_estimate_rows(job_session)) == 2

@@ -172,12 +172,24 @@ async def insert_estimate_amounts(
     return len(added.all())
 
 
+async def _closed_months(
+    session: AsyncSession, from_month: str | None = None
+) -> frozenset[str]:
+    """Invoice months already closed, optionally filtered from *from_month* onward."""
+    stmt = sa.select(ComputeMonthClose.invoice_month)
+    if from_month is not None:
+        stmt = stmt.where(ComputeMonthClose.invoice_month >= from_month)
+    return frozenset(await session.scalars(stmt))
+
+
 async def _record_estimate(
     session: AsyncSession,
     attempt: ComputeUsageAttempt,
     payer: Payer,
     running_at: datetime | None,
     ended_at: datetime,
+    *,
+    closed_months: Container[str] | None = None,
 ) -> None:
     """Write *attempt*'s pre-markup cost estimate from its fixed launch rate."""
     if attempt.cost_micros_per_second is None:
@@ -195,12 +207,10 @@ async def _record_estimate(
     # to 5 min and close_month holds across BigQuery; blocking record_close would stall
     # job terminal acks behind billing. close_month and month_lines never read estimate
     # rows, and no reader filters kind='estimate' by booked_month.
-    closed = set(
-        await session.scalars(
-            sa.select(ComputeMonthClose.invoice_month).where(
-                ComputeMonthClose.invoice_month >= start_month
-            )
-        )
+    closed = (
+        await _closed_months(session, start_month)
+        if closed_months is None
+        else closed_months
     )
     row = estimate_amount_row(
         attempt.attempt_id,
@@ -292,6 +302,7 @@ async def record_close(
     execution_name: str | None = None,
     approximations: tuple[str, ...] = (),
     usage: Mapping[str, Any] | None = None,
+    closed_months: Container[str] | None = None,
 ) -> bool:
     """Close *attempt_key* once and write its estimate from its launch rate;
     False when the attempt was never recorded."""
@@ -327,7 +338,14 @@ async def record_close(
     # Review note (PR 3162): live close estimate writes are covered by mock unit tests
     # in test_metering_shadow_charges.py; DB-backed tests are barred by Tests rule 9.
     if closed_id is not None:
-        await _record_estimate(session, attempt, payer, running_at, ended_at)
+        await _record_estimate(
+            session,
+            attempt,
+            payer,
+            running_at,
+            ended_at,
+            closed_months=closed_months,
+        )
     if usage:
         await _record_measurement(session, attempt, PhaseUsage.model_validate(usage))
     return True
@@ -554,12 +572,21 @@ async def close_job_attempts(
     now: datetime,
     *,
     final: bool = False,
+    closed_months: Container[str] | None = None,
 ) -> None:
     """`_close_job_attempts` in a savepoint; a failure is logged and rolled back to it,
     never raised into the job's terminal ack (the books never fail a job)."""
     try:
         async with session.begin_nested():
-            await _close_job_attempts(session, job, status, metadata, now, final=final)
+            await _close_job_attempts(
+                session,
+                job,
+                status,
+                metadata,
+                now,
+                final=final,
+                closed_months=closed_months,
+            )
     except Exception:  # noqa: BLE001 -- the sweep retries what this pass could not close
         logger.warning("usage close failed for %s", job.job_id, exc_info=True)
 
@@ -572,6 +599,7 @@ async def _close_job_attempts(
     now: datetime,
     *,
     final: bool = False,
+    closed_months: Container[str] | None = None,
 ) -> None:
     """At job terminal, close every attempt of *job* still open (KTD4).
 
@@ -602,6 +630,11 @@ async def _close_job_attempts(
             logger.warning("phase report unavailable for %s; sweep closes", job.job_id)
             return
         report, unavailable = None, ("report_unavailable",)
+    if closed_months is None:
+        priced = [a for a in open_attempts if a.cost_micros_per_second is not None]
+        if priced:
+            earliest = min(month_of(a.started_at.astimezone(BILL_DAY)) for a in priced)
+            closed_months = await _closed_months(session, earliest)
     phases = _phase_records(report)
     outcome = JOB_OUTCOMES[status]
     for attempt in open_attempts:
@@ -635,6 +668,7 @@ async def _close_job_attempts(
             machine_type=record.get("machine_type") if record else None,
             approximations=approximations,
             usage=record.get("usage") if record else None,
+            closed_months=closed_months,
         )
 
 
@@ -662,6 +696,9 @@ async def close_terminal_attempts(
             .order_by(JobSubmission.job_id)
         )
     ).all()
+    if not jobs:
+        return 0
+    closed_months = await _closed_months(session)
     for job in jobs:
         await close_job_attempts(
             session,
@@ -670,6 +707,7 @@ async def close_terminal_attempts(
             partial(metadata, job),
             job.finished_at or now,
             final=True,
+            closed_months=closed_months,
         )
     return len(jobs)
 
@@ -803,11 +841,18 @@ async def _close_cloud_run(
                     ),
                 )
             )
-            for key in stranded.all():
-                await record_close(
-                    session, key, running_at=None, ended_at=now(),
-                    outcome=AttemptOutcome.NEVER_STARTED,
-                )  # fmt: skip
+            stranded_keys = stranded.all()
+            if stranded_keys:
+                closed_months = await _closed_months(session)
+                for key in stranded_keys:
+                    await record_close(
+                        session,
+                        key,
+                        running_at=None,
+                        ended_at=now(),
+                        outcome=AttemptOutcome.NEVER_STARTED,
+                        closed_months=closed_months,
+                    )
         await session.commit()
 
 
