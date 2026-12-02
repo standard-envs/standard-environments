@@ -100,6 +100,7 @@ from ge_core.ports.runner import (
     RuntimeState,
     SettledPlacement,
 )
+from ge_core.retry_policy import retry_policy_row
 from ge_core.runner_bootstrap import CODE_STORE_ENV, CODE_WHEELS_ENV
 from ge_core.runner_code import CodeBundleUnavailable, CodeWheel, RunnerCode
 from ge_core.runner_contract import (
@@ -1191,6 +1192,35 @@ async def test_an_agent_phase_with_no_agent_output_settles_without_a_grader(
     )
     assert (await h.runner.status(handle)).status is RunStatus.SUCCEEDED
     assert len(h.batch.requests) == 1
+
+
+async def test_an_agent_phase_whose_collection_failed_ends_as_a_platform_failure(
+    tmp_path: Path,
+) -> None:
+    """An agent phase whose trial recorded a failed artifact collection (a full boot
+    disk, trial 3a9217b9) fails the job at the agent phase and places no grader."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    usage = PhaseUsage(trials=1, trials_with_failed_collection=1)
+    await h.named.write(
+        usage_object(spec.job_id, BatchPhase.AGENT), usage.model_dump_json().encode()
+    )
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+
+    assert handle.status is RunStatus.FAILED
+    assert (
+        handle.failure_stage,
+        handle.failure_reason,
+        handle.failure_retryable,
+    ) == ("agent", "artifact_collection_failed", False)
+    assert _typed(handle).grader is None
+    assert len(h.batch.requests) == 1
+    row = retry_policy_row("artifact_collection_failed", "agent")
+    assert row is not None and not row.automatic
 
 
 @pytest.mark.parametrize(

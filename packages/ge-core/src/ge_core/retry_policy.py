@@ -359,6 +359,11 @@ RETRY_POLICY_REGISTRY: dict[str, RetryPolicyRow] = {
     "grader_lowered_limit_failure": RetryPolicyRow(
         SystemErrorKind.CAPACITY_UNAVAILABLE, frozenset({"grader"}), automatic=True
     ),
+    # A Batch agent phase whose artifact copy failed (a full boot disk, 2026-12-01,
+    # trial 3a9217b9) cannot be graded; a rerun on a disk that size would likely fail.
+    "artifact_collection_failed": RetryPolicyRow(
+        SystemErrorKind.PLATFORM_FAILURE, frozenset({"agent"}), automatic=False
+    ),
 }
 
 

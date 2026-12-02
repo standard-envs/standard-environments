@@ -14,7 +14,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
-from ge_core.harbor.regrade_policy import agent_outputs_recorded
+from ge_core.harbor.regrade_policy import agent_outputs_recorded, collection_failed
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +47,8 @@ class PhaseUsage(BaseModel):
     #: recording no agent output, by the rule Regrade applies.
     trials: int | None = None
     trials_without_agent_output: int = 0
+    #: Trials whose artifacts manifest records a failed copy (`collection_failed`).
+    trials_with_failed_collection: int = 0
     disk_used_gib: int | None = None
     disk_total_gib: int | None = None
     #: The container limits trials ran under; None is the task's declaration.
@@ -113,6 +115,14 @@ def agent_output_counts(job_output: Path) -> tuple[int, int]:
                 recorded
             )
     return trials, without
+
+
+def failed_collection_count(job_output: Path) -> int:
+    """Trials under Harbor's *job_output* whose artifacts manifest records a failed
+    copy, such as a boot disk that filled while `/app` was collected (3a9217b9)."""
+    return sum(
+        collection_failed(result.parent) for result in job_output.glob("*/result.json")
+    )
 
 
 async def _output(args: list[str]) -> str:

@@ -54,6 +54,7 @@ from ge_core.gcp_batch.usage import (
     PhaseUsage,
     UsageSampler,
     agent_output_counts,
+    failed_collection_count,
     verifier_timeouts,
 )
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
@@ -645,6 +646,7 @@ async def run_phase(
         measured.trials, measured.trials_without_agent_output = agent_output_counts(
             harbor_job
         )
+        measured.trials_with_failed_collection = failed_collection_count(harbor_job)
         try:
             await named.write(
                 usage_object(job_id, phase), measured.model_dump_json().encode()

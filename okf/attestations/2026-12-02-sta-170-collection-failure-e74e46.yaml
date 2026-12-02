@@ -1,0 +1,7 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-170-collection-failure"
+  at: "2026-12-02T21:05:56.134469Z"
+  kind: reread
+  status: pass
+  method: "Read the new 'A failed artifact collection fails the agent phase' section and the 'no agent output' section above it against gcp_batch_runner.py (the agent-phase branch after _no_agent_output, ARTIFACT_COLLECTION_FAILED), usage.py (PhaseUsage.trials_with_failed_collection, failed_collection_count), regrade_policy.collection_failed, retry_policy's artifact_collection_failed row and metering/payer.py's PLATFORM_FAILURE row; Harbor's artifact_handler._collect_artifact and regrade.py's failed-row refusal at pin 03c7a8d5. The rest of the note was not re-read."
+  details: "New section: an agent phase whose trial records a failed artifact copy fails the job at stage agent with artifact_collection_failed (platform_failure, operator retry only), places no grader, and its compute is the platform's."

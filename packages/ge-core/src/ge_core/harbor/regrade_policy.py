@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from pathlib import PurePosixPath
 from typing import Any
@@ -233,6 +234,26 @@ def artifact_manifests[P: TaskPath](trial_dir: P) -> dict[str, P]:
         if name and manifest.is_file():
             found[f"steps/{name}/artifacts/manifest.json"] = manifest
     return found
+
+
+def collection_failed(trial_dir: TaskPath) -> bool:
+    """True when a destination's latest artifacts-manifest row says its copy failed,
+    which Harbor's regrade refuses; an unreadable manifest does not count as failed."""
+    for manifest in artifact_manifests(trial_dir).values():
+        try:
+            rows = json.loads(manifest.read_bytes())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(rows, list):
+            continue
+        latest = {
+            row.get("destination"): row.get("status")
+            for row in rows
+            if isinstance(row, Mapping)
+        }
+        if "failed" in latest.values():
+            return True
+    return False
 
 
 def recorded_state_paths(payload: Mapping[str, Any]) -> tuple[str, ...]:

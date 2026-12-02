@@ -193,6 +193,8 @@ BATCH_JOB_FAILED = "batch_job_failed"
 #: A grader under limits lowered to its measured peak that was OOM-killed, timed out
 #: or went unwatched: its grade is not kept and its output regrades.
 GRADER_LOWERED_LIMIT_FAILURE = "grader_lowered_limit_failure"
+#: An agent phase whose trial records a failed artifact copy no grader can replay.
+ARTIFACT_COLLECTION_FAILED = "artifact_collection_failed"
 #: A capacity expiry while the group's own decision was globally paced (180):
 #: the worker's KTD11 blanket non-retryable rule carves out this one reason.
 CAPACITY_UNAVAILABLE_QUOTA_PACED = "capacity_unavailable_quota_paced"
@@ -4219,6 +4221,17 @@ class GcpBatchRunner:
                 # agent's own records, with Harbor's exception, are the job's result.
                 typed = typed.model_copy(update={"settled_at_agent": True})
                 return await self._terminal(typed, RunStatus.SUCCEEDED, None)
+            if record.usage is not None and record.usage.trials_with_failed_collection:
+                # Harbor's regrade refuses a record whose copy failed, so the agent
+                # phase fails as the platform's instead of placing a grader that can't.
+                typed = _with_record(typed, record.model_copy(update={"state": FAILED}))
+                return await self._terminal(
+                    typed,
+                    RunStatus.FAILED,
+                    "artifact collection failed in the agent phase (a full boot disk "
+                    "or a copy error; see the trial's artifacts manifest)",
+                    failure=(BatchPhase.AGENT.value, ARTIFACT_COLLECTION_FAILED, False),
+                )
             typed = await self._release(typed, BatchPhase.AGENT)
             typed = await self._advance_to_grader(typed)
             await self._write_handle(typed)

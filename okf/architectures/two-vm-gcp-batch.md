@@ -422,6 +422,28 @@ there that carries rewards or agent output is marked `batch_grader_incomplete` a
 not scored, and so is one where no record, the trial's own or any step's, carries an
 `exception_type` that is nonblank once trimmed.
 
+## A failed artifact collection fails the agent phase (2026-12-02, STA-170)
+
+Harbor treats artifact collection as best effort. A copy that errors, such as a full
+boot disk while `/app` is copied (2026-12-01, trial 3a9217b9), only writes a `failed`
+row to the trial's artifacts manifest, and the phase still exits 0. Harbor's regrade
+refuses such a record ("collection failed in the source trial"). Each phase's
+`usage.json` now counts the trials where any destination's latest row is `failed`,
+reading the trial's own manifest and each step's (`trials_with_failed_collection`,
+counted by `usage.failed_collection_count` with `regrade_policy.collection_failed`).
+When a split job's agent phase has such a trial and the no-agent-output rule above did
+not settle it, the adapter places no grader VM, marks the agent phase FAILED and fails
+the job at stage `agent` with `artifact_collection_failed`. That reason's retry-policy
+row is `platform_failure` and not automatic, because a rerun on a disk of the same size
+would most likely fail the same way. Only an operator's Retry failed reruns it. The
+`platform_failure` kind also makes the platform pay for the attempt's compute
+(`metering/payer.py`). A job graded in place was graded on its VM and is unchanged.
+The local lanes are unchanged too, since they grade in the same trial that collected
+the files.
+No `usage.json`, or one from a VM without the count, keeps the grader hand-off.
+Before this, the job reached the grader and failed there as `batch_grader_incomplete`
+(`verifier_not_scored`), with no sign that the agent phase had lost its files.
+
 ## Grader-Only Regrade of a Foreign Job's Output (ticket 182)
 
 A run-group retry for a `capacity_unavailable` failure in the grader phase

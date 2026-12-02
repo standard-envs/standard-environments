@@ -14,6 +14,13 @@ it("reads a stored reason code as its sentence", () => {
     );
   });
 
+  /** A Batch agent phase whose artifact copy failed reads as its own failure. */
+it("names an agent phase whose files could not be copied off its machine", () => {
+    expect(failureReasonSentence("artifact_collection_failed")).toBe(
+      "The agent finished, but its files could not be copied off its machine, so no grader could score them.",
+    );
+  });
+
   /** An unknown reason still says the run failed. */
 it("still says the run failed for a code the registry does not hold", () => {
     expect(failureReasonSentence("a_new_code")).toBe(
