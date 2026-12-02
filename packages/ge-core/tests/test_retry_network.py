@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import stat
 import subprocess
 from pathlib import Path
@@ -159,6 +160,38 @@ def test_output_of_a_failed_try_is_shown_when_it_streams(
     done, _, _ = _run(tmp_path, stubs, 1, SEEN[1], "--stream")
 
     assert done.stdout == "partial 1\nresult\n"
+
+
+def test_a_failed_scratch_dir_runs_the_streamed_command_once_with_its_status(
+    tmp_path: Path, stubs: Path
+) -> None:
+    """With no temp dir for the stderr copy, the command runs once, bare, and its
+    own exit status survives."""
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "mktemp").symlink_to(shutil.which("false") or "/usr/bin/false")
+    state = tmp_path / "state"
+    state.mkdir()
+    env = {
+        **os.environ,
+        "PATH": f"{fake}:{stubs}:{os.environ['PATH']}",
+        "STATE": str(state),
+        "FLAKY_FAILS": "9",
+        "FLAKY_ERROR": SEEN[0],
+        "FLAKY_CODE": "7",
+    }
+
+    done = subprocess.run(
+        ["bash", str(RETRY), "--stream", "flaky"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert done.returncode == 7
+    assert (state / "tries").read_text().strip() == "1"
+    assert "::warning title=Network retry::no scratch directory" in done.stderr
 
 
 def test_a_command_that_does_not_exist_keeps_its_own_failure(tmp_path: Path) -> None:

@@ -17,7 +17,12 @@ fi
 (($#)) || { echo "usage: retry_network.sh [--stream] <command> [args...]" >&2; exit 2; }
 
 if "$stream"; then
-  work="$(mktemp -d)"
+  # With no scratch dir there is nowhere to read stderr back from: run the command once,
+  # as it ran before the helper, so its own exit status stands.
+  if ! work="$(mktemp -d)"; then
+    echo "::warning title=Network retry::no scratch directory; $1 runs once, without retries" >&2
+    exec "$@"
+  fi
   trap 'rm -rf "$work"' EXIT
   exec 4>&1
 fi
