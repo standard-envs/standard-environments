@@ -970,8 +970,10 @@ leaves the rest for the next start. Every published dataset has a rounds header 
 (`backfill_dataset_headers` runs first). A benchmark with no board row yet is skipped, and is
 stored whole once a drain's `mark_family_boards` returns it (a setup or a `/rounds` change).
 A failure is logged per owner and the pass goes on; it logs
-`leaderboard totals backfill owners= stored= ms=`. The migration to these columns empties the
-table, which nothing read, so the first start pass after it refills every owner.
+`leaderboard totals backfill owners= stored= ms=`, then raises the first failure, so
+`project_queued` arms its one retry, which stores only the owners still without rows. The
+migration to these columns empties the table, which nothing read, so the first start pass
+after it refills every owner.
 
 ## Tool names, judges and sectors (2026-11-04)
 

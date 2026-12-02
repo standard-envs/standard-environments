@@ -387,6 +387,7 @@ async def backfill_task_totals(sessions: async_sessionmaker[AsyncSession]) -> in
         stored = await stored_owners(session, owners)
         pending = [owner for owner in owners if owner not in stored]
     done = 0
+    failed: Exception | None = None
     for owner in pending:
         try:
             async with sessions() as session, session.begin():
@@ -395,6 +396,7 @@ async def backfill_task_totals(sessions: async_sessionmaker[AsyncSession]) -> in
                     await store_owner_totals(session, owner, None)
                     done += 1
         except Exception as exc:
+            failed = failed or exc
             logger.warning(
                 "leaderboard totals backfill failed kind=%s owner=%s creator=%s "
                 "type=%s error=%s",
@@ -408,4 +410,8 @@ async def backfill_task_totals(sessions: async_sessionmaker[AsyncSession]) -> in
         done,
         (time.monotonic() - started) * 1000,
     )
+    # A failed owner fails the pass once the rest are stored, so `project_queued`
+    # arms its retry, which stores only the owners still without rows.
+    if failed is not None:
+        raise failed
     return done

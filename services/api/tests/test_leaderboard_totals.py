@@ -441,7 +441,7 @@ def _sessions(owners: set, stored: set, fail: tuple | None = None):
 
 async def test_the_start_pass_stores_each_unstored_owner_whole(monkeypatch):
     """Each board owner with no totals is stored whole under its owner lock; one
-    already stored is skipped, and one that fails leaves the rest to go on."""
+    already stored is skipped, and one that fails fails the pass after the rest."""
     first, second, third = sorted([uuid4(), uuid4(), uuid4()])
     owners = {("benchmark", first), ("benchmark", second), ("benchmark", third)}
     sessions, log, stored_owners, store, lock = _sessions(
@@ -462,7 +462,8 @@ async def test_the_start_pass_stores_each_unstored_owner_whole(monkeypatch):
     monkeypatch.setattr(leaderboard_totals, "store_owner_totals", store)
     monkeypatch.setattr(leaderboard_totals, "lock_owners", lock)
 
-    assert await leaderboard_totals.backfill_task_totals(sessions) == 1
+    with pytest.raises(RuntimeError, match="boom"):
+        await leaderboard_totals.backfill_task_totals(sessions)
     assert log == {"locked": [first, third], "stored": [("benchmark", third, "")]}
 
 
