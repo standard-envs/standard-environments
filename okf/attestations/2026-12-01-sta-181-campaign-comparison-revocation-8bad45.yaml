@@ -19,3 +19,10 @@
   status: pass
   method: "Read campaign comparison refusal lifetime and scope against the two-campaign test."
   details: "Authorizing the second campaign preserves the first campaign\u2019s outstanding refusal."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-181-campaign-comparison-revocation"
+  at: "2026-12-02T01:05:23.657199Z"
+  kind: reread
+  status: pass
+  method: "Read the withdrawal and reopen paragraphs against the revised scope key and regression cases."
+  details: "Check that a continuing marker and a separate withdrawal each start a fresh scope."

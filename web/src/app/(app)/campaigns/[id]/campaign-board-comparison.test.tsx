@@ -250,8 +250,11 @@ describe("refreshing the comparison", () => {
 });
 
 describe("losing access", () => {
-  /** Reopening without a marker must read again even if the query cache normally retains the old board. */
-  it("drops prior viewer fields and standings across reopening with the same cache", async () => {
+  /** Reopening requires fresh authorization with and without a continuing Zero marker. */
+  it.each([
+    { marker: "cleared", remains: false },
+    { marker: "present", remains: true },
+  ])("hides prior authorization on reopen with the marker $marker", async ({ remains }) => {
     zero.tiles = [finished(0, 1)];
     const read = vi.spyOn(campaignsApi, "fetchCampaign").mockResolvedValue(campaign({ viewerCanEnd: true }));
     const comparison = vi.spyOn(campaignsApi, "fetchCampaignComparison").mockResolvedValueOnce({
@@ -259,42 +262,47 @@ describe("losing access", () => {
     });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
     /** Open either board instance over the same retained queries. */
-    const board = () => (
+    const board = (open: boolean) => (
       <QueryClientProvider client={client}>
-        <CampaignBoard campaignId={ID} duplicateOf={null} />
+        {open ? <CampaignBoard campaignId={ID} duplicateOf={null} /> : null}
       </QueryClientProvider>
     );
-    const { rerender, unmount } = render(board());
+    const { rerender } = render(board(true));
     expect(await screen.findByText("openai/previous")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "End campaign" })).toBeInTheDocument();
 
-    const withdrawn = deferred<Campaign>();
-    read.mockReturnValueOnce(withdrawn.promise);
     zero.campaign = { zeroReadRevokedAt: 100 };
-    rerender(board());
-    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
-    unmount();
+    comparison.mockResolvedValueOnce({ rows: [run("previous scope", 1, 0.65)], outsideTrials: 0 });
+    rerender(board(true));
+    expect(await screen.findByText("openai/previous scope")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "End campaign" })).toBeInTheDocument();
+    rerender(board(false));
 
-    zero.campaign = undefined;
+    if (!remains) zero.campaign = undefined;
     const freshCampaign = deferred<Campaign>();
     const freshStandings = deferred<campaignsApi.CampaignComparison>();
     read.mockReturnValueOnce(freshCampaign.promise);
     comparison.mockReturnValueOnce(freshStandings.promise);
-    render(board());
+    rerender(board(true));
     await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
     expect(screen.queryByRole("button", { name: "End campaign" })).toBeNull();
     expect(screen.queryByText("openai/previous")).toBeNull();
+    expect(screen.queryByText("openai/previous scope")).toBeNull();
 
     freshCampaign.resolve(campaign());
-    await waitFor(() => expect(comparison).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(comparison).toHaveBeenCalledTimes(3));
     expect(screen.queryByText("openai/previous")).toBeNull();
+    expect(screen.queryByText("openai/previous scope")).toBeNull();
     freshStandings.resolve({ rows: [run("fresh", 1, 0.6)], outsideTrials: 0 });
     expect(await screen.findByText("openai/fresh")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "End campaign" })).toBeNull();
   });
 
-  /** Returning Zero data separates withdrawals even if the clock gave them the same value. */
-  it("reauthorizes a second withdrawal carrying the same timestamp", async () => {
+  /** Equal timestamps can mark separate withdrawals on one read or on different reads. */
+  it.each([
+    { read: "campaign", returnCampaign: true },
+    { read: "comparison", returnCampaign: false },
+  ] as const)("reauthorizes a second $read withdrawal carrying the same timestamp", async ({ read, returnCampaign }) => {
     const { redraw } = renderBoard(campaign({ viewerCanEnd: true }), [finished(0, 1)], [run("previous", 1, 0.5)]);
     expect(await screen.findByText("openai/previous")).toBeInTheDocument();
 
@@ -307,11 +315,13 @@ describe("losing access", () => {
     expect(await screen.findByText("openai/first authorization")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "End campaign" })).toBeInTheDocument();
 
-    zero.campaign = { status: "open" };
-    redraw();
+    if (returnCampaign) {
+      zero.campaign = { status: "open" };
+      redraw();
+    }
     const fresh = deferred<Campaign>();
     vi.mocked(campaignsApi.fetchCampaign).mockReturnValueOnce(fresh.promise);
-    zero.campaign = { zeroReadRevokedAt: marker };
+    zero[read] = { zeroReadRevokedAt: marker };
     redraw();
 
     expect(screen.queryByRole("button", { name: "End campaign" })).toBeNull();

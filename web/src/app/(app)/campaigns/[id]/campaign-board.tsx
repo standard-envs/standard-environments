@@ -151,21 +151,22 @@ export function CampaignBoard({
   const liveTiles = useZeroCampaignTasks(campaignId, true);
   const liveComparison = useZeroCampaignComparison(campaignId, true);
   const live = Array.isArray(liveTiles);
+  // The client assigns a distinct useId to each mount at the same position.
   const boardInstance = useId();
   const markers = [revokedAt(liveCampaign), revokedAt(liveTiles), revokedAt(liveComparison)];
   const observedRevocation = markers.some(marker => marker !== undefined);
   const [authorization, setAuthorization] = useState({
     userId: identity.userId, campaignId, markers: [undefined, undefined, undefined] as typeof markers,
-    sequence: 0, revocation: undefined as string | undefined,
+    sequence: 0, withdrawn: false,
   });
   const sameBoard = authorization.userId === identity.userId && authorization.campaignId === campaignId;
+  // Each read reports its own withdrawal. Another read can withdraw after REST authorized the first.
   const newWithdrawal = markers.some((marker, index) => marker !== undefined && (!sameBoard || marker !== authorization.markers[index]));
   const sequence = authorization.sequence + Number(newWithdrawal);
-  const priorRevocation = sameBoard ? authorization.revocation : undefined;
-  // Equal timestamps can mark successive withdrawals. Reopening the board starts a separate scope.
-  const revoked = newWithdrawal ? `${boardInstance}:${sequence}` : priorRevocation;
+  const withdrawn = newWithdrawal || (sameBoard && authorization.withdrawn);
+  const revoked = withdrawn ? `${boardInstance}:${sequence}` : undefined;
   if (!sameBoard || markers.some((marker, index) => marker !== authorization.markers[index])) {
-    setAuthorization({ userId: identity.userId, campaignId, markers, sequence, revocation: revoked });
+    setAuthorization({ userId: identity.userId, campaignId, markers, sequence, withdrawn });
   }
   // A new key starts a fresh authorized read even when the old key has a request in flight.
   const stored = useCampaign(identity.userId, campaignId, revoked);
