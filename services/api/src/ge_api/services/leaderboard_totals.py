@@ -320,7 +320,7 @@ async def store_owner_totals(
     scope = await owner_scope(session, owner)
     if scope is None:
         return
-    slots: list[Family | None] = [None] if families is None else sorted(families)
+    slots: list[Family | None] = [None] if families is None else [*sorted(families)]
     for slot in slots:
         narrowed = scope if slot is None else family_slots(scope, slot)
         totals = totals_select(keyed_evidence(group_evidence(narrowed)), owner)
