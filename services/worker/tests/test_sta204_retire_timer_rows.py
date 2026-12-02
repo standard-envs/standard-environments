@@ -204,6 +204,7 @@ async def test_reconcile_steps_isolate_individual_recovery_failures(
     service.reconcile_remote_lanes.side_effect = lambda: ran.append("remote_lanes") or 3
     service.reconcile_campaigns_residual.return_value = 0
     service.close_usage_attempts.return_value = 0
+    service.maintain_activity_counts.return_value = 0
     service.relaunch_review_runners.return_value = 0
     client = AsyncMock()
     client.list_workflows = lambda _query: _empty_iter()
@@ -340,6 +341,7 @@ async def test_slow_human_reviews_runs_after_gateway_image_and_remote_steps(
     service.reconcile_remote_lanes.side_effect = _make_fast("remote_lanes", 3)
     service.reconcile_campaigns_residual.return_value = 0
     service.close_usage_attempts.return_value = 0
+    service.maintain_activity_counts.return_value = 0
     service.relaunch_review_runners.return_value = 0
 
     client = AsyncMock()
