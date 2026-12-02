@@ -153,6 +153,8 @@ def _fake_cli(
     writes: Mapping[str, str],
     exit_code: int = 0,
     tokens: int = 100,
+    say: str | None = None,
+    stderr: str = "stderr says why",
 ) -> Path:
     """A `codex` for role *name*: it records its argv, env and HOME files in
     `seen-<name>.json`, writes *writes* to its report (`symlink:<path>` links)."""
@@ -162,6 +164,14 @@ def _fake_cli(
         "type": "turn.completed",
         "usage": {"input_tokens": tokens, "cached_input_tokens": 0, "output_tokens": 1},
     }
+    said_event = (
+        {
+            "type": "item.completed",
+            "item": {"id": "i1", "type": "agent_message", "text": say},
+        }
+        if say is not None
+        else None
+    )
     binary.write_text(
         f"#!{sys.executable}\n"
         "import json, os, sys\n"
@@ -184,9 +194,10 @@ def _fake_cli(
         "        os.symlink(text[len('symlink:'):], target)\n"
         "    else:\n"
         "        target.write_text(text)\n"
-        f"print(json.dumps({event!r}))\n"
-        "print('stderr says why', file=sys.stderr)\n"
-        f"sys.exit({exit_code})\n"
+        + (f"print(json.dumps({said_event!r}), flush=True)\n" if said_event else "")
+        + f"print(json.dumps({event!r}))\n"
+        + f"print({stderr!r}, file=sys.stderr)\n"
+        + f"sys.exit({exit_code})\n"
     )
     binary.chmod(0o755)
     return binary
@@ -1332,3 +1343,31 @@ async def test_a_report_holding_the_served_key_is_refused(tmp_path: Path) -> Non
     assert ran.result.error is not None
     assert "gw-key-reviewer" not in ran.result.error
     assert ran.seen["second"] is None
+
+
+async def test_a_served_key_printed_live_is_masked_in_the_live_relay(
+    tmp_path: Path,
+) -> None:
+    """A served role's key printed to stdout or stderr is redacted in the live relay."""
+    from ge_core.live_relay import LiveRelayReader, plugin_live_prefix
+
+    behaviors = _behaviors(
+        first={
+            "say": "reviewer key gw-key-reviewer",
+            "stderr": "err gw-key-reviewer",
+        }
+    )
+
+    ran = await _run(tmp_path, roles=SERVED_ROLES, behaviors=behaviors, traces=True)
+
+    assert ran.result.error is None
+    analysis_id = next((ran.bucket / "plugin-runs").iterdir()).name
+    store = LocalNamedObjectStore(ran.bucket)
+    reader = LiveRelayReader(store, prefix=plugin_live_prefix(analysis_id))
+    assert "first" in await reader.trials()
+    stdout_steps, _ = await reader.steps("first", after_sequence=0, after_step=0)
+    stderr_steps, _ = await reader.steps("first-stderr", after_sequence=0, after_step=0)
+    out_text = json.dumps(stdout_steps)
+    err_text = json.dumps(stderr_steps)
+    assert "reviewer key" in out_text and "gw-key-reviewer" not in out_text
+    assert "err " in err_text and "gw-key-reviewer" not in err_text

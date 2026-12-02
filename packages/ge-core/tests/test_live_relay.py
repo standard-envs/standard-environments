@@ -994,13 +994,13 @@ async def test_create_only_plugin_prefix_streams_without_overwrites(
     triage = _trial(source_out, "triage")
     _publish_step(triage, 1, message="step 1")
     push = LiveRelayPush(store, prefix=prefix, create_only=True)
-    assert await push.sync(source_out) == 2  # batch 1 + initial meta.json
+    assert await push.sync(source_out) == 3  # batch 1 + initial meta.json + marker
 
     _publish_step(triage, 2, message="step 2")
     executor = _trial(source_out, "executor")
     _publish_step(executor, 1, message="exec 1")
-    # Second sync writes new batches + executor meta without overwriting anything.
-    assert await push.sync(source_out) == 3
+    # Second sync writes new batches + executor meta + marker without overwrites.
+    assert await push.sync(source_out) == 4
 
     reader = LiveRelayReader(store, prefix=prefix)
     assert await reader.trials() == ["executor", "triage"]
@@ -1011,3 +1011,28 @@ async def test_create_only_plugin_prefix_streams_without_overwrites(
     )
     assert [s["step_id"] for s in exec_steps] == [1] and exec_seq == 1
     assert await reader.meta("triage") is not None
+
+
+async def test_create_only_channel_discovery_is_not_hidden_by_many_batches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Create-only discovery lists per-channel markers instead of batch objects, so a
+    chatty channel past `MAX_DISCOVERY_NAMES` never hides other channels."""
+    from ge_core import live_relay
+    from ge_core.live_relay import plugin_live_prefix
+
+    monkeypatch.setattr(live_relay, "MAX_DISCOVERY_NAMES", 4)
+    prefix = plugin_live_prefix(uuid4())
+    store = _CreateOnlyStore(tmp_path / "bucket")
+    source_out = tmp_path / "vm" / "live"
+    noisy = _trial(source_out, "a-stderr")
+    quiet = _trial(source_out, "z-stdout")
+    push = LiveRelayPush(store, prefix=prefix, create_only=True)
+    for step in range(1, 7):
+        _publish_step(noisy, step, message=f"err {step}")
+        await push.sync(source_out)
+    _publish_step(quiet, 1, message="stdout 1")
+    await push.sync(source_out)
+
+    reader = LiveRelayReader(store, prefix=prefix)
+    assert await reader.trials() == ["a-stderr", "z-stdout"]

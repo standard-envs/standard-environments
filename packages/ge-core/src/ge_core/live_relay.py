@@ -50,6 +50,9 @@ MAX_BATCHES_PER_READ = 64
 MAX_READ_BYTES = 32 * 1024 * 1024
 MAX_DISCOVERY_NAMES = 4096
 TRIAL_INDEX_NAME = "trials.json"
+#: Create-only per-channel discovery markers (`-trials/<channel>`): `-` (ASCII 45)
+#: never matches `_TRIAL_NAME` and sorts before every `[A-Za-z0-9]` channel's batches.
+TRIAL_MARKERS_PREFIX = "-trials/"
 #: 450: a fresh push finding the store already past sequence 0 writes this
 #: before its own batches -- no local steps.jsonl record ever holds it.
 _BOUNDARY_BATCH = (
@@ -156,6 +159,7 @@ class LiveRelayPush:
         self._trials: dict[str, _TrialPushState] = {}
         self._log_digest: str | None = None
         self._indexed: tuple[str, ...] = ()
+        self._marked: set[str] = set()
 
     async def sync(
         self,
@@ -176,7 +180,16 @@ class LiveRelayPush:
                 continue
             live.append(name)
             written += await self._sync_trial(name, trial)
-        if not self._create_only and tuple(live) != self._indexed and live:
+        if self._create_only:
+            for name in live:
+                if name in self._marked:
+                    continue
+                marker = f"{self._prefix}{TRIAL_MARKERS_PREFIX}{name}"
+                if not await self._store.exists(marker):
+                    await self._store.write(marker, b"")
+                    written += 1
+                self._marked.add(name)
+        elif tuple(live) != self._indexed and live:
             # The pull discovers trials from this index, not from listing the
             # whole prefix on every poll.
             await self._store.write(
@@ -310,8 +323,14 @@ class LiveRelayReader:
                     )
         except (NamedObjectMissing, ValueError):
             pass
+        markers_prefix = f"{self._prefix}{TRIAL_MARKERS_PREFIX}"
         found: set[str] = set()
         async for name in self._store.names(self._prefix, limit=MAX_DISCOVERY_NAMES):
+            if name.startswith(markers_prefix):
+                trial = name[len(markers_prefix) :]
+                if "/" not in trial and _TRIAL_NAME.fullmatch(trial):
+                    found.add(trial)
+                continue
             trial, separator, _ = name[len(self._prefix) :].partition("/")
             if separator and _TRIAL_NAME.fullmatch(trial):
                 found.add(trial)

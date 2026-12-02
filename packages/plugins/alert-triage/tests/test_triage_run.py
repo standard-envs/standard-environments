@@ -414,3 +414,73 @@ def test_triage_streams_replacement_messages_when_middleware_shrinks_history(tmp
     assert "step-1" in out and "step-2" in out
     assert "summary-of-prior" in out and "step-after-summary" in out
     assert [m.content for m in result["messages"]] == ["summary-of-prior", "step-after-summary"]
+
+
+def test_run_triage_streams_the_built_triage_graph(tmp_path, capsys):
+    """`_run_triage` exercises the real `build_triage_agent` graph and checkpointer via `astream`."""
+    from alert_triage.targets import load_target
+    from alert_triage.triage.graph import build_triage_agent, triage_input
+    from at_support import GRAPH
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.messages import ToolMessage
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    class Scripted(GenericFakeChatModel):
+        """A fake chat model that accepts tool bindings and yields scripted replies."""
+
+        def bind_tools(self, tools, **kwargs):
+            """Return this model unchanged so LangGraph can bind triage tools."""
+            return self
+
+    decision_args = {
+        "verdict": "already_fixed",
+        "severity": "low",
+        "level": "L0",
+        "signals": ["alert state closed"],
+        "packages": [],
+        "affected": [],
+        "reason": "Alert closed.",
+    }
+    grader_reply = AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": "GraderResponse",
+                "args": {
+                    "result": "satisfied",
+                    "explanation": "All pass.",
+                    "criteria": [{"name": n, "passed": True} for n in ("sources", "locked_copies", "level", "plan")],
+                },
+                "id": "grade-1",
+            }
+        ],
+    )
+    model_replies = [
+        AIMessage(
+            content="",
+            tool_calls=[{"name": "record_decision", "args": decision_args, "id": "c1"}],
+        ),
+        AIMessage(content="Triage complete."),
+    ]
+    run_dir = tmp_path / "out"
+    run_dir.mkdir()
+    agent = build_triage_agent(
+        model=Scripted(messages=iter(model_replies)),
+        grader=Scripted(messages=iter([grader_reply])),
+        tools=[],
+        repo_dir=GRAPH,
+        agent_dir=GRAPH,
+        run_dir=run_dir,
+        target=load_target(GRAPH / "targets/general-environments.toml"),
+        checkpointer=InMemorySaver(),
+        max_turns=10,
+    )
+    payload = triage_input("GE API not ready [RESOLVED]", GRAPH)
+    messages = asyncio.run(
+        triage_run._run_triage(agent, payload, config={"configurable": {"thread_id": "t1"}, "recursion_limit": 20})
+    )
+    out = capsys.readouterr().out
+    assert "triage |" in out
+    assert "record_decision" in out and "Triage complete." in out
+    assert any(getattr(m, "content", "") == "Triage complete." for m in messages)
+    assert any(isinstance(m, ToolMessage) and m.tool_call_id == "c1" for m in messages)

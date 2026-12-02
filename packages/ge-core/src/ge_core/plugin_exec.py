@@ -1784,13 +1784,36 @@ async def _run_role(
         pre_material += credential_material(one.secret, signin=False)
     listing = listing_row(route.cli)
 
+    signin_path = (
+        home / listing.signin_file
+        if signin is not None
+        and listing is not None
+        and listing.signin_file is not None
+        else None
+    )
+    cached_stat: tuple[int, int, int, int] | None = None
+    cached_material: tuple[str, ...] = pre_material
+
     def _current_material() -> tuple[str, ...]:
-        """Pre-run credentials plus any sign-in rotated mid-run."""
-        if signin is not None and listing is not None:
-            current = rotated_signin(listing, home, signin)
-            if current is not None:
-                return pre_material + credential_material(current, signin=True)
-        return pre_material
+        """Pre-run credentials plus any sign-in rotated mid-run (stat-cached)."""
+        nonlocal cached_stat, cached_material
+        if signin is None or listing is None or signin_path is None:
+            return pre_material
+        try:
+            info = signin_path.lstat()
+        except OSError:
+            return cached_material
+        key = (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size)
+        if key == cached_stat:
+            return cached_material
+        current = rotated_signin(listing, home, signin)
+        cached_stat = key
+        cached_material = (
+            pre_material + credential_material(current, signin=True)
+            if current is not None
+            else pre_material
+        )
+        return cached_material
 
     def _live_scrub(text: str) -> str:
         """Mask live output with pre-run credentials and any sign-in rotated mid-run."""
