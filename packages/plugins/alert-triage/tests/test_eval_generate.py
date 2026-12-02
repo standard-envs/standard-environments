@@ -360,9 +360,9 @@ def test_a_gcp_template_mail_writes_case_ref_policy_and_logger() -> None:
 def test_main_waits_on_the_trust_directory_and_the_sidecar_has_no_health_check() -> None:
     """start.sh watches the trust directory for create and moved_to under the bundle's own deadline, then copies
     the certificate; the sidecar image has no HEALTHCHECK and compose does not wait on service_healthy."""
-    # Review (local, 2026-12-02), not changed: this fails if the health check, the file watch, or the borrowed
-    # deadline comes back. It does not execute the shell. That handshake ran against the generated sidecar
-    # (READY 4 ms after it served). A stub inotifywait would re-test the shell, which this test does not own.
+    # Review (STA-234), not changed: this fails if the health check, the file watch, or the borrowed deadline
+    # returns. It does not execute the shell. A stub inotifywait would re-test the shell, which this test does
+    # not own, and a new test has to finish in under a second.
     bundle = tomllib.loads(generate.BUNDLE.read_text(encoding="utf-8"))
     trust = generate.sidecar.TRUST
     script = generate.start_sh(bundle)
