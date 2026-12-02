@@ -849,3 +849,35 @@ test('pipeline windows and counts require a current signed-in account without an
     assert.equal((await handleRequest(request(name, args), {secret: SECRET, held: async () => ({keys: ['audience:evidence'], role: 'admin'})})).status, 200, `${name} admin`);
   }
 });
+
+for (const [name, start, invalidCursors] of [
+  ['datasetPipelines.definitions', {catalogDatasetId: 'Alpha', manifestPath: 'dataset.toml', definitionId: taskId}, [
+    {catalogDatasetId: 'Alpha', manifestPath: 'dataset.toml'},
+    {catalogDatasetId: 'Alpha', manifestPath: 'dataset.toml', definitionId: 'not-a-uuid'},
+    {catalogDatasetId: 7, manifestPath: 'dataset.toml', definitionId: taskId},
+    {catalogDatasetId: 'Alpha', manifestPath: 7, definitionId: taskId},
+  ]],
+  ['datasetPipelines.runs', {createdAt: 1000, runId: taskId}, [
+    {createdAt: 1000}, {createdAt: 1000, runId: 'not-a-uuid'}, {createdAt: '1000', runId: taskId},
+  ]],
+] as const) {
+  /** Malformed window arguments must be refused before consulting the signed-in viewer's permissions. */
+  test(`${name} rejects malformed windows before permission lookup`, async () => {
+    let permissionReads = 0;
+    const access: Access = {secret: SECRET, held: /** Detect any permission lookup for malformed arguments. */ async () => {
+      permissionReads += 1;
+      throw new Error('malformed window reached permission lookup');
+    }};
+    const bad = [
+      {}, {limit: 0}, {limit: -1}, {limit: 1.5}, {limit: '25'}, {limit: 25, unexpected: true},
+      {limit: 25, start: null}, {limit: 25, start: {}}, {limit: 25, start: {...start, unexpected: true}},
+      ...invalidCursors.map(/** Supply each malformed cursor in an otherwise valid window. */ cursor => ({limit: 25, start: cursor})),
+    ];
+    for (const args of bad) {
+      const response = await handleRequest(request(name, args), access);
+      const label = `${name} ${JSON.stringify(args)}`;
+      assert.equal(permissionReads, 0, `${label} must not read permissions`);
+      assert.equal(response.status, 400, label);
+    }
+  });
+}

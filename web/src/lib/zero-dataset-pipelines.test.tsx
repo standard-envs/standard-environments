@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { ZERO_PENDING } from "./zero-connection";
+import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
 import { ZeroReadProvider, useZeroDatasetPipelineDefinitions, useZeroDatasetPipelineRuns } from "./zero-reads";
 import { connectTo, resetSync, sync } from "./zero-reads.test-support";
 
@@ -86,18 +86,33 @@ it("falls back on disconnect and waits for fresh count and window after reconnec
   expect(hook.result.current).toMatchObject({ items: [{ status: "succeeded" }] });
 });
 
-it("keeps waiting without a deadline and recovers an unchanged prefix after a partial resync", async () => {
+it("uses one live prefix and one page at deep offsets", async () => {
   prepare();
-  const hook = renderHook(() => useZeroDatasetPipelineDefinitions({ limit: 2, offset: 2 }, true), { wrapper: Wrapper });
+  const hook = renderHook(() => useZeroDatasetPipelineDefinitions({ limit: 25, offset: 2475 }, true), { wrapper: Wrapper });
   await waitFor(() => expect(sync.listeners).toHaveLength(2));
-  vi.useFakeTimers();
+  expect(sync.queries[1]).toEqual({ kind: "definitions", args: { limit: 2475, start: undefined } });
+  const prefix = Array.from({ length: 2475 }, (_, index) => definition(index + 1));
+  act(() => { sync.listeners[0](2500, "complete"); sync.listeners[1](prefix, "complete"); });
+  expect(sync.queries).toHaveLength(3);
+  expect(sync.queries[2]).toEqual({ kind: "definitions", args: { limit: 25, start: {
+    catalogDatasetId: "Dataset 2475", manifestPath: "dataset.toml", definitionId: id(2475),
+  } } });
+  act(() => sync.listeners[2]([definition(2476)], "complete"));
+  expect(hook.result.current).toMatchObject({ offset: 2475, total: 2500, items: [{ definitionId: id(2476) }] });
+});
+
+it("falls back after a stalled read and recovers an unchanged prefix after a partial resync", async () => {
+  prepare();
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
-    await act(async () => vi.advanceTimersByTimeAsync(60_000));
-    expect(hook.result.current).toBe(ZERO_PENDING);
+    const hook = renderHook(() => useZeroDatasetPipelineDefinitions({ limit: 2, offset: 2 }, true), { wrapper: Wrapper });
+    await waitFor(() => expect(sync.listeners).toHaveLength(2));
+    await act(async () => vi.advanceTimersByTimeAsync(ZERO_WAIT_DEADLINE_MS));
+    expect(hook.result.current).toBeUndefined();
     act(() => { sync.listeners[0](4, "complete"); sync.listeners[1]([definition(1), definition(2)], "complete"); });
     act(() => sync.listeners[1]([definition(1), definition(2)], "unknown"));
     act(() => sync.listeners[2]([definition(3), definition(4)], "complete"));
-    expect(hook.result.current).toBe(ZERO_PENDING);
+    expect(hook.result.current).toBeUndefined();
     act(() => sync.listeners[1]([definition(1), definition(2)], "complete"));
     expect(hook.result.current).toMatchObject({ total: 4, offset: 2, items: [{ definitionId: id(3) }, { definitionId: id(4) }] });
   } finally { vi.useRealTimers(); }

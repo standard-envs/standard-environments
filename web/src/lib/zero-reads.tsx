@@ -488,7 +488,7 @@ const pipelineDefinition = (row: PipelineDefinitionRow): DatasetPipelineDefiniti
 /** Copy the run's REST-visible fields and timestamps. */
 const pipelineRun = (row: PipelineRunRow): DatasetPipelineRun => ({ ...row, createdAt: new Date(row.createdAt).toISOString(),
   startedAt: row.startedAt == null ? null : new Date(row.startedAt).toISOString(), finishedAt: row.finishedAt == null ? null : new Date(row.finishedAt).toISOString() });
-/** Open bounded windows up to the requested offset, keeping preceding boundaries live because Zero has no offset operator. */
+/** Keep the prefix boundary live because Zero has no offset operator. */
 function openPipelinePage<Row, Item, Cursor>(page: PipelinePageRequest, countView: FileView,
   window: (limit: number, start?: Cursor) => FileView, cursor: (row: Row) => Cursor, pick: (row: Row) => Item): FileView {
   const windows: { view: FileView; stop?: () => void; boundary?: string; complete: boolean }[] = [];
@@ -509,7 +509,7 @@ function openPipelinePage<Row, Item, Cursor>(page: PipelinePageRequest, countVie
       const truncate = (depth: number) => { for (const held of windows.splice(depth)) { held.stop?.(); held.view.destroy(); } };
       /** Follow a window and rebuild its successors when its last sort key changes. */
       const follow = (position: number, depth: number, start?: Cursor) => {
-        const limit = position < page.offset ? Math.min(page.limit, page.offset - position) : page.limit;
+        const limit = position < page.offset ? page.offset - position : page.limit;
         const held = { view: window(limit, start), complete: false, stop: undefined as (() => void) | undefined, boundary: undefined as string | undefined };
         windows[depth] = held;
         held.stop = held.view.addListener(/** Apply one bounded window event. */ (value, resultType) => {
@@ -547,13 +547,16 @@ const openPipelineRuns = (zero: Zero<Schema>, key: string): FileView => openPipe
   zero.materialize(queries.datasetPipelines.runCount({}), { ttl: 0 }) as FileView,
   /** Open one bounded runs window. */ (limit, start) => zero.materialize(queries.datasetPipelines.runs({ limit, start }), { ttl: 0 }) as FileView,
   /** Retain only run ordering keys. */ ({ createdAt, runId }) => ({ createdAt, runId }), pipelineRun);
-/** Copy a composed page off its view's current answer. */
+// Review (inline the identity mapper) does not hold: a new callback on each render reopens the view and keeps it pending.
+/** Keep a composed page unchanged; stable identity keeps the live subscription open across renders. */
 const pickPipelinePage = <Item,>(page: DatasetPipelinePage<Item>): DatasetPipelinePage<Item> => page;
 /** Wait for both replica answers, including an empty page; disconnected clients leave REST to answer. */
 function useZeroPipelinePage<Item>(page: PipelinePageRequest, enabled: boolean, open: (zero: Zero<Schema>, key: string) => FileView, read: string): DatasetPipelinePage<Item> | typeof ZERO_PENDING | undefined {
-  const { answer } = useZeroRowsAnswer(JSON.stringify(page), open, pickPipelinePage<Item>, enabled,
+  const key = JSON.stringify(page);
+  const { answer } = useZeroRowsAnswer(key, open, pickPipelinePage<Item>, enabled,
     { emptyIsAnswer: true, fallbackOnDisconnect: true, read });
-  return Array.isArray(answer) ? answer[0] ?? ZERO_PENDING : answer === ZERO_PENDING ? answer : undefined;
+  const result = Array.isArray(answer) ? answer[0] ?? ZERO_PENDING : answer === ZERO_PENDING ? answer : undefined;
+  return useZeroPendingDeadline(result, useDeadlineKey(key), false, read);
 }
 /** One complete live catalog page, with an exact active-definition total. */
 export function useZeroDatasetPipelineDefinitions(page: PipelinePageRequest, enabled: boolean) {

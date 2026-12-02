@@ -75,3 +75,15 @@ test('the publication excludes worker paths and admission reports and every list
   const committed = JSON.parse(readFileSync(new URL('../publication.json', import.meta.url), 'utf8'));
   assert.deepEqual(committed.tables.filter(/** Select pipeline tables. */ (entry: any) => entry.table.startsWith('dataset_pipeline_')), tables);
 });
+
+/** An explicit allowlist catches any newly published run column, including private fields not named by the denylist. */
+test('pipeline runs publish exactly the allowed REST list columns', () => {
+  const runs = publicationTables().find(/** Select the run publication table. */ entry => entry.table === 'dataset_pipeline_runs');
+  assert.ok(runs);
+  assert.deepEqual(runs.columns, [
+    'run_id', 'definition_id', 'workflow_id', 'status', 'stage', 'requested_by', 'force_add', 'conversion_identity',
+    'manifest_digest', 'publication_dataset_id', 'task_total', 'failure_total', 'logical_bytes', 'unique_bytes',
+    'dedup_ratio', 'walk_seconds', 'upload_seconds', 'replay_verified', 'error_code', 'error_detail',
+    'created_at', 'started_at', 'finished_at',
+  ].sort());
+});

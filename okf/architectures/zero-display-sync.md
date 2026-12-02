@@ -136,8 +136,11 @@ tables. The ordered definition and run windows keep their REST page sizes (50 an
 ascending, matching REST including each unique-id tie-break. The signed-in read
 audience stays the REST audience, while the Settings page and mutations remain
 admin-only. Writes still use REST, and the existing REST read supplies a page
-whenever Zero cannot answer. Committed writes update the existing rows and reach
-open lists through replication. PostgreSQL and SQLite collation can order
+whenever Zero disconnects or a pending page reaches the shared three-second
+deadline. A later page keeps one live query for its preceding rows and one for
+the page, so its prefix grows with the offset but its query count does not.
+Committed writes update the existing rows and reach open lists through replication.
+PostgreSQL and SQLite collation can order
 mixed-case or Unicode names differently; Zero millisecond timestamps also
 collapse PostgreSQL sub-millisecond ties. Those ordering differences are
 accepted. No table or migration is added.
