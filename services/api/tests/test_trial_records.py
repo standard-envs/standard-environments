@@ -1,31 +1,64 @@
 """A finished trial's files as rows: what is kept, what stays a file, who reads it."""
 
+import hashlib
+import json
+from collections import Counter
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
-from pathlib import Path
-from uuid import UUID
+from pathlib import Path, PurePath
+from types import MappingProxyType, SimpleNamespace
+from typing import Any, cast
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
 
 import pytest
-import sqlalchemy as sa
-from test_plugin_inputs import _batch_trial
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_trial_artifacts_api import RUNNER
 
 from ge_api.db.tables import (
+    JobSubmission,
+    Trial,
     TrialRecord,
     TrialRecordFile,
+    TrialRecordText,
+    TrialStep,
 )
-from ge_api.services.run_outputs import LaneOutputStorage
+from ge_api.services import trial_records
 from ge_api.services.trial_artifacts import (
-    open_run_file_download,
-    resolve_trial_artifacts,
+    ArtifactDownload,
+    ResolvedTrialArtifacts,
+    TrialFileListing,
+    TrialFileRead,
 )
 from ge_api.services.trial_records import (
+    BATCH_CHARS,
+    RECORD_VERSION,
+    SEARCH_LEAD_CHARS,
+    TEXT_CHUNK_CHARS,
+    TEXT_WINDOW_CHARS,
+    _first_match,
+    _Row,
+    _step_columns,
+    file_rows,
+    next_batch,
     record_kind,
+    record_paths,
     recorded,
+    recorded_file,
+    recorded_outline,
+    recorded_paths,
+    recorded_steps,
+    recorded_window,
+    refresh_stale_records,
+    saved_group_tasks,
     storable,
+    trials_missing_records,
     walks,
 )
+from ge_core import file_scrub
 from ge_core.native_projection_registry import HARNESS_LIVE_PROFILES
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.secrets import SecretStore
 
 #: Trajectories Harbor wrote for real runs: one Claude run and one Codex run.
 CAPTURED = Path(__file__).resolve().parents[3] / "packages" / "ge-core" / "tests"
@@ -33,55 +66,6 @@ CLAUDE_CODE_TRACE = CAPTURED / "fixtures" / "claude-code-2.1.190-trajectory.json
 CODEX_TRACE = CAPTURED / "data" / "codex_live" / "trajectory.json"
 #: The trial folder the shared test helpers write.
 TRIAL = "widget__abc1234"
-
-
-async def _stored_trial(session, tmp_path):
-    """A finished trial whose only copy is the phase tree a lane shipped."""
-    trial, job, lane_outputs = await _batch_trial(
-        session, tmp_path, submitted_by=RUNNER
-    )
-    trial.finished_at = datetime(2026, 11, 1, tzinfo=UTC)
-    await session.commit()
-    return trial, job, lane_outputs
-
-
-async def _served(
-    session, trial, storage, lane_outputs: LaneOutputStorage | None, path
-) -> bytes:
-    """The exact bytes a reader of the file is served."""
-    principal = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
-    resolved = await resolve_trial_artifacts(
-        session,
-        principal,
-        trial.trial_id,
-        storage=storage,
-        original_storage=storage,
-        lane_output_storage=lane_outputs,
-        secrets=None,
-    )
-    assert resolved is not None
-    download = open_run_file_download(resolved, path)
-    assert download is not None
-    return "".join(download.chunks).encode()
-
-
-async def _current(session, trial_id: UUID) -> TrialRecord:
-    """The one complete record of a trial."""
-    record = await session.scalar(
-        sa.select(TrialRecord).where(
-            TrialRecord.trial_id == trial_id, TrialRecord.complete
-        )
-    )
-    assert record is not None
-    return record
-
-
-async def _files(session, record: TrialRecord) -> dict[str, TrialRecordFile]:
-    """A record's files by the path after the trial folder."""
-    rows = await session.scalars(
-        sa.select(TrialRecordFile).where(TrialRecordFile.record_id == record.record_id)
-    )
-    return {row.path.removeprefix(f"{TRIAL}/"): row for row in rows}
 
 
 @pytest.mark.parametrize(
@@ -176,3 +160,798 @@ def test_a_value_postgres_refuses_keeps_its_place():
         "over": None,
         "pair": "\U0001f600",
     }
+
+
+PRINCIPAL = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
+FINISHED = datetime(2026, 11, 1, tzinfo=UTC)
+#: The copy every row built below belongs to.
+RECORD = uuid4()
+
+
+def _resolved() -> ResolvedTrialArtifacts:
+    """A resolved local run tree: a codex trial folder named `TRIAL`."""
+    return ResolvedTrialArtifacts(
+        trial_id=uuid4(),
+        trial_dir=PurePath("jobs/job-1") / TRIAL,
+        job_dir=PurePath("jobs/job-1"),
+        agent_name="codex",
+    )
+
+
+def _file(path: str, *, previewable: bool = True) -> TrialFileRead:
+    """A run-folder file row as a listing serves it."""
+    return TrialFileRead(
+        path=path,
+        media_type="text/plain",
+        size_bytes=10,
+        previewable=previewable,
+        downloadable=True,
+    )
+
+
+def _session(**reads: AsyncMock) -> AsyncSession:
+    """A session whose awaited reads are the mocks given by name."""
+    return cast(AsyncSession, SimpleNamespace(**reads))
+
+
+def _trial_and_job() -> tuple[Trial, JobSubmission]:
+    """A finished trial and its job, shaped as ingest writes them."""
+    job = JobSubmission(job_id=uuid4(), output_dir="gs://out/job-1")
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=job.job_id,
+        finished_at=FINISHED,
+        harbor_payload={"agent_result": {"n_output_tokens": 3}},
+    )
+    return trial, job
+
+
+def _record_file(path: str = f"{TRIAL}/agent/codex.txt") -> TrialRecordFile:
+    """A recorded log file's row, as a reader finds it."""
+    return TrialRecordFile(
+        record_id=RECORD,
+        path=path,
+        kind="log",
+        media_type="text/plain",
+        size_bytes=1,
+        digest="sha256:0",
+    )
+
+
+class _Stream:
+    """A server-side cursor over (position, text) rows, closed by its reader."""
+
+    def __init__(self, rows: list[tuple[int, str]]) -> None:
+        """Hold the rows the cursor yields."""
+        self._rows = rows
+        self.close = AsyncMock()
+
+    async def __aiter__(self):
+        """Yield each queued row."""
+        for row in self._rows:
+            yield row
+
+
+def _chunk(length: int, *, at: int | None = None, put: str = "") -> str:
+    """A *length*-character text chunk of dots, with *put* written at index *at*."""
+    text = "." * length
+    return text if at is None else text[:at] + put + text[at + len(put) :]
+
+
+@pytest.mark.parametrize("cut", [1, 2, 3])
+async def test_a_needle_split_across_two_chunks_is_found_where_it_starts(cut):
+    """The tail kept from one chunk joins the next, whichever side holds most of it."""
+    needle = "abcd"
+    first = _chunk(TEXT_CHUNK_CHARS, at=TEXT_CHUNK_CHARS - cut, put=needle[:cut])
+    second = needle[cut:] + _chunk(10)
+    session = _session(
+        stream=AsyncMock(return_value=_Stream([(0, first), (1, second)]))
+    )
+
+    found = await _first_match(session, _record_file(), needle, 0)
+
+    assert found == TEXT_CHUNK_CHARS - cut
+
+
+async def test_a_match_before_the_offset_is_passed_over_in_the_first_chunk_only():
+    """The offset skips into the first chunk read, never into the chunks after it."""
+    offset = TEXT_CHUNK_CHARS + 50
+    first = _chunk(TEXT_CHUNK_CHARS, at=10, put="needle")
+    second = _chunk(TEXT_CHUNK_CHARS, at=10, put="needle")
+    session = _session(
+        stream=AsyncMock(return_value=_Stream([(1, first), (2, second)]))
+    )
+
+    found = await _first_match(session, _record_file(), "needle", offset)
+
+    assert found == 2 * TEXT_CHUNK_CHARS + 10
+
+
+async def test_a_match_after_the_offset_in_the_first_chunk_is_found_there():
+    """The first chunk is searched from the offset, and a hit counts from its start."""
+    offset = TEXT_CHUNK_CHARS + 50
+    first = _chunk(TEXT_CHUNK_CHARS, at=200, put="needle")
+    session = _session(stream=AsyncMock(return_value=_Stream([(1, first)])))
+
+    found = await _first_match(session, _record_file(), "needle", offset)
+
+    assert found == TEXT_CHUNK_CHARS + 200
+
+
+@pytest.mark.parametrize(
+    ("query", "rows", "expected"),
+    [
+        ("NeedLE", [(0, _chunk(300, at=120, put="a NEEDle here"))], 122),
+        ("needle", [(0, _chunk(300)), (1, _chunk(300))], None),
+    ],
+)
+async def test_a_search_is_case_blind_and_always_closes_its_cursor(
+    query, rows, expected
+):
+    """A hit or a miss, the stream is closed, and the query is casefolded to match."""
+    stream = _Stream(rows)
+    session = _session(stream=AsyncMock(return_value=stream))
+
+    found = await _first_match(session, _record_file(), query, 0)
+
+    assert found == expected
+    stream.close.assert_awaited_once()
+
+
+def _window_session(
+    *, texts: list[str], stream: list[tuple[int, str]] | None = None
+) -> tuple[AsyncSession, AsyncMock]:
+    """A session whose chunk read answers *texts*, and whose search reads *stream*."""
+    scalars = AsyncMock(return_value=texts)
+    reads = {"scalars": scalars}
+    if stream is not None:
+        reads["stream"] = AsyncMock(return_value=_Stream(stream))
+    return _session(**reads), scalars
+
+
+@pytest.mark.parametrize(
+    ("chars", "offset", "content_chars", "next_offset"),
+    [
+        (TEXT_WINDOW_CHARS, 0, TEXT_WINDOW_CHARS, None),
+        (TEXT_WINDOW_CHARS + 1, 0, TEXT_WINDOW_CHARS, TEXT_WINDOW_CHARS),
+        (30_000, 10_000, 20_000, None),
+        (TEXT_CHUNK_CHARS, 40_000, TEXT_WINDOW_CHARS, 40_000 + TEXT_WINDOW_CHARS),
+    ],
+)
+async def test_a_window_says_whether_more_follows_only_when_it_does(
+    chars, offset, content_chars, next_offset
+):
+    """The window ends at its size; the next offset is None once the file ends there."""
+    session, _ = _window_session(texts=[_chunk(chars)])
+
+    window = await recorded_window(session, _record_file(), {"offset": offset})
+
+    assert window == {
+        "content": _chunk(content_chars),
+        "offset": offset,
+        "next_offset": next_offset,
+    }
+
+
+async def test_a_window_past_the_first_chunk_starts_inside_the_chunk_it_reads():
+    """Only the chunks an offset overlaps are read, so it slices from its place in the
+    first of them."""
+    second = "".join(str(i % 10) for i in range(TEXT_CHUNK_CHARS))
+    session, _ = _window_session(texts=[second])
+
+    window = await recorded_window(
+        session, _record_file(), {"offset": TEXT_CHUNK_CHARS + 4_464}
+    )
+
+    assert window["content"] == second[4_464 : 4_464 + TEXT_WINDOW_CHARS]
+    assert window["offset"] == TEXT_CHUNK_CHARS + 4_464
+
+
+@pytest.mark.parametrize(("given", "offset"), [(-5, 0), ("7", 7), (None, 0)])
+async def test_a_window_offset_is_a_whole_number_never_below_the_start(given, offset):
+    """A negative or text offset from a model's tool call becomes a safe start."""
+    session, _ = _window_session(texts=[_chunk(100)])
+    args = {} if given is None else {"offset": given}
+
+    window = await recorded_window(session, _record_file(), args)
+
+    assert window["offset"] == offset
+
+
+async def test_a_search_hit_opens_the_window_a_little_before_the_match():
+    """The window leads the hit by `SEARCH_LEAD_CHARS`, so it shows what came before."""
+    hit = 50_000
+    first = _chunk(TEXT_CHUNK_CHARS, at=hit, put="needle")
+    second = _chunk(10_000)
+    session, scalars = _window_session(
+        texts=[first, second], stream=[(0, first), (1, second)]
+    )
+
+    window = await recorded_window(session, _record_file(), {"search": "needle"})
+
+    assert window["offset"] == hit - SEARCH_LEAD_CHARS
+    assert window["next_offset"] == hit - SEARCH_LEAD_CHARS + TEXT_WINDOW_CHARS
+    assert len(window["content"]) == TEXT_WINDOW_CHARS
+    assert window["content"][SEARCH_LEAD_CHARS:][:6] == "needle"
+    scalars.assert_awaited_once()
+
+
+async def test_a_search_hit_near_the_start_opens_the_window_at_the_start():
+    """A hit nearer the start than the lead never asks for a negative offset."""
+    first = _chunk(2_000, at=500, put="needle")
+    session, _ = _window_session(texts=[first], stream=[(0, first)])
+
+    window = await recorded_window(session, _record_file(), {"search": "needle"})
+
+    assert window["offset"] == 0
+    assert window["content"][500:506] == "needle"
+
+
+async def test_a_search_hit_on_the_first_character_is_found_at_zero():
+    """A match at index 0 still counts as found and opens the window at the start."""
+    first = "needle" + _chunk(2_000)
+    session, _ = _window_session(texts=[first], stream=[(0, first)])
+
+    window = await recorded_window(session, _record_file(), {"search": "needle"})
+
+    assert window["offset"] == 0
+    assert window["content"][:6] == "needle"
+
+
+async def test_a_search_with_no_hit_reads_no_window():
+    """No match answers an empty result without reading a window of the file."""
+    session, scalars = _window_session(texts=[], stream=[(0, _chunk(100))])
+
+    window = await recorded_window(session, _record_file(), {"search": "needle"})
+
+    assert window == {"matches": [], "content": ""}
+    scalars.assert_not_awaited()
+
+
+async def test_a_search_starts_from_the_offset_the_reader_gave():
+    """An earlier hit is passed over when the call asks to read from further on."""
+    early = _chunk(TEXT_CHUNK_CHARS, at=10, put="needle")
+    late = _chunk(TEXT_CHUNK_CHARS, at=30_000, put="needle")
+    session, _ = _window_session(texts=[late], stream=[(1, early), (2, late)])
+
+    window = await recorded_window(
+        session, _record_file(), {"search": "needle", "offset": TEXT_CHUNK_CHARS + 50}
+    )
+
+    assert window["offset"] == 2 * TEXT_CHUNK_CHARS + 30_000 - SEARCH_LEAD_CHARS
+
+
+def _trajectory(*members: tuple[str, Any]) -> str:
+    """A trajectory file's text with its members in the order given."""
+    body = ", ".join(
+        f"{json.dumps(key)}: {json.dumps(value)}" for key, value in members
+    )
+    return "{" + body + "}"
+
+
+def _pieces(text: str, size: int) -> list[str]:
+    """*text* in pieces of *size* characters, as a download hands it over."""
+    return [text[start : start + size] for start in range(0, len(text), size)]
+
+
+def _serve(monkeypatch, row: TrialFileRead, chunks) -> ResolvedTrialArtifacts:
+    """Serve *chunks* as the scrubbed download of *row*'s file in a new resolve."""
+    resolved = _resolved()
+
+    def opened(given: ResolvedTrialArtifacts, path: str) -> ArtifactDownload:
+        """The download for the one file the test names; any other ask fails."""
+        assert (given, path) == (resolved, row.path)
+        return ArtifactDownload(
+            name=path,
+            kind="run-file",
+            media_type=row.media_type,
+            filename="served",
+            chunks=iter(chunks),
+        )
+
+    monkeypatch.setattr(trial_records, "open_run_file_download", opened)
+    return resolved
+
+
+@pytest.mark.parametrize(
+    ("step", "step_id", "source", "tools", "body"),
+    [
+        (
+            {
+                "step_id": 3,
+                "source": "agent",
+                "tool_calls": [{"function_name": "Bash"}],
+            },
+            3,
+            "agent",
+            ["Bash"],
+            {
+                "step_id": 3,
+                "source": "agent",
+                "tool_calls": [{"function_name": "Bash"}],
+            },
+        ),
+        (
+            {"step_id": True, "source": 7},
+            None,
+            None,
+            [],
+            {"step_id": True, "source": 7},
+        ),
+        (
+            {"step_id": "3", "message": "a\x00b"},
+            None,
+            None,
+            [],
+            {"step_id": "3", "message": "a�b"},
+        ),
+    ],
+)
+def test_a_step_row_keeps_an_integer_id_and_a_text_source_only(
+    step, step_id, source, tools, body
+):
+    """Postgres columns are integer and text: anything else is stored as None."""
+    columns = _step_columns(4, step, {})
+
+    assert "index" not in columns
+    assert (
+        columns["position"],
+        columns["step_id"],
+        columns["source"],
+        columns["tool_names"],
+        columns["body"],
+    ) == (4, step_id, source, tools, body)
+
+
+def test_a_file_the_platform_will_not_serve_has_no_rows(monkeypatch):
+    """No download leaves the file to its readers: not even a file row is written."""
+    monkeypatch.setattr(trial_records, "open_run_file_download", lambda *_: None)
+
+    rows = list(file_rows(_resolved(), _file(f"{TRIAL}/trial.log"), "log", RECORD))
+
+    assert rows == []
+
+
+def test_a_real_trajectory_is_recorded_a_step_at_a_time_then_as_a_file(monkeypatch):
+    """Harbor's captured codex trajectory: one row per step, then the file's own."""
+    text = CODEX_TRACE.read_text()
+    document = json.loads(text)
+    path = f"{TRIAL}/steps/security/agent/trajectory.json"
+    row = _file(path)
+    resolved = _serve(monkeypatch, row, _pieces(text, 3_000))
+
+    *steps, (table, file) = list(file_rows(resolved, row, "trajectory", RECORD))
+
+    count = len(document["steps"])
+    assert [kind for kind, _ in steps] == [TrialStep] * count
+    assert [step["position"] for _, step in steps] == list(range(count))
+    assert [step["body"] for _, step in steps] == document["steps"]
+    assert {(step["record_id"], step["path"]) for _, step in steps} == {(RECORD, path)}
+    assert table is TrialRecordFile
+    assert file == {
+        "record_id": RECORD,
+        "path": path,
+        "kind": "trajectory",
+        "phase": "security",
+        "media_type": "text/plain",
+        "size_bytes": len(text.encode()),
+        "digest": f"sha256:{hashlib.sha256(text.encode()).hexdigest()}",
+        "step_count": count,
+        "details": {
+            name: document[name] for name in ("agent", "session_id", "final_metrics")
+        },
+    }
+
+
+@pytest.mark.parametrize(("harness", "errors"), [("claude-code", 1), ("codex", None)])
+def test_a_steps_tool_errors_follow_the_harness_the_trajectory_names(
+    monkeypatch, harness, errors
+):
+    """Only harnesses that record failures give a count; the agent member says which."""
+    failing = {
+        "step_id": 1,
+        "source": "agent",
+        "observation": {"results": [{"extra": {"tool_result_is_error": True}}]},
+    }
+    text = _trajectory(("agent", {"name": harness}), ("steps", [failing]))
+    row = _file(f"{TRIAL}/agent/trajectory.json")
+    resolved = _serve(monkeypatch, row, [text])
+
+    (_, step), *_ = list(file_rows(resolved, row, "trajectory", RECORD))
+
+    assert step["tool_errors"] == errors
+
+
+def test_an_agent_after_the_steps_leaves_the_trajectory_a_file(monkeypatch):
+    """An outline needs the agent first, which Harbor writes: a later one is refused."""
+    text = _trajectory(
+        ("steps", [{"step_id": 1, "source": "user"}]), ("agent", {"name": "codex"})
+    )
+    row = _file(f"{TRIAL}/agent/trajectory.json")
+    resolved = _serve(monkeypatch, row, [text])
+
+    with pytest.raises(ValueError, match="agent follows the steps"):
+        list(file_rows(resolved, row, "trajectory", RECORD))
+
+
+@pytest.mark.parametrize(
+    ("chars", "sizes"),
+    [
+        (0, []),
+        (1, [1]),
+        (TEXT_CHUNK_CHARS, [TEXT_CHUNK_CHARS]),
+        (TEXT_CHUNK_CHARS + 1, [TEXT_CHUNK_CHARS, 1]),
+        (2 * TEXT_CHUNK_CHARS + 5, [TEXT_CHUNK_CHARS, TEXT_CHUNK_CHARS, 5]),
+    ],
+)
+def test_a_log_is_cut_into_text_rows_of_one_chunk_each(monkeypatch, chars, sizes):
+    """Rows never exceed a chunk, the last holds the rest, and none is empty."""
+    text = "é" * chars
+    row = _file(f"{TRIAL}/trial.log")
+    resolved = _serve(monkeypatch, row, _pieces(text, 40_000))
+
+    *texts, (table, file) = list(file_rows(resolved, row, "log", RECORD))
+
+    assert [len(text_row["text"]) for _, text_row in texts] == sizes
+    assert [text_row["position"] for _, text_row in texts] == list(range(len(sizes)))
+    assert "".join(text_row["text"] for _, text_row in texts) == text
+    assert table is TrialRecordFile
+    assert (file["kind"], file["phase"], file["step_count"], file["details"]) == (
+        "log",
+        None,
+        None,
+        None,
+    )
+    assert file["size_bytes"] == 2 * chars
+    assert file["digest"] == f"sha256:{hashlib.sha256(text.encode()).hexdigest()}"
+
+
+def test_a_text_row_stores_what_postgres_accepts_but_the_digest_is_of_what_was_served(
+    monkeypatch,
+):
+    """A NUL becomes a replacement character in the row; the digest keeps the bytes."""
+    served = "\x00" * (TEXT_CHUNK_CHARS + 1)
+    row = _file(f"{TRIAL}/trial.log")
+    resolved = _serve(monkeypatch, row, [served])
+
+    *texts, (_, file) = list(file_rows(resolved, row, "log", RECORD))
+
+    assert [text_row["text"] for _, text_row in texts] == [
+        "�" * TEXT_CHUNK_CHARS,
+        "�",
+    ]
+    assert file["size_bytes"] == TEXT_CHUNK_CHARS + 1
+    assert file["digest"] == f"sha256:{hashlib.sha256(served.encode()).hexdigest()}"
+
+
+def test_a_file_that_is_not_text_is_not_recorded(monkeypatch):
+    """A binary chunk raises, and the copy keeps no rows so its readers use the file."""
+    row = _file(f"{TRIAL}/trial.log")
+    resolved = _serve(monkeypatch, row, [b"\x89PNG"])
+
+    with pytest.raises(ValueError, match="not a text file"):
+        list(file_rows(resolved, row, "log", RECORD))
+
+
+def test_abandoning_a_files_rows_closes_its_download(monkeypatch):
+    """A copy that stops reading releases the file at once, not when it is collected."""
+    closed: list[str] = []
+
+    def chunks() -> Iterator[str]:
+        """A full chunk then a tail, noting when it is closed."""
+        try:
+            yield "x" * TEXT_CHUNK_CHARS
+            yield "tail"
+        finally:
+            closed.append("closed")
+
+    source = chunks()
+    row = _file(f"{TRIAL}/trial.log")
+    resolved = _serve(monkeypatch, row, source)
+    rows = file_rows(resolved, row, "log", RECORD)
+
+    assert next(rows)[0] is TrialRecordText
+    assert closed == []
+    rows.close()
+
+    assert closed == ["closed"]
+
+
+def test_a_batch_ends_the_row_that_fills_it_and_the_next_starts_the_next():
+    """Step sizes and text lengths both fill a batch, which ends on its limit."""
+    queued: list[_Row] = [
+        (TrialStep, {"size_chars": BATCH_CHARS - 100}),
+        (TrialRecordText, {"text": "x" * 100}),
+        (TrialRecordFile, {"kind": "log"}),
+    ]
+    rows = iter(queued)
+
+    first = next_batch(rows)
+    second = next_batch(rows)
+
+    assert [table for table, _ in first] == [TrialStep, TrialRecordText]
+    assert [table for table, _ in second] == [TrialRecordFile]
+    assert next_batch(rows) == []
+
+
+def test_a_batch_keeps_the_row_that_takes_it_over_the_limit():
+    """The row that crosses the limit is written in this batch, not dropped."""
+    queued: list[_Row] = [
+        (TrialStep, {"size_chars": BATCH_CHARS - 1}),
+        (TrialStep, {"size_chars": 2}),
+        (TrialStep, {"size_chars": 5}),
+    ]
+    rows = iter(queued)
+
+    assert [row["size_chars"] for _, row in next_batch(rows)] == [BATCH_CHARS - 1, 2]
+    assert [row["size_chars"] for _, row in next_batch(rows)] == [5]
+
+
+def _listing_of(
+    files: Sequence[str] = (),
+    directories: Sequence[str] = (),
+    binary: Sequence[str] = (),
+) -> TrialFileListing:
+    """A directory's listing whose *binary* files are not previewable."""
+    return TrialFileListing(
+        files=[
+            *(_file(path) for path in files),
+            *(_file(path, previewable=False) for path in binary),
+        ],
+        truncated=False,
+        directories=list(directories),
+    )
+
+
+def _pages(
+    monkeypatch, resolved: ResolvedTrialArtifacts, tree: dict[str, TrialFileListing]
+) -> list[str]:
+    """Serve *tree* by directory for *resolved*; the directories asked, in order."""
+    asked: list[str] = []
+
+    def listing_of(directory: str | None) -> TrialFileListing:
+        """One directory's listing, noting that it was asked for."""
+        asked.append(str(directory))
+        return tree[str(directory)]
+
+    def pages(given: ResolvedTrialArtifacts):
+        """The lister for the one resolve the test built."""
+        assert given is resolved
+        return listing_of
+
+    monkeypatch.setattr(trial_records, "run_file_pages", pages)
+    return asked
+
+
+def test_a_run_folder_is_walked_only_where_records_live(monkeypatch):
+    """Retained outputs and session folders are never listed, so none hides a log."""
+    agent, step = f"{TRIAL}/agent", f"{TRIAL}/steps/a"
+    tree = {
+        "": _listing_of(["harbor.log", "job.log"], [TRIAL]),
+        TRIAL: _listing_of(
+            [f"{TRIAL}/trial.log", f"{TRIAL}/result.json", f"{TRIAL}/config.json"],
+            [agent, f"{TRIAL}/artifacts", f"{TRIAL}/steps", f"{TRIAL}/verifier"],
+            binary=[f"{TRIAL}/exception.txt"],
+        ),
+        agent: _listing_of(
+            [f"{agent}/trajectory.json", f"{agent}/codex.txt"], [f"{agent}/sessions"]
+        ),
+        f"{TRIAL}/steps": _listing_of(directories=[step]),
+        step: _listing_of(
+            directories=[f"{step}/agent", f"{step}/verifier", f"{step}/state"]
+        ),
+        f"{step}/agent": _listing_of(
+            [f"{step}/agent/trajectory.json"], [f"{step}/agent/sessions"]
+        ),
+        f"{step}/verifier": _listing_of([f"{step}/verifier/reward-details.json"]),
+        f"{TRIAL}/verifier": _listing_of([f"{TRIAL}/verifier/ctrf.json"]),
+    }
+    resolved = _resolved()
+    asked = _pages(monkeypatch, resolved, tree)
+
+    found = recorded_paths(resolved)
+
+    assert sorted(asked) == sorted(tree)
+    assert {row.path: kind for row, kind in found} == {
+        "harbor.log": "log",
+        "job.log": "log",
+        f"{TRIAL}/trial.log": "log",
+        f"{TRIAL}/result.json": "grading",
+        f"{agent}/trajectory.json": "trajectory",
+        f"{step}/agent/trajectory.json": "trajectory",
+        f"{step}/verifier/reward-details.json": "grading",
+        f"{TRIAL}/verifier/ctrf.json": "grading",
+    }
+
+
+@pytest.mark.parametrize("unreadable", [False, True])
+def test_an_agent_folder_with_no_readable_trajectory_is_walked_whole(
+    monkeypatch, unreadable
+):
+    """A failed run's nested CLI logs record: its ATIF is absent or will not read."""
+    agent = f"{TRIAL}/agent"
+    atif = f"{agent}/trajectory.json"
+    tree = {
+        "": _listing_of(directories=[TRIAL]),
+        TRIAL: _listing_of([f"{TRIAL}/trial.log"], [agent, f"{TRIAL}/artifacts"]),
+        agent: _listing_of(
+            [*([atif] if unreadable else []), f"{agent}/codex.txt"],
+            [f"{agent}/sessions"],
+        ),
+        f"{agent}/sessions": _listing_of(
+            [f"{agent}/sessions/rollout-1.jsonl", f"{agent}/sessions/notes.md"]
+        ),
+    }
+    resolved = _resolved()
+    asked = _pages(monkeypatch, resolved, tree)
+
+    found = recorded_paths(resolved, [atif] if unreadable else ())
+
+    assert f"{TRIAL}/artifacts" not in asked
+    assert {row.path: kind for row, kind in found} == {
+        f"{TRIAL}/trial.log": "log",
+        f"{agent}/codex.txt": "log",
+        f"{agent}/sessions/rollout-1.jsonl": "log",
+        **({atif: "trajectory"} if unreadable else {}),
+    }
+
+
+async def _read_paths(session: AsyncSession, trial_id: UUID) -> Any:
+    """The run paths a record holds, as a viewer who can read the trial asks."""
+    return await record_paths(session, PRINCIPAL, trial_id)
+
+
+async def _read_file(session: AsyncSession, trial_id: UUID) -> Any:
+    """One recorded file's row, as a viewer who can read the trial asks."""
+    return await recorded_file(session, PRINCIPAL, trial_id, f"{TRIAL}/trial.log")
+
+
+@pytest.mark.parametrize("read", [_read_paths, _read_file])
+async def test_a_viewer_who_cannot_read_the_trial_reads_no_record(monkeypatch, read):
+    """No authorization answers None before any record is looked for."""
+    authorized = AsyncMock(return_value=None)
+    scalar = AsyncMock()
+    session = _session(scalar=scalar)
+    monkeypatch.setattr(trial_records, "authorized_trial", authorized)
+    trial_id = uuid4()
+
+    assert await read(session, trial_id) is None
+
+    authorized.assert_awaited_once_with(session, PRINCIPAL, trial_id)
+    scalar.assert_not_awaited()
+
+
+@pytest.mark.parametrize("read", [_read_paths, _read_file])
+async def test_a_trial_with_no_current_record_sends_the_reader_to_its_files(
+    monkeypatch, read
+):
+    """No complete record at this revision answers None, and no rows are read."""
+    scalars, get = AsyncMock(), AsyncMock()
+    session = _session(scalar=AsyncMock(return_value=None), scalars=scalars, get=get)
+    monkeypatch.setattr(
+        trial_records, "authorized_trial", AsyncMock(return_value=_trial_and_job())
+    )
+
+    assert await read(session, uuid4()) is None
+
+    scalars.assert_not_awaited()
+    get.assert_not_awaited()
+
+
+async def test_a_current_record_lists_the_paths_it_holds_as_rows(monkeypatch):
+    """The paths come back as a set a caller can test membership in."""
+    session = _session(
+        scalar=AsyncMock(return_value=RECORD),
+        scalars=AsyncMock(return_value=iter(["a.log", "b.log"])),
+    )
+    monkeypatch.setattr(
+        trial_records, "authorized_trial", AsyncMock(return_value=_trial_and_job())
+    )
+
+    assert await _read_paths(session, uuid4()) == {"a.log", "b.log"}
+
+
+async def test_a_current_record_serves_its_row_for_the_one_path_asked(monkeypatch):
+    """The row is looked up by the current copy and the path, nothing broader."""
+    file = _record_file(f"{TRIAL}/trial.log")
+    get = AsyncMock(return_value=file)
+    session = _session(scalar=AsyncMock(return_value=RECORD), get=get)
+    monkeypatch.setattr(
+        trial_records, "authorized_trial", AsyncMock(return_value=_trial_and_job())
+    )
+
+    assert await _read_file(session, uuid4()) is file
+    [(args, _)] = get.await_args_list
+    assert args == (TrialRecordFile, (RECORD, f"{TRIAL}/trial.log"))
+
+
+async def test_a_page_of_steps_is_a_list_whatever_the_session_hands_back():
+    """The session's one-shot result becomes a list a caller can index and re-read."""
+    steps = [TrialStep(record_id=RECORD, path="p", position=i) for i in range(2)]
+    session = _session(scalars=AsyncMock(return_value=iter(steps)))
+
+    page = await recorded_steps(session, _record_file(), 0, 2)
+
+    assert isinstance(page, list)
+    assert page == steps
+
+
+async def test_an_outline_page_is_plain_dicts():
+    """Each row mapping, read-only as the driver gives it, becomes a plain dict."""
+    columns = {"index": 0, "step_id": 1, "source": "agent", "tool_names": ["Bash"]}
+    mapped = MappingProxyType(columns)
+    session = _session(
+        execute=AsyncMock(return_value=SimpleNamespace(mappings=lambda: [mapped]))
+    )
+
+    page = await recorded_outline(session, _record_file(), 0, 10)
+
+    assert [type(row) for row in page] == [dict]
+    assert page == [columns]
+
+
+async def test_saved_groups_name_the_tasks_their_definitions_hold_in_order():
+    """Task ids come back as UUIDs across groups; a definition without any adds none."""
+    first, second, third = uuid4(), uuid4(), uuid4()
+    definitions = [
+        {"task_ids": [str(first), str(second)]},
+        {},
+        {"task_ids": [str(third)]},
+    ]
+    session = _session(scalars=AsyncMock(return_value=definitions))
+
+    assert await saved_group_tasks(session, [uuid4()]) == [first, second, third]
+
+
+async def test_a_backfill_asks_for_trials_not_current_on_this_version(monkeypatch):
+    """The record's extractor and scrub versions decide stale, among complete copies."""
+    stale = AsyncMock(return_value=[uuid4()])
+    monkeypatch.setattr(trial_records, "stale_trial_ids", stale)
+    session, task = _session(), uuid4()
+
+    found = await trials_missing_records(
+        session, task_ids=[task], limit=7, stored_only=True
+    )
+
+    [(args, kwargs)] = stale.await_args_list
+    assert found == stale.return_value
+    assert args == (
+        session,
+        TrialRecord,
+        {
+            "extractor_version": RECORD_VERSION,
+            "scrub_version": file_scrub.SCRUB_VERSION,
+        },
+    )
+    assert kwargs["current"] is TrialRecord.complete
+    assert (kwargs["task_ids"], kwargs["limit"], kwargs["stored_only"]) == (
+        [task],
+        7,
+        True,
+    )
+
+
+async def test_the_startup_pass_finishes_started_records_with_the_secret_store(
+    monkeypatch,
+):
+    """It re-saves only trials a copy has started, each masked by the run's secrets."""
+    refresh = AsyncMock(return_value=Counter({"available": 1}))
+    stale = AsyncMock(return_value=[uuid4()])
+    monkeypatch.setattr(trial_records, "refresh_stale", refresh)
+    monkeypatch.setattr(trial_records, "stale_trial_ids", stale)
+    sessions = cast(async_sessionmaker[AsyncSession], object())
+    secrets = cast(SecretStore, object())
+
+    outcomes = await refresh_stale_records(
+        sessions, secrets=secrets, storage=None, lane_output_storage=None
+    )
+    [(args, kwargs)] = refresh.await_args_list
+    await kwargs["find"](_session())
+
+    assert outcomes == Counter({"available": 1})
+    assert args == (sessions,)
+    saver = kwargs["saver"]
+    assert saver.func is trial_records.save_trial_records
+    assert saver.keywords == {"secrets": secrets}
+    [(_, find_kwargs)] = stale.await_args_list
+    assert find_kwargs["stored_only"] is True
