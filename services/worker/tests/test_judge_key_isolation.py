@@ -554,13 +554,23 @@ async def test_a_failed_judge_spend_read_still_lets_ingest_run(
 
 
 @pytest.mark.parametrize("status", [RunStatus.FAILED, RunStatus.CANCELLED])
+@pytest.mark.parametrize(("agent", "judge"), [(0.25, 0.07), (0.25, None), (None, 0.07)])
 async def test_a_terminal_job_missing_its_result_keeps_agent_and_judge_spend(
-    monkeypatch: pytest.MonkeyPatch, status: RunStatus
+    monkeypatch: pytest.MonkeyPatch,
+    status: RunStatus,
+    agent: float | None,
+    judge: float | None,
 ) -> None:
-    """A missing aggregate still records both metered costs, with a monotonic upsert."""
+    """A missing aggregate still records whichever gateway costs it could read."""
     job_id = uuid4()
     judge_id = role_route_id(job_id, JUDGE_ROLE)
-    gateway = Meter({f"token-{job_id}": 0.25, f"token-{judge_id}": 0.07})
+    gateway = Meter(
+        {
+            f"token-{key}": cost
+            for key, cost in [(job_id, agent), (judge_id, judge)]
+            if cost is not None
+        }
+    )
     route = _route(gateway, job_id, judge_token_id=f"token-{judge_id}")
     service, job, session, handle = _terminal_case(
         gateway, route, status=status, missing_result=True
@@ -576,12 +586,16 @@ async def test_a_terminal_job_missing_its_result_keeps_agent_and_judge_spend(
     session.commit.assert_awaited_once()
     statement = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
     assert statement.params["job_id"] == job_id
-    assert statement.params["cost_usd"] == 0.25
-    assert statement.params["judge_cost_usd"] == 0.07
     sql = str(statement)
     assert "ON CONFLICT (job_id) DO UPDATE" in sql
-    assert "greatest(jobs.cost_usd, excluded.cost_usd)" in sql
-    assert "greatest(jobs.judge_cost_usd, excluded.judge_cost_usd)" in sql
+    for column, cost in [("cost_usd", agent), ("judge_cost_usd", judge)]:
+        monotonic = f"greatest(jobs.{column}, excluded.{column})"
+        if cost is None:
+            assert column not in statement.params
+            assert monotonic not in sql
+        else:
+            assert statement.params[column] == cost
+            assert monotonic in sql
 
 
 async def test_terminal_ingest_overlaps_the_agent_and_judge_reads(
