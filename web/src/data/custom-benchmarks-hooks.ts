@@ -964,9 +964,15 @@ export function useCommunityBenchmarks(userId: string, filters: CommunityFilters
   const { identity } = useIdentity();
   const zero = useZeroCommunityBenchmarks(true);
   const rows = Array.isArray(zero) ? zero : undefined;
+  const hasRows = rows !== undefined;
   const ownerIds = useMemo(/** Gather the published owners. */ () => rows ? rows.map(/** Select the owner. */ (row) => row.ownerId) : [], [rows]);
   const names = usePersonNames(ownerIds);
   const { requestSearch, search, tooLong } = normalizeCommunitySearch(filters.q ?? "");
+  const searchTooLongError = useMemo(
+    /** Create this hook's stable error only when local rows are available. */
+    () => hasRows && tooLong ? communitySearchTooLongError() : null,
+    [hasRows, tooLong],
+  );
   const queryKey = customBenchmarkKeys.community(userId, filters);
   useLiveSubjects(zero !== ZERO_PENDING && !rows ? [liveSubject.community] : [], queryKey);
   const query = useQuery({
@@ -981,8 +987,8 @@ export function useCommunityBenchmarks(userId: string, filters: CommunityFilters
         && (!filters.capability || row.capabilityKeys.includes(filters.capability)))
       .map(/** Build the viewer's card fields. */ (row) => customBenchmarkFromZero(row, userId, identity.role, names.data?.get(row.ownerId)?.name ?? null))
     : undefined, [rows, tooLong, search, filters.domain, filters.capability, userId, identity.role, names.data]);
-  if (rows && tooLong) {
-    const result = { ...query, data: undefined, error: communitySearchTooLongError(), status: "error" as const,
+  if (hasRows && tooLong) {
+    const result = { ...query, data: undefined, error: searchTooLongError!, status: "error" as const,
       isError: true as const, isSuccess: false as const, isPending: false as const, isLoading: false as const };
     return { ...result, refetch: /** Retrying a local validation refusal does not read REST. */ async () => result };
   }

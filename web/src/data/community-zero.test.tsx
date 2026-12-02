@@ -179,6 +179,9 @@ it("preserves the search length limit without a REST read", /** The API counts U
   expect(error).toBeInstanceOf(api.CustomBenchmarkRequestError);
   hook.rerender({ q: "𐐀".repeat(201) });
   expect(hook.result.current.error).toBe(error);
+  const secondHook = renderHook(({ q }) => useCommunityBenchmarks("dev-contributor", { q }), { wrapper: Wrapper, initialProps: { q: "𐐀".repeat(201) } });
+  expect(secondHook.result.current.error).toBeInstanceOf(api.CustomBenchmarkRequestError);
+  expect(secondHook.result.current.error).not.toBe(error);
   await hook.result.current.refetch();
   expect(fetch).not.toHaveBeenCalled();
   fetch.mockRestore();

@@ -4,12 +4,10 @@ import { CustomBenchmarkRequestError } from "./custom-benchmarks-client";
     and STA-209 requires the local search to retain it. */
 const COMMUNITY_SEARCH_LIMIT = 200;
 const SEARCH_TOO_LONG_MESSAGE = "String should have at most 200 characters";
-let cachedCommunitySearchTooLong: CustomBenchmarkRequestError | undefined;
 
-/** Return the stable validation error the REST endpoint uses for an overlong search. */
+/** Create the REST-compatible validation error for an overlong community search. */
 export function communitySearchTooLongError(): CustomBenchmarkRequestError {
-  cachedCommunitySearchTooLong ??= new CustomBenchmarkRequestError(SEARCH_TOO_LONG_MESSAGE, 422);
-  return cachedCommunitySearchTooLong;
+  return new CustomBenchmarkRequestError(SEARCH_TOO_LONG_MESSAGE, 422);
 }
 /** Python's `str.strip` whitespace, applied after the browser's own `trim` as the REST service does. */
 const PYTHON_EDGE_WHITESPACE = /^[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/g;
