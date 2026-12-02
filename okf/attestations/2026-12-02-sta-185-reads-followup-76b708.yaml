@@ -19,3 +19,10 @@
   status: pass
   method: "Reread the reads paragraph (from 'It also adds it for each file a tested root reads' to 'A tree whose reads cannot be listed') against scripts/terraform_roots.py (JSON_STRING, PATTERN, _read_calls, _evaluated, _through_link, problems, reads); the rest of the runbook was not reread."
   details: "JSON object keys are decoded and read as templates like values; a fileset with a literal pattern refuses only links among the files that pattern selects, while a [class] or {a,b} pattern or a non-literal one checks the whole folder; the link check stops at the first link."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-185-reads-followup"
+  at: "2026-12-02T10:58:31.797440Z"
+  kind: reread
+  status: pass
+  method: "Reread the reads paragraph (from 'It also adds it for each file a tested root reads' to 'A tree whose reads cannot be listed') against scripts/terraform_roots.py (PATTERN, _read_calls, _through_link, problems); the rest of the runbook was not reread."
+  details: "A fileset pattern of one part (no / or **) limits the link check to its own matches in the folder; any other pattern walks the whole folder without following a link."

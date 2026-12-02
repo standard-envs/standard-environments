@@ -373,6 +373,9 @@ def test_a_read_through_a_symlink_is_refused(
     ]
 
 
+# Review (#3227), shown invalid: "split the read tests into their own module". This is
+# the one test module for scripts/terraform_roots.py, as each script has one, and
+# larger ones stand (test_prepush_scope.py, 2,814 lines); a split is not this fix.
 @pytest.mark.parametrize(
     ("pattern", "link", "target", "refused"),
     [
@@ -380,17 +383,25 @@ def test_a_read_through_a_symlink_is_refused(
         ("*.json", "b.json", "shared/a.json", True),
         ("**/*.json", "sub", "shared", True),
         ("{a,b}.txt", "notes.md", "shared/a.sh", True),
+        ("**/*.json", "sub", "other", True),
     ],
-    ids=["unselected", "selected", "selected-below-a-linked-folder", "brace-set"],
+    ids=[
+        "unselected",
+        "selected",
+        "selected-below-a-linked-folder",
+        "brace-set",
+        "linked-folder-without-a-match",
+    ],
 )
 def test_a_fileset_refuses_only_links_its_pattern_selects(
     tmp_path: Path, pattern: str, link: str, target: str, refused: bool
 ) -> None:
-    """A literal fileset pattern limits the link check to the files it selects; a
-    `{a,b}` set, which Python's glob reads differently, checks the whole folder."""
+    """A one-segment fileset pattern limits the link check to what it selects; one that
+    can reach a subfolder, or a `{a,b}` set, checks the whole folder."""
     call = f'fileset("${{path.module}}/conf", "{pattern}")'
     repo = _repo(tmp_path, **{"infra/app/reads.tf": f"locals {{\n  x = {call}\n}}\n"})
-    _write(repo, {"infra/app/conf/a.json": "", "shared/a.sh": "", "shared/a.json": ""})
+    files = ("infra/app/conf/a.json", "shared/a.sh", "shared/a.json", "other/a.sh")
+    _write(repo, dict.fromkeys(files, ""))
     os.symlink(repo / target, repo / "infra/app/conf" / link)
 
     refusal = (
@@ -401,15 +412,19 @@ def test_a_fileset_refuses_only_links_its_pattern_selects(
 
 
 @pytest.mark.parametrize(
-    ("link", "target", "yields"),
-    [("infra/app/conf/a.sh", "shared/a.sh", 1), ("infra/app/conf", "shared", 0)],
-    ids=["link-inside", "linked-read"],
+    ("link", "target", "yields", "pattern"),
+    [
+        ("infra/app/conf/a.sh", "shared/a.sh", 1, None),
+        ("infra/app/conf", "shared", 0, None),
+        ("infra/app/conf/sub", "shared", 1, "**/*.json"),
+    ],
+    ids=["link-inside", "linked-read", "recursive-pattern"],
 )
 def test_the_link_check_stops_at_the_first_link(
-    tmp_path: Path, link: str, target: str, yields: int
+    tmp_path: Path, link: str, target: str, yields: int, pattern: str | None
 ) -> None:
     """The check stops at the first link it meets: a linked read never starts the walk
-    of its target, and a link inside a folder ends the walk there."""
+    of its target, and a link inside a folder ends it, whatever the fileset pattern."""
     _write(tmp_path, {"shared/a.sh": ""})
     (tmp_path / link).parent.mkdir(parents=True, exist_ok=True)
     os.symlink(tmp_path / target, tmp_path / link)
@@ -421,7 +436,7 @@ def test_the_link_check_stops_at_the_first_link(
         raise AssertionError(f"walked {self} past the first link")
 
     with patch.object(Path, "rglob", walk):
-        assert _roots()._through_link(tmp_path, "infra/app/conf")
+        assert _roots()._through_link(tmp_path, "infra/app/conf", pattern)
 
 
 def test_a_read_inside_a_template_is_refused(tmp_path: Path) -> None:

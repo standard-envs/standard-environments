@@ -653,9 +653,11 @@ included, because Terraform reads an expression object's keys as templates. An e
 quote therefore cannot hide a call's path. A string JSON cannot decode is skipped, since
 Terraform refuses that file. `check` refuses a read whose path is a symlink, holds
 one or passes through a linked folder, since the selection matches changed paths at or below
-the read and never follows a link to its target. For a `fileset` whose pattern is a literal
-string, only the files that pattern selects count; a pattern with a `[class]` or `{a,b}` set,
-or one that is not literal, counts the whole folder. The pushed tree's registry and
+the read and never follows a link to its target. For a `fileset` whose literal pattern has
+one part (no `/` or `**`), only the paths that pattern selects in the folder count. Any
+other pattern counts the whole folder, which the check walks without following a link: one
+that can reach a subfolder, one with a `[class]` or `{a,b}` set, or one that is not literal.
+The pushed tree's registry and
 Terraform files decide, and a tree with no registry reads nothing. The selector reads the
 roots only when no Terraform input or tooling file changed, so a pushed registry that TOML
 cannot parse still selects the contract, whose `check` call then fails on it. A tree whose
