@@ -359,7 +359,7 @@ async def _members_by_org(
             )
             .join(User, User.user_id == OrgMember.user_id)
             .where(OrgMember.org == sa.any_(text_array(by_org)))
-            .order_by(OrgMember.org, OrgMember.role.desc(), User.user_id)
+            .order_by(OrgMember.org.collate("C"), OrgMember.role.desc(), User.user_id.collate("C"))
         )
     ).all()
     for row in named:
@@ -373,7 +373,12 @@ async def _members_by_org(
         }
         linked = (
             await session.execute(
-                sa.select(Org.name, User.user_id, User.display_name, User.email)
+                sa.select(
+                    Org.name.collate("C").label("org"),
+                    User.user_id.collate("C").label("user_id"),
+                    User.display_name,
+                    User.email,
+                )
                 .select_from(User)
                 .join(
                     GithubInstallationGrant,
@@ -384,12 +389,12 @@ async def _members_by_org(
                 .join(Org, Org.name == sa.any_(text_array(linked_orgs)))
                 .where(_fresh_github_grant())
                 .distinct()
-                .order_by(Org.name, User.user_id)
+                .order_by(Org.name.collate("C"), User.user_id.collate("C"))
             )
         ).all()
         for grant in linked:
-            if grant.user_id not in seen[grant.name]:
-                by_org[grant.name].append(
+            if grant.user_id not in seen[grant.org]:
+                by_org[grant.org].append(
                     OrgMemberView(
                         grant.user_id, grant.display_name, grant.email, "member", True
                     )
@@ -430,7 +435,7 @@ async def list_orgs(session: AsyncSession, user_id: str) -> list[OrgView]:
                     _github_member_clause(user_id),
                 )
             )
-            .order_by(Org.name)
+            .order_by(Org.name.collate("C"))
         )
     ).all()
     members = await _members_by_org(session, rows)
@@ -442,7 +447,7 @@ async def github_organizations(session: AsyncSession, user_id: str) -> list[str]
     return list(
         (
             await session.scalars(
-                sa.select(GithubInstallationGrant.account_login)
+                sa.select(GithubInstallationGrant.account_login.collate("C").label("account_login"))
                 .where(
                     GithubInstallationGrant.user_id == user_id,
                     GithubInstallationGrant.account_type == "Organization",
@@ -450,7 +455,7 @@ async def github_organizations(session: AsyncSession, user_id: str) -> list[str]
                     > sa.func.now() - GITHUB_MEMBERSHIP_LIFETIME,
                 )
                 .distinct()
-                .order_by(GithubInstallationGrant.account_login)
+                .order_by(GithubInstallationGrant.account_login.collate("C"))
             )
         ).all()
     )

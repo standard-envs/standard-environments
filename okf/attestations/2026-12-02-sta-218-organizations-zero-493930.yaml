@@ -1,0 +1,52 @@
+- note: "okf/architectures/task-orgs.md"
+  by: "pi/agent10-sta-218"
+  at: "2026-12-02T06:16:58.884350Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Settings \u203a Organizations bullets and the members/freshness sentences against the new Zero queries; the rest of the note was not re-read."
+  details: "STA-218: the org list reads over Zero from published orgs, org_members and github_installation_grants columns; only the viewer's own email is shown and the 30-day grant freshness is a one-shot local deadline."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "pi/agent10-sta-218"
+  at: "2026-12-02T06:17:01.183354Z"
+  kind: reread
+  status: pass
+  method: "Re-read the owner-reads paragraph and the added Organizations sentences; the rest of the note was not re-read."
+  details: "STA-218: organizations.named/organizations.github and githubOrganizations.own read the published org columns; the grant's 30-day freshness is a local one-shot deadline."
+- note: "okf/architectures/live-events.md"
+  by: "pi/agent10-sta-218"
+  at: "2026-12-02T06:17:03.380869Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the added org hooks in zero-reads.tsx open new queries and do not change the retry behavior this note describes; the note was not re-read."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "pi/agent10-sta-218"
+  at: "2026-12-02T06:17:05.602343Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the added org hooks in zero-reads.tsx open new queries and do not change the skew/retry behavior this note describes; the note was not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "pi/agent10-sta-218"
+  at: "2026-12-02T06:18:11.813397Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the zero-display-sync change adds the Organizations read, which this note does not describe; the note was not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "pi/agent10-sta-218"
+  at: "2026-12-02T06:18:13.543866Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the zero-display-sync change adds the Organizations read, which this research note does not describe; the note was not re-read."
+- note: "okf/architectures/task-orgs.md"
+  by: "pi/agent10-sta-218"
+  at: "2026-12-02T07:08:25.412670Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Settings \u203a Organizations paragraph after the review fixes; the rest of the note was not re-read."
+  details: "STA-218 review: the Zero reads now enforce the stored contributor gate, like GET /orgs."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "pi/agent10-sta-218"
+  at: "2026-12-02T07:08:27.715857Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Organizations sentences after the review fixes; the rest of the note was not re-read."
+  details: "STA-218 review: the Zero org reads require the stored contributor role and use a local one-shot 30-day deadline."

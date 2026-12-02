@@ -13,7 +13,7 @@ test('the server ends a read that outlasts the deadline, and the client reads on
   const [bound] = await base<{statement_timeout: string}[]>`SHOW statement_timeout`;
   assert.equal(bound.statement_timeout, '50ms');
   await assert.rejects(base`SELECT pg_sleep(2)`, {code: '57014'});
-  assert.deepEqual(await permissionsReader(base)(`zero-permissions-none-${process.pid}`), []);
+  assert.deepEqual(await permissionsReader(base)(`zero-permissions-none-${process.pid}`), {keys: [], role: ''});
 });
 
 test('the reader returns the list the database stores for an account, and an empty one for an inactive or unknown account', /** Write an account
@@ -28,11 +28,15 @@ test('the reader returns the list the database stores for an account, and an emp
     await sql.end({timeout: 1});
   });
   const held = permissionsReader(sql);
-  assert.deepEqual(await held(account), []);
+  assert.deepEqual(await held(account), {keys: [], role: ''});
   await sql`INSERT INTO public.users (user_id, role) VALUES (${account}, 'contributor')`;
   const [stored] = await sql<{keys: string[]}[]>`SELECT public.user_permission_keys(${account}) AS keys`;
   assert.ok(stored.keys.includes(`user:${account}`), 'the schema stores no key for the account itself');
-  assert.deepEqual([...await held(account)].sort(), [...stored.keys].sort());
+  const answer = await held(account);
+  assert.deepEqual([...answer.keys].sort(), [...stored.keys].sort());
+  assert.equal(answer.role, 'contributor');
+  await sql`UPDATE public.users SET role = 'lab' WHERE user_id = ${account}`;
+  assert.equal((await held(account)).role, 'lab');
   await sql`UPDATE public.users SET is_active = false WHERE user_id = ${account}`;
-  assert.deepEqual(await held(account), []);
+  assert.deepEqual((await held(account)).keys, []);
 });

@@ -339,6 +339,40 @@ export function useZeroApiKeys(enabled: boolean): ZeroApiKey[] | { zeroReadRevok
   return useZeroRows<ZeroApiKey>("apiKeys", openApiKeys, pickApiKey, enabled, { emptyIsAnswer: true, read: "apiKeys.own" });
 }
 
+/** One named member of an org, with the published account name and role the page shows. */
+export type ZeroOrgMember = { org: string; userId: string; role: string; user?: { displayName?: string | null } | null };
+/** One fresh GitHub App grant on an installation: a GitHub-only member, or a login the viewer may link. */
+export type ZeroGithubGrant = { userId: string; installationId: number; accountLogin: string; accountType: string; verifiedAt: number;
+  user?: { displayName?: string | null } | null };
+/** One org as the replica lists it for a viewer, with its named members and fresh GitHub grants. */
+export type ZeroOrg = { name: string; displayName?: string | null; githubLogin?: string | null; githubInstallationId?: number | null;
+  members?: ZeroOrgMember[]; githubGrants?: ZeroGithubGrant[] };
+
+/** The orgs the viewer belongs to by a named row, live. */
+const openNamedOrgs = (zero: Zero<Schema>) => zero.materialize(queries.organizations.named({}), { ttl: 60 }) as FileView;
+/** An org row unchanged; the page decides which members are fresh. */
+const pickOrg = (row: ZeroOrg) => row;
+/** The viewer's named-member orgs; an empty list is an answer. */
+export function useZeroNamedOrgs(enabled: boolean): ZeroOrg[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRows<ZeroOrg>("organizations-named", openNamedOrgs, pickOrg, enabled, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "organizations.named" });
+}
+
+/** The orgs the viewer reaches through a fresh GitHub grant, live. */
+const openGithubOrgs = (zero: Zero<Schema>) => zero.materialize(queries.organizations.github({}), { ttl: 60 }) as FileView;
+/** The viewer's GitHub-only orgs; an empty list is an answer. */
+export function useZeroGithubOrgs(enabled: boolean): ZeroOrg[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRows<ZeroOrg>("organizations-github", openGithubOrgs, pickOrg, enabled, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "organizations.github" });
+}
+
+/** The viewer's fresh Organization grants, the logins an org may link. */
+const openGithubOrganizations = (zero: Zero<Schema>) => zero.materialize(queries.githubOrganizations.own({}), { ttl: 60 }) as FileView;
+/** A grant row unchanged; the hook drops the ones past their 30-day freshness. */
+const pickGithubGrant = (row: ZeroGithubGrant) => row;
+/** The viewer's own fresh Organization grants; an empty list is an answer. */
+export function useZeroGithubOrganizations(enabled: boolean): ZeroGithubGrant[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRows<ZeroGithubGrant>("github-organizations", openGithubOrganizations, pickGithubGrant, enabled, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "githubOrganizations.own" });
+}
+
 /** One eval set a connected repository keeps as a benchmark. */
 export type ZeroRepoBenchmark = { benchmarkId: string; sourceId: string; manifestPath: string | null; importId: string | null };
 /** One repository the viewer connected, with its eval-set links. */

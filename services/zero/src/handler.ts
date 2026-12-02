@@ -7,14 +7,15 @@ import {schema} from './schema.ts';
 import {readRequestBody} from './body.ts';
 import {tokenSubject} from './token.ts';
 
-/** One account's stored permission list (`users.permissions`); empty when no row holds the account (`permissions.ts` has the reader). */
-export type PermissionsReader = (userId: string) => Promise<string[]>;
-/** How the handler knows a viewer: the secret its token is signed with, the reader of its stored permission list, and that read's deadline. */
+/** One account's stored permission list and role; empty keys when no row holds the account (`permissions.ts` has the reader). */
+export type ViewerAccess = {keys: string[]; role: string};
+export type PermissionsReader = (userId: string) => Promise<ViewerAccess>;
+/** How the handler knows a viewer: the secret its token is signed with, the reader of its stored list and role, and that read's deadline. */
 export type Access = {secret: string; held: PermissionsReader; deadlineMs?: number};
 /** How long the list read may take before the request answers 503. */
 export const HELD_DEADLINE_MS = 10000;
-/** The viewer's stored list, or null when the read fails or outlasts its deadline; the log names the error and its database code, no token and no row. */
-async function heldKeys(access: Access, userId: string): Promise<string[] | null> {
+/** The viewer's stored list and role, or null when the read fails or outlasts its deadline; the log names the error and its database code, no token and no row. */
+async function heldAccess(access: Access, userId: string): Promise<ViewerAccess | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error('permission read timed out')), access.deadlineMs ?? HELD_DEADLINE_MS);
@@ -96,14 +97,14 @@ export async function handleRequest(request: Request, access: Access): Promise<R
   // The token is the API's own, checked here with the secret both hold; the stored list is empty for no account or a deactivated one.
   const userId = tokenSubject(bearer, access.secret);
   if (!userId) return Response.json({error: 'Unauthorized'}, {status: 401});
-  const keys = await heldKeys(access, userId);
-  if (!keys) return Response.json({error: 'Authorization unavailable'}, {status: 503});
-  if (!keys.length) return Response.json({error: 'Unauthorized'}, {status: 401});
+  const viewer = await heldAccess(access, userId);
+  if (!viewer) return Response.json({error: 'Authorization unavailable'}, {status: 503});
+  if (!viewer.keys.length) return Response.json({error: 'Unauthorized'}, {status: 401});
   // Review finding (`GE_API_ZERO_ENABLED=false` does not stop a read that asks the API nothing) shown invalid: the flag stops
   // minting, so the last token dies within `TOKEN_SECONDS` (300, `sync_reads.py`) and opens only rows the stored list still grants;
   // rollback turns Zero off by stopping `ge-zero.service` (`infra/zero/README.md`), which ends these reads at once.
   const response = await handleQueryRequest({schema, userID: userId,
     body: JSON.parse(text), query: new URL(request.url).searchParams,
-    handler: (name, args) => mustGetQuery(queries, name).fn({args, ctx: {userId, keys}})});
+    handler: (name, args) => mustGetQuery(queries, name).fn({args, ctx: {userId, keys: viewer.keys, role: viewer.role}})});
   return Response.json(response, {headers: {'Cache-Control': 'no-store'}});
 }

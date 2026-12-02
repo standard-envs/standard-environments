@@ -117,7 +117,7 @@ export function Organizations() {
           </p>
         ) : null}
         {orgs.data?.orgs.map((org) => (
-          <OrgCard key={org.name} org={org} githubOrganizations={orgs.data.githubOrganizations} changes={changes} />
+          <OrgCard key={org.name} org={org} githubOrganizations={orgs.data?.githubOrganizations ?? []} changes={changes} />
         ))}
       </section>
 

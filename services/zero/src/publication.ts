@@ -8,7 +8,7 @@ export const ZERO_SERVER_DB_LOGIN = 'ge-dev-zero@general-envs-poc-20260824.iam';
 export type PublishedTable = {table: string; columns: string[]};
 /** What the query server reads with its own login and no browser is sent: a viewer's stored permission list (`permissions.ts`).
  *  `publication.json` carries it and no publication holds it, so the release that changes it applies the grant. */
-export const SERVER_READS: PublishedTable[] = [{table: 'users', columns: ['user_id', 'permissions']}];
+export const SERVER_READS: PublishedTable[] = [{table: 'users', columns: ['user_id', 'permissions', 'role']}];
 type ClientTables = Record<string, {serverName?: string; columns: Record<string, {type: string; serverName?: string}>}>;
 
 /** Every table and column the client schema names, as upstream Postgres calls them, sorted. */
