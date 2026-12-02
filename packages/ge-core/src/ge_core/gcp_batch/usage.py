@@ -131,6 +131,9 @@ def failed_collection_count(job_output: Path) -> int:
             steps = recorded.get("step_results")
             units = [recorded, *(steps if isinstance(steps, list) else [])]
             # Harbor collects from a dead container after a trial's own exception too.
+            # Review finding shown invalid: only the split agent phase reads this count
+            # (`_collection_lost_every_gradable_trial`), and that phase runs with its
+            # verifier disabled (`_agent_config`), so no verifier exception reaches it.
             crashed = any(
                 isinstance(u, Mapping) and u.get("exception_info") for u in units
             )
