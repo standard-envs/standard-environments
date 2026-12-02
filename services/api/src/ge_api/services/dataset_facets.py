@@ -197,10 +197,35 @@ def _stored_pairs(principal: Principal | None, marked: list[UUID]) -> sa.Compoun
     )
 
 
+def _text_members(
+    principal: Principal | None, filters: PublicationFilters
+) -> sa.Subquery | None:
+    """The text match's own member tasks, or None when this call resolved no match;
+    its ids drive the scan in key order, so the lookups walk each index."""
+    if filters.text_task_ids is None:
+        return None
+    found = sa.bindparam(
+        "text_task_ids", filters.text_task_ids, type_=ARRAY(sa.Uuid), unique=True
+    )
+    task_ids = sa.func.unnest(found).column_valued("task_id")
+    matched = sa.select(task_ids).order_by(task_ids).subquery("matched")
+    return (
+        sa.select(Membership.dataset_id, Task.task_id, Task.domain, Task.category)
+        .select_from(matched)
+        .join(Task, Task.task_id == matched.c.task_id)
+        .join(Membership, member_task_join())
+        .where(visible_to(principal))
+        .subquery("members")
+    )
+
+
 def _live_pairs(
     principal: Principal | None, filters: PublicationFilters
 ) -> sa.Select[tuple[UUID, str | None, str | None, str | None, str | None]]:
     """Pairs from every member the viewer sees, narrowed to the text match's tasks."""
+    matched = _text_members(principal, filters)
+    if matched is not None:
+        return facet_pairs(matched)
     text_only = replace(filters, domains=(), capabilities=())
     members = (
         matching_members(principal, text_only)
