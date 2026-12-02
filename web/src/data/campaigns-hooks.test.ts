@@ -56,3 +56,13 @@ it("drops a replica setup that is not the REST shape", /** A malformed row canno
 
   expect(campaign.setup).toBeNull();
 });
+
+it("keeps End hidden for a starter the campaign says may not end", /** The replica's persisted denial wins over the starter flag. */ () => {
+  const identity: Identity = { userId: "alice", displayName: "Alice", role: "contributor", canReview: false };
+  const campaign = campaignFromZeroDetail({
+    ...zeroRow(), status: "open", starterMayEnd: false, dataset: null, benchmark: null, setup: null,
+    viewers: [{ campaignId: "c1", userId: "alice", contributorRef: "my-ref", groupIds: [], isStarter: true }],
+  } as never, identity);
+
+  expect(campaign.viewerCanEnd).toBe(false);
+});

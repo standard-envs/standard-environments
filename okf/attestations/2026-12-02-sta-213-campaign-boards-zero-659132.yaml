@@ -3,47 +3,47 @@
   at: "2026-12-02T12:47:22.082852Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: this diff adds the campaign viewer export or the cancel-time writer sync, which this note does not describe; it was not re-read."
+  method: "Dependency-only: searched the diff and the campaign viewer and cancel-time writer call sites; the note was not read."
 - note: "okf/architectures/run-submission.md"
   by: "pi/agent10-sta-213"
   at: "2026-12-02T12:47:23.340645Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: this diff adds the campaign viewer export or the cancel-time writer sync, which this note does not describe; it was not re-read."
+  method: "Dependency-only: searched the diff and the campaign viewer and cancel-time writer call sites; the note was not read."
 - note: "okf/architectures/task-qa.md"
   by: "pi/agent10-sta-213"
   at: "2026-12-02T12:47:24.511786Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: this diff adds the campaign viewer export or the cancel-time writer sync, which this note does not describe; it was not re-read."
+  method: "Dependency-only: searched the diff and the campaign viewer and cancel-time writer call sites; the note was not read."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "pi/agent10-sta-213"
   at: "2026-12-02T12:47:26.139463Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: this diff adds the campaign viewer export or the cancel-time writer sync, which this note does not describe; it was not re-read."
+  method: "Dependency-only: searched the diff and the campaign viewer and cancel-time writer call sites; the note was not read."
 - note: "okf/datasets/custom-benchmarks.md"
   by: "pi/agent10-sta-213"
   at: "2026-12-02T12:47:27.524264Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: this diff adds the campaign viewer export or the cancel-time writer sync, which this note does not describe; it was not re-read."
+  method: "Dependency-only: searched the diff and the campaign viewer and cancel-time writer call sites; the note was not read."
 - note: "okf/architectures/live-events.md"
   by: "pi/agent10-sta-213"
   at: "2026-12-02T12:47:28.793645Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: this diff adds the campaign viewer export or the cancel-time writer sync, which this note does not describe; it was not re-read."
+  method: "Dependency-only: searched the diff and the campaign viewer and cancel-time writer call sites; the note was not read."
 - note: "okf/architectures/prepared-display-reads.md"
   by: "pi/agent10-sta-213"
   at: "2026-12-02T12:47:30.193102Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: this diff adds the campaign viewer export or the cancel-time writer sync, which this note does not describe; it was not re-read."
+  method: "Dependency-only: searched the diff and the campaign viewer and cancel-time writer call sites; the note was not read."
 - note: "okf/architectures/docs-authoring.md"
   by: "pi/agent10-sta-213"
   at: "2026-12-02T13:36:18.029555Z"
-  kind: reread
-  status: pass
-  method: "Dependency only: the campaigns guide seed changed; the authoring rules themselves were not re-read."
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the Campaigns guide seed diff and the in-app docs rules; the authoring note itself was not re-read."
   details: "STA-213 adds a Campaigns guide paragraph for the live board detail and the End rule."

@@ -1855,19 +1855,14 @@ async def cancel_run_group(
     """Cancel queued work and let started campaign trials finish grading.
     Outside campaigns, also stop a Batch grader that hasn't started."""
     group = await session.scalar(
-        sa.select(RunGroup).where(RunGroup.group_id == group_id)
+        sa.select(RunGroup).where(RunGroup.group_id == group_id).with_for_update()
     )
     if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
     if group.campaign_id is not None:
-        # Wait out a join's key share before reading its group, so a cancel cannot
-        # compute the starter's answer from the group set a join is about to change.
+        # Lock groups before campaigns, the order `_end` uses; the campaign lock then
+        # waits out a join so the starter's answer is computed from the committed set.
         await lock_campaigns(session, {group.campaign_id}, ending=True)
-        group = await session.scalar(
-            sa.select(RunGroup).where(RunGroup.group_id == group_id).with_for_update()
-        )
-        if not can_read_run_group(group, principal):
-            raise RunGroupNotFound(f"no run group {group_id}")
     await request_group_cancel(
         session, group, cancel_unstarted_graders=group.campaign_id is None
     )

@@ -39,6 +39,7 @@ from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.evaluation_config import same_judge
 from ge_api.services.lock_order import LockOrderError, lock_campaigns, note_key_shares
 from ge_api.services.run_group_settlement import awaiting_automatic_retry
+from ge_api.services.campaign_predicates import someone_else_in
 from ge_api.services.visibility import carried_tile, carried_trial_clause
 from ge_core.ports.runner import RunStatus
 
@@ -1210,8 +1211,6 @@ async def recount_campaigns(
 ) -> None:
     """Recount and settle campaigns, then ask to publish those complete.
     A racing miss is the sweep's to repair."""
-    from ge_api.services.campaigns import someone_else_in
-
     # Imported here because the projection imports this module's step.
     from ge_api.services.score_projection import project_before_locks
 

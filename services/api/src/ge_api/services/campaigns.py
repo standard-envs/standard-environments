@@ -98,6 +98,7 @@ from ge_api.services.run_groups import (
     request_group_cancel,
 )
 from ge_api.services.task_access import public_benchmark
+from ge_api.services.campaign_predicates import someone_else_in
 from ge_api.services.visibility import (
     campaign_readable,
     carried_trial_clause,
@@ -857,6 +858,10 @@ async def _claim_launch_bind(
             await session.commit()
         raise refusal
     await session.commit()
+    # The claim is visible now; update the starter's answer with it so a slow launch
+    # does not leave a stale End control on the board.
+    await store_starter_may_end(session, join.campaign_id)
+    await session.commit()
     try:
         group = await launch(
             RunGroupSubmitRequest(
@@ -917,10 +922,14 @@ async def _claim_launch_bind(
         await recount_campaigns(session, {join.campaign_id})
     except _LateReturnedScoreRefused:
         await _release_after_late_score(session, join, principal, generations)
+        await store_starter_may_end(session, join.campaign_id)
+        await session.commit()
         raise
     except Exception:
         await session.rollback()
         await _release(session, join, principal, generations, datetime.now(UTC))
+        await session.commit()
+        await store_starter_may_end(session, join.campaign_id)
         await session.commit()
         raise
     result = CampaignJoinRead(
@@ -2242,23 +2251,6 @@ async def _may_end(
     if campaign.status == "filling":
         return campaign.started_by == principal.user_id
     return await _alone_in(session, campaign, principal)
-
-
-def someone_else_in(campaign_id: Any, started_by: Any) -> sa.ColumnElement[bool]:
-    """A group or claim by anyone but the starter; a converted round's carried tile is
-    nobody's join, so the board and the recount share this one rule."""
-    return sa.or_(
-        sa.exists().where(
-            RunGroup.campaign_id == campaign_id,
-            RunGroup.submitted_by != started_by,
-        ),
-        sa.exists().where(
-            CampaignTask.campaign_id == campaign_id,
-            CampaignTask.contributor_user_id.is_not(None),
-            CampaignTask.contributor_user_id != started_by,
-            ~carried_tile(),
-        ),
-    )
 
 
 async def _alone_in(

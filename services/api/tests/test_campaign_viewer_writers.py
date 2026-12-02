@@ -131,7 +131,7 @@ async def test_status_recount_uses_the_shared_starter_predicate(monkeypatch) -> 
     session = AsyncMock()
     session.execute.side_effect = [rows, None]
     predicate = Mock(return_value=sa.literal_column("other_contributor"))
-    monkeypatch.setattr(campaigns, "someone_else_in", predicate)
+    monkeypatch.setattr(campaign_cells, "someone_else_in", predicate)
     monkeypatch.setattr(score_projection, "project_before_locks", AsyncMock())
     monkeypatch.setattr(campaign_cells, "lock_campaigns", AsyncMock())
 

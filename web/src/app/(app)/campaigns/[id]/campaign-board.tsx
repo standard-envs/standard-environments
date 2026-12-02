@@ -212,22 +212,26 @@ export function CampaignBoard({
   const zeroBase = zeroDetail ? campaignFromZeroDetail(zeroDetail, identity) : undefined;
   let base = stored.data;
   if (zeroBase) {
-    base = {
-      ...zeroBase,
-      viewerRef: stored.data?.viewerRef ?? zeroBase.viewerRef,
-      viewerGroupIds: stored.data?.viewerGroupIds ?? zeroBase.viewerGroupIds,
-      viewerCanEnd: stored.data?.viewerCanEnd ?? zeroBase.viewerCanEnd,
-    };
+    // The replica's viewer row is live; a cached REST row only fills a missing row.
+    base = needsViewerFacts && stored.data
+      ? {
+          ...zeroBase,
+          viewerRef: stored.data.viewerRef,
+          viewerGroupIds: stored.data.viewerGroupIds,
+          viewerCanEnd: stored.data.viewerCanEnd,
+        }
+      : zeroBase;
   } else if (stored.data && liveFields) {
     base = { ...stored.data, ...withoutRelations(liveFields) };
   }
   const liveStatus = liveFields?.status;
   const storedStatus = stored.data?.status;
-  // Who may end it differs once it fires; only the REST fallback needs the stored read refreshed.
+  // Who may end it differs once it fires; the REST viewer facts need the stored read
+  // refreshed whenever they are the ones deciding.
   useEffect(() => {
-    if (zeroDetail !== undefined) return;
+    if (zeroDetail !== undefined && !needsViewerFacts) return;
     if (storedStatus === "filling" && liveStatus === "open") void reread({ cancelRefetch: false });
-  }, [liveStatus, storedStatus, reread, zeroDetail]);
+  }, [liveStatus, storedStatus, reread, zeroDetail, needsViewerFacts]);
   const pendingWhileOffline = Array.isArray(liveComparison) && isPendingComparisonPayload(liveComparison[0]?.payload) && !connected;
   const paused = !replica || pendingWhileOffline || (liveTiles !== undefined && liveTiles !== ZERO_PENDING && !live);
   const comparisonFallback = observedRevocation || liveComparison === undefined || pendingWhileOffline;
