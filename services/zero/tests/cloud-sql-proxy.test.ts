@@ -78,6 +78,21 @@ function servesThroughPipelineProxy(source: string): boolean {
   return serves && !connectorProxy;
 }
 
+/** Whether launcher source tells the proxy it is shutting down before it stops the Zero children. */
+function quietsBeforeStoppingChildren(source: string): boolean {
+  const tree = ts.createSourceFile('launcher.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  let quiet = -1;
+  let children = -1;
+  /** Note where each call first appears. */
+  function visit(node: ts.Node): void {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'shuttingDown' && quiet < 0) quiet = node.getStart();
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'stopChildren' && children < 0) children = node.getStart();
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  return quiet >= 0 && children >= 0 && quiet < children;
+}
+
 test('a reset on a Zero connection ends only that connection and its Cloud SQL stream', async t => {
   const {path, served, upstreams} = await proxy(t);
   const [first, proxied] = await client(path, served);
@@ -119,6 +134,27 @@ test('closing the proxy ends its open connections without logging them as failur
   served.close();
   await closed;
   assert.equal(logged.mock.callCount(), 0);
+});
+
+test('once shutdown starts, a reset is not reported and the other pairs stay open until close', async t => {
+  const {path, served, upstreams} = await proxy(t);
+  const [first, proxied] = await client(path, served);
+  const [second] = await client(path, served);
+  t.after(/** Close the second client. */ () => second.destroy());
+  const logged = t.mock.method(console, 'error', /** Record instead of printing. */ () => undefined);
+  served.shuttingDown();
+  const upstreamEnded = assert.rejects(once(upstreams[0]!, 'close', {signal: AbortSignal.timeout(1000)}), {code: 'ECONNRESET'});
+  const clientClosed = once(first, 'close', {signal: AbortSignal.timeout(1000)});
+  proxied.destroy(reset());
+  await Promise.all([upstreamEnded, clientClosed]);
+  assert.equal(logged.mock.callCount(), 0);
+  await relays(second, upstreams[1]!);
+});
+
+test('the launcher tells the proxy it is shutting down before it stops the Zero children', () => {
+  assert.equal(quietsBeforeStoppingChildren(readFileSync(new URL('../src/launcher.ts', import.meta.url), 'utf8')), true);
+  assert.equal(quietsBeforeStoppingChildren('await stopChildren(children); proxy?.shuttingDown();'), false);
+  assert.equal(quietsBeforeStoppingChildren('await stopChildren(children); proxy?.close();'), false);
 });
 
 test("the launcher serves its socket through serveCloudSql, never the connector's own proxy", () => {

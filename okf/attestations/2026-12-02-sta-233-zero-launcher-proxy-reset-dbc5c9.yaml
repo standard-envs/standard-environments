@@ -17,3 +17,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because zero-display-sync.md changed. Searched both for startLocalProxy, local proxy, launcher, connector, ECONNRESET, blue/green, lineage and swap: campaigns.md's 'launcher' is the web campaign launcher component, and the research note's 'Cloud SQL connector' is the Python connector config of a 2026-10-20 measurement; neither states the Zero launcher's proxy or release swaps. Not otherwise read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-233-zero-launcher-proxy-reset"
+  at: "2026-12-02T06:27:30.791908Z"
+  kind: reread
+  status: pass
+  method: "Re-read the launcher connector sentence in the pinned Zero image paragraph against services/zero/src/cloud-sql-proxy.ts (shuttingDown, close) and services/zero/src/launcher.ts stop(); the rest of the note was not re-read this round."
+  details: "The sentence now says shuttingDown() stops the per-pair reset log once stop() begins, before close() ends the remaining pairs (CodeRabbit round 1 on #3204)."

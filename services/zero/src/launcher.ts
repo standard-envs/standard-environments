@@ -44,6 +44,7 @@ async function main(): Promise<void> {
   async function stop(code: number): Promise<void> {
     if (stopping) return;
     stopping = true;
+    proxy?.shuttingDown();
     await publication.close();
     await stopChildren(children);
     // Neither await above rejects (stopChildren waits on exit events, postgres.js end() resolves),
