@@ -202,7 +202,6 @@ async def store_pending_list(
     interval_seconds: int,
     pending: list[Invitation],
     replace_epoch: int | None = None,
-    snapshot_token: int | None = None,
 ) -> None:
     """Store WorkOS's pending list and mark that snapshot current."""
     try:
@@ -216,7 +215,6 @@ async def store_pending_list(
         interval_seconds=interval_seconds,
         pending=pending,
         replace_epoch=replace_epoch,
-        snapshot_token=snapshot_token,
     )
 
 

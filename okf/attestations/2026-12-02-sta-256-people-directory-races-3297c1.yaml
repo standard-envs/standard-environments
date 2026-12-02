@@ -86,3 +86,17 @@
   status: pass
   method: "Read the has_identity repair sentence against upgrade() in 20261202_people_snapshot_order.py: the directory table is locked before the EXISTS update. The rest of the note was not re-read."
   details: "The has_identity repair locks people_directory_rows before it reads identities."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent8"
+  at: "2026-12-02T20:38:44.281492Z"
+  kind: reread
+  status: pass
+  method: "Read the People seed sentence against the upgrade: it copies the cursor check time and does not clear configured. The rest of each note was not re-read."
+  details: "The seeded directory keeps configured and takes the cursor's check time."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "agent8"
+  at: "2026-12-02T20:38:44.281492Z"
+  kind: reread
+  status: pass
+  method: "Read the People seed sentence against the upgrade: it copies the cursor check time and does not clear configured. The rest of each note was not re-read."
+  details: "The seeded directory keeps configured and takes the cursor's check time."

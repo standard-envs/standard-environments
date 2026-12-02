@@ -101,6 +101,9 @@ function roleMoved(userId: string, previous: unknown, replica: unknown): boolean
     /** This account's row in the later replica. */ (row) =>
       (row as ZeroPersonAccount).userId === userId,
   ) as ZeroPersonAccount | undefined;
+  // Review finding (an account missing from the expiry baseline should supersede
+  // when it later appears), left as is: that row may still be the pre-write role.
+  // matches clears the write when the replica shows the stored role.
   return before !== undefined && (after === undefined || before.role !== after.role);
 }
 

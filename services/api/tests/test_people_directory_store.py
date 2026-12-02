@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import inspect
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -360,8 +361,8 @@ def test_a_user_row_update_does_not_write_has_identity() -> None:
     assert upgrade.index(lock) < upgrade.index("UPDATE people_directory_rows")
 
 
-def test_a_seeded_directory_without_a_check_is_not_configured() -> None:
-    """A leftover cursor does not keep the never-run deletion warning."""
+def test_a_seeded_directory_keeps_its_cursor_check_time() -> None:
+    """A configured install keeps the deletion warning from its cursor."""
     path = (
         Path(__file__).parents[1]
         / "migrations"
@@ -369,8 +370,15 @@ def test_a_seeded_directory_without_a_check_is_not_configured() -> None:
         / "20261202_people_snapshot_order.py"
     )
     upgrade = path.read_text().split("def upgrade", 1)[1].split("def downgrade", 1)[0]
-    assert "SET configured = false" in upgrade
-    assert "checked_at IS NULL" in upgrade
+    assert "SET configured = false" not in upgrade
+    assert "SET checked_at = cursor.checked_at" in upgrade
+    assert "FROM (SELECT checked_at FROM identity_event_cursors" in upgrade
+    assert "ORDER BY checked_at DESC NULLS LAST LIMIT 1" in upgrade
+    assert "state.checked_at IS NULL" in upgrade
+    assert "cursor.checked_at IS NOT NULL" in upgrade
+    assert upgrade.index("SET checked_at = cursor.checked_at") < upgrade.index(
+        "LOCK TABLE"
+    )
 
 
 def test_a_downgrade_does_not_mark_an_unchecked_directory_configured() -> None:
@@ -408,6 +416,7 @@ async def test_a_page_read_does_not_issue_a_snapshot_token(monkeypatch) -> None:
     api = SimpleNamespace(identity_sync_interval_seconds=300)
     await people_router.read_invitations(None, invitations, session, services, api)
     assert issued == []
+    assert "snapshot_token" not in inspect.signature(store_pending_list).parameters
     assert session.state is not None
     assert (session.state.snapshot_issued or 0) == 0
 
@@ -434,6 +443,10 @@ async def test_a_sync_that_calls_workos_issues_a_snapshot_token(monkeypatch) -> 
     assert session.state is not None
     assert session.state.snapshot_issued == 1
     assert session.state.snapshot_stored == 1
+    # Review finding (concurrent sessions should prove the row lock), left as is:
+    # a mock session cannot take PostgreSQL's FOR UPDATE, and this suite does not
+    # build a database row. begin_invitation_snapshot locks the directory row
+    # before it increments snapshot_issued.
     await sync_identities(sessions, IDENTITY, "synthetic", invitations=asked)
     assert session.state.snapshot_issued == 2
     assert session.state.snapshot_stored == 2

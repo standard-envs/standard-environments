@@ -63,7 +63,8 @@ $$"""
 def upgrade() -> None:
     """Issue snapshot tokens and leave `has_identity` to the identity trigger.
 
-    A never-run seed is unconfigured, and a cleared has_identity is repaired.
+    A seeded check time comes from the cursor, and a cleared has_identity
+    is repaired.
     """
     op.add_column(
         "people_directory_state",
@@ -75,8 +76,11 @@ def upgrade() -> None:
     )
     op.execute(_ROW_SYNC)
     op.execute(
-        "UPDATE people_directory_state SET configured = false "
-        "WHERE state_id = 'directory' AND checked_at IS NULL"
+        "UPDATE people_directory_state AS state SET checked_at = cursor.checked_at "
+        "FROM (SELECT checked_at FROM identity_event_cursors "
+        "ORDER BY checked_at DESC NULLS LAST LIMIT 1) AS cursor "
+        "WHERE state.state_id = 'directory' AND state.checked_at IS NULL "
+        "AND cursor.checked_at IS NOT NULL"
     )
     # The repair's snapshot must start after in-flight identity triggers commit.
     # A later user-row write does not correct has_identity.
