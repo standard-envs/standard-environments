@@ -74,6 +74,7 @@ async def lifecycle(monkeypatch, tmp_path):
         model_catalogs=object(),
         list_cli_models=AsyncMock(return_value=0),
         request_stale_cli_lists=AsyncMock(return_value=0),
+        reconcile_campaigns=AsyncMock(return_value=0),
     )
     lease = SimpleNamespace(
         release=AsyncMock(side_effect=lambda: events.append("lease released"))
@@ -1075,6 +1076,44 @@ async def test_compute_usage_consumer_exit_stops_worker(lifecycle, monkeypatch):
     )
     with pytest.raises(WorkerFailFast, match="compute usage consumer stopped"):
         await asyncio.wait_for(main.run(), 2)
+
+
+@pytest.mark.parametrize(("scope", "starts"), [("control", True), ("shared", False)])
+async def test_control_worker_runs_campaign_reconcile_at_start_without_blocking(
+    lifecycle, scope, starts
+):
+    """Only control workers start one campaign reconcile pass cleanly non-blocking."""
+    lifecycle.settings.serves = [scope]
+    reconcile_started = asyncio.Event()
+    release_reconcile = asyncio.Event()
+    startup_complete = asyncio.Event()
+    lifecycle.service.watch_supervisors.side_effect = lambda *_args: (
+        startup_complete.set()
+    )
+
+    async def blocked_reconcile() -> int:
+        """Hold startup campaign reconcile open until released after consumers start."""
+        reconcile_started.set()
+        await release_reconcile.wait()
+        return 0
+
+    lifecycle.service.reconcile_campaigns.side_effect = blocked_reconcile
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        await asyncio.wait_for(startup_complete.wait(), 2)
+        if starts:
+            await asyncio.wait_for(reconcile_started.wait(), 2)
+            assert not release_reconcile.is_set()
+        else:
+            lifecycle.service.reconcile_campaigns.assert_not_called()
+        release_reconcile.set()
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+    finally:
+        release_reconcile.set()
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
 
 
 @pytest.mark.parametrize(("scope", "starts"), [("control", True), ("shared", False)])

@@ -16,6 +16,7 @@ from ge_api.db.clock import database_now
 from ge_api.db.tables import (
     Campaign,
     CampaignTask,
+    ComparisonVerdict,
     JobSubmission,
     RunGroup,
     ScoreRefreshQueue,
@@ -36,7 +37,11 @@ from ge_api.services.campaign_cells import (
     recount_campaigns,
 )
 from ge_api.services.campaign_expiry import ABANDONED_AFTER as ABANDONED_AFTER
-from ge_api.services.campaign_expiry import expire_due_campaigns
+from ge_api.services.campaign_expiry import (
+    expire_due_campaigns,
+    pending_claim,
+    pending_start,
+)
 from ge_api.services.campaigns import adopt_scored
 from ge_api.services.dataset_groups import lock_dataset_groups, publish_campaign_group
 from ge_api.services.lock_order import lock_campaigns
@@ -54,9 +59,9 @@ _PublishOutcome = Literal["published", "finished", "retry"]
 _Setup = tuple[str, tuple[str, str, str, str]]
 
 
-async def _repair_cells(session: AsyncSession) -> set[UUID]:
-    """Recompute each live cell whose job finished, and each marked one whose trial now
-    counts, in one read across all campaigns; a queued score or a locked row is left."""
+def _stale_cell_where() -> tuple[sa.ColumnElement[bool], ...]:
+    """Predicate for claimed/running cells whose job finished or marked cells
+    whose trial now counts."""
     # A regrade is another trial of the held one's family, so the grade that counts
     # is found by the family's root.
     held = sa.orm.aliased(TrialOutcome)
@@ -66,25 +71,31 @@ async def _repair_cells(session: AsyncSession) -> set[UUID]:
         TrialOutcome.authoritative,
         TrialOutcome.eligible,
     )
+    return (
+        sa.or_(
+            sa.and_(
+                CampaignTask.state.in_(("claimed", "running")),
+                JobSubmission.status.in_(_FINISHED_JOB),
+            ),
+            sa.and_(
+                CampaignTask.state == "finished",
+                CampaignTask.last_failure == NOT_COMPARABLE,
+                counted,
+            ),
+        ),
+        ~sa.exists().where(ScoreRefreshQueue.job_id == CampaignTask.job_id),
+    )
+
+
+async def _repair_cells(session: AsyncSession) -> set[UUID]:
+    """Recompute each live cell whose job finished, and each marked one whose trial now
+    counts, in one read across all campaigns; a queued score or a locked row is left."""
     stale = (
         await session.execute(
             sa.select(*CELL_COLUMNS)
             .join(RunGroup, RunGroup.group_id == CampaignTask.group_id)
             .join(JobSubmission, JobSubmission.job_id == CampaignTask.job_id)
-            .where(
-                sa.or_(
-                    sa.and_(
-                        CampaignTask.state.in_(("claimed", "running")),
-                        JobSubmission.status.in_(_FINISHED_JOB),
-                    ),
-                    sa.and_(
-                        CampaignTask.state == "finished",
-                        CampaignTask.last_failure == NOT_COMPARABLE,
-                        counted,
-                    ),
-                ),
-                ~sa.exists().where(ScoreRefreshQueue.job_id == CampaignTask.job_id),
-            )
+            .where(*_stale_cell_where())
             .order_by(CampaignTask.campaign_id, CampaignTask.ordinal)
             .with_for_update(of=CampaignTask, skip_locked=True)
         )
@@ -316,9 +327,57 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
     return published
 
 
+async def has_pending_campaign_work(session: AsyncSession) -> bool:
+    """Cheap single-query gate before residual campaign/comparison safety repair."""
+    live_or_unpublished = sa.exists().where(
+        sa.or_(
+            Campaign.status.in_(("filling", "open")),
+            sa.and_(Campaign.status == "complete", Campaign.published_at.is_(None)),
+        )
+    )
+    stale_cells = (
+        sa.select(sa.literal(1))
+        .select_from(CampaignTask)
+        .join(RunGroup, RunGroup.group_id == CampaignTask.group_id)
+        .join(JobSubmission, JobSubmission.job_id == CampaignTask.job_id)
+        .where(*_stale_cell_where())
+        .exists()
+    )
+    deleted_carry = sa.exists().where(
+        CampaignTask.group_id.is_(None),
+        carried_tile(),
+        CampaignTask.trial_id.is_(None),
+    )
+    lost_carry = lost_carries().with_only_columns(sa.literal(1)).exists()
+    missing_verdict = sa.exists().where(
+        RunGroup.comparison_id.is_not(None),
+        ~sa.exists().where(ComparisonVerdict.comparison_id == RunGroup.comparison_id),
+    )
+    cutoff = sa.func.clock_timestamp() - ABANDONED_AFTER
+    overdue_start = sa.exists().where(pending_start(), Campaign.created_at <= cutoff)
+    overdue_claim = sa.exists().where(
+        pending_claim(), CampaignTask.claimed_at <= cutoff
+    )
+    return bool(
+        await session.scalar(
+            sa.select(
+                sa.or_(
+                    live_or_unpublished,
+                    stale_cells,
+                    deleted_carry,
+                    lost_carry,
+                    missing_verdict,
+                    overdue_start,
+                    overdue_claim,
+                )
+            )
+        )
+    )
+
+
 async def reconcile_campaigns(session: AsyncSession) -> int:
-    """The `campaign-reconcile` pass; logs how many campaigns each job touched, and
-    returns how many it published."""
+    """Repair missed campaign cells, expire overdue deadlines, and publish ready
+    campaigns; returns how many it published."""
     # Imported here because the projection reaches this module through the boards.
     from ge_api.services.score_projection import project_before_locks
 

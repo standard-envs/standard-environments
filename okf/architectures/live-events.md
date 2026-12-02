@@ -1335,14 +1335,19 @@ authorization and durable evidence rules.
   rule 10 allows. The one `reconcile.<deployment>` workflow, `ReconcileWorkflow`, is the
   one recurring timer: its tick is 30 s, the dispatcher's nudge period, and it starts the
   registry rows whose periods it crossed as `HousekeepingWorkflow` children without
-  awaiting them. The registry has three unconditional rows and six settings-gated rows.
+  awaiting them. The registry has two unconditional rows and six settings-gated rows.
   `remote-lane-reconcile` is unconditional (default every 300 s) and runs `gateway-sync-asks`
   via `wake_gateway_sync_asks` first, followed sequentially by `local-recovery`,
-  `image-build-progress` via `recover_image_build_progress`, remote provider scans, and
+  `image-build-progress` via `recover_image_build_progress`,
+  `campaign-reconcile` via `reconcile_campaigns_residual` (one read-only 7-arm `EXISTS` check
+  when idle across live/unpublished campaigns, stale cells, deleted-trial/lost carries, missing
+  verdicts, and overdue starts/claims past 15 minutes as an expiry fallback if
+  `campaign_expiries` lost `LISTEN`), remote provider scans, and
   `human-review-repair` via `prepare_human_reviews` as isolated steps so tenant-amplifiable
   local recovery or review storage I/O cannot delay revocation wakes; at
   `reconcile_interval_seconds=0` it still runs those local recovery and
-  repair steps every 300 s while skipping remote provider scans). Secret GC and
+  repair steps every 300 s while skipping remote provider scans. Control workers also run one
+  full `reconcile_campaigns` pass asynchronously at startup (with failure-only backoff). Secret GC and
   harness release sync are enabled by default, while usage close, WorkOS identity sync,
   plugin-trigger renewal and review-runner relaunch need their settings. The 10 s
   `batch-status-sweep` row was removed on 2026-11-27. Before this

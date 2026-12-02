@@ -1,0 +1,154 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "gemini/sta-206-retire-campaign-reconcile"
+  at: "2026-12-02T08:02:23.358894Z"
+  kind: reread
+  status: pass
+  method: "Read edited paragraphs on campaign-reconcile retirement, control-worker startup pass, and idle-gated residual step against schedules.py, main.py:_reconcile_campaigns_at_start, activities.py:_reconcile_steps, service.py:reconcile_campaigns_residual, and campaign_reconcile.py:has_pending_campaign_work,reconcile_campaigns; other sections not re-read."
+  details: "Retired campaign-reconcile row into control-worker startup pass and EXISTS-gated residual step in remote-lane-reconcile."
+- note: "okf/architectures/run-submission.md"
+  by: "gemini/sta-206-retire-campaign-reconcile"
+  at: "2026-12-02T08:02:23.358894Z"
+  kind: reread
+  status: pass
+  method: "Read edited paragraphs on campaign-reconcile retirement, control-worker startup pass, and idle-gated residual step against schedules.py, main.py:_reconcile_campaigns_at_start, activities.py:_reconcile_steps, service.py:reconcile_campaigns_residual, and campaign_reconcile.py:has_pending_campaign_work,reconcile_campaigns; other sections not re-read."
+  details: "Retired campaign-reconcile row into control-worker startup pass and EXISTS-gated residual step in remote-lane-reconcile."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "gemini/sta-206-retire-campaign-reconcile"
+  at: "2026-12-02T08:02:23.358894Z"
+  kind: reread
+  status: pass
+  method: "Read edited paragraphs on campaign-reconcile retirement, control-worker startup pass, and idle-gated residual step against schedules.py, main.py:_reconcile_campaigns_at_start, activities.py:_reconcile_steps, service.py:reconcile_campaigns_residual, and campaign_reconcile.py:has_pending_campaign_work,reconcile_campaigns; other sections not re-read."
+  details: "Retired campaign-reconcile row into control-worker startup pass and EXISTS-gated residual step in remote-lane-reconcile."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "gemini/sta-206-retire-campaign-reconcile"
+  at: "2026-12-02T08:02:25.063883Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 15 notes for campaign-reconcile, reconcile_campaigns, reconcile_campaigns_residual, campaign_reconcile, and four unconditional (0 matches). Full notes were not re-read."
+  details: "Retiring campaign-reconcile into startup and remote-lane-reconcile does not affect these notes."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "gemini/sta-206-retire-campaign-reconcile"
+  at: "2026-12-02T08:02:25.063883Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 15 notes for campaign-reconcile, reconcile_campaigns, reconcile_campaigns_residual, campaign_reconcile, and four unconditional (0 matches). Full notes were not re-read."
+  details: "Retiring campaign-reconcile into startup and remote-lane-reconcile does not affect these notes."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "gemini/sta-206-retire-campaign-reconcile"
+  at: "2026-12-02T08:02:25.063883Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 15 notes for campaign-reconcile, reconcile_campaigns, reconcile_campaigns_residual, campaign_reconcile, and four unconditional (0 matches). Full notes were not re-read."
+  details: "Retiring campaign-reconcile into startup and remote-lane-reconcile does not affect these notes."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "gemini/sta-206-retire-campaign-reconcile"
+  at: "2026-12-02T08:02:25.063883Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 15 notes for campaign-reconcile, reconcile_campaigns, reconcile_campaigns_residual, campaign_reconcile, and four unconditional (0 matches). Full notes were not re-read."
+  details: "Retiring campaign-reconcile into startup and remote-lane-reconcile does not affect these notes."
+- note: "okf/architectures/capacity-model.md"
+  by: "gemini/sta-206-retire-campaign-reconcile"
+  at: "2026-12-02T08:02:25.063883Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 15 notes for campaign-reconcile, reconcile_campaigns, reconcile_campaigns_residual, campaign_reconcile, and four unconditional (0 matches). Full notes were not re-read."
+  details: "Retiring campaign-reconcile into startup and remote-lane-reconcile does not affect these notes."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "gemini/sta-206-retire-campaign-reconcile"
+  at: "2026-12-02T08:02:25.063883Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 15 notes for campaign-reconcile, reconcile_campaigns, reconcile_campaigns_residual, campaign_reconcile, and four unconditional (0 matches). Full notes were not re-read."
+  details: "Retiring campaign-reconcile into startup and remote-lane-reconcile does not affect these notes."
+- note: "okf/architectures/platform-gateway.md"
+  by: "gemini/sta-206-retire-campaign-reconcile"
+  at: "2026-12-02T08:02:25.063883Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 15 notes for campaign-reconcile, reconcile_campaigns, reconcile_campaigns_residual, campaign_reconcile, and four unconditional (0 matches). Full notes were not re-read."
+  details: "Retiring campaign-reconcile into startup and remote-lane-reconcile does not affect these notes."
+- note: "okf/architectures/review-runners.md"
+  by: "gemini/sta-206-retire-campaign-reconcile"
+  at: "2026-12-02T08:02:25.063883Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 15 notes for campaign-reconcile, reconcile_campaigns, reconcile_campaigns_residual, campaign_reconcile, and four unconditional (0 matches). Full notes were not re-read."
+  details: "Retiring campaign-reconcile into startup and remote-lane-reconcile does not affect these notes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "gemini/sta-206-retire-campaign-reconcile"
+  at: "2026-12-02T08:02:25.063883Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 15 notes for campaign-reconcile, reconcile_campaigns, reconcile_campaigns_residual, campaign_reconcile, and four unconditional (0 matches). Full notes were not re-read."
+  details: "Retiring campaign-reconcile into startup and remote-lane-reconcile does not affect these notes."
+- note: "okf/architectures/security-threat-model.md"
+  by: "gemini/sta-206-retire-campaign-reconcile"
+  at: "2026-12-02T08:02:25.063883Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 15 notes for campaign-reconcile, reconcile_campaigns, reconcile_campaigns_residual, campaign_reconcile, and four unconditional (0 matches). Full notes were not re-read."
+  details: "Retiring campaign-reconcile into startup and remote-lane-reconcile does not affect these notes."
+- note: "okf/architectures/task-qa.md"
+  by: "gemini/sta-206-retire-campaign-reconcile"
+  at: "2026-12-02T08:02:25.063883Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 15 notes for campaign-reconcile, reconcile_campaigns, reconcile_campaigns_residual, campaign_reconcile, and four unconditional (0 matches). Full notes were not re-read."
+  details: "Retiring campaign-reconcile into startup and remote-lane-reconcile does not affect these notes."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "gemini/sta-206-retire-campaign-reconcile"
+  at: "2026-12-02T08:02:25.063883Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 15 notes for campaign-reconcile, reconcile_campaigns, reconcile_campaigns_residual, campaign_reconcile, and four unconditional (0 matches). Full notes were not re-read."
+  details: "Retiring campaign-reconcile into startup and remote-lane-reconcile does not affect these notes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "gemini/sta-206-retire-campaign-reconcile"
+  at: "2026-12-02T08:02:25.063883Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 15 notes for campaign-reconcile, reconcile_campaigns, reconcile_campaigns_residual, campaign_reconcile, and four unconditional (0 matches). Full notes were not re-read."
+  details: "Retiring campaign-reconcile into startup and remote-lane-reconcile does not affect these notes."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "gemini/sta-206-retire-campaign-reconcile"
+  at: "2026-12-02T08:02:25.063883Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 15 notes for campaign-reconcile, reconcile_campaigns, reconcile_campaigns_residual, campaign_reconcile, and four unconditional (0 matches). Full notes were not re-read."
+  details: "Retiring campaign-reconcile into startup and remote-lane-reconcile does not affect these notes."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "gemini/sta-206-retire-campaign-reconcile"
+  at: "2026-12-02T08:02:25.063883Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 15 notes for campaign-reconcile, reconcile_campaigns, reconcile_campaigns_residual, campaign_reconcile, and four unconditional (0 matches). Full notes were not re-read."
+  details: "Retiring campaign-reconcile into startup and remote-lane-reconcile does not affect these notes."
+- note: "okf/architectures/in-app-docs.md"
+  by: "gemini/sta-206-retire-campaign-reconcile"
+  at: "2026-12-02T08:07:16.526137Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/in-app-docs.md for campaign-reconcile, reconcile_campaigns, reconcile_campaigns_residual, campaign_reconcile, and four unconditional (0 matches). Full note was not re-read."
+  details: "Retiring campaign-reconcile does not change in-app documentation targets."
+- note: "okf/architectures/campaigns.md"
+  by: "gemini/sta-206-retire-campaign-reconcile"
+  at: "2026-12-02T10:02:30.000000Z"
+  kind: reread
+  status: pass
+  method: "Read edited paragraphs on 7-arm EXISTS gate and running reconcile_campaigns_residual before remote provider scans against campaign_reconcile.py, campaign_expiry.py, schedules.py, main.py, activities.py, and service.py; other sections not re-read."
+  details: "Updated gate docs to place residual campaign recovery before remote provider scans alongside overdue start/claim expiry fallback when LISTEN is offline."
+- note: "okf/architectures/live-events.md"
+  by: "gemini/sta-206-retire-campaign-reconcile"
+  at: "2026-12-02T10:02:30.000000Z"
+  kind: reread
+  status: pass
+  method: "Read edited paragraphs on 7-arm EXISTS gate, step ordering before remote provider scans, and two unconditional schedule rows against campaign_reconcile.py, campaign_expiry.py, schedules.py, main.py, activities.py, and service.py; other sections not re-read."
+  details: "Updated step order so campaign-reconcile runs before remote provider scans, two unconditional schedule rows, and overdue expiry fallback."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "gemini/sta-206-retire-campaign-reconcile"
+  at: "2026-12-02T10:02:30.000000Z"
+  kind: reread
+  status: pass
+  method: "Read edited paragraphs on 7-arm EXISTS gate and ordering campaigns before remote provider scans against campaign_reconcile.py, campaign_expiry.py, schedules.py, main.py, activities.py, and service.py; other sections not re-read."
+  details: "Updated step order so reconcile_campaigns_residual runs before remote provider scans, plus overdue start/claim expiry fallback when campaign_expiries lost LISTEN."

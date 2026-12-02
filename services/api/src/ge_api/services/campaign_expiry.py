@@ -36,7 +36,7 @@ EXPIRY_SUBJECT = "queue:campaign-expiry"
 ABANDONED_AFTER = timedelta(minutes=15)
 
 
-def _pending_claim() -> sa.ColumnElement[bool]:
+def pending_claim() -> sa.ColumnElement[bool]:
     """An unbound tile with a deadline, including an ended campaign's tile."""
     return sa.and_(
         CampaignTask.group_id.is_(None),
@@ -45,7 +45,7 @@ def _pending_claim() -> sa.ColumnElement[bool]:
     )
 
 
-def _pending_start() -> sa.ColumnElement[bool]:
+def pending_start() -> sa.ColumnElement[bool]:
     """A campaign reservation whose launch has not committed."""
     return Campaign.status == "starting"
 
@@ -58,7 +58,7 @@ async def _expire_start(
     await session.execute(
         sa.delete(Campaign).where(
             Campaign.campaign_id == campaign_id,
-            _pending_start(),
+            pending_start(),
             Campaign.created_at == created_at,
             Campaign.created_at <= cutoff,
         )
@@ -92,7 +92,7 @@ async def _expire_claims(
         .where(
             CampaignTask.campaign_id == campaign_id,
             CampaignTask.task_id.in_(stamps),
-            _pending_claim(),
+            pending_claim(),
             CampaignTask.claimed_at <= now - ABANDONED_AFTER,
         )
         .order_by(CampaignTask.ordinal)
@@ -134,7 +134,7 @@ async def expire_due_campaigns(
     cutoff = now - ABANDONED_AFTER
     starts = await session.execute(
         sa.select(Campaign.campaign_id, Campaign.created_at)
-        .where(_pending_start(), Campaign.created_at <= cutoff)
+        .where(pending_start(), Campaign.created_at <= cutoff)
         .order_by(Campaign.campaign_id)
     )
     for campaign_id, created_at in starts:
@@ -148,7 +148,7 @@ async def expire_due_campaigns(
             CampaignTask.join_key,
             CampaignTask.claimed_at,
         )
-        .where(_pending_claim(), CampaignTask.claimed_at <= cutoff)
+        .where(pending_claim(), CampaignTask.claimed_at <= cutoff)
         .order_by(CampaignTask.campaign_id, CampaignTask.ordinal)
     )
     campaigns: dict[UUID, dict[UUID, tuple[str | None, datetime]]] = defaultdict(dict)
@@ -163,10 +163,10 @@ async def _next_delay(session: AsyncSession) -> float | None:
     """Seconds to the earliest deadline, including work due during the pass."""
     earliest = sa.func.least(
         sa.select(sa.func.min(Campaign.created_at))
-        .where(_pending_start())
+        .where(pending_start())
         .scalar_subquery(),
         sa.select(sa.func.min(CampaignTask.claimed_at))
-        .where(_pending_claim())
+        .where(pending_claim())
         .scalar_subquery(),
     )
     delay = await session.scalar(

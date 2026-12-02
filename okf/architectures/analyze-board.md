@@ -459,7 +459,7 @@ dataset completes under one digest, `publish_campaign_group` adds its (harness, 
 provider, model) to that group, found by `leaderboard_groups.system_key` so a rename keeps it; an admin's public group
 already named community is adopted. A new one spans the dataset's current tasks and versions
 and starts from the setups that already have a complete round. `analyze_stats` imports
-`dataset_groups`, so the `campaign-reconcile` sweep marks the changed group's boards, inside a
+`dataset_groups`, so `publish_campaign_outcome` / campaign reconcile marks the changed group's boards, inside a
 savepoint, after the publish returns its id. Group writes serialize on `lock_dataset_groups`,
 an advisory lock per dataset, which the sweep takes before the publish and holds through the
 marks. A campaign on a Community custom benchmark saves no

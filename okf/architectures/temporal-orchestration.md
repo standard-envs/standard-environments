@@ -628,12 +628,11 @@ local-recovery step (revoked, local-exit, deleted-workflow and held-head recover
 runs. Since 2026-10-30 the remote-lane reconcile also
 wakes rows whose Batch job changed with no event received, logging `batch event missed`
 for the `ge/missed_events` metric when a job's state moved and its latest status event (its creation when it has none) is over `EVENT_DELIVERY_SECONDS` (120 s) old on
-a stack reading that subscription. The other rows are image-build progress recovery, campaign reconcile (`campaign-reconcile`, every
-five minutes, the only timer campaigns use: repairs tiles a drain missed or whose retry
-decision wrote no job, frees claims a crash left, deletes abandoned starts, recounts every open
-campaign in one statement and publishes the complete ones), orphan
+a stack reading that subscription. The other rows are orphan
 reconcile, which clears `workflow_run_id` on rows whose workflow is gone so the
-dispatcher restarts them, and the vault orphan sweep (`secret-gc`, every
+dispatcher restarts them (note: `campaign-reconcile` is retired into startup plus
+`remote-lane-reconcile`'s `campaigns` step; expired claims/starts are handled by
+`campaign_expiries` and follow/publish asks by `campaign_follows`), and the vault orphan sweep (`secret-gc`, every
 `secret_gc_interval_seconds`, a week by default; not scheduled at 0), which runs
 `collect_orphaned_secrets` at most 500 deletes a pass, and the harness release sync
 (`harness-release-sync`, every `harness_release_sync_interval_seconds`, an hour by
@@ -713,10 +712,15 @@ refresh, revocation, secret-rotation and last-good-list rules. No stored-list TT
 scan runs. Startup removes the retired 30-second CLI Schedule; `list_cli_models`
 remains callable for existing housekeeping histories. The dispatcher's periodic full pass
 is gone: the registry rows are the one bounded recovery reconcile Code rule 10 allows.
-The retired `gateway-sync-asks`, `image-build-progress`, and `human-review-repair` rows now run
-as isolated sequential steps inside `remote-lane-reconcile` at the reconcile interval (300 s
-default), starting with `wake_gateway_sync_asks`, then `local-recovery`, `recover_image_build_progress`,
-remote provider scans, and `prepare_human_reviews`: `JobService.finish`,
+The retired `gateway-sync-asks`, `image-build-progress`, `campaign-reconcile`, and `human-review-repair`
+rows now run as isolated sequential steps inside `remote-lane-reconcile` at the reconcile interval
+(300 s default), starting with `wake_gateway_sync_asks`, then `local-recovery`,
+`recover_image_build_progress`, `reconcile_campaigns_residual` (one
+read-only 7-arm `EXISTS` query when idle, covering live/unpublished campaigns, stale cells,
+deleted-trial/lost carries, missing verdicts, and overdue starts/claims past 15 minutes as an
+expiry fallback if `campaign_expiries` lost `LISTEN`), remote provider scans, and
+`prepare_human_reviews`,
+while control workers run one full `reconcile_campaigns()` pass asynchronously at startup: `JobService.finish`,
 retry evaluation, and `claim_and_launch` commit primary review preparation and terminal build
 progress sealing on the finish event, leaving only residual recovery for the reconcile step.
 `prepare_human_reviews` takes only tasks with a job finished after their `review_prepared_at`, a

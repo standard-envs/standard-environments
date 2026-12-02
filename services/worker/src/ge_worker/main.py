@@ -198,6 +198,30 @@ async def _rekey_recent_trials_at_start(
         return
 
 
+async def _reconcile_campaigns_at_start(
+    service: JobService,
+    sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
+) -> None:
+    """Run one full campaign and comparison recovery pass at start; retry failures
+    after `_backoff_delay` without delaying control consumers."""
+    attempt = 0
+    while True:
+        try:
+            published = await service.reconcile_campaigns()
+        except Exception as exc:  # noqa: BLE001 -- retried after a failure-only backoff
+            delay = _backoff_delay(attempt)
+            logger.warning(
+                "campaign reconcile at start failed type=%s; retrying in %ss",
+                type(exc).__name__,
+                delay,
+            )
+            await sleep(delay)
+            attempt += 1
+            continue
+        logger.info("reconciled campaigns at start published=%d", published)
+        return
+
+
 async def _sync_platform_catalogs_at_start(
     service: JobService,
     sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
@@ -773,6 +797,13 @@ async def serve(settings: WorkerSettings) -> None:
                 if "control" in queues
                 else None
             )
+            # One pass per start: repair any campaign cells or comparisons missed during
+            # deploy rollout without blocking control consumers from starting.
+            campaign_reconcile = (
+                asyncio.create_task(_reconcile_campaigns_at_start(service))
+                if "control" in queues
+                else None
+            )
             # One pass per start: a deploy that moved the runner contract starts its
             # image build now, before any job asks for it.
             runner_images = (
@@ -865,6 +896,7 @@ async def serve(settings: WorkerSettings) -> None:
                 for label, pass_task in (
                     ("score projection of queued changes", score_leftovers),
                     ("automatic retry decisions", retry_decisions),
+                    ("campaign reconcile at start", campaign_reconcile),
                     *refreshes,
                     ("runner image preparation", runner_images),
                     ("platform catalog sync", catalog_sync),

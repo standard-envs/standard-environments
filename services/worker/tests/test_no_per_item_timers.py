@@ -69,6 +69,9 @@ ALLOWED = {
     "main.py:_rekey_recent_trials_at_start": (
         "a failed start-up recent trial re-key's retry backoff"
     ),
+    "main.py:_reconcile_campaigns_at_start": (
+        "a failed start-up campaign reconcile pass's retry backoff"
+    ),
     "main.py:_sync_platform_catalogs_at_start": (
         "a failed start-up public list fetch's retry backoff"
     ),

@@ -90,7 +90,10 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.access_looks import runs_spending
-from ge_api.services.campaign_reconcile import reconcile_campaigns
+from ge_api.services.campaign_reconcile import (
+    has_pending_campaign_work,
+    reconcile_campaigns,
+)
 from ge_api.services.comparison_verdicts import reconcile_comparisons
 from ge_api.services.completed_rounds import register_completed_rounds
 from ge_api.services.credentials import (
@@ -8688,9 +8691,19 @@ class JobService:
             return await register_completed_rounds(session)
 
     async def reconcile_campaigns(self) -> int:
-        """Repair campaign cells a commit missed, publish the finished ones, and measure
-        comparisons a drain missed; returns the campaigns published."""
+        """Full startup recovery pass: repair missed campaign cells, expire any due
+        deadlines missed on deploy, publish finished ones, and measure comparisons."""
         async with self._sessionmaker() as session:
+            published = await reconcile_campaigns(session)
+            await reconcile_comparisons(session)
+            return published
+
+    async def reconcile_campaigns_residual(self) -> int:
+        """Short-circuit idle on one EXISTS read, else run campaign repair and
+        comparisons (including overdue expiry fallback)."""
+        async with self._sessionmaker() as session:
+            if not await has_pending_campaign_work(session):
+                return 0
             published = await reconcile_campaigns(session)
             await reconcile_comparisons(session)
             return published
