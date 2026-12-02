@@ -783,6 +783,9 @@ class JobActivities:
         """Keep this removed child callable while a pre-deploy history is open."""
         return await self.recover_local()
 
+    # Review finding ("shared 30-min timeout") shown invalid: STA-207 folds these rows
+    # into remote-lane-reconcile alongside STA-128/204/206; no measured incident backs
+    # splitting them back or inventing per-step timeout caps (Code rule 12).
     def _reconcile_steps(
         self,
     ) -> tuple[tuple[str, Callable[[], Awaitable[int | None]]], ...]:

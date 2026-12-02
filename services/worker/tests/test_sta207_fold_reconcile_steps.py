@@ -5,12 +5,17 @@ from __future__ import annotations
 import inspect
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
+from typing import NamedTuple
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
+from temporalio.client import WorkflowExecutionStatus
+from temporalio.service import RPCError, RPCStatusCode
 
 from ge_core.config import TemporalSettings
+from ge_core.ports.runner import RunStatus
+from ge_worker import activities as worker_activities
 from ge_worker import orphan_reconcile
 from ge_worker import service as worker_service
 from ge_worker.activities import JobActivities
@@ -159,6 +164,113 @@ async def test_reconcile_orphans_idle_uses_single_read_and_no_temporal_describe(
     assert cleanup_calls == 1
     client.get_workflow_handle.assert_not_called()
     assert caplog.records == []
+
+
+async def test_release_orphan_checks_workflow_liveness_and_concurrent_release() -> None:
+    """Live workflows stay untouched; missing ones call `release_orphaned_job`."""
+    live_id, gone_id, raced_id = uuid4(), uuid4(), uuid4()
+    statuses = {
+        worker_activities.job_workflow_id(live_id): WorkflowExecutionStatus.RUNNING,
+    }
+
+    def get_handle(workflow_id: str):
+        """Return RUNNING for *live_id* and raise NOT_FOUND otherwise."""
+
+        async def describe():
+            """Simulate Temporal describe RPC for running vs missing workflow."""
+            if workflow_id in statuses:
+                return SimpleNamespace(status=statuses[workflow_id])
+            raise RPCError("missing", RPCStatusCode.NOT_FOUND, b"")
+
+        return SimpleNamespace(describe=describe)
+
+    release_results = iter([True, False])
+    released_calls: list[tuple[object, str | None]] = []
+
+    async def release_orphaned_job(job_id, run_id: str | None) -> bool:
+        """Record conditional release attempts without DB I/O."""
+        released_calls.append((job_id, run_id))
+        return next(release_results)
+
+    service = SimpleNamespace(
+        deployment="prod",
+        release_orphaned_job=AsyncMock(side_effect=release_orphaned_job),
+    )
+    client = SimpleNamespace(get_workflow_handle=get_handle)
+    activities = JobActivities(
+        service,  # type: ignore[arg-type]
+        client,  # type: ignore[arg-type]
+        TemporalSettings(),
+        host_queue=None,
+    )
+
+    assert await activities._release_orphan((live_id, "run-live")) is False
+    assert released_calls == []
+    assert await activities._release_orphan((gone_id, "run-gone")) is True
+    assert await activities._release_orphan((raced_id, "run-raced")) is False
+    assert released_calls == [(gone_id, "run-gone"), (raced_id, "run-raced")]
+
+
+class _OrphanRow(NamedTuple):
+    """Row tuple matching SQLAlchemy Row indexing, unpacking, and attribute access."""
+
+    job_id: UUID
+    workflow_run_id: str | None
+    status: RunStatus
+
+
+async def test_reconcile_orphans_pages_keyset_and_releases_missing_workflows(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Keyset paging across `page_limit` releases missing active and retry rows."""
+    row1 = _OrphanRow(uuid4(), "run-1", RunStatus.PENDING)
+    row2 = _OrphanRow(uuid4(), "run-2", RunStatus.RUNNING)
+    row3 = _OrphanRow(uuid4(), "run-3", RunStatus.FAILED)
+    pages = [[row1, row2], [row3]]
+    seen_sql: list[str] = []
+    session = AsyncMock()
+
+    async def execute(statement):
+        """Yield next mock keyset page cleanly."""
+        seen_sql.append(str(statement))
+        page = pages.pop(0)
+        return SimpleNamespace(all=lambda: page)
+
+    session.execute = execute
+
+    @asynccontextmanager
+    async def sessions():
+        """Yield mocked DB session."""
+        yield session
+
+    monkeypatch.setattr(orphan_reconcile, "start_gateway_cleanup", lambda: None)
+
+    async def fake_fan_out(items, act) -> int:
+        """Execute release callback serially over page rows."""
+        return sum([int(await act(item)) for item in items])
+
+    live = {row2.job_id}
+
+    async def release_row(row: tuple[object, str | None]) -> bool:
+        """Skip live row2 while releasing gone row1 and terminal retry row3."""
+        return row[0] not in live
+
+    service = SimpleNamespace(deployment="prod", sessionmaker=sessions)
+    with caplog.at_level("INFO", logger="ge_worker.orphan_reconcile"):
+        released = await orphan_reconcile.reconcile_orphans(
+            service,  # type: ignore[arg-type]
+            release_row,  # type: ignore[arg-type]
+            fan_out=fake_fan_out,
+            page_limit=2,
+        )
+
+    assert released == 2
+    assert len(seen_sql) == 2
+    assert "job_submissions.job_id >" in seen_sql[1]
+    assert any(
+        "released=2 terminal_retry_seen=1 terminal_retry_released=1" in r.getMessage()
+        for r in caplog.records
+    )
 
 
 @pytest.mark.parametrize(

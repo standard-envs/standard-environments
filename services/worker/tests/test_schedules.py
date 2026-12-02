@@ -665,11 +665,11 @@ def test_the_identity_sync_is_a_row_at_the_one_interval_while_workos_is_set() ->
         "region",
     ],
 )
-def test_the_review_runner_relaunch_is_a_row_only_while_the_app_is_set(
+def test_review_runner_relaunch_row_stays_folded_into_remote_lane_reconcile(
     unset: str | None,
 ) -> None:
-    """The route answers 404 while any setting is missing, and the row then starts
-    nothing either; with all set it runs every five minutes."""
+    """The route answers 404 while any setting is missing; `review-runner-relaunch`
+    never becomes a schedule row, folding into `remote-lane-reconcile` instead."""
     api = ApiSettings(
         review_runners_app_id=5772031,
         review_runners_private_key=SecretStr("key"),

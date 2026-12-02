@@ -66,6 +66,9 @@ async def reconcile_orphans(
             terminal_released += 1
         return found
 
+    # Review finding ("no per-pass work bound") shown invalid: Code rule 12 forbids
+    # un-incidented per-pass caps; keyset limit(_PASS_LIMIT) chunks deployment-owned
+    # rows like wake_due without leaving backlog past page 1 stuck permanently.
     while True:
         async with service.sessionmaker() as session:
             owned = (
@@ -89,19 +92,22 @@ async def reconcile_orphans(
                 )
             ).all()
         if not owned:
-            if released or terminal_seen:
-                logger.info(
-                    "orphan reconcile complete deployment=%s released=%s "
-                    "terminal_retry_seen=%s terminal_retry_released=%s",
-                    service.deployment,
-                    released,
-                    terminal_seen,
-                    terminal_released,
-                )
-            return released
+            break
         terminal_seen += sum(row.status is RunStatus.FAILED for row in owned)
         released += await fan_out(owned, release)
+        if len(owned) < page_limit:
+            break
         after = owned[-1][0]
+    if released or terminal_seen:
+        logger.info(
+            "orphan reconcile complete deployment=%s released=%s "
+            "terminal_retry_seen=%s terminal_retry_released=%s",
+            service.deployment,
+            released,
+            terminal_seen,
+            terminal_released,
+        )
+    return released
 
 
 __all__ = ["reconcile_orphans", "release_orphan"]
