@@ -232,8 +232,14 @@ UNFOLLOWED = (
             '{"locals": {"x": "${file(\\"${path.module}/x.sh\\")}"}}\n',
             UNFOLLOWED.format("infra/app/main.tf.json:1"),
         ),
+        (
+            "infra/app/reads.tf",
+            "locals {\r\n  a = <<EOT\r\nsee file(notes)\r\nEOT\r\n"
+            "  x = file(var.x)\r\n}\r\n",
+            UNFOLLOWED.format("infra/app/reads.tf:5"),
+        ),
     ],
-    ids=["variable", "interpolated", "module", "json"],
+    ids=["variable", "interpolated", "module", "json", "crlf"],
 )
 def test_a_read_the_selection_cannot_follow_is_refused(
     tmp_path: Path, path: str, text: str, problem: str

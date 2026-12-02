@@ -30,8 +30,12 @@ KEPT = "ABANDON"
 READ_CALL = re.compile(r"\b(?:file\w*|templatefile)\s*\(\s*")
 #: The one path argument the selection resolves: a literal path from `${path.module}`.
 LITERAL = re.compile(r'"\$\{path\.module\}/([^"$%\\]+)"\s*[,)]')
+# Review (#3197), shown invalid: "a CRLF heredoc's closing marker never matches".
+# `_read_calls` reads each file with `read_text()`, whose universal newlines turn
+# `\r\n` into `\n` before `_code` runs, so no line ends in `\r`; the refused-read
+# test's `crlf` case holds this.
 #: A heredoc's opening `<<MARKER` or `<<-MARKER`, its template body starting next line.
-HEREDOC = re.compile(r"<<-?([A-Za-z_][\w-]*)\r?\n")
+HEREDOC = re.compile(r"<<-?([A-Za-z_][\w-]*)\n")
 
 
 def _tf_dirs(repo: Path) -> set[str]:
