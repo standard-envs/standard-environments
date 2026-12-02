@@ -1058,6 +1058,7 @@ async def skip_unscored(
     from ge_api.services.analyze_stats import mark_family_boards
     from ge_api.services.campaign_cells import follow_queued_jobs
     from ge_api.services.completed_rounds import mark_round_registry
+    from ge_api.services.dataset_reads import refresh_publication_run_counts
     from ge_api.services.leaderboard_totals import store_task_totals
 
     try:
@@ -1077,6 +1078,7 @@ async def skip_unscored(
             await _dequeue(session, ids)
             # A skipped parent can hold only a returned fork's runs, so it marks too.
             await mark_round_registry(session, skipped)
+            await refresh_publication_run_counts(session, families=skipped)
             # Review (#1830, pass these rows' jobs) does not hold: `unscored_families`
             # takes only families whose rows are all job-less task changes and that hold
             # no trial or job, so no account's run is behind this family-wide mark.
@@ -1441,6 +1443,7 @@ async def _project_and_mark(
     from ge_api.services.analyze_rebuild import note_held_scores, request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
     from ge_api.services.completed_rounds import mark_round_registry
+    from ge_api.services.dataset_reads import refresh_publication_run_counts
     from ge_api.services.leaderboard_totals import store_task_totals
 
     rows, jobs = plan.rows, plan.jobs
@@ -1451,6 +1454,7 @@ async def _project_and_mark(
     # The mark commits with the projection and the dequeue, so a family never leaves the
     # queue without its datasets marked for the round registry's next sweep.
     await mark_round_registry(session, {(org, name)})
+    await refresh_publication_run_counts(session, families={(org, name), *plan.ended})
     _note_projection(session.sync_session, tally.line)
     owners: Collection[tuple[str, UUID]] = []
     held: Collection[tuple[str, UUID]] = []
@@ -1520,6 +1524,7 @@ async def _mark_skipped(
     from ge_api.services.analyze_rebuild import request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
     from ge_api.services.completed_rounds import mark_round_registry
+    from ge_api.services.dataset_reads import refresh_publication_run_counts
     from ge_api.services.leaderboard_totals import store_task_totals
 
     ids = [queue_id for found in skipped.values() for queue_id in found]
@@ -1528,6 +1533,7 @@ async def _mark_skipped(
         """Dequeue the rows, then mark the datasets and boards of their families."""
         await _dequeue(session, ids)
         await mark_round_registry(session, set(skipped))
+        await refresh_publication_run_counts(session, families=set(skipped))
         # Review (#1830, pass these rows' jobs) does not hold: `unscored_families` takes
         # only families whose rows are all job-less task changes and that hold no trial
         # or job, so no account's run is behind this family-wide mark.

@@ -1393,6 +1393,9 @@ class PostgresDatasetPublisher:
         )
         # A publication can become any listed fork's nearest source, which pages name.
         await refresh_listings(session, sa.true())
+        from ge_api.services.dataset_reads import refresh_publication_run_counts
+
+        await refresh_publication_run_counts(session, dataset_ids=[dataset.dataset_id])
         return dataset.dataset_id
 
     async def _update_license_locked(

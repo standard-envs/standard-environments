@@ -953,24 +953,27 @@ confidence. The web dropped the "Unsure labels" and "Also tagged here" columns o
 A relabel moves the figures at the board's next build. `okf/architectures/analyze-board.md`
 has the section and its rules.
 
-## Catalog query work (2026-10-11)
+## Catalog query work (2026-10-11; stored shared ranking 2026-12-02)
 
-The publication list evaluates completed, visible, unpurged run eligibility once
-per request, groups counts by dataset, then applies the existing global ordering
-and page slicing. Keyword searches first select the current publications that
-match the filters, then evaluate eligibility only for jobs that can count toward
-their pinned task members. A run can count under each distinct pinned member it
-matches. Duplicate memberships of one task do not multiply its run count.
-Unfiltered lists use the stored graded flag and run access keys from a current
-run projection. They still check evidence access and live sharing.
-The API reuses the unfiltered ranking SQL expression for each access shape.
-Each execution supplies the current viewer ID and fallback keys as separate
-parameters and reads permissions, shares and ranking rows from one SQL snapshot.
-Missing rows, older rows and jobs awaiting a rebuild use live eligibility. During
-a projection shape rebuild, or when only task facets are selected, the list uses
-live ranking for all jobs.
-The list and detail apply the same eligibility policy. Ordering digests and
-filtered totals retain their existing meaning.
+Since 2026-12-02 (STA-208), `canonical_dataset_publications` stores two shared
+scored-run counts (`signed_in_scored_run_count` for `AUDIENCES["signed_in"]` and
+`public_scored_run_count` for `AUDIENCES["public"]`, migration `4f8d2b7c9e11`).
+`list_publications` and `get_publication` read and order directly by
+`signed_in_scored_run_count` for all signed-in callers (so two eligible signed-in
+viewers and admins see identical counts and order) and by `public_scored_run_count`
+for signed-out visitors, with zero `job_submissions` or `run_list_rows` reads on
+`GET /datasets` and `GET /datasets/{id}`. Which publications a viewer may list under
+task filters stays filtered by `publication_conditions(principal, filters)`.
+`refresh_publication_run_counts` keeps both columns exact by locking only the
+affected publication rows in `dataset_id` order (`FOR UPDATE`) and recomputing both
+distinct counts in one statement from `score_projection` (`_project_and_mark`,
+`_mark_skipped`, `skip_unscored` — covering scoring, regrade, purge, retry, and
+returned forks), `harbor_dataset_publish`, `cli_run_import`, `visibility.set_visibility`,
+and `review.transition`. Narrowing `trg_canonical_dataset_membership_publication` to
+`INSERT` plus `UPDATE WHEN (OLD.dataset_id IS DISTINCT FROM NEW.dataset_id)` keeps
+membership validation on publication creation and id changes without rescanning
+`canonical_dataset_tasks` on count updates. Ordering digests and filtered totals
+retain their existing meaning.
 
 The browser reads completed rounds from `GET /datasets/{id}/leaderboard/snapshot`,
 which returns at most 1,000 rows and a generation timestamp. Progress is a separate

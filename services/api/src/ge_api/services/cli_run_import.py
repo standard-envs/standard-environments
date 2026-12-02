@@ -1583,6 +1583,18 @@ async def apply_cli_run_import(
                     max_snapshot_files=max_snapshot_files,
                 )
             )
+    if created_runs:
+        from ge_api.services.dataset_reads import refresh_publication_run_counts
+
+        await refresh_publication_run_counts(
+            session,
+            families=[
+                (item.target.task.org, item.target.task.name)
+                for item in planned
+                if not item.run_exists
+            ],
+            dataset_ids=[publication_dataset_id] if publication_dataset_id else (),
+        )
     observed = (
         await _observed_count(session, publication_dataset_id)
         if publication_dataset_id

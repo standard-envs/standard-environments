@@ -151,6 +151,7 @@ async def transition(
     if not can_transition(submission.state, target):
         raise IllegalTransition(submission.state, target)
 
+    previous_state = submission.state
     submission.state = target
     if target.is_terminal:
         submission.decided_at = datetime.now(UTC)
@@ -164,6 +165,12 @@ async def transition(
             .values(state=target)
         )
     await session.flush()
+    if submission.task_id is not None and (
+        previous_state is ReviewState.ACCEPTED or target is ReviewState.ACCEPTED
+    ):
+        from ge_api.services.dataset_reads import refresh_publication_run_counts
+
+        await refresh_publication_run_counts(session, task_ids=[submission.task_id])
     return submission
 
 

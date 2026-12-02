@@ -91,11 +91,18 @@ def _not_unreviewed_or_draft() -> tuple[sa.ColumnElement[bool], ...]:
     )
 
 
+def visitor_task_clause() -> sa.ColumnElement[bool]:
+    """Tasks whose graded public runs are visible to signed-out visitors."""
+    return _on_task(
+        sa.or_(Task.visibility == TaskVisibility.BENCHMARK, returned_fork())
+    )
+
+
 def _visitor_runs() -> sa.ColumnElement[bool]:
     """What a visitor sees: completed, graded, unpurged runs of a benchmark task or a
     returned fork, with no private evidence."""
     return sa.and_(
-        _on_task(sa.or_(Task.visibility == TaskVisibility.BENCHMARK, returned_fork())),
+        visitor_task_clause(),
         completed_graded_run(),
         JobSubmission.purged_at.is_(None),
         job_evidence_allowed(None),

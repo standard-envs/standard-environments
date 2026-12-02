@@ -366,6 +366,9 @@ async def set_visibility(
         await _require_security_approval(session, task.task_id)
     task.visibility = visibility
     await session.flush()
+    from ge_api.services.dataset_reads import refresh_publication_run_counts
+
+    await refresh_publication_run_counts(session, families=[(task.org, task.name)])
     return task
 
 

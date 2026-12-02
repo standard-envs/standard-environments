@@ -188,9 +188,9 @@ async def list_datasets(
     limit: Annotated[int, Query(ge=1)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> DatasetPage:
-    """Current named publications ordered by caller-visible scored runs.
+    """Current named publications ordered by stored shared scored-run counts.
 
-    Publication rows are public; run counts and therefore ordering are principal-scoped.
+    Signed-in callers share the signed-in count; visitors read the public count.
     """
     limit = min(limit, settings.max_page_size)
     listing = await list_publications(
