@@ -77,6 +77,9 @@ _ROW_TRIGGER = """CREATE TRIGGER people_directory_row_after_write
 _IDENTITY_SYNC = """CREATE FUNCTION people_directory_identity_sync() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
+    -- Review note (2026-12-02): this COALESCE does not abort. PostgreSQL 18.6
+    -- ran INSERT, UPDATE and DELETE: NEW is null on DELETE and OLD is null
+    -- on INSERT, so COALESCE reads the row that exists.
     account text := COALESCE(NEW.user_id, OLD.user_id);
 BEGIN
     UPDATE people_directory_rows SET has_identity = EXISTS (
