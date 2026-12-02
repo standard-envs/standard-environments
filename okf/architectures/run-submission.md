@@ -1590,7 +1590,7 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   the worker reads the judge key once and that read can return nothing or less than the
   judge spent. A retry with no `cost_usd` counts its estimate, which holds that share,
   plus any `judge_cost_usd` past it (`_judge_above_share`). This overage requires a
-  judge-only key was minted for the job (`job_gateway_routes.judge_token_id`, read by an
+  judge-only key minted for the job (`job_gateway_routes.judge_token_id`, read by an
   outer join in the same query). A judge that rides the agent's key has none: a route
   whose judge model is its model, a regrade's route serving only its judge, a route from
   before STA-101, or a route a worker from before STA-101 claimed mid-deploy, which has a
