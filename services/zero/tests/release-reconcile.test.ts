@@ -269,3 +269,20 @@ test('stale-standby cleanup still runs on the next poll after pending-retire cle
     assert.equal(zero.dataExists('green'), false);
     assert.equal(existsSync(join(zero.directory, 'ge-zero-stale-standby')), false);
   });
+
+test('a swap creating multiple new lineages marks active lineage unknown and skips pruning',
+  /** Verify ambiguous multi-lineage standby startups clear active-lineage and keep existing backups. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    zero.seedLineage('lin-prev');
+    zero.seedLineage('lin-active-blue', true);
+    zero.nextLineage('lin-new-1', 'lin-new-2');
+    const res = zero.run();
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(readFileSync(join(zero.config, 'active-lineage'), 'utf8').trim(), 'unknown');
+    assert.equal(readFileSync(join(zero.config, 'previous-lineage'), 'utf8').trim(), 'lin-active-blue');
+    for (const lin of ['lin-prev', 'lin-active-blue', 'lin-new-1', 'lin-new-2']) {
+      assert.equal(zero.dataExists(`litestream/${lin}`), true, `expected ${lin} to remain`);
+    }
+  });

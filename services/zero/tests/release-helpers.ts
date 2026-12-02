@@ -117,7 +117,7 @@ case "$verb" in
     rm -f "$containers/$service.stopped"
     printf '%s\\n' "$image" >"$containers/$service"
     if [ "$image" = "$(cat "$TEST_STATE/exits-once" 2>/dev/null)" ]; then rm -f "$TEST_STATE/exits-once"; exit 1; fi
-    if [ -f "$TEST_STATE/next-lineage" ]; then mkdir -p "$GE_ZERO_DATA_DIR/litestream/$(cat "$TEST_STATE/next-lineage")"; fi
+    if [ -f "$TEST_STATE/next-lineage" ]; then while IFS= read -r lin; do [ -n "$lin" ] && mkdir -p "$GE_ZERO_DATA_DIR/litestream/$lin"; done <"$TEST_STATE/next-lineage"; fi
     if [ -f "$TEST_STATE/kill-after-up-$service" ]; then rm -f "$TEST_STATE/kill-after-up-$service"; kill -KILL "$PPID"; exit 1; fi ;;
 esac
 test -z "${dockerFailsOn ?? ''}" || { grep -q -- "$image" <<<"${dockerFailsOn ?? ''}" && [ "$verb" = up ] && exit 1; }
@@ -247,7 +247,9 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     /** Return the configured image digest for the active slot. */
     activeImage: () => {
       const slot = existsSync(join(config, 'active-slot')) ? readFileSync(join(config, 'active-slot'), 'utf8').trim() : '';
-      const key = slot === 'green' ? 'GE_ZERO_GREEN_IMAGE' : slot === 'blue' ? 'GE_ZERO_BLUE_IMAGE' : 'GE_ZERO_IMAGE';
+      let key = 'GE_ZERO_IMAGE';
+      if (slot === 'green') key = 'GE_ZERO_GREEN_IMAGE';
+      else if (slot === 'blue') key = 'GE_ZERO_BLUE_IMAGE';
       const match = readFileSync(join(config, '.env'), 'utf8').match(new RegExp(`^${key}=(.*)$`, 'm'));
       return match ? match[1] : '';
     },
@@ -272,8 +274,8 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
       writeFileSync(join(dataDir, 'litestream', name, 'snapshot.ltx'), 'ltx');
       if (active) writeFileSync(join(config, 'active-lineage'), `${name}\n`);
     },
-    /** Configure the docker stub to create a new lineage dir on the next up. */
-    nextLineage: (name: string) => writeFileSync(join(directory, 'next-lineage'), `${name}\n`),
+    /** Configure the docker stub to create new lineage dir(s) on the next up. */
+    nextLineage: (...names: string[]) => writeFileSync(join(directory, 'next-lineage'), `${names.join('\n')}\n`),
     /** Configure the docker stub to fail ps enumeration on a service container. */
     failPs: (service: string) => writeFileSync(join(directory, `ps-fails-${service}`), ''),
     /** Make config directory read-only to simulate a state commit failure. */
@@ -321,8 +323,6 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     breakTeardown: (service: string) => writeFileSync(join(directory, `stop-fails-${service}`), ''),
     /** Configure the docker stub to fail only compose rm on a specific service container. */
     failRm: (service: string) => writeFileSync(join(directory, `rm-fails-${service}`), ''),
-    /** Restore compose rm on a service container after failure testing. */
-    fixRm: (service: string) => rmSync(join(directory, `rm-fails-${service}`), {force: true}),
     /** Return true when a stopped container record still exists for the service. */
     hasStoppedContainer: (service: string) => existsSync(join(containers, `${service}.stopped`)),
     /** Fail nft redirect updates targeting a specific port. */
@@ -377,27 +377,46 @@ export function waitStdoutHook(proc: ReturnType<typeof spawn>, marker: string, t
     let settled = false;
     let out = '';
     let err = '';
+    /** Detach capture listeners and keep pipes draining once settled. */
+    const cleanup = () => {
+      clearTimeout(timer);
+      proc.stdout?.off('data', onStdout);
+      proc.stderr?.off('data', onStderr);
+      proc.off('close', onClose);
+      proc.stdout?.resume();
+      proc.stderr?.resume();
+    };
     const timer = setTimeout(/** Fail with diagnostic output if the marker never arrives before timeoutMs. */ () => {
       if (settled) return;
       settled = true;
+      cleanup();
       reject(new Error(`timed out after ${timeoutMs}ms waiting for ${marker}: out=${out} err=${err}`));
     }, timeoutMs);
     timer.unref();
-    proc.stdout?.on('data', /** Resolve once accumulated stdout includes marker. */ chunk => {
+    /** Resolve once accumulated stdout includes marker. */
+    const onStdout = (chunk: Buffer | string) => {
+      if (settled) return;
       out += chunk.toString();
-      if (!settled && out.includes(marker)) {
+      if (out.includes(marker)) {
         settled = true;
-        clearTimeout(timer);
+        cleanup();
         resolve();
       }
-    });
-    proc.stderr?.on('data', /** Capture child stderr for failure diagnostics. */ chunk => { err += chunk.toString(); });
-    proc.on('close', /** Reject if child exits before emitting marker. */ code => {
+    };
+    /** Capture child stderr for failure diagnostics. */
+    const onStderr = (chunk: Buffer | string) => {
+      if (!settled) err += chunk.toString();
+    };
+    /** Reject if child exits before emitting marker. */
+    const onClose = (code: number | null) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      cleanup();
       reject(new Error(`process exited (${code}) before ${marker}: ${err}`));
-    });
+    };
+    proc.stdout?.on('data', onStdout);
+    proc.stderr?.on('data', onStderr);
+    proc.on('close', onClose);
   });
 }
 
