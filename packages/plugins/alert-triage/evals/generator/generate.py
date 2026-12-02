@@ -288,6 +288,7 @@ def start_sh(b: dict[str, Any]) -> str:
     ends the container."""
     a = b["agent"]
     trust, name = sidecar.TRUST, authority.AUTHORITY
+    keys, key = sidecar.KEYS, world.JOB_KEY
     watch = _directory_watch("/run/trust-watch.out", "/run/trust-watch.err").rstrip("\n")
     return f"""#!/bin/sh
 # harbor-canary GUID {b["canary"]}
@@ -295,7 +296,12 @@ def start_sh(b: dict[str, Any]) -> str:
 set -eu
 trust={trust}
 name={name}
-# The certificate lands by a rename in this directory. Arm the watch, then take the file if it is already there.
+keys={keys}
+key={key}
+# The job key lands after build() and both listeners. The deadline starts at that rename.
+sh -c '
+{watch}
+' sh "$keys" "$key"
 timeout {b["ready_timeout_sec"]} sh -c '
 {watch}
 ' sh "$trust" "$name"

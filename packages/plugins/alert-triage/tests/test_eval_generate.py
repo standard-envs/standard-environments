@@ -358,7 +358,7 @@ def test_a_gcp_template_mail_writes_case_ref_policy_and_logger() -> None:
 
 
 def test_main_waits_on_the_trust_directory_and_the_sidecar_has_no_health_check() -> None:
-    """start.sh watches the trust directory for create and moved_to under the bundle's own deadline, then copies
+    """start.sh watches for the job key, then the trust directory under the bundle's deadline, then copies
     the certificate; the sidecar image has no HEALTHCHECK and compose does not wait on service_healthy."""
     # Review (STA-234), not changed: this fails if the health check, the file watch, or the borrowed deadline
     # returns. It does not execute the shell. A stub inotifywait would re-test the shell, which this test does
@@ -368,7 +368,7 @@ def test_main_waits_on_the_trust_directory_and_the_sidecar_has_no_health_check()
     script = generate.start_sh(bundle)
     wait, _copied = script.split("cp ", 1)
     watched = [line for line in wait.splitlines() if "inotifywait" in line]
-    assert len(watched) == 1
+    assert len(watched) == 2 and watched[0] == watched[1]
     watched = watched[0]
     apt = "apt-get update && apt-get install -y --no-install-recommends {package} && rm -rf /var/lib/apt/lists/*"
     world = generate.world_dockerfile(bundle, SLUG, ["packages"])
@@ -409,6 +409,17 @@ def test_harbor_waits_once_for_the_opened_file() -> None:
     assert bundle["healthcheck"]["retries"] == 1
     assert "interval_sec" not in block
     assert f"test -f {opened}" not in block
+
+
+def test_the_certificate_deadline_starts_after_the_job_key_is_published() -> None:
+    """The ready deadline begins once the job key is in its volume, after `build()` and the listeners."""
+    bundle = tomllib.loads(generate.BUNDLE.read_text(encoding="utf-8"))
+    script = generate.start_sh(bundle)
+    before, _deadline = script.split(f"timeout {bundle['ready_timeout_sec']} ", 1)
+    assert "inotifywait" in before
+    assert f"key={generate.world.JOB_KEY}\n" in before
+    assert 'sh "$keys" "$key"' in before
+    assert "timeout " not in before
 
 
 def test_the_deadlines_are_the_bundle_values_not_the_checked_in_numbers() -> None:

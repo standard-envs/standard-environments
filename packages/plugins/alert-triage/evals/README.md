@@ -290,8 +290,9 @@ the pin's, and evaluating a change to them means moving the pin to an image buil
 agent's graph does not come from `main`. `main` also has a user `triage` (uid 1000, home
 `/home/triage`), the settings at `/opt/replay/settings.json` (root, `0600`) and the CA
 variables pointing at the system bundle and the world's authority. Its
-entrypoint, `start.sh`, runs as root before any agent exists: it watches the trust directory
-until the sidecar renames `authority.pem` into it (one-shot `ready_timeout_sec`), trusts that
+entrypoint, `start.sh`, runs as root before any agent exists: it watches the keys volume
+until the sidecar renames the job key into it, after `build()` and both listeners, and only then
+starts one-shot `ready_timeout_sec` for the rename of `authority.pem`, trusts that
 certificate, runs `opening.py` with `GOOGLE_APPLICATION_CREDENTIALS` on that one command line,
 gives triage its HOME, touches `/run/opened` (Harbor's one directory watch under `opened_timeout_sec`) and execs the
 command. A failed driver
@@ -323,8 +324,8 @@ Open:
   sidecar's aliases;
 - OSV and the npm registry are reached for real;
 - the images' sizes, the task's cpus, memory and storage, and how long the opening driver takes
-  are not measured; `ready_timeout_sec` is the sidecar's failure bound and `opened_timeout_sec` is
-  Harbor's, not a measured startup;
+  are not measured; `ready_timeout_sec` starts once the job key is published, after the world
+  build, and `opened_timeout_sec` is Harbor's, not a measured startup;
 - the oracle is a stub;
 - the case's commit is copied in only by a local `--source` run (`.gitignore` keeps it out of
   git), so no hosted run builds the sidecar yet;
