@@ -252,8 +252,13 @@ async def undo_return(session: AsyncSession, fork_task_id: UUID) -> None:
     found = await session.get(TaskRunReturn, fork_task_id)
     if found is None:
         return
+    fork_task = await session.get(Task, fork_task_id)
     await session.delete(found)
-    _refresh_family(session, found.parent_org, found.parent_name)
+    families = {(found.parent_org, found.parent_name)}
+    if fork_task is not None:
+        families.add((fork_task.org, fork_task.name))
+    for org, name in sorted(families):
+        _refresh_family(session, org, name)
 
 
 def _bound_beyond(
@@ -283,6 +288,15 @@ async def revalidate_returns(
         .returning(fork, TaskRunReturn.parent_org, TaskRunReturn.parent_name)
     )
     rows = gone.all()
-    for org, name in {(row.parent_org, row.parent_name) for row in rows}:
+    families = {(row.parent_org, row.parent_name) for row in rows}
+    removed_ids = {row.fork_task_id for row in rows}
+    if removed_ids:
+        fork_families = await session.execute(
+            sa.select(Task.org, Task.name)
+            .where(Task.task_id == sa.any_(uuid_array(sorted(removed_ids))))
+            .distinct()
+        )
+        families.update((org, name) for org, name in fork_families.all())
+    for org, name in sorted(families):
         _refresh_family(session, org, name)
-    return {row.fork_task_id for row in rows}
+    return removed_ids

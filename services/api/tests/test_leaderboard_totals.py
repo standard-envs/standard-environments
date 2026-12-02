@@ -528,6 +528,10 @@ def _drain(monkeypatch, marked: list) -> AsyncMock:
         score_projection, "project_changes", AsyncMock(return_value={FAMILY: {"d1"}})
     )
     monkeypatch.setattr(completed_rounds, "mark_round_registry", AsyncMock())
+    monkeypatch.setattr(
+        "ge_api.services.publication_ranking.refresh_publication_run_counts",
+        AsyncMock(),
+    )
     monkeypatch.setattr(score_projection, "_note_projection", Mock())
     monkeypatch.setattr(
         analyze_stats, "mark_family_boards", AsyncMock(side_effect=marked)
@@ -605,6 +609,10 @@ def _skipping(monkeypatch) -> AsyncMock:
     skipped families' boards names OWNER, holding FAMILY, and SIBLING_OWNER, SIBLING."""
     monkeypatch.setattr(score_projection, "_dequeue", AsyncMock())
     monkeypatch.setattr(completed_rounds, "mark_round_registry", AsyncMock())
+    monkeypatch.setattr(
+        "ge_api.services.publication_ranking.refresh_publication_run_counts",
+        AsyncMock(),
+    )
 
     marked = AsyncMock(return_value={OWNER: {FAMILY}, SIBLING_OWNER: {SIBLING}})
     monkeypatch.setattr(analyze_stats, "mark_family_boards", marked)
@@ -931,7 +939,7 @@ async def test_one_call_reads_the_fork_pairs_once_for_every_owner(monkeypatch):
 async def test_each_start_pass_backfills_the_totals(monkeypatch):
     """A process's start pass stores whole every owner a drain has not, with the pass's
     own sessions, after its other backfills."""
-    from ge_api.services import leaderboard_model_refresh
+    from ge_api.services import leaderboard_model_refresh, publication_ranking
 
     steps = {
         score_projection: (
@@ -943,6 +951,7 @@ async def test_each_start_pass_backfills_the_totals(monkeypatch):
             "_project_families",
         ),
         completed_rounds: ("mark_every_round_registry",),
+        publication_ranking: ("refresh_all_publication_run_counts",),
         analyze_stats: (
             "backfill_dataset_headers",
             "backfill_stored_pages",
@@ -964,4 +973,7 @@ async def test_each_start_pass_backfills_the_totals(monkeypatch):
         yield SimpleNamespace(commit=AsyncMock())
 
     await score_projection._project_queued(sessions)
+    publication_ranking.refresh_all_publication_run_counts.assert_awaited_once_with(
+        sessions
+    )
     leaderboard_totals.backfill_task_totals.assert_awaited_once_with(sessions)

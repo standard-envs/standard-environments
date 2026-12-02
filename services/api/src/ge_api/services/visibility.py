@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     DraftRevisionRun,
     JobSubmission,
     RunGroup,
+    ScoreRefreshQueue,
     Task,
     TaskShare,
     Trial,
@@ -364,7 +365,11 @@ async def set_visibility(
     assert_user_settable(visibility)
     if visibility is not TaskVisibility.PRIVATE:
         await _require_security_approval(session, task.task_id)
+    changed = task.visibility != visibility
     task.visibility = visibility
+    if changed:
+        # Queue family projection so score-family locks precede publication locks.
+        session.add(ScoreRefreshQueue(task_org=task.org, task_name=task.name))
     await session.flush()
     return task
 

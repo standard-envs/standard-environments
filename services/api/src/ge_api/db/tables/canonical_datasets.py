@@ -129,6 +129,12 @@ class CanonicalDatasetPublication(Base):
             name="mapping_digest_format",
         ),
         digest_check("source_digest"),
+        sa.CheckConstraint(
+            "signed_in_scored_run_count >= 0", name="signed_in_runs_nonnegative"
+        ),
+        sa.CheckConstraint(
+            "public_scored_run_count >= 0", name="public_runs_nonnegative"
+        ),
     )
 
     dataset_id: Mapped[UUID] = mapped_column(
@@ -158,6 +164,12 @@ class CanonicalDatasetPublication(Base):
         sa.Text, sa.ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False
     )
     created_at: Mapped[datetime] = created_at()
+    signed_in_scored_run_count: Mapped[int] = mapped_column(
+        sa.BigInteger, server_default=sa.text("0"), nullable=False
+    )
+    public_scored_run_count: Mapped[int] = mapped_column(
+        sa.BigInteger, server_default=sa.text("0"), nullable=False
+    )
 
 
 class CanonicalDatasetTask(Base):

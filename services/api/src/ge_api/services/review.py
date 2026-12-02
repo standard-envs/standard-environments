@@ -39,6 +39,7 @@ from ge_api.db.tables import (
     GateHistoryRung,
     Review,
     ReviewComment,
+    ScoreRefreshQueue,
     Submission,
     Task,
     TaskDraft,
@@ -151,6 +152,7 @@ async def transition(
     if not can_transition(submission.state, target):
         raise IllegalTransition(submission.state, target)
 
+    previous_state = submission.state
     submission.state = target
     if target.is_terminal:
         submission.decided_at = datetime.now(UTC)
@@ -164,6 +166,18 @@ async def transition(
             .values(state=target)
         )
     await session.flush()
+    if submission.task_id is not None and (
+        previous_state is ReviewState.ACCEPTED or target is ReviewState.ACCEPTED
+    ):
+        # Queue family projection so score-family locks precede publication locks.
+        await session.execute(
+            sa.insert(ScoreRefreshQueue).from_select(
+                ("task_org", "task_name"),
+                sa.select(Task.org, Task.name).where(
+                    Task.task_id == submission.task_id
+                ),
+            )
+        )
     return submission
 
 

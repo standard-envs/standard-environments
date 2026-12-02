@@ -1583,6 +1583,21 @@ async def apply_cli_run_import(
                     max_snapshot_files=max_snapshot_files,
                 )
             )
+    if planned:
+        from ge_api.services.publication_ranking import refresh_publication_run_counts
+        from ge_api.services.score_projection import project_then_mark
+
+        async def _refresh_counts() -> None:
+            """Refresh stored publication counts after queued scores settle."""
+            await refresh_publication_run_counts(
+                session,
+                families=[
+                    (item.target.task.org, item.target.task.name) for item in planned
+                ],
+                dataset_ids=[publication_dataset_id] if publication_dataset_id else (),
+            )
+
+        await project_then_mark(session, _refresh_counts)
     observed = (
         await _observed_count(session, publication_dataset_id)
         if publication_dataset_id

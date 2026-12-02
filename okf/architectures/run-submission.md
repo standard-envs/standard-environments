@@ -4268,8 +4268,10 @@ parent, not from the asked runs.
 `run_filters` builds it. A reader's keys come from `viewer_run_keys`
 (no statement for a visitor and one read of the account's stored `users.permissions`;
 [custom benchmarks](../datasets/custom-benchmarks.md) says what writes that list).
-The run list and unfiltered benchmark ranking share `fallback_run_keys` for visitors
-and readers without stored accounts. One `viewer_run_grants` statement finds both its
+The run list uses `fallback_run_keys` for visitors and readers without stored
+accounts (benchmark ranking reads stored shared counts on
+`canonical_dataset_publications` since 2026-12-02, STA-208). One
+`viewer_run_grants` statement finds both its
 live-shared runs and live preference-source keys,
 including sources without a stored run row; candidate ids come from live rows and preference
 parts. A partial index on preference-bearing part keys supports those candidate reads.

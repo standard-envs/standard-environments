@@ -1059,6 +1059,7 @@ async def skip_unscored(
     from ge_api.services.campaign_cells import follow_queued_jobs
     from ge_api.services.completed_rounds import mark_round_registry
     from ge_api.services.leaderboard_totals import store_task_totals
+    from ge_api.services.publication_ranking import refresh_publication_run_counts
 
     try:
         async with session.begin_nested():
@@ -1084,6 +1085,8 @@ async def skip_unscored(
                 request_rebuilds(session, owners, cause="score_data")
             # A family whose last trial went keeps no totals; a fork's parent refills.
             await store_task_totals(session, owners, skipped)
+            # Recount after owner locks are taken inside `mark_family_boards`.
+            await refresh_publication_run_counts(session, families=skipped)
             # As the drain does, the skipped task changes follow their carried tiles.
             await follow_queued_jobs(session, (), families=skipped)
     except LockOrderError:
@@ -1442,6 +1445,7 @@ async def _project_and_mark(
     from ge_api.services.analyze_stats import mark_family_boards
     from ge_api.services.completed_rounds import mark_round_registry
     from ge_api.services.leaderboard_totals import store_task_totals
+    from ge_api.services.publication_ranking import refresh_publication_run_counts
 
     rows, jobs = plan.rows, plan.jobs
     with _lap(tally.laps, "projection"):
@@ -1451,6 +1455,7 @@ async def _project_and_mark(
     # The mark commits with the projection and the dequeue, so a family never leaves the
     # queue without its datasets marked for the round registry's next sweep.
     await mark_round_registry(session, {(org, name)})
+    await refresh_publication_run_counts(session, families={(org, name), *plan.ended})
     _note_projection(session.sync_session, tally.line)
     owners: Collection[tuple[str, UUID]] = []
     held: Collection[tuple[str, UUID]] = []
@@ -1521,6 +1526,7 @@ async def _mark_skipped(
     from ge_api.services.analyze_stats import mark_family_boards
     from ge_api.services.completed_rounds import mark_round_registry
     from ge_api.services.leaderboard_totals import store_task_totals
+    from ge_api.services.publication_ranking import refresh_publication_run_counts
 
     ids = [queue_id for found in skipped.values() for queue_id in found]
 
@@ -1535,6 +1541,8 @@ async def _mark_skipped(
             request_rebuilds(session, owners, cause="score_data")
         # A family whose last trial went keeps no totals; a fork's parent refills.
         await store_task_totals(session, owners, set(skipped))
+        # Recount after owner locks are taken inside `mark_family_boards`.
+        await refresh_publication_run_counts(session, families=set(skipped))
 
     error = await _isolated(session, work)
     if error is not None:
@@ -1853,10 +1861,12 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     # Review: "each restart re-registers every dataset" was shown invalid: marks of
     # workers starting together coalesce into one pass, replacing twelve passes an hour.
     from ge_api.services.completed_rounds import mark_every_round_registry
+    from ge_api.services.publication_ranking import refresh_all_publication_run_counts
 
     async with sessions() as session:
         await mark_every_round_registry(session)
         await session.commit()
+    await refresh_all_publication_run_counts(sessions)
     # Boards stored before pages, pages stored before attempt times or roundless usage,
     # and setups saved before they were stored are each marked once, no score change.
     from ge_api.services.analyze_stats import (

@@ -42345,7 +42345,7 @@
     },
     "/datasets": {
       "get": {
-        "description": "Current named publications ordered by caller-visible scored runs.\n\nPublication rows are public; run counts and therefore ordering are principal-scoped.",
+        "description": "Current named publications ordered by stored shared scored-run counts.\n\nSigned-in callers share the signed-in count; visitors read the public count.",
         "operationId": "listDatasets",
         "parameters": [
           {
