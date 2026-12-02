@@ -7,9 +7,9 @@ canary = "1484b241-3b69-437c-870b-b684e3d46336"
 # The cases generate.py writes: a case joins when one harness can finish it.
 tasks = ["dependency-bump", "aikido-cross-spawn"]
 # start.sh's one-shot deadline if the sidecar never renames authority.pem into the trust volume (STA-234).
-# Review (STA-234), not changed: Code rule 11 allows this one-shot deadline. Rule 12's caps are size, count,
-# length or rate. The orchestrator required the named bound. The old 2×60 probe waited for /run/opened,
-# which is opened_timeout_sec, not this certificate rename.
+# Review (STA-234), not changed: one-shot deadline for the rename only (Code rule 11). The sidecar
+# HEALTHCHECK's 2s and 60 retries marked it unhealthy; they were not this wait. Harbor's old 2×60
+# probe waited for /run/opened, now opened_timeout_sec. A trial saw the rename 4 ms after it served.
 ready_timeout_sec = 60
 # Harbor's one-shot bound if start.sh never writes /run/opened (STA-234). The opening driver's
 # duration is not measured; 120 is the old 2×60 probe, now this deadline.

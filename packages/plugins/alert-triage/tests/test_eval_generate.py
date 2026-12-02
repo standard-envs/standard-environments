@@ -411,6 +411,17 @@ def test_harbor_waits_once_for_the_opened_file() -> None:
     assert f"test -f {opened}" not in block
 
 
+def test_the_deadlines_are_the_bundle_values_not_the_checked_in_numbers() -> None:
+    """A copied bundle's deadlines are what gets written, so a hard-coded 60 or 120 fails."""
+    bundle = tomllib.loads(generate.BUNDLE.read_text(encoding="utf-8"))
+    bundle["ready_timeout_sec"] = 61
+    bundle["opened_timeout_sec"] = 121
+    script = generate.start_sh(bundle)
+    block = generate.healthcheck_block(bundle)
+    assert "timeout 61 " in script and "timeout 60 " not in script
+    assert "timeout_sec = 121.0" in block and "timeout_sec = 120.0" not in block
+
+
 @pytest.mark.parametrize("slug", TASKS)
 def test_the_task_passes_the_platforms_compose_check(fresh_tasks: dict[str, Path], slug: str) -> None:
     """Bundle admission's own call, which reads each Compose file's role and network from the task itself."""

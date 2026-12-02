@@ -254,6 +254,10 @@ def _driver(b: dict[str, Any], name: str) -> str:
 
 def _directory_watch(out: str, err: str) -> str:
     """Shell that watches directory `$1` until file `$2` is created or moved into it."""
+    # Review (STA-234), not changed: the kill below runs before the readiness test, so a shell that
+    # returns reaps the watcher. start.sh's timeout is not --foreground, so it signals the group.
+    # Harbor's timeout kills the exec from outside, so this shell does not return, and the child
+    # stays in the container until the trial is torn down.
     return f"""set -eu
 out={out}
 err={err}
