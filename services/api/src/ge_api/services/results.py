@@ -3463,19 +3463,30 @@ async def record_job_spend_without_result(
         costs["cost_usd"] = gateway_usage.spend_usd
     if not costs:
         return False
-    statement = pg_insert(Job).values(
-        job_id=job_id, harbor_payload=Job.spend_only_payload(), **costs
+    source = (
+        {"cost_measurement_source": CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT}
+        if "cost_usd" in costs
+        else {}
     )
-    await session.execute(
-        statement.on_conflict_do_update(
-            index_elements=[Job.job_id],
-            set_={
-                column: sa.func.greatest(
-                    Job.__table__.c[column], statement.excluded[column]
-                )
-                for column in costs
-            },
+    statement = pg_insert(Job).values(
+        job_id=job_id, harbor_payload=Job.spend_only_payload(), **costs, **source
+    )
+    updates: dict[str, Any] = {
+        column: sa.func.greatest(Job.__table__.c[column], statement.excluded[column])
+        for column in costs
+    }
+    if source:
+        updates["cost_measurement_source"] = sa.case(
+            (
+                sa.or_(
+                    Job.cost_usd.is_(None), statement.excluded.cost_usd >= Job.cost_usd
+                ),
+                statement.excluded.cost_measurement_source,
+            ),
+            else_=Job.cost_measurement_source,
         )
+    await session.execute(
+        statement.on_conflict_do_update(index_elements=[Job.job_id], set_=updates)
     )
     return True
 

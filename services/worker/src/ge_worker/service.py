@@ -5150,7 +5150,11 @@ class JobService:
                 logger.exception("ingest failed for job %s", job.job_id)
             error = f"ingest failed: {type(exc).__name__}: {exc}"
             return await self._retry_after_terminal_error(
-                session, job, error, cause=exc
+                session,
+                job,
+                error,
+                cause=exc,
+                missing_result_usage=(gateway_usage, judge_usage),
             )
 
         if job.kind == GATE_KIND and current.status is not RunStatus.CANCELLED:
@@ -5707,14 +5711,16 @@ class JobService:
         | None = None,
     ) -> PollOutcome:
         """Bound result persistence retries without reopening launch spend."""
-        if missing_result_usage is not None:
-            await record_job_spend_without_result(
+        spend_saved = (
+            missing_result_usage is not None
+            and await record_job_spend_without_result(
                 session, job.job_id, *missing_result_usage
             )
+        )
         job.terminalization_attempts += 1
         job.last_error = error
         if job.terminalization_attempts >= job.max_attempts:
-            if missing_result_usage is not None:
+            if spend_saved:
                 # Commit available spend before the exhausted retry discards secrets.
                 await session.commit()
             return await self._finalize_terminalization_failure(session, job)

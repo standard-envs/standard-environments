@@ -360,9 +360,10 @@ as `cost_usd` does. A matching
 receipt's replay keeps the agent's costs but still takes a larger judge reading
 (`_receipt_replay_outcome`). If a failed or cancelled job has no Harbor result,
 terminalization commits each available metered cost before later bookkeeping.
-For a run reported successful with a missing result, every retrieval retry saves available costs.
-Rewrites keep the higher value for each key. The spend-only row leaves result
-collection and recovery open. The automatic retry's spend
+When result collection or ingest fails and terminalization retries, it also saves
+available costs before cleanup. Rewrites keep the higher value for each key and
+label agent costs taken from the meter as `model_gateway_snapshot`. The spend-only
+row leaves result collection and recovery open. The automatic retry's spend
 ceiling counts it only for a judge the platform pays for. While the judge has this key, a
 job with an agent `cost_usd` counts at least the judge share the launch budgeted
 (`job_submissions.judge_estimated_usd`, `run-submission.md`). A retry with no agent

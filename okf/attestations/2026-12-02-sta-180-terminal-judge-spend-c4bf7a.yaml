@@ -145,3 +145,24 @@
   status: pass
   method: "Read the affected retry, retained-cost and terminal bookkeeping passages against project_retained_job_metrics, _commit_missing_result_spend, _finish_terminal and the red-first mock tests. Other sections were outside this read."
   details: "Larger measured gateway spend wins over earlier spend. Failed and cancelled no-result jobs commit metering before later bookkeeping can roll back."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/agent4"
+  at: "2026-12-02T07:45:07.460847Z"
+  kind: reread
+  status: pass
+  method: "Read terminal metering, cost-source and recovery passages against the actual exception retries, spend upsert, retained projections and new mock regressions. Other sections were outside this read."
+  details: "Collection and ingest failures preserve sampled gateway amounts before cleanup, with the agent cost source retained alongside the amount."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-02T07:45:07.460847Z"
+  kind: reread
+  status: pass
+  method: "Read terminal metering, cost-source and recovery passages against the actual exception retries, spend upsert, retained projections and new mock regressions. Other sections were outside this read."
+  details: "Collection and ingest failures preserve sampled gateway amounts before cleanup, with the agent cost source retained alongside the amount."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/agent4"
+  at: "2026-12-02T07:45:07.460847Z"
+  kind: reread
+  status: pass
+  method: "Read terminal metering, cost-source and recovery passages against the actual exception retries, spend upsert, retained projections and new mock regressions. Other sections were outside this read."
+  details: "Collection and ingest failures preserve sampled gateway amounts before cleanup, with the agent cost source retained alongside the amount."

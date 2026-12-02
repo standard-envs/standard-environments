@@ -111,14 +111,28 @@ async def test_a_copied_harness_estimate_keeps_the_largest_gateway_reading(
                 Mock(
                     all=Mock(
                         return_value=[
-                            ({"total_trajectories": 1}, None, None, None, 0.05)
+                            (
+                                {"total_trajectories": 1},
+                                None,
+                                None,
+                                None,
+                                0.05,
+                                CostMeasurementSource.HARBOR_CONTEXT,
+                            )
                         ]
+                    )
+                ),
+                Mock(
+                    one=Mock(
+                        return_value=SimpleNamespace(
+                            cost_usd=0.25,
+                            cost_measurement_source=CostMeasurementSource.HARBOR_CONTEXT,
+                        )
                     )
                 ),
                 None,
             ]
         ),
-        scalar=AsyncMock(return_value=0.25),
     )
     monkeypatch.setattr(
         retained_job_metrics, "copied_harness_estimate_cost", Mock(return_value=True)
@@ -136,12 +150,17 @@ async def test_a_copied_harness_estimate_keeps_the_largest_gateway_reading(
         previous_cost=0.25,
         previous_reported_cost=None,
         previous_gateway_cost=0.25,
+        previous_source=CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT,
         gateway_usage=_usage(4, latest_spend) if latest_spend is not None else None,
         harbor_replay_costs={},
     )
 
     update = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
     assert update.params["cost_usd"] == expected
+    assert (
+        update.params["cost_measurement_source"]
+        is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+    )
     assert _judge_cost_values(_usage(6, 0.70), previous=0.50) == {
         "judge_cost_usd": 0.70
     }

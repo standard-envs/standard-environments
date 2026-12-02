@@ -17,6 +17,7 @@ from sqlalchemy.dialects import postgresql
 import ge_worker.service as worker_service
 from ge_api.db.tables import Job, JobGatewayRoute, PluginRunGatewayRoute
 from ge_core.models.credential import CredentialRole
+from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.gateway_route import (
     GatewayRoute,
     GatewayRouteRequest,
@@ -616,6 +617,19 @@ async def test_a_terminal_job_missing_its_result_keeps_agent_and_judge_spend(
         else:
             assert statement.params[column] == cost
             assert monotonic in sql
+    if agent is None:
+        assert "cost_measurement_source" not in statement.params
+        assert "cost_measurement_source =" not in sql
+    else:
+        assert (
+            statement.params["cost_measurement_source"]
+            is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+        )
+        assert "jobs.cost_usd IS NULL OR excluded.cost_usd >= jobs.cost_usd" in sql
+        assert (
+            "THEN excluded.cost_measurement_source ELSE jobs.cost_measurement_source"
+            in sql
+        )
 
 
 @pytest.mark.parametrize("status", [RunStatus.FAILED, RunStatus.CANCELLED])
