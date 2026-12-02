@@ -50,6 +50,9 @@ MAX_BATCHES_PER_READ = 64
 MAX_READ_BYTES = 32 * 1024 * 1024
 MAX_DISCOVERY_NAMES = 4096
 TRIAL_INDEX_NAME = "trials.json"
+#: Create-only per-channel discovery markers (`-trials/<channel>`): `-` (ASCII 45)
+#: never matches `_TRIAL_NAME` and sorts before every `[A-Za-z0-9]` channel's batches.
+TRIAL_MARKERS_PREFIX = "-trials/"
 #: 450: a fresh push finding the store already past sequence 0 writes this
 #: before its own batches -- no local steps.jsonl record ever holds it.
 _BOUNDARY_BATCH = (
@@ -76,7 +79,24 @@ def boundary_object_name(sequence: int) -> str:
 
 
 def live_prefix(job_id: UUID | str, phase: str) -> str:
+    """The batch bucket's named-object prefix holding a phase's live stream."""
     return f"jobs/{UUID(str(job_id))}/{phase}/live/"
+
+
+def plugin_live_prefix(analysis_id: UUID | str) -> str:
+    """The CAS bucket's named-object prefix holding a plugin run's live stream."""
+    return f"plugin-runs/{UUID(str(analysis_id))}/live/"
+
+
+def _resolve_prefix(
+    *, job_id: UUID | str | None, phase: str | None, prefix: str | None
+) -> str:
+    """Resolve an explicit *prefix* or derive `live_prefix(job_id, phase)`."""
+    if prefix is not None:
+        return prefix if prefix.endswith("/") else f"{prefix}/"
+    if job_id is None or phase is None:
+        raise ValueError("job_id and phase are required without prefix")
+    return live_prefix(job_id, phase)
 
 
 def relay_subject(job_id: UUID | str, trial: str) -> str:
@@ -122,12 +142,24 @@ class _TrialPushState:
 class LiveRelayPush:
     """VM side: mirror every change under `output_dir/<trial>/.ge-live/`."""
 
-    def __init__(self, store: NamedObjectStore, *, job_id: UUID | str, phase: str):
+    def __init__(
+        self,
+        store: NamedObjectStore,
+        *,
+        job_id: UUID | str | None = None,
+        phase: str | None = None,
+        prefix: str | None = None,
+        create_only: bool = False,
+    ):
+        """Push deltas under *prefix* (or `live_prefix`); *create_only* writes
+        append-only batches and one-shot `meta.json`, skipping overwrites."""
         self._store = store
-        self._prefix = live_prefix(job_id, phase)
+        self._prefix = _resolve_prefix(job_id=job_id, phase=phase, prefix=prefix)
+        self._create_only = create_only
         self._trials: dict[str, _TrialPushState] = {}
         self._log_digest: str | None = None
         self._indexed: tuple[str, ...] = ()
+        self._marked: set[str] = set()
 
     async def sync(
         self,
@@ -148,7 +180,16 @@ class LiveRelayPush:
                 continue
             live.append(name)
             written += await self._sync_trial(name, trial)
-        if tuple(live) != self._indexed and live:
+        if self._create_only:
+            for name in live:
+                if name in self._marked:
+                    continue
+                marker = f"{self._prefix}{TRIAL_MARKERS_PREFIX}{name}"
+                if not await self._store.exists(marker):
+                    await self._store.write(marker, b"")
+                    written += 1
+                self._marked.add(name)
+        elif tuple(live) != self._indexed and live:
             # The pull discovers trials from this index, not from listing the
             # whole prefix on every poll.
             await self._store.write(
@@ -156,7 +197,7 @@ class LiveRelayPush:
             )
             self._indexed = tuple(live)
             written += 1
-        if harbor_log is not None:
+        if harbor_log is not None and not self._create_only:
             written += await self._sync_log(harbor_log, scrub)
         return written
 
@@ -173,10 +214,11 @@ class LiveRelayPush:
                 state.sequence += 1
                 # The pointer first: a VM dying between the two writes must not
                 # leave a boundary no reader past its first page can find.
-                await self._store.write(
-                    f"{self._prefix}{name}/{RESTART_POINTER_NAME}",
-                    json.dumps({"sequence": state.sequence}).encode(),
-                )
+                if not self._create_only:
+                    await self._store.write(
+                        f"{self._prefix}{name}/{RESTART_POINTER_NAME}",
+                        json.dumps({"sequence": state.sequence}).encode(),
+                    )
                 await self._store.write(
                     f"{self._prefix}{name}/{boundary_object_name(state.sequence)}",
                     _BOUNDARY_BATCH,
@@ -197,10 +239,14 @@ class LiveRelayPush:
                 exclude={"authoritative_trajectory"}
             ).encode()
             digest = hashlib.sha256(payload).hexdigest()
-            if digest != state.meta_digest:
-                await self._store.write(f"{self._prefix}{name}/meta.json", payload)
+            if digest != state.meta_digest and not (
+                self._create_only and state.meta_digest is not None
+            ):
+                meta_name = f"{self._prefix}{name}/meta.json"
+                if not self._create_only or not await self._store.exists(meta_name):
+                    await self._store.write(meta_name, payload)
+                    written += 1
                 state.meta_digest = digest
-                written += 1
         return written
 
     async def _highest_sequence(self, name: str) -> int:
@@ -240,9 +286,17 @@ class LiveRelayReader:
     """445: read a job's live stream straight from the store. The VM scrubs before it
     pushes, so these objects are servable as they are; nothing is mirrored to disk."""
 
-    def __init__(self, store: NamedObjectStore, *, job_id: UUID | str, phase: str):
+    def __init__(
+        self,
+        store: NamedObjectStore,
+        *,
+        job_id: UUID | str | None = None,
+        phase: str | None = None,
+        prefix: str | None = None,
+    ):
+        """Read a live stream under *prefix* (or `live_prefix(job_id, phase)`)."""
         self._store = store
-        self._prefix = live_prefix(job_id, phase)
+        self._prefix = _resolve_prefix(job_id=job_id, phase=phase, prefix=prefix)
         #: The batch object the last read stopped at, unreadable; None when it ran on.
         self.stalled_at: str | None = None
         #: 448: the last `steps` read crossed a retried VM's first batch.
@@ -269,8 +323,14 @@ class LiveRelayReader:
                     )
         except (NamedObjectMissing, ValueError):
             pass
+        markers_prefix = f"{self._prefix}{TRIAL_MARKERS_PREFIX}"
         found: set[str] = set()
         async for name in self._store.names(self._prefix, limit=MAX_DISCOVERY_NAMES):
+            if name.startswith(markers_prefix):
+                trial = name[len(markers_prefix) :]
+                if "/" not in trial and _TRIAL_NAME.fullmatch(trial):
+                    found.add(trial)
+                continue
             trial, separator, _ = name[len(self._prefix) :].partition("/")
             if separator and _TRIAL_NAME.fullmatch(trial):
                 found.add(trial)

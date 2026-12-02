@@ -227,11 +227,13 @@ class RoleSpec(_Strict):
     #: The role whose agent uses this pick as a subagent's model; such a role never
     #: runs on its own, and its model, gateway and key reach that role's env.
     serves: str | None = None
+    #: Extra HOME trace globs kept beside the CLI's own traces, masked.
+    traces: tuple[str, ...] = ()
 
     @model_validator(mode="after")
-    def prompt_inside_report(self) -> RoleSpec:
-        """The prompt file is read from the previous role's report folder, so it is a
-        normalized path inside it."""
+    def normalized_role_paths(self) -> RoleSpec:
+        """Role-relative paths (`prompt_file`, `claude_settings`, and `traces` globs)
+        must be normalized relative paths."""
         if self.prompt_file is not None and not is_normalized_relative(
             self.prompt_file
         ):
@@ -245,6 +247,12 @@ class RoleSpec(_Strict):
                 f"role {self.name!r}: claude_settings must be a normalized "
                 "relative path"
             )
+        for pattern in self.traces:
+            if not is_normalized_relative(pattern):
+                raise ValueError(
+                    f"role {self.name!r}: trace glob {pattern!r} must be a normalized "
+                    "relative path"
+                )
         return self
 
     @model_validator(mode="after")
@@ -496,7 +504,7 @@ class PluginManifest(_Strict):
                 continue
             if role.serves == role.name or role.serves not in names:
                 raise ValueError(f"role {role.name!r} serves no other role here")
-            if role is self.roles[0] or role.prompt_file is not None:
+            if role is self.roles[0] or role.prompt_file is not None or role.traces:
                 raise ValueError(f"role {role.name!r} serves a role: it never starts")
             if next(r for r in self.roles if r.name == role.serves).serves is not None:
                 raise ValueError(f"role {role.name!r} serves a role that never starts")

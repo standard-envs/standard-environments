@@ -16,6 +16,7 @@ lane = "gcpbatch"
 [[roles]]
 name = "triage"
 harnesses = ["langgraph"]
+traces = [".alert-triage/push.log", ".alert-triage/worktree/.review/*.json"]
 
 # Reviewed 2026-11-11 (PR 1773): the 14-day age rule is for PyPI/npm libraries. This is the
 # principal's own installed skills kit (v3.36.1), pinned by commit so the actors use exactly theirs.
@@ -31,6 +32,7 @@ harnesses = ["claude-code"]
 prompt_file = "executor-prompt.md"
 # The portable part of the principal's Claude Code settings (`scripts/executor_settings.py`).
 claude_settings = "src/config/executor-settings.json"
+traces = [".alert-triage/push.log", "repo/.review/*.json"]
 
 # The kit the principal's own session babysits PRs with: ce-babysit-pr (its pr-snapshot
 # watcher), ce-resolve-pr-feedback and the rest, at the version used on 2026-11-11.

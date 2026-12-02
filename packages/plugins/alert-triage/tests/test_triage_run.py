@@ -46,7 +46,7 @@ class Triage:
         self.decision, self.run_dir, self.input, self.on_grade = decision, run_dir, None, on_grade
         self.status, self.gap = status, gap
 
-    async def ainvoke(self, input_value, config=None):
+    async def astream(self, input_value, config=None, stream_mode=None):
         """Keep the input; write the decision and report when there is one, and report the grade status."""
         self.input = input_value
         if self.decision is not None:
@@ -55,7 +55,7 @@ class Triage:
         if self.status is not None:
             for iteration, result in enumerate(("needs_revision", self.status), start=1):
                 self.on_grade(grade(result, iteration, self.gap))
-        return {"messages": [HumanMessage("alert"), AIMessage("triaged")]}
+        yield {"messages": [HumanMessage("alert"), AIMessage("triaged")]}
 
 
 class Fixer:
@@ -377,3 +377,173 @@ def test_the_publish_command_quotes_a_title_with_shell_characters():
     line = next(line for line in prompt.splitlines() if "--title" in line)
     words = shlex.split(line.split("--title", 1)[1])
     assert words[0] == title
+
+
+def test_triage_streams_each_step_as_it_arrives_and_keeps_final_messages(tmp_path, repo, monkeypatch, capsys):
+    """Each triage tool call and answer prints masked as it arrives, and final messages stay unchanged."""
+    from langchain_core.messages import ToolMessage
+
+    seen_before_second: list[str] = []
+
+    class StreamingTriage:
+        """A triage agent yielding two steps so the test observes output mid-run."""
+
+        async def astream(self, input_value, config=None, stream_mode=None):
+            """Yield an AI tool call with a secret, record stdout, then yield the tool reply."""
+            assert stream_mode == "values"
+            first = [
+                HumanMessage("alert"),
+                AIMessage("calling", tool_calls=[{"name": "log_records", "args": {"token": READ_TOKEN}, "id": "c1"}]),
+            ]
+            yield {"messages": first}
+            seen_before_second.append(capsys.readouterr().out)
+            yield {"messages": [*first, ToolMessage("ok", tool_call_id="c1"), AIMessage("done")]}
+
+    run = Run(tmp_path, repo, monkeypatch, None, None, "")
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: StreamingTriage())
+    result = run.invoke()
+    after = capsys.readouterr().out
+    assert seen_before_second and "triage |" in seen_before_second[0] and "log_records" in seen_before_second[0]
+    assert READ_TOKEN not in seen_before_second[0]
+    assert "triage |" in after and "done" in after
+    assert [m.content for m in result["messages"]] == ["alert", "calling", "ok", "done"]
+
+
+def test_triage_stopped_mid_run_still_leaves_streamed_steps(tmp_path, repo, monkeypatch, capsys):
+    """A triage run that crashes or is cancelled mid-stream already printed its earlier steps."""
+
+    class FailingTriage:
+        """A triage agent that yields one step and then fails."""
+
+        async def astream(self, input_value, config=None, stream_mode=None):
+            """Emit one step, then raise before returning."""
+            yield {"messages": [HumanMessage("alert"), AIMessage("step-before-crash")]}
+            raise RuntimeError("boom")
+
+    run = Run(tmp_path, repo, monkeypatch, None, None, "")
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: FailingTriage())
+    with pytest.raises(RuntimeError, match="boom"):
+        run.invoke()
+    out = capsys.readouterr().out
+    assert "triage |" in out and "step-before-crash" in out
+
+
+def test_triage_streams_replacement_messages_when_middleware_shrinks_history(tmp_path, repo, monkeypatch, capsys):
+    """If summarization shrinks `state['messages']` with new message ids, the replacement and later steps still emit."""
+
+    class ShrinkingTriage:
+        """A triage agent whose second step shrinks and replaces earlier messages."""
+
+        async def astream(self, input_value, config=None, stream_mode=None):
+            """Yield three messages, then replace them with a shorter summary + follow-up."""
+            yield {
+                "messages": [
+                    HumanMessage("alert", id="m0"),
+                    AIMessage("step-1", id="m1"),
+                    AIMessage("step-2", id="m2"),
+                ]
+            }
+            yield {
+                "messages": [
+                    HumanMessage("summary-of-prior", id="m-sum"),
+                    AIMessage("step-after-summary", id="m3"),
+                ]
+            }
+
+    run = Run(tmp_path, repo, monkeypatch, None, None, "")
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: ShrinkingTriage())
+    result = run.invoke()
+    out = capsys.readouterr().out
+    assert "step-1" in out and "step-2" in out
+    assert "summary-of-prior" in out and "step-after-summary" in out
+    assert [m.content for m in result["messages"]] == ["summary-of-prior", "step-after-summary"]
+
+
+def test_triage_streams_idless_replacement_messages_when_history_shrinks(tmp_path, repo, monkeypatch, capsys):
+    """When summarization shrinks `state['messages']` using ID-less messages, replacement steps still emit."""
+
+    class IdlessShrinkingTriage:
+        """A triage agent that yields ID-less messages and then shrinks the list."""
+
+        async def astream(self, input_value, config=None, stream_mode=None):
+            """Yield three ID-less messages, then shrink to two replacement messages."""
+            yield {"messages": [HumanMessage("alert"), AIMessage("s1"), AIMessage("s2")]}
+            yield {"messages": [HumanMessage("idless-summary"), AIMessage("s3")]}
+
+    run = Run(tmp_path, repo, monkeypatch, None, None, "")
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: IdlessShrinkingTriage())
+    result = run.invoke()
+    out = capsys.readouterr().out
+    assert "s1" in out and "s2" in out
+    assert "idless-summary" in out and "s3" in out
+    assert [m.content for m in result["messages"]] == ["idless-summary", "s3"]
+
+
+def test_run_triage_streams_the_built_triage_graph(tmp_path, capsys):
+    """`_run_triage` exercises the real `build_triage_agent` graph and checkpointer via `astream`."""
+    from alert_triage.targets import load_target
+    from alert_triage.triage.graph import build_triage_agent, triage_input
+    from at_support import GRAPH
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.messages import ToolMessage
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    class Scripted(GenericFakeChatModel):
+        """A fake chat model that accepts tool bindings and yields scripted replies."""
+
+        def bind_tools(self, tools, **kwargs):
+            """Return this model unchanged so LangGraph can bind triage tools."""
+            return self
+
+    decision_args = {
+        "verdict": "already_fixed",
+        "severity": "low",
+        "level": "L0",
+        "signals": ["alert state closed"],
+        "packages": [],
+        "affected": [],
+        "reason": "Alert closed.",
+    }
+    grader_reply = AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": "GraderResponse",
+                "args": {
+                    "result": "satisfied",
+                    "explanation": "All pass.",
+                    "criteria": [{"name": n, "passed": True} for n in ("sources", "locked_copies", "level", "plan")],
+                },
+                "id": "grade-1",
+            }
+        ],
+    )
+    model_replies = [
+        AIMessage(
+            content="",
+            tool_calls=[{"name": "record_decision", "args": decision_args, "id": "c1"}],
+        ),
+        AIMessage(content="Triage complete."),
+    ]
+    run_dir = tmp_path / "out"
+    run_dir.mkdir()
+    agent = build_triage_agent(
+        model=Scripted(messages=iter(model_replies)),
+        grader=Scripted(messages=iter([grader_reply])),
+        tools=[],
+        repo_dir=GRAPH,
+        agent_dir=GRAPH,
+        run_dir=run_dir,
+        target=load_target(GRAPH / "targets/general-environments.toml"),
+        checkpointer=InMemorySaver(),
+        max_turns=10,
+    )
+    payload = triage_input("GE API not ready [RESOLVED]", GRAPH)
+    messages = asyncio.run(
+        triage_run._run_triage(agent, payload, config={"configurable": {"thread_id": "t1"}, "recursion_limit": 20})
+    )
+    out = capsys.readouterr().out
+    assert "triage |" in out
+    assert "record_decision" in out and "Triage complete." in out
+    assert any(getattr(m, "content", "") == "Triage complete." for m in messages)
+    assert any(isinstance(m, ToolMessage) and m.tool_call_id == "c1" for m in messages)

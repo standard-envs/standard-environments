@@ -28,6 +28,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from ge_core import native_trace
 from ge_core.adapters.batch_plugin_jobs import SANDBOX_IMAGE_ENV
 from ge_core.agy_usage import agy_counters, agy_usage
 from ge_core.bundle import MAX_BUNDLE_ENTRIES, skill_reference_parts
@@ -36,12 +37,14 @@ from ge_core.claude_result import claude_result_text
 from ge_core.claude_usage import claude_usage
 from ge_core.cli_listing import listing_row, rotated_signin
 from ge_core.file_scrub import READ_BYTES, scrubbed_run_file
+from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     LayerEntry,
     decode_layer_manifest,
     encode_layer_manifest,
 )
+from ge_core.live.plugin_role import RoleLiveConfig, run_role_process
 from ge_core.native_projection_registry import incremental_projector_for
 from ge_core.native_trace import event_lines
 from ge_core.native_trace import mask_text as _masked
@@ -661,16 +664,25 @@ def _unsplit_cut(
     return -1
 
 
-def _mask_stream(source: IO[str], target: IO[str], material: Sequence[str]) -> None:
-    """Copy *source* to *target* masked a line at a time, holding `TRACE_HOLD`: only a
-    longer line is cut, never inside a run value, shape match or keyed value."""
-    carry = ""
-    wait = 0  # a held carry is looked at again at a newline or once it grew by the hold
-    for piece in iter(lambda: source.read(TRACE_CHUNK), ""):
-        text = carry + piece
-        if len(text) < wait and "\n" not in piece:
-            carry = text
-            continue
+class _StreamMaskBuffer:
+    """Hold streaming text until a safe credential-masking cut (newline, closed key
+    block, or an unsplit cut past `TRACE_HOLD`) and emit masked pieces."""
+
+    def __init__(self, mask: Callable[[str, Sequence[str]], str]) -> None:
+        """Initialize the masker with *mask* and an empty hold buffer."""
+        self._mask = mask
+        self._carry = ""
+        # A held carry is looked at again at a newline or once it grew by the hold.
+        self._wait = 0
+
+    def feed(self, piece: str, material: Sequence[str]) -> str:
+        """Accept *piece* and return whatever masked prefix is now safe to emit."""
+        if not piece:
+            return ""
+        text = self._carry + piece
+        if len(text) < self._wait and "\n" not in piece:
+            self._carry = text
+            return ""
         cut = text.rfind("\n")
         begin = text.rfind(_KEY_BEGIN)
         end = text.find(_KEY_END, begin) if begin >= 0 else -1
@@ -681,9 +693,9 @@ def _mask_stream(source: IO[str], target: IO[str], material: Sequence[str]) -> N
         # TRACE_HOLD + TRACE_CHUNK only by a shape match or keyed value still open.
         if cut < 0:
             # A newline that cut nothing does not end a held wait.
-            if len(text) < max(TRACE_HOLD, wait):
-                carry = text  # a shape can span spaces and quotes: mask the line whole
-                continue
+            if len(text) < max(TRACE_HOLD, self._wait):
+                self._carry = text  # a shape can span spaces and quotes: mask whole
+                return ""
             # Hold back a value's length, so one running into the next read stays, and
             # any shape match or keyed value the cut splits, a key block included.
             longest = max((len(value) for value in material), default=1)
@@ -696,17 +708,36 @@ def _mask_stream(source: IO[str], target: IO[str], material: Sequence[str]) -> N
                 # is cut through (principal, 2026-11-21, PR 2519).
                 unsplit = _unsplit_cut(text, cut, material, longest=TRACE_HOLD)
             if unsplit < 0:
-                carry = (
+                self._carry = (
                     text  # one value, shape match or keyed value runs from the start
                 )
-                wait = len(text) + TRACE_HOLD
-                continue
+                self._wait = len(text) + TRACE_HOLD
+                return ""
             cut = unsplit
-        target.write(_masked(text[: cut + 1], material))
-        carry = text[cut + 1 :]
-        wait = 0
-    if carry:
-        target.write(_masked(carry, material))
+        out = self._mask(text[: cut + 1], material)
+        self._carry = text[cut + 1 :]
+        self._wait = 0
+        return out
+
+    def flush(self, material: Sequence[str]) -> str:
+        """Mask and emit any remaining buffered text at end of stream."""
+        if not self._carry:
+            return ""
+        out = self._mask(self._carry, material)
+        self._carry = ""
+        self._wait = 0
+        return out
+
+
+def _mask_stream(source: IO[str], target: IO[str], material: Sequence[str]) -> None:
+    """Copy *source* to *target* masked a line at a time, holding `TRACE_HOLD`: only a
+    longer line is cut, never inside a run value, shape match or keyed value."""
+    buffer = _StreamMaskBuffer(_masked)
+    for piece in iter(lambda: source.read(TRACE_CHUNK), ""):
+        if masked := buffer.feed(piece, material):
+            target.write(masked)
+    if masked := buffer.flush(material):
+        target.write(masked)
 
 
 @dataclass(frozen=True)
@@ -1676,6 +1707,7 @@ async def _run_role(
     prompt: str | None,
     on_rotation: Callable[[str], Awaitable[None]] | None,
     served: Sequence[Served] = (),
+    live: NamedObjectStore | None = None,
 ) -> _Exited:
     """Run one role's CLI once in a sandbox holding only its HOME (skill, inputs and the
     step's *files* installed), given *prompt* or the plugin's own instruction."""
@@ -1747,39 +1779,93 @@ async def _run_role(
         prompt=prompt, model=route.model, effort=route.effort, values=values
     )
     launch = sandboxed([*command, *argv], home=home, env=env, launcher=job.launcher)
+    # The values a prompt-injected agent could print, before any sign-in refresh.
+    pre_material = credential_material(secret, signin=signin is not None)
+    for one in served:
+        pre_material += credential_material(one.secret, signin=False)
+    listing = listing_row(route.cli)
+
+    signin_path = (
+        home / listing.signin_file
+        if signin is not None
+        and listing is not None
+        and listing.signin_file is not None
+        else None
+    )
+    cached_stat: tuple[int, int, int, int, int] | None = None
+    cached_material: tuple[str, ...] = pre_material
+
+    def _current_material() -> tuple[str, ...]:
+        """Pre-run credentials plus any sign-in rotated mid-run (stat-cached)."""
+        nonlocal cached_stat, cached_material
+        if signin is None or listing is None or signin_path is None:
+            return pre_material
+        try:
+            info = signin_path.lstat()
+        except OSError:
+            return cached_material
+        key = (
+            info.st_dev,
+            info.st_ino,
+            info.st_mtime_ns,
+            info.st_ctime_ns,
+            info.st_size,
+        )
+        if key == cached_stat:
+            return cached_material
+        current = rotated_signin(listing, home, signin)
+        cached_stat = key
+        if current is not None:
+            extra = tuple(
+                token
+                for token in credential_material(current, signin=True)
+                if token not in cached_material
+            )
+            if extra:
+                cached_material = cached_material + extra
+        return cached_material
+
+    def _live_scrub(text: str) -> str:
+        """Mask live output with pre-run credentials and any sign-in rotated mid-run."""
+        return native_trace.mask_text(text, _current_material())
+
     # The CLI's output stays outside the mounted HOME, out of the agent's reach.
     stdout_path, stderr_path = logs / "stdout.jsonl", logs / "stderr.txt"
-    with stdout_path.open("wb") as stdout, stderr_path.open("wb") as stderr:
-        process = await asyncio.create_subprocess_exec(
-            *launch, stdout=stdout, stderr=stderr
+    live_config = (
+        RoleLiveConfig(
+            store=live,
+            work=job.work,
+            analysis_id=job.order.analysis_id,
+            role=route.role,
+            agent=run.harbor_agent or route.cli,
+            model=route.model,
+            material=_current_material,
+            scrub=_live_scrub,
+            make_buffer=lambda: _StreamMaskBuffer(native_trace.mask_text),
         )
-        timed_out = False
-        try:
-            exit_code = await asyncio.wait_for(
-                process.wait(), found.manifest.agent_timeout_sec
-            )
-        except TimeoutError:
-            # Stopped, not returned: a refresh it made still goes back below.
-            # Review (PR 827), edge case: an agent outliving this kill writes only
-            # what it could before; rotated_signin judges the file, no report is
-            # read on this path, and the container exits once the result is out.
-            await _stop(process, launch)
-            exit_code, timed_out = -1, True
-        except asyncio.CancelledError:
-            await _stop(process, launch)
-            raise
-    listing = listing_row(route.cli)
+        if live is not None
+        else None
+    )
+    exit_code, timed_out = await run_role_process(
+        launch,
+        stdout_path=stdout_path,
+        stderr_path=stderr_path,
+        timeout=found.manifest.agent_timeout_sec,
+        stop=lambda process: _stop(process, launch),
+        live=live_config,
+    )
     rotated = (
         rotated_signin(listing, home, signin)
         if signin is not None and listing is not None
         else None
     )
-    # The values a prompt-injected agent could print, before and after a refresh.
-    material = credential_material(secret, signin=signin is not None)
-    for one in served:
-        material += credential_material(one.secret, signin=False)
+    material = cached_material
     if rotated is not None:
-        material += credential_material(rotated, signin=True)
+        material += tuple(
+            token
+            for token in credential_material(rotated, signin=True)
+            if token not in material
+        )
     if rotated is not None and on_rotation is not None:
         # A refresh the CLI made, judged as model listing judges one, goes back.
         try:
@@ -2042,6 +2128,7 @@ async def run_plugin(
                         prompt=prompt,
                         on_rotation=on_rotation if index == 0 else None,
                         served=_served(routes, rows, specs, route.role, role_secret),
+                        live=traces if isinstance(traces, NamedObjectStore) else None,
                     )
                 except PlacementRefused as exc:
                     text = f"the plugin's before step failed: {exc}"
@@ -2141,11 +2228,13 @@ async def run_plugin(
                 if role.exited is None:
                     continue
                 try:
+                    role_spec = specs.get(role.route.role)
+                    extra_traces = role_spec.traces if role_spec is not None else ()
                     await store_traces(
                         order.analysis_id,
                         home=role.home,
                         logs=role.logs,
-                        globs=cast(PluginRun, role.row.run).traces,
+                        globs=(*cast(PluginRun, role.row.run).traces, *extra_traces),
                         material=role.exited.material,
                         store=traces,
                         conversions=role.conversions if role.exited.converted else None,

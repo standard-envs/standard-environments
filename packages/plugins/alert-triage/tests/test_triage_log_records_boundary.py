@@ -32,11 +32,11 @@ class Injected:
         """Keep the tools by name and the dict the tool's answer goes into."""
         self.tools, self.seen = {t.name: t for t in tools}, seen
 
-    async def ainvoke(self, input_value, config=None):
+    async def astream(self, input_value, config=None, stream_mode=None):
         """Call `log_records` over the injected filter and window, as the model would."""
         args = {"filter": f'logName="{AUDIT}"', "start": "2026-01-01T00:00:00Z", "end": ALERT["received_at"]}
         self.seen["out"] = str(self.tools["log_records"].invoke(args))
-        return {"messages": [HumanMessage("alert"), AIMessage("done")]}
+        yield {"messages": [HumanMessage("alert"), AIMessage("done")]}
 
 
 def test_an_injected_query_months_before_the_alert_returns_no_record(tmp_path, repo, monkeypatch):
@@ -105,13 +105,13 @@ class Monitor:
         """Keep the tools by name and the dict their answers go into."""
         self.tools, self.seen = {t.name: t for t in tools}, seen
 
-    async def ainvoke(self, input_value, config=None):
+    async def astream(self, input_value, config=None, stream_mode=None):
         """Call `metric_summary` and `gcp_alerts` from January on."""
         start = "2026-01-01T00:00:00Z"
         args = {"filter": 'metric.type="x"', "start": start, "end": ALERT["received_at"]}
         self.seen["metric"] = str(self.tools["metric_summary"].invoke(args))
         self.seen["alerts"] = str(self.tools["gcp_alerts"].invoke({"opened_after": start}))
-        return {"messages": [HumanMessage("alert"), AIMessage("done")]}
+        yield {"messages": [HumanMessage("alert"), AIMessage("done")]}
 
 
 def test_an_injected_monitoring_read_months_before_the_alert_is_refused(tmp_path, repo, monkeypatch):
@@ -142,10 +142,10 @@ class LateAlerts:
         """Keep the tools by name and the dict the tool's answer goes into."""
         self.tools, self.seen = {t.name: t for t in tools}, seen
 
-    async def ainvoke(self, input_value, config=None):
+    async def astream(self, input_value, config=None, stream_mode=None):
         """Call `gcp_alerts` from an hour before the alert, inside its window."""
         self.seen["alerts"] = str(self.tools["gcp_alerts"].invoke({"opened_after": "2026-11-08T09:00:00Z"}))
-        return {"messages": [HumanMessage("alert"), AIMessage("done")]}
+        yield {"messages": [HumanMessage("alert"), AIMessage("done")]}
 
 
 def test_gcp_alerts_leaves_out_alerts_opened_after_the_window(tmp_path, repo, monkeypatch):
@@ -220,10 +220,10 @@ def test_gcp_alerts_leaves_out_an_alert_opened_before_the_start_it_asked_for(tmp
             """Keep the tools by name and the dict the answer goes into."""
             self.tools, self.seen = {t.name: t for t in tools}, seen
 
-        async def ainvoke(self, input_value, config=None):
+        async def astream(self, input_value, config=None, stream_mode=None):
             """Call `gcp_alerts` from 09:00:00.7, which Monitoring's filter rounds down to 09:00:00."""
             self.seen["alerts"] = str(self.tools["gcp_alerts"].invoke({"opened_after": "2026-11-08T09:00:00.700Z"}))
-            return {"messages": [HumanMessage("alert"), AIMessage("done")]}
+            yield {"messages": [HumanMessage("alert"), AIMessage("done")]}
 
     monkeypatch.setattr(
         triage_run,
@@ -256,12 +256,12 @@ def test_a_recurrence_found_by_a_later_call_still_counts(tmp_path, repo, monkeyp
             """Keep the tools by name, the dict notes go into and the report folder."""
             self.tools, self.seen, self.out = {t.name: t for t in tools}, seen, out
 
-        async def ainvoke(self, input_value, config=None):
+        async def astream(self, input_value, config=None, stream_mode=None):
             """Call `gcp_alerts` twice, as an agent re-checking the alert would, noting the proof in between."""
             self.tools["gcp_alerts"].invoke({"opened_after": "2026-11-08T09:00:00Z"})
             self.seen["closed_before"] = proof._alert_has_closed(self.out, "inside")
             self.tools["gcp_alerts"].invoke({"opened_after": "2026-11-08T10:00:00Z"})
-            return {"messages": [HumanMessage("alert"), AIMessage("done")]}
+            yield {"messages": [HumanMessage("alert"), AIMessage("done")]}
 
     monkeypatch.setattr(
         triage_run,
@@ -359,7 +359,7 @@ def test_a_recurrence_counts_when_its_call_finishes_before_the_closed_alert_s(tm
             """Keep the tools by name."""
             self.tools = {t.name: t for t in tools}
 
-        async def ainvoke(self, input_value, config=None):
+        async def astream(self, input_value, config=None, stream_mode=None):
             """Call `gcp_alerts` from after the alert and from before it at once, as the tool node does."""
             tool = self.tools["gcp_alerts"]
             with ThreadPoolExecutor(max_workers=2) as pool:
@@ -367,7 +367,7 @@ def test_a_recurrence_counts_when_its_call_finishes_before_the_closed_alert_s(tm
                 later.add_done_callback(lambda _: recurred.set())
                 earlier = pool.submit(tool.invoke, {"opened_after": "2026-11-08T09:00:00Z"})
                 later.result(), earlier.result()
-            return {"messages": [HumanMessage("alert"), AIMessage("done")]}
+            yield {"messages": [HumanMessage("alert"), AIMessage("done")]}
 
     monkeypatch.setattr(
         triage_run,
@@ -432,10 +432,10 @@ def test_another_policy_firing_after_the_window_leaves_the_proof_and_the_file_al
             """Keep the tools by name."""
             self.tools = {t.name: t for t in tools}
 
-        async def ainvoke(self, input_value, config=None):
+        async def astream(self, input_value, config=None, stream_mode=None):
             """Call `gcp_alerts` from an hour before the alert."""
             self.tools["gcp_alerts"].invoke({"opened_after": "2026-11-08T09:00:00Z"})
-            return {"messages": [HumanMessage("alert"), AIMessage("done")]}
+            yield {"messages": [HumanMessage("alert"), AIMessage("done")]}
 
     monkeypatch.setattr(
         triage_run,

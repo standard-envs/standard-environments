@@ -124,3 +124,11 @@ def test_every_name_the_skill_gives_the_executor_is_a_flag_the_command_takes():
     skill = (PLUGIN / "src/skill/SKILL.md").read_text()
     flags = set(re.findall(r"--[a-z]+", skill))
     assert {"--repo", "--out", "--target", "--branch", "--title", "--note"} <= flags
+
+
+def test_the_roles_keep_push_log_and_review_receipts_as_traces(found):
+    """Both acting roles declare push.log and their .review receipts in traces."""
+    roles = {role.name: role for role in found.manifest.roles}
+    assert roles["triage"].traces == (".alert-triage/push.log", ".alert-triage/worktree/.review/*.json")
+    assert roles["executor"].traces == (".alert-triage/push.log", "repo/.review/*.json")
+    assert roles["reviewer"].traces == ()

@@ -3393,7 +3393,11 @@ The import records that store's scope beside its private snapshot digest; the co
   session stays in storage. The workspace under `artifacts/`, state records, configs, a CLI's data
   folder and a native log beside an ATIF stay in storage. The recorded listing counts them under
   `omitted_unrecorded`, and a regrade still reads every file. Its named objects sit beside each other under `plugin-runs/<analysis_id>/`: the
-  result document `result.json` (`plugin_exec.result_name`) and the run's traces under
+  result document `result.json` (`plugin_exec.result_name`), the run's live role stream under
+  `live/` (`live_relay.plugin_live_prefix`: append-only `<role>/batches/NNNNNNNN.jsonl`,
+  `<role>.stderr/batches/NNNNNNNN.jsonl`, one-shot `meta.json`, and `-trials/<channel>` discovery
+  markers, written create-only while each role runs with no overwrites to match
+  `roles/storage.objectCreator`), and the run's final traces under
   `traces/` (`plugin_exec.trace_name`; a plugin with several roles keeps each role's under
   `traces/roles/<role>/`). Deleting the analysis removes that prefix, and the
   worker's `plugin_run_finish` removes it again when a run ends after its row was deleted.
@@ -5037,12 +5041,19 @@ CLI still records them. If any session fails to convert or lacks a count, usage 
 events' (`parse_usage`). Since sessions sit in the agent's HOME, each summed count is floored
 at the stdout's, which the agent cannot reach. Claude stdout usage includes cache reads and writes in `input_tokens`,
 using the same projection as Task QA.
-However the CLI ended (finished, failed, timed out or refused at the check or the report), the
+While a role runs against a `NamedObjectStore`, `ge_core/live/plugin_role.py` (`run_role_process`)
+spawns it on OS stdout/stderr pipes (decoupling `process.wait()` from leaked descendant FDs) and
+pumps raw output to `logs/` while streaming boundary-masked output event-driven into a private live
+tree watched by `VmLivePublication` and `LiveRelayPush` (`prefix=plugin_live_prefix(analysis_id)`,
+`create_only=True`), pushing append-only batches and one-shot `meta.json` under
+`plugin-runs/<analysis_id>/live/` within a second of output (and flushing on timeout or cancel). However the CLI ended (finished, failed, timed out or refused at the check or the report), the
 entrypoint writes `result.json` and only then keeps the run's traces under
 `plugin-runs/<analysis_id>/traces/` (`plugin_exec.store_traces`), whole and uncapped. A
 container killed during that upload still leaves the result the run is filed from:
 - `cli/`: the CLI's stdout events, its stderr and the check's output;
-- `home/`: every link-free file under HOME that the CLI row's `[cli.run] traces` globs name.
+- `home/`: every link-free file under HOME that the CLI row's `[cli.run] traces` globs or the
+  role's manifest `[[roles]] traces` globs name (manifest globs join `store_traces` only, not
+  Harbor's `convert_traces`).
   For Codex that is `.codex/sessions/**/*.jsonl`, one rollout per agent, the main one and
   each subagent. Claude Code uses `.claude/projects/**/*.jsonl`, including subagents.
   Grok Build keeps `.grok/sessions/**/*.jsonl` and `**/meta.json`.
