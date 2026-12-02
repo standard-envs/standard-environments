@@ -469,3 +469,42 @@ it.each([false, true])("hides cached endpoints after replica authority revocatio
     client.clear();
   }
 });
+
+it.each([false, true])("replaces a pre-withdrawal endpoint request even with cache=%s", /** A late REST answer from before the withdrawal cannot authorize access. */ async (cached) => {
+  installFakeEventSource();
+  zero.credentials.mockReturnValue([]);
+  zero.options.mockReturnValue(undefined);
+  zero.endpoints.mockReturnValue(undefined);
+  const oldRows: ModelEndpoint[] = [{ id: ownerEndpoint.endpointId, label: "OLD PRIVATE ENDPOINT", access: "relay",
+    hasUpstreamKey: true, anthropicDialect: true, status: "connected", createdAt: "2026-12-02T00:00:00Z", models: [] }];
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  const key = queryKeys.endpoints("dev-contributor");
+  if (cached) client.setQueryData(key, oldRows);
+  const requests: { signal: AbortSignal | undefined; resolve: (rows: readonly ModelEndpoint[]) => void }[] = [];
+  vi.spyOn(api, "fetchEndpoints").mockImplementation(/** Leave both requests in flight until the test advances them. */ (signal) =>
+    new Promise(/** Allow a cancelled transport to return a late response. */ (resolve) => requests.push({ signal, resolve })));
+  const { Wrapper } = liveWrapper(client);
+  const vault = renderHook(/** Mount Vault with an active REST fallback. */ () => useVault("dev-contributor"), { wrapper: Wrapper });
+  try {
+    await act(/** Ensure the older request has started before withdrawing Zero authority. */ async () => {
+      void client.invalidateQueries({ queryKey: key, exact: true });
+    });
+    expect(requests).toHaveLength(1);
+    await act(/** Withdraw replica authority with the previous request unresolved. */ async () => {
+      zero.endpoints.mockReturnValue({ zeroReadRevokedAt: Date.now() });
+      vault.rerender();
+    });
+    expect(requests).toHaveLength(2);
+    expect(requests[0].signal?.aborted).toBe(true);
+    await act(/** Simulate the old response arriving despite cancellation. */ async () => requests[0].resolve(oldRows));
+    expect(client.getQueryData(key)).toBeUndefined();
+    expect(vault.result.current.resources.endpoints).toBeUndefined();
+    await act(/** Let the post-withdrawal authorization finish. */ async () => requests[1].resolve([]));
+    await waitFor(/** Render only the fresh authorization's empty answer. */ () => {
+      expect(vault.result.current.resources.endpoints).toEqual([]);
+    });
+  } finally {
+    vault.unmount();
+    client.clear();
+  }
+});

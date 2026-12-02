@@ -2477,19 +2477,25 @@ export function useVault(
 
   const endpointKey = useMemo(() => queryKeys.endpoints(devUserId), [devUserId]);
 
+  const [clearedEndpointCache, setClearedEndpointCache] = useState<{ key: typeof endpointKey; revokedAt: number }>();
+  const endpointReauthorizing = endpointRevokedAt !== undefined
+    && (clearedEndpointCache?.key !== endpointKey || clearedEndpointCache.revokedAt !== endpointRevokedAt);
   // REST listens to endpoint changes only while Zero cannot answer this owner.
   useLiveSubjects([restEndpoints && liveSubject.endpoints(devUserId)], endpointKey);
   const endpoints = useQuery({
     queryKey: endpointKey,
     queryFn: ({ signal }) => api.fetchEndpoints(signal),
-    enabled: restEndpoints,
+    enabled: restEndpoints && !endpointReauthorizing,
   });
-  const endpointReauthorizing = endpointRevokedAt !== undefined && endpoints.dataUpdatedAt < endpointRevokedAt;
   const visibleEndpoints = endpointRevokedAt !== undefined && (endpointReauthorizing || endpoints.error) ? undefined : endpoints.data;
-  const { refetch: refetchEndpoints } = endpoints;
-  useEffect(/** Recheck ownership before reusing REST metadata after replica authority is withdrawn. */ () => {
-    if (endpointRevokedAt !== undefined) void refetchEndpoints({ cancelRefetch: false });
-  }, [endpointRevokedAt, devUserId, refetchEndpoints]);
+  useEffect(/** Clear the old response and cancel its request before allowing REST to reauthorize. */ () => {
+    if (endpointRevokedAt === undefined || !endpointReauthorizing) return;
+    let active = true;
+    void queryClient.resetQueries({ queryKey: endpointKey, exact: true }).then(/** Open a fresh read for this withdrawal. */ () => {
+      if (active) setClearedEndpointCache({ key: endpointKey, revokedAt: endpointRevokedAt });
+    });
+    return () => { active = false; };
+  }, [endpointKey, endpointReauthorizing, endpointRevokedAt, queryClient]);
 
   const invalidatePrivateMetadata = useCallback(
     () =>
@@ -2662,9 +2668,9 @@ export function useVault(
       || (restUsage && credentialUsage.isPending && credentialUsage.fetchStatus !== "idle"),
     error: restCredentials ? credentials.error : null,
     endpointsLoading: replica.endpoints === ZERO_PENDING
-      || (endpointReauthorizing && !endpoints.error)
+      || endpointReauthorizing
       || (restEndpoints && endpoints.isPending && endpoints.fetchStatus !== "idle"),
-    endpointsError: restEndpoints ? (endpoints.error as Error | null) ?? null : null,
+    endpointsError: restEndpoints && !endpointReauthorizing ? endpoints.error : null,
     credentialUsageError: restUsage ? credentialUsage.error : null,
     resources,
     actions,
