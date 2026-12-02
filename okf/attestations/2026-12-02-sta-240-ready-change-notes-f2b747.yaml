@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-240-ready-change-notes"
+  at: "2026-12-02T07:21:29.712568Z"
+  kind: reread
+  status: pass
+  method: "Read the note's 'The eval' section (the [fix] paths sentence and the generator/rubric/finish.py paragraph) against ready_change_is_the_fix, _is_note, expected() and the three ready cases' case.toml files; did not re-read the note's other sections."
+  details: "The verifier accepts only the notes a case names in [fix] notes (* within one folder) plus a pull request's own okf/attestations/*.yaml; before, any okf/ file passed."

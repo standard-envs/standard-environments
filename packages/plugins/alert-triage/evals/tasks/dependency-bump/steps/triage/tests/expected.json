@@ -16,5 +16,8 @@
     "services/zero/package.json",
     "web/package.json",
     "web/pnpm-lock.yaml"
+  ],
+  "fix_notes": [
+    "okf/research/aikido-*.md"
   ]
 }

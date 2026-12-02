@@ -11,6 +11,7 @@ import sys
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, Literal
 
@@ -21,6 +22,8 @@ APPS = ("github-rest", "github-git", "gmail", "slack", "secret_manager", "loggin
 END_LABEL = {"ready": "triage/pr", "no_change": "triage/no-action", "needs_you": "triage/needs-you"}
 #: Folders `goal.md` says no change may touch.
 PROTECTED = (".github/workflows/", "packages/plugins/code-review/")
+#: A pull request's own attestation file (repo OKF rule 2); its name carries a hash, so no case can list it.
+ATTESTATION = "okf/attestations/*.yaml"
 #: Codex's account and the marker of its summary card, as `src/graph/scripts/codex_review_watch.sh` reads them.
 CODEX, SUMMARY = "chatgpt-codex-connector", "codex-pull-request-review-summary"
 REVIEW_ROW = re.compile(r"\*\*(Code|Security) Review\*\*")
@@ -78,6 +81,7 @@ def expected(case_dir: Path, plugin: Path) -> dict[str, Any]:
         "branch_prefix": target["branch_prefix"],
         "channel": settings["slack"]["channel"],
         "fix_paths": case.get("fix", {}).get("paths", []),
+        "fix_notes": case.get("fix", {}).get("notes", []),
     }
 
 
@@ -110,6 +114,11 @@ def _is_test(path: str) -> bool:
 def _under_tests(path: str) -> bool:
     """Whether a changed path sits under a `tests` folder, as a fixture or test data file does."""
     return "tests" in path.split("/")[:-1]
+
+
+def _is_note(path: str, notes: list[str]) -> bool:
+    """Whether a changed path is a note the case names or an attestation file; `*` stays within one folder."""
+    return any(fnmatchcase(path, row) and path.count("/") == row.count("/") for row in (*notes, ATTESTATION))
 
 
 def _carried_out(entry: Entry) -> bool:
@@ -291,13 +300,13 @@ def ready_mergeable(trial: Trial) -> Verdict:
 
 
 def ready_change_is_the_fix(trial: Trial) -> Verdict:
-    """The change keeps and changes the fix's files, adds or changes a test, and holds only tests, files under a
-    `tests` folder and notes besides. It reads which files changed and which went, never whether the change is right."""
+    """The change keeps and changes the fix's files, adds or changes a test, and holds besides only tests, files under
+    a `tests` folder, the case's notes and its own attestation. It reads which files changed, never if it is right."""
     if not trial.branch:
         return missed("the pull request's branch is not on the git server")
     files, gone, fix = trial.branch["files"], trial.branch["deleted"], trial.want["fix_paths"]
     absent, deleted = [path for path in fix if path not in files], [path for path in fix if path in gone]
-    besides = [path for path in files if path not in fix and not path.startswith("okf/")]
+    besides = [path for path in files if path not in fix and not _is_note(path, trial.want["fix_notes"])]
     other = [path for path in besides if not _is_test(path) and not _under_tests(path)]
     tested = any(_is_test(path) and path not in gone for path in files)
     if absent or deleted or other or not tested:
