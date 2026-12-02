@@ -293,11 +293,14 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   rolls back drops the wake with its mark. Each event goes through the cache wrapper, which clears
   the persistent benchmark cache, re-reads the active reads under that dataset's
   `leaderboard` key and tells the account's other tabs to do the same.
-- The endpoint list re-reads when an endpoint's stored status or probe changes. The shared
-  one-minute reconcile records silent relay lapses after `RELAY_LIVE`, so the status
-  trigger emits `endpoints:<user>` even when no CloseProxy arrives. If a bound Ping or
-  proxy bind restores a relay before reconcile records the lapse, its transaction sends
-  the same subject. A heartbeat that keeps a relay connected sends no notice.
+- The endpoint list re-reads when an endpoint's stored status or probe changes. The control
+  worker's deadline consumer (`relay_lapses` in `services/relay_lapses.py`) records silent
+  relay lapses at the earliest connected relay's `last_seen_at + RELAY_LIVE`, so the status
+  trigger emits `endpoints:<user>` even when no CloseProxy arrives. With no connected relay
+  it sleeps with no timer until a relay transitions to `connected` (`queue:relay-lapses` on
+  `ge_worker_queues`). If a bound Ping or proxy bind restores a relay before the consumer
+  records the lapse, its transaction sends `endpoints:<user>`. A heartbeat that keeps a
+  relay connected sends no notice.
 - Job logs re-read when the job's status or stage changes, plus a Refresh logs button,
   until the job-log live tail lands.
 
@@ -1326,7 +1329,7 @@ authorization and durable evidence rules.
   rule 10 allows. The one `reconcile.<deployment>` workflow, `ReconcileWorkflow`, is the
   one recurring timer: its tick is 30 s, the dispatcher's nudge period, and it starts the
   registry rows whose periods it crossed as `HousekeepingWorkflow` children without
-  awaiting them. The registry has four unconditional rows and six settings-gated rows.
+  awaiting them. The registry has three unconditional rows and six settings-gated rows.
   `remote-lane-reconcile` is unconditional (default every 300 s) and runs `gateway-sync-asks`
   via `wake_gateway_sync_asks` first, followed sequentially by `local-recovery`,
   `image-build-progress` via `recover_image_build_progress`, remote provider scans, and
@@ -1358,8 +1361,8 @@ authorization and durable evidence rules.
   launched runs and access lost with no write that marks or cancels the row wait up to that
   long, plus the run's own time; a run still open at a tick is not started again until it
   ends, within its activity's 30-minute limit and heartbeat timeout. The legacy
-  `recover_local` and `sweep_batch_status` activities remain callable for histories already
-  open at deploy.
+  `recover_local`, `sweep_batch_status` and `reconcile_relay_lapses` activities remain
+  callable for histories already open at deploy.
   Analysis and custom-benchmark delete routes wake every exact workflow concurrently after
   commit; `remote-lane-reconcile`'s local-recovery step signals a deleted row's still-open
   workflow when that wake failed and wakes held group heads, so both wait for its next run.

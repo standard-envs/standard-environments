@@ -33,6 +33,7 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.endpoints import gguf_format
 from ge_api.services.credentials import lock_secret_registry
+from ge_api.services.relay_lapses import notify_relay_lapses, reconcile_relay_lapses
 from ge_api.services.relay_slots import (
     RELAY_LIVE,
     RelayExhausted,
@@ -159,29 +160,6 @@ def effective_status(endpoint: ModelEndpoint, now: datetime) -> EndpointStatus:
     ):
         return EndpointStatus.DISCONNECTED
     return endpoint.status
-
-
-async def reconcile_relay_lapses(session: AsyncSession, *, now: datetime) -> int:
-    """Store silent relay disconnects and let the status trigger notify their owners."""
-    # Review finding (per-tick row cap) shown invalid: the reconcile skips a second
-    # start while this row runs, and the cap rule requires a dated incident.
-    changed = await session.execute(
-        sa.update(ModelEndpoint)
-        .where(
-            ModelEndpoint.access == EndpointAccess.RELAY,
-            ModelEndpoint.status == EndpointStatus.CONNECTED,
-            ModelEndpoint.revoked_at.is_(None),
-            # Review finding (null heartbeat fixture) shown invalid: writers that
-            # connect a relay set a heartbeat or retain one they checked. A null
-            # fixture would misrepresent those writes.
-            sa.or_(
-                ModelEndpoint.last_seen_at.is_(None),
-                ModelEndpoint.last_seen_at < now - RELAY_LIVE,
-            ),
-        )
-        .values(status=EndpointStatus.DISCONNECTED, relay_lapsed_at=now)
-    )
-    return int(getattr(changed, "rowcount", 0) or 0)
 
 
 def endpoint_is_live(endpoint: ModelEndpoint, now: datetime) -> bool:
@@ -1244,6 +1222,7 @@ async def refresh_endpoint(
     # writes longer than before, since this refresh always rewrites `probed_at` and
     # flushes the row before `_register_models`; that UPDATE held the row to commit.
     settled = False
+    was_connected = endpoint.status is EndpointStatus.CONNECTED
     if endpoint.access is EndpointAccess.RELAY:
         await session.refresh(
             endpoint,
@@ -1258,6 +1237,7 @@ async def refresh_endpoint(
             ],
             with_for_update=True,
         )
+        was_connected = endpoint.status is EndpointStatus.CONNECTED
         settled = endpoint.last_seen_at is not None and endpoint.last_seen_at > now
         reconnected = endpoint.probed_at is not None and endpoint.probed_at > now
         if endpoint.relay_run_id != run_before or reconnected:
@@ -1600,6 +1580,13 @@ async def refresh_endpoint(
             )
     await _invalidate_studio_lane_facts(session, endpoint.endpoint_id)
     await session.flush()
+    if (
+        endpoint.access is EndpointAccess.RELAY
+        and endpoint.revoked_at is None
+        and not was_connected
+        and endpoint.status is EndpointStatus.CONNECTED
+    ):
+        await notify_relay_lapses(session)
     if refused or unconfirmed:
         names = ", ".join(sorted(row.display_name for row in refused + unconfirmed))
         raise GatewayUnconfirmed(f"the gateway did not confirm {names}; refresh again")

@@ -1,0 +1,497 @@
+"""Mocked unit tests for the deadline-driven relay-lapse consumer and wakes."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
+
+import pytest
+from sqlalchemy.dialects import postgresql
+
+from ge_api.db.tables import ModelEndpoint, RelaySlot
+from ge_api.services import endpoints, relay_lapses, relay_plugin
+from ge_api.services.ask_consumer import FIRST_BACKOFF_SECONDS, LAST_BACKOFF_SECONDS
+from ge_api.services.endpoints import RELAY_LIVE
+from ge_api.services.relay_plugin import PluginOp, PluginRequest
+from ge_api.services.worker_wakes import LIVE_CHANNEL, QUEUE_CHANNEL, WorkerWakes
+from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
+
+
+class _TransactionalFakeSession:
+    """Fake AsyncSession modeling Postgres's commit-scoped pg_notify queue."""
+
+    def __init__(self, endpoint: ModelEndpoint | None = None) -> None:
+        """Start with empty pending and delivered notification lists."""
+        self.endpoint = endpoint
+        self.pending: list[tuple[str, str]] = []
+        self.delivered: list[tuple[str, str]] = []
+        self.executed: list[object] = []
+        self.flushed = 0
+        self.committed = 0
+        self.rolled_back = 0
+
+    async def execute(self, stmt, *_args, **_kwargs):
+        """Record SQL statements and stage pg_notify calls until commit."""
+        self.executed.append(stmt)
+        sql = str(
+            stmt.compile(
+                dialect=postgresql.dialect(),
+                compile_kwargs={"literal_binds": True},
+            )
+        )
+        if "pg_notify(" in sql:
+            args = sql.split("pg_notify(", 1)[1].split(")", 1)[0]
+            parts = [part.strip().strip("'") for part in args.split(",", 1)]
+            self.pending.append((parts[0], parts[1]))
+        return SimpleNamespace(
+            scalar_one_or_none=lambda: self.endpoint,
+            scalar=lambda: None,
+            scalars=lambda: SimpleNamespace(all=lambda: []),
+            tuples=lambda: SimpleNamespace(all=lambda: []),
+            rowcount=0,
+        )
+
+    async def scalar(self, stmt, *_args, **_kwargs):
+        """Support scalar queries in tests that inspect generated SQL."""
+        self.executed.append(stmt)
+        return None
+
+    async def scalars(self, stmt, *_args, **_kwargs):
+        """Return the configured endpoint for relay plugin lookup queries."""
+        self.executed.append(stmt)
+        return [self.endpoint] if self.endpoint is not None else []
+
+    async def refresh(self, _obj, _attrs=None, **_kwargs) -> None:
+        """Accept row-locking refresh calls without touching a database."""
+
+    async def flush(self) -> None:
+        """Record session flushes."""
+        self.flushed += 1
+
+    async def commit(self) -> None:
+        """Deliver staged notifications exactly as Postgres does at COMMIT."""
+        self.committed += 1
+        self.delivered.extend(self.pending)
+        self.pending.clear()
+
+    async def rollback(self) -> None:
+        """Discard staged notifications exactly as Postgres does at ROLLBACK."""
+        self.rolled_back += 1
+        self.pending.clear()
+
+    def add(self, _obj) -> None:
+        """Accept added ORM objects."""
+
+
+def _relay_endpoint(
+    *,
+    status: EndpointStatus = EndpointStatus.PENDING,
+    last_seen_at: datetime | None = None,
+    relay_lapsed_at: datetime | None = None,
+    relay_run_id: str | None = None,
+    access: EndpointAccess = EndpointAccess.RELAY,
+) -> ModelEndpoint:
+    """Build an in-memory relay ModelEndpoint with an attached slot."""
+    endpoint = ModelEndpoint(
+        endpoint_id=uuid4(),
+        user_id="relay-owner",
+        label="local-relay",
+        access=access,
+        connector_secret_ref="file:relay-token",
+        status=status,
+        last_seen_at=last_seen_at,
+        relay_lapsed_at=relay_lapsed_at,
+        relay_run_id=relay_run_id,
+    )
+    endpoint.slot = RelaySlot(port=40001)
+    endpoint.models = []
+    return endpoint
+
+
+def _session_factory(sessions: list[object]):
+    """Build a fake async_sessionmaker yielding sessions in order."""
+    iterator = iter(sessions)
+
+    class _Context:
+        def __init__(self, session) -> None:
+            """Hold the yielded fake session."""
+            self._session = session
+
+        async def __aenter__(self):
+            """Enter the fake session context."""
+            return self._session
+
+        async def __aexit__(self, *_exc) -> None:
+            """Exit the fake session context."""
+
+    def factory():
+        """Return the next configured fake session context."""
+        return _Context(next(iterator))
+
+    return factory
+
+
+async def test_next_delay_returns_none_when_no_connected_relays() -> None:
+    """With zero connected relays, _next_delay returns None for zero-scan sleep."""
+    now = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
+    session = SimpleNamespace(
+        execute=AsyncMock(return_value=SimpleNamespace(one=lambda: (None, None, now)))
+    )
+    delay = await relay_lapses._next_delay(session)  # type: ignore[arg-type]
+
+    assert delay is None
+    stmt = session.execute.call_args.args[0]
+    sql = str(
+        stmt.compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )
+    )
+    assert "clock_timestamp()" in sql
+    assert "model_endpoints.access = 'relay'" in sql
+    assert "model_endpoints.status = 'connected'" in sql
+    assert "model_endpoints.revoked_at IS NULL" in sql
+
+
+async def test_next_delay_returns_zero_when_any_connected_relay_lacks_heartbeat() -> (
+    None
+):
+    """A connected relay with last_seen_at IS NULL is due immediately."""
+    now = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
+    session = SimpleNamespace(
+        execute=AsyncMock(return_value=SimpleNamespace(one=lambda: (now, True, now)))
+    )
+    assert await relay_lapses._next_delay(session) == 0.0  # type: ignore[arg-type]
+
+
+async def test_next_delay_computes_remaining_seconds_and_clamps_overdue_to_zero() -> (
+    None
+):
+    """_next_delay returns earliest + RELAY_LIVE - clock_timestamp(), clamped at 0."""
+    now = datetime(2026, 12, 2, 12, 1, 0, tzinfo=UTC)
+    fresh = now - timedelta(seconds=25)
+    session = SimpleNamespace(
+        execute=AsyncMock(return_value=SimpleNamespace(one=lambda: (fresh, False, now)))
+    )
+    expected = (fresh + RELAY_LIVE - now).total_seconds()
+    assert await relay_lapses._next_delay(session) == pytest.approx(expected)  # type: ignore[arg-type]
+
+    overdue = now - RELAY_LIVE - timedelta(seconds=10)
+    overdue_session = SimpleNamespace(
+        execute=AsyncMock(
+            return_value=SimpleNamespace(one=lambda: (overdue, False, now))
+        )
+    )
+    assert await relay_lapses._next_delay(overdue_session) == 0.0  # type: ignore[arg-type]
+
+
+async def test_consumer_sleeps_indefinitely_when_idle_and_wakes_on_queue_notice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Idle consumer sleeps with delay=None and arms the deadline only after wake."""
+    wakes = WorkerWakes()
+    wakes.resync()
+    monkeypatch.setattr(relay_lapses, "worker_wakes", wakes)
+
+    db_now = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
+    monkeypatch.setattr(relay_lapses, "database_now", AsyncMock(return_value=db_now))
+    reconcile = AsyncMock(side_effect=[0, 0, 1])
+    monkeypatch.setattr(relay_lapses, "reconcile_relay_lapses", reconcile)
+    next_delay = AsyncMock(side_effect=[None, 42.5, None])
+    monkeypatch.setattr(relay_lapses, "_next_delay", next_delay)
+
+    sessions = [
+        SimpleNamespace(commit=AsyncMock()),
+        SimpleNamespace(commit=AsyncMock()),
+        SimpleNamespace(commit=AsyncMock()),
+    ]
+    recorded_delays: list[float | None] = []
+    wait_started = asyncio.Event()
+    stop = asyncio.Event()
+
+    real_wait = relay_lapses.wait_for_change
+
+    async def tracking_wait(
+        changed: asyncio.Event, stop_event: asyncio.Event, delay: float | None
+    ) -> None:
+        recorded_delays.append(delay)
+        if len(recorded_delays) == 1:
+            wait_started.set()
+            await real_wait(changed, stop_event, delay)
+            return
+        if len(recorded_delays) == 2:
+            # Simulate the armed deadline expiring immediately in the test.
+            return
+        stop_event.set()
+
+    monkeypatch.setattr(relay_lapses, "wait_for_change", tracking_wait)
+
+    task = asyncio.create_task(
+        relay_lapses.relay_lapses(_session_factory(sessions), stop)
+    )
+    await asyncio.wait_for(wait_started.wait(), 1.0)
+    assert reconcile.await_count == 1
+    assert recorded_delays == [None]
+
+    wakes.receive(None, 0, QUEUE_CHANNEL, relay_lapses.RELAY_LAPSE_SUBJECT)
+    await asyncio.wait_for(task, 1.0)
+
+    assert recorded_delays == [None, 42.5, None]
+    assert reconcile.await_count == 3
+    for session in sessions:
+        session.commit.assert_awaited_once()
+
+
+async def test_consumer_skips_db_when_listener_down_and_backs_off_on_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Listener loss skips DB reads; failures back off and reset after a clean pass."""
+    wakes = WorkerWakes()
+    monkeypatch.setattr(relay_lapses, "worker_wakes", wakes)
+
+    stop = asyncio.Event()
+    rested: list[float] = []
+    waits: list[float | None] = []
+
+    async def fake_rest(_stop: asyncio.Event, seconds: float) -> None:
+        rested.append(seconds)
+        if len(rested) == 4:
+            stop.set()
+
+    async def fake_wait(
+        _changed: asyncio.Event, _stop: asyncio.Event, delay: float | None
+    ) -> None:
+        waits.append(delay)
+        if len(waits) == 1:
+            # Listener reconnects before the next pass.
+            wakes.resync()
+            return
+        if len(waits) == 2:
+            return
+        stop.set()
+
+    monkeypatch.setattr(relay_lapses, "rest", fake_rest)
+    monkeypatch.setattr(relay_lapses, "wait_for_change", fake_wait)
+
+    db_now = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
+    monkeypatch.setattr(relay_lapses, "database_now", AsyncMock(return_value=db_now))
+    reconcile = AsyncMock(
+        side_effect=[
+            RuntimeError("db blip 1"),
+            RuntimeError("db blip 2"),
+            0,
+            RuntimeError("db blip 3"),
+            RuntimeError("db blip 4"),
+        ]
+    )
+    monkeypatch.setattr(relay_lapses, "reconcile_relay_lapses", reconcile)
+    monkeypatch.setattr(relay_lapses, "_next_delay", AsyncMock(return_value=None))
+
+    sessions = [SimpleNamespace(commit=AsyncMock()) for _ in range(6)]
+    await asyncio.wait_for(
+        relay_lapses.relay_lapses(_session_factory(sessions), stop), 1.0
+    )
+
+    assert waits == [None, None]
+    assert rested == [
+        FIRST_BACKOFF_SECONDS,
+        min(LAST_BACKOFF_SECONDS, FIRST_BACKOFF_SECONDS * 2),
+        FIRST_BACKOFF_SECONDS,
+        min(LAST_BACKOFF_SECONDS, FIRST_BACKOFF_SECONDS * 2),
+    ]
+
+
+def _plugin_request(
+    op: PluginOp,
+    short_id: str,
+    *,
+    run_id: str = "run-1",
+    proxy_name: str = "models",
+    proxy_type: str = "tcp",
+    remote_port: int = 40001,
+) -> PluginRequest:
+    """Build an frps PluginRequest matching the server-plugin wire shape."""
+    content: dict[str, object] = {
+        "user": {
+            "user": short_id,
+            "metas": {"token": "secret-token"},
+            "run_id": run_id,
+        }
+    }
+    if op is PluginOp.NEW_PROXY:
+        content.update(
+            proxy_name=proxy_name,
+            proxy_type=proxy_type,
+            remote_port=remote_port,
+        )
+    return PluginRequest(op=op, content=content)
+
+
+async def test_relay_plugin_notifies_queue_channel_on_commit_and_not_on_rollback() -> (
+    None
+):
+    """NewProxy queues pg_notify on QUEUE_CHANNEL; rollback delivers nothing."""
+    endpoint = _relay_endpoint(status=EndpointStatus.PENDING)
+    short_id = str(endpoint.endpoint_id)[:8]
+    store = SimpleNamespace(get=AsyncMock(return_value="secret-token"))
+    session = _TransactionalFakeSession(endpoint)
+    request = _plugin_request(PluginOp.NEW_PROXY, short_id)
+
+    decision = await relay_plugin.decide(session, store, request)  # type: ignore[arg-type]
+    assert decision.reject is False
+    assert endpoint.status is EndpointStatus.CONNECTED
+    assert session.delivered == []
+    assert session.pending == [(QUEUE_CHANNEL, relay_lapses.RELAY_LAPSE_SUBJECT)]
+
+    await session.rollback()
+    assert session.delivered == []
+
+    # Re-run from PENDING and commit: notice is delivered only at COMMIT.
+    endpoint.status = EndpointStatus.PENDING
+    await relay_plugin.decide(session, store, request)  # type: ignore[arg-type]
+    assert session.delivered == []
+    await session.commit()
+    assert session.delivered == [(QUEUE_CHANNEL, relay_lapses.RELAY_LAPSE_SUBJECT)]
+
+
+async def test_relay_plugin_lapsed_ping_notifies_only_when_restoring_disconnected() -> (
+    None
+):
+    """Lapsed Ping notifies QUEUE_CHANNEL only on DISCONNECTED->CONNECTED."""
+    now = datetime.now(UTC)
+    store = SimpleNamespace(get=AsyncMock(return_value="secret-token"))
+
+    # 1. Steady-state Ping while CONNECTED: no notifications at all.
+    connected = _relay_endpoint(
+        status=EndpointStatus.CONNECTED, last_seen_at=now, relay_run_id="run-1"
+    )
+    steady_session = _TransactionalFakeSession(connected)
+    await relay_plugin.decide(
+        steady_session,  # type: ignore[arg-type]
+        store,  # type: ignore[arg-type]
+        _plugin_request(PluginOp.PING, str(connected.endpoint_id)[:8]),
+    )
+    await steady_session.commit()
+    assert steady_session.delivered == []
+
+    # 2. Ping after reconcile marked DISCONNECTED restores CONNECTED and notifies
+    # QUEUE_CHANNEL in the same transaction.
+    lapsed = _relay_endpoint(
+        status=EndpointStatus.DISCONNECTED,
+        last_seen_at=now - RELAY_LIVE - timedelta(seconds=30),
+        relay_lapsed_at=now - timedelta(seconds=5),
+        relay_run_id="run-1",
+    )
+    restore_session = _TransactionalFakeSession(lapsed)
+    await relay_plugin.decide(
+        restore_session,  # type: ignore[arg-type]
+        store,  # type: ignore[arg-type]
+        _plugin_request(PluginOp.PING, str(lapsed.endpoint_id)[:8]),
+    )
+    assert restore_session.delivered == []
+    await restore_session.commit()
+    assert lapsed.status is EndpointStatus.CONNECTED
+    assert restore_session.delivered == [
+        (QUEUE_CHANNEL, relay_lapses.RELAY_LAPSE_SUBJECT)
+    ]
+
+    # 3. Ping recovering a lapsed relay before reconcile ran (was_connected=True):
+    # emits LIVE_CHANNEL for owner UI, does not need a QUEUE_CHANNEL wake.
+    pre_reconcile = _relay_endpoint(
+        status=EndpointStatus.CONNECTED,
+        last_seen_at=now - RELAY_LIVE - timedelta(seconds=30),
+        relay_run_id="run-1",
+    )
+    pre_session = _TransactionalFakeSession(pre_reconcile)
+    await relay_plugin.decide(
+        pre_session,  # type: ignore[arg-type]
+        store,  # type: ignore[arg-type]
+        _plugin_request(PluginOp.PING, str(pre_reconcile.endpoint_id)[:8]),
+    )
+    await pre_session.commit()
+    assert pre_session.delivered == [(LIVE_CHANNEL, "endpoints:relay-owner")]
+
+
+async def test_refresh_endpoint_notifies_only_on_relay_transition_and_commit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """refresh_endpoint queues QUEUE_CHANNEL notify on relay->CONNECTED only."""
+    monkeypatch.setattr(endpoints, "_lock", AsyncMock())
+    monkeypatch.setattr(endpoints, "_aliases_taken", AsyncMock(return_value=set()))
+    monkeypatch.setattr(endpoints, "_aliases_held", AsyncMock(return_value=set()))
+    monkeypatch.setattr(
+        endpoints, "_invalidate_studio_lane_facts", AsyncMock(return_value=0)
+    )
+    settings = SimpleNamespace(relay_host="127.0.0.1")
+    prior = (
+        datetime.now(UTC),
+        endpoints.ProbeTarget("http://127.0.0.1:40001", None),
+        endpoints.ProbeResult(ServerKind.OPENAI_COMPATIBLE, (), False),
+    )
+
+    # 1. Relay transitioning PENDING -> CONNECTED, then rolled back: delivers nothing.
+    relay_rb = _relay_endpoint(status=EndpointStatus.PENDING)
+    rb_session = _TransactionalFakeSession(relay_rb)
+    await endpoints.refresh_endpoint(
+        rb_session,  # type: ignore[arg-type]
+        Mock(),
+        settings,  # type: ignore[arg-type]
+        None,
+        relay_rb,
+        prior_probe=prior,
+    )
+    assert rb_session.delivered == []
+    assert rb_session.pending == [(QUEUE_CHANNEL, relay_lapses.RELAY_LAPSE_SUBJECT)]
+    await rb_session.rollback()
+    assert rb_session.delivered == []
+
+    # 2. Relay transitioning PENDING -> CONNECTED, then committed: delivers on commit.
+    relay_ok = _relay_endpoint(status=EndpointStatus.PENDING)
+    ok_session = _TransactionalFakeSession(relay_ok)
+    await endpoints.refresh_endpoint(
+        ok_session,  # type: ignore[arg-type]
+        Mock(),
+        settings,  # type: ignore[arg-type]
+        None,
+        relay_ok,
+        prior_probe=prior,
+    )
+    assert ok_session.delivered == []
+    await ok_session.commit()
+    assert ok_session.delivered == [(QUEUE_CHANNEL, relay_lapses.RELAY_LAPSE_SUBJECT)]
+
+    # 3. Already-CONNECTED relay refresh: no wake needed.
+    relay_same = _relay_endpoint(
+        status=EndpointStatus.CONNECTED,
+        last_seen_at=datetime.now(UTC) - timedelta(seconds=5),
+    )
+    same_session = _TransactionalFakeSession(relay_same)
+    await endpoints.refresh_endpoint(
+        same_session,  # type: ignore[arg-type]
+        Mock(),
+        settings,  # type: ignore[arg-type]
+        None,
+        relay_same,
+        prior_probe=prior,
+    )
+    await same_session.commit()
+    assert same_session.delivered == []
+
+    # 4. Public URL endpoint transitioning PENDING -> CONNECTED: no relay wake.
+    public = _relay_endpoint(
+        status=EndpointStatus.PENDING, access=EndpointAccess.PUBLIC_URL
+    )
+    pub_session = _TransactionalFakeSession(public)
+    await endpoints.refresh_endpoint(
+        pub_session,  # type: ignore[arg-type]
+        Mock(),
+        settings,  # type: ignore[arg-type]
+        None,
+        public,
+        prior_probe=prior,
+    )
+    await pub_session.commit()
+    assert pub_session.delivered == []

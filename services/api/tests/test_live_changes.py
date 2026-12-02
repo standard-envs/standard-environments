@@ -27,6 +27,7 @@ from test_trial_stream_invalidation import _FakeListenerConnection, _wait_until
 
 import ge_api.services.task_share_invalidation as invalidation_module
 from ge_api.analysis_targets import IssueState
+from ge_api.db.clock import database_now
 from ge_api.db.tables import (
     AnalyzeGroupStats,
     CustomBenchmark,
@@ -51,6 +52,8 @@ from ge_api.services.behind_fork_state import BEHIND_FORK_SUBJECT
 from ge_api.services.board_keys import PAGE_KEY_SUBJECT
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes, readable_subjects
+from ge_api.services.relay_lapses import _next_delay, reconcile_relay_lapses
+from ge_api.services.relay_slots import RELAY_LIVE
 from ge_api.services.run_group_summaries import store_run_group
 from ge_api.services.run_groups import _run_group_reads
 from ge_api.services.run_list_rows import RUN_LIST_SUBJECT, store_runs
@@ -65,9 +68,6 @@ from ge_core.models.self_hosted import (
 )
 from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
-from ge_worker.schedules import housekeeping
-from ge_worker.service import JobService
-from ge_worker.settings import WorkerSettings
 
 MIGRATION = (
     Path(__file__).parents[1] / "migrations/versions/20261103_live_changes_notify.py"
@@ -474,7 +474,7 @@ async def test_a_lane_refresh_stamp_does_not_wake_endpoint_pages(
 
 
 async def test_reconcile_disconnects_only_lapsed_relays_and_wakes_their_owner(
-    isolated_engine, api_app
+    isolated_engine,
 ) -> None:
     """A committed lapse changes the stored status and sends one owner subject."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
@@ -525,12 +525,12 @@ async def test_reconcile_disconnects_only_lapsed_relays_and_wakes_their_owner(
         await seed.flush()
         seed.add_all(endpoints)
 
-    settings = WorkerSettings()
-    service = JobService(factory, api_app.state.services, settings)
-    due = [row for row in housekeeping(settings) if row.schedule_id == "relay-lapses"]
     async with _heard(isolated_engine) as heard, factory() as check:
-        for row in due:
-            await getattr(service, row.method)()
+        async with factory() as writer:
+            await reconcile_relay_lapses(writer, now=await database_now(writer))
+            await writer.commit()
+            delay = await _next_delay(writer)
+        assert delay is not None and 0 < delay <= RELAY_LIVE.total_seconds()
         states = await check.execute(
             sa.select(ModelEndpoint.label, ModelEndpoint.status)
         )
@@ -542,8 +542,9 @@ async def test_reconcile_disconnects_only_lapsed_relays_and_wakes_their_owner(
         }
         assert await _sent(check, heard) == ["endpoints:owner"]
 
-        for row in due:
-            await getattr(service, row.method)()
+        async with factory() as writer:
+            await reconcile_relay_lapses(writer, now=await database_now(writer))
+            await writer.commit()
         assert await _sent(check, heard) == []
 
 
