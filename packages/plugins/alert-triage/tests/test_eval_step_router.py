@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import json
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,6 +19,8 @@ if str(SPIKE) not in sys.path:
 
 import step_router  # noqa: E402
 
+STEPS = SPIKE / "task" / "steps"
+REPO = PLUGIN.parents[2]
 STUB = "stub_children:StubChild"
 PROMPT = "# Executor\n\nCarry out the plan.\n"
 PROMPT_PATH = "/workspace/handoff/executor-prompt.md"
@@ -209,3 +212,56 @@ def test_harbor_accepts_a_task_that_configures_skills_or_mcp_servers(tmp_path: P
         _effective_skills_dir="/skills" if configured == "skills" else None,
     )
     Trial._validate_agent_capabilities(trial)
+
+
+def run_script(script: Path, swaps: dict[str, str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    """Run a fixture script under bash with each container path in `swaps` replaced by a local one."""
+    text = script.read_text()
+    for container_path, local in swaps.items():
+        assert container_path in text, f"{script.name} no longer names {container_path}"
+        text = text.replace(container_path, local)
+    return subprocess.run(["bash", "-c", text], cwd=cwd, capture_output=True, text=True, check=False)
+
+
+@pytest.mark.parametrize("step", ["triage", "executor"])
+def test_step_setup_writes_the_name_the_router_reads(tmp_path: Path, step: str) -> None:
+    """Each step's setup.sh leaves its own name at the router's marker path, as the router reads it."""
+    marker, prompt = tmp_path / "marker", tmp_path / "prompt"
+    prompt.write_text(PROMPT)
+    swaps = (
+        {step_router.MARKER: str(marker), PROMPT_PATH: str(prompt)}
+        if step == "executor"
+        else {step_router.MARKER: str(marker)}
+    )
+    result = run_script(STEPS / step / "workdir" / "setup.sh", swaps)
+    assert (result.returncode, marker.read_text().strip()) == (0, step)
+
+
+@pytest.mark.parametrize(("prompt", "code"), [(None, 78), ("", 78), (PROMPT, 0)])
+def test_executor_setup_skips_the_step_unless_triage_left_a_prompt(
+    tmp_path: Path, prompt: str | None, code: int
+) -> None:
+    """A missing or empty prompt file exits 78, which Harbor reads as skip-the-agent; a prompt exits 0."""
+    path = tmp_path / "prompt"
+    if prompt is not None:
+        path.write_text(prompt)
+    swaps = {step_router.MARKER: str(tmp_path / "marker"), PROMPT_PATH: str(path)}
+    assert run_script(STEPS / "executor" / "workdir" / "setup.sh", swaps).returncode == code
+
+
+def test_stage_project_builds_the_tree_the_langgraph_child_loads(tmp_path: Path) -> None:
+    """The staged project holds the graph, its `langgraph.json` and the three `ge_core` files the graph reads."""
+    result = run_script(SPIKE / "stage_project.sh", {".review/spike-project": str(tmp_path / "project")}, cwd=REPO)
+    staged = {
+        path.relative_to(tmp_path / "project").as_posix()
+        for path in (tmp_path / "project").rglob("*")
+        if path.is_file()
+    }
+    wanted = {
+        "langgraph.json",
+        "alert_triage/triage_run.py",
+        "ge_core/__init__.py",
+        "ge_core/linear_shapes.py",
+        "ge_core/sensitive-key-policy.json",
+    }
+    assert (result.returncode, wanted - staged) == (0, set())
