@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 
 from exchange import Answer
-from fake_github_rounds import Rounds, association, page
+from fake_github_rounds import Reviewer, Rounds, association, page
 from graphql_cut import NoSuchField, Pick, cut, read_located
 
 #: What the plugin's sign-in asks for and no more (`intake/github_sign_in.py` refuses a `workflow` grant).
@@ -121,10 +121,12 @@ class Gh:
         git: Git,
         clock: Callable[[], float],
         rounds: Rounds,
+        reviewer: Reviewer | None = None,
     ) -> None:
-        """Share the REST fake's pull requests, accounts and review rounds; `repos` are the repositories that exist."""
+        """Share the REST fake's pull requests, accounts and review rounds; `repos` are the repositories that exist.
+        With `reviewer`, Codex's card is brought up to date on each GraphQL call `gh` makes."""
         self._pulls, self._users, self._repos, self._git, self._clock = pulls, users, repos, git, clock
-        self._rounds = rounds
+        self._rounds, self._reviewer = rounds, reviewer
         #: Takes back what the running operation changed, for an answer that could not be given.
         self._undo: Callable[[], None] | None = None
         # Each operation requires both its recorded operation type (`query` or `mutation`) and name.
@@ -175,6 +177,10 @@ class Gh:
         entry: dict[str, Any] = {"call": "graphql", "operation": ""}
         before, self._undo = set(self._pulls), None
         self.refresh()
+        # Only the agent's reads move the card, never the verifier's `state()`, and they are every read that shows
+        # it: no REST route serves a conversation comment (`pulls/{n}` has none, `issues/{n}/comments` is a 404).
+        if self._reviewer:
+            self._reviewer.review()
         try:
             op_type, name, top, fragments, locations = read_located(query if isinstance(query, str) else "")
             entry["operation"] = name
@@ -288,7 +294,7 @@ class Gh:
                 "authorAssociation": association(repo, comment["author"]),
                 "body": comment["body"],
                 "createdAt": comment["created"],
-                "includesCreatedEdit": False,
+                "includesCreatedEdit": bool(comment.get("edited")),
                 "isMinimized": False,
                 "minimizedReason": None,
                 "reactionGroups": [{"content": content, "users": {"totalCount": 0}} for content in REACTIONS],
