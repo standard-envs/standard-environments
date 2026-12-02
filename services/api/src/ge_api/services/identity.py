@@ -342,7 +342,10 @@ class DatabasePrincipalRepository:
         )
         if profile is not None:
             async with self._sessions() as session, session.begin():
-                if await session.get(IdentityDeletion, (provider, subject)) is not None:
+                owner, blocked = await _identity_state(
+                    session, provider, subject, session_id
+                )
+                if blocked or owner != user_id:
                     return None
                 await apply_workos_profile(
                     session,

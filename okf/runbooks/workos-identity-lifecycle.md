@@ -279,8 +279,9 @@ application attribution. The provider and session ID form the revocation table's
 
 The next request using that signed session ID is refused once the revocation commits. The existing
 OIDC lookup checks revocation before creating an account. Its principal query checks again after
-acquiring the identity locks and after any WorkOS profile lookup. Streams check revocation after
-acquiring the same locks when they reauthenticate. Other sessions for the account can still sign in.
+acquiring the identity locks and after any WorkOS profile lookup. Profile recovery discards the
+response if the session was revoked or the identity no longer maps to that account. Streams check
+revocation after acquiring the same locks when they reauthenticate. Other sessions can still sign in.
 The hosted credential lifetimes and session-to-API-key policy are tracked on STA-102.
 
 ## User CLI model lists schema (2026-10-02)

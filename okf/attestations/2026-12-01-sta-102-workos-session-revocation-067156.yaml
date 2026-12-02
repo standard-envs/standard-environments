@@ -61,3 +61,10 @@
   status: pass
   method: "Read ADR-0010 decision 1 against the identity port, OIDC adapter, principal repository and WorkOS lifecycle note. Other decisions were outside this read."
   details: "Decision 1 now records refusal of a session after its WorkOS revocation is stored."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/agent4"
+  at: "2026-12-02T01:36:20.927921Z"
+  kind: reread
+  status: pass
+  method: "Read the session revocation paragraph against the post-WorkOS identity check, profile writer and mock regression. Other sections were outside this read."
+  details: "Profile recovery discards a response after a recorded revocation or owner mapping change."

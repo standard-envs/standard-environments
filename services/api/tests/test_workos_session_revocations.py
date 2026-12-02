@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import OperationalError
 
@@ -124,7 +125,7 @@ async def test_session_revoked_while_waiting_for_identity_locks_is_refused(
 
 @pytest.mark.parametrize("profile", [None, object()])
 async def test_session_revoked_during_profile_recovery_is_refused(monkeypatch, profile):
-    """Refuse a session revoked during a WorkOS lookup with or without a profile."""
+    """Refuse a revoked session and discard any profile fetched for it."""
     sessions, session = mock_database()
     user = SimpleNamespace(
         user_id="ge-alice",
@@ -159,7 +160,8 @@ async def test_session_revoked_during_profile_recovery_is_refused(monkeypatch, p
     monkeypatch.setattr(
         identity_service, "claim_profile_lookup", AsyncMock(return_value=True)
     )
-    monkeypatch.setattr(identity_service, "apply_workos_profile", AsyncMock())
+    apply_profile = AsyncMock()
+    monkeypatch.setattr(identity_service, "apply_workos_profile", apply_profile)
     session.execute.side_effect = execute
     repo = DatabasePrincipalRepository(
         sessions, workos_users=SimpleNamespace(get=get_profile)
@@ -167,6 +169,7 @@ async def test_session_revoked_during_profile_recovery_is_refused(monkeypatch, p
 
     assert await repo.resolve(PROVIDER, "user_alice", session_id="session_a") is None
     assert revoked
+    apply_profile.assert_not_awaited()
 
 
 async def test_scheduled_sync_applies_the_revocation_feed_and_reports_its_count(
@@ -298,25 +301,48 @@ async def test_recovery_reads_past_a_full_page_of_other_applications(monkeypatch
     ]
 
 
+async def test_full_revocation_page_at_the_current_cursor_stops_the_drain(monkeypatch):
+    """A full page whose last event repeats the cursor ends this catch-up."""
+    monkeypatch.setattr("ge_api.services.identity_lifecycle.PAGE_SIZE", 2)
+    sessions, session = mock_database()
+    session.get.return_value = SimpleNamespace(event_id="event_previous")
+    rows = [
+        SessionRevokedEvent.model_validate(revocation("session_a", "event_a")),
+        SessionRevokedEvent.model_validate(revocation("session_b", "event_previous")),
+    ]
+    fetch = AsyncMock(side_effect=[rows])
+
+    assert await IdentityLifecycle(sessions, PROVIDER).drain_revocations(fetch) == 2
+    fetch.assert_awaited_once_with("event_previous")
+
+
 @pytest.mark.parametrize(
-    ("client_id", "valid_signature", "persisted", "expected"),
+    ("client_id", "valid_signature", "persisted", "malformed", "expected"),
     [
-        ("client_test", True, True, 200),
-        ("client_test", True, False, 503),
-        ("client_test", False, False, 401),
-        ("client_other", True, False, 200),
-        (None, True, False, 200),
+        ("client_test", True, True, None, 200),
+        ("client_test", True, False, None, 503),
+        ("client_test", False, False, None, 401),
+        ("client_other", True, False, None, 200),
+        (None, True, False, None, 200),
+        ("client_test", True, False, "event", 400),
+        ("client_test", True, False, "session", 400),
     ],
 )
 async def test_webhook_acks_matching_revocation_only_after_it_is_durable(
     client_id,
     valid_signature,
     persisted,
+    malformed,
     expected,
     monkeypatch,
 ):
     """Only a signed delivery for this client can trigger the revocation feed."""
-    body = json.dumps(revocation(client_id=client_id)).encode()
+    payload = revocation(client_id=client_id)
+    if malformed == "event":
+        del payload["id"]
+    elif malformed == "session":
+        payload["data"]["id"] = "invalid"
+    body = json.dumps(payload).encode()
     stamp = "1700000000000"
     signature = hmac.new(b"synthetic", stamp.encode() + b"." + body, hashlib.sha256)
     header = f"t={stamp},v1={signature.hexdigest() if valid_signature else 'bad'}"
@@ -332,16 +358,14 @@ async def test_webhook_acks_matching_revocation_only_after_it_is_durable(
     api = ApiSettings(workos_webhook_secret="synthetic", workos_api_key="synthetic")
     services = SimpleNamespace(settings=SimpleNamespace(identity=IDENTITY))
 
-    if valid_signature:
-        response = await workos_webhook(request, api, services)
-    else:
-        from fastapi import HTTPException
-
+    if expected in (400, 401):
         with pytest.raises(HTTPException) as failure:
             await workos_webhook(request, api, services)
         response = failure.value
+    else:
+        response = await workos_webhook(request, api, services)
     assert response.status_code == expected
-    if valid_signature and client_id == "client_test":
+    if expected == 503 or (expected == 200 and client_id == "client_test"):
         fetch.assert_awaited_once_with(None)
         session.get.assert_awaited_with(SessionRevocation, (PROVIDER, "session_a"))
     else:
