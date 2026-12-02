@@ -606,6 +606,25 @@ def collect_paths(remote_name: str, updates_file: Path, paths_file: Path) -> int
     return status
 
 
+#: What `terraform test` reads in an infra/ root: code, tests, variables, locks.
+TERRAFORM_INPUTS = (
+    ".tf",
+    ".tf.json",
+    ".tftest.hcl",
+    ".tftest.json",
+    ".tfvars",
+    ".tfvars.json",
+    ".terraform.lock.hcl",
+)
+#: Beyond infra/: the Terraform pin, the registry, and the script listing tested roots.
+TERRAFORM_TOOLING = {
+    "mise.toml",
+    "mise.lock",
+    "infra/terraform-roots.toml",
+    "scripts/terraform_roots.py",
+}
+
+
 def contract_targets(paths: list[str]) -> list[str]:
     """Select contracts from their inputs; gate definitions retain every contract."""
     if any(path in {"Makefile", "scripts/run_touched_tests.py"} for path in paths):
@@ -634,7 +653,8 @@ def contract_targets(paths: list[str]) -> list[str]:
     if python_config:
         targets.append("contracts-locks")
     if any(
-        path.startswith("infra/litellm/gcp/") or path in {"mise.toml", "mise.lock"}
+        (path.startswith("infra/") and path.endswith(TERRAFORM_INPUTS))
+        or path in TERRAFORM_TOOLING
         for path in paths
     ):
         targets.append("contracts-terraform")

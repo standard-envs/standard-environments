@@ -30,12 +30,14 @@ print(folder)
 """
 #: Every Makefile target that runs Terraform.
 TERRAFORM_TARGETS = ["contracts-terraform", "tf-plan", "tf-apply"]
+#: contracts-terraform lists roots with `uv run`, so uv's cache stays in the real HOME.
+UV_CACHE = os.environ.get("UV_CACHE_DIR") or str(Path.home() / ".cache" / "uv")
 
 
 def caller_env(**extra: str) -> dict[str, str]:
     """This process's environment without its own socket folder, plus *extra*."""
     env = {k: v for k, v in os.environ.items() if k != "PLUGIN_UNIX_SOCKET_DIR"}
-    return env | extra
+    return env | {"UV_CACHE_DIR": UV_CACHE} | extra
 
 
 def make_command(target: str, plugin: Path, *settings: str) -> list[str]:

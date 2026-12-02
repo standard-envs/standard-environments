@@ -418,12 +418,16 @@ def test_contracts_run_the_temp_folder_guard_on_every_push() -> None:
 
 
 def test_contracts_run_the_terraform_tests_the_paused_lint_job_ran() -> None:
+    """The recipe runs init and test in each registry root with tests/, and
+    infra/litellm/gcp, the paused lint job's one root, is still such a root."""
     recipe = "\n".join(_contracts_recipe())
+    registry = tomllib.loads((ROOT / "infra/terraform-roots.toml").read_text())
 
-    assert "$(TF_RUN) -chdir=infra/litellm/gcp init -backend=false -input=false" in (
-        recipe
-    )
-    assert "$(TF_RUN) -chdir=infra/litellm/gcp test -no-color" in recipe
+    assert 'scripts/terraform_roots.py" tested --repo .' in recipe
+    assert '$(TF_RUN) -chdir="$$root" init -backend=false -input=false' in recipe
+    assert '$(TF_RUN) -chdir="$$root" test -no-color' in recipe
+    assert "infra/litellm/gcp" in [root["path"] for root in registry["roots"]]
+    assert (ROOT / "infra/litellm/gcp/tests").is_dir()
 
 
 def test_contracts_terraform_is_the_mise_pin_unless_ci_overrides_it() -> None:
@@ -484,30 +488,105 @@ def test_contracts_run_the_okf_freshness_comparison_the_paused_lint_job_ran() ->
     )
 
 
-def test_shared_contracts_skip_terraform_on_a_tree_without_the_module(
-    tmp_path: Path,
+@pytest.mark.parametrize("registered", [False, True], ids=["no-registry", "old-script"])
+def test_shared_contracts_run_terraform_in_an_older_pushed_tree(
+    tmp_path: Path, registered: bool
 ) -> None:
-    """The shared hook runs this recipe against older pushed trees, which may
-    predate infra/litellm/gcp; Terraform exits 1 on a missing -chdir."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    fake = bin_dir / "terraform"
-    fake.write_text('#!/bin/sh\ntest -d "${1#-chdir=}"\n')
+    """The shared hook runs this recipe in older pushed trees: one with no registry is
+    skipped, and one whose own script predates `tested` is listed by this Makefile's."""
+    calls = tmp_path / "calls"
+    fake = tmp_path / "terraform"
+    fake.write_text(f'#!/bin/sh\necho "$*" >> "{calls}"\n')
     fake.chmod(0o755)
     tree = tmp_path / "tree"
+    files = {
+        "infra/terraform-roots.toml": '[[roots]]\npath = "infra/app"\njob = "x"\n',
+        "infra/app/main.tf": "",
+        "infra/app/tests/app.tftest.hcl": "",
+        "scripts/terraform_roots.py": "raise SystemExit('no tested command')\n",
+    }
     tree.mkdir()
-    # `make TERRAFORM=terraform` is how the CI lint job runs these same lines.
-    lines = [
-        line.replace("$(TF_RUN)", "terraform")
-        for line in _contracts_recipe()
-        if "$(TF_RUN)" in line
-    ]
+    for path, text in files.items() if registered else ():
+        (tree / path).parent.mkdir(parents=True, exist_ok=True)
+        (tree / path).write_text(text)
 
-    assert len(lines) == 2
-    for line in lines:
-        result = subprocess.run(
-            ["sh", "-c", line],
-            cwd=tree,
-            env=os.environ | {"PATH": f"{bin_dir}:{os.environ['PATH']}"},
-        )
-        assert result.returncode == 0, line
+    result = subprocess.run(
+        ["make", "-s", "-f", str(ROOT / "Makefile"), "-C", str(tree)]
+        + ["contracts-terraform", f"TERRAFORM={fake}"],
+        capture_output=True,
+        text=True,
+        env=os.environ | {"PLUGIN_UNIX_SOCKET_DIR": str(tmp_path / "sockets")},
+    )
+
+    assert result.returncode == 0, result.stderr
+    ran = calls.read_text().splitlines() if calls.exists() else []
+    tested = ["init -backend=false -input=false", "test -no-color"]
+    assert ran == [f"-chdir=infra/app {step}" for step in tested if registered]
+
+
+TERRAFORM_STEPS = ["init -backend=false -input=false", "test -no-color"]
+
+
+def _run_contracts_terraform(
+    tmp_path: Path, roots: list[str], fails: str = "", tests: bool = True
+) -> tuple[int, list[str]]:
+    """Run contracts-terraform on a tree registering *roots* (tests/ unless *tests* is
+    False) under a stand-in Terraform that exits 1 on a call containing *fails*."""
+    calls = tmp_path / "calls"
+    fake = tmp_path / "terraform"
+    fake.write_text(
+        f'#!/bin/sh\necho "$*" >> "{calls}"\n'
+        f"test -z '{fails}' || case \"$*\" in *'{fails}'*) exit 1;; esac\n"
+    )
+    fake.chmod(0o755)
+    tree = tmp_path / "tree"
+    (tree / "infra").mkdir(parents=True)
+    (tree / "infra/terraform-roots.toml").write_text(
+        "".join(f'[[roots]]\npath = "{root}"\njob = "x"\n\n' for root in roots)
+    )
+    for root in roots:
+        (tree / root / ("tests" if tests else "")).mkdir(parents=True, exist_ok=True)
+        (tree / root / "main.tf").write_text("")
+
+    result = subprocess.run(
+        ["make", "-s", "-f", str(ROOT / "Makefile"), "-C", str(tree)]
+        + ["contracts-terraform", f"TERRAFORM={fake}"],
+        capture_output=True,
+        text=True,
+        env=os.environ | {"PLUGIN_UNIX_SOCKET_DIR": str(tmp_path / "sockets")},
+    )
+    return result.returncode, calls.read_text().splitlines() if calls.exists() else []
+
+
+def test_contracts_terraform_keeps_a_root_path_with_a_space_whole(
+    tmp_path: Path,
+) -> None:
+    """`tested` prints one root per line, so a registered path with a space reaches
+    Terraform as one -chdir instead of two words."""
+    assert _run_contracts_terraform(tmp_path, ["infra/control plane"]) == (
+        0,
+        [f"-chdir=infra/control plane {step}" for step in TERRAFORM_STEPS],
+    )
+
+
+@pytest.mark.parametrize("step", TERRAFORM_STEPS, ids=["init", "test"])
+def test_a_failed_terraform_step_fails_the_contract_before_a_later_root(
+    tmp_path: Path, step: str
+) -> None:
+    """A failed init or test in the first root exits red and starts no later root, so a
+    root that passes after it cannot turn the contract green."""
+    code, ran = _run_contracts_terraform(
+        tmp_path, ["infra/a", "infra/b"], fails=f"infra/a {step}"
+    )
+
+    assert code != 0
+    assert ran[-1] == f"-chdir=infra/a {step}"
+    assert not any("infra/b" in call for call in ran)
+
+
+def test_a_registry_with_no_tested_root_fails_the_contract_without_terraform(
+    tmp_path: Path,
+) -> None:
+    """A registry whose roots have no tests/ folder fails the target, so the contract
+    cannot pass by running Terraform on no root at all."""
+    assert _run_contracts_terraform(tmp_path, ["infra/app"], tests=False) == (2, [])
