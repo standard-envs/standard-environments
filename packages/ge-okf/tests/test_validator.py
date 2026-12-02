@@ -1230,6 +1230,17 @@ def test_gitignored_check_judges_nothing_when_git_cannot_answer(tmp_path, monkey
     assert validator_module._git_ignored_paths(tmp_path, [".notes/x.md"]) == set()
 
 
+def test_gitignored_check_judges_nothing_when_git_cannot_start(tmp_path, monkeypatch):
+    """A missing git binary leaves every path unjudged, not an aborted validation."""
+
+    def no_git(*args, **kwargs):
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(validator_module.subprocess, "run", no_git)
+
+    assert validator_module._git_ignored_paths(tmp_path, [".notes/x.md"]) == set()
+
+
 def test_gitignored_check_parses_nul_separated_ignored_paths(tmp_path, monkeypatch):
     """Git's NUL-separated answer yields each ignored path."""
     completed = subprocess.CompletedProcess(

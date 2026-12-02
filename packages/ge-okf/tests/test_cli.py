@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
+from rich.console import Console
 from typer.testing import CliRunner
 
 from ge_cli.main import app as ge_app
@@ -144,6 +145,44 @@ def test_cli_report_error_prints_markup_in_the_path_literally(tmp_path: Path):
 
     # Rich folds a long path at 80 columns, so compare without whitespace.
     assert "[i]gone[/i]" in "".join(result.output.split())
+
+
+def test_cli_graph_success_prints_the_output_path_literally(
+    sample_populated_kb: Path, tmp_path: Path, monkeypatch
+):
+    """The graph artifact table prints an output dir with bracket tags as written."""
+    # A wide console keeps the table from folding the path across rows.
+    monkeypatch.setattr(cli_module, "console", Console(width=400))
+
+    result = runner.invoke(
+        app,
+        [
+            "graph",
+            str(sample_populated_kb),
+            "-o",
+            str(tmp_path / "[b]out[/b]"),
+            "--format",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert "[b]out[/b]" in result.output
+
+
+def test_cli_report_success_prints_the_output_path_literally(
+    sample_populated_kb: Path, tmp_path: Path, monkeypatch
+):
+    """The report confirmation prints an output path with bracket tags as written."""
+    monkeypatch.setattr(cli_module, "console", Console(width=400))
+
+    result = runner.invoke(
+        app,
+        ["report", str(sample_populated_kb), "--output", str(tmp_path / "[i]r[/i].md")],
+    )
+
+    assert result.exit_code == 0
+    assert "[i]r[/i].md" in result.output
 
 
 def test_cli_impact_prints_markup_in_the_base_and_findings_literally(
