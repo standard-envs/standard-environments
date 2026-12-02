@@ -2050,6 +2050,36 @@ def test_a_generated_eval_task_file_is_owned_by_the_generator_test(tail: str) ->
     assert path not in unknown
 
 
+@pytest.mark.parametrize(
+    ("plugin", "owner", "tail"),
+    [
+        (
+            "run-analysis",
+            "test_eval_generator.py",
+            "tasks/new-case/steps/helper-1/workdir/setup.sh",
+        ),
+        (
+            "alert-triage",
+            "test_eval_generate.py",
+            "tasks/new-case/environment/start.sh",
+        ),
+        (
+            "alert-triage",
+            "test_eval_generate.py",
+            "tasks/new-case/steps/triage/solution/solve.sh",
+        ),
+    ],
+)
+def test_each_plugins_eval_tasks_are_owned_by_its_own_generator_test(
+    plugin: str, owner: str, tail: str
+) -> None:
+    """Each plugin's task files are owned by the test that rebuilds and compares that
+    plugin's tasks, never another plugin's."""
+    # Joined here: naming the path in this file would alone count as an owner.
+    path = f"packages/plugins/{plugin}/evals/" + tail
+    assert gate._tree_owners(path) == [f"packages/plugins/{plugin}/tests/{owner}"]
+
+
 def test_a_file_beside_the_plugins_selects_no_folder_that_does_not_exist() -> None:
     """`packages/plugins/README.md` is in no plugin; pytest cannot run a folder
     that is not there."""

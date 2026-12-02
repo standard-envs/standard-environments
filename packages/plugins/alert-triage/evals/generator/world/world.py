@@ -42,6 +42,23 @@ ERRORREPORTING = "https://www.googleapis.com/auth/cloud-platform"
 APP_ID, INSTALLATION = "1", 1
 #: What fills each secret a case names under `[world.secrets]`.
 KINDS = ("slack_bot_token", "github_app", "gmail_client", "gmail_refresh_token", "github_oauth_token")
+#: The job's key file `build` writes, which the sidecar publishes under the same name.
+JOB_KEY = "job-key.json"
+# Review (STA-191), not changed: `build` joins every fake whatever the case, so the generator's alias test fails
+# for any case when this list lacks one (it caught Error Reporting); `hosts` reads classes so no world is built.
+#: Every fake `build` joins; the trial's compose file names each one's hosts as the sidecar's aliases.
+FAKES = (
+    Slack,
+    SecretManager,
+    GoogleSignIn,
+    Gmail,
+    Monitoring,
+    Logging,
+    ErrorReporting,
+    ResourceManager,
+    GithubRest,
+    GithubGit,
+)
 
 
 @dataclass(frozen=True)
@@ -144,6 +161,11 @@ def inputs(case: Path) -> list[Path]:
         PLUGIN / "src" / "intake" / "senders.toml",
         GRANT,
     ]
+
+
+def hosts() -> list[str]:
+    """Every host the fakes `build` joins answer for, read from their classes, so no world is built."""
+    return [host for fake in FAKES for host in fake.HOSTS]
 
 
 def shallow_copy(bare: Path, branch: str, source: Path, commit: str) -> None:
@@ -267,7 +289,7 @@ def build(case: Path, folder: Path, source: Path) -> World:
     )
     slack = Slack(log, token=bot, channels=[settings["slack"]["channel"]])
 
-    job_key = folder / "job-key.json"
+    job_key = folder / JOB_KEY
     job_key.touch(mode=0o600)
     key = {"type": "service_account", "project_id": project, "private_key_id": "world", "private_key": job_private}
     job_key.write_text(json.dumps({**key, "client_email": job, "client_id": "1", "token_uri": TOKEN_URI}))

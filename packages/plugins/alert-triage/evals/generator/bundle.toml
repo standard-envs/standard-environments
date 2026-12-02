@@ -1,4 +1,52 @@
 # The alert-triage evals: one scenario per folder under cases/, each to become one Harbor task.
-# No generator reads this yet; `tests/test_eval_world.py` holds each case to its keys.
+# generate.py writes the cases `tasks` names; `tests/test_eval_world.py` holds each case to its keys.
 version = "0.1.0"
 dataset = "alert-triage"
+schema_version = "1.4"
+canary = "1484b241-3b69-437c-870b-b684e3d46336"
+# The cases generate.py writes: a case joins when one harness can finish it.
+tasks = ["dependency-bump"]
+
+[images]
+# The other evals' Python pin, for the sidecar and the verifier.
+python = "python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c"
+# Production's plugin-run image, which `main` is built from: the newest image built from the main branch, at 7b2c798a8a (2026-12-01).
+plugin_run = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/plugin-run:sha-7b2c798a8afe8462e55d92a12ea545114ac8e27c@sha256:317d8dea853236bc58fd73702fa08084ae0e4abea23386e503cf01c342cf8d5e"
+# Where that image keeps the app, and so each plugin (WORKDIR in images/control-plane/Dockerfile).
+app = "/app"
+# What the builds fetch: git from Debian for the sidecar, its packages from PyPI.
+build_hosts = ["deb.debian.org", "pypi.org", "files.pythonhosted.org"]
+
+# The sidecar's own packages, the third-party imports of world/; uv.lock gives each its version.
+[world]
+packages = ["cryptography", "pyjwt"]
+
+[agent]
+user = "triage"
+home = "/home/triage"
+uid = 1000
+# Review (STA-191), not changed: these are what the trial asks the lane for (the Batch VM's shape, Harbor's container
+# size), copied from code-review's ge-d02 for parity, not a cap against an incident. E4's dry trial records the measured
+# numbers.
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+# As both precedent tasks (benchmark-builder's change-of-mind, code-review's ge-d02) set it.
+build_timeout_sec = 1200
+
+# The drivers' settings in `main`, and the folders outside every HOME they use.
+[replay]
+settings = "/opt/replay/settings.json"
+root = "/var/replay"
+start = "/opt/replay/start.sh"
+# Written by start.sh once the opening driver has returned and HOME is the agent's.
+opened = "/run/opened"
+
+# Both containers' health checks: the interval and retries the benchmark-builder sidecar waits with.
+[healthcheck]
+# Harbor's check on `main` stops at its first success; the sidecar's Docker HEALTHCHECK keeps probing every interval for
+# the container's life (`--retries` counts only failures), which STA-234 replaces with a wait on an event.
+interval_sec = 2
+# Review (STA-191), not changed: how long `main`'s opening driver takes is not measured, so whether 120 s fits it is
+# open, as the README's open items say.
+retries = 60

@@ -11,14 +11,13 @@ import socket
 import stat
 import subprocess
 import sys
-import tomllib
 from collections.abc import Iterator
 from pathlib import Path
 
 import google.auth
 import google.auth.transport.requests
 import pytest
-from at_support import PLUGIN, REPO_ROOT, WORLD, send_to_loopback, world_module
+from at_support import PLUGIN, REPO_ROOT, generator, send_to_loopback, world_module
 from step_world import step_module
 
 world_builder = world_module("world")
@@ -29,31 +28,14 @@ store = step_module("intake.secret_store")
 
 SLUG = "dependency-bump"
 CASE = PLUGIN / "evals" / "generator" / "cases" / SLUG
-COMMIT = tomllib.loads((CASE / "case.toml").read_text())["repository"]["commit"]
 PROJECT = "general-envs-poc-20260824"
 CLOUD = "https://www.googleapis.com/auth/cloud-platform"
 
 
-def _copy(root: Path, path: Path) -> None:
-    """Copy one file of the repo to the same place under `root`."""
-    made = root / path.relative_to(REPO_ROOT)
-    made.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(path, made)
-
-
 def layout(root: Path) -> Path:
-    """The sidecar's build context as a trial gets it: the world's modules, the files it reads for the case and
-    a shallow copy of the case's commit, and nothing else of the repo; returns the entrypoint."""
-    for path in WORLD.rglob("*"):
-        if path.is_file() and "__pycache__" not in path.parts:
-            _copy(root, path)
-    shutil.copymode(
-        WORLD / "git_hooks" / "pre-receive", root / (WORLD / "git_hooks" / "pre-receive").relative_to(REPO_ROOT)
-    )
-    for path in world_builder.inputs(CASE):
-        _copy(root, path)
-    world_builder.shallow_copy(root / "case-commit.git", "main", REPO_ROOT, COMMIT)
-    return root / (WORLD / "sidecar.py").relative_to(REPO_ROOT)
+    """The sidecar's build context as the generator lays it, with a shallow copy of the case's commit; returns the
+    entrypoint."""
+    return generator().world_layout(root, CASE, REPO_ROOT)
 
 
 class Running:

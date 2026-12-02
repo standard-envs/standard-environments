@@ -1,0 +1,42 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "lane1/sta-191-eval-generator"
+  at: "2026-12-02T03:12:26.727037Z"
+  kind: reread
+  status: pass
+  method: "Read the eval section's opening line, the cases bullet's expected.json sentence, the fakes bullet's sidecar-test and closing sentences and the whole generator/generate.py bullet against generate.py, world.py (FAKES, hosts, inputs, shallow_copy), the regenerated dependency-bump task.toml, Dockerfile, docker-compose.yaml, start.sh and solve.sh; ran tests/test_eval_generate.py (16 passed). The rest of the note was not re-read."
+  details: "The eval section now says main holds the generator (STA-191): what it writes, what it refuses, the task's shape and its open items; the sidecar test lays its layout with world_layout, and the generator writes expected.json into each task."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "lane1/sta-191-eval-generator"
+  at: "2026-12-02T03:12:28.255049Z"
+  kind: reread
+  status: pass
+  method: "Read the OWNED_TREES paragraph against scripts/run_touched_tests.py OWNED_TREES and _tree_owners; ran cli/tests/test_prepush_scope.py::test_each_plugins_eval_tasks_are_owned_by_its_own_generator_test (3 passed, and 2 failed with the alert-triage row removed). The rest of the runbook was not re-read."
+  details: "The alert-triage eval tasks are an OWNED_TREES row owned by test_eval_generate.py (STA-191)."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane1/sta-191-eval-generator"
+  at: "2026-12-02T03:57:00.046456Z"
+  kind: reread
+  status: pass
+  method: "Read the generator/generate.py bullet's opening sentences against generate.py's generate() and _alone(); ran tests/test_eval_generate.py (17 passed, the new refusal test failed before the lock with exit 0). The rest of the note was not re-read."
+  details: "The generator takes its output folder for itself; a second run on it is refused by name, since each task's stage beside it has one name (review of PR 3185)."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane1/sta-191-eval-generator"
+  at: "2026-12-02T04:17:46.062932Z"
+  kind: reread
+  status: pass
+  method: "Read the generator/generate.py bullet's refusal sentence against generate.py's _copy (resolve, normpath, is_relative_to) and world_layout; ran tests/test_eval_generate.py (18 passed; the new link test failed before the change with DID NOT RAISE). The rest of the note was not re-read."
+  details: "The generator refuses a file for the sidecar's layout that is reached through a link or whose path leaves the repository (review of PR 3185)."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane1/sta-191-eval-generator"
+  at: "2026-12-02T04:42:02.542686Z"
+  kind: reread
+  status: pass
+  method: "Read the generator bullet's Compose sentence and its Open list against generate.py's compose(), the regenerated docker-compose.yaml, ge_core compose_networks.validate_compose_networks (named volumes without options), Harbor's docker.py (--project-name per session, down --volumes), world/*.py (no reader of codex) and execute/finish.py gate_setup with images/plugin-run/start-test-postgres.sh (runuser); ran tests/test_eval_generate.py (20 passed; the validator test failed before the change). The rest of the note was not re-read."
+  details: "Compose declares both volumes without options, as the platform's Compose check requires; the Open list names the missing Codex review and gate_setup needing root as the agent's user (review of PR 3185)."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane1/sta-191-eval-generator"
+  at: "2026-12-02T06:11:54.922906Z"
+  kind: reread
+  status: pass
+  method: "Read the generator/generate.py bullet's refusal sentence against generate.py's generate() finally block (stages removed, then out.rmdir() under suppress(OSError) only when this run created out) and _alone; ran tests/test_eval_generate.py (20 passed; the new test failed before the change with out removed) and tests/test_eval_world_sidecar.py. The rest of the note was not re-read."
+  details: "A refused run that made the output folder removes it only while it is empty, never a task another run swapped in (review of PR 3185)."

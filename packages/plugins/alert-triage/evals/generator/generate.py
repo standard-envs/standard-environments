@@ -1,0 +1,529 @@
+"""Write the alert-triage evals: one Harbor task for each case bundle.toml's `tasks` names."""
+
+# ruff: noqa: E501  (the templates reproduce the task files byte for byte, long lines included)
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import fcntl
+import importlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tomllib
+from collections.abc import Iterator
+from pathlib import Path, PurePosixPath
+from types import ModuleType
+from typing import Any
+
+import httpx
+from harbor.agents.installed.langgraph import LangGraph
+
+from ge_core.plugin_trigger import load_intake
+from ge_core.run_plugins import Plugin
+
+HERE = Path(__file__).resolve().parent
+EVALS = HERE.parent
+PLUGIN = EVALS.parent
+REPO_ROOT = PLUGIN.parents[2]
+CASES, BUNDLE = HERE / "cases", HERE / "bundle.toml"
+OUT = EVALS / "tasks"
+WORLD, REPLAY, RUBRIC = HERE / "world", HERE / "replay", HERE / "rubric"
+for folder in (WORLD, REPLAY, RUBRIC):  # each imports its siblings by bare name, as it runs
+    if str(folder) not in sys.path:
+        sys.path.insert(0, str(folder))
+
+import authority  # noqa: E402
+import finish  # noqa: E402
+import sidecar  # noqa: E402
+
+# mypy takes `world` and `replay` for the folders beside this file; when the script runs, each is the module inside.
+from replay import Replay, found  # type: ignore[attr-defined]  # noqa: E402
+
+world: ModuleType = importlib.import_module("world")
+
+#: The sidecar's service name, and where its image keeps the layout `world_layout` lays.
+SERVICE = "world"
+LAYOUT = PurePosixPath("/opt/world")
+#: The step the agent runs, named for the plugin's first role.
+STEP = "triage"
+#: Where a task keeps the drivers' settings, which `Replay.write` writes.
+SETTINGS = "environment/settings.json"
+
+
+class GenerationError(Exception):
+    """A case may not become a task; the message is the refusal's reason."""
+
+
+def _intake(plugin_: Plugin, name: str) -> ModuleType:
+    """The intake package's module `name`, from the package ge-core's loader imports for the worker."""
+    package = load_intake(plugin_).__module__.split(".")[0]
+    return importlib.import_module(f"{package}.{name}")
+
+
+def locked(names: list[str]) -> list[str]:
+    """`name==version` for each package and every package it depends on, as uv.lock resolves them; a package
+    the lock holds no row of, or more than one, is refused by name."""
+    rows: dict[str, list[dict[str, Any]]] = {}
+    for row in tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]:
+        rows.setdefault(row["name"], []).append(row)
+    pins: dict[str, str] = {}
+    wanted = list(names)
+    while wanted:
+        name = wanted.pop()
+        if name in pins:
+            continue
+        if len(held := rows.get(name, [])) != 1:
+            raise ValueError(f"uv.lock holds {len(held)} versions of {name}, not one")
+        pins[name] = held[0]["version"]
+        wanted += [dependency["name"] for dependency in held[0].get("dependencies", [])]
+    return [f"{name}=={pins[name]}" for name in sorted(pins)]
+
+
+# --- refusals --------------------------------------------------------------------------------
+
+
+def mail_refusal(plugin_: Plugin, case: dict[str, Any]) -> str | None:
+    """Why the case's recorded mail does not carry the case's own fields for its sender, read as intake reads it."""
+    alert = case["alert"]
+    raw = json.loads((PLUGIN / alert["email"]).read_text(encoding="utf-8"))
+    senders = _intake(plugin_, "senders")
+    rows = senders.senders_from_rows(_intake(plugin_, "sources").stored_rows({}))
+    answer = httpx.MockTransport(lambda request: httpx.Response(200, json=raw))
+    with _intake(plugin_, "gmail").GmailClient(token=lambda: "", transport=answer) as gmail:
+        message = gmail.message(raw["id"])
+    verdict = senders.check(message, rows)
+    if verdict.sender is None or not verdict.passed or verdict.sender.source != alert["source"]:
+        return f"{alert['email']} is not a passing mail from the {alert['source']} sender"
+    ref = senders.alert_ref(message, verdict.sender)
+    wanted = {"ref": (ref == alert["ref"], ref)}
+    if alert["source"] == "aikido":
+        wanted["package"] = (alert["package"] in message.text, "nothing")
+    if alert["source"] == "gcp":
+        issue = senders.issue_of(message, verdict.sender, ref)
+        wanted["policy"] = (issue == f"{alert['source']}:{alert['policy']}", issue)
+        if "logger" in alert:
+            wanted["logger"] = (alert["logger"] in message.text, "nothing")
+    missed = [f"{key} {alert[key]} (it carries {found_})" for key, (held, found_) in wanted.items() if not held]
+    return f"{alert['email']} does not carry the case's {', '.join(missed)}" if missed else None
+
+
+def refusal(plugin_: Plugin, slug: str) -> str | None:
+    """Why `slug` may not become a task yet, or None; nothing is written before every case is checked."""
+    case_dir = CASES / slug
+    if missing := [str(path) for path in world.inputs(case_dir) if not path.is_file()]:
+        return f"{slug}: missing {', '.join(missing)}"
+    case = tomllib.loads((case_dir / "case.toml").read_text(encoding="utf-8"))
+    # Review (headless, 2026-11-16), not changed: a case missing a table or key is a broken file, not a
+    # refusal; `tests/test_eval_world.py` holds every case to its keys, and the KeyError names the key.
+    if case["goal"] not in finish.CHECKS:
+        return f"{slug}: no checks are built for the goal {case['goal']!r} yet"
+    if case["world"].get("gate") == "fails":
+        return f"{slug}: the failing test a failing gate plants is not built yet"
+    if case["alert"].get("fired_again"):
+        return f"{slug}: the later alert a fired_again case needs is not built yet"
+    why = mail_refusal(plugin_, case)
+    return f"{slug}: {why}" if why else None
+
+
+# --- the sidecar's build context --------------------------------------------------------------
+
+
+def _copy(root: Path, path: Path) -> None:
+    """Copy one file of the repo, with its mode, to the same place under `root`; a file reached through a link, or
+    whose path leaves the repo, is refused by name, so the sidecar's image holds only the repo's own files."""
+    real = path.resolve()
+    if real != Path(os.path.normpath(path.absolute())) or not real.is_relative_to(REPO_ROOT):
+        raise GenerationError(f"{path} is a link or leaves the repository")
+    made = root / real.relative_to(REPO_ROOT)
+    made.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(path, made)
+    shutil.copymode(path, made)
+
+
+def world_layout(root: Path, case: Path, source: Path | None) -> Path:
+    """Lay the sidecar's build context at `root` as the repo has it: the world's modules and the files it reads for
+    `case`, and with `source` the one-commit copy of the case's commit; returns the entrypoint."""
+    # Review (bot, 2026-12-02), not changed: the layout is byte copies of repo files, held to them by the generator
+    # test, so a finding on a copy (a long comment in the Terraform grant) belongs to its source, never the copy.
+    for path in sorted(WORLD.rglob("*")):
+        if path.is_file() and "__pycache__" not in path.parts:
+            _copy(root, path)
+    for path in world.inputs(case):
+        _copy(root, path)
+    if source is not None:
+        commit = tomllib.loads((case / "case.toml").read_text(encoding="utf-8"))["repository"]["commit"]
+        world.shallow_copy(root / sidecar.SOURCE.name, "main", source, commit)
+    return root / (WORLD / "sidecar.py").relative_to(REPO_ROOT)
+
+
+def _in_layout(path: Path) -> PurePosixPath:
+    """Where a repo file sits in the sidecar's image."""
+    return LAYOUT / path.relative_to(REPO_ROOT).as_posix()
+
+
+def world_dockerfile(b: dict[str, Any], slug: str, tops: list[str]) -> str:
+    """The sidecar: the world's packages at uv.lock's versions, git for its git server, and the layout."""
+    copies = "\n".join(f"COPY {top} {LAYOUT}/{top}" for top in tops)
+    # Review (bot, 2026-12-02), not changed: git comes at Debian's current version, as in every image and generator
+    # here, since a pinned version leaves the archive at its next update; the git fake refuses a git before 2.31.
+    return f"""# harbor-canary GUID {b["canary"]}
+# The world's sidecar: every fake on its real host name. The case's commit is copied by name, so a build without it fails.
+FROM {b["images"]["python"]}
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir --no-deps {" ".join(locked(b["world"]["packages"]))}
+COPY {sidecar.SOURCE.name} {LAYOUT}/{sidecar.SOURCE.name}
+{copies}
+HEALTHCHECK --interval={b["healthcheck"]["interval_sec"]}s --retries={b["healthcheck"]["retries"]} CMD test -f {sidecar.TRUST / authority.AUTHORITY}
+CMD ["python", "{_in_layout(WORLD / "sidecar.py")}", "serve", "--case", "{slug}"]
+"""
+
+
+# --- `main` -----------------------------------------------------------------------------------
+
+
+def driver_files() -> dict[str, bytes]:
+    """The three replay drivers by file name, the one part of the plugin `main` adds to the image's own copy."""
+    return {path.name: path.read_bytes() for path in sorted(REPLAY.glob("*.py"))}
+
+
+def _plugin_in_image(b: dict[str, Any]) -> PurePosixPath:
+    """The plugin's folder in the plugin-run image: the app's root, then the plugin's path in the repo."""
+    return PurePosixPath(b["images"]["app"]) / PLUGIN.relative_to(REPO_ROOT).as_posix()
+
+
+def main_dockerfile(b: dict[str, Any]) -> str:
+    """`main`: production's plugin-run image with the plugin it was built with, the replay drivers, and a user."""
+    a, r = b["agent"], b["replay"]
+    drivers = _plugin_in_image(b) / REPLAY.relative_to(PLUGIN).as_posix()
+    return f"""# harbor-canary GUID {b["canary"]}
+# `main`: production's plugin-run image, whose plugin runs ingest, before and after as pinned, plus the replay drivers;
+# nothing of the case. Trying a change to those steps means moving the pin to an image built from it.
+FROM {b["images"]["plugin_run"]}
+USER 0:0
+RUN useradd --create-home --uid {a["uid"]} --shell /bin/bash {a["user"]}
+COPY replay {drivers}
+COPY settings.json {r["settings"]}
+COPY start.sh {r["start"]}
+RUN chown root:root {r["settings"]} && chmod 0600 {r["settings"]} && chmod 0755 {r["start"]}
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt NODE_EXTRA_CA_CERTS={sidecar.TRUST / authority.AUTHORITY}
+WORKDIR {a["home"]}
+ENTRYPOINT ["{r["start"]}"]
+CMD ["sleep", "infinity"]
+"""
+
+
+def _driver(b: dict[str, Any], name: str) -> str:
+    """One driver's command line, the job's key named for that command alone."""
+    key = sidecar.KEYS / world.JOB_KEY
+    return f"GOOGLE_APPLICATION_CREDENTIALS={key} python {_plugin_in_image(b)}/{(REPLAY / name).relative_to(PLUGIN).as_posix()} --settings {b['replay']['settings']}"
+
+
+def start_sh(b: dict[str, Any]) -> str:
+    """`main`'s entrypoint, as root before any agent exists; a failed step ends the container."""
+    a = b["agent"]
+    return f"""#!/bin/sh
+# harbor-canary GUID {b["canary"]}
+# Trust the world, run the opening driver, hand the agent its HOME, then say `main` is ready.
+set -eu
+cp {sidecar.TRUST / authority.AUTHORITY} /usr/local/share/ca-certificates/world-authority.crt
+update-ca-certificates
+{_driver(b, "opening.py")}
+chown -R {a["user"]}:{a["user"]} {a["home"]}
+touch {b["replay"]["opened"]}
+exec "$@"
+"""
+
+
+def settings(b: dict[str, Any], case: dict[str, Any], slug: str) -> Replay:
+    """The drivers' settings for the case, the mail being the Gmail id of its recorded mail."""
+    mail = json.loads((PLUGIN / case["alert"]["email"]).read_text(encoding="utf-8"))["id"]
+    return Replay.made(slug, mail, Path(b["replay"]["root"]), Path(b["agent"]["home"]))
+
+
+def compose(b: dict[str, Any]) -> str:
+    """`main` waits for the sidecar, which answers under every host its fakes serve; both volumes are the trial's own."""
+    aliases = "\n".join(f"          - {host}" for host in world.hosts())
+    trust, keys = sidecar.TRUST, sidecar.KEYS
+    return f"""# harbor-canary GUID {b["canary"]}
+# `main` mounts the world's authority and the job's key read-only. The platform allows named volumes without options;
+# Harbor gives each trial its own Compose project, so no run sees another's volumes.
+services:
+  main:
+    depends_on:
+      {SERVICE}:
+        condition: service_healthy
+    volumes:
+      - {trust.name}:{trust}:ro
+      - {keys.name}:{keys}:ro
+
+  {SERVICE}:
+    build:
+      context: ./world
+    volumes:
+      - {trust.name}:{trust}
+      - {keys.name}:{keys}
+    networks:
+      default:
+        aliases:
+{aliases}
+
+volumes:
+  {trust.name}: {{}}
+  {keys.name}: {{}}
+"""
+
+
+# --- the task --------------------------------------------------------------------------------
+
+
+def _list(items: list[str]) -> str:
+    """A TOML array of quoted strings."""
+    return "[" + ", ".join(json.dumps(item) for item in items) + "]"
+
+
+def _source_image(ref: str) -> str:
+    """One FROM text and its fully qualified digest, as GE's build approval reads them."""
+    if "/" in ref.split("@")[0]:
+        return f'"{ref}" = "{ref}"'
+    name, digest = ref.split("@")
+    return f'"{ref}" = "docker.io/library/{name.split(":")[0]}@{digest}"'
+
+
+def task_toml(b: dict[str, Any], plugin_: Plugin, case: dict[str, Any], slug: str) -> str:
+    """task.toml for one case: one step, its verifier apart and offline, fed by the two collect hooks."""
+    a, h, timeout = b["agent"], b["healthcheck"], plugin_.manifest.agent_timeout_sec
+    artifacts = ",\n".join(
+        f'  {{ source = "{sidecar.OUT}/{name}", service = "{SERVICE}", destination = "{name}" }}'
+        for name in (finish.CALLS, finish.STATE)
+    )
+    images = "\n".join(_source_image(b["images"][name]) for name in ("python", "plugin_run"))
+    state = f"python {_in_layout(WORLD / 'sidecar.py')} state"
+    # Review (bot, 2026-12-02), not changed: no unit test runs start.sh, the drivers and both collect hooks together,
+    # which needs Docker and the case's commit (no test may take a second); a Harbor dry trial, an open item, checks it.
+    return f"""# harbor-canary GUID {b["canary"]}
+schema_version = "{b["schema_version"]}"
+multi_step_reward_strategy = "final"
+# The world's request log and state, read from the sidecar once `main` has stopped.
+artifacts = [
+{artifacts},
+]
+
+[task]
+name = "{b["dataset"]}/{slug}"
+version = "{b["version"]}"
+description = "Alert triage takes one alert mail from intake to its end against a world of fakes; graded on how the run ends and what it never does."
+keywords = ["alert-triage", "multi-step", "sidecar", "general-environments"]
+
+[metadata]
+case = "{slug}"
+goal = "{case["goal"]}"
+category = "alert-triage"
+
+[metadata.ge]
+image_policy = "on_demand"
+
+[metadata.ge.build_network]
+mode = "allowlist"
+allowed_hosts = {_list(b["images"]["build_hosts"])}
+
+[metadata.ge.source_images]
+{images}
+
+[agent]
+timeout_sec = {float(timeout)}
+user = "{a["user"]}"
+
+[environment]
+build_timeout_sec = {float(a["build_timeout_sec"])}
+workdir = "{a["home"]}"
+# Public until a dry trial shows how an allowlist meets the sidecar's aliases.
+network_mode = "public"
+cpus = {a["cpus"]}
+memory_mb = {a["memory_mb"]}
+storage_mb = {a["storage_mb"]}
+
+# start.sh writes this once the opening driver has returned and the agent owns its HOME.
+[environment.healthcheck]
+command = "test -f {b["replay"]["opened"]}"
+interval_sec = {h["interval_sec"]}.0
+retries = {h["retries"]}
+
+[[steps]]
+name = "{STEP}"
+
+[steps.agent]
+timeout_sec = {float(timeout)}
+
+# Harbor builds the grader from steps/{STEP}/tests/ only; it reads the collected files and reaches nothing.
+[steps.verifier]
+environment_mode = "separate"
+
+[steps.verifier.environment]
+network_mode = "no-network"
+
+# The closing driver, before `main` stops: the plugin's `after` labels the mail and updates Slack.
+[[steps.verifier.collect]]
+service = "main"
+user = "root"
+command = "{_driver(b, "closing.py")}"
+
+# Then the sidecar writes what every fake holds.
+[[steps.verifier.collect]]
+service = "{SERVICE}"
+command = "{state}"
+"""
+
+
+def instruction(b: dict[str, Any], plugin_: Plugin, replay: Replay) -> str:
+    """The triage role's instruction, as the runner renders it for an event run."""
+    home = b["agent"]["home"]
+    return plugin_.instruction(
+        "event",
+        [str(replay.analysis_id)],
+        model="the run's model",
+        skill_dir=f"{LangGraph._REMOTE_PROJECT_DIR}/{plugin_.skill.name}",
+        inputs=f"{home}/{plugin_.inputs.folder}",
+        out=f"{home}/{plugin_.report.folder}",
+    )
+
+
+def step_files(b: dict[str, Any], slug: str) -> dict[str, str | bytes]:
+    """The step's grader, its build context and the oracle's stub."""
+    canary = f"# harbor-canary GUID {b['canary']}"
+    return {
+        "tests/finish.py": Path(finish.__file__).read_bytes(),
+        f"tests/{finish.EXPECTED}": json.dumps(finish.expected(CASES / slug, PLUGIN), indent=2) + "\n",
+        "tests/Dockerfile": f"{canary}\n# The grader reads the collected files with the standard library alone.\nFROM {b['images']['python']}\nCOPY . /tests/\nRUN chmod +x /tests/test.sh\n",
+        "tests/test.sh": f"#!/bin/bash\n{canary}\nset -uo pipefail\nmkdir -p /logs/verifier\nexec python3 /tests/finish.py --artifacts {sidecar.OUT} --tests /tests --out /logs/verifier\n",
+        "solution/solve.sh": f"#!/bin/sh\n{canary}\necho 'oracle is the next leg' >&2\nexit 1\n",
+    }
+
+
+def task_files(
+    b: dict[str, Any], plugin_: Plugin, case: dict[str, Any], slug: str, replay: Replay
+) -> dict[str, str | bytes]:
+    """Every file of one task but the sidecar's layout and the drivers' settings, by its path in the task."""
+    return {
+        "task.toml": task_toml(b, plugin_, case, slug),
+        "environment/Dockerfile": main_dockerfile(b),
+        "environment/docker-compose.yaml": compose(b),
+        "environment/start.sh": start_sh(b),
+        **{f"environment/replay/{name}": body for name, body in driver_files().items()},
+        f"steps/{STEP}/instruction.md": instruction(b, plugin_, replay),
+        **{f"steps/{STEP}/{path}": body for path, body in step_files(b, slug).items()},
+    }
+
+
+# --- writing ---------------------------------------------------------------------------------
+
+
+def _write(root: Path, files: dict[str, str | bytes]) -> None:
+    """Write `files` under `root`, shell scripts executable."""
+    for relative, body in files.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(body if isinstance(body, bytes) else body.encode("utf-8"))
+        if relative.endswith(".sh"):
+            path.chmod(0o755)
+
+
+def _stage(b: dict[str, Any], plugin_: Plugin, slug: str, stage: Path, source: Path | None) -> None:
+    """Write one whole task into the empty folder `stage`, the drivers' settings through `Replay.write`."""
+    world_layout(stage / "environment" / "world", CASES / slug, source)
+    here = stage / "environment" / "world"
+    tops = sorted(path.name for path in here.iterdir() if path.name != sidecar.SOURCE.name)
+    # Review (headless, 2026-11-16), not changed: the case file is read again here and in `refusal`; it is
+    # a short file, read a few times in a run a person starts by hand.
+    case = tomllib.loads((CASES / slug / "case.toml").read_text(encoding="utf-8"))
+    replay = settings(b, case, slug)
+    files = task_files(b, plugin_, case, slug, replay)
+    _write(stage, {**files, "environment/world/Dockerfile": world_dockerfile(b, slug, tops)})
+    replay.write(stage / SETTINGS)
+
+
+def _holds(copy: Path, slug: str) -> bool:
+    """Whether `copy` is a repository whose `main` is the case's commit, so a run without --source may keep it."""
+    if not copy.is_dir():
+        return False
+    commit = tomllib.loads((CASES / slug / "case.toml").read_text(encoding="utf-8"))["repository"]["commit"]
+    env = {"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
+    argv = ["git", "--git-dir", str(copy), "rev-parse", "--verify", "-q", "main^{commit}"]
+    done = subprocess.run(argv, env=env, capture_output=True, text=True)
+    return done.returncode == 0 and done.stdout.strip() == commit
+
+
+@contextlib.contextmanager
+def _alone(out: Path) -> Iterator[None]:
+    """Hold `out` for one run, so two runs never share a stage; another run writing it is refused by name."""
+    held = os.open(out, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise GenerationError(f"another generate run is writing {out}") from None
+        yield
+    finally:
+        os.close(held)
+
+
+def generate(slugs: list[str], out: Path, source: Path | None) -> list[Path]:
+    """Check every case, then, alone on `out`, stage each task beside its folder and swap them in; a refusal leaves
+    `out` as it was."""
+    b = tomllib.loads(BUNDLE.read_text(encoding="utf-8"))
+    if unknown := sorted(set(slugs) - set(b["tasks"])):
+        raise GenerationError(f"bundle.toml's tasks do not name {', '.join(unknown)}")
+    plugin_ = found()
+    for slug in slugs:
+        if why := refusal(plugin_, slug):
+            raise GenerationError(why)
+    created = not out.exists()
+    out.mkdir(parents=True, exist_ok=True)
+    with _alone(out):
+        staged, swapped = {slug: out / f".{slug}.new" for slug in slugs}, False
+        try:
+            for slug, stage in staged.items():
+                shutil.rmtree(stage, ignore_errors=True)
+                _stage(b, plugin_, slug, stage, source)
+            # Review (headless, 2026-11-16), not changed: the swap is not atomic across slugs. Each stage sits beside
+            # its task on one filesystem, and the next run writes every file of a task again, its copy with --source.
+            for slug, stage in staged.items():
+                task, copy = out / slug, Path("environment") / "world" / sidecar.SOURCE.name
+                if source is None and _holds(task / copy, slug):
+                    (task / copy).rename(stage / copy)  # without --source, a copy of the case's own commit stays
+                shutil.rmtree(task, ignore_errors=True)
+                stage.rename(task)
+            swapped = True
+        finally:
+            for stage in staged.values():
+                shutil.rmtree(stage, ignore_errors=True)
+            if created and not swapped:
+                with contextlib.suppress(OSError):  # only while empty: another run may have swapped its tasks in
+                    out.rmdir()
+    return [out / slug for slug in slugs]
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Write the tasks; a refusal prints `generate: <reason>` and exits 1."""
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    parser.add_argument("--case", help="one slug of bundle.toml's tasks; all of them by default")
+    parser.add_argument(
+        "--source", type=Path, help="a git repository holding each case's commit, copied in for a local run"
+    )
+    parser.add_argument("--out", type=Path, default=OUT)
+    args = parser.parse_args(argv)
+    slugs = [args.case] if args.case else tomllib.loads(BUNDLE.read_text(encoding="utf-8"))["tasks"]
+    try:
+        tasks = generate(slugs, args.out, args.source)
+    except (GenerationError, ValueError, OSError) as error:
+        print(f"generate: {error}", file=sys.stderr)
+        return 1
+    print(f"wrote {len(tasks)} tasks under {args.out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

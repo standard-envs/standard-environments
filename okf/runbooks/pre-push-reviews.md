@@ -394,7 +394,8 @@ Since 2026-11-15 a new revision under `services/api/migrations/versions/` also s
 single head so two migration PRs conflict on that file. Before then a revision selected only
 `test_migrations_report.py` and the owned `test_migrations.py`, and neither reads the file.
 A file under an `OWNED_TREES` row is owned by that row's test: the run-analysis eval
-tasks by the test that rebuilds and compares them, migrations by
+tasks, and since 2026-12-02 (STA-191) the alert-triage eval tasks (`test_eval_generate.py`), by the
+test that rebuilds and compares them, migrations by
 `services/api/tests/test_migrations.py`. Any other Python file a plugin's tests cannot
 import runs that plugin's own suite; the next tree is a row. A Markdown file in a plugin
 folder also runs that plugin's suite when the folder has a `tests/`; since 2026-11-12 one
