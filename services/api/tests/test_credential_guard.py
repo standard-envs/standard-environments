@@ -169,6 +169,29 @@ def test_a_path_up_from_a_link_into_a_guarded_folder_is_refused(
     assert credential_guard.take() == [str(elsewhere / ".claude" / ".credentials.json")]
 
 
+def test_a_hard_link_to_a_guarded_credentials_file_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credential_guard: CredentialGuard
+) -> None:
+    """A hard link outside the guarded folders opens the same credentials file, so the
+    guard compares the file it opens with the three files it guards."""
+    guarded = tmp_path / "home" / ".claude"
+    guarded.mkdir(parents=True)
+    real = guarded / ".credentials.json"
+    real.write_text(SIGN_IN)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    os.link(real, elsewhere / "copy.json")
+    monkeypatch.setattr(credential_files, "CLAUDE_CREDENTIALS_FILE", real)
+    built = testing._credential_guard()
+    monkeypatch.setattr(credential_guard, "dirs", built.dirs)
+    monkeypatch.setattr(credential_guard, "files", built.files)
+
+    with pytest.raises(RealCredentialRead):
+        (elsewhere / "copy.json").read_text()
+
+    assert credential_guard.take() == [str(elsewhere / "copy.json")]
+
+
 def test_a_guarded_folder_named_in_another_case_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credential_guard: CredentialGuard
 ) -> None:

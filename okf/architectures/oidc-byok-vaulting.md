@@ -376,7 +376,8 @@ which the root `conftest.py` imports for every suite, arms one audit hook per pr
 The hook takes the three paths from `credential_files.py`, which loads no database code,
 so building it in every suite adds no SQLAlchemy session listeners. While a test runs, the hook refuses to open anything in the folders holding
 the three files, by the path a test names or the one it resolves to, so a symlink kept
-anywhere else is refused too, and refuses to start the
+anywhere else is refused too. It also refuses any other hard link to one of the three
+files, wherever that link is kept. It refuses to start the
 `security` binary that the test process's starting `PATH` resolves to, under any name,
 link or hard link it is run by, before anything is read. Both checks ignore case, as a
 macOS volume does. A relative program or `PATH` entry is

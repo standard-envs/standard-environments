@@ -1402,6 +1402,8 @@ class CredentialGuard:
     dirs: tuple[str, ...]
     #: The resolved `security` the import runs to read the login keychain, if any.
     security: str | None
+    #: The credentials files themselves, refused under any other hard-linked name.
+    files: tuple[str, ...] = ()
     armed: bool = False
     refused: list[str] = field(default_factory=list)
 
@@ -1409,6 +1411,15 @@ class CredentialGuard:
         """Return what was refused since the last call and empty the list."""
         refused, self.refused = self.refused, []
         return refused
+
+    def _links_a_file(self, path: str) -> bool:
+        """Whether *path* is another hard link to one of `files`; only a file with more
+        than one link is compared, so an ordinary open costs a single `stat`."""
+        try:
+            linked = _stat(path).st_nlink > 1
+        except OSError:
+            return False
+        return linked and any(_same_file(path, file) for file in self.files)
 
     def audit(self, event: str, args: tuple[Any, ...]) -> None:
         """Audit hook: while armed, refuse opening a file whose path names or resolves
@@ -1428,7 +1439,8 @@ class CredentialGuard:
             paths = (reached, os.path.realpath(named))
             # Case folded, as a macOS volume opens `~/.claude` for `~/.CLAUDE`.
             dirs = tuple(folder.casefold() for folder in self.dirs)
-            if not any((path + os.sep).casefold().startswith(dirs) for path in paths):
+            under = any((path + os.sep).casefold().startswith(dirs) for path in paths)
+            if not under and not self._links_a_file(reached):
                 return
         elif event in _SPAWNS and self.security is not None:
             # Review (STA-141), shown invalid: a shell or `os.system` runs `security`
@@ -1478,6 +1490,7 @@ def _credential_guard() -> CredentialGuard:
     return CredentialGuard(
         dirs=tuple(f"{folder}{os.sep}" for folder in folders),
         security=None if security is None else os.path.realpath(security),
+        files=tuple(str(path) for path in files),
     )
 
 

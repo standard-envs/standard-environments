@@ -26,3 +26,10 @@
   status: pass
   method: "Reread the importer-path line (CODEX_AUTH_FILE) and the STA-141 guard paragraph against credential_files.py, credential_import.py's re-exports, CredentialGuard.audit and _credential_guard after the #3158 round-6 fixes; the rest of the note was not reread."
   details: "CODEX_AUTH_FILE now lives in credential_files.py with the importer's other two paths; the guard reads them from there, so it loads no database code in any suite."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/sta-141-guard-popen-cwd"
+  at: "2026-12-02T00:46:57.882744Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Re-read the credentials-guard paragraph against testing.py after adding the hard-link check (CredentialGuard.files and _links_a_file, built from credential_files.py); the paragraph now states that any other hard link to one of the three files is refused."
