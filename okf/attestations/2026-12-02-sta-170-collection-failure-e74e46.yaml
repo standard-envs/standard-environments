@@ -77,3 +77,10 @@
   status: pass
   method: "Re-read the ticket-445 'automatic scheduler keeps the registry' paragraph against retry_policy.py's RETRY_POLICY_REGISTRY (the one PLATFORM_FAILURE row, automatic=False). The rest of the note was not re-read."
   details: "PLATFORM_FAILURE now has one registry row, artifact_collection_failed, which is not automatic, so the automatic scheduler still never selects it."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "claude/sta-170-collection-failure"
+  at: "2026-12-02T21:29:26.532918Z"
+  kind: reread
+  status: pass
+  method: "Read the Context and Decision sections (Phase 1 agent VM, Phase 2 grader VM, batch attestation) against gcp_batch_runner.py's agent-phase branch after this PR: the two-VM split, credential isolation and Phase 1's declared-artifact collection are unchanged; the PR only stops before Phase 2, failing at the agent stage, when every trial lost its artifact copy or recorded no agent output. The Consequences section was not re-read."
+  details: "No body change: the decision is unchanged; a split job whose agent phase lost every gradable trial's files now fails at the agent stage instead of placing a grader VM."
