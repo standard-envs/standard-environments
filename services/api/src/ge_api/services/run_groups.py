@@ -59,7 +59,6 @@ from ge_api.db.tables import (
     TrialReward,
     UserCredential,
 )
-from ge_api.services.lock_order import lock_campaigns
 from ge_api.schemas import (
     JudgeSelectorsRead,
     RunGroupAttemptsRead,
@@ -107,6 +106,7 @@ from ge_api.services.human_review_bindings import (
     launch_review_bindings,
 )
 from ge_api.services.jobs import DraftRunSubject, judge_selectors_for_jobs
+from ge_api.services.lock_order import lock_campaigns
 from ge_api.services.retained_metrics import (
     combine_trial_summaries,
     retained_metrics_read,
@@ -1874,9 +1874,7 @@ async def cancel_run_group(
         await project_before_locks(session)
         await lock_campaigns(session, {group.campaign_id}, ending=True)
         await store_starter_may_end(session, group.campaign_id)
-        await store_campaign_viewer(
-            session, group.campaign_id, group.submitted_by
-        )
+        await store_campaign_viewer(session, group.campaign_id, group.submitted_by)
     await session.commit()
     return await read_run_group(session, group_id, principal)
 

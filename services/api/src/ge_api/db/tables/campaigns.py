@@ -124,9 +124,7 @@ class CampaignViewer(Base):
     run groups they can give back through, and whether they started it."""
 
     __tablename__ = "campaign_viewers"
-    __table_args__ = (
-        sa.Index("ix_campaign_viewers_user", "user_id"),
-    )
+    __table_args__ = (sa.Index("ix_campaign_viewers_user", "user_id"),)
 
     campaign_id: Mapped[UUID] = mapped_column(
         sa.ForeignKey("campaigns.campaign_id", ondelete="CASCADE"), primary_key=True
@@ -136,7 +134,8 @@ class CampaignViewer(Base):
     )
     #: The same hash REST's `_read` returns; it tells contributors apart on this board.
     contributor_ref: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    #: This viewer's run groups on the campaign; REST lists no order, so no order is promised.
+    #: This viewer's run groups on the campaign; REST promises no order, so none is
+    #: promised here.
     group_ids: Mapped[list[str]] = mapped_column(
         JSONB, nullable=False, server_default=sa.text("'[]'::jsonb")
     )

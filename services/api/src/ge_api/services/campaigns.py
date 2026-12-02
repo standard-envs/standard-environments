@@ -56,7 +56,6 @@ from ge_api.services.campaign_cells import (
     adopt_returned_locked,
     adopt_returned_tiles_locked,
     carried_grade_counts,
-    carried_tile,
     contributor_ref,
     follow_new_versions,
     hold_campaigns,
@@ -66,6 +65,7 @@ from ge_api.services.campaign_cells import (
     returned_finished_tiles,
 )
 from ge_api.services.campaign_comparison import comparison_campaign_targets
+from ge_api.services.campaign_predicates import someone_else_in
 from ge_api.services.campaign_source import (
     CampaignNotFound as CampaignNotFound,
 )
@@ -98,7 +98,6 @@ from ge_api.services.run_groups import (
     request_group_cancel,
 )
 from ge_api.services.task_access import public_benchmark
-from ge_api.services.campaign_predicates import someone_else_in
 from ge_api.services.visibility import (
     campaign_readable,
     carried_trial_clause,
@@ -2306,9 +2305,7 @@ async def store_campaign_viewer(
         is_starter = started_by == user_id
     groups = await session.scalars(
         sa.select(RunGroup.group_id)
-        .where(
-            RunGroup.campaign_id == campaign_id, RunGroup.submitted_by == user_id
-        )
+        .where(RunGroup.campaign_id == campaign_id, RunGroup.submitted_by == user_id)
         .order_by(RunGroup.group_id)
     )
     values = {

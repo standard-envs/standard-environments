@@ -466,8 +466,7 @@ async def test_start_queues_the_new_campaign_comparison_after_it_becomes_readabl
         campaigns, "_claim_launch_bind", AsyncMock(return_value=(reply, setup))
     )
     writes = {
-        name: AsyncMock()
-        for name in ("store_campaign_viewer", "store_starter_may_end")
+        name: AsyncMock() for name in ("store_campaign_viewer", "store_starter_may_end")
     }
     for name, write in writes.items():
         monkeypatch.setattr(campaigns, name, write)
@@ -553,8 +552,7 @@ async def test_join_queues_the_comparison_after_adopting_an_outside_trial(
     monkeypatch.setattr(campaigns, "_carry", carry)
     monkeypatch.setattr(campaigns, "_claim_launch_bind", claim)
     writes = {
-        name: AsyncMock()
-        for name in ("store_campaign_viewer", "store_starter_may_end")
+        name: AsyncMock() for name in ("store_campaign_viewer", "store_starter_may_end")
     }
     for name, write in writes.items():
         monkeypatch.setattr(campaigns, name, write)

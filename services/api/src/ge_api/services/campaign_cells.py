@@ -35,11 +35,11 @@ from ge_api.db.tables import (
     TrialOutcome,
     User,
 )
+from ge_api.services.campaign_predicates import someone_else_in
 from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.evaluation_config import same_judge
 from ge_api.services.lock_order import LockOrderError, lock_campaigns, note_key_shares
 from ge_api.services.run_group_settlement import awaiting_automatic_retry
-from ge_api.services.campaign_predicates import someone_else_in
 from ge_api.services.visibility import carried_tile, carried_trial_clause
 from ge_core.ports.runner import RunStatus
 
@@ -1343,9 +1343,7 @@ async def recount_campaigns(
                     (
                         sa.and_(
                             Campaign.status == "open",
-                            ~someone_else_in(
-                                Campaign.campaign_id, Campaign.started_by
-                            ),
+                            ~someone_else_in(Campaign.campaign_id, Campaign.started_by),
                         ),
                         sa.true(),
                     ),

@@ -79,7 +79,8 @@ def test_a_converge_failure_warns_and_the_migration_still_succeeds(
 
 
 def test_a_campaign_publishes_its_named_columns_only() -> None:
-    """A user id and replay key never reach a browser; the keyed row carries its setup."""
+    """A user id and replay key never reach a browser; the keyed row carries its
+    setup."""
     tables = {
         item["table"]: set(item["columns"])
         for item in zero_publication.load_document()["tables"]

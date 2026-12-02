@@ -5,10 +5,13 @@ from unittest.mock import AsyncMock, patch
 from uuid import UUID
 
 import pytest
-import sqlalchemy as sa
 
 from ge_api.services import campaigns
-from ge_api.services.campaigns import contributor_ref, store_campaign_viewer, store_starter_may_end
+from ge_api.services.campaigns import (
+    contributor_ref,
+    store_campaign_viewer,
+    store_starter_may_end,
+)
 
 CAMPAIGN = UUID("11111111-1111-4111-8111-111111111111")
 GROUP = UUID("22222222-2222-4222-8222-222222222222")
@@ -39,7 +42,8 @@ async def test_store_campaign_viewer_upserts_the_hash_groups_and_starter_flag() 
 
 @pytest.mark.anyio
 async def test_store_starter_may_end_writes_the_starter_rule(monkeypatch) -> None:
-    """The column holds `_may_end`'s answer for the starter, through the same function."""
+    """The column holds `_may_end`'s answer for the starter, through the same
+    function."""
     session = AsyncMock()
     monkeypatch.setattr(campaigns, "lock_campaigns", AsyncMock())
     session.get.return_value = SimpleNamespace(
@@ -59,7 +63,9 @@ async def test_store_starter_may_end_writes_the_starter_rule(monkeypatch) -> Non
 
     with patch.object(campaigns, "_may_end", AsyncMock(return_value=True)):
         await store_starter_may_end(session, CAMPAIGN)
-    assert session.execute.await_args.args[0].compile().params["starter_may_end"] is True
+    assert (
+        session.execute.await_args.args[0].compile().params["starter_may_end"] is True
+    )
 
 
 def test_claim_writes_after_the_launch_not_before_it() -> None:
@@ -74,7 +80,9 @@ def test_claim_writes_after_the_launch_not_before_it() -> None:
     assert "store_starter_may_end" in join
 
 
-async def test_cancel_run_group_rewrites_the_starter_then_the_viewer(monkeypatch) -> None:
+async def test_cancel_run_group_rewrites_the_starter_then_the_viewer(
+    monkeypatch,
+) -> None:
     """A cancelled group still holds its row, so the campaign facts are rewritten."""
     from ge_api.services import run_groups
 
@@ -86,6 +94,7 @@ async def test_cancel_run_group_rewrites_the_starter_then_the_viewer(monkeypatch
     monkeypatch.setattr(run_groups, "can_read_run_group", lambda *_: True)
     monkeypatch.setattr(run_groups, "lock_campaigns", AsyncMock())
     from ge_api.services import score_projection
+
     monkeypatch.setattr(score_projection, "project_before_locks", AsyncMock())
     monkeypatch.setattr(run_groups, "request_group_cancel", AsyncMock())
     starter = AsyncMock()
@@ -107,7 +116,10 @@ async def test_end_clears_the_starter_answer(monkeypatch) -> None:
     from ge_api.services import score_projection
 
     campaign = SimpleNamespace(
-        campaign_id=CAMPAIGN, status="open", starter_may_end=True, ended_at=None,
+        campaign_id=CAMPAIGN,
+        status="open",
+        starter_may_end=True,
+        ended_at=None,
         updated_at=None,
     )
     session = AsyncMock()

@@ -122,6 +122,8 @@ function EndCampaignAction({
     setError(null);
     try {
       await endCampaign(campaignId);
+      setEnding(false);
+      setConfirming(false);
       await onEnded();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "This campaign could not be ended.");
@@ -177,7 +179,7 @@ export function CampaignBoard({
     setAuthorization({ userId: identity.userId, campaignId, markers, sequence, withdrawn });
   }
   // A withdrawal must use REST, so the replica detail cannot hide the access error.
-  const zeroDetail = revoked === undefined && liveCampaign && "campaignId" in liveCampaign && Array.isArray(liveCampaign.viewers) && liveCampaign.setup != null && liveCampaign.starterMayEnd !== undefined ? liveCampaign : undefined;
+  const zeroDetail = revoked === undefined && liveCampaign && "campaignId" in liveCampaign && Array.isArray(liveCampaign.viewers) && liveCampaign.setup != null && typeof liveCampaign.starterMayEnd === "boolean" ? liveCampaign : undefined;
   // A viewer row absent (a non-contributor, or a campaign an old API wrote) needs REST
   // for the viewer's own facts, but the campaign and tile facts still come from Zero.
   const needsViewerFacts = zeroDetail !== undefined && zeroDetail.viewers?.length === 0;

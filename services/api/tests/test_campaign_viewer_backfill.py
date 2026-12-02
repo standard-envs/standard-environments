@@ -7,7 +7,9 @@ from unittest.mock import MagicMock, patch
 
 def _migration():
     """Load the migration module outside Alembic's runner."""
-    path = Path(__file__).parents[1] / "migrations/versions/20261202_campaign_viewers.py"
+    path = (
+        Path(__file__).parents[1] / "migrations/versions/20261202_campaign_viewers.py"
+    )
     spec = spec_from_file_location("campaign_viewers_migration", path)
     assert spec is not None and spec.loader is not None
     module = module_from_spec(spec)
@@ -16,7 +18,8 @@ def _migration():
 
 
 def test_the_backfill_seeds_the_viewers_and_leaves_live_answers_to_rest() -> None:
-    """The viewer set is the starter, group submitters and claimers; live may-end is unset."""
+    """The viewer set is the starter, group submitters and claimers; live may-end is
+    left unset for REST."""
     module = _migration()
     op = MagicMock()
     with patch.object(module, "op", op):
@@ -37,5 +40,7 @@ def test_the_backfill_seeds_the_viewers_and_leaves_live_answers_to_rest() -> Non
     assert "run_groups" not in starter and "campaign_tasks" not in starter
     assert "= true" not in starter.lower()
     # The table and column the writes use are created before the rows are seeded.
-    assert any(call.args[0] == "campaign_viewers" for call in op.create_table.call_args_list)
+    assert any(
+        call.args[0] == "campaign_viewers" for call in op.create_table.call_args_list
+    )
     assert any(call.args[0] == "campaigns" for call in op.add_column.call_args_list)
