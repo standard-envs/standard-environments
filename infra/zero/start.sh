@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Retryable service start: a newly created environment secret may not have a version yet.
+# Retryable service start: pulls and starts the active Zero slot and restores the nftables redirect.
 set -euo pipefail
 umask 077
 readonly config_dir="${GE_ZERO_CONFIG_DIR:-/etc/ge-zero}"
+readonly data_dir="${GE_ZERO_DATA_DIR:-/var/lib/ge-zero}"
+readonly release_bin="${GE_ZERO_RELEASE_BIN:-/usr/local/bin/ge-zero-release}"
+readonly lock_file="${GE_ZERO_LOCK_FILE:-$([ "$config_dir" = /etc/ge-zero ] && echo /run/ge-zero-swap.lock || echo "${config_dir%/*}/ge-zero-swap.lock")}"
 
 # Read one instance attribute without logging secret-bearing responses.
 metadata() {
@@ -12,12 +15,61 @@ metadata() {
 project="$(curl -fsS -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/project/project-id)"
 token="$(curl -fsS -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token | jq -er .access_token)"
 secret="$(metadata ge-zero-env-secret)"
-trap 'rm -f "$config_dir/zero.env.new"' EXIT
+trap 'rm -f "$config_dir/zero.env.new.$$" "$config_dir/.env.new.$$" "$config_dir/active-slot.new.$$"' EXIT
 curl -fsS -H "Authorization: Bearer $token" "https://secretmanager.googleapis.com/v1/projects/$project/secrets/$secret/versions/latest:access" \
-  | jq -er .payload.data | base64 --decode >"$config_dir/zero.env.new"
-test -s "$config_dir/zero.env.new"
-chmod 0600 "$config_dir/zero.env.new"
-mv "$config_dir/zero.env.new" "$config_dir/zero.env"
+  | jq -er .payload.data | base64 --decode >"$config_dir/zero.env.new.$$"
+test -s "$config_dir/zero.env.new.$$"
+chmod 0600 "$config_dir/zero.env.new.$$"
+mv "$config_dir/zero.env.new.$$" "$config_dir/zero.env"
 printf '%s' "$token" | docker login -u oauth2accesstoken --password-stdin "$(metadata ge-zero-registry)"
-docker compose --project-directory "$config_dir" pull
-docker compose --project-directory "$config_dir" up --detach --wait
+
+exec 9>"$lock_file"
+"$release_bin" --lock-fd 9<&9
+export GE_ZERO_LOCK_HELD=1
+
+slot="$(cat "$config_dir/active-slot" 2>/dev/null || true)"
+legacy=""
+case "$slot" in
+  blue|green)
+    slot_image="$(sed -n "s/^GE_ZERO_$(printf '%s' "$slot" | tr '[:lower:]' '[:upper:]')_IMAGE=//p" "$config_dir/.env" 2>/dev/null | head -n 1)"
+    blue_img="$(sed -n 's/^GE_ZERO_BLUE_IMAGE=//p' "$config_dir/.env" 2>/dev/null | head -n 1)"
+    green_img="$(sed -n 's/^GE_ZERO_GREEN_IMAGE=//p' "$config_dir/.env" 2>/dev/null | head -n 1)"
+    ;;
+  *)
+    legacy="$(sed -n 's/^GE_ZERO_IMAGE=//p' "$config_dir/.env" 2>/dev/null | head -n 1)"
+    [ -n "$legacy" ] || legacy="$(sed -n 's/^GE_ZERO_BLUE_IMAGE=//p' "$config_dir/.env" 2>/dev/null | head -n 1)"
+    slot="blue"
+    slot_image="$legacy"
+    blue_img="$legacy"
+    green_img="$legacy"
+    ;;
+esac
+
+"$release_bin" --ensure-slot-dirs "$slot"
+other="$( [ "$slot" = green ] && echo blue || echo green )"
+GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
+  docker compose --project-directory "$config_dir" pull "zero-$slot" \
+  || docker image inspect "$slot_image" >/dev/null 2>&1
+GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
+  docker compose --project-directory "$config_dir" up --detach --wait "zero-$slot"
+"$release_bin" --redirect "$slot"
+
+if [ -z "$(cat "$config_dir/active-slot" 2>/dev/null || true)" ]; then
+  if ! "$release_bin" --retire-legacy; then
+    if [ -n "$(docker ps -q --filter name='^/ge-zero-zero-1$' --filter status=running 2>/dev/null || true)" ]; then
+      "$release_bin" --clear-redirect \
+        && { GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
+          docker compose --project-directory "$config_dir" stop "zero-$slot" >/dev/null 2>&1 || true; }
+    fi
+    exit 1
+  fi
+  if [ -n "$legacy" ]; then
+    printf 'GE_ZERO_BLUE_IMAGE=%s\nGE_ZERO_GREEN_IMAGE=%s\n' "$legacy" "$legacy" >"$config_dir/.env.new.$$"
+    mv "$config_dir/.env.new.$$" "$config_dir/.env"
+  fi
+  printf '%s\n' "$slot" >"$config_dir/active-slot.new.$$"
+  mv "$config_dir/active-slot.new.$$" "$config_dir/active-slot"
+fi
+
+GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
+  docker compose --project-directory "$config_dir" stop "zero-$other"

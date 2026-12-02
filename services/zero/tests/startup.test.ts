@@ -20,8 +20,11 @@ test('a missing first secret version retries with a fresh token and starts after
   const directory = mkdtempSync(join(tmpdir(), 'ge-zero-start-'));
   const bin = join(directory, 'bin');
   const config = join(directory, 'config');
+  const dataDir = join(directory, 'data');
   mkdirSync(bin);
   mkdirSync(config);
+  writeFileSync(join(config, '.env'), 'GE_ZERO_BLUE_IMAGE=img:v1\nGE_ZERO_GREEN_IMAGE=img:v1\n');
+  writeFileSync(join(config, 'active-slot'), 'green\n');
   const curl = `#!/usr/bin/env bash
 set -euo pipefail
 for url in "$@"; do :; done
@@ -46,19 +49,28 @@ set -euo pipefail
 printf '%s\\n' "$*" >>"$TEST_STATE/docker-calls"
 if test "$1" = login; then cat >"$TEST_STATE/login-token"; fi
 `;
+  const nft = `#!/usr/bin/env bash
+set -euo pipefail
+cat >"$TEST_STATE/nft-rule"
+`;
   writeFileSync(join(bin, 'curl'), curl);
   writeFileSync(join(bin, 'docker'), docker);
+  writeFileSync(join(bin, 'nft'), nft);
   chmodSync(join(bin, 'curl'), 0o700);
   chmodSync(join(bin, 'docker'), 0o700);
-  const options = {encoding: 'utf8' as const, env: {...process.env, PATH: `${bin}:${process.env.PATH}`,
-    GE_ZERO_CONFIG_DIR: config, TEST_STATE: directory}};
+  chmodSync(join(bin, 'nft'), 0o700);
   const helper = new URL('../../../infra/zero/start.sh', import.meta.url);
+  const releaseScript = new URL('../../../infra/zero/ge-zero-release.sh', import.meta.url);
+  const options = {encoding: 'utf8' as const, env: {...process.env, PATH: `${bin}:${process.env.PATH}`,
+    GE_ZERO_CONFIG_DIR: config, GE_ZERO_DATA_DIR: dataDir, GE_NFT_BIN: join(bin, 'nft'),
+    GE_ZERO_RELEASE_BIN: releaseScript.pathname, TEST_STATE: directory}};
   try {
     const missing = spawnSync('bash', [helper.pathname], options);
     assert.notEqual(missing.status, 0, missing.stderr);
     assert.equal(existsSync(join(config, 'zero.env')), false);
     assert.equal(existsSync(join(config, 'zero.env.new')), false);
     assert.equal(existsSync(join(directory, 'docker-calls')), false);
+    assert.equal(existsSync(join(directory, 'nft-rule')), false);
     const environment = 'ZERO_ADMIN_PASSWORD=fixture-only\n';
     writeFileSync(join(directory, 'published'), JSON.stringify({payload: {data: Buffer.from(environment).toString('base64')}}));
     const retry = spawnSync('bash', [helper.pathname], options);
@@ -68,8 +80,12 @@ if test "$1" = login; then cat >"$TEST_STATE/login-token"; fi
     assert.equal(readFileSync(join(directory, 'tokens'), 'utf8').trim(), '2');
     assert.equal(readFileSync(join(directory, 'login-token'), 'utf8'), 'fresh-token-2');
     const calls = readFileSync(join(directory, 'docker-calls'), 'utf8');
-    assert.match(calls, /compose .* pull/);
-    assert.match(calls, /compose .* up --detach --wait/);
+    assert.match(calls, /compose .* stop zero-blue/);
+    assert.match(calls, /compose .* pull zero-green/);
+    assert.match(calls, /compose .* up --detach --wait zero-green/);
+    assert.match(readFileSync(join(directory, 'nft-rule'), 'utf8'), /tcp dport 4848 redirect to :24848/);
+    assert.equal(existsSync(join(dataDir, 'green')), true);
+    assert.equal(existsSync(join(dataDir, 'litestream')), true);
     rmSync(join(directory, 'published'));
     const unavailable = spawnSync('bash', [helper.pathname], options);
     assert.notEqual(unavailable.status, 0);
@@ -112,10 +128,151 @@ test('Docker trusts only the pinned signing key before adding its package source
   }
 });
 
+test('a reboot from legacy .env without active-slot retires ge-zero-zero-1 and legacy replica files',
+  /** Verify first boot cleanly retires legacy ge-zero-zero-1 and its replica state. */
+  () => {
+  const directory = mkdtempSync(join(tmpdir(), 'ge-zero-legacy-boot-'));
+  const bin = join(directory, 'bin');
+  const config = join(directory, 'config');
+  const dataDir = join(directory, 'data');
+  mkdirSync(bin);
+  mkdirSync(config);
+  mkdirSync(dataDir);
+  writeFileSync(join(config, '.env'), 'GE_ZERO_IMAGE=img:v1\n');
+  writeFileSync(join(dataDir, 'replica.db'), 'legacy');
+  writeFileSync(join(dataDir, 'replica.db-wal'), 'legacy-wal');
+  writeFileSync(join(dataDir, 'published.fingerprint'), 'legacy-fp');
+  const curl = `#!/usr/bin/env bash
+set -euo pipefail
+for url in "$@"; do :; done
+case "$url" in
+  */project/project-id) echo test-project ;;
+  */default/token) echo '{"access_token":"tok"}' ;;
+  */attributes/ge-zero-env-secret) echo env ;;
+  */attributes/ge-zero-registry) echo registry.example.test ;;
+  */versions/latest:access) echo '{"payload":{"data":"WkVST19BRFBXPTFcbgo="}}' ;;
+  *) exit 99 ;;
+esac
+`;
+  const docker = `#!/usr/bin/env bash
+printf '%s\\n' "$*" >>"$TEST_STATE/docker-calls"
+`;
+  const nft = `#!/usr/bin/env bash
+cat >"$TEST_STATE/nft-rule"
+`;
+  writeFileSync(join(bin, 'curl'), curl);
+  writeFileSync(join(bin, 'docker'), docker);
+  writeFileSync(join(bin, 'nft'), nft);
+  for (const name of ['curl', 'docker', 'nft']) chmodSync(join(bin, name), 0o700);
+  const helper = new URL('../../../infra/zero/start.sh', import.meta.url);
+  const releaseScript = new URL('../../../infra/zero/ge-zero-release.sh', import.meta.url);
+  try {
+    const res = spawnSync('bash', [helper.pathname], {encoding: 'utf8',
+      env: {...process.env, PATH: `${bin}:${process.env.PATH}`, GE_ZERO_CONFIG_DIR: config,
+        GE_ZERO_DATA_DIR: dataDir, GE_NFT_BIN: join(bin, 'nft'),
+        GE_ZERO_RELEASE_BIN: releaseScript.pathname, TEST_STATE: directory}});
+    assert.equal(res.status, 0, res.stderr);
+    const calls = readFileSync(join(directory, 'docker-calls'), 'utf8');
+    assert.match(calls, /^stop ge-zero-zero-1$/m);
+    assert.match(calls, /^rm -f ge-zero-zero-1$/m);
+    assert.match(calls, /compose .* up --detach --wait zero-blue/);
+    assert.equal(existsSync(join(dataDir, 'replica.db')), false);
+    assert.equal(existsSync(join(dataDir, 'replica.db-wal')), false);
+    assert.equal(existsSync(join(dataDir, 'published.fingerprint')), false);
+    assert.match(readFileSync(join(directory, 'nft-rule'), 'utf8'), /redirect to :14848/);
+  } finally {
+    rmSync(directory, {recursive: true, force: true});
+  }
+});
+
 test('Docker restoration requires the persistent data mount on every boot', () => {
   const source = readFileSync(new URL('../../../infra/zero/startup.sh', import.meta.url), 'utf8');
-  assert.match(source, /\/etc\/fstab/);
-  assert.match(source, /docker\.service\.d\/ge-zero-data\.conf/);
-  assert.match(source, /RequiresMountsFor=\/var\/lib\/ge-zero/);
-  assert.ok(source.indexOf('RequiresMountsFor=/var/lib/ge-zero') < source.indexOf('systemctl enable --now'));
-});
+    assert.match(source, /\/etc\/fstab/);
+    assert.match(source, /docker\.service\.d\/ge-zero-data\.conf/);
+    assert.match(source, /RequiresMountsFor=\/var\/lib\/ge-zero/);
+    assert.ok(source.indexOf('RequiresMountsFor=/var/lib/ge-zero') < source.indexOf('systemctl enable --now'));
+  });
+
+test('startup installs nftables even when Docker is already present',
+  /** Verify upgrade path when command -v docker succeeds but nft is absent. */
+  () => {
+    const directory = mkdtempSync(join(tmpdir(), 'ge-zero-nft-install-'));
+    const bin = join(directory, 'bin');
+    mkdirSync(bin);
+    const source = readFileSync(new URL('../../../infra/zero/startup.sh', import.meta.url), 'utf8');
+    const install = source.slice(0, source.indexOf('install -d -m 0700 /etc/ge-zero'));
+    const script = join(directory, 'install-nft.sh');
+    writeFileSync(script, `command() { if test "$1" = -v && test "$2" = docker; then return 0; fi; if test "$1" = -v && test "$2" = nft; then return 1; fi; builtin command "$@"; }\n${install}`);
+    writeFileSync(join(bin, 'apt-get'), '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >>"$TEST_STATE/apt-calls"\n');
+    chmodSync(join(bin, 'apt-get'), 0o700);
+    try {
+      const res = spawnSync('bash', [script], {
+        encoding: 'utf8',
+        env: {...process.env, PATH: `${bin}:${process.env.PATH}`, TEST_STATE: directory},
+      });
+      assert.equal(res.status, 0, res.stderr);
+      const calls = readFileSync(join(directory, 'apt-calls'), 'utf8');
+      assert.match(calls, /^install -y --no-install-recommends nftables$/m);
+      assert.doesNotMatch(calls, /docker-ce/);
+    } finally {
+      rmSync(directory, {recursive: true, force: true});
+    }
+  });
+
+test('first boot seeds GE_ZERO_BLUE_IMAGE, GE_ZERO_GREEN_IMAGE, and active-slot=blue for start.sh',
+  /** Verify startup.sh first-boot block writes blue/green state before starting Zero. */
+  () => {
+    const directory = mkdtempSync(join(tmpdir(), 'ge-zero-first-boot-'));
+    const bin = join(directory, 'bin');
+    const config = join(directory, 'config');
+    const dataDir = join(directory, 'data');
+    mkdirSync(bin);
+    mkdirSync(config);
+    mkdirSync(dataDir);
+    const source = readFileSync(new URL('../../../infra/zero/startup.sh', import.meta.url), 'utf8');
+    const initStart = source.indexOf('# The metadata image is only the first-boot default');
+    const initEnd = source.indexOf('metadata ge-zero-release');
+    const initSnippet = source.slice(initStart, initEnd).replaceAll('/etc/ge-zero', config);
+    const initScript = join(directory, 'init.sh');
+    writeFileSync(initScript, `set -euo pipefail\nmetadata() {\n  curl -fsS -H 'Metadata-Flavor: Google' "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1"\n}\n${initSnippet}`);
+    writeFileSync(join(bin, 'curl'), `#!/usr/bin/env bash
+for url in "$@"; do :; done
+case "$url" in
+  */project/project-id) echo test-project ;;
+  */default/token) echo '{"access_token":"tok"}' ;;
+  */attributes/ge-zero-image) echo 'us-east1-docker.pkg.dev/p/ge/zero@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' ;;
+  */attributes/ge-zero-env-secret) echo env ;;
+  */attributes/ge-zero-registry) echo us-east1-docker.pkg.dev ;;
+  */versions/latest:access) echo '{"payload":{"data":"WkVST19BRFBXPTFcbgo="}}' ;;
+  *) exit 99 ;;
+esac
+`);
+    writeFileSync(join(bin, 'docker'), '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >>"$TEST_STATE/docker-calls"\n');
+    writeFileSync(join(bin, 'nft'), '#!/usr/bin/env bash\ncat >"$TEST_STATE/nft-rule"\n');
+    for (const name of ['curl', 'docker', 'nft']) chmodSync(join(bin, name), 0o700);
+    const startHelper = new URL('../../../infra/zero/start.sh', import.meta.url);
+    const releaseScript = new URL('../../../infra/zero/ge-zero-release.sh', import.meta.url);
+    const env = {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH}`,
+      GE_ZERO_CONFIG_DIR: config,
+      GE_ZERO_DATA_DIR: dataDir,
+      GE_NFT_BIN: join(bin, 'nft'),
+      GE_ZERO_RELEASE_BIN: releaseScript.pathname,
+      TEST_STATE: directory,
+    };
+    try {
+      const initRes = spawnSync('bash', [initScript], {encoding: 'utf8', env});
+      assert.equal(initRes.status, 0, initRes.stderr);
+      assert.equal(readFileSync(join(config, 'active-slot'), 'utf8').trim(), 'blue');
+      const envText = readFileSync(join(config, '.env'), 'utf8');
+      assert.match(envText, /^GE_ZERO_BLUE_IMAGE=us-east1-docker\.pkg\.dev\/p\/ge\/zero@sha256:a{64}$/m);
+      assert.match(envText, /^GE_ZERO_GREEN_IMAGE=us-east1-docker\.pkg\.dev\/p\/ge\/zero@sha256:a{64}$/m);
+      const startRes = spawnSync('bash', [startHelper.pathname], {encoding: 'utf8', env});
+      assert.equal(startRes.status, 0, startRes.stderr);
+      assert.match(readFileSync(join(directory, 'docker-calls'), 'utf8'), /compose .* up --detach --wait zero-blue/);
+      assert.match(readFileSync(join(directory, 'nft-rule'), 'utf8'), /redirect to :14848/);
+    } finally {
+      rmSync(directory, {recursive: true, force: true});
+    }
+  });

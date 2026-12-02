@@ -18,7 +18,11 @@ if ! command -v docker >/dev/null; then
   apt-get update
   apt-get install -y --no-install-recommends docker-ce=5:29.8.0-1~debian.12~bookworm \
     docker-ce-cli=5:29.8.0-1~debian.12~bookworm containerd.io=2.3.5-1~debian.12~bookworm \
-    docker-compose-plugin=5.5.1-1~debian.12~bookworm jq
+    docker-compose-plugin=5.5.1-1~debian.12~bookworm jq nftables
+fi
+if ! command -v nft >/dev/null && [ ! -x /usr/sbin/nft ]; then
+  apt-get update
+  apt-get install -y --no-install-recommends nftables
 fi
 install -d -m 0700 /etc/ge-zero
 install -d -m 0755 /var/lib/ge-zero
@@ -36,8 +40,12 @@ MOUNT
 mountpoint -q /var/lib/ge-zero || mount /var/lib/ge-zero
 chown 1000:1000 /var/lib/ge-zero
 metadata ge-zero-compose >/etc/ge-zero/compose.yaml
-# The metadata image is only the first-boot default; ge-zero-release.sh keeps .env on the released image.
-[ -s /etc/ge-zero/.env ] || printf 'GE_ZERO_IMAGE=%s\n' "$(metadata ge-zero-image)" >/etc/ge-zero/.env
+# The metadata image is only the first-boot default; ge-zero-release.sh keeps .env on the active slot's image.
+if [ ! -s /etc/ge-zero/.env ]; then
+  default_image="$(metadata ge-zero-image)"
+  printf 'GE_ZERO_BLUE_IMAGE=%s\nGE_ZERO_GREEN_IMAGE=%s\n' "$default_image" "$default_image" >/etc/ge-zero/.env
+  printf 'blue\n' >/etc/ge-zero/active-slot
+fi
 metadata ge-zero-release >/usr/local/bin/ge-zero-release
 chmod 0700 /usr/local/bin/ge-zero-release
 metadata ge-zero-start >/usr/local/bin/ge-zero-start
