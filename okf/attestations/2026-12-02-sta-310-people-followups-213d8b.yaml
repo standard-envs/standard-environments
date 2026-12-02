@@ -16,3 +16,21 @@
   kind: reread
   status: pass
   method: "Read the People list-freshness sentence against schedules.identity_sync_every, sync_workos_identities and reconcile_workos_identities.py: the sweep stores the snapshot only when it calls WorkOS, and a page read still replaces until then. The rest of the note was not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "agent8"
+  at: "2026-12-02T23:36:55.861287Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the impact check names these because zero-display-sync.md and workos-identity-lifecycle.md changed. Searched those two notes' People sentences. These three notes were not read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent8"
+  at: "2026-12-02T23:36:55.861287Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the impact check names these because zero-display-sync.md and workos-identity-lifecycle.md changed. Searched those two notes' People sentences. These three notes were not read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent8"
+  at: "2026-12-02T23:36:55.861287Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the impact check names these because zero-display-sync.md and workos-identity-lifecycle.md changed. Searched those two notes' People sentences. These three notes were not read."
