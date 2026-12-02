@@ -1864,13 +1864,13 @@ async def test_copied_job_harness_estimate_yields_to_gateway_receipt(
     expected = 0.26 if source_agent else gateway_spend
     assert job.cost_usd == expected
     # STA-177: the harness's own cost beside a gateway receipt stays the harness's.
-    assert job.cost_measurement_source == (
-        "harbor_context"
-        if source_agent
-        else None
-        if gateway_spend is None
-        else "model_gateway_snapshot"
-    )
+    if source_agent:
+        expected_source = "harbor_context"
+    elif gateway_spend is None:
+        expected_source = None
+    else:
+        expected_source = "model_gateway_snapshot"
+    assert job.cost_measurement_source == expected_source
     assert job.judge_cost_usd == 0.07
     summary = job.harbor_payload["_ge_retained_metrics"]
     assert summary["estimated_cost_usd"] == (0.26 if gateway_spend is None else None)

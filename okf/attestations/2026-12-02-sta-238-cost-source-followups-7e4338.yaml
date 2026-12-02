@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "gemini/sta-238-cost-source-followups"
+  at: "2026-12-02T06:58:05.495648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for run-setup, Automatic retries, spend_ceiling, cost_measurement, and share floor; the one hit (line 292, the run-setup slug among split target bindings) still holds, and no target binding changed. Not re-read otherwise."
+  details: "Attestation only (STA-238): the run-setup guide's Automatic retries row now adds the legacy unrecorded-source case; no seeding, target, or authoring rule changes."
