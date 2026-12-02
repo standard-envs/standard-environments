@@ -10,6 +10,7 @@ const gatewayRoutes = readFileSync(new URL("../../services/api/src/ge_api/db/tab
 const gatewayIndexer = readFileSync(new URL("../../services/worker/src/ge_worker/batch_events.py", import.meta.url), "utf8");
 const gatewayCallback = readFileSync(new URL("../../infra/litellm/callbacks/ge_call_records.py", import.meta.url), "utf8");
 const apiKeysGuide = readFileSync(new URL("../../services/api/src/ge_api/docs_seed/settings-api-keys.json", import.meta.url), "utf8");
+const mainVmRunbook = readFileSync(new URL("../../okf/runbooks/main-vm.md", import.meta.url), "utf8");
 
 test("privacy policy route, contact facts, and navigation are documented", /** Checks the policy route, verified form handling, and button-styled links. */ () => {
   assert.ok(existsSync(privacyPath), "privacy page route is missing");
@@ -31,7 +32,10 @@ test("privacy policy route, contact facts, and navigation are documented", /** C
   assert.match(privacy, /request as your client sent it, including system prompts and tool definitions/);
   assert.match(privacy, /response, status and user ID/);
   assert.match(privacy, /Token counts, cost and timing values are recorded when present/);
-  assert.match(privacy, /Turning recording off stops new call records after the gateway applies the change; records already stored remain/);
+  assert.match(privacy, /records already stored remain until deleted/);
+  assert.match(privacy, /Turning recording off stops new call records after the gateway applies the change/);
+  assert.doesNotMatch(mainVmRunbook, /The header shows the brand mark on its dark tile in both themes; the blog/);
+  assert.match(mainVmRunbook, /The shared `landing\/src\/components\/Header\.astro` header gives each main-navigation link button styling/);
   assert.match(terms, /<a\b(?=[^>]*href="\/privacy\/")(?=[^>]*class="button")[^>]*>privacy policy<\/a>/);
   assert.match(siteFooter, /\{ label: "Privacy", href: "\/privacy\/" \}/);
   assert.match(siteFooter, /<a class="button" href=\{href\}>/);

@@ -68,3 +68,10 @@
   status: pass
   method: "Re-read the /privacy/ paragraphs against the Astro page, Header.astro, landing.css, ge_call_records.py and call_records.tf; checked GatewayCallRecord, the worker indexer and settings.py switch route, confirmed no user-facing record view/delete route, and checked the API keys guide; other main-vm claims were not re-read."
   details: "Documents post-serialization literal replacement limits and the current call-record retention and self-service state."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/agent6"
+  at: "2026-12-02T13:45:47.722582Z"
+  kind: reread
+  status: pass
+  method: "Re-read the /privacy/ route summary against privacy.astro, ge_call_records.py JSON serialization and replacement, GatewayCallRecord metadata fields, call_records.tf lifecycle, settings.py switch route, and settings API guide; checked the revised Header.astro paragraph and source paths; other main-vm claims were not re-read."
+  details: "Records the exact privacy disclosures, no configured call-record retention, lack of self-service view/delete, and button-styled shared navigation without the duplicated header fragment."
