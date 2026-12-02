@@ -436,8 +436,10 @@ not settle it, the adapter places no grader VM, marks the agent phase FAILED and
 the job at stage `agent` with `artifact_collection_failed`. That reason's retry-policy
 row is `platform_failure` and not automatic, because a rerun on a disk of the same size
 would most likely fail the same way. Only an operator's Retry failed reruns it. The
-`platform_failure` kind also makes the platform pay for the attempt's compute
-(`metering/payer.py`). A job graded in place was graded on its VM and is unchanged.
+user still pays for the attempt's compute, as before this change: `metering/payer.py`
+lists the reason in `USER_PAID_REASONS`, which overrides the `platform_failure` kind's
+platform payer, because an agent that fills `/app` itself also ends this way. Evaluation
+statistics still count it as a system failure (`failure_class`). A job graded in place was graded on its VM and is unchanged.
 The local lanes are unchanged too, since they grade in the same trial that collected
 the files.
 No `usage.json`, or one from a VM without the count, keeps the grader hand-off.

@@ -26,6 +26,8 @@ from ge_core.retry_policy import SystemErrorKind, TerminalOutcomeKind
         (AttemptOutcome.FAILED, "placement_no_capacity", Payer.PLATFORM),
         (AttemptOutcome.FAILED, "gateway_transport", Payer.USER),
         (AttemptOutcome.FAILED, "batch_job_failed", Payer.USER),
+        # A platform_failure kind the user still pays for: an agent can fill /app.
+        (AttemptOutcome.FAILED, "artifact_collection_failed", Payer.USER),
     ],
 )
 def test_payer_rows(outcome, reason, expected):
@@ -146,6 +148,7 @@ def test_a_timestamp_falls_in_its_bill_days_month() -> None:
         ("verifier_rejection", "agent"),
         ("runner_image_preparation_failed", "system"),
         ("run_result_missing", "system"),
+        ("artifact_collection_failed", "system"),
         ("agent_environment_error", "agent"),
         ("something_unrecorded", "agent"),  # no evidence it was the system's
         (None, "agent"),

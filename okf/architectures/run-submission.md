@@ -1038,6 +1038,9 @@ do not become retryable. This adds no credential substitution or budget authorit
 2026-11-01) is a GCP Batch grader under limits lowered to its measured peak that was killed
 out of memory, timed out, or could not be watched: its grade is dropped and the retained
 output regrades at the declaration (`two-vm-gcp-batch.md`).
+`artifact_collection_failed` (agent stage, `PLATFORM_FAILURE`, operator retry only, since
+2026-12-02, STA-170) is a GCP Batch agent phase whose artifact copy failed, such as on a full
+boot disk; the user still pays for it (`metering/payer.py` `USER_PAID_REASONS`).
 `provider_unavailable` (agent stage, `TRANSIENT_PROVIDER_5XX`, automatic, since 2026-11-10)
 is a model provider's 5xx, overload or dropped stream that ended the agent's run, named from
 Harbor's transient API error types (`run-outcome-classification.md`). Rate limits stay out,
@@ -3413,7 +3416,8 @@ The import records that store's scope beside its private snapshot digest; the co
   `jobs/<job_id>/<phase>/` holds `manifest.json`, `done.json` and, since 2026-11-01,
   `usage.json`, what the phase's VM used (`gcp_batch/manifest.py`, `gcp_batch/usage.py`;
   its trial counts steer whether an agent phase ends the job, as
-  [two-VM GCP Batch](two-vm-gcp-batch.md#an-agent-phase-with-no-agent-output-ends-the-job-2026-11-19) says),
+  [two-VM GCP Batch](two-vm-gcp-batch.md#an-agent-phase-with-no-agent-output-ends-the-job-2026-11-19) says,
+  and since 2026-12-02 its count of trials whose artifact copy failed fails the job at the agent stage),
   plus the live transcript stream (`live_relay.live_prefix`). A Cloud Storage notification
   (`infra/gcpbatch/relay_events.tf`, `OBJECT_FINALIZE` under `jobs/`) only observes writes: the
   worker's event consumer keeps those under `jobs/<job_id>/agent/live/<trial>/` (a batch, a
