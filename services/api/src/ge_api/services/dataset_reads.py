@@ -582,19 +582,16 @@ def _matched_publication_run_counts(
         .cte("catalog_unstored_runs")
         .prefix_with("MATERIALIZED")
     )
-    ran = run_family("ran")
-    pinned = sa.orm.aliased(Task)
+    datasets = run_datasets(pending.c.task_id).lateral("catalog_unstored_datasets")
     unstored = (
         sa.select(
-            CanonicalDatasetTask.dataset_id,
+            datasets.c.dataset_id,
             sa.func.count(sa.distinct(pending.c.job_id)).label("run_count"),
         )
         .select_from(pending)
-        .join(ran, ran.c.task_id == pending.c.task_id)
-        .join(pinned, pinned_version_of(ran.c, pinned))
-        .join(CanonicalDatasetTask, CanonicalDatasetTask.task_id == pinned.task_id)
-        .where(CanonicalDatasetTask.dataset_id.in_(matched))
-        .group_by(CanonicalDatasetTask.dataset_id)
+        .join(datasets, sa.true())
+        .where(datasets.c.dataset_id.in_(matched))
+        .group_by(datasets.c.dataset_id)
     )
     both = sa.union_all(stored, unstored).subquery("catalog_count_rows")
     return (
