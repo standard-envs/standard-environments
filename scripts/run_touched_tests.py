@@ -621,12 +621,14 @@ TERRAFORM_INPUTS = (
     ".tfvars.json",
     ".terraform.lock.hcl",
 )
-#: Beyond infra/: the Terraform pin, the registry, and the script listing tested roots.
+#: Beyond infra/: the Terraform pin, the registry, the script that checks it and lists
+#: tested roots, and deploy_decide.py, whose GATEWAY that check reads.
 TERRAFORM_TOOLING = {
     "mise.toml",
     "mise.lock",
     "infra/terraform-roots.toml",
     "scripts/terraform_roots.py",
+    "scripts/deploy_decide.py",
 }
 
 

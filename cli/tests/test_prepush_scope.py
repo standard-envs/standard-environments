@@ -1865,6 +1865,7 @@ def test_shared_runtime_input_keeps_the_changed_source_owner(
         ("infra/litellm/gcp/tests/route.tftest.json", ["contracts-terraform"]),
         ("infra/terraform-roots.toml", ["contracts-terraform"]),
         ("scripts/terraform_roots.py", ["contracts-terraform"]),
+        ("scripts/deploy_decide.py", ["contracts-terraform"]),
         ("infra/main-vm/startup.sh", ["contracts-terraform"]),
         ("infra/zero/start.sh", ["contracts-terraform"]),
         ("infra/litellm/callbacks/ge_callbacks.py", ["contracts-terraform"]),

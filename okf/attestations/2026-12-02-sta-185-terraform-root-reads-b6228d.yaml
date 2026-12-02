@@ -40,3 +40,10 @@
   status: pass
   method: "read-against-code"
   details: "Re-read the Deploy terraform-job check bullet against the Makefile's contracts-terraform recipe and deploy.yml's terraform job: the pre-push target now runs the pushed tree's own check first, and deploy.yml still runs terraform_roots.py check after the merge. Other sections not re-read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "sta-185-terraform-root-reads"
+  at: "2026-12-02T05:19:17.290922Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Re-read the contracts-terraform selection sentence against scripts/run_touched_tests.py TERRAFORM_TOOLING: scripts/deploy_decide.py now selects the target, since terraform_roots.py check imports its GATEWAY. Other sections not re-read."
