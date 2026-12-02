@@ -16,21 +16,26 @@ fail() {
 
 # Read ge/startup-hash; print nothing when absent, fail on any other gcloud error.
 read_applied() {
-  local out err_file err rc=0
-  err_file="$(mktemp)"
-  out="$(gcloud compute instances get-guest-attributes "$instance" --zone "$zone" \
-    --project "$project" --query-path=ge/startup-hash --format='value(value)' 2>"$err_file")" || rc=$?
-  err="$(cat "$err_file")"
-  rm -f "$err_file"
-  if [ "$rc" -eq 0 ]; then
-    printf '%s\n' "$out"
-    return 0
-  fi
-  if grep -Eqi 'was not found|NOT_FOUND' <<<"$err"; then
-    return 0
-  fi
-  echo "$err" >&2
-  return "$rc"
+  python3 - "$instance" "$zone" "$project" <<'PY'
+import re, subprocess, sys
+
+inst, zone, proj = sys.argv[1:4]
+res = subprocess.run(
+    [
+        "gcloud", "compute", "instances", "get-guest-attributes", inst,
+        "--zone", zone, "--project", proj, "--query-path=ge/startup-hash",
+        "--format=value(value)",
+    ],
+    capture_output=True, text=True, check=False,
+)
+if res.returncode == 0:
+    sys.stdout.write(res.stdout)
+    sys.exit(0)
+if re.search(r"was not found|NOT_FOUND", res.stderr, re.I):
+    sys.exit(0)
+sys.stderr.write(res.stderr)
+sys.exit(res.returncode)
+PY
 }
 
 main_items="$(gcloud compute instances describe "$main_instance" --zone "$main_zone" \
