@@ -1061,3 +1061,46 @@ async def test_the_reconcile_wake_counts_waiting_record_work() -> None:
     assert await wake_for_waiting_syncs(sessions) is True
     assert "from gateway_call_work" in str(session.scalar.await_args.args[0]).lower()
     assert "pg_notify" in str(session.execute.await_args.args[0]).lower()
+
+
+@pytest.mark.parametrize(
+    ("days", "expiries"), [(None, 0), (30, 1)], ids=["unset", "set"]
+)
+async def test_the_recovery_pass_queues_expiry_only_under_a_retention_policy(
+    monkeypatch: pytest.MonkeyPatch, days: int | None, expiries: int
+) -> None:
+    """With retention unset, the default, the recovery pass recovers tombstones and
+    queues no expiry work for any indexed record."""
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_worker import call_record_deletion
+    from ge_worker.service import JobService
+    from ge_worker.settings import WorkerSettings
+
+    assert WorkerSettings.model_fields["gateway_calls_retention_days"].default is None
+    monkeypatch.setattr(
+        call_record_deletion, "reconcile_tombstones", AsyncMock(return_value=0)
+    )
+    session = Mock()
+    session.execute = AsyncMock()
+
+    @asynccontextmanager
+    async def begin():
+        """Stand in for the session's transaction."""
+        yield
+
+    session.begin = begin
+
+    @asynccontextmanager
+    async def sessions():
+        """Supply the mocked recovery session."""
+        yield session
+
+    service = SimpleNamespace(
+        _sessionmaker=sessions,
+        _settings=SimpleNamespace(gateway_calls_retention_days=days),
+    )
+    assert await JobService.reconcile_gateway_call_records(service) == 0
+    assert session.execute.await_count == expiries

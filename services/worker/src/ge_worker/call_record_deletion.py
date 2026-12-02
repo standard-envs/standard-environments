@@ -217,6 +217,8 @@ def expiry_asks(cutoff: datetime, *, names: list[str] | None = None) -> Any:
 
 async def backfill_creation_times(session: AsyncSession, bucket: Any) -> None:
     """Fill legacy NULL times from GCS, retaining failures for the existing retry."""
+    # Review (#3097), shown invalid: batching these rows is a cap no measured incident
+    # needs (Code rule 12), and they last this one backfill pass (Code rule 13).
     rows = (
         await session.execute(
             sa.select(GatewayCallRecord.object_name, GatewayCallRecord.user_id).where(
@@ -323,6 +325,8 @@ def tombstoned_owners() -> sa.Select[tuple[str]]:
 
 def tombstones_requiring_recovery() -> sa.Select[tuple[str]]:
     """Recover an unasked tombstone or an indexed record left after deletion."""
+    # With no finalize subscription nothing is indexed, so nothing here re-lists an
+    # upload landing after an account's listing; the planned bucket lifecycle rule does.
     # Review (pre-push), shown invalid: a row's owner comes from its object's user_id
     # metadata and path, so an account pass deletes the object, then the row. The
     # insert refuses a tombstoned owner, so no row outlives a completed pass.

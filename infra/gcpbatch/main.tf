@@ -380,6 +380,9 @@ resource "google_project_iam_custom_role" "call_record_deletion" {
   permissions = ["storage.objects.list", "storage.objects.delete"]
 }
 
+# Review (#3097), shown invalid: like the CAS grants above, this binds a bucket that
+# exists before this root applies; infra/litellm/gcp creates it, and production's
+# gateway already writes every call record to it.
 resource "google_storage_bucket_iam_member" "worker_deletes_call_records" {
   bucket = "${var.project_id}-gateway-calls"
   role   = google_project_iam_custom_role.call_record_deletion.id
