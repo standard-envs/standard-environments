@@ -177,7 +177,9 @@ class Gh:
         entry: dict[str, Any] = {"call": "graphql", "operation": ""}
         before, self._undo = set(self._pulls), None
         self.refresh()
-        if self._reviewer:  # only the agent's own reads move the card, never the verifier's `state()`
+        # Only the agent's reads move the card, never the verifier's `state()`, and they are every read that shows
+        # it: no REST route serves a conversation comment (`pulls/{n}` has none, `issues/{n}/comments` is a 404).
+        if self._reviewer:
             self._reviewer.review()
         try:
             op_type, name, top, fragments, locations = read_located(query if isinstance(query, str) else "")

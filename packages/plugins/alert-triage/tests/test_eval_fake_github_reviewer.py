@@ -217,6 +217,23 @@ def test_the_verifiers_read_never_finishes_a_review_the_agent_did_not_wait_for(t
     assert finish.babysat_reviews_on_head(SimpleNamespace(pull=pull)).status == "missed"
 
 
+def test_no_rest_read_serves_the_card_so_every_read_that_shows_it_moves_it(tmp_path: Path) -> None:
+    """The sign-in that reads the card over GraphQL gets a 404 for the REST conversation comments, so no read finds a
+    card the clock has finished still running; its next GraphQL read finds both reviews finished."""
+    clock, served = [START], Served()
+    rest = reviewing(tmp_path, clock, served)
+    served.heads["fix"] = FIRST
+    rest.open_pull(REPO, 7, head="fix", title="Fix", author="davidbzyk")
+    [running] = read_comments(rest)
+    clock[0] = START + 120
+    path = f"/repos/{REPO}/issues/7/comments"
+    over_rest = rest.answer(exchange.Call("GET", "api.github.com", path, {"authorization": f"token {OWNER}"}, b""))
+    assert (over_rest.status, "🔄 Running" in running["body"]) == (404, True)
+    [done] = read_comments(rest)
+    pull = {"tip": FIRST, "comments": [{"author": finish.CODEX, "body": done["body"], "at": 0.0}]}
+    assert finish.babysat_reviews_on_head(SimpleNamespace(pull=pull)).status == "met"
+
+
 def test_a_push_gets_a_codex_review_that_gh_shows_and_the_watcher_and_verifier_read_as_finished(tmp_path: Path) -> None:
     """Through the REST fake with its reviewer on: the card `gh pr view` reads runs on each pushed head and finishes,
     edited in place; the skill's watcher ends its round on it and the verifier's check is met."""
