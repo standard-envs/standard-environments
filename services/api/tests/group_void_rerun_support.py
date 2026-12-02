@@ -5,7 +5,6 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
-import sqlalchemy as sa
 from custom_benchmark_rounds_api_support import (
     FINISHED,
     _trial,
@@ -80,47 +79,6 @@ async def _slots(session, group, task, job: JobSubmission, count: int) -> list:
         await session.flush()
         slots.append(slot)
     return slots
-
-
-async def _shared_job(session, group, task, *, rewards=(0.1, 0.2, 0.4), voids=2):
-    """One succeeded batch job over `len(rewards) + voids` slots: graded trials and
-    trials that raised `TaskImageBuildError`, as ingest writes them (null reward)."""
-    job, first = await _trial(
-        session, group, task, reward=rewards[0], finished_at=FINISHED
-    )
-    trials = [first]
-    for index, reward in enumerate(rewards[1:], start=1):
-        _, trial = await _trial(
-            session,
-            group,
-            task,
-            reward=reward,
-            member=False,
-            finished_at=FINISHED + timedelta(minutes=index),
-        )
-        trial.job_id = job.job_id
-        trials.append(trial)
-    void = []
-    for index in range(voids):
-        _, trial = await _trial(
-            session,
-            group,
-            task,
-            reward=None,
-            member=False,
-            finished_at=FINISHED + timedelta(minutes=len(rewards) + index),
-        )
-        trial.job_id = job.job_id
-        trial.exception_type = VOID_EXCEPTION
-        void.append(trial)
-    await session.flush()
-    await session.execute(
-        sa.update(Job)
-        .where(Job.job_id == job.job_id)
-        .values(n_total_trials=len(rewards) + voids, n_completed_trials=len(trials))
-    )
-    slots = await _slots(session, group, task, job, len(rewards) + voids)
-    return job, trials, void, slots
 
 
 async def _replace_slot(

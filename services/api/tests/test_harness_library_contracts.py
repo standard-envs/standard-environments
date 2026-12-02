@@ -1,16 +1,8 @@
 """Harness upload schema, private downloads, and paginated library contracts."""
 
-from datetime import UTC, datetime
-from urllib.parse import unquote
-from uuid import UUID
-
-import pytest
 from fastapi import FastAPI
 
-from ge_api.db.tables import HarnessVersion
 from ge_api.routers import harnesses
-from ge_api.testing import as_user
-from ge_core.harness_package import pack
 
 
 def test_upload_declares_binary_gzip_body():
@@ -24,7 +16,3 @@ def test_upload_declares_binary_gzip_body():
             "application/gzip": {"schema": {"type": "string", "format": "binary"}}
         },
     }
-
-
-
-

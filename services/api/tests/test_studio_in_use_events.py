@@ -3,31 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import (
-    EndpointModel,
-    JobGatewayRoute,
-    JobSubmission,
-    ModelEndpoint,
-    User,
-)
 from ge_api.services.worker_wakes import LIVE_CHANNEL
-from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
-from ge_core.ports.identity import Role
-from ge_core.ports.runner import RunStatus
-
-
 
 
 @asynccontextmanager
@@ -45,31 +27,6 @@ async def _heard(engine):
         yield queue
 
 
-@asynccontextmanager
-async def _wait_listener(engine, monkeypatch):
-    """Deliver committed private notices to real Studio waiters for this scenario."""
-    from ge_api.services import studio_control as control
-    from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
-    from ge_api.services.worker_wakes import WorkerWakes
-
-    wakes = WorkerWakes()
-    listener = TaskShareAuthorizationListener(
-        engine.url.render_as_string(hide_password=False),
-        channels={LIVE_CHANNEL: wakes.receive},
-        on_reconnect=(wakes.resync,),
-        on_disconnect=(wakes.disconnect,),
-    )
-    await listener.start()
-    assert listener.connected
-    wakes.resync()
-    monkeypatch.setattr(control, "worker_wakes", wakes)
-    try:
-        yield
-    finally:
-        await listener.close()
-        wakes.disconnect()
-
-
 async def _sent_messages(session, heard):
     """Commit the writes and collect notifications through a trailing marker."""
     marker = str(uuid4())
@@ -85,10 +42,6 @@ async def _sent_messages(session, heard):
 async def _sent(session, heard):
     """Return the distinct Studio subjects delivered before the marker."""
     return set(await _sent_messages(session, heard))
-
-
-
-
 
 
 async def test_wait_subscribes_before_read_and_ignores_other_endpoints(monkeypatch):
@@ -291,8 +244,6 @@ async def test_deadline_rechecks_release_before_delayed_notification(monkeypatch
         await asyncio.gather(task, return_exceptions=True)
 
 
-
-
 async def test_api_live_delivery_keeps_private_subject_private(monkeypatch):
     """API delivery reaches both hubs without exposing the private subject to SSE."""
     from unittest.mock import Mock
@@ -390,11 +341,3 @@ async def test_shared_job_change_wakes_multiple_endpoint_waits(monkeypatch):
         for wait in waits:
             wait.cancel()
         await asyncio.gather(*waits, return_exceptions=True)
-
-
-
-
-
-
-
-

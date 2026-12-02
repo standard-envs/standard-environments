@@ -8,12 +8,7 @@ import inspect
 import pytest
 
 from ge_api.services.authoring import (
-    AuthoringConflict,
-    AuthoringNotFound,
     AuthoringValidationError,
-    create_or_resume_new_draft,
-    read_draft_file,
-    write_draft_file,
 )
 from ge_core.ports.identity import Principal, Role
 
@@ -104,50 +99,6 @@ def test_every_pinned_programmatic_contract_has_a_projectable_static_call() -> N
         assert projected.criterion_id
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 @pytest.mark.parametrize(
     "header",
     ["[[criterion]]  # first golden issue", "[[ criterion ]]"],
@@ -180,8 +131,6 @@ def test_a_toml_of_blank_lines_is_classified_in_linear_time() -> None:
 
     assert projection.criteria == ()
     assert time.perf_counter() - started < 0.5
-
-
 
 
 def test_a_nested_rubric_roots_reward_toml_sets_the_aggregation() -> None:
@@ -282,8 +231,6 @@ def test_rewardkit_kebab_case_aggregations_are_read() -> None:
 
     assert nested.aggregation == "all_pass"
     assert named.aggregation == "required_pass"
-
-
 
 
 @pytest.mark.parametrize(
@@ -398,9 +345,3 @@ def test_an_edit_by_an_id_two_steps_share_is_refused() -> None:
 
     with pytest.raises(AuthoringValidationError, match="more than one step"):
         _one_criterion(projection.criteria, "g01")
-
-
-
-
-
-

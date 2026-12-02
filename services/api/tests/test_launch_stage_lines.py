@@ -7,8 +7,6 @@ import logging
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import replace
-from types import SimpleNamespace
 
 import pytest
 
@@ -16,10 +14,7 @@ import pytest
 # such tables by importing sibling test modules.
 from drain_timing_support import PROCESS_ROOT_LEVELS
 
-from ge_api.schemas import SandboxSelection
 from ge_api.services import run_group_lanes, sandbox
-from ge_api.services.sandbox import resolve_run_group_sandboxes
-from ge_core.config import Settings
 
 
 @contextmanager
@@ -46,8 +41,6 @@ def _stages(caplog: pytest.LogCaptureFixture, prefix: str) -> list[str]:
     return [f["stage"] for f in map(_STAGE_FIELDS.fullmatch, lines) if f]
 
 
-
-
 @pytest.mark.parametrize("process", sorted(PROCESS_ROOT_LEVELS))
 async def test_an_image_publish_start_logs_its_stage(caplog, process) -> None:
     """Starting a dataset's image publish logs its stage under the root level."""
@@ -68,7 +61,3 @@ def test_only_the_stage_lines_are_raised_to_info() -> None:
     with _root_at(PROCESS_ROOT_LEVELS["api"]):
         for module in (sandbox, run_group_lanes):
             assert not logging.getLogger(module.__name__).isEnabledFor(logging.INFO)
-
-
-
-

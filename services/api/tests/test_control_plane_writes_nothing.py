@@ -5,12 +5,9 @@ from __future__ import annotations
 
 import asyncio
 import os
-import shutil
 from pathlib import Path
 
-from ge_api.testing import as_user, recorded_disk_writes, write_bundle
-from ge_core.models.task import TaskVisibility
-from ge_core.ports.identity import Principal, Role
+from ge_api.testing import recorded_disk_writes
 
 
 async def test_the_recorder_reports_a_write_in_any_thread_but_not_the_store(
@@ -27,11 +24,3 @@ async def test_the_recorder_reports_a_write_in_any_thread_but_not_the_store(
         (tmp_path / "read.txt").read_text()
 
     assert writes == [f"open {os.path.realpath(tmp_path / 'scratch.txt')}"]
-
-
-
-
-
-
-
-

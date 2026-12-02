@@ -89,23 +89,3 @@ def _runnable(tasks: list[Task]) -> list[Task]:
         task.archive_digest = "sha256:" + uuid4().hex + uuid4().hex
         task.state = ReviewState.ACCEPTED
     return tasks
-
-
-async def _ask_match(client, tasks: list[Task], user: str = OWNER):
-    """POST the exact versions of *tasks* to the match route as *user*."""
-    return await client.post(
-        "/custom-benchmarks/match",
-        json={
-            "tasks": [
-                {"task_id": str(task.task_id), "digest": task.digest} for task in tasks
-            ]
-        },
-        headers=as_user(user),
-    )
-
-
-async def _match(client, tasks: list[Task], user: str = OWNER):
-    """The benchmark the match route names for *tasks*; anything but 200 fails."""
-    response = await _ask_match(client, tasks, user)
-    assert response.status_code == 200, response.text
-    return response.json()["benchmark"]

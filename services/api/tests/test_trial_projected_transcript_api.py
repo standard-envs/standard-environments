@@ -16,10 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import Job, JobSubmission, Task, Trial
 from ge_api.services.run_outputs import JobOutputReference
 from ge_api.services.trial_artifacts import (
-    MAX_ARTIFACT_BYTES,
     ResolvedTrialArtifacts,
 )
-from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
@@ -274,61 +272,3 @@ async def _run(
     session.add(trial)
     await session.flush()
     return trial
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def _goose_txt(trial: Trial) -> Path:
-    return Path(trial.trial_uri.removeprefix("file://")) / "agent" / "goose.txt"
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def _trajectory_json(trial: Trial) -> Path:
-    return Path(trial.trial_uri.removeprefix("file://")) / "agent" / "trajectory.json"
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

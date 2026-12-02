@@ -3,9 +3,7 @@ analysis, or the analysis records why there is none, with the CLI's token counts
 
 from __future__ import annotations
 
-from contextlib import AbstractContextManager
 from pathlib import Path
-from unittest import mock
 from uuid import UUID
 
 import pytest
@@ -14,12 +12,8 @@ import sqlalchemy as sa
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
 from ge_api.db.tables import (
     Analysis,
-    AnalysisEvent,
-    AnalysisUsageFinalization,
-    DeletedAnalysisTree,
 )
 from ge_api.services.plugin_results import file_plugin_result
-from ge_core import plugin_exec
 from ge_core.adapters.cloud_run_jobs import ExecutionState
 from ge_core.plugin_exec import PluginResult, store_report
 from ge_core.run_plugins import plugin
@@ -32,7 +26,6 @@ REPORT = {
     "sections/coding/tasks/widget.md": b"# widget\n",
 }
 USAGE = {"input_tokens": 1200, "cached_input_tokens": 800, "output_tokens": 90}
-LEAKED_KEY = "sk-ant-api03-" + "A9x_Kd3Qw8Ex2mZ" * 6
 
 
 async def _paths(session, analysis: Analysis) -> set[str]:  # noqa: ANN001
@@ -94,11 +87,6 @@ async def _file(
     )
 
 
-def _uncapped() -> AbstractContextManager:
-    """The container's per-file cap lifted, to store a layer only filing refuses."""
-    return mock.patch.object(plugin_exec, "report_file_limit", return_value=1 << 40)
-
-
 async def _filed(session, api_app, tmp_path: Path, report: dict[str, bytes]):  # noqa: ANN001, ANN202
     """A queued analysis filed from a finished run that stored *report*."""
     analysis = await _queued(session)
@@ -110,22 +98,6 @@ async def _filed(session, api_app, tmp_path: Path, report: dict[str, bytes]):  #
         result=PluginResult(exit_code=0, report=digest, usage=USAGE),
     )
     return analysis
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 async def test_filing_takes_a_report_past_64_mib(tmp_path: Path) -> None:
@@ -146,20 +118,6 @@ async def test_filing_takes_a_report_past_64_mib(tmp_path: Path) -> None:
     entries = await plugin_results._report_entries(storage, digest)
 
     assert sum(entry.size or 0 for entry in entries) == 40 * size
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 @pytest.mark.parametrize(
@@ -332,5 +290,3 @@ async def test_the_readable_check_cancels_reads_in_flight_when_one_is_refused(
 
     assert started
     assert sorted(cancelled) == sorted(started)
-
-

@@ -15,11 +15,9 @@ from ge_api.main import create_app, lifespan
 from ge_api.services.capabilities import (
     catalog_capabilities,
     lane_capabilities,
-    static_capabilities,
 )
 from ge_api.services.run_group_lanes import EXECUTION_LANES, LaneStatus
 from ge_api.settings import ApiSettings
-from ge_api.testing import as_user
 from ge_core.config import (
     IdentityBackend,
     IdentitySettings,
@@ -309,12 +307,6 @@ async def test_the_boot_report_reads_a_stored_list_and_asks_no_provider(
         ("catalog:openai", state, reason)
     ]
     assert asked == []
-
-
-
-
-
-
 
 
 async def test_startup_binds_runner_trust_before_capability_probe(

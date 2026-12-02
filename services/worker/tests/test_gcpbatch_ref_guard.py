@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-import json
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 
 from ge_api.db.tables import JobSubmission
 from ge_core.ports.runner import RunStatus
-from ge_worker.testing import batch_handle_json
 
 REFUSED = "not a handle production can decode"
 
@@ -35,23 +33,6 @@ def _row(**values) -> JobSubmission:
     return JobSubmission(
         status=RunStatus.RUNNING, harbor_job_config={}, max_attempts=1, **values
     )
-
-
-def _without_bucket() -> str:
-    """A handle one required field short of what production decodes."""
-    handle = json.loads(batch_handle_json(uuid4()))
-    del handle["bucket"]
-    return json.dumps(handle)
-
-
-
-
-
-
-
-
-
-
 
 
 def test_a_fake_runner_ref_is_a_handle_on_gcpbatch_and_a_pid_elsewhere() -> None:

@@ -2,40 +2,19 @@
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 
-import asyncpg
-import pytest
 import sqlalchemy as sa
-from dataset_reads_api_support import _classify, _member, _publication
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql import visitors
-from test_task_catalog_search import _admit, _catalog, community, describe
 
-from ge_api.db.tables import CatalogSearchIndexVersion, Task
-from ge_api.db.tables.custom_benchmarks import CustomBenchmark, CustomBenchmarkTask
-from ge_api.services.catalog_search import (
-    PUBLISHED,
-    READY_CHANNEL,
-    CatalogIndex,
-    CatalogQuery,
-    SearchScope,
-    matching_task_ids,
-)
+from ge_api.db.tables import Task
 from ge_api.services.catalog_search_build import (
-    publish_catalog_index,
-    read_catalog_into,
     task_rows,
 )
 from ge_api.services.task_catalog_search import (
-    COMMUNITY_SUFFIX,
     CatalogFilters,
     search_catalog,
 )
-from ge_core.models.review import ReviewState
-from ge_core.models.task import TaskProvenance, TaskVisibility
-from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
 _WORD = "sharedword"
 
@@ -44,24 +23,6 @@ async def _names(session, filters: CatalogFilters) -> set[str]:
     """The task names a search returns."""
     page = await search_catalog(session, filters, seed="s", limit=100, offset=0)
     return {row.task.name for row in page.rows}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_every_task_column_the_index_reads_notifies() -> None:
@@ -103,7 +64,3 @@ class _Storage:
         """Record the deletion."""
         self.deleted.append(digest)
         return True
-
-
-
-

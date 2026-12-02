@@ -1,15 +1,10 @@
 """Model-group task versions fit the integer column used by evidence queries."""
 
-import httpx
 import pytest
-from custom_benchmark_leaderboard_support import _launch
-from custom_benchmark_rounds_api_support import ADMIN, OWNER, _benchmark, _trial
-from leaderboard_model_groups_support import _body, _group, _settings, _url
+from leaderboard_model_groups_support import _group
 from pydantic import ValidationError
-from analyze_board_public_support import _dataset, _round
 
 from ge_api.leaderboard_model_schemas import LeaderboardModelSettingsWrite
-from ge_api.testing import as_user
 
 MAX_TASK_VERSION = 2_147_483_647
 
@@ -40,26 +35,3 @@ def test_model_task_version_accepts_column_range_edges(field, value):
         LeaderboardModelSettingsWrite.model_validate(body).model_dump(mode="json")
         == body
     )
-
-
-async def _scored_owner(session, audience):
-    """Seed one version-one scored task using production-shaped run fixtures."""
-    if audience == "benchmark":
-        benchmark, tasks = await _benchmark(session, 1)
-        run = await _launch(session, benchmark, tasks, tasks)
-        await _trial(session, run, tasks[0], reward=1)
-        return _url(benchmark), {}, OWNER, _group()
-    dataset, tasks, _ = await _dataset(session, tasks=1)
-    await _round(session, tasks, rewards=(1,))
-    return (
-        f"/datasets/{dataset}/leaderboard/model-groups",
-        {"kind": audience},
-        ADMIN if audience == "public" else OWNER,
-        _group(model_name="gpt-test"),
-    )
-
-
-
-
-
-

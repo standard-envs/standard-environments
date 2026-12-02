@@ -3,13 +3,11 @@ after the commit, and wakes the workflow once. Fixtures are U1's recorded messag
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import dataclasses
 import json
 import logging
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -21,32 +19,21 @@ import pytest
 import sqlalchemy as sa
 from google.api_core.exceptions import DeadlineExceeded
 from google.pubsub_v1.types import PubsubMessage, PullResponse, ReceivedMessage
-from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
 from ge_api.db.tables import (
     Analysis,
-    GatewayCallRecord,
     JobSubmission,
-    SeKeyAccess,
     User,
 )
-from ge_api.db.tables.identity import ApiKey
-from ge_api.db.tables.task_qa import TaskQaSession
-from ge_api.services.api_keys import list_own_keys_with_gateway_access
 from ge_core.adapters.cloud_run_jobs import ExecutionState, ExecutionView
 from ge_core.gcp_batch.handle import batch_job_id
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.models.user import Role
 from ge_core.ports.runner import RunStatus
-from ge_worker.activities import JOBS, PLUGIN_RUNS, TASK_QA
 from ge_worker.batch_events import (
-    BATCH_EVENTS,
-    GATEWAY_CALL_EVENTS,
-    PLUGIN_BATCH_EVENTS,
     RELAY_EVENTS,
-    RUN_EVENTS,
     EventConsumer,
     PubSubSubscription,
     Received,
@@ -69,15 +56,6 @@ def _recorded() -> list[dict[str, Any]]:
     """Every message U1 pulled, as Batch published it."""
     text = (DATA / "batch_events" / "batch-messages.jsonl").read_text()
     return [json.loads(line)["message"] for line in text.split("\n") if line]
-
-
-def _task_fixture() -> list[Received]:
-    """U1's recorded task-level messages: they carry no `JobName`."""
-    return [
-        Received(f"task-{i}", dict(m["attributes"]), base64.b64decode(m["data"]))
-        for i, m in enumerate(_recorded())
-        if m["attributes"]["Type"] == "TASK_STATE_CHANGED"
-    ]
 
 
 def _batch_fixture(job_id: UUID | None = None) -> list[Received]:
@@ -256,16 +234,6 @@ def test_an_entry_that_is_not_an_execution_completion_names_none() -> None:
 # -- the consumer ------------------------------------------------------------------
 
 
-
-
-
-
-
-
-
-
-
-
 class AsyncSubscriber:
     """`SubscriberAsyncClient`'s calls as the subscription uses them, answering with
     the client's own response type."""
@@ -315,12 +283,6 @@ async def test_a_quiet_subscription_pulls_nothing() -> None:
     assert await PubSubSubscription(client, "subscription").pull() == []
 
 
-
-
-
-
-
-
 # -- Cloud Run completion ----------------------------------------------------------
 
 
@@ -349,49 +311,7 @@ async def _plugin_run(  # noqa: ANN202
         return row.analysis_id
 
 
-async def _qa_session(sessions, execution: str, status: str = "running") -> UUID:  # noqa: ANN001
-    """A Task QA generation following *execution*."""
-    async with sessions() as session:
-        if await session.get(User, "events-user") is None:
-            session.add(User(user_id="events-user", role=Role.ADMIN, is_active=True))
-            await session.flush()
-        row = TaskQaSession(
-            owner_id="events-user",
-            plugin_version="0.1.0",
-            agent="codex",
-            model="gpt-6-luna",
-            status=status,
-            generation=2,
-            deployment=DEPLOYMENT,
-            execution=execution,
-            context={},
-        )
-        session.add(row)
-        await session.commit()
-        return row.session_id
-
-
-
-
-
-
-
-
 # -- the reconcile backstop --------------------------------------------------------
-
-
-class FakeExecutions:
-    """The plugin-run Cloud Run job's listing: the views by execution name."""
-
-    def __init__(self, views: dict[str, ExecutionView]) -> None:
-        """List *views*."""
-        self.views = views
-        self.asked: list[set[str]] = []
-
-    async def executions(self, wanted) -> dict[str, ExecutionView]:  # noqa: ANN001
-        """The listed views among *wanted*."""
-        self.asked.append(set(wanted))
-        return {n: v for n, v in self.views.items() if n in wanted}
 
 
 RUN_SUBSCRIPTION = "projects/general-envs-poc-20260824/subscriptions/ge-run-events-prod"
@@ -443,18 +363,6 @@ def _view(name: str, state: ExecutionState, ended_ago: float | None) -> Executio
     return ExecutionView(name, state, completion_time=at)
 
 
-
-
-
-
-
-
-
-
-
-
-
-
 # -- the dispatcher's wake pass serves every table -----------------------------------
 
 
@@ -464,21 +372,6 @@ def _activities(sessions, client) -> Any:  # noqa: ANN001
 
     service = SimpleNamespace(sessionmaker=sessions, deployment=DEPLOYMENT)
     return JobActivities(service, client, None, host_queue=None)  # type: ignore[arg-type]
-
-
-async def _set_look(sessions, model, key, value, at) -> None:  # noqa: ANN001
-    """Set a row's `look_at` as another writer would."""
-    async with sessions() as session:
-        await session.execute(sa.update(model).where(key == value).values(look_at=at))
-        await session.commit()
-
-
-
-
-
-
-
-
 
 
 async def test_a_worker_with_no_subscription_builds_no_consumer() -> None:
@@ -497,12 +390,6 @@ async def test_a_worker_with_no_subscription_builds_no_consumer() -> None:
     assert worker.relay_events_subscription is None
     assert worker.gateway_calls_subscription is None
     assert await build_event_consumer(worker, SimpleNamespace(), None, Waker()) is None  # type: ignore[arg-type]
-
-
-
-
-
-
 
 
 # -- message to subject: live-relay object writes ------------------------------------
@@ -539,96 +426,6 @@ def _rename(attributes: dict, resource: dict, object_name: str) -> None:
         resource[link] = resource[link].replace(
             quote(old, safe=""), quote(object_name, safe="")
         )
-
-
-async def _writer_names(root: Path, job_id: UUID, trial: str) -> dict[str, str]:
-    """The object names `LiveRelayPush` really writes for one trial, by kind: two
-    batches and a meta from a first VM, then a retried VM's boundary and pointer."""
-    from ge_core.gcp_batch.objects import LocalNamedObjectStore
-    from ge_core.live_relay import LiveRelayPush, live_prefix
-    from ge_core.live_trajectory import (
-        LiveStepBatch,
-        LiveStreamMeta,
-        LiveStreamState,
-        LiveTailCursor,
-        LiveTier,
-        append_step_batch,
-        make_stream_ref,
-        write_meta,
-    )
-
-    store = LocalNamedObjectStore(root / "bucket")
-    for vm, steps in (("vm1", (1, 2)), ("vm2", (1,))):
-        out = root / vm / "jobs" / str(job_id)
-        (out / trial / "agent").mkdir(parents=True)
-        ref = make_stream_ref(job_id, trial)
-        for step in steps:
-            cursor = LiveTailCursor(
-                source="agent/a.txt",
-                device=1,
-                inode=2,
-                offset=step * 100,
-                checkpoint_sha256=f"sha256:{'a' * 64}",
-                event_count=step,
-            )
-            append_step_batch(
-                out / trial,
-                LiveStepBatch(
-                    stream_ref=ref,
-                    cursor=cursor,
-                    steps=[{"step_id": step, "source": "agent", "message": "m"}],
-                    last_step_id=step,
-                ),
-            )
-        write_meta(
-            out / trial,
-            LiveStreamMeta(
-                stream_ref=ref,
-                trial_name=trial,
-                agent_name="claude-code",
-                state=LiveStreamState.RUNNING,
-                last_step_id=steps[-1],
-                live_tier=LiveTier.INCREMENTAL,
-            ),
-        )
-        await LiveRelayPush(store, job_id=job_id, phase="agent").sync(out)
-    names = [n async for n in store.names(live_prefix(job_id, "agent"))]
-    kinds = {
-        "batch": next(n for n in names if n.endswith("/batches/00000001.jsonl")),
-        "boundary": next(n for n in names if n.endswith(".restart.jsonl")),
-        "meta": next(n for n in names if n.endswith("/meta.json")),
-        "pointer": next(n for n in names if n.endswith("/restart.json")),
-        "index": next(n for n in names if n.endswith("/trials.json")),
-    }
-    return kinds
-
-
-@pytest.fixture
-async def queue_notices(isolated_engine: AsyncEngine):  # noqa: ANN201
-    """Every payload committed on the private queue channel, as a replica hears it."""
-    import asyncpg
-
-    from ge_api.services.worker_wakes import QUEUE_CHANNEL
-
-    received: asyncio.Queue[str] = asyncio.Queue()
-    dsn = isolated_engine.url.set(drivername="postgresql").render_as_string(
-        hide_password=False
-    )
-    connection = await asyncpg.connect(dsn)
-    await connection.add_listener(
-        QUEUE_CHANNEL, lambda _c, _pid, _channel, payload: received.put_nowait(payload)
-    )
-    try:
-        yield received
-    finally:
-        await connection.close()
-
-
-async def _arrived(received: asyncio.Queue[str], count: int) -> list[str]:
-    """The next *count* notices, each awaited on the listener's own callback."""
-    return [await asyncio.wait_for(received.get(), 5) for _ in range(count)]
-
-
 
 
 async def test_a_batch_of_non_relay_paths_opens_no_session_and_logs_nothing(
@@ -716,10 +513,6 @@ def _call_record_notice(*, ack_id: str = "ack-call", **fields: str | None) -> Re
     return Received(ack_id, attributes, data)
 
 
-
-
-
-
 def test_an_unparseable_number_in_metadata_is_left_empty() -> None:
     """A field that does not parse stays empty instead of failing the whole pull."""
     notice = call_record_notice(
@@ -746,14 +539,6 @@ def test_an_unparseable_number_in_metadata_is_left_empty() -> None:
         row["ended_at"],
     ) == (None, None, None, None, None, None, None)
     assert row["completion_tokens"] == 4
-
-
-
-
-
-
-
-
 
 
 PLUGIN_BATCH_JOB = (
@@ -784,5 +569,3 @@ def test_a_plugin_batch_notice_names_its_full_job_and_a_trials_names_none() -> N
     # The Cloud Run job is `ge-plugin-run`; its name must never read as a Batch run.
     run_job = "projects/1/locations/us-east1/jobs/ge-plugin-run"
     assert plugin_batch_job(Received("a", {"JobName": run_job}, b"")) is None
-
-

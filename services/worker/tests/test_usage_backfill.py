@@ -2,32 +2,20 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
-from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
-    ComputeBillLine,
-    ComputeUsageAmount,
     ComputeUsageAttempt,
     ComputeUsageClose,
-    JobProviderPhase,
-    JobSubmission,
-    TaskQaSession,
     User,
 )
 from ge_core.adapters.cloud_run_jobs import JobShape
-from ge_core.metering.cost_classes import CostClass
-from ge_core.metering.payer import AttemptOutcome
-from ge_core.metering.usage import UsageSource
 from ge_core.models.user import Role
-from ge_core.ports.runner import RunStatus
-from ge_worker.usage_allocate import allocate_usage
-from ge_worker.usage_backfill import backfill
 
 SEPT = datetime(2026, 9, 14, 16, tzinfo=UTC)
 NOW = datetime(2026, 10, 18, tzinfo=UTC)
@@ -45,43 +33,6 @@ async def sessions(isolated_engine):
     return factory
 
 
-async def _september_job(sessions) -> JobSubmission:  # noqa: ANN001
-    """A finished gcpbatch job whose phase rows predate their machine type column."""
-    job_id = uuid4()
-    async with sessions() as session, session.begin():
-        job = JobSubmission(
-            job_id=job_id,
-            kind="harbor_run",
-            status=RunStatus.SUCCEEDED,
-            environment="gcpbatch",
-            submitted_by="dev-contributor",
-            harbor_job_config={"n_attempts": 1, "agents": [{"name": "nop"}]},
-            max_attempts=3,
-            sandbox_machine_type="n2-standard-4",
-            sandbox_region="us-east1",
-            submitted_at=SEPT,
-            finished_at=SEPT + timedelta(minutes=40),
-        )
-        session.add(job)
-        await session.flush()
-        for phase, start, minutes in (("agent", 0, 25), ("grader", 26, 10)):
-            session.add(
-                JobProviderPhase(
-                    job_id=job_id,
-                    phase=phase,
-                    provider="gcpbatch",
-                    external_job_name=(
-                        f"projects/p/locations/us-east1/jobs/ge-{job_id}-{phase}"
-                    ),
-                    state="SUCCEEDED",
-                    created_at=SEPT + timedelta(minutes=start),
-                    running_at=SEPT + timedelta(minutes=start + 1),
-                    ended_at=SEPT + timedelta(minutes=start + 1 + minutes),
-                )
-            )
-        return job
-
-
 async def _counts(sessions) -> tuple[int, int]:  # noqa: ANN001
     """How many attempts and closes the books hold."""
     async with sessions() as session:
@@ -92,22 +43,6 @@ async def _counts(sessions) -> tuple[int, int]:  # noqa: ANN001
             sa.select(sa.func.count(ComputeUsageClose.attempt_id))
         )
     return int(attempts or 0), int(closes or 0)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 async def test_the_template_is_read_as_the_batch_worker_account(monkeypatch) -> None:
@@ -143,16 +78,6 @@ async def test_the_template_is_read_as_the_batch_worker_account(monkeypatch) -> 
     assert seen == {"credentials": "batch-worker"}
 
 
-
-
-
-
-
-
-
-
-
-
 @pytest.mark.parametrize(
     ("execution", "key"),
     [
@@ -175,5 +100,3 @@ def test_a_batch_plugin_run_is_keyed_by_its_batch_job(execution, key) -> None:
     from ge_worker.metering import plugin_run_attempt_key
 
     assert plugin_run_attempt_key("a1", execution) == key
-
-

@@ -15,11 +15,10 @@ from harbor_dataset_test_support import (
     validated_import,
     write_n_task_fixture,
 )
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from ge_api.db.tables import Org, Task, TaskTaxonomyTerm
+from ge_api.db.tables import Task
 from ge_api.services import harbor_dataset_publish as publishing
 from ge_core.task_taxonomy import (
     OPENROUTER_JEV_MODEL,
@@ -163,5 +162,3 @@ async def _statements(
         sa.event.remove(connection, "before_cursor_execute", note)
         await savepoint.rollback()
     return statements, links
-
-

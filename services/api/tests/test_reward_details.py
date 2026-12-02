@@ -3,33 +3,24 @@
 from __future__ import annotations
 
 import json
-import shutil
 from importlib.util import find_spec
 from pathlib import Path
 from uuid import UUID
 
 import pytest
-import sqlalchemy as sa
 
-import ge_api.db.tables as db_tables
-from ge_api.db.tables import Base, GtGrade, Trial, TrialReward
+from ge_api.db.tables import Base
 from ge_api.services import results
 from ge_api.services import retained_agent_metadata as retained_readers
 from ge_api.services.results import (
     _read_trial_results,
     _TrialCandidate,
-    ingest_trial_result,
 )
-from ge_api.testing import as_user
 from ge_core.harbor.evidence import FilesystemEvidence
 from ge_core.models.trial import RewardStatus
 from ge_core.scrubber import Scrubber
 
 TRIAL_ID = UUID("22222222-3333-4444-8555-666666666666")
-
-
-def _criterion_table():
-    return db_tables.TrialCriterionResult
 
 
 def _parse_reward_details(document, *, scrub):
@@ -224,15 +215,8 @@ def test_batch_trial_reader_uses_source_agent_trajectory(
     assert candidate.evidence.agent_model_calls_trusted is True
 
 
-async def _ingest_candidate(session, candidate: _TrialCandidate) -> None:
-    assert isinstance(candidate.result, dict)
-    await ingest_trial_result(session, candidate.result, _evidence=candidate.evidence)
-
-
 def test_trial_criterion_results_table_is_registered() -> None:
     assert "trial_criterion_results" in Base.metadata.tables
-
-
 
 
 def test_pinned_rewardkit_shapes_preserve_exact_ids_and_outcomes() -> None:
@@ -488,67 +472,6 @@ def test_terminal_reader_namespaces_step_reward_details(tmp_path) -> None:
     }
 
 
-
-
-
-
-
-
-async def _ingest_pinned(
-    client,
-    session,
-    tmp_path: Path,
-    *,
-    harness: str,
-    pinned: str | None,
-    reported: str,
-    trajectory_agent: str | None = None,
-    config_agent: str | None = None,
-    echoed: str | None = None,
-) -> dict:
-    """Harbor echoes a pin as ``agent_info.version`` and keeps it in
-    ``config.agent.kwargs``; the trajectory carries the CLI's own report."""
-    payload = _trial_payload()
-    payload["agent_info"] = {"name": harness, "version": echoed or pinned or reported}
-    kwargs = {"version": pinned} if pinned is not None else {}
-    payload["config"] = {"agent": {"name": config_agent or harness, "kwargs": kwargs}}
-    _write_terminal_trial(tmp_path, payload, details=_details())
-    agent_dir = tmp_path / str(payload["trial_name"]) / "agent"
-    agent_dir.mkdir()
-    agent_dir.joinpath("trajectory.json").write_text(
-        json.dumps(
-            {"agent": {"name": trajectory_agent or harness, "version": reported}}
-        ),
-        encoding="utf-8",
-    )
-    candidate = _terminal_candidate(tmp_path)
-    assert isinstance(candidate.result, dict)
-    await ingest_trial_result(
-        session,
-        candidate.result,
-        submitted_by="dev-contributor",
-        _evidence=candidate.evidence,
-    )
-    await session.commit()
-    return (
-        await client.get(f"/trials/{TRIAL_ID}", headers=as_user("dev-contributor"))
-    ).json()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def test_a_trials_trajectory_is_parsed_once(tmp_path, monkeypatch) -> None:
     """Codex, PR 492: the model name and version come from one parse."""
     payload = _trial_payload()
@@ -573,24 +496,6 @@ def test_a_trials_trajectory_is_parsed_once(tmp_path, monkeypatch) -> None:
 
     assert len(calls) == 1
     assert candidate.evidence.reported_agent_version == "0.156.1"
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_batch_grader_incomplete_reader_keeps_verifier_stdout_for_diagnosis(
@@ -735,41 +640,7 @@ def _write_apex_trial(root: Path, bundles: Path) -> dict[str, object]:
     return payload
 
 
-
-
-
-
 _ARG_LIMIT = "LLM grading failed: [Errno 7] Argument list too long: 'claude'"
-
-
-def _crash_apex_trial(root: Path, bundles: Path, *, passed: int) -> None:
-    """Trial 0018d0bb's grader output (1545): one crashed check plus `passed` passing
-    ones, the run `error`, and `final_score` 0.0 written to the reward anyway."""
-    _write_apex_trial(root, bundles)
-    path = root / "widget__criteria" / "verifier" / "grade_details.json"
-    document = json.loads(path.read_text(encoding="utf-8"))
-    judged = document["verifier_results"][0]
-    passes = [
-        {**judged, "verifier_id": f"ver_pass_{index}", "score": 1.0}
-        for index in range(passed)
-    ]
-    crashed = {
-        **judged,
-        "verifier_result_values": {"verifier_crashed": True},
-        "status": "error",
-        "message": _ARG_LIMIT,
-    }
-    document["grading_run_status"] = "error"
-    document["verifier_results"] = [*passes, crashed]
-    document["scoring_results"] = {
-        "final_score": 0.0,
-        "scoring_method_result_values": {
-            "error": f"Cannot compute score: 1 verifier(s) had errors:\n- {_ARG_LIMIT}"
-        },
-    }
-    path.write_text(json.dumps(document), encoding="utf-8")
-
-
 
 
 def test_a_recorded_task_path_outside_our_bundle_root_is_not_read(tmp_path) -> None:

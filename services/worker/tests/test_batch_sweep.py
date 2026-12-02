@@ -3,9 +3,6 @@ reconcile, never the sweep, wakes rows whose Batch job moved without an event (U
 
 from __future__ import annotations
 
-import itertools
-import logging
-import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,27 +14,19 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from harbor_fixtures import job_result
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from temporalio.exceptions import ApplicationError
-from test_job_submission import CollectCountingRunner, make_service
 from look_at_support import _Client
 from run_group_concurrency_support import _seed_capped_group
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from test_job_submission import CollectCountingRunner, make_service
 
 from ge_api.db.tables import (
-    Analysis,
     JobSubmission,
-    RunGroupAttemptCurrentExecution,
-    RunGroupAttemptExecution,
-    RunGroupJob,
 )
-from ge_api.services import pass_timing
-from ge_core.adapters.gcp_batch_runner import ReconcileReport
 from ge_core.config import TemporalSettings
-from ge_core.gcp_batch.handle import BatchPhase, GcpBatchHandle
-from ge_core.gcp_batch.testing import Harness, batch_settings
-from ge_core.ports.runner import RunHandle, RunStatus
-from ge_worker import service as service_module
-from ge_worker.activities import JobActivities, job_workflow_id
+from ge_core.gcp_batch.handle import BatchPhase
+from ge_core.gcp_batch.testing import Harness
+from ge_core.ports.runner import RunStatus
+from ge_worker.activities import JobActivities
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
 
@@ -126,10 +115,6 @@ async def _row(session: AsyncSession, job_id: UUID) -> JobSubmission:
     return row
 
 
-
-
-
-
 @pytest.fixture
 async def ending(
     session: AsyncSession, users: dict[str, str], bundle_storage: Any, tmp_path: Path
@@ -170,14 +155,6 @@ async def _end(session: AsyncSession, case: SimpleNamespace, how: str) -> None:
     await case.service.terminalize(job_id, RUN)
 
 
-
-
-
-
-
-
-
-
 @pytest.fixture
 async def batch(session: AsyncSession, tmp_path: Path) -> SimpleNamespace:
     """Two running rows whose Batch jobs succeeded: one before the previous
@@ -201,73 +178,6 @@ async def batch(session: AsyncSession, tmp_path: Path) -> SimpleNamespace:
         at=now - timedelta(seconds=30),
     )
     return SimpleNamespace(h=h, runner=h.runner, old=old, fresh=fresh)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def _ticking(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Move `pass_timing`'s clock 1 ms per read, so a step that ran reads above 0."""
-    ticks = itertools.count()
-    monkeypatch.setattr(
-        pass_timing, "time", SimpleNamespace(monotonic=lambda: next(ticks) / 1000)
-    )
-
-
-def _timed(row: str, result: str, counts: str, steps: tuple[str, ...]) -> str:
-    """A pattern for the whole line of a run of *row*: the unchanged `row= ms= result=`
-    prefix, then *counts* as written and each of *steps* above 0 ms."""
-    ran = "".join(rf" {step}_ms=[1-9]\d*" for step in steps)
-    return rf"housekeeping row={row} ms=\d+ result={result} {counts}{ran}"
-
-
-async def _housekeeping_line(
-    activities: JobActivities, row: str, caplog: pytest.LogCaptureFixture
-) -> str:
-    """Run *row* as its Schedule does and return the one line the run logged."""
-    with caplog.at_level(logging.INFO, logger="ge_worker.activities"):
-        await activities.housekeeping(row)
-    (line,) = [
-        record.getMessage()
-        for record in caplog.records
-        if record.getMessage().startswith("housekeeping row=")
-    ]
-    return line
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 async def test_reconcile_isolates_local_recovery_and_remote_lane_failures(

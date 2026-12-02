@@ -3,18 +3,14 @@ the classification is applied to the stored documents."""
 
 from __future__ import annotations
 
-import asyncio
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import Trial, TrialCriterionResult, TrialReward
-from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
+from ge_api.db.tables import Trial, TrialReward
 from ge_core.harbor.attempt_outcome import (
-    AGENT_NO_MODEL_CALLS,
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
 )
@@ -72,18 +68,6 @@ def _no_demotions(monkeypatch) -> None:
 
     monkeypatch.setattr(cli, "jobs_with_stored_failures", none)
     monkeypatch.setattr(cli, "demote_failed_jobs", none)
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 async def test_a_stored_host_attested_trial_reads_its_retained_evidence(
@@ -635,9 +619,6 @@ async def test_a_rewardless_timeout_gets_no_score_reason() -> None:
     )
 
 
-
-
-_EXIT_MESSAGE = "NonZeroAgentExitCodeError: Command failed (exit 1): codex exec"
 #: How ingest stored trial 804d2bd2's refusal (RandomBench group 8720905a), trimmed.
 _REFUSAL_MESSAGE = "AgentSafetyRefusalError: Command failed (exit 1): claude --print"
 
@@ -718,36 +699,6 @@ async def _failed_split_agent_trial(
         )
     await session.flush()
     return trial.trial_id
-
-
-
-
-
-
-
-
-
-
-
-
-#: Stored payload fields of failed non-zero exits (production, 2026-11-02): an install
-#: that failed in setup (31 trials), a run with no usage (122), a run that worked.
-_STORED_EXITS = {
-    "setup": {"agent_execution": None, "agent_result": None},
-    "unmetered": {
-        "agent_result": {
-            "n_input_tokens": None,
-            "n_cache_tokens": None,
-            "n_output_tokens": None,
-            "cost_usd": None,
-        }
-    },
-    "worked": {},
-}
-
-
-
-
 
 
 async def test_the_outcome_backfill_command_names_rescored_trials(
@@ -860,46 +811,6 @@ async def test_the_outcome_backfill_command_restores_rescored_trials_criteria(
     # A one-machine refusal is repaired here too, so it is not called a timeout.
     assert f"  graded_agent_error: {timed_out}" in out
     assert "graded_timeout" not in out
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 async def test_the_admin_resolver_hands_the_resolve_the_secret_store_it_was_given(
@@ -1048,9 +959,3 @@ async def test_the_criteria_pass_never_reuses_the_score_reason_resolver(
 
     assert seen["score_reasons"] == ("resolver", None)
     assert seen["criteria"] == ("resolver", store)
-
-
-
-
-
-

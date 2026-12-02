@@ -8,44 +8,26 @@ to prevent.
 
 from __future__ import annotations
 
-import asyncio
 import builtins
-import contextlib
-import dataclasses
 import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 from uuid import UUID
 
 import httpx
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.services import model_catalogs as catalogs_service
-from ge_api.services.credentials import (
-    CredentialUnusable,
-    select_credentials_for_job,
-)
-from ge_api.services.platform_catalogs import (
-    gateway_providers,
-    store_gateway_catalog,
-    store_platform_catalog,
-)
 from ge_api.testing import InertOpenRouterGateway as _NoOpenRouterGateway
 from ge_api.testing import as_user
 from ge_core.adapters.model_catalogs import build_model_catalog_service
-from ge_core.harbor import harness_registry
 from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
-from ge_core.harbor.harness_registry import HarnessRegistryView
-from ge_core.harbor.pin import HARBOR_PINNED_VERSION
 from ge_core.models.credential import (
     CredentialHealth,
     CredentialKind,
     CredentialProvider,
-    CredentialRole,
 )
 
 
@@ -53,230 +35,6 @@ class _FakeSecretStore:
     async def get(self, ref: str) -> str:
         del ref
         return "fake-key"
-
-
-def _service_with_fake_http_provider(provider_id: str, slugs: list[str]):
-    """191: a direct-API-key provider (`openai`, `google`) served by a
-    hermetic fake, exercising the real `http_adapters` production dispatch."""
-    from ge_core.models.model_providers import MODEL_PROVIDERS
-    from ge_core.ports.model_gateway import (
-        CatalogFreshness,
-        CatalogModel,
-        CatalogUnavailableReason,
-        ModelCatalog,
-    )
-
-    row = MODEL_PROVIDERS[provider_id]
-
-    class _FakeHttp:
-        def __init__(self, provider, secret_store, **kwargs) -> None:
-            del provider, secret_store, kwargs
-
-        async def list_models(self, credential, freshness) -> ModelCatalog:
-            del freshness
-            if credential is None:
-                return ModelCatalog(
-                    provider=row.credential_provider,
-                    credential_id=None,
-                    endpoint="fake",
-                    freshness=CatalogFreshness.UNAVAILABLE,
-                    models=(),
-                    observed_at=None,
-                    fresh_until=None,
-                    stale_until=None,
-                    reason=CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
-                )
-            return ModelCatalog(
-                provider=row.credential_provider,
-                credential_id=credential.credential_id,
-                endpoint="fake",
-                freshness=CatalogFreshness.FRESH,
-                models=tuple(
-                    CatalogModel(
-                        provider_model_id=slug,
-                        harbor_model_name=row.harbor_model_name(slug),
-                        display_name=slug,
-                    )
-                    for slug in slugs
-                ),
-                observed_at=None,
-                fresh_until=None,
-                stale_until=None,
-                provider_total=len(slugs),
-            )
-
-    return build_model_catalog_service(
-        _NoOpenRouterGateway(),
-        secret_store=_FakeSecretStore(),
-        http_adapters={provider_id: _FakeHttp},
-    )
-
-
-def _catalog_models(page: dict, catalog: dict) -> list[dict]:
-    """Rows inline or, when the page sent the list once, by `models_ref` (PR 236)."""
-    if catalog.get("models_ref"):
-        return page["shared_models"][catalog["models_ref"]]
-    return catalog["models"]
-
-
-def _assert_private_roster(response: httpx.Response) -> None:
-    assert response.headers["cache-control"] == "private, no-store"
-    vary = {
-        item.strip().lower()
-        for item in response.headers["vary"].split(",")
-        if item.strip()
-    }
-    assert vary == {"x-dev-user"}
-
-
-
-
-
-
-
-
-
-
-
-
-def _goose_gateway_registry(observed: datetime):
-    """A registry override serving one gateway-proven goose row."""
-
-    async def registry() -> HarnessRegistryView:
-        """The retained snapshot, as the production dependency would build it."""
-        return HarnessRegistryView.from_snapshot(
-            {
-                "freshness": "fresh",
-                "generated_at": observed.isoformat(),
-                "harnesses": [
-                    {
-                        "name": "goose",
-                        "classification": "shared-routing",
-                        "routing_mechanism": "resolved_model_connection",
-                        "accepted_providers": ["anthropic", "openai"],
-                        "model_name_separator": "/",
-                        "credential_channel": "model_connection",
-                        "source_sha256": "a" * 64,
-                        "gateway_protocol": "openai_compatible",
-                        "gateway_smoke_proven": True,
-                        "gateway_smoke_model": "openrouter/openai/gpt-5-mini",
-                    }
-                ],
-            }
-        )
-
-    return registry
-
-
-async def _store_gateway_rows(
-    session: AsyncSession, *aliases: str, gateway_id: str = "http://127.0.0.1:4000"
-) -> None:
-    """Store each `<provider>/<model>` alias as that provider's gateway listing, as
-    the platform catalog sync does."""
-    from ge_core.ports.model_gateway import (
-        CatalogFreshness,
-        CatalogModel,
-        ModelCatalog,
-    )
-
-    for alias in aliases:
-        provider = alias.partition("/")[0]
-        model = CatalogModel(
-            provider_model_id=alias,
-            harbor_model_name=f"openai/{alias}",
-            provider=provider,
-            display_name=alias,
-        )
-        await store_gateway_catalog(
-            session,
-            gateway_id,
-            provider,
-            ModelCatalog(
-                provider=CredentialProvider(provider),
-                credential_id=None,
-                endpoint="platform-gateway",
-                freshness=CatalogFreshness.FRESH,
-                models=(model,),
-                observed_at=datetime.now(UTC),
-                fresh_until=None,
-                stale_until=None,
-                provider_total=1,
-            ),
-        )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-@contextlib.asynccontextmanager
-async def _own_key_gateway(
-    api_app, monkeypatch: pytest.MonkeyPatch, *, listing_status: int = 200
-):
-    """The gateway set up for own keys, yielding the service that lists Anthropic from
-    its recorded reply; `listing_status=401` is Anthropic refusing a dead key."""
-    from ge_api.deps import get_model_catalogs
-    from ge_core.adapters.model_catalogs import ModelCatalogService
-    from ge_core.adapters.provider_http_catalogs import AnthropicModelsCatalog
-    from ge_core.models.model_providers import MODEL_PROVIDERS
-
-    async def accept(*args, **kwargs):
-        """Accept any key without a live check."""
-        return None
-
-    monkeypatch.setattr("ge_api.routers.settings.validate_credential_material", accept)
-    body = (
-        Path(__file__).resolve().parents[3]
-        / "packages/ge-core/tests/fixtures/anthropic-models-2026-10-22.json"
-    ).read_bytes()
-    source = AnthropicModelsCatalog(
-        MODEL_PROVIDERS["anthropic"],
-        api_app.state.services.secrets,
-        transport=httpx.AsyncClient(
-            transport=httpx.MockTransport(
-                lambda r: httpx.Response(listing_status, content=body)
-            )
-        ),
-    )
-    before = api_app.state.services
-    api_app.state.services = dataclasses.replace(
-        before,
-        settings=before.settings.model_copy(
-            update={"cheaperinference_byok_enabled": True}
-        ),
-        gateway_route_lifecycle=object(),
-    )
-    service = ModelCatalogService({"anthropic": source}, MODEL_PROVIDERS)
-    api_app.dependency_overrides[get_model_catalogs] = lambda: service
-    try:
-        yield service
-    finally:
-        api_app.dependency_overrides.pop(get_model_catalogs)
-        api_app.state.services = before
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_gateway_catalog_marks_only_expired_registrations_unavailable() -> None:
@@ -365,12 +123,6 @@ def test_gateway_page_holds_every_registration_and_openrouters_own_page() -> Non
     assert len(catalog.choices) == 532
     assert catalog.provider_total == 784
     assert catalog.truncated is True
-
-
-
-
-
-
 
 
 async def test_revoked_openrouter_credential_clears_satisfying_identity(
@@ -775,8 +527,6 @@ def test_provider_lookup_is_derived_from_the_same_cached_roster(monkeypatch) -> 
     assert provider_for_agent("not-a-harbor-agent") is None
 
 
-
-
 def test_all_harbor_imports_absent_use_the_exact_pinned_fallback(
     monkeypatch,
 ) -> None:
@@ -955,8 +705,6 @@ def test_roster_import_is_local_only_without_overwriting_process_configuration(
     assert os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] == "false"
 
 
-
-
 async def _register(
     client: httpx.AsyncClient,
     users: dict[str, str],
@@ -978,8 +726,6 @@ async def _register(
     )
     assert response.status_code == 201, response.text
     return response.json()["credential_id"]
-
-
 
 
 def test_agents_openapi_contract_is_a_page() -> None:
@@ -1010,45 +756,6 @@ def test_agents_openapi_contract_is_a_page() -> None:
         # Issue 1784: the choices whose model lists a read loads beside the preferred.
         "credential",
     }
-
-
-
-
-
-
-
-
-#: The real `agy models` output, measured against the principal's account on
-#: 2026-09-22 (ticket 462) -- 14 rows, `slug<TAB>display name`.
-_AGY_MODELS_FIXTURE = (
-    Path(__file__).resolve().parents[3]
-    / "packages/ge-core/tests/fixtures/agy-models-2026-09-22.tsv"
-)
-
-
-
-
-
-
-#: The chat proxy's real model list for a Grok subscription, recorded 2026-10-19.
-_GROK_MODELS_FIXTURE = (
-    Path(__file__).resolve().parents[3]
-    / "packages/ge-core/tests/fixtures/grok-proxy-models-2026-10-19.json"
-)
-
-
-#: The four models `muse`'s picker shows, as the sweep stores them from the recorded
-#: `/muse-code/models` body (2026-11-28).
-_MUSE_LISTED = [
-    ("muse-ember-1.0", ["minimal", "low", "medium", "high", "xhigh"], "high"),
-    ("muse-wonder-1.0", ["minimal", "low", "medium", "high", "xhigh"], "high"),
-    ("muse-spark-1.3", ["minimal", "low", "medium", "high", "xhigh"], "high"),
-    ("muse-spark-1.2", ["minimal", "low", "medium", "high", "xhigh"], "high"),
-]
-
-
-
-
 
 
 def test_every_harness_the_runner_hands_a_sign_in_file_offers_a_sign_in() -> None:
@@ -1103,10 +810,6 @@ def test_a_harness_offers_the_kinds_its_provider_row_lists(
     assert harbor_roster._credential_kinds(harness, provider) == kinds
 
 
-
-
-
-
 def test_grok_build_takes_an_xai_session_only() -> None:
     """grok-build declares no MODEL_CONNECTION; a native xAI slug signs in with a
     `grok login` session, its only vault path for now."""
@@ -1125,41 +828,6 @@ _ANTHROPIC_OAUTH_FIXTURE = (
     Path(__file__).resolve().parents[3]
     / "packages/ge-core/tests/fixtures/anthropic-v1-models-oauth-2026-09-08.json"
 )
-
-
-def _claude_http_service(handler, *, catalog_keys=None):
-    """191/192: the real Anthropic adapter over a fake transport, so caching
-    and header shape are the production path's; `catalog_keys={}` means none."""
-    from ge_core.adapters.provider_http_catalogs import AnthropicModelsCatalog
-
-    def claude_adapter(provider, secret_store, *, refresh_seconds, platform_key):
-        del secret_store
-        return AnthropicModelsCatalog(
-            provider,
-            _FakeSecretStore(),
-            refresh_seconds=refresh_seconds,
-            transport=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
-            platform_key=platform_key,
-        )
-
-    return build_model_catalog_service(
-        _NoOpenRouterGateway(),
-        secret_store=_FakeSecretStore(),
-        http_adapters={"claude-code": claude_adapter},
-        catalog_keys=(
-            {CredentialProvider.ANTHROPIC: "sk-ant-operator"}
-            if catalog_keys is None
-            else catalog_keys
-        ),
-    )
-
-
-#: Kept as the pre-192 name so existing call sites below need no edits.
-_platform_claude_service = _claude_http_service
-
-
-
-
 
 
 async def test_platform_keyed_providers_are_the_ones_holding_a_platform_key() -> None:
@@ -1196,54 +864,6 @@ async def test_platform_keyed_providers_are_the_ones_holding_a_platform_key() ->
 
     assert set(keyed.platform_keyed_provider_ids()) == {"openai", "openrouter"}
     assert unkeyed.platform_keyed_provider_ids() == ("openrouter",)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-class _RosterGateway:
-    def __init__(self, catalog) -> None:
-        self.catalog = catalog
-        self.calls = []
-
-    async def list_models(self, credential, freshness):
-        self.calls.append((credential, freshness))
-        # 193: the public row is fetched with no credential, like production.
-        return dataclasses.replace(
-            self.catalog,
-            credential_id=credential.credential_id if credential is not None else None,
-        )
-
-
-
-
 
 
 def test_pinned_provider_support_is_rederived_from_installed_harbor(
@@ -1551,12 +1171,6 @@ async def test_a_revocation_during_the_catalog_fetch_yields_an_unusable_catalog(
     assert result.choices == [] and not result.models
 
 
-
-
-
-
-
-
 async def test_several_openrouter_keys_without_a_default_offer_a_choice(
     monkeypatch,
 ) -> None:
@@ -1681,8 +1295,6 @@ async def test_several_openrouter_keys_without_a_default_offer_a_choice(
         assert choice.model_catalog.choices == ["openrouter/openai/gpt-4.1"]
 
 
-
-
 def test_roster_launch_options_degrade_with_the_definition(monkeypatch) -> None:
     """Codex (PR 387): a degraded definition skips option discovery, and a loader
     failure yields no options instead of turning `/agents` into a 500."""
@@ -1718,112 +1330,6 @@ def test_roster_launch_options_degrade_with_the_definition(monkeypatch) -> None:
 
         monkeypatch.setattr(agents_service, "user_facing_launch_options", loader_fails)
         assert agents_service._launch_options(healthy) == []
-
-
-
-
-
-
-async def _catalog_releases(
-    session: AsyncSession, harness: str, rows, *, source: str = "npm"
-) -> None:
-    """Insert catalog rows with release dates and optional withdrawal."""
-    from ge_api.db.tables.harness_releases import HarnessReleaseRow
-
-    now = datetime.now(UTC)
-    for version, days_old, withdrawn in rows:
-        session.add(
-            HarnessReleaseRow(
-                harness=harness,
-                version=version,
-                published_at=now - timedelta(days=days_old),
-                source=source,
-                first_seen_at=now,
-                last_seen_at=now,
-                withdrawn_at=now if withdrawn else None,
-            )
-        )
-    await session.flush()
-
-
-def _enable_harness_versions(api_app) -> None:
-    """Expose the release catalog through the fixture's roster."""
-    services = api_app.state.services
-    api_app.state.services = dataclasses.replace(
-        services,
-        settings=services.settings.model_copy(
-            update={"harness_versions_enabled": True}
-        ),
-    )
-
-
-async def _roster_items(client: httpx.AsyncClient, user_id: str) -> dict[str, dict]:
-    response = await client.get("/agents", headers=as_user(user_id))
-    assert response.status_code == 200, response.text
-    return {row["name"]: row for row in response.json()["items"]}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-#: `codex debug models` from codex-cli 0.159.2 against the principal's
-#: subscription (2026-09-30), trimmed to the fields the reader parses.
-_CODEX_CLI_MODELS = json.loads(
-    (
-        Path(__file__).resolve().parents[3]
-        / "packages/ge-core/tests/fixtures/codex-debug-models-0.159.2.json"
-    ).read_text()
-)
-
-
-async def _register_codex_key_and_subscription(
-    client: httpx.AsyncClient, users: dict[str, str]
-) -> tuple[str, str]:
-    subscription = await _register(
-        client,
-        users,
-        provider="openai",
-        kind="oauth_subscription",
-        label="main_sub",
-        secret=json.dumps(
-            {
-                "tokens": {
-                    "access_token": "eyJhbGciOiJSUzI1NiJ9.payload.signature",
-                    "refresh_token": "rt_" + "Wx5pQr8" * 6,
-                }
-            }
-        ),
-    )
-    key = await _register(
-        client,
-        users,
-        provider="openai",
-        kind="api_key",
-        label="openai_api_key",
-        secret="sk-proj-" + "A1b2C3d" * 7,
-    )
-    return subscription, key
-
-
-def _codex_cli_listed() -> list[str]:
-    return [m["slug"] for m in _CODEX_CLI_MODELS["models"] if m["visibility"] == "list"]
-
-
 
 
 def test_the_api_refreshes_provider_model_lists_on_the_shared_window() -> None:

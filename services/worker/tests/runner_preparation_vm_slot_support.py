@@ -1,20 +1,14 @@
 """A resumed no-VM preparation hold reacquires the shared durable VM ceiling."""
 
-import asyncio
 from dataclasses import replace
-from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import pytest
-import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from test_durability import FakeRunner, make_service
 from runner_preparation_capacity_recovery_support import _held_handle
+from test_durability import FakeRunner, make_service
 
-from ge_api.db.tables import JobSubmission, RunnerHandle, RunnerPreparationPolicy
+from ge_api.db.tables import JobSubmission
 from ge_api.services.runner_handles import PostgresHandleStore
-from ge_api.testing import HANG_GUARD_S
 from ge_core.gcp_batch.handle import GcpBatchHandle
 from ge_core.ports.runner import RunStatus
 from ge_core.runner_images import (
@@ -69,24 +63,6 @@ async def _rows(factory, *, quota=False):
         await session.commit()
         assert await admission.admit() == [ids[2]]
     return ids
-
-
-async def _cleanup(factory, ids):
-    """Remove only committed rows this physical transaction test owns."""
-    async with factory() as session:
-        await session.execute(
-            sa.delete(RunnerHandle).where(RunnerHandle.job_id.in_(ids))
-        )
-        await session.execute(
-            sa.delete(JobSubmission).where(JobSubmission.job_id.in_(ids))
-        )
-        await session.execute(
-            sa.delete(RunnerPreparationPolicy).where(
-                RunnerPreparationPolicy.deployment == "local",
-                RunnerPreparationPolicy.environment == "gcpbatch",
-            )
-        )
-        await session.commit()
 
 
 class PhaseCapacityAdapter:
@@ -160,21 +136,3 @@ def _service(factory, creates, *, crash=True):
 
     service._runner_status = phase_status
     return service
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -194,11 +193,3 @@ async def replacement_trial(evidence):
         )
         await session.commit()
         evidence.trial_id = trial_id
-
-
-async def stop_tasks(tasks):
-    """Cancel and drain concurrent work before its database sessions close."""
-    for task in tasks:
-        if not task.done():
-            task.cancel()
-    await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), 5)

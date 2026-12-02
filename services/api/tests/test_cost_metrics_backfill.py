@@ -7,15 +7,11 @@ from pathlib import Path
 from uuid import UUID
 
 from ge_api.cli import build_parser
-from ge_api.db.tables import CostAttribution, Trial
-from ge_api.services.cost_metrics_backfill import backfill_cost_metrics
-from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
+from ge_api.db.tables import Trial
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import CostMeasurementSource
 
 COSTED_ID = UUID("11111111-2222-4333-8444-555555555555")
-NO_COST_ID = UUID("66666666-7777-4888-8999-000000000000")
-PRESERVED_TOKENS_ID = UUID("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
 
 
 async def test_cache_write_backfill_command_forwards_its_options(
@@ -113,82 +109,3 @@ def _trial(trial_id: UUID, trial_dir: Path) -> Trial:
         credential_source=CredentialSource.UNKNOWN,
         harbor_payload={},
     )
-
-
-
-
-
-
-def _write_summary(key: str, written: int) -> dict[str, object]:
-    """One retained trajectory carrying the sealed write total *key* names."""
-    return {
-        "total_trajectories": 1,
-        "trajectories": [
-            {"name": "agent", "metrics": {"extra": {key: written}}},
-        ],
-    }
-
-
-def _silent_summary() -> dict[str, object]:
-    """A retained trajectory that reports tokens but no cache-write total."""
-    return {
-        "total_trajectories": 1,
-        "trajectories": [{"name": "agent", "metrics": {"total_prompt_tokens": 10}}],
-    }
-
-
-def _cost_trial(
-    trial_id: UUID,
-    tmp_path: Path,
-    *,
-    summary: dict[str, object] | None,
-    n_input: int = 5000,
-    n_cache: int = 1000,
-) -> Trial:
-    """A trial whose retained summary is what ingestion stores, when it has one."""
-    trial = _trial(trial_id, tmp_path / trial_id.hex)
-    trial.n_input_tokens = n_input
-    trial.n_cache_tokens = n_cache
-    trial.n_output_tokens = 20
-    if summary is not None:
-        trial.harbor_payload = {RETAINED_METRICS_KEY: summary}
-    return trial
-
-
-def _attribution(trial: Trial, *, writes: int | None = None) -> CostAttribution:
-    """A cost row for *trial*; *writes* is None when the column is still unknown."""
-    return CostAttribution(
-        trial_id=trial.trial_id,
-        n_input_tokens=trial.n_input_tokens,
-        n_cache_tokens=trial.n_cache_tokens,
-        n_output_tokens=trial.n_output_tokens,
-        n_cache_write_tokens=writes,
-        credential_source=CredentialSource.UNKNOWN,
-    )
-
-
-SYNC_ID = UUID("12121212-3434-4545-8678-909090909090")
-NULL_CODEX_ID = UUID("00000000-0000-4000-8000-000000000001")
-NULL_CLAUDE_ID = UUID("00000000-0000-4000-8000-000000000002")
-PRESERVED_WRITES_ID = UUID("00000000-0000-4000-8000-000000000003")
-SILENT_ID = UUID("00000000-0000-4000-8000-000000000004")
-NO_SUMMARY_ID = UUID("00000000-0000-4000-8000-000000000005")
-OVER_ID = UUID("00000000-0000-4000-8000-000000000006")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

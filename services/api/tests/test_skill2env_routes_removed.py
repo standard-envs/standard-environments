@@ -4,8 +4,6 @@ from pathlib import Path
 
 import pytest
 
-from ge_api.testing import as_user
-
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -21,7 +19,3 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 def test_removed_skill2env_api_module_is_not_restored(path):
     """The routes, service, plugin and schemas left together and stay deleted."""
     assert not (REPO_ROOT / path).exists()
-
-
-
-

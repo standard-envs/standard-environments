@@ -1,27 +1,14 @@
 """Bulk instruction preflight authorizes first and verifies bounded working sets."""
 
 import json
-from collections import Counter
-from time import perf_counter
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from prompt_workspace_helpers import _linked
 from test_repo_imports_api import repo as repo  # noqa: F401
-from test_repo_imports_api import task_folder
-from repo_sources_api_support import OWNER, STRANGER
 
-from ge_api.db.tables import CustomBenchmarkTask, Task, TaskDraft
-from ge_api.services import prompt_task_listing
+from ge_api.db.tables import CustomBenchmarkTask, Task
 from ge_api.services import prompt_workspaces as workspace
-from ge_api.services.task_tree import TaskTreeNotFound, read_visible_task_manifests
-from ge_api.testing import as_user, drain_score_queue
-from ge_core.bundle import bundle_entries
-from ge_core.layer_manifest import digest_bytes
-from ge_core.models.task import TaskVisibility
-from ge_core.ports.identity import Principal, Role
-from ge_core.secret_scan import MAX_TASK_TOML_BYTES
 
 
 async def members(session, benchmark):
@@ -34,28 +21,6 @@ async def members(session, benchmark):
             .order_by(CustomBenchmarkTask.ordinal)
         )
     )
-
-
-async def no_match(client, benchmark, tasks):
-    """Exercise the real bulk endpoint without creating unrelated draft work."""
-    return await client.post(
-        f"/custom-benchmarks/{benchmark}/prompts/instructions",
-        headers=as_user(OWNER),
-        json={
-            "op": "replace",
-            "task_ids": [str(task.task_id) for task in tasks],
-            "old": "A missing exact sentence for preflight measurement.",
-            "new": "Replacement.",
-        },
-    )
-
-
-
-
-
-
-
-
 
 
 async def test_bulk_root_cache_preserves_harbor_tree_variants(bundle_storage):

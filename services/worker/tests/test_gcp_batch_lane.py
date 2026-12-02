@@ -5,10 +5,8 @@ from __future__ import annotations
 from uuid import uuid4
 
 from ge_api.db.tables.jobs import JobSubmission
-from ge_core.ports.runner import RunHandle, RunStatus
-from ge_worker import store
-from ge_worker.service import apply_provider_metadata
-from ge_worker.testing import claim, drive, synthetic_preparation_identity
+from ge_core.ports.runner import RunStatus
+from ge_worker.testing import synthetic_preparation_identity
 
 
 async def _enqueue(session, environment: str) -> JobSubmission:
@@ -31,32 +29,6 @@ async def _enqueue(session, environment: str) -> JobSubmission:
     session.add(job)
     await session.commit()
     return job
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 async def test_lane_reconcile_lists_only_live_jobs_and_looks_up_known_lazily(
@@ -253,7 +225,3 @@ async def test_legacy_runner_without_live_only_still_receives_iterable_known() -
     await service._maybe_reconcile_remote_lanes(_Session())  # type: ignore[arg-type]
 
     assert seen == [[known_id]]
-
-
-
-

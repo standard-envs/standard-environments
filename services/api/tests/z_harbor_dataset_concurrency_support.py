@@ -49,26 +49,20 @@ every private-registration proof below depends on the catalog not owning it.
 
 from __future__ import annotations
 
-import asyncio
 import shutil
 import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Protocol
 from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
 from harbor_dataset_test_support import (
     COMPONENT_SLUG,
-    PRIVATE_SLUG,
-    admin_principal,
     create_second_database,
     insert_reviewed_component,
-    valid_storage,
     validated_import,
-    write_private_app_fixture,
     write_renamed_private_app_fixture,
     write_unique_fixture,
 )
@@ -81,45 +75,20 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from ge_api.db.tables import (
-    CanonicalDatasetPublication,
-    CanonicalDatasetTask,
     CatalogApp,
-    DatasetPrivateApp,
     User,
 )
 from ge_api.services.harbor_dataset_import import ValidatedDatasetImport
 from ge_api.services.harbor_dataset_publish import (
-    PostgresDatasetPublisher,
-    PublicationPrecheck,
     SessionScope,
-    UploadedDataset,
 )
 from ge_core.models.catalog import SecurityReviewState
-from ge_core.ports.identity import Principal, Role
-from ge_core.ports.storage import ObjectStorage
+from ge_core.ports.identity import Role
 
 RACE_ADMIN_ID = "dev-race-admin"
 
-#: A hung race is a failed race. `asyncio.Barrier` waits forever by default, so
-#: a publisher that refuses before reaching it would otherwise park the suite
-#: rather than fail it.
-RACE_TIMEOUT_SECONDS = 60.0
 
 Counter = Callable[[ValidatedDatasetImport], Awaitable[int]]
-
-
-class PrivateCounter(Protocol):
-    """What a test names when it wants private app rows counted.
-
-    A protocol rather than a `Callable` alias because the count is scoped by
-    keyword and `Callable` cannot express keyword-only parameters -- the
-    alias would have had to be `Callable[..., ...]`, which types the one
-    thing a caller can get wrong as `Any`.
-    """
-
-    async def __call__(
-        self, *, manifest_digests: tuple[str, ...], slug: str | None = None
-    ) -> int: ...
 
 
 def committed_session_scope(engine: AsyncEngine) -> SessionScope:
@@ -143,41 +112,6 @@ def committed_session_scope(engine: AsyncEngine) -> SessionScope:
                 raise
 
     return scope
-
-
-class BarrieredPublisher(PostgresDatasetPublisher):
-    """The real publisher, held at the door of its publication transaction.
-
-    The barrier is placed after `upload` rather than after `precheck` because
-    the upload is the long half: releasing both racers before it would let one
-    finish uploading, publish, and commit while the other was still writing
-    bytes, and the contention under test would never happen.
-    """
-
-    def __init__(
-        self,
-        *,
-        barrier: asyncio.Barrier,
-        principal: Principal,
-        storage: ObjectStorage,
-        session_scope: SessionScope,
-    ) -> None:
-        super().__init__(
-            principal=principal,
-            storage=storage,
-            session_scope=session_scope,
-            allow_legacy_unclassified=True,
-        )
-        self._barrier = barrier
-
-    async def upload(
-        self,
-        validated: ValidatedDatasetImport,
-        precheck: PublicationPrecheck,
-    ) -> UploadedDataset:
-        uploaded = await super().upload(validated, precheck)
-        await self._barrier.wait()
-        return uploaded
 
 
 @pytest.fixture(scope="session")
@@ -246,36 +180,6 @@ async def race_admin(race_engines: tuple[AsyncEngine, AsyncEngine]) -> str:
 
 
 @pytest.fixture
-def race_storage() -> ObjectStorage:
-    """One CAS shared by both racers.
-
-    Shared on purpose: the writes are content-addressed, so two publishers
-    uploading the same dataset land the same bytes at the same addresses, and
-    a store that could not take that concurrently would be the bug.
-    """
-    return valid_storage()
-
-
-@pytest.fixture
-async def concurrent_publishers(
-    race_engines: tuple[AsyncEngine, AsyncEngine],
-    race_admin: str,
-    race_storage: ObjectStorage,
-) -> tuple[BarrieredPublisher, BarrieredPublisher]:
-    barrier = asyncio.Barrier(2)
-
-    def build(engine: AsyncEngine) -> BarrieredPublisher:
-        return BarrieredPublisher(
-            barrier=barrier,
-            principal=admin_principal(race_admin),
-            storage=race_storage,
-            session_scope=committed_session_scope(engine),
-        )
-
-    return build(race_engines[0]), build(race_engines[1])
-
-
-@pytest.fixture
 def race_suffix() -> str:
     """The identity nobody else owns, in this database or any other run."""
     return uuid4().hex[:12]
@@ -285,30 +189,6 @@ def race_suffix() -> str:
 async def canonical_import(tmp_path: Path, race_suffix: str) -> ValidatedDatasetImport:
     fixture = write_unique_fixture(tmp_path / "dataset", race_suffix)
     return await validated_import(fixture, tmp_path / "keep")
-
-
-@pytest.fixture
-async def conflicting_imports(
-    tmp_path: Path, race_suffix: str
-) -> tuple[ValidatedDatasetImport, ValidatedDatasetImport]:
-    """Two conversions claiming one canonical identity with different bytes.
-
-    Same name, version, and source revision; a different description, so a
-    different manifest digest. That is the collision `uq_canonical_dataset_
-    identity` names and the one a classifier reading only `manifest_digest`
-    equality would mistake for a duplicate.
-    """
-    first = write_unique_fixture(tmp_path / "first", race_suffix)
-    second = write_unique_fixture(
-        tmp_path / "second",
-        race_suffix,
-        description="A second conversion of the same upstream revision.",
-    )
-    assert first.manifest_digest != second.manifest_digest
-    return (
-        await validated_import(first, tmp_path / "keep-first"),
-        await validated_import(second, tmp_path / "keep-second"),
-    )
 
 
 @pytest.fixture
@@ -377,99 +257,6 @@ async def canonical_private_app_import(
     return await validated_import(fixture, tmp_path / "keep-private")
 
 
-@pytest.fixture
-async def disjoint_private_imports(
-    tmp_path: Path, race_catalog: None
-) -> tuple[ValidatedDatasetImport, ValidatedDatasetImport]:
-    """Two unrelated datasets that each declare the same private app.
-
-    Different dataset names and different task identities, so the only keys
-    they share are the two `ge:component:` locks -- which is the whole point.
-    116-D5 says a private slug may be registered by any number of datasets
-    because it is not in the shared catalog at all, and that claim is about
-    what two connections do at the same moment, so it is settled by a race
-    rather than by two sequential publications on one session.
-    """
-    first = write_renamed_private_app_fixture(
-        tmp_path / "disjoint-first", uuid4().hex[:12]
-    )
-    second = write_renamed_private_app_fixture(
-        tmp_path / "disjoint-second", uuid4().hex[:12]
-    )
-    assert first.manifest_digest != second.manifest_digest
-    return (
-        await validated_import(first, tmp_path / "keep-disjoint-first"),
-        await validated_import(second, tmp_path / "keep-disjoint-second"),
-    )
-
-
-@pytest.fixture
-async def conflicting_private_imports(
-    tmp_path: Path, race_suffix: str, race_catalog: None
-) -> tuple[ValidatedDatasetImport, ValidatedDatasetImport]:
-    """Two conversions of one two-app dataset, differing only in description.
-
-    The same collision `conflicting_imports` stages, with a private app in
-    the set: same four-part identity, different manifest bytes. A classifier
-    that mistook it for a duplicate would leave the identity pointing at
-    bytes it does not describe, and one that let both through would leave two
-    private aggregates under one identity.
-    """
-    first = write_unique_fixture(
-        tmp_path / "conflict-first",
-        race_suffix,
-        base=write_private_app_fixture,
-    )
-    second = write_unique_fixture(
-        tmp_path / "conflict-second",
-        race_suffix,
-        description="A second conversion of the same two-app revision.",
-        base=write_private_app_fixture,
-    )
-    assert first.manifest_digest != second.manifest_digest
-    return (
-        await validated_import(first, tmp_path / "keep-conflict-first"),
-        await validated_import(second, tmp_path / "keep-conflict-second"),
-    )
-
-
-@pytest.fixture
-def committed_private_app_count(
-    race_engines: tuple[AsyncEngine, AsyncEngine],
-) -> PrivateCounter:
-    """Private app rows visible on a session neither racer ever used.
-
-    The engine is shared with the first racer; the session and its connection
-    are not. `race_engines` uses `NullPool`, so every session opens its own
-    backend and this count can only ever see committed rows.
-
-    Scoped by the manifest digests of the publications under test rather than
-    counted over the whole table: this database is never dropped and a
-    repeated run appends, so a whole-table census of one slug would report
-    the sum of every run that ever raced here.
-    """
-    factory = async_sessionmaker(race_engines[0], expire_on_commit=False)
-
-    async def count(
-        *, manifest_digests: tuple[str, ...], slug: str | None = None
-    ) -> int:
-        statement = (
-            sa.select(sa.func.count())
-            .select_from(DatasetPrivateApp)
-            .join(
-                CanonicalDatasetPublication,
-                CanonicalDatasetPublication.dataset_id == DatasetPrivateApp.dataset_id,
-            )
-            .where(CanonicalDatasetPublication.manifest_digest.in_(manifest_digests))
-        )
-        if slug is not None:
-            statement = statement.where(DatasetPrivateApp.app_slug == slug)
-        async with factory() as session:
-            return (await session.scalar(statement)) or 0
-
-    return count
-
-
 def _identity(validated: ValidatedDatasetImport) -> tuple[str, str, str, str]:
     dataset = validated.manifest.dataset
     return (
@@ -478,81 +265,3 @@ def _identity(validated: ValidatedDatasetImport) -> tuple[str, str, str, str]:
         dataset.source_revision.kind,
         dataset.source_revision.value,
     )
-
-
-@pytest.fixture
-def committed_identity_count(
-    race_engines: tuple[AsyncEngine, AsyncEngine],
-) -> Counter:
-    """Publications visible on a session neither racer ever used.
-
-    A count read through one of the racers' own sessions would see that
-    session's uncommitted work; this one can only ever see what actually
-    committed. It shares an *engine* with the first racer, which is safe
-    because `race_engines` uses `NullPool`: every session opens its own
-    backend connection, so nothing is inherited from the racer that engine
-    also serves.
-    """
-    factory = async_sessionmaker(race_engines[0], expire_on_commit=False)
-
-    async def count(validated: ValidatedDatasetImport) -> int:
-        name, version, revision_kind, revision_value = _identity(validated)
-        async with factory() as session:
-            return (
-                await session.scalar(
-                    sa.select(sa.func.count())
-                    .select_from(CanonicalDatasetPublication)
-                    .where(
-                        CanonicalDatasetPublication.name == name,
-                        CanonicalDatasetPublication.version == version,
-                        CanonicalDatasetPublication.source_revision_kind
-                        == revision_kind,
-                        CanonicalDatasetPublication.source_revision_value
-                        == revision_value,
-                    )
-                )
-            ) or 0
-
-    return count
-
-
-@pytest.fixture
-def committed_membership_count(
-    race_engines: tuple[AsyncEngine, AsyncEngine],
-) -> Counter:
-    factory = async_sessionmaker(race_engines[0], expire_on_commit=False)
-
-    async def count(validated: ValidatedDatasetImport) -> int:
-        name, version, revision_kind, revision_value = _identity(validated)
-        async with factory() as session:
-            return (
-                await session.scalar(
-                    sa.select(sa.func.count())
-                    .select_from(CanonicalDatasetTask)
-                    .join(
-                        CanonicalDatasetPublication,
-                        CanonicalDatasetPublication.dataset_id
-                        == CanonicalDatasetTask.dataset_id,
-                    )
-                    .where(
-                        CanonicalDatasetPublication.name == name,
-                        CanonicalDatasetPublication.version == version,
-                        CanonicalDatasetPublication.source_revision_kind
-                        == revision_kind,
-                        CanonicalDatasetPublication.source_revision_value
-                        == revision_value,
-                    )
-                )
-            ) or 0
-
-    return count
-
-
-
-
-
-
-
-
-
-

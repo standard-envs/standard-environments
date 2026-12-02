@@ -3,10 +3,8 @@ CLI's recorded behavior in a fake binary, and write each sign-in's entry."""
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import json
-import logging
 import shlex
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -14,24 +12,19 @@ from uuid import UUID
 
 import httpx
 import pytest
-import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import HarnessReleaseRow, User, UserCredential
-from ge_api.services.credentials import register_credential, revoke_credential
+from ge_api.db.tables import HarnessReleaseRow, User
+from ge_api.services.credentials import register_credential
 from ge_api.services.user_cli_models import (
-    claim_listings,
-    read_listing,
     request_listing,
 )
 from ge_core.adapters.local_secrets import LocalFileSecretStore
-from ge_core.cli_listing import ListingResult
 from ge_core.credentials.oauth_refresh import jwt_expiry
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.user import Role
 from ge_worker.cli_model_listing import (
     ListingDeps,
-    run_listing_sweep,
 )
 
 FIXTURES = (
@@ -153,17 +146,6 @@ async def http():
         yield client
 
 
-def _failure_lines(caplog, credential_id: UUID) -> list[str]:
-    """The sweep's WARNING lines that name this credential."""
-    return [
-        record.getMessage()
-        for record in caplog.records
-        if record.name == "ge_worker.cli_model_listing"
-        and record.levelno == logging.WARNING
-        and str(credential_id) in record.getMessage()
-    ]
-
-
 def _deps(isolated_engine, store, tmp_path, install, http) -> ListingDeps:
     """The sweep's dependencies over the test database, with `install` as the CLI."""
     return ListingDeps(
@@ -235,49 +217,6 @@ async def _agy(sessions, store, *, secret: str = AGY_TOKEN, **kwargs) -> UUID:
     )
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def _revoke_after_listing(
-    monkeypatch, sessions, store, credential_id: UUID
-) -> list[ListingResult]:
-    """Revoke `credential_id` once its listing returns and before the sweep writes;
-    the list collects what each listing returned."""
-    from ge_worker import cli_model_listing
-
-    listed = cli_model_listing._list
-    results: list[ListingResult] = []
-
-    async def revoking(*args) -> ListingResult:
-        """Run the listing, then revoke its sign-in before the sweep writes it."""
-        results.append(await listed(*args))
-        async with sessions() as session, session.begin():
-            await revoke_credential(
-                session, credential_id=credential_id, user_id="lister"
-            )
-        return results[-1]
-
-    monkeypatch.setattr(cli_model_listing, "_list", revoking)
-    return results
-
-
-
-
-
-
 async def _catalog(session, harness: str, version: str) -> None:
     """Catalog `harness` `version` as published a day ago, so reads resolve it."""
     published = datetime.now(UTC) - timedelta(days=1)
@@ -294,34 +233,6 @@ async def _catalog(session, harness: str, version: str) -> None:
     await session.flush()
 
 
-
-
-
-
-def _failing_agy(tmp_path: Path, *, listing: str) -> FakeCli:
-    """agy that refuses the `dead` sign-in as signed out, fails the `other` one with an
-    error that is not a refusal, and runs `listing` for every remaining sign-in."""
-    token = '"$HOME/.gemini/antigravity-cli/antigravity-oauth-token"'
-    stderr = shlex.quote(str(FIXTURES / "agy-1.2.14-models-signed-out.stderr"))
-    return FakeCli(
-        tmp_path,
-        f"grep -q dead-a-real {token} && {{ cat {stderr} >&2; exit 1; }}\n"
-        f"grep -q other-a-real {token} && {{ echo 'agy: failed' >&2; exit 1; }}\n"
-        f"{listing}",
-        "1.2.14",
-    )
-
-
-
-
-
-
-
-
-
-
-
-
 def test_listing_requests_have_no_periodic_housekeeping_schedule() -> None:
     """Committed requests wake the consumer rather than a thirty-second Schedule."""
     from ge_worker.schedules import housekeeping
@@ -330,49 +241,3 @@ def test_listing_requests_have_no_periodic_housekeeping_schedule() -> None:
     rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
     assert "cli-model-listing" not in rows
     assert all(row.method != "list_cli_models" for row in rows.values())
-
-
-
-
-
-
-def _codex_expiring(refresh_token: str = "rt-seeded", *, seconds: int = 600) -> str:
-    """A codex auth.json whose access token expires within the refresh lead."""
-    auth = json.loads(_codex_auth(refresh_token))
-    exp = int(datetime.now(UTC).timestamp()) + seconds
-    auth["tokens"]["access_token"] = _jwt(exp)
-    return json.dumps(auth)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

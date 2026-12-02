@@ -29,14 +29,10 @@ import shutil
 import signal
 import subprocess
 from contextlib import suppress
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-import sqlalchemy as sa
-from sqlalchemy.exc import DBAPIError, IntegrityError
 
-from ge_api.db.tables import EnvironmentImage, ImageBuildSpec, ImageBuildSpecMcp
 from ge_api.services import image_compose as image_compose_module
 from ge_api.services.image_compose import (
     ComposeCancelled,
@@ -45,7 +41,6 @@ from ge_api.services.image_compose import (
     compose_build_spec,
     compose_image,
     fetch_git_component,
-    record_composition,
     render_dockerfile,
     render_env_file,
     render_manifest,
@@ -76,9 +71,7 @@ from ge_api.services.images import ResolvedImage
 from ge_core.models.catalog import (
     ImageBuildStatus,
     ImageDigestSource,
-    ImageOrigin,
     McpSourceKind,
-    SecurityReviewState,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -1015,35 +1008,9 @@ def test_the_staged_context_generates_the_dispatcher_files(tmp_path: Path) -> No
 # --------------------------------------------------------------------------
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # --------------------------------------------------------------------------
 # R32: published AND reviewed, both, never either
 # --------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 # --------------------------------------------------------------------------

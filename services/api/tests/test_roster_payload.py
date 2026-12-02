@@ -134,5 +134,3 @@ def test_catalogs_without_models_are_left_alone() -> None:
     assert shared_models == {}
     assert rewritten[0].model_catalog.models_ref is None
     assert json.loads(rewritten[0].model_dump_json())["model_catalog"]["models"] == []
-
-

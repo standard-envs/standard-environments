@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import builtins
-import dataclasses
 import errno
 import importlib
 import json
@@ -17,43 +16,13 @@ from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from types import ModuleType
 from typing import Any
-from uuid import UUID
 
 import pytest
-import requests
-import sqlalchemy as sa
 
 # Re-exported in the redundant-alias form (`x as x`) so a test parameter of the
 # same name does not read as a redefinition of the import it resolves against.
 from harbor_dataset_test_support import (
-    COMPONENT_SLUG,
     PRIVATE_AGGREGATE_TABLES,
-    PRIVATE_SLUG,
-    BlockingVerifiedStorage,
-    CanonicalFixture,
-    FailingStorage,
-    ForgetfulStorage,
-    LockRecorder,
-    PublisherFactory,
-    RecordingStorage,
-    ReviewedComponent,
-    WrongReceiptStorage,
-    admin_principal,
-    canonical_publication_count,
-    import_attempt_rows,
-    imported_task_count,
-    insert_reviewed_component,
-    private_app_count,
-    publisher_for_session,
-    read_canonical_projection,
-    seed_legacy_dataset,
-    seed_open_new_task_draft,
-    session_scope_for,
-    snapshot_private_rows,
-    snapshot_publication_rows,
-    valid_storage,
-    write_base_fixture,
-    write_redescribed_fixture,
 )
 from harbor_dataset_test_support import canonical_app_fixture as canonical_app_fixture
 from harbor_dataset_test_support import canonical_app_import as canonical_app_import
@@ -94,7 +63,6 @@ from harbor_dataset_test_support import (
     reviewed_private_fixture_catalog as reviewed_private_fixture_catalog,
 )
 from harbor_dataset_test_support import snapshot_parent as snapshot_parent
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     Base,
@@ -103,31 +71,17 @@ from ge_api.db.tables import (
     CanonicalDatasetTask,
     Dataset,
     ImportAttempt,
-    TaskTaxonomyTerm,
     ValidityGateResult,
 )
 from ge_api.db.tables import Task as TaskRow
-from ge_api.services import harbor_dataset_publish as publisher_module
-from ge_api.services.bundles import IngestResult, harbor_content_digest, parse_bundle
+from ge_api.services.bundles import harbor_content_digest, parse_bundle
 from ge_api.services.harbor_dataset_curate import (
     MANIFEST_NAME,
     write_manifest,
     write_object,
 )
 from ge_api.services.harbor_dataset_import import (
-    AppRecord,
-    DatasetIdentity,
-    HarborDatasetImporter,
     ImportLimits,
-    LocalManifestReader,
-    ManifestLocation,
-    ValidatedDatasetImport,
-)
-from ge_api.services.harbor_dataset_publish import (
-    PostgresDatasetPublisher,
-    PublicationPrecheck,
-    PublicationRefused,
-    UploadedDataset,
 )
 from ge_api.services.image_spec import directory_digest
 from ge_core.layer_manifest import (
@@ -135,16 +89,7 @@ from ge_core.layer_manifest import (
     digest_bytes,
     encode_layer_manifest,
 )
-from ge_core.models.catalog import SecurityReviewState
 from ge_core.ports.identity import Principal, Role
-from ge_core.ports.storage import ObjectStorage
-from ge_core.task_taxonomy import (
-    OPENROUTER_JEV_MODEL,
-    OPENROUTER_TAXONOMY_PROVIDER,
-    TAXONOMY_CLASSIFIER_VERSION,
-    TAXONOMY_REGISTRY,
-    TAXONOMY_REPORT_FORMAT,
-)
 
 MODULE_NAME = "ge_api.services.harbor_dataset_import"
 DATASET_ROOT = Path(__file__).parent / "data/harbor-dataset-v1"
@@ -1176,20 +1121,6 @@ def forbid_imports(modules: set[str]) -> Iterator[None]:
         builtins.__import__ = real_import
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 async def test_authorization_happens_before_opening_dataset_root(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1643,24 +1574,6 @@ async def test_cleanup_errors_are_not_silently_ignored(
 # the store says it holds is what the manifest declared.
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def test_publication_modules_import_without_source_adapter() -> None:
     """The guard the end-to-end test cannot make: module-level imports.
 
@@ -1732,162 +1645,6 @@ _PUBLICATION_ROW_TABLES: tuple[type[Any], ...] = (
 )
 
 
-async def _row_totals(session: AsyncSession) -> dict[str, int]:
-    """One count per table a publication can leave a row in, whoever wrote it.
-
-    Compared as a *delta* rather than against zero because the claim is about
-    what this operation left behind, and an absolute count quietly also
-    asserts that the whole database started empty -- a much larger claim,
-    owned by no test, and the one that broke when committed rows first
-    appeared in this suite.
-
-    The tables counted are whatever `_PUBLICATION_ROW_TABLES` holds, and that
-    tuple is not complete by construction -- it is complete *by rule*, and the
-    rule is the one stated beside it and enforced against `Base.metadata` by
-    `test_the_row_census_is_derived_from_the_schema`: the publication's
-    foreign-key closure plus the parent and siblings it writes but does not
-    own. Saying so matters, because "every table a publication touches" is a
-    claim no reading of this function can check and the pin is the only thing
-    standing behind it.
-
-    M2 counted two tables. M3's private app, its tools, its credentials, its
-    component binding, and its durable attempt would all have survived a
-    rollback proof that still counted only publications and tasks, and the
-    same was already true of the membership, the component binding, the
-    legacy `datasets` row, and the validity-gate row. `import_attempts` is in
-    the census with the same meaning as the rest: on a path that *raised*,
-    nothing is a terminal outcome and no receipt may exist either.
-    """
-    return {
-        table.__tablename__: (
-            await session.scalar(sa.select(sa.func.count()).select_from(table))
-        )
-        or 0
-        for table in _PUBLICATION_ROW_TABLES
-    }
-
-
-class BlockingPublicationPublisher(PostgresDatasetPublisher):
-    """The real publisher, parked inside its one publication transaction.
-
-    Subclassed rather than monkeypatched so the barrier sits exactly where the
-    claim is. Everything -- the indexed tasks, the legacy projection, the
-    publication, its membership -- is written and flushed, the deferred
-    triggers have already run, and nothing has committed. A caller cancelled
-    at that point is the worst moment there is, and it must still leave no row.
-    """
-
-    def __init__(self, *, session: AsyncSession, admin_user_id: str) -> None:
-        super().__init__(
-            principal=admin_principal(admin_user_id),
-            storage=valid_storage(),
-            session_scope=session_scope_for(session),
-            allow_legacy_unclassified=True,
-        )
-        self._session = session
-        self.after_first_flush = asyncio.Event()
-        self.release = asyncio.Event()
-        #: What `transaction_open()` reports while the transaction is still
-        #: open. Recorded so the reading taken during cleanup is known to be a
-        #: distinction the probe can actually make, rather than a constant.
-        self.open_at_flush = False
-
-    async def _publish_locked(
-        self,
-        session: AsyncSession,
-        validated: ValidatedDatasetImport,
-        uploaded: UploadedDataset,
-        precheck: PublicationPrecheck,
-    ) -> UUID:
-        dataset_id = await super()._publish_locked(
-            session, validated, uploaded, precheck
-        )
-        self.open_at_flush = self.transaction_open()
-        self.after_first_flush.set()
-        await self.release.wait()
-        return dataset_id
-
-    async def committed_rows(self) -> int:
-        """Publications visible on this publisher's own session.
-
-        Read back through the session the cancelled transaction ran on, so a
-        savepoint that was never rolled back would still be counted here. The
-        caller compares two readings rather than one against zero.
-        """
-        return await canonical_publication_count(self._session)
-
-    def transaction_open(self) -> bool:
-        """Whether the publication transaction is still in progress.
-
-        Sampled from inside the importer's cleanup, which is the only way to
-        assert an *ordering* rather than an end state: rows that are absent
-        afterwards are equally absent whether the rollback happened before the
-        snapshots were removed or after.
-        """
-        return self._session.in_nested_transaction()
-
-
-@pytest.fixture
-def blocking_publisher(
-    session: AsyncSession, users: dict[str, str]
-) -> BlockingPublicationPublisher:
-    return BlockingPublicationPublisher(session=session, admin_user_id=users["admin"])
-
-
-@pytest.fixture
-def blocking_importer(
-    blocking_publisher: BlockingPublicationPublisher,
-    snapshot_parent: Path,
-    users: dict[str, str],
-) -> HarborDatasetImporter:
-    """The real M1 importer over a publisher that parks mid-transaction."""
-    return HarborDatasetImporter(
-        principal=admin_principal(users["admin"]),
-        reader=LocalManifestReader(),
-        publisher=blocking_publisher,
-        limits=ImportLimits(),
-        snapshot_parent=snapshot_parent,
-    )
-
-
-@pytest.fixture
-def conflicting_canonical_location(tmp_path: Path) -> tuple[ManifestLocation, str]:
-    fixture = write_redescribed_fixture(
-        tmp_path / "dataset-conflict",
-        "Reconverted from the same upstream revision by a later run.",
-    )
-    return ManifestLocation(root=fixture.root), fixture.manifest_digest
-
-
-@pytest.fixture
-async def accepted_identity(
-    canonical_importer: HarborDatasetImporter,
-    canonical_location: ManifestLocation,
-    manifest_digest: str,
-) -> DatasetIdentity:
-    """One published dataset, so the next import has something to collide with."""
-    report = await canonical_importer.import_harbor_dataset(
-        canonical_location, manifest_digest
-    )
-    assert report.status == "accepted"
-    assert report.dataset_identity is not None
-    return report.dataset_identity
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # -- M3: every M2 invariant, re-proved with a private app in the dataset ------
 #
 # Each of these passed on the merged M2 base against a reviewed-only dataset.
@@ -1895,20 +1652,6 @@ async def accepted_identity(
 # because that is the case M3 introduced and the one where a regression would
 # hide: the publication now writes four more tables and one durable receipt,
 # and "nothing survived" is a different claim once there is more to survive.
-
-#: The three lock keys the base fixture's identity produces, spelled the way
-#: `_lock_publication_identities` spells them. Literals rather than values
-#: re-derived from the manifest: a test that rebuilt the key with the same
-#: expression production uses would agree with a publisher that changed both.
-DATASET_IDENTITY = (
-    "fixture/ticket116-minimal:1.0.0:sha256:"
-    "38e55cd12418088f565b565776363c05646a8c8662590f1c3f507b947c53b5ea"
-)
-LEGACY_IDENTITY = (
-    "fixture/ticket116-minimal:1.0.0:sha256:"
-    "eb4e4b11b0298c8ce9a67d7b8afb5f8e47a027b72975494f16eafe603543e9eb"
-)
-TASK_IDENTITY = "fixture/minimal-no-app"
 
 
 def _tables_referencing(target: str) -> set[str]:
@@ -1976,79 +1719,3 @@ def test_the_row_census_is_derived_from_the_schema() -> None:
     assert {table.__tablename__ for table in PRIVATE_AGGREGATE_TABLES} <= (
         {table.__tablename__ for table in _PUBLICATION_ROW_TABLES}
     )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-class ReattestingPublisher(PostgresDatasetPublisher):
-    """The real publisher, with a reviewed component landing mid-flight.
-
-    The catalog row is inserted between the preflight and the publication
-    transaction -- inside `upload`, which is exactly the window `publish`
-    documents its re-classification as covering. Subclassed rather than
-    monkeypatched so the interleaving sits at the phase boundary the claim is
-    about rather than wherever a patch happened to bite.
-
-    **The approval is written on the suite's own session, not on an
-    independent connection**, so this models a reviewer whose work is already
-    visible to this transaction rather than one racing it on another backend.
-    That is the weaker of the two readings and the right one here: the claim
-    under test is that the publication transaction *re-asks* the catalog, and
-    an answer it could not yet see would prove nothing about whether it asked.
-    Contention between two real backends is `test_z_harbor_dataset_
-    concurrency.py`'s job and is proved there against committed rows.
-    """
-
-    def __init__(
-        self,
-        *,
-        session: AsyncSession,
-        admin_user_id: str,
-        record: AppRecord,
-        digest: str,
-    ) -> None:
-        super().__init__(
-            principal=admin_principal(admin_user_id),
-            storage=valid_storage(),
-            session_scope=session_scope_for(session),
-            allow_legacy_unclassified=True,
-        )
-        self._session = session
-        self._admin_user_id = admin_user_id
-        self._record = record
-        self._digest = digest
-        #: What the preflight decided, kept so the test can prove the
-        #: interleaving was real: a run whose preflight had already seen the
-        #: reviewed component never exercised the re-classification at all.
-        self.planned_private: tuple[str, ...] = ()
-
-    async def upload(
-        self,
-        validated: ValidatedDatasetImport,
-        precheck: PublicationPrecheck,
-    ) -> UploadedDataset:
-        uploaded = await super().upload(validated, precheck)
-        self.planned_private = tuple(
-            plan.record.identity for plan in precheck.private_apps
-        )
-        await insert_reviewed_component(
-            self._session,
-            self._admin_user_id,
-            self._record,
-            app_state=SecurityReviewState.APPROVED,
-            component_state=SecurityReviewState.APPROVED,
-            digest=self._digest,
-        )
-        return uploaded
-
-

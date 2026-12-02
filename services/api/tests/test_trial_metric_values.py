@@ -8,25 +8,19 @@ from typing import Any
 
 import pytest
 import sqlalchemy as sa
-from custom_benchmark_rounds_api_support import _benchmark, _group, _trial
+from custom_benchmark_rounds_api_support import _benchmark, _group
 
 from ge_api.db.tables import (
-    ScoreRefreshQueue,
-    Trial,
-    TrialCriterionResult,
     TrialMetricProjection,
     TrialMetricValue,
-    TrialReward,
 )
 from ge_api.services.metric_registry import (
     RewardInput,
     TrialMetricInput,
     extract_metrics,
 )
-from ge_api.services.score_projection import project_family
 from ge_api.services.trace_metrics import (
     EXTRACTOR_VERSION,
-    compact_trajectory,
     source_revision,
 )
 
@@ -49,26 +43,6 @@ async def _values(session, trial) -> dict[str, tuple[float, bool]]:
     return {r.metric_key: (r.value, r.complete) for r in rows.scalars()}
 
 
-def _atif(*names: str) -> dict[str, Any]:
-    """An ATIF document with one agent step per tool name."""
-    return {
-        "schema_version": "ATIF-v1.6",
-        "agent": {"name": "codex"},
-        "steps": [
-            {
-                "step_id": i + 1,
-                "source": "agent",
-                "llm_call_count": 1,
-                "tool_calls": [
-                    {"tool_call_id": f"c{i}", "function_name": n, "arguments": {}}
-                ],
-                "metrics": {"prompt_tokens": 5, "completion_tokens": 1},
-            }
-            for i, n in enumerate(names)
-        ],
-    }
-
-
 async def _project(session, job, trial, document: dict[str, Any]) -> None:
     """Save a trace projection the way `save_metrics` binds it to the evidence."""
     await session.refresh(trial)
@@ -81,26 +55,6 @@ async def _project(session, job, trial, document: dict[str, Any]) -> None:
         )
     )
     await session.flush()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 FIXTURE = Path(__file__).parent / "fixtures" / "trial_metric_parity.json"
@@ -143,5 +97,3 @@ def test_registry_reproduces_the_web_derivation_of_the_same_trial(name):
         assert stored[key].value == pytest.approx(value, abs=1e-9), key
         if isinstance(expected, dict):
             assert stored[key].complete == (expected["covered"] == expected["eligible"])
-
-

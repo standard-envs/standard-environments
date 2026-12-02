@@ -23,7 +23,6 @@ import json
 import os
 import stat
 import tarfile
-from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -32,13 +31,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Job, JobSubmission, Task, Trial
 from ge_api.services.trial_artifacts import (
-    _DOWNLOAD_READ_BYTES,
     MAX_ARTIFACT_BYTES,
     ResolvedTrialArtifacts,
     download_filename,
     read_retained_reward_details,
 )
-from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
@@ -53,17 +50,6 @@ AGENT = "antigravity-cli"
 #: an agent echoing its own environment into its transcript is the leak the
 #: raw-tail floor would otherwise widen.
 LEAKED = "sk-proj-" + "A1b2C3d4E5f6G7h8" * 4
-
-
-class _StorageMustNotBeRead:
-    def __init__(self, context: str) -> None:
-        self.context = context
-
-    async def materialise_dir(self, digest, target):
-        raise AssertionError(f"{self.context} read {digest} into {target}")
-
-    async def extract_dir(self, digest, target):
-        raise AssertionError(f"{self.context} read {digest} into {target}")
 
 
 def _private(path: Path) -> Path:
@@ -170,31 +156,6 @@ def _write_output_archive(
     return payload
 
 
-def _write_output_file(trial_dir: Path, *, payload: bytes | None = None) -> bytes:
-    if payload is None:
-        payload = f"# Direct answer\n\nkey={LEAKED}\n".encode()
-    output = trial_dir / "artifacts" / "final.md"
-    output.parent.mkdir(parents=True)
-    output.write_bytes(payload)
-    _private(output)
-    manifest = trial_dir / "artifacts" / "manifest.json"
-    manifest.write_text(
-        json.dumps(
-            [
-                {
-                    "source": "/logs/final.md",
-                    "destination": "artifacts/final.md",
-                    "type": "file",
-                    "status": "ok",
-                    "service": None,
-                }
-            ]
-        )
-    )
-    _private(manifest)
-    return payload
-
-
 async def _run(
     session: AsyncSession,
     tmp_path: Path,
@@ -242,110 +203,6 @@ async def _run(
     session.add(trial)
     await session.flush()
     return trial
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-#: Names outside the closed catalog. `..` segments are asserted at the service
-#: level as well as over HTTP, because an HTTP client normalizes `../` away
-#: before the server ever sees it -- testing traversal only through the client
-#: would prove the client's behaviour, not ours.
-OUTSIDE_THE_CATALOG = (
-    "agent/setup",
-    "trial.log",
-    "result.json",
-    "%2e%2e/harbor.log",
-    "agent",
-    "",
-)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-async def _resolve_job_trial(session, job, trial, lane_output_storage):
-    """`resolve_job_trial` for one test trial, the way the artifact routes call it."""
-    from ge_api.services.trial_artifacts import resolve_job_trial
-
-    return await resolve_job_trial(
-        session,
-        job,
-        trial_id=trial.trial_id,
-        trial_name=trial.trial_name,
-        agent_name=trial.agent_name,
-        lane_output_storage=lane_output_storage,
-    )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_safe_cut_covers_every_multiline_scrub_shape() -> None:
@@ -462,28 +319,6 @@ def _write_run_folder(trial: Trial) -> Path:
         path.write_text(text)
         _private(path)
     return trial_dir
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_one_file_is_found_without_walking_the_folder(tmp_path, monkeypatch) -> None:
@@ -662,105 +497,6 @@ def test_directories_count_against_the_scan_so_empty_ones_cannot_stall_it(
     assert len(scanned) < 15
 
 
-class _ManifestOnlyBucket:
-    """452: a lane bucket that serves object reads and fails any tree fetch."""
-
-    def __init__(self, inner) -> None:
-        self._inner = inner
-
-    async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
-        return await self._inner.get_prefix(digest, max_bytes)
-
-    async def get_bytes(self, digest: str) -> bytes:
-        return await self._inner.get_bytes(digest)
-
-    async def exists(self, digest: str) -> bool:
-        return await self._inner.exists(digest)
-
-    def open_reader(self, digest: str, **kwargs):
-        """The inner store's reader."""
-        return self._inner.open_reader(digest, **kwargs)
-
-    async def materialise_dir(self, digest, target, select=None):
-        raise AssertionError(f"the listing materialised {digest} into {target}")
-
-    async def extract_dir(self, digest, target):
-        raise AssertionError(f"the listing extracted {digest} into {target}")
-
-
-async def _ship_run_folder(session, api_app, tmp_path, trial):
-    """The grader tree as `GcpBatchRunner` ships it, with this host's copy gone."""
-    import shutil
-
-    from ge_api.db.tables import JobProviderPhase
-    from ge_core.adapters.local_storage import LocalFileStorage
-
-    job = await session.get(JobSubmission, trial.job_id)
-    assert job is not None and job.output_dir is not None
-    tree = Path(job.output_dir).parent.parent
-    lane_bucket = LocalFileStorage(tmp_path / "lane-bucket")
-    shipped = await lane_bucket.put_dir_layered(tree)
-    job.environment = "gcpbatch"
-    session.add(
-        JobProviderPhase(
-            job_id=job.job_id,
-            phase="grader",
-            provider="gcpbatch",
-            external_job_name="ge-grader",
-            output_digest=shipped.digest,
-        )
-    )
-    await session.flush()
-    shutil.rmtree(tree)
-    bucket = _ManifestOnlyBucket(lane_bucket)
-
-    async def lane_output_storage(job, phase: str):
-        return bucket
-
-    api_app.state.lane_output_storage = lane_output_storage
-    return lane_bucket
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 class _Surrogate:
     """`os.scandir`'s answer for a name the filesystem encoding cannot decode.
 
@@ -855,10 +591,6 @@ def test_fixture_files_are_not_group_writable_whatever_the_host_umask(
     path.write_text("{}")
 
     assert stat.S_IMODE(path.stat().st_mode) & 0o022 == 0
-
-
-
-
 
 
 async def test_stored_step_report_is_catalogued_and_normalized(tmp_path):
@@ -1015,16 +747,6 @@ async def test_retained_grading_uses_detail_size_bound(tmp_path, stored, oversiz
         await resolved.aclose()
 
 
-
-
-
-
-
-
-
-
-
-
 def test_step_scan_race_preserves_root_artifact_catalog(tmp_path, monkeypatch):
     """A disappearing local steps directory must not hide safe root reports."""
     from ge_api.services.trial_artifacts import list_artifacts, read_artifact
@@ -1107,8 +829,6 @@ def test_retained_check_text_matches_ingested_text(tmp_path):
     )
 
 
-
-
 @pytest.mark.parametrize("as_components", [False, True])
 def test_retained_criterion_text_bounds_preserve_errors(tmp_path, as_components):
     """Text normalization retains errored evidence without applying score admission."""
@@ -1149,14 +869,6 @@ def test_retained_criterion_text_bounds_preserve_errors(tmp_path, as_components)
     assert result.details["foreign"] == {"custom": [1, 2]}
 
 
-
-
-
-
-
-
-
-
 def test_a_tail_cut_inside_an_encoded_saved_key_shows_none_of_the_key() -> None:
     """A preview whose first byte falls inside a JSON-encoded copy of a saved key, at
     any depth and any byte, drops what is left of that copy."""
@@ -1184,25 +896,3 @@ def test_a_tail_cut_inside_a_character_of_a_saved_key_shows_none_of_the_key() ->
     payload = f"{key}\nlast line\n".encode()[1:]
 
     assert _scrubbed_tail(payload, True, Scrubber([key])) == "\nlast line\n"
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

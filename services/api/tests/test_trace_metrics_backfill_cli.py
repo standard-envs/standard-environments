@@ -5,8 +5,6 @@ from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
-import sqlalchemy as sa
-
 from ge_api import cli
 from ge_api.services import trace_metrics_refresh
 
@@ -233,8 +231,6 @@ async def test_the_worker_refresh_re_reads_every_stale_trace_and_logs_failures(
     assert str(ids[0]) in caplog.text
 
 
-
-
 async def test_a_version_bump_copies_two_trials_at_a_time(monkeypatch):
     """A bump rewrites every record, so the pass must not burst the database."""
     from ge_api.services import trial_records
@@ -247,8 +243,6 @@ async def test_a_version_bump_copies_two_trials_at_a_time(monkeypatch):
     )
 
     assert refresh.await_args.kwargs["concurrency"] == 2
-
-
 
 
 async def test_a_failed_commit_is_counted_and_the_other_trials_still_save():

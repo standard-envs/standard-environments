@@ -14,8 +14,7 @@ from ge_api.db.tables import (
     CustomBenchmarkTask,
     Task,
 )
-from ge_api.services.bundles import archive_dir
-from ge_api.testing import as_user, write_bundle
+from ge_api.testing import as_user
 from ge_core.models.task import TaskVisibility
 
 
@@ -76,22 +75,6 @@ async def _start(client, benchmark_id, run, *, first=0, last=1) -> dict:
     )
     assert started.status_code == 202, started.text
     return started.json()
-
-
-async def _push_fix(client, session, tmp_path, task_id: UUID) -> UUID:
-    """Push a fixed version of the member *task_id* as its admin owner does from
-    `se push`; the new version's id."""
-    old = await session.get(Task, task_id)
-    assert old is not None
-    root = write_bundle(tmp_path / f"fix-{task_id}", name=f"{old.org}/{old.name}")
-    (root / "instruction.md").write_text(f"A fixed version of {old.name}.\n")
-    response = await client.post(
-        "/bundles",
-        files={"bundle": ("b.tar.gz", archive_dir(root), "application/gzip")},
-        headers=as_user(ADMIN),
-    )
-    assert response.status_code == 201, response.text
-    return UUID(response.json()["task"]["task_id"])
 
 
 async def _newer_ids(client, group_id: str) -> list[str]:

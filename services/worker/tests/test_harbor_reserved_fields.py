@@ -7,29 +7,16 @@ import hmac
 import json
 import os
 import shutil
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
-import pytest
-import sqlalchemy as sa
 from reference_receipt_stager import ReferenceRunBinding, stage_reference_run
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import Job, Trial, TrialCriterionResult, TrialReward
 from ge_api.services.results import _read_trial_results
-from ge_core.adapters.factory import build_services
-from ge_core.config import Settings
 from ge_core.harbor import evidence as harbor_evidence
 from ge_core.harbor.evidence import EvidenceCleanupResult
-from ge_core.harbor.pin import running_harbor_commit
-from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
-from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
-from ge_worker import store
-from ge_worker.ingest import ingest_job_result, ingest_trial_result
-from ge_worker.service import JobService
-from ge_worker.settings import WorkerSettings
+from ge_core.ports.runner import JobSpec, RunHandle
 
 FIXTURE = Path(__file__).parent / "data/harbor_criterion_judged_v1/recovery"
 TRIAL_NAME = "task-recovery__Lp7bgke"
@@ -75,16 +62,6 @@ def _deep_mapping(depth: int) -> dict[str, Any]:
     for _ in range(depth):
         value = {"child": value}
     return value
-
-
-def _assert_no_reserved(value: Any) -> None:
-    if isinstance(value, dict):
-        assert not any(isinstance(key, str) and key.startswith("_ge_") for key in value)
-        for item in value.values():
-            _assert_no_reserved(item)
-    elif isinstance(value, list):
-        for item in value:
-            _assert_no_reserved(item)
 
 
 def _artifact_hmac(
@@ -323,17 +300,3 @@ def test_r16a_excessive_trial_depth_does_not_sink_readable_siblings(
     assert batch.unreadable == 2
     assert len(batch.candidates) == 1
     assert batch.candidates[0].result is not None
-
-
-
-
-
-
-
-
-
-
-
-
-
-

@@ -2,45 +2,28 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import hmac
 import json
 import os
-import shutil
 import stat
-import sys
-from dataclasses import replace
 from pathlib import Path
-from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-import sqlalchemy as sa
 from reference_receipt_stager import ReferenceRunBinding, stage_reference_run
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import CostAttribution, Trial, TrialCriterionResult, TrialReward
-from ge_api.services.results import _read_trial_results, ingest_job_result
 from ge_core import harbor_runtime
-from ge_core.adapters.factory import build_services
-from ge_core.adapters.local_runner import LocalHarborRunner
-from ge_core.config import Settings
 from ge_core.harbor import evidence as harbor_evidence
 from ge_core.harbor.evidence import (
     FilesystemEvidence,
     inspect_completed_run,
     reconcile_completed_runs,
 )
-from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
-from ge_worker import store
-from ge_worker.service import JobService
-from ge_worker.settings import WorkerSettings
 
 FIXTURE = Path(__file__).parent / "data/harbor_criterion_judged_v1"
 RECOVERY = FIXTURE / "recovery"
 RECEIPT_FORMAT = "ge-platform-receipt-v1"
-HANDOFF_FORMAT = "ge-harbor-state-handoff-v1"
 AUTHORITY_KEY = "_ge_evidence_authority"
 AUTHORITY_REASON_KEY = "_ge_evidence_reason"
 
@@ -83,20 +66,6 @@ def _refresh_child_digest(state: Path) -> None:
     envelope = json.loads(envelope_path.read_text())
     envelope["files"]["child-exit.json"] = _sha256(state / "child-exit.json")
     envelope_path.write_bytes(_json_bytes(envelope))
-
-
-def _handoff_payload(job_id: UUID, state: Path, launch_nonce: UUID) -> bytes:
-    identity = state.stat()
-    return _json_bytes(
-        {
-            "format": HANDOFF_FORMAT,
-            "platform_job_id": str(job_id),
-            "launch_nonce": str(launch_nonce),
-            "state_name": state.name,
-            "state_device": identity.st_dev,
-            "state_inode": identity.st_ino,
-        }
-    )
 
 
 def _expected_receipt(staged, binding: ReferenceRunBinding) -> bytes:
@@ -144,135 +113,6 @@ def _reconcile(staged, trial_id: UUID) -> FilesystemEvidence:
         expected_harbor_job_id=UUID(harbor_result["id"]),
         trial_ids=(trial_id,),
     )[trial_id]
-
-
-def _write_production_state_harbor(path: Path, marker: Path) -> Path:
-    path.write_text(
-        f"""#!{sys.executable}
-import hashlib
-import hmac
-import json
-import os
-import pathlib
-import shutil
-import sys
-import yaml
-capture = pathlib.Path({str(RECOVERY)!r})
-marker = pathlib.Path({str(marker)!r})
-args = sys.argv[1:]
-config = yaml.safe_load(pathlib.Path(args[args.index("-c") + 1]).read_text())
-output = pathlib.Path(config["jobs_dir"]) / config["job_name"]
-shutil.copytree(capture, output)
-state = pathlib.Path(args[args.index("--plugin-kwarg") + 1].split("=", 1)[1])
-handoff_path = state.parent.parent / ".evidence-state.json"
-if handoff_path.exists():
-    handoff = json.loads(handoff_path.read_text())
-    launch_nonce = handoff["launch_nonce"]
-else:
-    launch_nonce = json.loads(pathlib.Path("runtime.json").read_text())["run_id"]
-key_path = state / "hmac.key"
-if not key_path.exists():
-    key_path.write_bytes((state / "private-state").read_bytes())
-    os.chmod(key_path, 0o600)
-key = key_path.read_bytes()
-def canonical(value):
-    return (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\\n").encode()
-def digest(target):
-    return hashlib.sha256(target.read_bytes()).hexdigest()
-def write_private(target, payload):
-    target.write_bytes(payload)
-    os.chmod(target, 0o600)
-    with target.open("rb") as stream:
-        os.fsync(stream.fileno())
-def identity(metadata):
-    return {{
-        "device": metadata.st_dev, "inode": metadata.st_ino,
-        "mode": metadata.st_mode, "links": metadata.st_nlink,
-        "size": metadata.st_size, "mtime_ns": metadata.st_mtime_ns,
-        "ctime_ns": metadata.st_ctime_ns,
-    }}
-def artifact_mac(relative, file_identity, payload):
-    framed = (b"ge-a1a-end-v1\\0" + relative.encode() + b"\\0" +
-              canonical(file_identity) + b"\\0" + payload)
-    return hmac.new(key, framed, hashlib.sha256).hexdigest()
-root_result = json.loads((output / "result.json").read_text())
-output_identity = output.stat()
-binding = {{
-    "format": "ge-reference-harbor-envelope-v1",
-    "platform_job_id": config["job_name"],
-    "harbor_job_id": root_result["id"],
-    "output_device": output_identity.st_dev,
-    "output_inode": output_identity.st_ino,
-    "launch_nonce": launch_nonce,
-    "receipt_digest": None,
-}}
-write_private(state / "run-binding.json", canonical(binding))
-observations = []
-for result_path in sorted(output.glob("*/result.json")):
-    trial = json.loads(result_path.read_text())
-    trial_name = trial["trial_name"]
-    artifacts = []
-    for name in ("reward.json", "reward-details.json", "reward-errors.json"):
-        artifact = output / trial_name / "verifier" / name
-        if not artifact.exists():
-            continue
-        relative = artifact.relative_to(output).as_posix()
-        file_identity = identity(artifact.lstat())
-        payload = artifact.read_bytes()
-        artifacts.append({{
-            "relative_path": relative,
-            "identity": file_identity,
-            "hmac_sha256": artifact_mac(relative, file_identity, payload),
-        }})
-    observations.append({{
-        "trial_id": trial["id"], "trial_name": trial_name,
-        "scope": {{"ordinal": None, "step_name": None}},
-        "result_sha256": digest(result_path),
-        "lock_sha256": digest(result_path.parent / "lock.json"),
-        "artifacts": artifacts,
-    }})
-    # What the shim writes on the rotation success path. This executable stands
-    # in for a launched Harbor that rotated the verifier scope before grading.
-    verifier_dir = output / trial_name / "verifier"
-    if verifier_dir.is_dir():
-        verifier_identity = verifier_dir.stat()
-        write_private(
-            state / ("rotation-status-" + trial["id"] + ".json"),
-            canonical({{
-                "format": "ge-harbor-verifier-rotation-v1",
-                "trial_id": trial["id"],
-                "trial_name": trial_name,
-                "quarantine_name": "verifier-quarantine-" + trial["id"],
-                "verifier_device": verifier_identity.st_dev,
-                "verifier_inode": verifier_identity.st_ino,
-            }}),
-        )
-journal = {{
-    "format": "ge-reference-harbor-envelope-v1",
-    "binding_sha256": digest(state / "run-binding.json"),
-    "observations": observations,
-}}
-write_private(state / "end-observation.json", canonical(journal))
-envelope = {{
-    "format": "ge-reference-harbor-envelope-v1",
-    "files": {{name: digest(state / name) for name in
-              ("run-binding.json", "hmac.key", "end-observation.json")}},
-}}
-write_private(state / "reference-envelope.json", canonical(envelope))
-with marker.open("a") as stream:
-    stream.write("x")
-"""
-    )
-    path.chmod(0o755)
-    return path
-
-
-async def _relational_counts(session) -> tuple[int, ...]:
-    counts: list[int] = []
-    for table in (Trial, TrialReward, TrialCriterionResult, CostAttribution):
-        value = await session.scalar(sa.select(sa.func.count()).select_from(table))
-        counts.append(int(value or 0))
-    return tuple(counts)
 
 
 def test_r13_kill_before_child_exit_proof_is_fail_closed(
@@ -583,12 +423,6 @@ def test_r13_unsafe_fifo_temp_is_opened_nonblocking_and_quarantined(
     assert stat.S_ISFIFO(rejected.lstat().st_mode)
 
 
-
-
-
-
-
-
 def test_a_rotation_receipt_that_is_not_a_private_file_is_refused_unread(
     tmp_path: Path,
 ) -> None:
@@ -618,17 +452,3 @@ def test_a_rotation_receipt_that_is_not_a_private_file_is_refused_unread(
 
     assert not parked
     assert answers == [False]
-
-
-class _NoRelaunchRunner(LocalHarborRunner):
-    def __init__(self, work_dir: Path) -> None:
-        super().__init__(work_dir)
-        self.submissions: list[JobSpec] = []
-
-    async def submit(self, spec: JobSpec) -> RunHandle:
-        self.submissions.append(spec)
-        raise AssertionError("terminal evidence recovery must not relaunch Harbor")
-
-
-
-

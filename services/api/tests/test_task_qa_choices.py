@@ -4,34 +4,11 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from custom_benchmark_rounds_api_support import OWNER, _slot_revision, _trial
+from custom_benchmark_rounds_api_support import OWNER
 from fastapi import HTTPException
-from leaderboard_groups_kept_support import _save, _settings
-from leaderboard_groups_support import (
-    comparison_document,
-    seed_comparison_evidence,
-    stored_groups,
-)
-from leaderboard_model_lifetime_support import _setup
 from test_task_qa_tools import retained_tools as retained_tools  # noqa: F401
 
-from ge_api import leaderboard_budget
-from ge_api.db.tables import CustomBenchmark
-from ge_api.services.leaderboard_model_groups import (
-    ModelGroupOwner,
-    model_group_context,
-    model_group_page,
-)
-from ge_api.services.task_qa_choices import _model_group_choice, evidence_choices
 from ge_core.ports.identity import Principal, Role
-
-
-
-
-
-
-
-
 
 
 def test_model_identity_preserves_effort_provider_and_unknown_names():
@@ -84,16 +61,6 @@ def test_evidence_filter_arrays_preserve_unrestricted_and_empty_selection(select
     assert frozen.evidence_filter.task_ids == task_ids
 
 
-
-
-
-
-
-
-
-
-
-
 async def test_recorder_only_reads_selected_trials(monkeypatch):
     """Refinement staging excludes sibling model trajectories in a shared job."""
     from ge_api.plugin_inputs import _Recorder
@@ -139,55 +106,9 @@ async def test_recorder_only_reads_selected_trials(monkeypatch):
     assert preference_reads == [[first]]
 
 
-
-
-async def _regraded_run(session):
-    """A run whose graded trial has a regrade as `jobs.retry_grading_job` writes it, its
-    outcome projected by the real writer, and a regrade of another run's trial."""
-    import sqlalchemy as sa
-
-    from ge_api.db.tables import TrialOutcome
-    from ge_api.services.score_projection import project_changes
-
-    benchmark, versions, runs = await seed_comparison_evidence(session)
-    task, other_task = versions[1][0], versions[2][0]
-    job, graded = await _trial(session, runs[0], task)
-    other_job, other_graded = await _trial(session, runs[1], other_task)
-    regrade, regraded = await _trial(session, runs[0], task, member=False, reward=0.5)
-    regrade.retry_of_trial_id, regrade.source_agent_job_id = graded.trial_id, job.job_id
-    foreign, _ = await _trial(session, runs[1], other_task, member=False, reward=0.5)
-    foreign.retry_of_trial_id = other_graded.trial_id
-    foreign.source_agent_job_id = other_job.job_id
-    await session.flush()
-    await project_changes(session, [(task.org, task.name, None)])
-    root = sa.select(TrialOutcome.root_agent_job_id).where(
-        TrialOutcome.job_id == regrade.job_id
-    )
-    assert set(await session.scalars(root)) == {job.job_id}
-    return SimpleNamespace(
-        benchmark=benchmark,
-        run=runs[0],
-        task=task,
-        job=job,
-        regrade=regrade,
-        regraded=regraded,
-        foreign=foreign,
-    )
-
-
 def _owner():
     """The benchmark owner the comparison seed launches every run as."""
     return Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
-
-
-
-
-
-
-
-
-
-
 
 
 async def test_evidence_choices_response_has_a_closed_schema():
@@ -204,22 +125,6 @@ async def test_evidence_choices_response_has_a_closed_schema():
     assert {"trial_id", "run_id", "model", "harness", "version"} <= set(
         execution["required"]
     )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_context_rejects_excessive_run_selection_before_reads():
@@ -246,8 +151,6 @@ def test_context_admits_a_model_group_of_any_size():
     )
 
 
-
-
 @pytest.mark.parametrize("key_error", ["missing", "extra"])
 async def test_selected_job_map_requires_exact_run_keys_before_reads(key_error):
     """A missing map entry cannot silently expand a run to all of its jobs."""
@@ -270,17 +173,3 @@ async def test_selected_job_map_requires_exact_run_keys_before_reads(key_error):
             },
         )
     assert error.value.status_code == 422
-
-
-
-
-
-
-
-
-
-
-
-
-
-

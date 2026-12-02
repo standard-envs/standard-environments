@@ -3,16 +3,12 @@
 from __future__ import annotations
 
 import errno
-import json
-import os
-import stat
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
-import sqlalchemy as sa
 from harbor.job import Job
 from harbor.models.job.config import RetryConfig
 from harbor.models.job.lock import TrialLock
@@ -23,21 +19,11 @@ from harbor.trial.hooks import TrialEvent, TrialHookEvent
 from harbor.trial.queue import TrialQueue
 
 import ge_core.harbor_plugin_shim as shim
-from ge_api.db.tables import Trial, TrialCriterionResult, TrialReward
-from ge_api.services.results import (
-    _TrialEvidence,
-    ingest_job_result,
-    ingest_trial_result,
-)
-from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
-from ge_worker import store
 
 FIXTURE_TRIAL = (
     Path(__file__).parent
     / "data/harbor_criterion_judged_v1/recovery/task-recovery__Lp7bgke"
 )
-CANCELLED_AUTHORITY = "absent"
-CANCELLED_REASON = "trial_cancelled"
 
 
 class _HookJob:
@@ -115,85 +101,6 @@ async def _invoke(job: _HookJob, event: TrialHookEvent) -> BaseException | None:
     except BaseException as exc:  # the assertion needs the exact retry behavior
         return exc
     return None
-
-
-def _write_result(event: TrialHookEvent) -> None:
-    trial_dir = Path(event.config.trials_dir) / event.config.trial_name
-    (trial_dir / "result.json").write_text(event.result.model_dump_json())
-    (trial_dir / "lock.json").write_text(event.lock.model_dump_json())
-
-
-def _write_cancelled_sidecars(event: TrialHookEvent, phase: str) -> None:
-    verifier = Path(event.config.trials_dir) / event.config.trial_name / "verifier"
-    verifier.mkdir(parents=True, exist_ok=True)
-    if phase == "before-verifier":
-        (verifier / "reward-details.json").write_text(
-            json.dumps(
-                {
-                    "quality": [
-                        {
-                            "criteria": [
-                                {
-                                    "id": "post-cancel-forged",
-                                    "value": 0.0,
-                                    "weight": 1.0,
-                                }
-                            ]
-                        }
-                    ]
-                }
-            )
-        )
-    elif phase == "partial-sidecar":
-        (verifier / "reward-details.json").write_bytes(b'{"quality":')
-        (verifier / "reward-errors.json").write_bytes(b'{"judge":')
-    else:
-        (verifier / "reward-details.json").write_text(
-            json.dumps(
-                {
-                    "quality": [
-                        {
-                            "criteria": [
-                                {
-                                    "id": "complete-before-cancel",
-                                    "value": 0.0,
-                                    "weight": 1.0,
-                                }
-                            ]
-                        }
-                    ]
-                }
-            )
-        )
-        (verifier / "reward-errors.json").write_text(
-            json.dumps(
-                {
-                    "cancelled-judge": {
-                        "status": "errored",
-                        "kind": "llm",
-                        "error": "must never reach relational evidence",
-                    }
-                }
-            )
-        )
-
-
-def _seed_details() -> dict[str, object]:
-    return {
-        "quality": [
-            {
-                "criteria": [
-                    {
-                        "id": "stale-before-cancellation",
-                        "value": 0.0,
-                        "weight": 1.0,
-                    }
-                ]
-            }
-        ]
-    }
-
-
 
 
 async def test_r9_cancellation_journal_failure_never_requests_ordinary_retry(

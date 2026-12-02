@@ -24,29 +24,17 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
-from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
-import sqlalchemy as sa
 from reference_receipt_stager import ReferenceRunBinding, stage_reference_run
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import ge_core.harbor_plugin_shim as shim
-from ge_api.db.tables import Trial, TrialCriterionResult, TrialReward
 from ge_api.services.results import _read_trial_results
-from ge_core.adapters.factory import build_services
-from ge_core.adapters.local_runner import LocalHarborRunner
-from ge_core.config import Settings
 from ge_core.harbor import evidence as harbor_evidence
 from ge_core.harbor.evidence import FilesystemEvidence, inspect_completed_run
-from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
-from ge_core.ports.runner import RunStatus
-from ge_worker import store
-from ge_worker.service import JobService
-from ge_worker.settings import WorkerSettings
 
 TOPOLOGY = Path(__file__).parent / "data/harbor_topology_v1"
 SHARED_VERIFIER = TOPOLOGY / "shared_verifier"
@@ -244,8 +232,6 @@ def test_r6a_divert_keeps_end_artifact_checks_for_the_observed_scope(
             "invalid", "artifact_hmac_mismatch", False
         ),
     }
-
-
 
 
 def _hook_event(*, environment_type, lock_mode, resolved_mode):

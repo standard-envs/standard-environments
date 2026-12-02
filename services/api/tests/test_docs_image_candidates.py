@@ -5,8 +5,6 @@ import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import sqlalchemy as sa
-
 from ge_api.services.docs_pages import published_media_digests
 
 
@@ -93,5 +91,3 @@ async def test_published_image_lookup_closes_cursor_when_cancelled():
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
     assert closed.is_set()
-
-

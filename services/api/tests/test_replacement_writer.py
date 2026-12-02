@@ -4,50 +4,28 @@ source's own failure fails its replacements as the backfills do."""
 from __future__ import annotations
 
 import logging
-from functools import partial
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_attempt_outcome_backfill import FINISHED, _reward_rows, _trial
+from test_attempt_outcome_backfill import _trial
 from test_attempt_outcome_backfill_replacements import _batch_job, _scored_in
-from test_attempt_outcome_ingest import _trial_result
 
 from ge_api.db.background import drain_beside, run_beside
-from ge_api.db.tables import JobSubmission, Trial, TrialReward, User
-from ge_api.services import replacement_failure
-from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
+from ge_api.db.tables import JobSubmission, Trial, User
 from ge_api.services.regrade import unknown_source_agent_failure
 from ge_api.services.replacement_failure import (
-    ask_demotion,
-    fail_replacements,
-    fail_stored_attempt,
     inherited_by,
-    recheck_replacements,
 )
-from ge_api.services.replacement_recheck import RECHECK_KEY, ask_recheck
-from ge_api.services.results import (
-    _recheck_replacement,
-    _TrialEvidence,
-    ingest_trial_result,
-)
-from ge_api.services.trial_stream import _attempt_failure
 from ge_core.harbor.attempt_outcome import (
     AGENT_ENVIRONMENT_ERROR,
-    AGENT_NO_MODEL_CALLS,
-    ATTEMPT_FAILURE_KEY,
-    ATTEMPT_OUTCOME_KEY,
-    VERIFIER_NOT_SCORED,
     AttemptFailure,
-    recorded_agent_failure,
 )
-from ge_core.ports.identity import Principal, Role
+from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
 
 SOURCE_FAILURE = AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, "failed", False)
-OWN_FAILURE = AttemptFailure("agent", AGENT_NO_MODEL_CALLS, "no calls", False)
 SHAPES = ("retry", "verified", "source-job", "retry-verified")
 OTHER = "dev-b"
 PRIVATE = "RuntimeError: refused by 10.0.0.5"
@@ -120,12 +98,6 @@ async def _world(
         return source.trial_id, source_job, ids
 
 
-async def _statuses(factory, trial_id: UUID) -> set[str]:
-    """The status of each reward row the trial holds."""
-    async with factory() as session:
-        return {status for _, status, _ in await _reward_rows(session, trial_id)}
-
-
 async def _payload(factory, trial_id: UUID) -> dict:
     """The trial's stored payload."""
     async with factory() as session:
@@ -146,90 +118,6 @@ async def _job_status(factory, trial_id: UUID) -> RunStatus:
         )
         assert job is not None
         return job.status
-
-
-def _failure_code(payload: dict) -> str:
-    """The code of the agent failure *payload* records."""
-    failure = recorded_agent_failure(payload)
-    assert failure is not None
-    return failure.code
-
-
-async def _fail_the_source(factory, source_id: UUID) -> tuple[int, list[UUID]]:
-    """Fail the stored source as a backfill does; returns the rewards it errored and the
-    replacements it failed."""
-    replaced: list[UUID] = []
-    async with factory() as session:
-        source = await session.get(Trial, source_id)
-        errored = await fail_stored_attempt(
-            session, source, SOURCE_FAILURE, replaced=replaced
-        )
-        await session.commit()
-    return errored, replaced
-
-
-async def _store_its_own_failure(
-    factory, replacement_id: UUID, failure: AttemptFailure = OWN_FAILURE
-) -> None:
-    """The trial's own writer commits *failure*, its errored rewards and a key."""
-    async with factory() as other:
-        await other.execute(
-            sa.update(Trial)
-            .where(Trial.trial_id == replacement_id)
-            .values(
-                harbor_payload=Trial.harbor_payload.op("||")(
-                    {
-                        ATTEMPT_OUTCOME_KEY: "failed",
-                        ATTEMPT_FAILURE_KEY: failure.projection(),
-                        "added": 7,
-                    }
-                )
-            )
-        )
-        await other.execute(
-            sa.update(TrialReward)
-            .where(TrialReward.trial_id == replacement_id)
-            .values(
-                value=None,
-                status="errored",
-                error=failure.code,
-                kind="agent_failed",
-            )
-        )
-        await other.commit()
-
-
-def _write_after_the_search(monkeypatch, write) -> None:
-    """Let *write* (an async callable) run once, right after the walk's first search for
-    replacements: a commit the walk's read did not see."""
-    search = replacement_failure._graded_replacements
-    done: list[bool] = []
-
-    async def search_then_write(*args, **kwargs):
-        """Search as the walk does, then write once."""
-        found = await search(*args, **kwargs)
-        if not done:
-            done.append(True)
-            await write()
-        return found
-
-    monkeypatch.setattr(replacement_failure, "_graded_replacements", search_then_write)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 class _Counted:
@@ -253,109 +141,6 @@ class _Counted:
 
 async def _nothing(session, *, key: object) -> None:
     """A recheck that reads and writes nothing."""
-
-
-
-
-
-
-async def _ingest_the_source(
-    factory,
-    source_id: UUID,
-    source_job: UUID,
-    usage: int,
-    evidence: _TrialEvidence | None = None,
-) -> None:
-    """Ingest the source trial again with *usage* tokens, as a late grade of it; zero
-    tokens is an agent failure, which ingest stores and then walks."""
-    async with factory() as session:
-        await ingest_trial_result(
-            session,
-            _trial_result(source_id, usage=usage, rewards={"reward": 0.0}),
-            job_id=source_job,
-            submitted_by="dev-admin",
-            _evidence=evidence,
-        )
-        await session.commit()
-
-
-
-
-
-
-
-
-
-
-
-
-async def _ingest_replacement(
-    factory, job_id: UUID, held: list, owner: str = "dev-admin"
-) -> tuple[UUID, list]:
-    """Ingest a scored grade for a new replacement trial in *job_id*, commit, and return
-    its id with the work that commit asked for."""
-    trial_id = uuid4()
-    before = len(held)
-    async with factory() as session:
-        await ingest_trial_result(
-            session,
-            {
-                "id": str(trial_id),
-                "trial_name": "replacement",
-                "task_name": "apex-agents/world226-bs-01",
-                **FINISHED,
-                "agent_result": {"n_input_tokens": 412, "n_output_tokens": 412},
-                "verifier_result": {"rewards": {"reward": 1.0}},
-            },
-            job_id=job_id,
-            submitted_by=owner,
-            _evidence=_TrialEvidence(),
-        )
-        await session.commit()
-    return trial_id, held[before:]
-
-
-async def _shown_to(factory, trial_id: UUID, user_id: str) -> dict:
-    """The attempt failure *user_id*'s read of the trial shows."""
-    async with factory() as session:
-        trial = await session.get(Trial, trial_id)
-        reader = Principal(user_id=user_id, role=Role.CONTRIBUTOR)
-        shown = _attempt_failure(trial, reader)
-    assert shown is not None
-    return shown
-
-
-def _a_private_agent_error() -> _TrialEvidence:
-    """The evidence that makes a source's ingest store an environment error."""
-    info = {
-        "exception_type": "RuntimeError",
-        "exception_message": "refused by 10.0.0.5",
-    }
-    return _TrialEvidence(agent_record={"exception_info": info})
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_a_reward_counted_exceptions_type_is_kept_for_every_submitter() -> None:

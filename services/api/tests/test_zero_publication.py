@@ -4,9 +4,6 @@ import importlib.util
 import json
 from pathlib import Path
 
-import pytest
-import sqlalchemy as sa
-
 from ge_api.db import zero_publication
 
 #: Stands in for the Zero server's login: a predefined non-superuser role every cluster
@@ -14,33 +11,6 @@ from ge_api.db import zero_publication
 GRANTEE = "pg_signal_backend"
 PUBLICATION = "ge_zero_rollout_test"
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "migrate.py"
-
-# The publication production had on 2026-10-21 (before analysis files, #1141), less the
-# grant, epoch and comparison tables the schema has since dropped.
-BEFORE_ANALYSIS_FILES = """
-CREATE PUBLICATION {name} FOR TABLE
- users (user_id,display_scrub_generation),
- tasks (task_id,org,name,version,digest,state,visibility),
- trials (trial_id,job_id,task_id,trial_name,task_name,agent_name,model_name,
-  started_at,finished_at,exception_type),
- job_submissions (job_id,task_id,kind,status,submitted_at,started_at,finished_at),
- run_groups (group_id,selected_task_count,total_task_count,planned_trial_count,
-  cancel_requested_at,created_at),
- task_display_projections,
- trial_display_projections
-"""
-
-
-@pytest.fixture
-def zero_connection(migrated_database: str):
-    """A migrated database in a rolled-back transaction, holding the old publication."""
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
-    with engine.connect() as connection:
-        transaction = connection.begin()
-        connection.execute(sa.text(BEFORE_ANALYSIS_FILES.format(name=PUBLICATION)))
-        yield connection
-        transaction.rollback()
-    engine.dispose()
 
 
 def document() -> dict:
@@ -50,10 +20,6 @@ def document() -> dict:
         "publication": PUBLICATION,
         "zero_server_db_login": GRANTEE,
     }
-
-
-
-
 
 
 def test_the_servers_own_read_is_granted_from_the_committed_list() -> None:
@@ -78,18 +44,6 @@ def test_the_login_is_granted_a_persons_published_name_and_role() -> None:
     (users,) = [grant for grant in grants if ' ON "users" ' in grant]
     for column in ('"display_name"', '"role"'):
         assert column in users, column
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_a_converge_failure_warns_and_the_migration_still_succeeds(
@@ -153,7 +107,3 @@ def test_publication_json_is_valid_json_with_the_login() -> None:
     """The login is named once, beside the list."""
     data = json.loads(zero_publication.PUBLICATION_FILE.read_text())
     assert data["zero_server_db_login"].endswith(".iam")
-
-
-
-

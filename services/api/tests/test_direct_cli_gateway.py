@@ -23,16 +23,13 @@ from test_jobs_api import (  # noqa: F401  (task is a fixture)
 from ge_api.db.tables import (
     JobGatewayRoute,
     JobModelRoute,
-    JobSubmission,
     UserCredential,
 )
-from ge_api.deps import get_harness_registry
 from ge_api.services.credentials import register_credential
-from ge_api.services.jobs import JobSubmissionRefused, _own_key_gateway_model
+from ge_api.services.jobs import _own_key_gateway_model
 from ge_api.services.sandbox import gateway_when_reachable
 from ge_api.testing import as_user
 from ge_core.adapters.model_catalogs import GatewayCatalogSource, ModelCatalogService
-from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.config import MeterSettings
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.models.credential import CredentialKind, CredentialProvider
@@ -171,24 +168,6 @@ async def _submit(client, task, credential, targets: list[tuple[str, str]], **ex
     )
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def test_a_gateway_a_vm_cannot_dial_is_not_taken_unasked() -> None:
     """An order that did not ask for the gateway stays direct where unreachable."""
     lifecycle = _RecordingGatewayRouteLifecycle()
@@ -218,12 +197,6 @@ def test_every_cloud_lane_needs_a_gateway_address_it_can_dial(environment) -> No
 
     assert gateway_when_reachable(lifecycle, loopback, environment) is None
     assert gateway_when_reachable(lifecycle, loopback, "docker") is lifecycle
-
-
-
-
-
-
 
 
 class _AnyPlan:

@@ -1,59 +1,33 @@
 """A public dataset's Analyze boards, one per saved group: a public group's counts every
 public round of the community pool, refreshed whenever a trial enters or leaves it."""
 
-import asyncio
-import json
-import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from runpy import run_path
 from types import SimpleNamespace
 from uuid import uuid4
 
-import pytest
 import sqlalchemy as sa
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
-from custom_benchmark_rounds_api_support import STRANGER
 from dataset_reads_api_support import (
-    READER,
     _digest,
     _member,
     _publication,
     _run,
     _score,
 )
-from skill2env_support import add_generation, stamp_historical_unapproved_tasks
 from sqlalchemy.orm import undefer
-from test_score_projection import _sessions
-from test_stored_leaderboard_page import EVIDENCE
 
 from ge_api.db.tables import (
-    AnalyzeBoardPart,
-    AnalyzeDatasetJudgeStats,
     AnalyzeDatasetStats,
-    JobSubmission,
-    LeaderboardGroup,
-    ScoreRefreshQueue,
-    Skill2EnvTaskOrigin,
-    Task,
-    Trial,
     User,
 )
 from ge_api.services import analyze_parts, analyze_stats
-from ge_api.services.analyze_rebuild import rebuild_all_marked
 from ge_api.services.analyze_stats import zero_readable_boards
-from ge_api.services.dataset_groups import score_saved_group
 from ge_api.services.group_owners import dataset_owner
 from ge_api.testing import (
     as_user,
-    drain_score_queue,
-    statement_log,
-    worker_sessions,
 )
-from ge_core.models.task import TaskVisibility
-from ge_core.models.trial import RewardStatus
-from ge_core.ports.identity import Principal, Role
+from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
 FINISHED = datetime(2026, 9, 20, tzinfo=UTC)
@@ -64,26 +38,7 @@ MIGRATION = run_path(
         / "migrations/versions/20261027_public_analyze_boards.py"
     )
 )
-#: The statements of the migration that hands the boards to saved groups.
-GROUP_BOARDS = run_path(
-    str(
-        Path(__file__).parents[1]
-        / "migrations/versions/20261028_dataset_group_boards.py"
-    )
-)
-#: The statements of the migration that stores each board as parts.
-BOARD_PARTS = run_path(
-    str(
-        Path(__file__).parents[1]
-        / "migrations/versions/20261028_analyze_board_parts.py"
-    )
-)
 FIRST, SECOND = _digest("evaluation-1.0.0"), _digest("evaluation-2.0.0")
-#: The stored page flag triggers fire at commit; a test's open transaction asks now.
-FLAG_TRIGGERS_NOW = (
-    "SET CONSTRAINTS stored_page_flags, stored_page_mark_flag_insert, "
-    "stored_page_mark_flag_delete IMMEDIATE"
-)
 
 
 async def _dataset(session, tasks=2):
@@ -156,63 +111,11 @@ async def _board(session, dataset, group):
     )
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 async def _granted(session, user, ids):
     """The boards of *ids* the rule their keys are written from serves *user*."""
     role = await session.scalar(sa.select(User.role).where(User.user_id == user))
     principal = Principal(user_id=user, role=role)
     return {str(i) for i in await zero_readable_boards(session, principal, ids)}
-
-
-
-
-
-
-
-
-
-
-def _recorded_starts(monkeypatch) -> list[tuple[str, object]]:
-    """The (kind, owner) pairs the process starts a rebuild for, instead of Temporal."""
-    from ge_api.services import analyze_rebuild
-
-    asked: list[tuple[str, object]] = []
-
-    async def starter(kind, owner_id, _run_finished) -> None:
-        """Keep the start."""
-        asked.append((kind, owner_id))
-
-    monkeypatch.setattr(analyze_rebuild, "_starter", starter)
-    return asked
 
 
 async def _page(client, dataset, group, user):
@@ -221,44 +124,6 @@ async def _page(client, dataset, group, user):
         f"/datasets/{dataset}/leaderboard/groups/{group}/leaderboard",
         headers=as_user(user),
     )
-
-
-async def _live_page(session, dataset, group, viewer):
-    """The page the live computation gives *viewer*, as a read's JSON without its
-    stored stamp."""
-    row = await session.scalar(
-        sa.select(LeaderboardGroup).where(LeaderboardGroup.group_id == group)
-    )
-    page = await score_saved_group(
-        session, dataset, row, viewer, partition_id=None, limit=50, offset=0
-    )
-    return page.model_dump(mode="json", exclude={"computed_at"})
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def _once(monkeypatch, name, change):
@@ -273,11 +138,3 @@ def _once(monkeypatch, name, change):
         return await real(*args, **kwargs)
 
     monkeypatch.setattr(analyze_stats, name, wrapped)
-
-
-
-
-
-
-
-

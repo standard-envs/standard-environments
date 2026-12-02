@@ -15,15 +15,11 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
-import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Task, TaskDraft
-from ge_api.testing import as_user
-from ge_core.layer_manifest import digest_bytes
+from ge_api.db.tables import Task
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 
@@ -89,29 +85,3 @@ async def _published_task(
 @pytest.fixture
 async def published(session, users, bundle_storage, tmp_path) -> Task:
     return await _published_task(session, bundle_storage, tmp_path)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

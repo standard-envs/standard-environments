@@ -3039,5 +3039,3 @@ async def test_dataset_attempts_takes_no_path_and_no_ingest_flags() -> None:
 
     with pytest.raises(SystemExit):
         parser.parse_args(["dataset-attempts", MANIFEST_DIGEST, "--dry-run"])
-
-

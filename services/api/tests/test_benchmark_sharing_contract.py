@@ -1,15 +1,6 @@
 """Benchmark share responses expose a stable typed client contract."""
 
-from uuid import UUID
-
-import pytest
-import sqlalchemy as sa
-from custom_benchmarks_api_support import OWNER, STRANGER, _benchmark_with_forks
-
-from ge_api.db.tables import User
-from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.main import create_app
-from ge_api.testing import as_user
 
 
 def test_benchmark_share_openapi_contract():
@@ -33,5 +24,3 @@ def test_benchmark_share_openapi_contract():
     assert fields["can_edit"]["type"] == "boolean"
     for name in ["email", "display_name"]:
         assert fields[name]["anyOf"] == [{"type": "string"}, {"type": "null"}]
-
-

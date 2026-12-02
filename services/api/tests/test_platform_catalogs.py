@@ -2,51 +2,29 @@
 
 from __future__ import annotations
 
-import asyncio
-import functools
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import cast
-from uuid import uuid4
 
-import httpx
 import pytest
-import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import PlatformCatalog, UserCredential
 from ge_api.services import platform_catalogs
-from ge_api.services.jobs import (
-    JobSubmissionRefused,
-    validate_models_for_selected_credential,
-)
 from ge_api.services.platform_catalogs import (
-    PlatformCatalogUnavailable,
-    StoredPlatformCatalog,
-    refresh_platform_catalogs,
-    store_gateway_catalog,
-    store_platform_catalog,
     stored_platform_catalogs,
 )
-from ge_api.testing import worker_sessions
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.model_catalogs import (
     build_model_catalog_service,
-    unavailable_catalog,
 )
-from ge_core.adapters.provider_http_catalogs import OpenAIModelsCatalog
 from ge_core.models.credential import (
-    CredentialKind,
     CredentialProvider,
-    CredentialRole,
 )
 from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
-    CatalogUnavailableReason,
     FreshnessRequirement,
     ModelCatalog,
     ModelPrice,
@@ -107,22 +85,6 @@ class _Gateway:
         return self.catalog
 
 
-class _SlowGateway(_Gateway):
-    """A live side that says it was asked, then holds its answer until released."""
-
-    def __init__(self, catalog: ModelCatalog) -> None:
-        """Hold *catalog* to answer with, and the two events a test waits on."""
-        super().__init__(catalog)
-        self.asked_now = asyncio.Event()
-        self.release = asyncio.Event()
-
-    async def list_models(self, credential, freshness):
-        """Say the ask went out, then answer once released."""
-        self.asked_now.set()
-        await self.release.wait()
-        return await super().list_models(credential, freshness)
-
-
 def _service(sessions, gateway: _Gateway):
     """The catalog service the API and worker build, with the stored row beside it."""
     return build_model_catalog_service(
@@ -163,142 +125,9 @@ def wakes(monkeypatch) -> list[str]:
     return sent
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-_PRICED = datetime.now(UTC) - timedelta(hours=1)
-
-
-def _gateway_models(provider: str, *names: str) -> tuple[CatalogModel, ...]:
-    """*provider*'s gateway listing, each price stamped when the sync priced it."""
-    return tuple(
-        CatalogModel(
-            provider_model_id=f"{provider}/{name}",
-            harbor_model_name=f"openai/{provider}/{name}",
-            provider=provider,
-            display_name=name,
-            price=ModelPrice(
-                input_usd_per_token=Decimal("0.000001"),
-                output_usd_per_token=Decimal("0.000002"),
-                observed_at=_PRICED,
-            ),
-        )
-        for name in names
-    )
-
-
-class _GatewayProxy:
-    """The LiteLLM listing: each provider's models, or the error its read raises."""
-
-    def __init__(self, listed: dict[str, tuple[CatalogModel, ...] | Exception]) -> None:
-        """Hold each provider's answer, and note which providers are asked."""
-        self.base_url = _GATEWAY_ID
-        self.listed = listed
-        self.asked: list[str] = []
-
-    async def platform_models(self, provider):
-        """Answer one provider's listing as the gateway does, noting the ask."""
-        self.asked.append(provider.id)
-        answer = self.listed[provider.id]
-        if isinstance(answer, Exception):
-            raise answer
-        return answer
-
-
 def _client(proxy: object) -> LiteLlmProxyClient:
     """*proxy* as the sync's LiteLLM client; it answers the one read the sync makes."""
     return cast(LiteLlmProxyClient, proxy)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-class _SlowFirstProxy:
-    """A gateway whose first read waits to be released, as a slow fetch does."""
-
-    def __init__(self, slow: tuple[CatalogModel, ...], later: tuple[CatalogModel, ...]):
-        """Hold the slow first answer, the later one and the events that order them."""
-        self.base_url = _GATEWAY_ID
-        self.slow, self.later = slow, later
-        self.calls = 0
-        self.sent = asyncio.Event()
-        self.release = asyncio.Event()
-
-    async def platform_models(self, provider):
-        """Hold the first read until released; answer every later one at once."""
-        del provider
-        self.calls += 1
-        if self.calls > 1:
-            return self.later
-        self.sent.set()
-        await self.release.wait()
-        return self.slow
-
-
-
-
-class _BehindClock(datetime):
-    """A `datetime` whose `now` is a process clock stuck at `_T0`, behind the row."""
-
-    @classmethod
-    def now(cls, tz=None):
-        """The stuck reading a reader running behind would take."""
-        del tz
-        return _T0
-
-
-
-
-
-
-
-
-
-
 
 
 class _NoSecrets:
@@ -309,29 +138,6 @@ class _NoSecrets:
         raise AssertionError(f"platform reads need no stored secret: {ref}")
 
 
-def _openai_service(sessions, asked: list[str], *, listed: str):
-    """The real OpenAI adapter with a platform key and a stored row, over a fake
-    provider that lists *listed* and records each ask."""
-
-    def respond(request: httpx.Request) -> httpx.Response:
-        """Record the ask and list the one model."""
-        asked.append(str(request.url))
-        body = {"object": "list", "data": [{"id": listed}]}
-        return httpx.Response(200, json=body)
-
-    adapter = functools.partial(
-        OpenAIModelsCatalog,
-        transport=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
-    )
-    return build_model_catalog_service(
-        _Gateway(),
-        secret_store=_NoSecrets(),
-        http_adapters={"openai": adapter},
-        catalog_keys={CredentialProvider.OPENAI: "sk-platform-key"},
-        stored=stored_platform_catalogs(sessions),
-    )
-
-
 def _openai_row(*ids: str) -> ModelCatalog:
     """A stored OpenAI snapshot of *ids*, as a sync writes it."""
     return replace(
@@ -339,9 +145,3 @@ def _openai_row(*ids: str) -> ModelCatalog:
         provider=CredentialProvider.OPENAI,
         endpoint="https://api.openai.com/v1/models",
     )
-
-
-
-
-
-

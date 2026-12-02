@@ -1,33 +1,14 @@
 """Prompts ticks are the per-user benchmark scope for future QA proposals."""
 
-from dataclasses import replace
-from types import SimpleNamespace
-from uuid import UUID, uuid4
-
-import pytest
-import sqlalchemy as sa
-from fastapi import HTTPException
 from plugin_runs_api_support import ADMIN
+from task_qa_api_support import qa as qa  # noqa: F401
 from test_prompt_workspaces_api import (
     ORCHESTRATOR,
     REFERENCE,
     SECURITY,
-    TEMPLATE,
-    _linked,
-    _listing,
-    _put,
-    _view,
 )
 from test_repo_imports_api import repo as repo  # noqa: F401
-from task_qa_api_support import qa as qa  # noqa: F401
-from task_qa_prompt_sources_support import read_selected
 
-from ge_api.db.tables import PromptWorkspaceDraft
-from ge_api.db.tables.prompt_workspaces import PromptWorkspace, PromptWorkspaceFile
-from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
-from ge_api.services.prompt_workspaces import WorkspaceRefused
-from ge_api.services.task_qa_proposals import NOT_PROMPT
-from ge_api.services.task_tree import TaskTreeUnavailable
 from ge_api.testing import as_user
 
 
@@ -40,30 +21,6 @@ async def conversation(client, benchmark):
     )
     assert response.status_code == 201, response.text
     return response.json()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_collection_picks_have_no_file_count_cap() -> None:
@@ -88,5 +45,3 @@ def test_apply_refusal_names_why_a_ticked_file_is_unavailable() -> None:
     assert apply_refusal(SECURITY, context) == (
         f"{SECURITY} is not ticked in Prompts; tick it to apply"
     )
-
-

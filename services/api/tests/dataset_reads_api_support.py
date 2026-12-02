@@ -13,7 +13,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
-    CompletedRound,
     Dataset,
     Job,
     JobSubmission,
@@ -363,20 +362,6 @@ async def _complete_round(
             )
         )
     return trials
-
-
-async def _stored_round(session: AsyncSession, dataset_id: UUID) -> CompletedRound:
-    """A complete, registered community round of *dataset_id*, committed."""
-    await _complete_round(
-        session,
-        dataset_id,
-        seed="analysis",
-        finished_at=datetime(2026, 9, 20, tzinfo=UTC),
-    )
-    await _register(session)
-    stored = (await session.scalars(sa.select(CompletedRound))).one()
-    await session.commit()
-    return stored
 
 
 # --------------------------------------------------------------------------

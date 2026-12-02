@@ -1,29 +1,21 @@
 """Command wake durability, authorization and quiet-stream database boundaries."""
 
-import asyncio
 import importlib.util
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
-import sqlalchemy as sa
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from task_qa_api_support import ADMIN, message, runtime
+from task_qa_api_support import message, runtime
 from task_qa_api_support import qa as qa  # noqa: F401
 
-from ge_api.db.tables import PluginSettings, Task, User, UserCredential
-from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
 from ge_api.services import task_qa_commands as commands
-from ge_api.services.task_qa import append_event
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
-from ge_api.testing import as_user
-from ge_core.ports.identity import Role
 
 
 def test_command_migration_follows_display_revision():
@@ -118,22 +110,6 @@ async def frames(session, active, isolated_engine):
     finally:
         await iterator.aclose()
         await listener.close()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 async def test_subscription_precedes_snapshot_and_reconnect_resync(monkeypatch):
@@ -255,12 +231,6 @@ async def test_revocation_during_subscription_or_listener_gap_is_not_lost(
         await iterator.aclose()
 
 
-
-
-
-
-
-
 async def test_listener_unavailable_refuses_a_new_stream_before_database_access():
     """Unavailable LISTEN refuses reconnects before any database access."""
     from ge_api.routers.task_qa import runtime_commands
@@ -314,10 +284,6 @@ async def test_listener_disconnect_reauthorizes_once_then_closes(monkeypatch):
         await iterator.aclose()
 
 
-
-
-
-
 def test_subscription_subjects_include_frozen_jobs_and_loaded_source_references():
     """Authorized sources include their draft and overlay dependencies."""
     subjects = commands.context_subjects(
@@ -364,7 +330,3 @@ def test_overlapping_snapshots_keep_every_retained_evidence_subscription():
         wakes.receive(None, 0, commands.COMMAND_CHANNEL, "job:current")
         assert older.is_set() and newer.is_set()
     assert not wakes.subjects and not wakes.streams
-
-
-
-

@@ -15,31 +15,19 @@ from __future__ import annotations
 
 import json
 import shutil
-from dataclasses import replace
 from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
-import sqlalchemy as sa
 from reference_receipt_stager import ReferenceRunBinding, stage_reference_run
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import Trial, TrialCriterionResult, TrialReward
 from ge_api.services.results import _read_trial_results
-from ge_core.adapters.factory import build_services
-from ge_core.adapters.local_runner import LocalHarborRunner
-from ge_core.config import Settings
 from ge_core.harbor import evidence as harbor_evidence
 from ge_core.harbor.evidence import (
     FilesystemEvidence,
     inspect_completed_run,
     reconcile_completed_runs,
 )
-from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
-from ge_core.ports.runner import RunStatus
-from ge_worker import store
-from ge_worker.service import JobService
-from ge_worker.settings import WorkerSettings
 
 MULTI_STEP = Path(__file__).parent / "data/harbor_multi_step_v1/two_step"
 SINGLE_STEP = Path(__file__).parent / "data/harbor_criterion_judged_v1/recovery"
@@ -160,8 +148,6 @@ def test_r5a_unbound_two_step_directory_namespaces_shared_criterion_ids(
     assert candidate.evidence.reason is None
 
 
-
-
 def test_r5a_two_step_topology_is_not_activation_eligible(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -247,8 +233,6 @@ def test_r5a_divert_keeps_end_artifact_checks_for_an_observed_root_scope(
         "untampered": FilesystemEvidence("legacy_unverified", None, True),
         "end_mutated": FilesystemEvidence("invalid", "artifact_hmac_mismatch", False),
     }
-
-
 
 
 def test_r5a_mixed_batch_diverts_one_trial_and_still_publishes_for_the_survivor(

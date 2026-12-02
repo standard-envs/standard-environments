@@ -9,12 +9,9 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import AsyncMock
-from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy.ext.asyncio import async_sessionmaker
 from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from test_harbor_dataset_import_cli import canonical_write_args, stub_canonical_write
@@ -26,11 +23,9 @@ import ge_api.services.round_registry_ask as round_registry_ask
 import ge_api.services.score_drain as score_drain
 import ge_core.adapters.factory as storage_factory
 from ge_api import cli
-from ge_api.db.tables import RoundRegistryMark
 from ge_api.deps import get_api_config
 from ge_api.main import create_app, lifespan
 from ge_api.performance import SLOW_STEP_CPU_SECONDS, _count_gc
-from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_api.settings import ApiSettings
 from ge_api.testing import configure_test_database_url, test_database_url
 from ge_core.adapters.local_runner import LocalHarborRunner
@@ -256,8 +251,6 @@ async def test_lifespan_ends_its_start_pass_before_disposing_the_engine(
         [app.state.sessionmaker],
         [[]],
     )
-
-
 
 
 async def test_lifespan_disposes_engine_when_artifact_storage_close_fails(

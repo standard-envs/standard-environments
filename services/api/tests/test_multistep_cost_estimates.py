@@ -162,8 +162,6 @@ async def test_review_malformed_optional_model_does_not_abort_pricing(
     assert result["estimated_trajectories"] == 1
 
 
-
-
 def _summary():
     """One measured trajectory, one priceable trajectory and one missing trajectory."""
     metrics = [
@@ -633,10 +631,6 @@ async def test_current_catalog_uses_recorded_provider_for_unprefixed_model(
     assert result["estimated_cost_usd"] == pytest.approx(0.63)
 
 
-
-
-
-
 @pytest.mark.parametrize("values", [[10**100], [(1 << 63) - 1, 1]])
 def test_retained_token_counts_reject_individual_and_summed_overflow(values):
     """The collector cannot persist a count the database cannot represent."""
@@ -765,8 +759,6 @@ async def test_unknown_cache_write_needs_attribution_for_different_rate(
             0.13 + (0.001 * (write or 0) if write_rate == "0.002" else 0)
         )
         assert result["estimated_trajectories"] == 1
-
-
 
 
 @pytest.mark.parametrize("original_first", [False, True])

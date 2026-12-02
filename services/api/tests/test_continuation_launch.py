@@ -2,27 +2,20 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from ge_api.db.tables import JobSubmission
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.continuation import (
     ContinuationPlan,
     plan_continuation,
-    read_task_continuation,
 )
 from ge_api.services.evaluation_config import evaluation_config
 from ge_api.services.jobs import task_job_config
 from ge_api.services.runs import _continuation_read
-from ge_api.testing import as_user, seed_cli_listing, write_bundle
-from ge_core.adapters.factory import build_services
-from ge_core.adapters.noop_meter import NoopCostMeter
-from ge_core.config import MeterSettings, Settings
-from ge_core.gcp_batch.shape import DeclaredTask
+from ge_api.testing import write_bundle
 from ge_core.harbor.continuation import TaskContinuation
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
@@ -175,8 +168,6 @@ def test_a_continuation_run_is_labelled_and_shares_its_setups_identity() -> None
     assert forged is None
 
 
-
-
 @pytest.fixture
 async def long_task(session, users, bundle_storage, tmp_path):
     """A stored long-horizon task whose task.toml injects the sandbox timer."""
@@ -184,14 +175,6 @@ async def long_task(session, users, bundle_storage, tmp_path):
         session, bundle_storage, CONTRIBUTOR, _bundle(tmp_path / "long", LONG_HORIZON)
     )
     return result.task
-
-
-
-
-
-
-
-
 
 
 def _child(agents: list[dict]) -> SimpleNamespace:

@@ -4,25 +4,15 @@ from uuid import UUID, uuid4
 
 import pytest
 from analyses_api_support import _job
-from prompt_workspace_helpers import as_new_commit
 from plugin_runs_api_support import ADMIN
+from task_qa_api_support import qa as qa  # noqa: F401
 from test_prompt_workspaces_api import (
-    ORCHESTRATOR,
-    PROMPTS_MANIFEST,
-    SKILLS,
     _linked,
-    _put,
 )
 from test_repo_imports_api import _imports
 from test_repo_imports_api import repo as repo  # noqa: F401
-from task_qa_api_support import qa as qa  # noqa: F401
 
-from ge_api.db.tables import SkillOverlay
-from ge_api.db.tables.skill_refinements import SkillRefinement
-from ge_api.services import skill_refinement as service
-from ge_api.services.task_tree import read_manifest, read_manifest_file
 from ge_api.testing import as_user
-from ge_core.layer_manifest import LayerEntry
 
 
 @pytest.fixture
@@ -58,37 +48,3 @@ async def prompt_refinement(client, session, qa, repo):
             "expected_context_revision": row["context_revision"],
         },
     )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

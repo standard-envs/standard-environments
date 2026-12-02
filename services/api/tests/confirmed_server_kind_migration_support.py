@@ -2,8 +2,6 @@
 
 import sqlalchemy as sa
 
-CONFIRMED = "e1b6d3a9c704"
-
 
 def _store(engine: sa.engine.Engine, kinds: dict[str, str | None]) -> None:
     """Store one owner and a public endpoint per label holding that server kind."""

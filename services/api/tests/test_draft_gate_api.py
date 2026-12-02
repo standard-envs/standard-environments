@@ -7,31 +7,17 @@ read path keeps old revision evidence addressable after the draft moves on.
 
 from __future__ import annotations
 
-from uuid import UUID, uuid4
-
-import pytest
-import sqlalchemy as sa
+from uuid import uuid4
 
 from ge_api.db.tables import (
-    DraftRevision,
-    DraftRevisionGateResult,
-    JobSubmission,
-    Task,
-    TaskDraft,
     UserCredential,
-    ValidityGateRun,
 )
-from ge_api.deps import get_api_config, get_object_storage
 from ge_api.main import create_app
-from ge_api.settings import ApiSettings
 from ge_api.testing import as_user
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
-    CredentialRole,
 )
-from ge_core.models.task import GateRung
-from ge_core.ports.runner import RunStatus
 
 
 def _assert_private(response) -> None:
@@ -54,14 +40,6 @@ async def _create_draft(client, users, *, name: str) -> dict:
     return response.json()
 
 
-def _gate_request(revision_id: str) -> dict:
-    return {
-        "expected_revision_id": revision_id,
-        "estimated_usd": 0.0,
-        "quality_estimated_usd": 0.0,
-    }
-
-
 async def _quality_credential(session, users) -> UserCredential:
     credential = UserCredential(
         user_id=users["contributor"],
@@ -75,19 +53,6 @@ async def _quality_credential(session, users) -> UserCredential:
     session.add(credential)
     await session.flush()
     return credential
-
-
-async def _gate_row_counts(session) -> tuple[int, int, int]:
-    return (
-        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
-        or 0,
-        await session.scalar(sa.select(sa.func.count()).select_from(ValidityGateRun))
-        or 0,
-        await session.scalar(
-            sa.select(sa.func.count()).select_from(DraftRevisionGateResult)
-        )
-        or 0,
-    )
 
 
 def test_openapi_pins_draft_gate_operations_statuses_and_schemas() -> None:
@@ -151,31 +116,3 @@ def test_openapi_pins_draft_gate_operations_statuses_and_schemas() -> None:
     assert {"quality_check_job_id", "quality_check_status"}.issubset(
         gate_schema["properties"]
     )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

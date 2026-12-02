@@ -4,41 +4,14 @@ each kind of work in them, the only record of where a pass's seconds go."""
 from __future__ import annotations
 
 import asyncio
-import logging
 import re
-from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
-import leaderboard_groups_support as seed_support
-import pytest
-import sqlalchemy as sa
-from analyze_board_support import _scored
-from analyze_hold_during_run_support import LATE, _going_run
-from custom_benchmark_rounds_api_support import _benchmark, _trial
-from drain_timing_support import PROCESS_ROOT_LEVELS
-from leaderboard_groups_support import seed_board_evidence
-from leaderboard_model_refresh_support import _settings
-from public_analysis_support import _labelled, _pass
-from sqlalchemy.ext.asyncio import AsyncSession
-from analyze_board_public_support import _dataset, _group, _round
-from leaderboard_model_lifetime_support import _setup
-from run_ends_support import _slot
-
-from ge_api import cli
-from ge_api.db.tables import AnalyzeGroupStats, ScoreRefreshQueue, TrialOutcome
 from ge_api.services import (
-    analyze_rebuild,
-    analyze_stats,
-    leaderboard_model_groups,
-    leaderboard_model_refresh,
     pass_timing,
-    public_benchmarks,
 )
-from ge_api.services.analyze_rebuild import LISTING, RebuildPass, rebuild_all_marked
-from ge_api.testing import drain_score_queue, worker_sessions
-from scripts import time_board_rebuild
 
 #: The pass's one line, every field present.
 REBUILD_LINE = re.compile(
@@ -77,75 +50,6 @@ def _fake_clock(monkeypatch) -> list[float]:
     now = [0.0]
     monkeypatch.setattr(pass_timing, "time", SimpleNamespace(monotonic=lambda: now[0]))
     return now
-
-
-def _slow(monkeypatch, module, name, now, seconds, fail=False) -> list[tuple]:
-    """Make the async *module.name* spend *seconds* of the fake clock, then fail or run
-    the real one; returns the calls it gets."""
-    real, calls = getattr(module, name), []
-
-    async def timed(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
-        """Record the call, spend the seconds, then fail or run the real function."""
-        calls.append(args)
-        now[0] += seconds
-        if fail:
-            raise RuntimeError(f"{name} failed")
-        return await real(*args, **kwargs)
-
-    monkeypatch.setattr(module, name, timed)
-    return calls
-
-
-def _slow_sync(monkeypatch, module, name, now, seconds, fail=False) -> list[tuple]:
-    """As `_slow` for a plain function, which the build runs in a thread."""
-    real, calls = getattr(module, name), []
-
-    def timed(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
-        """Record the call, spend the seconds, then fail or run the real function."""
-        calls.append(args)
-        now[0] += seconds
-        if fail:
-            raise RuntimeError(f"{name} failed")
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(module, name, timed)
-    return calls
-
-
-def _slow_locks(monkeypatch, now, seconds) -> list[str]:
-    """Make each group board lock (key `analyze:<benchmark>/<group>`, not the judge's)
-    spend *seconds* of the fake clock; returns the keys it took."""
-    # Review finding shown invalid: a key that stops matching fails the caller's
-    # `min(counted.values()) >= 1` guard, which prints the locks seen, not silently.
-    real, sent = AsyncSession.execute, []
-
-    async def timed(self, statement, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
-        """Spend the seconds on a group lock statement, then run it."""
-        params = statement.compile().params if hasattr(statement, "compile") else {}
-        keys = [v for v in params.values() if str(v).startswith("analyze:")]
-        if keys:
-            sent.extend(keys)
-            now[0] += seconds
-        return await real(self, statement, *args, **kwargs)
-
-    monkeypatch.setattr(AsyncSession, "execute", timed)
-    return sent
-
-
-async def _marked_benchmark(session):
-    """A scored benchmark whose boards wait for a pass: the drain has run, the rebuild
-    has not."""
-    benchmark, _, _ = await _scored(session)
-    await drain_score_queue(session, rebuild=False)
-    return benchmark
-
-
-
-
-
-
-
-
 
 
 async def test_passes_open_at_once_in_one_loop_keep_their_own_laps_and_counts(
@@ -194,40 +98,3 @@ async def test_passes_open_at_once_in_one_loop_keep_their_own_laps_and_counts(
     assert [b["groups_ms"], b["judge_ms"], b["groups"], b["held"]] == [0, 2000, 0, 1]
     assert [a[f"mark_{why}"] for why in ("score", "data", "definition")] == [1, 2, 1]
     assert [b[f"mark_{why}"] for why in ("score", "data", "definition")] == [0, 0, 0]
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-async def _time_one_benchmark_pass(session, benchmark_id: UUID) -> None:
-    """Time the owner activity once for assertions on an individual pass."""
-    with pass_timing.timed_pass("benchmark", benchmark_id) as tally:
-        result = await analyze_rebuild.rebuild_owner(
-            worker_sessions(session), "benchmark", benchmark_id
-        )
-        tally.counts["again"] = int(result.again)
-
-
-
-
-
-
-
-
-
-

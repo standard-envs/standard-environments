@@ -10,7 +10,6 @@ import sqlalchemy as sa
 from pydantic import ValidationError
 
 from ge_api.db.tables import (
-    AnalyzeModelStats,
     CustomBenchmark,
     LeaderboardModelSettings,
     PublicBenchmark,
@@ -78,34 +77,6 @@ async def _parts(session, listing_id: UUID) -> list[str]:
     return sorted(rows)
 
 
-
-
-
-
-
-
-async def _stored_page(session, settings_id: UUID, benchmark_id: UUID) -> None:
-    """The setup's stored page row, not updating yet."""
-    session.add(
-        AnalyzeModelStats(
-            settings_id=settings_id,
-            benchmark_id=benchmark_id,
-            trial_ids=[],
-            run_group_ids=[],
-        )
-    )
-    await session.flush()
-
-
-async def _flip(session, settings_id: UUID, updating: bool) -> None:
-    """Move the stored page's flag as the score triggers do."""
-    await session.execute(
-        sa.update(AnalyzeModelStats)
-        .where(AnalyzeModelStats.settings_id == settings_id)
-        .values(scores_updating=updating)
-    )
-
-
 async def _status(session, listing_id: UUID) -> dict[str, bool]:
     """The stored status document."""
     return await session.scalar(
@@ -116,12 +87,6 @@ async def _status(session, listing_id: UUID) -> dict[str, bool]:
         )
         .execution_options(populate_existing=True)
     )
-
-
-
-
-
-
 
 
 def test_a_document_model_refuses_an_unknown_field() -> None:

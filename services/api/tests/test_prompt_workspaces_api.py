@@ -8,13 +8,10 @@ import subprocess
 import sys
 import tarfile
 import tracemalloc
-from datetime import UTC, datetime
-from unittest.mock import AsyncMock
 from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from custom_benchmarks_api_support import BODY as BENCHMARK
 from prompt_workspace_helpers import (  # noqa: F401 -- shared helpers remain importable
     MARKER,
     ORCHESTRATOR,
@@ -36,32 +33,14 @@ from prompt_workspace_helpers import (  # noqa: F401 -- shared helpers remain im
 from prompt_workspace_helpers import (
     repo as repo,
 )
-from test_repo_imports_api import (
-    COMMIT,
-    REPO,
-    SET_B,
-    _import,
-    _source,
-    two_sets,
-)
 from repo_sources_api_support import (
     OWNER,
-    PERMISSION,
     STRANGER,
-    recorded,
 )
 
 from ge_api.db.tables import (
-    CustomBenchmark,
     DraftRevision,
-    PromptWorkspace,
-    PromptWorkspaceView,
-    RepoBenchmark,
-    RepoImport,
-    RepoImportTask,
     SkillOverlay,
-    Task,
-    TaskDraft,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services.prompt_workspaces import (
@@ -70,29 +49,10 @@ from ge_api.services.prompt_workspaces import (
     overlay_archive,
     template_files,
 )
-from ge_api.services.skill_refinement import overlay_from_entries
 from ge_api.testing import as_user
 from ge_core.github_app import TreeEntry
-from ge_core.layer_manifest import REGULAR_MODE, LayerEntry, decode_layer_manifest
+from ge_core.layer_manifest import decode_layer_manifest
 from ge_core.repo_manifest import Prompts
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 async def _get(client, benchmark_id: str, path: str, user: str = OWNER):
@@ -105,38 +65,11 @@ async def _discard(client, benchmark_id: str, path: str, user: str = OWNER):
     return await client.delete(_files(benchmark_id, path), headers=as_user(user))
 
 
-async def _draft_instruction(client, draft_id: str) -> str:
-    """The text of `instruction.md` in a draft's current revision."""
-    response = await client.get(
-        f"/drafts/{draft_id}/files/instruction.md", headers=as_user(OWNER)
-    )
-    assert response.status_code == 200, response.text
-    return response.json()["content"]
-
-
 async def _file(client, benchmark_id: str, path: str) -> dict:
     """The listing's entry for a skill or template file."""
     body = (await _listing(client, benchmark_id)).json()
     files = [f for skill in body["skills"] for f in skill["files"]] + body["files"]
     return next(entry for entry in files if entry["path"] == path)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 async def _overlays(client, benchmark_id: str, user: str = OWNER):
@@ -146,45 +79,9 @@ async def _overlays(client, benchmark_id: str, user: str = OWNER):
     )
 
 
-async def _overlay_files(storage, session, overlay_id: str) -> dict[str, bytes]:
-    """Every file of a stored overlay, by path, read back from the content store."""
-    row = await session.get(SkillOverlay, UUID(overlay_id))
-    raw = await storage.get_prefix(row.manifest_digest, 1024 * 1024)
-    return {
-        entry.path: await storage.get_prefix(entry.digest, entry.size + 1)
-        for entry in decode_layer_manifest(raw)
-        if not entry.directory
-    }
-
-
 async def _digest(session, overlay_id: str) -> str:
     """The manifest digest a stored overlay is known by."""
     return (await session.get(SkillOverlay, UUID(overlay_id))).manifest_digest
-
-
-SKILL_PATHS = {
-    "review-orchestrator/SKILL.md",
-    "review-orchestrator/references/checklist.md",
-    "review-security/SKILL.md",
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 async def test_the_archive_streams_files_without_holding_them_whole() -> None:
@@ -222,24 +119,10 @@ async def test_a_file_that_is_not_the_size_its_tree_says_is_refused() -> None:
             pass
 
 
-SENTENCE = "Review with `review-orchestrator`."
-
-
-async def _bulk(client, benchmark_id: str, body: dict, user: str = OWNER):
-    """POST a bulk instruction edit as *user*."""
-    return await client.post(
-        f"/custom-benchmarks/{benchmark_id}/prompts/instructions",
-        json=body,
-        headers=as_user(user),
-    )
-
-
 async def _task_ids(client, benchmark_id: str) -> list[str]:
     """The listing's task ids, by folder."""
     tasks = (await _listing(client, benchmark_id)).json()["tasks"]
     return [task["task_id"] for task in tasks]
-
-
 
 
 async def _changed_paths(session, storage, draft_id: str) -> set[str]:
@@ -260,16 +143,6 @@ async def _changed_paths(session, storage, draft_id: str) -> set[str]:
         )
     before, after = trees
     return {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
-
-
-
-
-
-
-
-
-
-
 
 
 def test_a_hostile_files_glob_finishes_in_linear_time() -> None:
@@ -301,28 +174,6 @@ def test_files_globs_keep_their_folder_rules() -> None:
         "x.md",
     ]
     assert template_files(tree, Prompts(files=["src/*/prompt.md"])) == [tree[0]]
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_a_repeated_append_leaves_an_instruction_that_already_ends_with_it() -> None:
@@ -396,16 +247,6 @@ def test_an_append_is_sized_in_encoded_bytes() -> None:
     assert reason == f"the edit would make it larger than {MAX_FILE_BYTES} bytes"
 
 
-
-
-
-
-
-
-
-
-
-
 async def _view(client, benchmark_id: str, body: dict, user: str = OWNER):
     """PUT the caller's ticked prompt files and bulk-edit tasks as *user*."""
     return await client.put(
@@ -413,8 +254,6 @@ async def _view(client, benchmark_id: str, body: dict, user: str = OWNER):
         json=body,
         headers=as_user(user),
     )
-
-
 
 
 async def _share(
@@ -430,24 +269,6 @@ async def _share(
         )
     )
     await session.flush()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_a_bulk_edit_takes_every_task_a_select_all_ticks() -> None:

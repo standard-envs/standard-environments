@@ -3,20 +3,10 @@ their own job rows: dispatcher, sweeps and host-lane admission alike."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
-import sqlalchemy as sa
 from temporalio.service import RPCError, RPCStatusCode
-from temporalio.testing import ActivityEnvironment
-from test_durability import FakeRunner, make_service
 
-from ge_api.db.tables import JobSubmission
 from ge_core.config import TemporalSettings
-from ge_core.ports.runner import RunStatus
-from ge_worker import store
 from ge_worker.activities import JobActivities
-from ge_worker.settings import WorkerSettings
-from ge_worker.testing import bind_all, make_admissible, run_id_for
 
 HOST_QUEUE = "ge-runs-local-test"
 LOCAL = "local-djb"
@@ -48,38 +38,8 @@ class _Handle:
         raise RPCError("workflow not found", RPCStatusCode.NOT_FOUND, b"")
 
 
-async def _two_rows(session, service) -> tuple[JobSubmission, JobSubmission]:
-    """One row this service's deployment owns and one `prod` row, both unowned."""
-    mine = await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    theirs = await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    mine.deployment = LOCAL
-    theirs.deployment = "prod"
-    await session.commit()
-    return mine, theirs
-
-
 def _activities(service, client: RecordingClient) -> JobActivities:
     return JobActivities(service, client, TemporalSettings(), host_queue=HOST_QUEUE)  # type: ignore[arg-type]
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_each_deployment_gets_its_own_queues_and_dispatcher() -> None:

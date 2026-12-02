@@ -4,25 +4,12 @@ storage outages against missing or malformed files, and failures stored later.""
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
-from uuid import UUID
 
 import pytest
-import sqlalchemy as sa
-from run_groups_api_support import USER
 from test_regrade_source_provenance import (  # noqa: F401 (fixture)
     batch_source_case,
     source_bundle,
 )
-from test_run_groups_api_regrade import _fail, _keep_trial, _regrade
-
-from ge_api.db.tables import JobSubmission, RunnerHandle
-
-
-
-
-
-
 
 
 def test_a_lock_read_outage_propagates_instead_of_reading_as_absent(
@@ -49,10 +36,6 @@ def test_a_lock_read_outage_propagates_instead_of_reading_as_absent(
     assert _read_lock_digest(lock) == digest
     with pytest.raises(ConnectionError):
         _read_lock_digest(Dropped(lock))
-
-
-
-
 
 
 def test_a_multi_trial_sources_gateway_usage_proves_nothing() -> None:
@@ -89,17 +72,3 @@ def test_a_single_trial_from_a_multi_trial_job_proves_nothing() -> None:
 
     assert failure is not None and failure.code == SOURCE_AGENT_OUTCOME_UNKNOWN
     assert source_agent_trial_failure([payload], gateway_requests=2) is None
-
-
-
-
-
-
-
-
-
-
-
-
-
-

@@ -3,30 +3,18 @@ request and refusal on the one row (T14b), where a CLI row keeps one per kind.""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from uuid import UUID
 
-import pytest
-import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import User, UserCredential
-from ge_api.services.model_catalogs import user_listed_catalog
 from ge_api.services.user_cli_models import (
     ListingGroup,
-    claim_listings,
-    drop_listing_group,
-    forget_sign_in,
-    listing_sign_in,
-    read_listing,
     record_listing,
     request_listing,
-    request_sign_in_listings,
-    request_unlisted_groups,
 )
-from ge_core.cli_listing import listing_provider_id
 from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.models.user import Role
 
 A = UUID("51d63db1-0000-4000-8000-00000000000a")
@@ -117,50 +105,6 @@ async def _ask(session: AsyncSession, user_id: str, key: UUID) -> bool:
     )
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def test_every_catalog_unavailability_reason_declares_transience():
     """Adding a status requires choosing whether it is a transient failure."""
     from ge_core.ports.model_gateway import CatalogUnavailableReason
@@ -170,17 +114,3 @@ def test_every_catalog_unavailability_reason_declares_transience():
         and type(vars(reason).get("_retryable")) is bool
         for reason in CatalogUnavailableReason
     )
-
-
-
-
-
-
-
-
-
-
-
-
-
-

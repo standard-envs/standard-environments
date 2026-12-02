@@ -13,14 +13,9 @@ import tomllib
 from pathlib import Path
 
 import pytest
-import sqlalchemy as sa
 
-from ge_api.db.tables import Task, ValidityGateResult
-from ge_api.services.bundles import TaskIdentityInAuthoring, ingest_bundle
-from ge_api.services.forks import ForkRefused, fork_task, rewrite_task_name
+from ge_api.services.forks import ForkRefused, rewrite_task_name
 from ge_api.testing import write_bundle
-from ge_core.models.review import ReviewState
-from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
@@ -56,24 +51,6 @@ def test_rewrite_refuses_a_task_toml_with_no_name(tmp_path: Path) -> None:
     task_toml.write_text("[task]\ndescription = 'nameless'\n")
     with pytest.raises(ForkRefused):
         rewrite_task_name(task_toml, "acme/widget-fork")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 # --- what the xhigh review found, each with the case that catches it ---------
@@ -156,13 +133,3 @@ def test_rewrite_preserves_crlf_bytes(tmp_path: Path) -> None:
     assert after.count(b"\r\n") == 4
     assert after.replace(b"\r\n", b"").count(b"\n") == 0, "a lone LF was introduced"
     assert b'name = "acme/widget-fork"\r\n' in after
-
-
-
-
-
-
-
-
-
-

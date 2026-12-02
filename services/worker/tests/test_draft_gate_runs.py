@@ -8,14 +8,9 @@ infer an immutable ``Task`` while doing so.
 
 from __future__ import annotations
 
-import asyncio
 import importlib
 import json
-from argparse import Namespace
-from contextlib import suppress
-from copy import deepcopy
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -24,69 +19,25 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from harbor_fixtures import job_result, rung_trial, trial_result
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from ge_api.db.tables import (
-    Contributor,
     DraftQualityCheckRun,
-    DraftRevision,
-    DraftRevisionGateResult,
-    DraftRevisionRun,
-    GateHistory,
-    Job,
-    JobSubmission,
-    Review,
-    Submission,
-    Task,
-    TaskDraft,
-    Trial,
-    TrialCriterionResult,
-    User,
-    UserCapability,
     UserCredential,
-    ValidityGateResult,
-    ValidityGateRun,
 )
-from ge_api.services.authoring import (
-    AuthoringConflict,
-    AuthoringNotFound,
-    create_or_resume_draft,
-    create_or_resume_fork_draft,
-    create_or_resume_new_draft,
-    read_draft_file,
-    read_draft_revision_gate,
-    revert_draft,
-    write_draft_file,
-)
-from ge_api.services.authoring_criteria import remove_draft_criterion
 from ge_api.services.bundles import (
-    TaskIdentityInAuthoring,
     harbor_content_digest,
-    ingest_bundle,
-    lock_task_identity,
 )
 from ge_api.services.gate import (
-    GATE_KIND,
     GateRunRefused,
-    bundle_path,
-    materialise_bundle,
     prepare_gate_run,
 )
-from ge_api.services.results import _TrialEvidence, ingest_trial_result
-from ge_api.services.review import IllegalTransition, claim, decide, open_submission
-from ge_api.testing import API_ROOT, SuiteSession, as_user, write_bundle
+from ge_api.testing import SuiteSession
 from ge_core.config import Settings
 from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.market import CredentialSource
-from ge_core.models.review import ReviewDecision, ReviewState
-from ge_core.models.task import GateOutcome, GateRung, TaskProvenance, TaskVisibility
-from ge_core.ports.identity import Capability, Principal, Role
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
-from ge_worker import store
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
-from ge_worker.testing import drive
 
 OWNER = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 REVIEWER = Principal(user_id="dev-reviewer", role=Role.CONTRIBUTOR)
@@ -373,181 +324,9 @@ async def _enqueue(
     )
 
 
-async def _mark_static_checks_passing(session, draft) -> None:
-    result_type = _draft_gate_contract().result_type
-    result = await session.get(result_type, draft.current_revision_id)
-    if result is None:
-        result = result_type(
-            revision_id=draft.current_revision_id,
-            digest=draft.harbor_digest,
-            canary_present=True,
-            schema_valid=True,
-            quality_check_passed=False,
-        )
-        session.add(result)
-    else:
-        result.canary_present = True
-        result.schema_valid = True
-        result.quality_check_passed = False
-    await session.flush()
-
-
-async def _drive_ladder(
-    session,
-    storage,
-    draft,
-    *,
-    principal: Principal = OWNER,
-    runner: _FakeRunner | None = None,
-):
-    """Enqueue and drive the draft's gate ladder to its end."""
-    runner = runner or _FakeRunner(draft.harbor_digest)
-    service = _service(session, runner, storage)
-    credential = await _quality_credential(session, principal)
-    result = await _draft_gate_contract().enqueue(
-        session,
-        draft.draft_id,
-        expected_revision_id=draft.current_revision_id,
-        principal=principal,
-        meter=service._services.meter,
-        submitted_by=principal.user_id,
-        estimated_usd=0.25,
-        quality_estimated_usd=0.10,
-        credential_id=credential.credential_id,
-    )
-    for _ in range(6):
-        await drive(service)
-        if await store.pending_count(session, kinds=[GATE_KIND]) == 0:
-            break
-    return runner, result.job
-
-
-async def _complete_author_run(
-    session, draft, *, contributor_id: str = OWNER.user_id
-) -> None:
-    job = JobSubmission(
-        kind="harbor_run",
-        submitted_by=contributor_id,
-        status=RunStatus.SUCCEEDED,
-        harbor_job_config={},
-    )
-    session.add(job)
-    await session.flush()
-    session.add_all(
-        [
-            Job(job_id=job.job_id, harbor_payload={}),
-            DraftRevisionRun(
-                job_id=job.job_id,
-                revision_id=draft.current_revision_id,
-                digest=draft.harbor_digest,
-            ),
-            Trial(
-                trial_id=uuid4(),
-                job_id=job.job_id,
-                trial_name="author-smoke",
-                task_name=f"{draft.org}/{draft.name}",
-                task_digest=draft.harbor_digest,
-                agent_name="codex",
-                model_name="openai/gpt-5.6-terra",
-                submitted_by=contributor_id,
-                credential_source=CredentialSource.UNKNOWN,
-                finished_at=datetime.now(UTC),
-                harbor_payload={},
-            ),
-        ]
-    )
-    await session.flush()
-
-
-
-
-
-
-async def _submit_claim_and_approve(
-    client, session, users, draft
-) -> tuple[dict, object]:
-    await _complete_author_run(session, draft)
-    opened = await client.post(
-        "/review/submissions",
-        headers=as_user(users["contributor"]),
-        json={
-            "draft_id": str(draft.draft_id),
-            "expected_revision_id": str(draft.current_revision_id),
-        },
-    )
-    assert opened.status_code == 201, opened.text
-    claimed = await client.post(
-        f"/review/submissions/{opened.json()['submission_id']}/claim",
-        headers=as_user(users["reviewer"]),
-    )
-    assert claimed.status_code == 200, claimed.text
-    approved = await client.post(
-        f"/review/submissions/{opened.json()['submission_id']}/decision",
-        headers=as_user(users["reviewer"]),
-        json={"decision": "approve"},
-    )
-    return opened.json(), approved
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 async def test_quality_check_is_refused_on_a_remote_lane() -> None:
     """Quality checks still require a local lane; Harbor analysis has a CAS wrapper."""
     from types import SimpleNamespace
-
-    from ge_api.db.tables import DraftQualityCheckRun
 
     class _Session:
         """The one session read the claim makes."""
@@ -562,7 +341,3 @@ async def test_quality_check_is_refused_on_a_remote_lane() -> None:
         await prepare_gate_run(  # type: ignore[arg-type]
             _Session(), job, storage=None, bundle_root=Path("bundles")
         )
-
-
-
-

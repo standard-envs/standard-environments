@@ -16,14 +16,9 @@ from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     Dataset,
-    Job,
-    JobModelRoute,
-    JobModelTarget,
     JobSubmission,
     RunGroup,
     Task,
-    Trial,
-    TrialReward,
     UserCredential,
 )
 from ge_api.services import run_group_lanes as _run_group_lanes
@@ -36,11 +31,8 @@ from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
 )
-from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
-from ge_core.models.trial import RewardStatus
-from ge_core.ports.model_gateway import GatewayKind
 from ge_core.ports.runner import RunStatus
 
 USER = "dev-contributor"
@@ -194,87 +186,6 @@ def _replacement_config(source: JobSubmission, target_ordinal: int) -> dict:
     config["agents"] = [config["agents"][target_ordinal]]
     config["n_attempts"] = 1
     return config
-
-
-def _model_route(credential_id: UUID, *, model: str) -> JobModelRoute:
-    observed_at = datetime(2026, 8, 31, tzinfo=UTC)
-    return JobModelRoute(
-        route_id=uuid4(),
-        gateway_kind=GatewayKind.DIRECT_OPENROUTER,
-        provider=CredentialProvider.OPENROUTER,
-        credential_id=credential_id,
-        credential_source=CredentialSource.BYO_API_KEY,
-        endpoint="https://openrouter.ai/api/v1",
-        api_key_env="OPENROUTER_API_KEY",
-        base_url_env="OPENROUTER_BASE_URL",
-        catalog_observed_at=observed_at,
-        fresh_until=observed_at + timedelta(hours=1),
-        total_estimated_usd=Decimal("0.25"),
-        targets=[
-            JobModelTarget(
-                ordinal=0,
-                harness_name="nop",
-                provider_model_id=model,
-                harbor_model_name=f"openrouter/{model}",
-                input_usd_per_token=Decimal("0.000001"),
-                output_usd_per_token=Decimal("0.000002"),
-                price_observed_at=observed_at,
-            )
-        ],
-    )
-
-
-async def _finish_with_receipt_evidence(
-    session: AsyncSession,
-    group: dict[str, object],
-    tasks: list[Task],
-    evidence: dict[str, str] | None = None,
-    reward_status: RewardStatus = RewardStatus.SCORED,
-) -> None:
-    """Finish every child with one trial per slot, each with its primary `reward`
-    row as ingest writes it (scored unless *reward_status* says otherwise)."""
-    task_by_id = {str(task.task_id): task for task in tasks}
-    children = group["children"]
-    assert isinstance(children, list) and children
-    slots_per_child = int(group["planned_trial_count"]) // len(children)
-    for child in children:
-        assert isinstance(child, dict)
-        job_id = UUID(child["job_id"])
-        task = task_by_id[child["task_id"]]
-        submission = await session.get(JobSubmission, job_id)
-        assert submission is not None
-        submission.status = RunStatus.SUCCEEDED
-        session.add(Job(job_id=job_id, harbor_payload={}))
-        for ordinal in range(slots_per_child):
-            trial_id = uuid4()
-            session.add(
-                Trial(
-                    trial_id=trial_id,
-                    job_id=job_id,
-                    trial_name=f"receipt-{job_id}-{ordinal}",
-                    task_id=task.task_id,
-                    task_name=task.name,
-                    task_digest=task.digest,
-                    agent_name="nop",
-                    submitted_by=group["submitted_by"],
-                    credential_source=CredentialSource.UNKNOWN,
-                    harbor_payload=evidence
-                    or {"_ge_evidence_authority": "host_attested"},
-                    finished_at=datetime.now(UTC),
-                )
-            )
-            scored = reward_status is RewardStatus.SCORED
-            session.add(
-                TrialReward(
-                    trial_id=trial_id,
-                    dimension="reward",
-                    value=1.0 if scored else None,
-                    status=reward_status,
-                    error=None if scored else "verifier failed",
-                    kind=None if scored else "verifier_error",
-                )
-            )
-    await session.commit()
 
 
 def _lanes(response) -> dict[str, dict]:

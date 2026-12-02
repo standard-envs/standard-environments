@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -16,11 +15,7 @@ from harbor_dataset_curate_support import write_strict_harbor_tree
 # same name does not read as a redefinition of the import it resolves against.
 from harbor_dataset_test_support import (
     CanonicalFixture,
-    FailingStorage,
-    ForgetfulStorage,
-    PublisherFactory,
     admin_principal,
-    valid_storage,
 )
 from harbor_dataset_test_support import canonical_app_fixture as canonical_app_fixture
 from harbor_dataset_test_support import publisher_factory as publisher_factory
@@ -34,7 +29,6 @@ from ge_api.services.harbor_dataset_import import (
     ManifestLocation,
 )
 from ge_api.services.harbor_dataset_publish import PostgresDatasetPublisher
-from ge_core import publish_progress
 from ge_core.publish_progress import end_pass, start_pass
 
 LOGGER = "ge_core.publish_progress"
@@ -117,34 +111,3 @@ def _tree_files(fixture: CanonicalFixture) -> int:
     return sum(
         path.is_file() for tree in trees for path in (fixture.root / tree).rglob("*")
     )
-
-
-
-
-
-
-
-
-
-
-class _RaisingSink(logging.Handler):
-    """A log handler that raises on every line holding `marker`."""
-
-    def __init__(self, marker: str) -> None:
-        """Remember which lines to fail on."""
-        super().__init__()
-        self.marker = marker
-
-    def emit(self, record: logging.LogRecord) -> None:
-        """Fail the way a broken handler or filter does."""
-        if self.marker in record.getMessage():
-            raise RuntimeError("log sink exploded")
-
-
-def _break_progress_log(monkeypatch: pytest.MonkeyPatch, marker: str) -> None:
-    """Make the progress logger raise on the lines holding `marker`."""
-    monkeypatch.setattr(logging.getLogger(LOGGER), "handlers", [_RaisingSink(marker)])
-
-
-
-

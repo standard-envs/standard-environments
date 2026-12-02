@@ -13,24 +13,17 @@ would invert an answer if implemented the obvious way.
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
 
 import pytest
-import sqlalchemy as sa
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
-from ge_api.db.tables import Dataset, EnvironmentImage, TaskEnvironmentImage
+from ge_api.db.tables import Dataset
 from ge_api.services.images import (
-    ImageOriginRequired,
     ResolvedImage,
-    images_for_dataset,
     parse_reference,
-    patchable_images,
-    record_image,
     resolve_image,
 )
-from ge_api.services.ingest import ImageCache
-from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+from ge_core.models.catalog import ImageDigestSource
 
 
 @pytest.mark.parametrize(
@@ -135,10 +128,6 @@ async def test_an_unpushed_local_build_is_not_reported_as_portable() -> None:
 # --------------------------------------------------------------------------
 
 
-
-
-
-
 # --------------------------------------------------------------------------
 # image origin: lineage, not capability (SPEC 5.3e, ticket 017)
 #
@@ -180,56 +169,3 @@ async def _corpus(session, name: str = "apex-agents/apex-agents") -> Dataset:
     session.add(dataset)
     await session.flush()
     return dataset
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def _registry_resolution(digest: str) -> ResolvedImage:
-    return ResolvedImage(
-        reference="ds-env:1",
-        repository="us-east1-docker.pkg.dev/p/ge/ds-env",
-        tag="1",
-        registry_host="us-east1-docker.pkg.dev",
-        resolved_digest=digest,
-        digest_source=ImageDigestSource.REGISTRY_DIGEST,
-    )
-
-
-def _local_resolution(digest: str) -> ResolvedImage:
-    # What `resolve_image` returns on a containerd host: the manifest digest,
-    # marked local because the reference names no registry.
-    return ResolvedImage(
-        reference="ds-env:1",
-        repository="ds-env",
-        tag="1",
-        registry_host=None,
-        resolved_digest=digest,
-        digest_source=ImageDigestSource.LOCAL_IMAGE_ID,
-        size_bytes=1234,
-    )
-
-
-
-
-
-
-
-
-
-
-
-
-
-

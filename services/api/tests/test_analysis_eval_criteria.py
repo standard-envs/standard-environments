@@ -65,8 +65,6 @@ def test_invalid_native_scale_is_still_rejected(replacement: str) -> None:
         project_criteria_sources([("tests/quality/judge.toml", source)])
 
 
-
-
 @pytest.mark.parametrize(
     "source",
     [

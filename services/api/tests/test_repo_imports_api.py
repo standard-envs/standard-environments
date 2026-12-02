@@ -6,24 +6,16 @@ from __future__ import annotations
 import asyncio
 import gc
 import hashlib
-import io
 import json
-import shutil
-import tarfile
 import time
-import zipfile
-from datetime import timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
-import sqlalchemy as sa
 from owner_trust_support import GATE, PINNED
 from repo_sources_api_support import (
     OWNER,
-    PERMISSION,
-    STRANGER,
     VALID_MANIFEST,
     _add,
     _connect,
@@ -31,24 +23,10 @@ from repo_sources_api_support import (
     recorded,
 )
 
-from ge_api.db.tables import (
-    ContentScan,
-    RepoBlobObject,
-    RepoImport,
-    RepoImportTask,
-    Task,
-    TaskOwnerTrust,
-)
-from ge_api.services import repo_imports, upload_secrets
-from ge_api.services.bundle_stream import store_streamed_bundle
-from ge_api.services.bundles import archive_dir
-from ge_api.services.repo_blobs import kept_blobs
+from ge_api.services import repo_imports
 from ge_api.services.repo_imports import (
-    MAX_EVIDENCE_BYTES,
-    UNREAD,
     TaskImportRefused,
     _retryable,
-    abandon_import,
     fail_task,
     finish_import,
     import_task,
@@ -56,10 +34,7 @@ from ge_api.services.repo_imports import (
     prefetch_blobs,
 )
 from ge_api.testing import as_user, write_bundle
-from ge_core.bundle import bundle_entries
-from ge_core.github_app import GithubApp, TreeEntry
-from ge_core.layer_manifest import digest_bytes
-from ge_core.secret_scan import LeakScan
+from ge_core.github_app import TreeEntry
 
 REPO = "/repos/davidbzyk/Ollama"
 ADMIN = "dev-admin"
@@ -295,50 +270,8 @@ async def _imports(client, source_id: str) -> list[dict]:
     return response.json()
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 async def _never(import_id: UUID) -> None:
     """A workflow that has not started reading yet."""
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 @pytest.mark.parametrize(
@@ -357,224 +290,10 @@ def test_github_rate_limits_and_outages_are_retried(status, headers, retried) ->
     assert _retryable(httpx.Response(status, headers=headers)) is retried
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def _code_snapshot(name: str) -> bytes:
-    """A code snapshot as the code-review generator's `_tarball` writes one, repo/ plus
-    the change's diff, packed in the archive format *name*'s suffix names."""
-    buffer = io.BytesIO()
-    members = {
-        "repo/.git/HEAD": b"ref: refs/heads/main\n",
-        "repo/src/settings.py": b'API_KEY = "sk-live-0123456789abcdefghijklmnop"\n',
-        "repo/.env.local.example": b"OPENAI_API_KEY=\n",
-        "change.diff": b"--- a/src/settings.py\n+++ b/src/settings.py\n",
-    }
-    if name.endswith(".zip"):
-        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as stored:
-            for member, data in members.items():
-                stored.writestr(member, data)
-        return buffer.getvalue()
-    with tarfile.open(
-        fileobj=buffer, mode="w:gz" if name.endswith(".gz") else "w"
-    ) as archive:
-        for member, data in members.items():
-            info = tarfile.TarInfo(member)
-            info.size = len(data)
-            archive.addfile(info, io.BytesIO(data))
-    return buffer.getvalue()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-async def _stage_inputs(
-    bundle_storage, root: Path, files: dict[str, str]
-) -> tuple[str, set[str]]:
-    """Stage *files* under `skill/inputs/` as `ge` stages run inputs, a layered
-    manifest; return the manifest's digest and the files' digests."""
-    for name, text in files.items():
-        (root / "skill" / "inputs" / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / "skill" / "inputs" / name).write_text(text)
-    stored = await bundle_storage.put_dir_layered(root)
-    return stored.digest, {
-        e.digest
-        for e in await bundle_entries(bundle_storage, stored.digest)
-        if not e.directory and e.path.startswith("skill/inputs/")
-    }
-
-
-def _pointed_reads(monkeypatch, bundle_storage, digests: set[str]) -> list[str]:
-    """Every read of one of *digests* from the store, as it happens."""
-    reads: list[str] = []
-    original = bundle_storage.open_reader
-
-    def spy(digest, *args, **kwargs):
-        """Note a pointed read, then read as usual."""
-        if digest in digests:
-            reads.append(digest)
-        return original(digest, *args, **kwargs)
-
-    monkeypatch.setattr(bundle_storage, "open_reader", spy)
-    return reads
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-class _Scans:
-    """Every credential scan run while it records: the bytes each one was fed."""
-
-    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Record each `LeakScan.feed`, keyed by the scan fed."""
-        self.fed: dict[LeakScan, bytearray] = {}
-        feed = LeakScan.feed
-
-        def recording(scan: LeakScan, chunk: bytes) -> None:
-            """Note *chunk* against *scan*, then scan it."""
-            self.fed.setdefault(scan, bytearray()).extend(chunk)
-            feed(scan, chunk)
-
-        monkeypatch.setattr(LeakScan, "feed", recording)
-
-    def contents(self) -> list[bytes]:
-        """Each scan's bytes, in the order the scans began."""
-        return [bytes(data) for data in self.fed.values()]
-
-
-class _StorageLog:
-    """The objects a store wrote and read while it records."""
-
-    def __init__(self, storage, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Wrap *storage*'s writes and reads in place."""
-        self.written: list[str] = []
-        self.read: list[str] = []
-        put_bytes, put_stream = storage.put_bytes, storage.put_stream
-
-        async def writing_bytes(data, **kwargs):
-            """`put_bytes`, noting the digest it stored."""
-            stored = await put_bytes(data, **kwargs)
-            self.written.append(stored.digest)
-            return stored
-
-        async def writing_stream(reader, **kwargs):
-            """`put_stream`, noting the digest it stored."""
-            stored = await put_stream(reader, **kwargs)
-            self.written.append(stored.digest)
-            return stored
-
-        monkeypatch.setattr(storage, "put_bytes", writing_bytes)
-        monkeypatch.setattr(storage, "put_stream", writing_stream)
-        for name in ("open_reader", "read_range", "get_bytes", "get_prefix"):
-            monkeypatch.setattr(storage, name, self._reading(getattr(storage, name)))
-
-    def _reading(self, method):
-        """*method*, noting the digest each call reads."""
-
-        def reading(digest, *args, **kwargs):
-            """Note *digest*, then read it."""
-            self.read.append(digest)
-            return method(digest, *args, **kwargs)
-
-        return reading
-
-
-def _counting_blobs(api_app) -> dict[str, int]:
-    """Count each blob sha's GitHub reads from here on, on the installed App."""
-    counts: dict[str, int] = {}
-    transport = api_app.state.github_app._client._transport
-    handler = transport.handler
-
-    def counting(request):
-        """Count a blob read, then answer as recorded."""
-        if "/git/blobs/" in request.url.path:
-            sha = request.url.path.rpartition("/")[2]
-            counts[sha] = counts.get(sha, 0) + 1
-        return handler(request)
-
-    transport.handler = counting
-    return counts
-
-
 def _edit(repo, folder: str, path: str, text: str) -> None:
     """Change one committed file of *folder*, as a new commit would."""
     (repo.folders[folder] / path).write_text(text)
     repo.install()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 async def test_a_copy_step_settles_every_copy_that_finished_beside_a_failure(
@@ -630,15 +349,3 @@ def test_the_prefetch_groups_a_deep_tree_in_work_linear_in_its_paths() -> None:
     # Linear work grows about 10 times here and the replaced loop about 100 times.
     shallow, deep = spent(300), spent(3000)
     assert deep < 30 * shallow, (shallow, deep)
-
-
-
-
-
-
-
-
-
-
-
-

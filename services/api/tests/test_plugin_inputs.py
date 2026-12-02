@@ -5,25 +5,19 @@ from __future__ import annotations
 
 import json
 import shutil
-import sys
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-import sqlalchemy as sa
 
 from ge_api.analysis_targets import AnalysisTarget
-from ge_api.plugin_inputs import RESPONSES_FILE, RunReads, record_inputs
+from ge_api.plugin_inputs import RESPONSES_FILE, RunReads
 from ge_api.services.analyses import AnalysisTargetSpec
 from ge_api.settings import get_api_settings
-from ge_api.testing import as_user
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.layer_manifest import encode_layer_manifest
 from ge_core.models.task import TaskVisibility
 from ge_core.native_projection_registry import HARNESS_LIVE_PROFILES
-from ge_core.plugin_exec import stage_run_files
-from ge_core.ports.identity import Principal, Role
 from ge_core.run_plugins import RUN_FILES_LIST, plugin
 
 REPO = Path(__file__).resolve().parents[3]
@@ -91,20 +85,6 @@ def _jobs(*job_ids) -> AnalysisTargetSpec:
     return AnalysisTargetSpec(kind=AnalysisTarget.JOBS, job_ids=tuple(job_ids))
 
 
-async def _laid_out(storage, bucket, entries, inputs: Path) -> None:  # noqa: ANN001
-    """The inputs folder as the job leaves it: *storage*'s recorded files copied, and
-    each listed run file read from *bucket*, the shared CAS in production."""
-    inputs.mkdir()
-    files = [e for e in entries if e.path.startswith("files/")]
-    for entry in entries:
-        if entry not in files:
-            target = inputs / entry.path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(await storage.get_bytes(entry.digest))
-    (inputs / RUN_FILES_LIST).write_bytes(encode_layer_manifest(files))
-    await stage_run_files(bucket, inputs)
-
-
 async def _responses(storage, entries) -> dict:
     """The recorded responses document among *entries*."""
     (entry,) = [e for e in entries if e.path == RESPONSES_FILE]
@@ -114,22 +94,6 @@ async def _responses(storage, entries) -> dict:
 def _evidence(body: dict[str, Any]) -> dict[str, Any]:
     """A trial body without the viewer's grading retry choices."""
     return {key: value for key, value in body.items() if "grading_" not in key}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_a_round_analysis_takes_the_revision_its_inputs_recorded() -> None:
@@ -224,10 +188,6 @@ async def test_a_failed_store_closes_the_run_file_stream(monkeypatch) -> None:
     with pytest.raises(OSError, match="upload failed"):
         await plugin_inputs._stage_file(_FailingStorage(), None, "agent/log.txt")  # type: ignore[arg-type]
     assert closed == [True]
-
-
-
-
 
 
 async def test_a_failed_file_stops_its_siblings_before_the_run_folder_closes(
@@ -381,12 +341,6 @@ async def test_a_cancelled_staging_lets_thread_reads_finish_before_closing(
     assert late == []
 
 
-
-
-
-
-
-
 def test_comparison_encoding_budget_includes_escaping_and_metadata():
     """Admission and staging share the exact serialized-byte boundary."""
     from ge_api.comparison_limits import encode_comparison_snapshot
@@ -406,8 +360,6 @@ def test_comparison_encoding_budget_includes_escaping_and_metadata():
     assert encode_comparison_snapshot("baseline", sources, max_bytes=len(body)) == body
     with pytest.raises(ValueError, match="comparison inputs exceed"):
         encode_comparison_snapshot("baseline", sources, max_bytes=len(body) - 1)
-
-
 
 
 #: A real codex trial of run group 7036925a, as `/trials/{id}/files` lists it
@@ -662,16 +614,11 @@ async def test_a_state_snapshot_stays_in_storage(monkeypatch) -> None:
     assert staged == {trajectory}
 
 
-
-
-
-
 async def test_run_files_leave_the_overlay_for_one_list() -> None:
     """The agent's overlay carries a list, so a run file's raw bytes are never
     materialised into HOME; reports and recorded responses stay where they were."""
     from ge_api.plugin_inputs import listed_run_files
     from ge_core.layer_manifest import LayerEntry, decode_layer_manifest
-    from ge_core.run_plugins import RUN_FILES_LIST
 
     class Store:
         """A CAS that keeps what is written to it."""
@@ -706,9 +653,3 @@ async def test_inputs_without_run_files_need_no_list() -> None:
     report = LayerEntry("reports/a1/SUMMARY.md", "sha256:" + "3" * 64, 7)
 
     assert await listed_run_files(None, [report]) == [report]  # type: ignore[arg-type]
-
-
-
-
-
-

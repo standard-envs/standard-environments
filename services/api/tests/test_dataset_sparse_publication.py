@@ -1,62 +1,38 @@
 """Compare sparse and full publication using canonical manifests and Postgres."""
 
-import asyncio
 import json
-from collections.abc import Mapping
-from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from typing import BinaryIO
 from unittest.mock import AsyncMock, Mock
 
-import pytest
-import sqlalchemy as sa
-from dataset_predecessor_support import _new_run
 from harbor_dataset_test_support import (
     CanonicalFixture,
-    PublisherFactory,
     admin_principal,
-    read_canonical_projection,
-    session_scope_for,
-    validated_import,
     write_n_task_fixture,
     write_private_app_fixture,
 )
 from harbor_dataset_test_support import publisher_factory as publisher_factory
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
-from harbor_dataset_publish_statements_support import _accepted_report
 
-from ge_api.db.tables import CanonicalDatasetPublication
-from ge_api.db.tables.canonical_datasets import DatasetCasGenerationProof
 from ge_api.services.bundles import harbor_content_digest
-from ge_api.services.dataset_cas_generation_proofs import verify_carried_generations
 from ge_api.services.harbor_dataset_curate import write_manifest, write_object
 from ge_api.services.harbor_dataset_import import (
     MANIFEST_NAME,
     DatasetPublisher,
     DatasetReusePlan,
     HarborDatasetImporter,
-    HarborDatasetManifestV1,
     ImportLimits,
     ImportReport,
     LocalManifestReader,
     ManifestLocation,
     verify_stored_manifest,
 )
-from ge_api.services.harbor_dataset_publish import (
-    PostgresDatasetPublisher,
-    read_import_attempts,
-)
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
-    decode_layer_manifest,
-    digest_bytes,
     encode_layer_manifest,
     tree_entries,
     tree_resources,
 )
-from ge_core.ports.storage import StoredObject
 from ge_orchestrator.dataset_predecessor import PredecessorCheckingPublisher
 
 _CARRIED = b"shared artifact\n" * 131_072
@@ -115,56 +91,6 @@ def _version(
     return CanonicalFixture(root, write_manifest(root, document)), expected_new
 
 
-class _MeasuredStorage(LocalFileStorage):
-    """Track payloads handed to CAS before the real local writes."""
-
-    def __init__(self, root: Path) -> None:
-        """Use a private CAS for each comparison."""
-        super().__init__(root)
-        self.put_digests: list[str] = []
-
-    async def put_file(
-        self, source: Path, *, expected_digest: str, content_type: str | None = None
-    ) -> StoredObject:
-        """Record exactly which verified payload the publisher passes in."""
-        self.put_digests.append(expected_digest)
-        return await super().put_file(
-            source, expected_digest=expected_digest, content_type=content_type
-        )
-
-
-class _VersionedStorage(_MeasuredStorage):
-    """Use local bytes with the immutable-generation contract of Cloud Storage."""
-
-    generation_namespace = "gcs://isolated-fixture/sha256"
-
-    def __init__(self, root: Path) -> None:
-        """Track media opens and explicit replacements in one CAS directory."""
-        super().__init__(root)
-        self.generations: dict[str, int] = {}
-        self.generation_reads: list[tuple[str, int]] = []
-
-    async def object_generations(
-        self, expected_sizes: Mapping[str, int]
-    ) -> dict[str, int] | None:
-        """Return the live generation of each existing, correctly sized object."""
-        try:
-            for digest, size in expected_sizes.items():
-                if await self.stat(digest) != size:
-                    return None
-        except FileNotFoundError:
-            return None
-        return {digest: self.generations.get(digest, 1) for digest in expected_sizes}
-
-    def open_generation_reader(
-        self, digest: str, *, expected_size: int, generation: int
-    ) -> BinaryIO:
-        """Record and open the requested generation."""
-        assert generation == self.generations.get(digest, 1)
-        self.generation_reads.append((digest, expected_size))
-        return self.open_reader(digest, expected_size=expected_size)
-
-
 async def _publish(
     fixture: CanonicalFixture,
     publisher: DatasetPublisher,
@@ -188,16 +114,6 @@ async def _publish(
     return await importer.import_harbor_dataset(
         ManifestLocation(fixture.root), fixture.manifest_digest
     )
-
-
-
-
-
-
-
-
-
-
 
 
 async def test_dry_run_does_not_resolve_a_predecessor(tmp_path: Path) -> None:
@@ -250,7 +166,3 @@ async def test_sparse_import_refuses_apps_even_with_a_predecessor(
     assert report.status == "refused"
     assert [item.code for item in report.diagnostics] == ["sparse_apps_unsupported"]
     publisher.publish.assert_not_awaited()
-
-
-
-

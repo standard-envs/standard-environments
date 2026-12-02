@@ -1,32 +1,23 @@
 """Import defaults and new refinement groups preserve previous evidence."""
 
-import json
 from copy import deepcopy
 from types import SimpleNamespace
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
-import sqlalchemy as sa
 import test_repo_imports_api as repository_fixtures
 from human_reviews_support import DESCRIPTOR
 
 from ge_api.db.tables import (
-    CustomBenchmark,
     RepoImport,
-    RepoImportTask,
-    RunGroupTask,
-    Task,
 )
-from ge_api.db.tables.run_groups import RunGroupAttemptSlot
 from ge_api.services.bundles import BundleError, parse_bundle
 from ge_api.services.human_review_bindings import (
     executed_review_snapshot,
     launch_review_bindings,
     review_binding,
 )
-from ge_api.services.repo_imports import link_benchmark, make_current
-from ge_api.testing import as_user, write_bundle
-from ge_core.ports.identity import Principal, Role
+from ge_api.testing import write_bundle
 
 repo = repository_fixtures.repo
 
@@ -113,11 +104,3 @@ async def test_explicit_enablement_outside_its_import_launches_unreviewed(
     )
     bindings = await launch_review_bindings(None, None, [task])
     assert bindings[task.task_id].snapshot is None
-
-
-
-
-
-
-
-

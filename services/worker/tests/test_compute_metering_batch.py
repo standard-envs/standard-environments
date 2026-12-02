@@ -3,31 +3,23 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from uuid import uuid4
 
-import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import ComputeUsageAttempt, ComputeUsageClose, JobSubmission
 from ge_core.gcp_batch.testing import Harness
 from ge_core.lanes import METERED_LANES
-from ge_core.metering.payer import AttemptOutcome, Payer
 from ge_core.ports.runner import (
     LaunchRecord,
     PhaseEnding,
     RunnerLaunchMetering,
     RunStatus,
 )
-from ge_worker import store
 from ge_worker.metering import (
     JobUsageMeter,
-    Launch,
     close_cloud_run,
-    close_job_attempts,
-    close_terminal_attempts,
-    record_launch,
 )
 
 NOW = datetime(2026, 9, 14, 12, tzinfo=UTC)
@@ -82,10 +74,6 @@ async def _closes(session, job: JobSubmission) -> dict[str, ComputeUsageClose]:
     return {key: close for key, close in rows.all()}
 
 
-
-
-
-
 async def test_a_books_failure_never_fails_a_cloud_run_finish():
     """PR 1048 review: a `jobs.get` or database error is logged, not raised."""
 
@@ -104,34 +92,10 @@ async def test_a_books_failure_never_fails_a_cloud_run_finish():
     await close_cloud_run(down, Unreachable(), "plugin_run:x", "")  # type: ignore[arg-type]
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def test_every_metered_lane_runner_reports_its_launches(tmp_path):
     """The lane rows that meter compute are served by runners with the metering port."""
     assert {"gcpbatch"} == METERED_LANES
     assert isinstance(Harness(tmp_path).runner, RunnerLaunchMetering)
-
-
-
-
 
 
 #: What the runner reads off the VM's usage.json and hands over with the ending.
@@ -151,24 +115,6 @@ USED = {
 TASK = "sha256:" + "ab" * 32
 
 
-async def _measurements(session, job: JobSubmission) -> dict[str, object]:
-    """The job's measurement rows keyed by attempt key."""
-    from ge_api.db.tables import ComputeUsageMeasurement
-
-    rows = await session.execute(
-        sa.select(ComputeUsageAttempt.attempt_key, ComputeUsageMeasurement)
-        .join(ComputeUsageMeasurement)
-        .where(ComputeUsageAttempt.subject_id == str(job.job_id))
-    )
-    return {key: row for key, row in rows.all()}
-
-
-
-
-
-
-
-
 async def _graded(session, job, phase: str, attempt: int, **used) -> None:
     """One closed attempt of *job*'s *phase* that measured *used*."""
     meter = _meter(session, job)
@@ -183,9 +129,3 @@ async def _graded(session, job, phase: str, attempt: int, **used) -> None:
             usage={**USED, "oom_kills": 0, **used},
         )
     )
-
-
-
-
-
-

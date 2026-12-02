@@ -1,37 +1,19 @@
 """Leaderboard usage follows balanced scored evidence and preserves unknowns."""
 
-import json
 from datetime import timedelta
 from uuid import UUID, uuid4
 
 import pytest
-import sqlalchemy as sa
-from custom_benchmark_leaderboard_support import _launch, _read
 from custom_benchmark_rounds_api_support import (
     FINISHED,
-    _benchmark,
-    _replaced_slot,
-    _trial,
 )
-from leaderboard_groups_kept_support import _preview, _settings
-from leaderboard_groups_support import comparison_document
 
-from ge_api.db.tables import JobSubmission, RunGroupAttemptExecution, Trial
-from ge_api.services.agent_receipts import (
-    EARLIER_RECEIPT_TEXT,
-    agent_receipt_lineage,
-    counted_receipt_sql,
-    split_receipts,
-)
 from ge_api.services.leaderboard_usage import (
     agent_seconds,
     aggregate_usage,
     counted_usage,
-    usage_by_root,
 )
-from ge_core.harbor.attempt_outcome import AGENT_ENVIRONMENT_ERROR, ATTEMPT_FAILURE_KEY
 from ge_core.harbor.trajectory_metrics import (
-    RETAINED_METRICS_KEY,
     summarize_trajectories,
 )
 
@@ -42,8 +24,6 @@ def _window(seconds):
         "started_at": FINISHED.isoformat(),
         "finished_at": (FINISHED + timedelta(seconds=seconds)).isoformat(),
     }
-
-
 
 
 def test_partial_estimates_unknowns_and_recorded_zero():
@@ -121,52 +101,6 @@ def test_incomplete_or_invalid_multistep_duration_is_unknown(steps, count):
         agent_seconds({"source_step_executions": steps, "source_step_count": count})
         is None
     )
-
-
-
-
-
-
-
-
-
-
-def _failed_execution_payload(agent_execution):
-    """A failed execution's payload as the result writer stores it, its agent window
-    null when the environment failed first (production rows read 2026-11-02)."""
-    return {
-        "_ge_evidence_authority": "batch_attested",
-        "agent_setup": _window(5),
-        "agent_execution": agent_execution,
-        "environment_setup": None,
-        "step_results": None,
-        ATTEMPT_FAILURE_KEY: {
-            "phase": "agent",
-            "code": AGENT_ENVIRONMENT_ERROR,
-            "message": "RuntimeError: container exited before the agent started",
-            "retryable": True,
-        },
-        RETAINED_METRICS_KEY: {
-            "model_names": [],
-            "trajectories": [
-                {"name": "sha256-e77350107ec3a286762bd997d__5RmPAHK", "metrics": {}}
-            ],
-            "known_cost_usd": None,
-            "estimated_cost_usd": None,
-            "total_trajectories": 1,
-            "observed_trajectories": 0,
-            "estimated_trajectories": 0,
-            "known_prompt_tokens": None,
-            "known_completion_tokens": None,
-            "known_cached_tokens": None,
-            "prompt_tokens_covered_trajectories": 0,
-            "completion_tokens_covered_trajectories": 0,
-            "cached_tokens_covered_trajectories": 0,
-            "cost_usd_covered_trajectories": 0,
-        },
-    }
-
-
 
 
 def _stored(root, *receipts):
@@ -261,5 +195,3 @@ def test_per_round_usage_divides_balanced_sample_totals_by_rounds():
     assert usage.per_round.completion_seconds == 90
     assert aggregate_usage([{}], rounds=1).per_round.cost_usd is None
     assert aggregate_usage([]).per_round is None
-
-

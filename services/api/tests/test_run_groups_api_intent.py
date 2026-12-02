@@ -2,74 +2,16 @@
 
 from __future__ import annotations
 
-import asyncio
-from contextlib import asynccontextmanager
-from dataclasses import replace
-from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
-import httpx
 import pytest
 import sqlalchemy as sa
-from run_groups_api_support import (
-    USER,
-    _benchmark,
-    _children,
-    _comparison,
-    _group_count,
-    _lanes,
-    _listed_codex,
-    _oauth_credential,
-    _request,
-    _request_with_retry,
-    _stub_lane_reasons,
-    _versioned_codex_launch,
-    schedule_automatic_run_group_retries,
-)
-from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_jobs_api import _store_openrouter_list
 
 from ge_api.db.tables import (
-    EnvironmentImage,
-    Job,
-    JobCredential,
     JobSubmission,
-    RunGroup,
-    RunGroupAttemptCurrentExecution,
-    RunGroupAttemptExecution,
-    RunGroupAttemptRetryRequest,
-    RunGroupOperatorRetryRequest,
-    RunGroupTarget,
-    Task,
-    Trial,
-    TrialReward,
-    User,
-    UserCredential,
 )
-from ge_api.deps import get_session
 from ge_api.schemas import RunGroupComparisonSubmitRequest, RunGroupSubmitRequest
 from ge_api.services import run_groups as run_groups_service
-from ge_api.services.jobs import JobSubmissionRefused
-from ge_api.services.run_group_retries import (
-    AutomaticRetryBatchResult,
-)
-from ge_api.services.run_groups import (
-    RunGroupRefused,
-)
-from ge_api.testing import (
-    allow_only_lanes,
-    as_user,
-    view_of,
-)
-from ge_core.config import Settings
-from ge_core.models.catalog import ImageDigestSource, ImageOrigin
-from ge_core.models.credential import (
-    CredentialKind,
-    CredentialProvider,
-    CredentialRole,
-)
-from ge_core.models.market import CredentialSource
-from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 
@@ -127,50 +69,6 @@ def test_canonical_intent_folds_exact_target_aliases_and_coerced_values() -> Non
     }
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 @pytest.mark.parametrize("phase,stage", [("agent", "agent"), ("verifier", "grader")])
 def test_source_builder_setup_failure_enters_bounded_group_retry(phase, stage):
     from ge_api.services.run_group_retries import _retained_retry_classification
@@ -201,8 +99,6 @@ def test_source_builder_setup_failure_enters_bounded_group_retry(phase, stage):
     )
     assert classification.disposition is RetryDisposition.RETRY_ELIGIBLE
     assert classification.reason is SystemErrorKind.SANDBOX_STARTUP_LOSS
-
-
 
 
 def test_sandbox_disk_gb_is_gcpbatch_only_and_bounded() -> None:
@@ -295,30 +191,10 @@ def test_canonical_intent_drops_an_unset_disk_and_keeps_a_named_one() -> None:
     assert sized["run"]["sandbox"]["disk_gb"] == 80
 
 
-
-
-
-
 # --- 427: defer the gcpbatch registry liveness probe to the worker ----------
 
 
-
-
-
-
-
-
-
-
-
-
-
-
 # --- 429: user-set max concurrency for a subscription-routed run -----------
-
-
-
-
 
 
 def test_an_unset_max_concurrency_keeps_the_pre_upgrade_intent_digest() -> None:
@@ -403,28 +279,6 @@ def test_a_compaction_choice_that_cannot_apply_never_moves_the_digest(
     )
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 async def _finish(session, group: dict) -> None:
     """Every child job of *group* finished, so Run again may start."""
     await session.execute(
@@ -439,30 +293,6 @@ async def _finish(session, group: dict) -> None:
     await session.commit()
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def test_a_comparison_holds_at_most_four_versions_in_its_one_transaction() -> None:
     """Code review 64bb60d71: every version's fan-out shares one held transaction."""
     body = {
@@ -475,39 +305,3 @@ def test_a_comparison_holds_at_most_four_versions_in_its_one_transaction() -> No
     assert len(RunGroupComparisonSubmitRequest(**body, runs=[run] * 4).runs) == 4
     with pytest.raises(ValueError, match="at most 4 items"):
         RunGroupComparisonSubmitRequest(**body, runs=[run] * 5)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

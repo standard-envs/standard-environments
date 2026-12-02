@@ -3,38 +3,13 @@ ingest, never a scored zero; the run group counts it as failed, not void."""
 
 from __future__ import annotations
 
-from dataclasses import replace
-from datetime import UTC, datetime
-from uuid import UUID, uuid4
+from uuid import UUID
 
-import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
-    Job,
-    JobCredential,
-    JobEnv,
-    JobGatewayRoute,
-    JobSubmission,
-    Trial,
     TrialReward,
-    UserCredential,
 )
-from ge_api.services import results as results_service
-from ge_api.services.results import ingest_job_result, ingest_trial_result
-from ge_core.harbor.attempt_outcome import (
-    AGENT_ENVIRONMENT_ERROR,
-    AGENT_NO_MODEL_CALLS,
-    ATTEMPT_FAILURE_KEY,
-    ATTEMPT_OUTCOME_KEY,
-    NOT_SCORED_MARK,
-    TIMEOUT_ZERO_KEY,
-)
-from ge_core.harbor.provider_support import gateway_channel_for
-from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
-from ge_core.models.market import CredentialSource
-from ge_core.ports.gateway_route import GatewayProtocol, gateway_protocol_definition
 
 FINISHED = {"started_at": "2026-09-03T17:32:58Z", "finished_at": "2026-09-03T17:33:38Z"}
 
@@ -82,69 +57,6 @@ async def _rows(
     return [tuple(row) for row in rows]
 
 
-
-
-def _multi_step_result(trial_id: UUID, failed_step: dict | None) -> dict:
-    """Trial 3c1d5ae3's shape: a scored first step, then the step under test."""
-    result = _trial_result(trial_id, usage=412, rewards={"reward": 0.0})
-    step = {
-        "agent_execution": FINISHED,
-        "agent_result": {"n_input_tokens": 412, "n_output_tokens": 30},
-        "verifier": {"started_at": "2026-09-03T17:34:00Z"},
-    }
-    result["step_results"] = [
-        {
-            **step,
-            "step_name": "security",
-            "exception_info": None,
-            "verifier_result": {"rewards": {"reward": 1.0}},
-        },
-        {
-            **step,
-            "step_name": "tests",
-            "exception_info": failed_step,
-            "verifier_result": {"rewards": {"reward": 0.0}},
-        },
-    ]
-    return result
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 NOT_SCORED_CODEX = (
     "[verifier] seeded codex login cache from CODEX_AUTH_JSON\n"
     "  | ValueError: Agent CLI 'codex' exited with code 1: Reading additional input\n"
@@ -152,18 +64,6 @@ NOT_SCORED_CODEX = (
     "Please log out and sign in again.\n"
     "[verifier] NOT SCORED: rewardkit exited 1\n"
 )
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_a_no_answer_counts_only_after_agent_output() -> None:
@@ -196,10 +96,6 @@ def test_a_no_answer_counts_on_a_steps_reported_output() -> None:
     assert not no_answer_counts(silent, None)
 
 
-
-
-
-
 def test_gateway_usage_is_owned_by_a_single_trial_only() -> None:
     """Review C2: with rounds ≥ 2 the job-level usage landed on every trial and
     cost multiplied; a multi-trial job keeps it at the job level."""
@@ -212,121 +108,3 @@ def test_gateway_usage_is_owned_by_a_single_trial_only() -> None:
     assert _per_trial_gateway_usage(usage, 1) is usage
     assert _per_trial_gateway_usage(usage, 2) is None
     assert _per_trial_gateway_usage(None, 1) is None
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def _ingest_agent_error(trial_id: UUID, error: dict, *, split_batch: bool, **usage):
-    """A graded trial whose agent raised *error*, as each lane hands it to ingest: on
-    one machine in the trial, on the split Batch lane in the agent VM's record."""
-    from ge_api.services.results import _TrialEvidence
-
-    result = _trial_result(trial_id, usage=412, rewards={"reward": 0.0})
-    result["exception_info"] = None if split_batch else error
-    agent_result = {**result["agent_result"], **usage}
-    result["agent_result"] = agent_result
-    evidence = _TrialEvidence(
-        authority="batch_attested" if split_batch else "host_attested",
-        # The agent VM's record carries its own execution and usage beside the error.
-        agent_record=(
-            {
-                "exception_info": error,
-                "agent_execution": result["agent_execution"],
-                "agent_result": agent_result,
-            }
-            if split_batch
-            else None
-        ),
-    )
-    return result, evidence
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-#: Claude Code's usage for a reply it refused (trial f8adda3f): billed, no tokens.
-_BILLED_WITHOUT_TOKENS = {
-    "n_input_tokens": 0,
-    "n_cache_tokens": 0,
-    "n_output_tokens": 0,
-    "model_usage": {
-        "<synthetic>": {
-            "cost_usd": None,
-            "n_cache_tokens": 0,
-            "n_input_tokens": 0,
-            "n_output_tokens": 0,
-        }
-    },
-}
-
-
-
-
-
-
-
-
-
-
-
-
-def _zero_marks(payload: dict) -> list[str]:
-    """Every SE mark of an ingested 0 (`_ge_*_zero`), whichever error wrote it."""
-    return sorted(k for k in payload if k.startswith("_ge_") and k.endswith("_zero"))
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

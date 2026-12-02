@@ -397,8 +397,6 @@ async def test_single_submit_refuses_an_unavailable_mirror(
         liveness.assert_awaited_once_with({expected})
 
 
-
-
 async def test_runtime_index_of_a_source_build_copies_no_bundle(tmp_path) -> None:
     from ge_api.services.task_runtime_backfill import facts_from_storage
 
@@ -428,39 +426,9 @@ async def test_regrade_eligibility_reads_only_task_toml(tmp_path) -> None:
     assert len(guard.reads) == 2  # the manifest and task.toml
 
 
-
-
-
-
-
-
-
-
-
-
-class WriteRecorder(WholeBundleGuard):
-    """Records every object written; a whole-tree upload fails the test."""
-
-    def __init__(self, inner) -> None:
-        super().__init__(inner)
-        self.writes: list[str] = []
-
-    async def put_bytes(self, data, *, content_type=None):
-        stored = await self._inner.put_bytes(data, content_type=content_type)
-        self.writes.append(stored.digest)
-        return stored
-
-    async def put_dir_layered(self, source):
-        raise AssertionError(f"whole-tree upload of {source}")
-
-
 def _changed(parent, child) -> set[str]:
     before = {entry.path: entry.digest for entry in parent}
     return {entry.path for entry in child if before.get(entry.path) != entry.digest}
-
-
-
-
 
 
 @pytest.mark.parametrize("shape", ["plain", "apex", "source", "steps", "many-steps"])
@@ -600,9 +568,3 @@ async def test_a_parse_view_writes_nothing_to_disk(tmp_path, monkeypatch) -> Non
     monkeypatch.setattr(tempfile, "mkdtemp", refuse)
     async with parse_view(storage, digest) as opened:
         assert (opened.root / WORLD).is_file()
-
-
-
-
-
-

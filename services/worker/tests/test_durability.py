@@ -22,68 +22,31 @@ Harbor rather than us.
 from __future__ import annotations
 
 import asyncio
-import json
-import logging
-import signal
-import subprocess
-import sys
-import textwrap
-import threading
-from contextlib import suppress
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-import sqlalchemy as sa
-from db_errors import lock_timeout
 from harbor_fixtures import job_result, trial_result
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import (
-    Job,
-    JobEnv,
-    JobSubmission,
-    Trial,
-    TrialReward,
-)
-from ge_api.services.gate import GATE_KIND
-from ge_api.services.jobs import (
-    grading_replacement_is_active,
-    request_job_cancellation,
-)
-from ge_api.services.worker_wakes import LIVE_CHANNEL, WorkerWakes, worker_wakes
-from ge_api.testing import HANG_GUARD_S, SuiteSession, local_trial_dir, ship_local_run
-from ge_core.adapters.local_runner import EvidenceCleanupIncomplete, LocalHarborRunner
+from ge_api.testing import SuiteSession
 from ge_core.config import GcpBatchSettings, Settings
-from ge_core.harbor.batch_evidence import tree_digest
-from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.live.watcher import TrialWatcher
-from ge_core.live_trajectory import LiveStreamState, read_authoritative, read_meta
+from ge_core.live_trajectory import LiveStreamState
 from ge_core.models.credential import (
-    CredentialKind,
-    CredentialProvider,
     CredentialRole,
 )
-from ge_core.models.market import CredentialSource
-from ge_core.ports.meter import CeilingDecision, SpendRefused
-from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
+from ge_core.ports.meter import CeilingDecision
+from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_core.task_tree import ManifestPath, ManifestTree
-from ge_worker import store
-from ge_worker.image_build import IMAGE_BUILD_KIND
-from ge_worker.ingest import ingest_job_result as real_ingest_job_result
 from ge_worker.schema_gate import WorkerRestartRequired
-from ge_worker.service import JobService, PollOutcome
+from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
 from ge_worker.testing import (
-    claim,
-    drive,
-    launch_next,
     launch_ref,
-    move_to_lane,
 )
 
 #: The host queue a test worker resolved at startup.
@@ -216,51 +179,6 @@ class RecordingTrialWatcher(TrialWatcher):
         return []
 
 
-class BlockingTrialWatcher(TrialWatcher):
-    def __init__(self) -> None:
-        self.entered = threading.Event()
-        self.release = threading.Event()
-        self.retired: list[Path] = []
-
-    def watch_job(self, output_dir, *, job_id, scrub):
-        self.entered.set()
-        if not self.release.wait(timeout=3):
-            raise TimeoutError("test did not release live watcher")
-        return []
-
-    def retire_job(self, output_dir) -> None:
-        self.retired.append(Path(output_dir))
-
-
-async def _drain_live_previews(service: JobService, *, timeout: float = 10.0) -> None:
-    """Await every live-preview task, bounded.
-
-    The service drops a finished task from ``_preview_tasks`` in a done-callback
-    that deliberately skips when the job's slot was already replaced by a newer
-    task.  A task that finished but was never popped therefore made the old
-    ``while _preview_tasks: gather(...)`` loop spin forever at full CPU, and it
-    hung the full gate three times in one day.  Draining removes finished tasks
-    itself and fails with the offending job ids instead of hanging.
-    """
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout
-    while service._preview_tasks:
-        pending = {
-            job_id: t for job_id, t in service._preview_tasks.items() if not t.done()
-        }
-        for job_id, task in list(service._preview_tasks.items()):
-            if task.done() and service._preview_tasks.get(job_id) is task:
-                service._preview_tasks.pop(job_id, None)
-        if not pending:
-            continue
-        remaining = deadline - loop.time()
-        if remaining <= 0:
-            raise TimeoutError(
-                f"live preview tasks did not drain: {sorted(map(str, pending))}"
-            )
-        await asyncio.wait(tuple(pending.values()), timeout=remaining)
-
-
 class RefusingMeter:
     """A `CostMeter` that always says no.
 
@@ -359,82 +277,6 @@ def make_service(
     )
 
 
-async def _cleanup_cancellation_case(session, worker_settings, results):
-    class CleanupRunner(FakeRunner):
-        def __init__(self) -> None:
-            super().__init__()
-            self.results = list(results)
-            self.cleanup_calls = 0
-            self.retained = True
-
-        def discard_secrets(self, job_id: UUID) -> EvidenceCleanupResult:
-            self.cleanup_calls += 1
-            result = self.results.pop(0) if self.results else results[-1]
-            if result.complete:
-                self.retained = False
-            return result
-
-    runner = CleanupRunner()
-    service = make_service(session, runner, worker_settings)
-    job = await service.submit(
-        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
-    )
-    job.cancel_requested_at = datetime.now(UTC)
-    # What `JobService.cancel` does before its runner work: the row is RUNNING
-    # and cancellation-owned from here on.
-    job.status = RunStatus.RUNNING
-    job.cancellation_started_at = datetime.now(UTC)
-    await session.flush()
-    # The step re-reads its row under lock; that read loads its relationships.
-    await session.scalar(
-        sa.select(JobSubmission)
-        .where(JobSubmission.job_id == job.job_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    return runner, service, job
-
-
-async def _add_grading_retry_wrapper(session, service, job, tmp_path):
-    service._services = replace(
-        service._services,
-        settings=service._services.settings.model_copy(update={"data_dir": tmp_path}),
-    )
-    source_trial_id = uuid4()
-    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
-    session.add(
-        Trial(
-            trial_id=source_trial_id,
-            job_id=job.job_id,
-            trial_name="retained-source",
-            task_name="acme/widget",
-            agent_name="nop",
-            credential_source=CredentialSource.UNKNOWN,
-            harbor_payload={"agent_result": {"completed": True}},
-        )
-    )
-    job.retry_of_trial_id = source_trial_id
-    await session.flush()
-
-    retained = tmp_path / "retained" / "retained-source"
-    retained.mkdir(parents=True)
-    (retained / "result.json").write_text("retained")
-    wrapper = tmp_path / "regrade-sources" / str(job.job_id)
-    wrapper.mkdir(parents=True)
-    (wrapper / "retained-source").symlink_to(retained, target_is_directory=True)
-    return wrapper, retained
-
-
-
-
-
-
-
-
-
-
-
-
 class _NonClosingSession:
     """Hands out the test's session without closing or committing it.
 
@@ -458,127 +300,14 @@ class _NonClosingSession:
 # --------------------------------------------------------------------------
 
 
-
-
-
-
 # --------------------------------------------------------------------------
 # claim and launch
 # --------------------------------------------------------------------------
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-class _CapacityClassifyingRunner(FakeRunner):
-    """A runner that classifies its own terminal failure, as GCP Batch does."""
-
-    async def status(self, handle: RunHandle) -> RunHandle:
-        return handle.model_copy(
-            update={
-                "status": RunStatus.FAILED,
-                "error": "no capacity in any candidate zone",
-                "failure_stage": "agent",
-                "failure_reason": "capacity_unavailable",
-                "failure_retryable": True,
-            }
-        )
-
-
-
-
-class _TransportClassifyingRunner(FakeRunner):
-    """A runner reporting an agent-stage transport failure before collection."""
-
-    async def status(self, handle: RunHandle) -> RunHandle:
-        """Return the runner's terminal classification."""
-        return handle.model_copy(
-            update={
-                "status": RunStatus.FAILED,
-                "error": "runner transport failed",
-                "failure_stage": "agent",
-                "failure_reason": "runner_transport",
-                "failure_retryable": True,
-            }
-        )
-
-
-
-
-
-
 # --------------------------------------------------------------------------
 # interrupted launches
 # --------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 async def test_a_fail_fast_schema_fault_stops_the_worker_instead_of_retrying() -> None:
@@ -600,74 +329,6 @@ async def test_a_fail_fast_schema_fault_stops_the_worker_instead_of_retrying() -
     finally:
         activities.fail_fast.clear()
         activities.fail_fast_causes.clear()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-async def _admitted_reservation(service: JobService, session) -> tuple[UUID, str]:
-    from ge_worker.testing import bind_all
-
-    owners = await bind_all(service)
-    for job_id, run_id in owners.items():
-        await service.mark_waiting(job_id, run_id)
-    job = await store.claim(
-        session,
-        kinds=service._settings.kinds,
-        environments=service._served_environments(),
-    )
-    assert job is not None
-    await session.commit()
-    return job.job_id, owners[job.job_id]
-
-
-async def _another_chain_takes(session, job_id: UUID) -> None:
-    await session.execute(
-        sa.update(JobSubmission)
-        .where(JobSubmission.job_id == job_id)
-        .values(workflow_run_id="a-new-chain")
-    )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 async def test_running_poll_serves_shape_scrubbed_preview_after_revocation(
@@ -737,79 +398,9 @@ async def test_running_poll_serves_shape_scrubbed_preview_after_revocation(
     secrets.get.assert_awaited_once_with("deleted-ref")
 
 
-
-
-
-
-def _spy_first_read(service, monkeypatch) -> asyncio.Event:
-    """An event set once a preview wait of *service* has read its row as live, after
-    which it is parked and safe to cancel on this fixture's one connection."""
-    parked = asyncio.Event()
-    read_row = service._job_is_live
-
-    async def spy(job_id):
-        """Read the row as the worker does, noting a live read."""
-        live = await read_row(job_id)
-        if live:
-            parked.set()
-        return live
-
-    monkeypatch.setattr(service, "_job_is_live", spy)
-    return parked
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # --------------------------------------------------------------------------
 # completion
 # --------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-async def _failed_and_owned(session, service: JobService) -> tuple[JobSubmission, str]:
-    """A job this service owns and has failed, with the run id its finish runs under."""
-    from ge_worker.testing import bind_all
-
-    failed = await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    owners = await bind_all(service)
-    failed.status = RunStatus.FAILED
-    await session.commit()
-    return failed, owners[failed.job_id]
 
 
 def _answers(monkeypatch, *results) -> list:
@@ -829,251 +420,6 @@ def _answers(monkeypatch, *results) -> list:
     return queue
 
 
-
-
-
-
 # --------------------------------------------------------------------------
 # credential injection (ticket 101, SPEC 5.3c)
 # --------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-async def _record_grading_replacement_failure(
-    session,
-    worker_settings,
-    *,
-    exception_type: str | None = None,
-    reward_error: bool = False,
-    include_trial: bool = True,
-    agent_result: dict[str, bool] | None = None,
-    exception_info: dict[str, str] | None = None,
-) -> tuple[JobSubmission, RunHandle]:
-    """Fail a grading replacement of a source trial as the worker does and return the
-    replacement job with the handle `_record_terminal_failure` hands back."""
-    service = make_service(session, FakeRunner(), worker_settings)
-    source_trial_id = uuid4()
-    session.add(
-        Trial(
-            trial_id=source_trial_id,
-            job_id=None,
-            trial_name="retained-source",
-            task_name="acme/widget",
-            agent_name="codex",
-            credential_source=CredentialSource.UNKNOWN,
-            harbor_payload={"agent_result": {"completed": True}},
-        )
-    )
-    replacement = await service.submit(
-        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
-    )
-    replacement.retry_of_trial_id = source_trial_id
-    session.add(
-        Job(
-            job_id=replacement.job_id,
-            harbor_payload={},
-            n_total_trials=int(include_trial),
-        )
-    )
-    if include_trial:
-        replacement_trial_id = uuid4()
-        session.add(
-            Trial(
-                trial_id=replacement_trial_id,
-                job_id=replacement.job_id,
-                trial_name="replacement-grader",
-                task_name="acme/widget",
-                agent_name="codex",
-                credential_source=CredentialSource.UNKNOWN,
-                exception_type=exception_type,
-                harbor_payload={
-                    "agent_result": agent_result,
-                    "exception_info": exception_info,
-                },
-            )
-        )
-        if reward_error:
-            session.add(
-                TrialReward(
-                    trial_id=replacement_trial_id,
-                    dimension="reward",
-                    status="errored",
-                    kind="llm",
-                    error="judge connection reset",
-                )
-            )
-    await session.flush()
-    handle = await service._record_terminal_failure(
-        session,
-        replacement,
-        RunHandle(job_id=replacement.job_id, status=RunStatus.FAILED),
-    )
-    return replacement, handle
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-async def _failed_launch_cleanup_case(session, worker_settings, cleanup_results):
-    class FailedLaunchRunner(FakeRunner):
-        def __init__(self) -> None:
-            super().__init__()
-            self.cleanup_results = list(cleanup_results)
-            self.cleanup_calls = 0
-            self.submit_calls = 0
-            self.retained_entries = 130
-
-        async def submit(self, spec: JobSpec) -> RunHandle:
-            self.submit_calls += 1
-            raise RuntimeError("fixed launch failure")
-
-        def discard_secrets(self, job_id: UUID) -> EvidenceCleanupResult:
-            self.cleanup_calls += 1
-            result = (
-                self.cleanup_results.pop(0)
-                if self.cleanup_results
-                else cleanup_results[-1]
-            )
-            if result.complete:
-                self.retained_entries = 0
-            elif result.progressed:
-                self.retained_entries = max(1, self.retained_entries - 64)
-            return result
-
-    runner = FailedLaunchRunner()
-    service = make_service(session, runner, worker_settings)
-    job = await service.submit(
-        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
-    )
-    for _ in range(job.max_attempts):
-        job.available_at = datetime.now(UTC) - timedelta(seconds=1)
-        await session.flush()
-        await launch_next(service, session)
-        await session.refresh(job)
-    return runner, service, job
-
-
-async def _expire_failed_launch_lease(session, service, job) -> None:
-    await session.flush()
-    await drive(service)
-    await session.refresh(job)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

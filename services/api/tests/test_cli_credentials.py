@@ -18,19 +18,15 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-import sqlalchemy as sa
 
 import ge_api.cli as api_cli
 from ge_api.cli import (
     CREDENTIAL_ERRORS,
     _enforce_gate_batch_cap,
     _parse_env,
-    _run_gate,
-    _run_gate_all,
     _validate_gate_batch,
     build_parser,
 )
-from ge_api.db.session import dispose_engine
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -427,12 +423,6 @@ def test_single_gate_paid_authorization_requires_a_valid_cap() -> None:
     for argv in invalid_argv:
         with pytest.raises(ValueError):
             api_cli._validate_gate_single(build_parser().parse_args(argv))
-
-
-
-
-
-
 
 
 async def test_a_cli_built_vault_writes_under_tmp_not_the_checkout() -> None:

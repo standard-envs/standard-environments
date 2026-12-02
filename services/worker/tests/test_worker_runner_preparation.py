@@ -802,10 +802,6 @@ async def test_rejected_candidate_never_changes_the_shared_runner(preparation, r
     assert runner.runner_image_reference == original
 
 
-
-
-
-
 async def test_worker_build_start_carries_real_admission_of_current_contract(
     preparation, monkeypatch, tmp_path
 ):

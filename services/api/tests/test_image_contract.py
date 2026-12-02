@@ -18,15 +18,11 @@ exit criterion survives a week of green builds.
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
 
 import pytest
-import sqlalchemy as sa
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
-from ge_api.db.tables import EnvironmentImage, EnvironmentImageContractCheck
 from ge_api.services.image_contract import (
-    CONTRACT_VERSION,
     ContractCheckError,
     ContractManifest,
     ContractReport,
@@ -36,9 +32,8 @@ from ge_api.services.image_contract import (
     _manifest_from_prefix,
     _parse_records,
     certify_image,
-    record_contract_check,
 )
-from ge_core.models.catalog import ContractVerbStatus, ImageOrigin
+from ge_core.models.catalog import ContractVerbStatus
 
 APEX_IMAGE = "apex-agents-env:0.2.0"
 MINIMAL_IMAGE = "ge-minimal:0.1.0"
@@ -373,20 +368,6 @@ async def test_certification_without_docker_reports_rather_than_raising(
 # --------------------------------------------------------------------------
 # recording
 # --------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 # --------------------------------------------------------------------------

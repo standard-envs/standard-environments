@@ -1,52 +1,27 @@
 from __future__ import annotations
 
 import asyncio
-import sys
-from contextlib import AsyncExitStack, suppress
 from dataclasses import replace
-from pathlib import Path
 from types import SimpleNamespace
-from uuid import uuid4
 
 import httpx
 import pytest
-import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import ge_api.main as main_module
 import ge_api.services.task_share_invalidation as invalidation_module
 from ge_api.db.tables import (
-    Contributor,
-    JobSubmission,
-    Task,
-    TaskShare,
     User,
-    ValidityGateRun,
 )
 from ge_api.main import create_app, lifespan
 from ge_api.routers import trials as trials_router
-from ge_api.services.authoring import create_or_resume_draft
-from ge_api.services.bundles import ingest_bundle
 from ge_api.services.task_share_invalidation import (
-    TASK_SHARE_INVALIDATION_APPLICATION,
     TaskShareAuthorizationListener,
 )
-from ge_api.services.trial_stream import TrialStreamWakes
-from ge_api.services.visibility import revoke_share
 from ge_api.settings import ApiSettings
-from ge_api.testing import as_user, write_bundle
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.live_trajectory import (
-    LiveStreamMeta,
-    LiveStreamState,
-    make_stream_ref,
-    write_meta,
-)
-from ge_core.models.task import GateRung, TaskVisibility
-from ge_core.models.user import ContributorStatus
 from ge_core.ports.identity import Principal, Role
-from ge_core.ports.runner import RunStatus
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 
@@ -164,8 +139,6 @@ async def test_listener_close_stops_reconnect_attempts(monkeypatch) -> None:
     assert listener._supervisor_task is None
 
 
-
-
 @pytest.fixture
 async def replica(isolated_engine, tmp_path, monkeypatch):
     """One API replica over the isolated database with its real LISTEN connection, an
@@ -209,87 +182,3 @@ async def replica(isolated_engine, tmp_path, monkeypatch):
             yield SimpleNamespace(
                 app=app, client=client, factory=factory, root=tmp_path
             )
-
-
-async def _owner_job(replica) -> tuple[str, Path]:
-    """A running docker job of the owner with one live trial; its stream reference."""
-    job_id = uuid4()
-    trial_dir = replica.root / "jobs" / str(job_id) / "nop__live"
-    trial_dir.mkdir(parents=True)
-    trial_dir.parent.chmod(0o700)
-    stream_ref = make_stream_ref(job_id, trial_dir.name)
-    async with replica.factory() as session:
-        session.add(
-            JobSubmission(
-                job_id=job_id,
-                task_id=None,
-                env=[],
-                credentials=[],
-                submitted_by="dev-owner",
-                status=RunStatus.RUNNING,
-                environment="docker",
-                harbor_job_config={},
-                output_dir=str(trial_dir.parent),
-                external_ref="hints",
-            )
-        )
-        await session.commit()
-    write_meta(
-        trial_dir,
-        LiveStreamMeta(
-            stream_ref=stream_ref,
-            trial_name=trial_dir.name,
-            agent_name="nop",
-            model_name="none",
-            state=LiveStreamState.RUNNING,
-            last_step_id=0,
-            trial_id=None,
-        ),
-    )
-    return stream_ref, trial_dir
-
-
-def _watch_scoping(monkeypatch) -> asyncio.Event:
-    """Set once an open stream has scoped its hints, so a test acts only after."""
-    scoped = asyncio.Event()
-    original = TrialStreamWakes.identify
-
-    def identify(self, subjects):
-        """Scope the stream's hints, then say it is scoped."""
-        original(self, subjects)
-        scoped.set()
-
-    monkeypatch.setattr(TrialStreamWakes, "identify", identify)
-    return scoped
-
-
-def _watch_waiting(monkeypatch) -> asyncio.Event:
-    """Set once an open stream waits for a wake, so a test acts on an idle stream."""
-    waiting = asyncio.Event()
-    original = TrialStreamWakes.until_woken
-
-    async def until_woken(self, *also):
-        """Say the stream is waiting, then wait as the stream would."""
-        waiting.set()
-        await original(self, *also)
-
-    monkeypatch.setattr(TrialStreamWakes, "until_woken", until_woken)
-    return waiting
-
-
-def _count_authorizations(monkeypatch) -> list[int]:
-    """One entry per `may_continue_trial_stream` the open streams make."""
-    checks: list[int] = []
-    original = trials_router.may_continue_trial_stream
-
-    async def counted(*args):
-        """Count one authorization check, then make it."""
-        checks.append(len(checks) + 1)
-        return await original(*args)
-
-    monkeypatch.setattr(trials_router, "may_continue_trial_stream", counted)
-    return checks
-
-
-
-

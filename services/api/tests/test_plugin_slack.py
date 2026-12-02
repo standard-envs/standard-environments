@@ -3,26 +3,18 @@ users the plugin's `[slack]` table names may press, and the plugin's code answer
 
 from __future__ import annotations
 
-import json
 import time
-from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlencode
 
 import httpx
 import pytest
-import sqlalchemy as sa
 from pydantic import SecretStr
 
-from ge_api.analysis_targets import AnalysisStatus
-from ge_api.db.tables import Analysis, AnalysisEvent
 from ge_api.routers import plugin_slack as route
 from ge_api.services import plugin_runs
-from ge_api.services.plugin_events import launch_event
 from ge_api.services.plugin_slack import signature_matches, slack_signature
 from ge_api.settings import get_api_settings
-from ge_api.testing import save_triggered_plugin_settings, write_triggered_plugin
-from ge_core.plugin_trigger import TriggerEvent
+from ge_api.testing import write_triggered_plugin
 
 PLUGIN = "event-demo"
 SECRET = "8f742231b10e8888abcd99yyyzzz85a5"
@@ -110,41 +102,6 @@ def answered(api_app, monkeypatch) -> list[tuple[str, dict[str, Any]]]:  # noqa:
     return posted
 
 
-async def _event_run(api_app, client, session) -> Analysis:  # noqa: ANN001
-    """One event run of the fixture plugin, as the trigger consumer launches it."""
-    await save_triggered_plugin_settings(client, PLUGIN, "admins", "dev-admin")
-    event = TriggerEvent("m-1", VERDICT, "aikido:52083655")
-    run = await launch_event(
-        session, api_app.state.services, get_api_settings(), None, PLUGIN, event
-    )
-    await session.commit()
-    return run
-
-
-def _press(run: Analysis, action: str, user: str = ALLOWED) -> bytes:
-    """A `block_actions` body as Slack sends it: its JSON form-encoded as `payload`."""
-    payload = {
-        "type": "block_actions",
-        "user": {"id": user, "username": "someone", "team_id": "T0TEAM"},
-        "response_url": "https://hooks.slack.com/actions/T0TEAM/1/abc",
-        "message": {
-            "type": "message",
-            "text": "*Alert triage* · Needs you: the push failed",
-        },
-        "actions": [
-            {
-                "action_id": action,
-                "block_id": "needs-you",
-                "type": "button",
-                "value": json.dumps(
-                    {"plugin": PLUGIN, "analysis_id": str(run.analysis_id)}
-                ),
-            }
-        ],
-    }
-    return urlencode({"payload": json.dumps(payload)}).encode()
-
-
 async def _send(client, body: bytes, secret: str = SECRET):  # noqa: ANN001, ANN202
     """POST the body the way Slack does, signed with *secret* now."""
     stamp = str(int(time.time()))
@@ -154,21 +111,6 @@ async def _send(client, body: bytes, secret: str = SECRET):  # noqa: ANN001, ANN
         "X-Slack-Signature": slack_signature(secret, stamp, body),
     }
     return await client.post("/plugin-events/slack", content=body, headers=headers)
-
-
-async def _event_row(session, run: Analysis) -> AnalysisEvent:  # noqa: ANN001
-    """The run's event row as stored now."""
-    return await session.scalar(
-        sa.select(AnalysisEvent)
-        .where(AnalysisEvent.analysis_id == run.analysis_id)
-        .execution_options(populate_existing=True)
-    )
-
-
-
-
-
-
 
 
 async def test_a_reply_slack_refuses_is_logged_without_its_url(
@@ -182,14 +124,6 @@ async def test_a_reply_slack_refuses_is_logged_without_its_url(
 
     assert await route.post_reply(url, {"text": "x"}, transport=refused) is False
     assert "slack reply failed" in caplog.text and "secret-part" not in caplog.text
-
-
-
-
-
-
-
-
 
 
 def _unreachable(request: httpx.Request) -> httpx.Response:
@@ -217,5 +151,3 @@ async def test_a_reply_slack_will_not_take_is_logged_not_raised(
 
     assert delivered is False
     assert "slack reply failed" in caplog.text
-
-

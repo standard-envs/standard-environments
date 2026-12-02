@@ -9,14 +9,9 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from uuid import UUID, uuid4
 
-import pytest
-import sqlalchemy as sa
-
 from ge_api.db.tables import Job, JobSubmission, Trial, TrialReward
 from ge_api.services.run_outputs import JobOutputReference, StoredTree
 from ge_api.services.soft_refusal_backfill import (
-    REPAIR_KEY,
-    backfill_soft_refusals,
     refusal_readers,
 )
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
@@ -184,18 +179,6 @@ def _resolver(root: Path, trials: dict[UUID, tuple[UUID | None, str]], *, stored
     return resolve
 
 
-async def _rewards(session, trial_id: UUID) -> dict[str, tuple[float | None, str]]:
-    """The trial's stored reward rows by dimension."""
-    rows = await session.execute(
-        sa.select(TrialReward.dimension, TrialReward.value, TrialReward.status).where(
-            TrialReward.trial_id == trial_id
-        )
-    )
-    return {dimension: (value, status) for dimension, value, status in rows}
-
-
-
-
 async def test_the_soft_refusal_pass_refuses_any_other_pass_flag(monkeypatch) -> None:
     """Review (66810c89b): every other `include_*` pass flag stops the run, a later one
     too, so none is dropped silently; red before, the check named three flags."""
@@ -226,14 +209,6 @@ async def test_the_soft_refusal_pass_refuses_any_other_pass_flag(monkeypatch) ->
 
     assert await cli._run_soft_refusal_backfill(args) == 2
     assert ran == []
-
-
-
-
-
-
-
-
 
 
 async def test_the_parsed_flag_runs_the_pass_and_exits_1_on_a_failure(
@@ -268,26 +243,6 @@ async def test_the_parsed_flag_runs_the_pass_and_exits_1_on_a_failure(
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 1
-
-
-#: The two stops harbor-patches#100 adds, as trials a6fa87d8 and 0fa109b8 logged them.
-_NO_FALLBACK = {
-    "type": "system",
-    "subtype": "model_refusal_no_fallback",
-    "original_model": "claude-sonnet-5-5",
-    "api_refusal_category": "reasoning_extraction",
-}
-_STOPPED = {
-    "type": "system",
-    "subtype": "informational",
-    "content": "Sonnet 5.5's safeguards stopped the response above · continuing once"
-    " with that noted",
-    "level": "notice",
-}
-
-
-
-
 
 
 #: OpenAI's stop as trial 43f664db's agent record carried it (gpt-6.1-sol, 2026-11-17).
@@ -348,61 +303,10 @@ async def _codex_trial(session, root: Path, *events: dict) -> Trial:
     return trial
 
 
-#: 0bbc2018's stored failure (2026-11-11), shortened: Harbor typed the stop itself.
-_TYPED_STOP = (
-    "AgentSafetyRefusalError: Command failed (exit 1): codex exec stdout: "
-    '{"type":"error","message":"This content was flagged for possible cybersecurity '
-    'risk."} stderr: None'
-)
-
-
-
-
-async def _opencode_trial(session, root: Path, failure: str) -> Trial:
-    """The Codex split run stored as opencode wrote one (agent_info, config and version
-    as on the stored opencode trials), holding *failure* and no retained output."""
-    trial = await _codex_trial(session, root)
-    model = "openrouter/deepseek/deepseek-v4.1-flash-1017"
-    trial.agent_name, trial.agent_version, trial.model_name = (
-        "opencode",
-        "1.19.5",
-        model,
-    )
-    payload = trial.harbor_payload
-    trial.harbor_payload = {
-        **payload,
-        "config": {"agent": {"name": "opencode", "model_name": f"openai/{model}"}},
-        "agent_info": {
-            "name": "opencode",
-            "version": "1.19.5",
-            "model_info": {"name": model, "provider": "openai"},
-        },
-        "_ge_attempt_failure": {**payload["_ge_attempt_failure"], "message": failure},
-    }
-    job = await session.get(JobSubmission, trial.job_id)
-    job.last_error = job.terminal_error = failure
-    await session.flush()
-    agent = root / "jobs" / str(trial.job_id) / trial.trial_name / "agent"
-    (agent / "codex.txt").unlink()
-    return trial
-
-
-
-
-
-
-
-
-
-
-
-
 def test_reader_discovery_loads_agents_with_the_local_litellm_map(monkeypatch) -> None:
     """Red before: agent classes loaded with the remote LiteLLM cost map allowed, so the
     admin pass could wait on a network refresh before reading any trial."""
     from harbor.agents.factory import AgentFactory
-
-    from ge_api.services.soft_refusal_backfill import refusal_readers
 
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "false")
     original = AgentFactory.get_agent_class.__func__
@@ -416,30 +320,3 @@ def test_reader_discovery_loads_agents_with_the_local_litellm_map(monkeypatch) -
 
     assert set(refusal_readers()) == {"codex", "claude-code"}
     assert os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] == "false"
-
-
-
-
-async def _typed_refusal(trial: Trial, _root: Path) -> None:
-    """Harbor typed the refusal at the top level, but its evidence does not count, so
-    ingest gave it no `refusal` label."""
-    trial.harbor_payload = {
-        **trial.harbor_payload,
-        "exception_info": {
-            "exception_type": "AgentSafetyRefusalError",
-            "exception_message": "The provider stopped the requested model",
-            "exception_traceback": "",
-            "occurred_at": "2026-11-15T21:41:12Z",
-        },
-        "_ge_evidence_authority": "absent",
-    }
-
-
-async def _opencode(trial: Trial, root: Path) -> None:
-    """An OpenCode run with a stop in its teed output, which mixes harness errors with
-    model text, so Harbor reads no refusal from it."""
-    trial.agent_name = "opencode"
-    agent = root / "jobs" / str(trial.job_id) / trial.trial_name / "agent"
-    (agent / "opencode.txt").write_text(f"Error: {_BIOLOGY_STOP}\n")
-
-

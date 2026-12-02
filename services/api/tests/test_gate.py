@@ -27,8 +27,6 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
-import sqlalchemy as sa
-from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from ge_api.db.tables import Task, ValidityGateResult
 from ge_core.models.task import (
@@ -70,12 +68,6 @@ async def _write(session, task: Task, **columns) -> ValidityGateResult:
 # --------------------------------------------------------------------------
 # the three acceptance criteria
 # --------------------------------------------------------------------------
-
-
-
-
-
-
 
 
 # --------------------------------------------------------------------------
@@ -203,51 +195,11 @@ def test_passing_means_exactly_what_passed_means() -> None:
     assert canary_free.passed is True
 
 
-
-
 # --------------------------------------------------------------------------
 # the database and `ge_core` agree
 # --------------------------------------------------------------------------
 
 
-PARITY_ROWS = [
-    _row(),
-    _row(
-        nop_reward=None,
-        oracle_reward=None,
-        nop_exceptions=None,
-        oracle_exceptions=None,
-        checked_at=None,
-        canary_present=False,
-        schema_valid=False,
-        quality_check_passed=False,
-    ),
-    _row(nop_exceptions=1),
-    _row(oracle_exceptions=1),
-    _row(nop_exceptions=None, oracle_exceptions=None),
-    _row(gate_error=GateError.REWARD_FILE_MISSING),
-    _row(gate_error=GateError.HARNESS_ERROR, gate_error_detail="unclassified"),
-    _row(nop_reward=0.5),
-    _row(oracle_reward=0.99),
-    _row(quality_check_passed=False),
-    _row(canary_present=False),
-    _row(schema_valid=False),
-    _row(nop_reward=None),
-]
-
-
-
-
-
-
-
-
 # --------------------------------------------------------------------------
 # the column constraints
 # --------------------------------------------------------------------------
-
-
-
-
-
-

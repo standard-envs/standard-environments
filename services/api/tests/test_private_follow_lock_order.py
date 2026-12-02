@@ -1,35 +1,9 @@
 """A task push and its old version's grade use the same transaction lock order."""
 
 import ast
-import asyncio
 from pathlib import Path
-from uuid import UUID, uuid4
-
-import sqlalchemy as sa
-from benchmark_sharing_authoring_locks_support import _wait_locked
-from custom_benchmark_rounds_api_support import OWNER, _group, _trial
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import ge_api
-from ge_api.db.tables import (
-    AnalyzeModelStats,
-    CustomBenchmark,
-    CustomBenchmarkTask,
-    LeaderboardModelGroup,
-    LeaderboardModelSettings,
-    TrialOutcome,
-    TrialReward,
-    User,
-)
-from ge_api.deps import get_session
-from ge_api.leaderboard_model_schemas import LeaderboardModelGroupDefinition
-from ge_api.services import private_versions, score_projection
-from ge_api.services.bundles import archive_dir, ingest_bundle
-from ge_api.testing import as_user, write_bundle
-from ge_core.models.trial import RewardStatus
-from ge_core.ports.identity import Principal, Role
-
-
 
 
 def _callers(name: str) -> set[tuple[str, str]]:

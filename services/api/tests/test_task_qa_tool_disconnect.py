@@ -17,8 +17,6 @@ _RUNNING = sa.text(
 )
 
 
-
-
 class _Request:
     """Stands in for the ASGI request: a disconnect arrives when the test says so."""
 
@@ -58,5 +56,3 @@ async def _running(engine) -> int:
     """How many of this test's queries Postgres is still running."""
     async with engine.connect() as probe:
         return await probe.scalar(_RUNNING, {"mark": f"%{_MARK}%"})
-
-

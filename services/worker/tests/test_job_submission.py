@@ -26,15 +26,11 @@ how a large on-disk corpus checkout will be run before it is ever ingested.
 from __future__ import annotations
 
 import asyncio
-import json
-import logging
 import threading
-import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -43,65 +39,27 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
-import sqlalchemy as sa
 from gateway_route_stubs import GatewayRouteLifecycleStubs
-from harbor_fixtures import job_result, rung_trial, trial_result
-from sqlalchemy.ext.asyncio import async_sessionmaker
-from temporalio.exceptions import ApplicationError
+from harbor_fixtures import job_result
 
 from ge_api.db.tables import (
-    CostAttribution,
-    DraftRevision,
-    GatewayLoginModel,
-    JobGatewayRoute,
     JobSubmission,
-    PluginRunGatewayRoute,
     Trial,
     TrialAnalysis,
-    User,
 )
 from ge_api.services import trial_analysis
-from ge_api.services.authored_runs import authored_revision_run_status
-from ge_api.services.authoring import create_or_resume_new_draft
-from ge_api.services.bundles import ingest_bundle
-from ge_api.services.credentials import (
-    CredentialForbidden,
-    CredentialUnusable,
-    register_credential,
-    revoke_credential,
-)
 from ge_api.services.gate import bundle_path
-from ge_api.services.gateway_login_models import sweep_stale_login_models
 from ge_api.services.jobs import (
     HARBOR_RUN_KIND,
-    DraftRunSubject,
-    JobSubmissionRefused,
-    OwnKeyPrice,
-    prepare_task_job,
-    submit_task_job,
-    task_job_config,
 )
 from ge_api.services.sandbox import require_task_compose
 from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
-from ge_api.testing import SuiteSession, write_bundle
+from ge_api.testing import SuiteSession
 from ge_core.adapters.local_runner import LOCAL_TASK_INPUTS_SUBDIR, LocalHarborRunner
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.bundle import resolve_task_references, task_reference
-from ge_core.config import RunnerEnvironment, Settings, TemporalSettings
-from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
-from ge_core.harbor.provider_support import (
-    PINNED_HARNESS_PROVIDER_SUPPORT,
-    installed_source_sha256,
-)
-from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
-from ge_core.lanes import finish_queue_for
-from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.market import CredentialSource
-from ge_core.models.model_shapes import login_deployment_alias
-from ge_core.models.review import AuthoredRunStatus
-from ge_core.models.trial import CostMeasurementSource
+from ge_core.bundle import task_reference
+from ge_core.config import Settings
 from ge_core.ports.gateway_route import (
-    GatewayProtocol,
     GatewayRoute,
     GatewayRouteRequest,
     GatewayRuntime,
@@ -109,43 +67,16 @@ from ge_core.ports.gateway_route import (
     LoginModelRegistration,
 )
 from ge_core.ports.identity import Principal, Role
-from ge_core.ports.meter import CeilingDecision, SpendRefused
+from ge_core.ports.meter import CeilingDecision
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
-from ge_core.run_plugins import JUDGE_ROLE
 from ge_core.runner_images import RunnerPreparationFailed
 from ge_core.task_tree import ManifestPath, ManifestTree
 from ge_worker import store
-from ge_worker.activities import JobActivities
-from ge_worker.service import GatewayCleanupRefused, JobService
+from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
-from ge_worker.testing import claim, drive, launch_ref, run_id_for
-from ge_worker.workflows.payloads import JobStep, Phase
+from ge_worker.testing import launch_ref
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
-
-
-def _smoke_proven_gateway_registry() -> HarnessRegistryView:
-    rows = tuple(
-        HarnessRegistryRow(
-            name=support.harness,
-            classification=support.routing_class,
-            routing_mechanism=support.routing_mechanism,
-            accepted_providers=tuple(sorted(support.accepted_providers)),
-            model_name_separator=support.model_name_separator,
-            credential_channel=support.key_resolution,
-            source_sha256=installed_source_sha256(support.harness),
-            gateway_protocol=support.gateway_protocol,
-            gateway_blocker=support.gateway_blocker,
-            gateway_smoke_proven=support.harness == "goose",
-            gateway_smoke_model=(
-                "openrouter/openai/gpt-4.1" if support.harness == "goose" else None
-            ),
-        )
-        for support in PINNED_HARNESS_PROVIDER_SUPPORT.values()
-    )
-    return HarnessRegistryView(
-        rows=rows, freshness="fresh", generated_at=datetime.now(UTC)
-    )
 
 
 class FakeRunner:
@@ -360,19 +291,6 @@ class RecordingGatewayRoutes(GatewayRouteLifecycleStubs):
     async def usage(self, route: GatewayRoute) -> GatewayUsage | None:
         """Return the scripted `usage_value`, if any."""
         return self.usage_value
-
-
-@pytest.fixture
-async def ingested_task(session, users, bundle_storage, tmp_path):
-    """One small task, in the index and in the store."""
-    result = await ingest_bundle(
-        session,
-        bundle_storage,
-        CONTRIBUTOR,
-        write_bundle(tmp_path / "bundle"),
-        layered=True,
-    )
-    return result.task
 
 
 # --------------------------------------------------------------------------
@@ -753,53 +671,7 @@ async def test_cancelling_the_inactive_probe_still_discards_failed_submit_inputs
     assert not task_path.parent.exists()
 
 
-
-
-
-
-
-
-
-
-
-
-
-
 # --- 422: hold a gcpbatch job on the publish it started ----------------------
-
-
-async def _submit_pending_gcpbatch_job(
-    session, service, ingested_task, data_dir, *, deadline=None
-):
-    """Submit a pending gcpbatch job for *ingested_task*."""
-    from datetime import UTC, datetime, timedelta
-
-    return await submit_task_job(
-        session,
-        ingested_task,
-        meter=service._services.meter,
-        model_catalogs=[],
-        agents=["nop"],
-        submitted_by="dev-contributor",
-        estimated_usd=0.0,
-        environment="gcpbatch",
-        environment_kwargs={"project_id": "p", "region": "r"},
-        # Submit holds on the task org's publish (`sandbox.ImagePublishPending`).
-        image_publish_workflow_id=f"dataset-images/plain/{ingested_task.org}",
-        may_spend_owner_keys=False,
-    ), deadline or (datetime.now(UTC) + timedelta(minutes=45))
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_every_prepare_wait_reason_has_a_step() -> None:
@@ -809,313 +681,10 @@ def test_every_prepare_wait_reason_has_a_step() -> None:
     assert set(PREPARE_STEPS) == PREPARE_WAIT_REASONS
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # --- 427: defer a gcpbatch job's registry liveness probe to the worker ------
 
 
-async def _submit_pending_sandbox_preflight_job(
-    session, service, ingested_task, data_dir, *, digest: str = "sha256:" + "d" * 64
-):
-    """Shaped like `resolve_run_group_sandboxes`' held task: images frozen at submit."""
-    images = {"python:3.12-slim": f"us-east1-docker.pkg.dev/p/ge/python@{digest}"}
-    return await submit_task_job(
-        session,
-        ingested_task,
-        meter=service._services.meter,
-        model_catalogs=[],
-        agents=["nop"],
-        submitted_by="dev-contributor",
-        estimated_usd=0.0,
-        environment="gcpbatch",
-        environment_kwargs={"project_id": "p", "region": "r", "images": images},
-        sandbox_preflight_pending=True,
-        may_spend_owner_keys=False,
-    )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def _own_key_price(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Stand in for the provider's live catalog; returns the model ids asked about."""
-    from ge_core.ports.model_gateway import CatalogModel
-
-    asked: list[str] = []
-
-    async def price(session, catalogs, row, credential, *, model_id):  # noqa: ANN001, ANN202
-        """Record the model id asked about and return a fixed live price."""
-        asked.append(model_id)
-        return OwnKeyPrice(
-            credential_secret_ref=credential.secret_ref,
-            input_cost_per_token=5e-6,
-            output_cost_per_token=25e-6,
-            cache_read_input_token_cost=None,
-            cache_creation_input_token_cost=None,
-            catalog_endpoint="https://api.anthropic.com/v1/models",
-            catalog_observed_at=datetime.now(UTC),
-            model=CatalogModel(
-                provider_model_id=model_id,
-                harbor_model_name=f"anthropic/{model_id}",
-                display_name=model_id,
-            ),
-        )
-
-    monkeypatch.setattr("ge_api.services.plugin_runs.admit_own_key_price", price)
-    return asked
-
-
-async def _saved_key(session, service, provider: CredentialProvider):
-    """A saved API key for dev-contributor, in the shape the vault stores."""
-    return await register_credential(
-        session,
-        service._services.secrets,
-        user_id="dev-contributor",
-        provider=provider,
-        kind=CredentialKind.API_KEY,
-        label=f"Saved {provider.value}",
-        secret=f"sk-{provider.value}-private-key-A9x_Kd3Qw8",
-        salt=f"saved-key-{provider.value}-test",
-    )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 _FIXTURES = Path(__file__).resolve().parents[3] / "packages/ge-core/tests/fixtures"
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def _judge_route_row(lifecycle, job, credential, *, role: str = JUDGE_ROLE):
-    """A frozen judge route for *job*, as `freeze_judge_route` stores it."""
-    from ge_api.db.tables import PluginRunGatewayRoute
-
-    return PluginRunGatewayRoute(
-        run_id=job.job_id,
-        role=role,
-        gateway_id=lifecycle.gateway_id,
-        key_alias=f"ge-job-{role}-{job.job_id}",
-        model="anthropic/claude-opus-5-5",
-        cli_model="byok/anthropic/claude-opus-5-5",
-        protocol=job.gateway_route.protocol,
-        secret_ref=f"{role}-key:{job.job_id}",
-        credential_id=credential.credential_id,
-        credential_secret_ref=credential.secret_ref,
-        provider=credential.provider,
-        upstream_model="anthropic/claude-opus-5-5",
-        deployment_alias="judge-sweep-entry",
-        input_cost_per_token=1e-6,
-        output_cost_per_token=5e-6,
-        catalog_observed_at=datetime.now(UTC),
-        minted_at=datetime.now(UTC),
-    )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-async def _job_with_live_key(session, lifecycle):
-    """A finished job whose route holds a live key the gateway has to revoke."""
-    job_id = uuid4()
-    job = JobSubmission(
-        job_id=job_id,
-        submitted_by="dev-contributor",
-        status=RunStatus.FAILED,
-        harbor_job_config={},
-        gateway_route=JobGatewayRoute(
-            gateway_id=lifecycle.gateway_id,
-            key_alias=f"ge-job-{job_id}",
-            model="openrouter/openai/gpt-4.1",
-            token_id="blip-token-id",
-            secret_ref=lifecycle.secret_ref(job_id),
-        ),
-    )
-    session.add(job)
-    await session.commit()
-    return job
-
-
-
-
-
-
-
-
-
-
-def _failed_job_with_route(
-    lifecycle, model: str = "openrouter/openai/gpt-4.1"
-) -> JobSubmission:
-    job_id = uuid4()
-    return JobSubmission(
-        job_id=job_id,
-        submitted_by="dev-contributor",
-        status=RunStatus.FAILED,
-        harbor_job_config={},
-        gateway_route=JobGatewayRoute(
-            gateway_id=lifecycle.gateway_id,
-            key_alias=f"ge-job-{job_id}",
-            model=model,
-            token_id=f"token-{job_id}",
-            secret_ref=lifecycle.secret_ref(job_id),
-        ),
-    )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-class RefusingMeterAllowing(RefusingMeter):
-    """A meter that allows. Named for the class it inverts, so the refusing one
-    stays the interesting reading."""
-
-    async def check_ceiling(self, *, user_id: str, estimated_usd: float):
-        return CeilingDecision(allowed=True, estimated_usd=estimated_usd)
 
 
 # --------------------------------------------------------------------------
@@ -1123,34 +692,9 @@ class RefusingMeterAllowing(RefusingMeter):
 # --------------------------------------------------------------------------
 
 
-
-
-
-
 # --------------------------------------------------------------------------
 # which paths are ours
 # --------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-#: Guard on a module the *real* Harbor owns, never on the `harbor` name alone:
-#: `harbor-rewardkit` ships `harbor.cli` into the same namespace package, so
-#: `import harbor` succeeds with the real Harbor absent and the skip never
-#: fires. Same reasoning and same constant as `test_bundles.py`.
-HARBOR_JOB_CONFIG = "harbor.models.job.config"
-
-
-
-
-
-
 
 
 def test_route_target_matching_is_provider_wide_not_openrouter_specific() -> None:
@@ -1196,12 +740,6 @@ def test_route_target_matching_is_provider_wide_not_openrouter_specific() -> Non
     )
 
 
-
-
-
-
-
-
 def _with_meter(service: JobService, **meter) -> JobService:
     from ge_core.config import MeterSettings
 
@@ -1216,35 +754,6 @@ def _with_meter(service: JobService, **meter) -> JobService:
     )
     service._services = replace(service._services, settings=settings)
     return service
-
-
-async def _claimed_gateway_job(session, ingested_task, service, lifecycle, environment):
-    """A gateway-routed job claimed on *environment*."""
-    from ge_core.ports.model_gateway import ModelTarget
-
-    job = await submit_task_job(
-        session,
-        ingested_task,
-        meter=service._services.meter,
-        model_catalogs=[],
-        agents=[],
-        targets=[ModelTarget("goose", "openai/gpt-4.1")],
-        submitted_by="dev-contributor",
-        platform_gateway=lifecycle,
-        harness_registry=_smoke_proven_gateway_registry(),
-        may_spend_owner_keys=True,
-    )
-    job.environment = environment
-    await session.commit()
-    claimed = await claim(session)
-    assert claimed is job
-    return job
-
-
-
-
-
-
 
 
 async def test_the_wake_up_is_one_request_and_never_fails_a_launch() -> None:
@@ -1291,113 +800,6 @@ async def test_a_second_wake_while_one_is_in_flight_sends_nothing(
     assert sent == ["https://gateway.example.com"]
 
 
-
-
-
-
-
-
-async def _harbor_job_with_trials(session, ingested_task, service, payloads):
-    """A harbor job whose trials carry *payloads*."""
-    from ge_api.db.tables import Job
-    from ge_core.models.market import CredentialSource as _CredentialSource
-
-    job = await submit_task_job(
-        session,
-        ingested_task,
-        meter=service._services.meter,
-        model_catalogs=[],
-        agents=["nop"],
-        submitted_by="dev-contributor",
-        may_spend_owner_keys=False,
-    )
-    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=len(payloads)))
-    for index, payload in enumerate(payloads):
-        session.add(
-            Trial(
-                trial_id=uuid4(),
-                job_id=job.job_id,
-                trial_name=f"t{index}",
-                task_name="acme/widget",
-                agent_name="goose",
-                credential_source=_CredentialSource.UNKNOWN,
-                harbor_payload=payload,
-            )
-        )
-    await session.flush()
-    return job
-
-
-JUDGE_FAILURE = {
-    "_ge_attempt_outcome": "failed",
-    "_ge_attempt_failure": {
-        "phase": "verifier",
-        "code": "judge_credential_unusable",
-        "message": "ERROR: Your access token could not be refreshed.",
-        "retryable": False,
-    },
-}
-
-
-
-
-AGENT_NO_MODEL_CALLS_FAILURE = {
-    "agent_result": {"n_input_tokens": 0, "n_cache_tokens": 0, "n_output_tokens": 0},
-    "agent_execution": {"finished_at": "2026-09-11T16:18:39Z"},
-    "_ge_attempt_outcome": "failed",
-    "_ge_attempt_failure": {
-        "phase": "agent",
-        "code": "agent_no_model_calls",
-        "message": "agent made no model calls",
-        "retryable": True,
-    },
-}
-
-
-
-
-#: Ingest's record of a multi-step regrade whose step raised outside Harbor's grader
-#: exception types: the step is classified as the agent's (issue 2419, dev 2026-11-19).
-REGRADE_STEP_RAISED = {
-    "_ge_harbor_commit": "d74ee938" + "0" * 32,
-    "exception_info": {
-        "exception_type": "RegradeError",
-        "exception_message": "Fresh verification failed for regrade step(s) "
-        "'security'; no trial reward was produced.",
-    },
-    "_ge_attempt_outcome": "failed",
-    "_ge_attempt_failure": {
-        "phase": "agent",
-        "code": "agent_environment_error",
-        "message": "step security: ValueError: network_mode='allowlist' is not "
-        "supported by EnvironmentType.DOCKER environment.",
-        "retryable": True,
-    },
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 class CollectCountingRunner(FakeRunner):
     """A fake runner that records which jobs reached ingest."""
 
@@ -1410,86 +812,6 @@ class CollectCountingRunner(FakeRunner):
         """Record that ingest began."""
         self.collected.append(handle.job_id)
         return await super().collect(handle)
-
-
-async def _running_counted_job(
-    session,
-    ingested_task,
-    bundle_storage,
-    data_dir: Path,
-    runner_type: type[CollectCountingRunner] = CollectCountingRunner,
-) -> tuple[CollectCountingRunner, JobService, JobSubmission, str]:
-    """A launched job on a runner that counts ingest, and the run that owns it."""
-    runner = runner_type(
-        job_result([rung_trial("nop", 0.0, task_name=ingested_task.qualified_name)])
-    )
-    runner.status_value = RunStatus.RUNNING
-    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
-    job = await submit_task_job(
-        session,
-        ingested_task,
-        meter=service._services.meter,
-        model_catalogs=[],
-        agents=["nop"],
-        submitted_by="dev-contributor",
-        estimated_usd=0.0,
-        may_spend_owner_keys=False,
-    )
-    await drive(service)  # claim + materialise + launch
-    await session.refresh(job)
-    assert job.status is RunStatus.RUNNING
-    return runner, service, job, job.workflow_run_id
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-async def _redaction_rows(session, job_id) -> int:
-    from ge_api.db.tables import JobLogRedactionContext
-
-    count = await session.scalar(
-        sa.select(sa.func.count())
-        .select_from(JobLogRedactionContext)
-        .where(JobLogRedactionContext.job_id == job_id)
-    )
-    return count or 0
-
-
-
-
-
-
-
-
-
-
-
-
-# Shapeless on purpose: a prefixed key or a JWT is masked by shape anyway.
-_FILE_TOKEN = "M3taT0kenKq8Wm2pZx7Vb4Tn8rLp9Hy5"
-
-
-
-
-
-
 
 
 @pytest.mark.anyio
@@ -1536,200 +858,3 @@ async def test_live_preview_scrubber_masks_bound_key_when_submitter_is_null(
     _, terminal_scrub, provenance_id = await svc._credential_provenance(session, job)
     assert provenance_id is None
     assert opaque not in terminal_scrub(f"agent printed {opaque}")
-
-
-
-
-def _own_key_job(lifecycle, credential, *, input_cost: float = 0.000000085):
-    """A running own-key job as submit stores it: the real model on the job, the
-    login's entry on the route."""
-    job_id = uuid4()
-    model = "cheaperinference/gpt-4.1-nano"
-    return JobSubmission(
-        job_id=job_id,
-        submitted_by="dev-contributor",
-        status=RunStatus.RUNNING,
-        workflow_run_id="test-run-fixture",
-        harbor_job_config={
-            "agents": [{"name": "goose", "model_name": f"openai/{model}"}]
-        },
-        gateway_route=JobGatewayRoute(
-            gateway_id=lifecycle.gateway_id,
-            key_alias=f"ge-job-{job_id}",
-            model=model,
-            secret_ref=lifecycle.secret_ref(job_id),
-            funding_route="byo_api_key",
-            credential_id=credential.credential_id,
-            credential_secret_ref=credential.secret_ref,
-            provider=CredentialProvider.CHEAPERINFERENCE,
-            upstream_model="openai/gpt-4.1-nano",
-            deployment_alias=login_deployment_alias(
-                credential.credential_id, "openai/gpt-4.1-nano"
-            ),
-            input_cost_per_token=input_cost,
-            output_cost_per_token=0.00000034,
-            request_cost=0,
-            catalog_endpoint="https://api.cheaperinference.com/v1/models",
-            catalog_observed_at=datetime.now(UTC),
-        ),
-    )
-
-
-class _PerJobTokenRoutes(RecordingGatewayRoutes):
-    """A recording gateway whose keys differ per job, as the real gateway's do."""
-
-    async def prepare(self, request):
-        """Record the request and answer with that job's own token id."""
-        route = await super().prepare(request)
-        return replace(route, token_id=f"token-{request.job_id}")
-
-
-class _JudgeRefusingRoutes(_PerJobTokenRoutes):
-    """A gateway that refuses the judge key's revoke a set number of times."""
-
-    def __init__(self, refusals: int) -> None:
-        """Refuse the next *refusals* judge revokes; every other key revokes."""
-        super().__init__()
-        self.refusals = refusals
-
-    async def release(self, route) -> None:
-        """Record the revoke, and refuse it while a refusal is left for a judge key."""
-        self.released.append(route)
-        if "-judge-" in route.key_alias and self.refusals:
-            self.refusals -= 1
-            raise OSError("proxy unavailable")
-
-
-async def _own_key_service(
-    session, bundle_storage, tmp_path, name: str, *, lifecycle=None
-):
-    """A worker with a recording gateway and one registered CheaperInference key."""
-    lifecycle = lifecycle or _PerJobTokenRoutes()
-    service = make_service(
-        session,
-        FakeRunner(),
-        data_dir=tmp_path / f"{name}-data",
-        storage=bundle_storage,
-        gateway_route_lifecycle=lifecycle,
-    )
-    lifecycle.secret_ref = lambda job_id: service._services.secrets.reference_for(
-        f"gateway-test:{job_id}"
-    )
-    credential = await register_credential(
-        session,
-        service._services.secrets,
-        user_id="dev-contributor",
-        provider=CredentialProvider.CHEAPERINFERENCE,
-        kind=CredentialKind.API_KEY,
-        label="cheaperinference",
-        secret="ci-login-entry-key-A9x_Kd3Qw8Ex2mQw8Ex2m",
-        salt=name,
-    )
-    return lifecycle, service, credential
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-async def _hf_task(session, bundle_storage, tmp_path):
-    """A task whose verifier reads `${HF_TOKEN}` under its own key, as the recorded
-    GA_JUDGE_KEY task does."""
-    root = write_bundle(tmp_path / "hf-bundle", name="acme/hf-judge")
-    toml = root / "task.toml"
-    toml.write_text(
-        toml.read_text() + '\n[verifier.env]\nGA_JUDGE_KEY = "${HF_TOKEN}"\n'
-    )
-    return (await ingest_bundle(session, bundle_storage, CONTRIBUTOR, root)).task
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

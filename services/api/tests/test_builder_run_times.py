@@ -3,45 +3,23 @@ signed-in account sees, pooled across each task's versions and forks."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
-from uuid import UUID, uuid4
+from datetime import timedelta
+from uuid import UUID
 
-import pytest
 import sqlalchemy as sa
-from custom_benchmark_rounds_api_support import FINISHED, OWNER, _group, _trial
-from fastapi import HTTPException
-from test_benchmark_builder_tools import _tools
-from test_score_projection import _regrade
-from test_task_catalog_search import _catalog, community
+from custom_benchmark_rounds_api_support import FINISHED, _group, _trial
 
 from ge_api.db.tables import (
     CustomBenchmark,
-    CustomBenchmarkTask,
     JobSubmission,
-    RunListKey,
     Task,
-    Trial,
-    TrialMetricValue,
 )
-from ge_api.services import benchmark_builder_tools
 from ge_api.services.run_list_rows import store_runs
-from ge_api.services.run_visibility import OPEN_BENCHMARK_KEY
 from ge_api.services.score_projection import project_family
 from ge_api.services.task_run_times import spread
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_OUTCOME_KEY,
-    NO_ANSWER,
-    SCORE_REASON_KEY,
 )
-
-
-async def _benchmark_of(session, task: Task) -> CustomBenchmark:
-    """The Community benchmark *task* is a member of."""
-    return await session.scalar(
-        sa.select(CustomBenchmark)
-        .join(CustomBenchmarkTask)
-        .where(CustomBenchmarkTask.task_id == task.task_id)
-    )
 
 
 async def _ran(
@@ -100,77 +78,7 @@ async def _settle(session, jobs: list[UUID]) -> None:
     await store_runs(session, jobs)
 
 
-async def _forked(
-    session, origin: Task, **community_args
-) -> tuple[Task, CustomBenchmark]:
-    """A Community benchmark member forked from *origin*, and its benchmark."""
-    (fork,) = await community(session, 1, forked_from=origin.digest, **community_args)
-    return fork, await _benchmark_of(session, fork)
-
-
-
-
-
-
-
-
-
-
-async def _version_two(session, first: Task) -> Task:
-    """A stored version 2 of *first*, outside the catalog the tests ask about."""
-    second = Task(
-        org=first.org,
-        name=first.name,
-        version=2,
-        digest=first.digest[:-4] + "beef",
-        archive_digest=first.archive_digest[:-4] + "beef",
-        contributor_id=first.contributor_id,
-        title=first.title,
-        domain=first.domain,
-        state=first.state,
-        provenance=first.provenance,
-    )
-    second.visibility = first.visibility
-    session.add(second)
-    await session.flush()
-    return second
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def test_spread_interpolates_as_postgres_does() -> None:
     """`percentile_cont` takes the value a fraction of the way between neighbours."""
     assert spread([100.0, 200.0, 300.0]) == (200.0, 280.0)
     assert spread([42.0]) == (42.0, 42.0)
-
-
-
-

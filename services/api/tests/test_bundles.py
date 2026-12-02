@@ -15,39 +15,25 @@ from __future__ import annotations
 
 import hashlib
 import importlib
-import io
 import os
-import tarfile
 import time
 from pathlib import Path
 from unittest import mock
 
 import pytest
-import sqlalchemy as sa
 
-from ge_api.db.tables import (
-    Task,
-    TaskTaxonomySuggestion,
-    TaskTaxonomyTerm,
-    ValidityGateResult,
-)
-from ge_api.routers import bundles as bundles_router
 from ge_api.services.bundles import (
     BundleError,
     archive_dir,
     collect_hashed_files,
     harbor_content_digest,
     harbor_content_digest_from_entries,
-    index_prepared_bundle,
     infer_dataset_summary,
-    ingest_bundle,
     parse_bundle,
-    prepare_bundle,
 )
 from ge_api.services.task_taxonomy import TaxonomyCandidate
-from ge_api.testing import API_ROOT, SHARED_TASK_BUNDLE_DIR, as_user, write_bundle
+from ge_api.testing import API_ROOT, SHARED_TASK_BUNDLE_DIR, write_bundle
 from ge_core.layer_manifest import tree_entries
-from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage, StoredObject
 
@@ -173,12 +159,6 @@ def test_parse_promotes_upstream_domain_metadata(bundle_dir: Path) -> None:
     assert parse_bundle(bundle_dir).domain == TaxonomyCandidate(
         "Backend", "task.metadata.upstream_domain"
     )
-
-
-
-
-
-
 
 
 def test_bundle_keeps_semantic_tags_without_inferring_a_domain(
@@ -370,14 +350,6 @@ def test_parse_requires_harbor_org_name_shape(tmp_path: Path) -> None:
         raise AssertionError("expected BundleError")
 
 
-
-
-
-
-
-
-
-
 async def test_digest_ignores_packing_metadata(tmp_path: Path) -> None:
     """Same tree, different mtimes and permissions, same digest.
 
@@ -402,30 +374,12 @@ async def _stream(data: bytes, chunk: int = 7_000):
         yield data[start : start + chunk]
 
 
-
-
 async def test_a_streamed_upload_refuses_a_non_archive(bundle_storage) -> None:
     """A streamed upload refuses a non archive."""
     from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
 
     with pytest.raises(UploadRefused, match="tar.gz"):
         await store_streamed_bundle(bundle_storage, _stream(b"this is not a tarball"))
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 # --------------------------------------------------------------------------
@@ -547,10 +501,6 @@ def test_the_two_digests_are_different_values(tmp_path: Path) -> None:
     content = harbor_content_digest(bundle)
     archive = "sha256:" + hashlib.sha256(archive_dir(bundle)).hexdigest()
     assert content != archive
-
-
-
-
 
 
 # --- packer determinism (ticket 001) --------------------------------------

@@ -4,9 +4,7 @@ awaiter per build releases, fails or restarts every waiting row at once (U5)."""
 from __future__ import annotations
 
 import asyncio
-import logging
-import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -16,19 +14,12 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from temporalio import activity
-from temporalio.client import WorkflowFailureError
-from temporalio.exceptions import ApplicationError, TimeoutType
-from temporalio.exceptions import TimeoutError as TemporalTimeoutError
-from temporalio.service import RPCError, RPCStatusCode
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
-from look_at_support import _passes
 
 from ge_api.db.tables import (
     JobSubmission,
     PreparationBuild,
-    RunnerContractCheck,
-    RunnerPreparationPolicy,
 )
 from ge_api.services.temporal_control import StartedImages
 from ge_core.ports.runner import RunStatus
@@ -216,63 +207,6 @@ async def _verdict(sessions: async_sessionmaker, workflow_id: str) -> Preparatio
         return row
 
 
-async def _select_policy(
-    lane,
-    sessions: async_sessionmaker,
-    *,
-    workflow_id: str | None = None,
-    reference: str | None = None,
-    updated_at: datetime | None = None,
-) -> RunnerPreparationPolicy:
-    """Persist the controller's selected policy for the runner contract tests."""
-    workflow_id = workflow_id or lane.request.workflow_id
-    reference = reference or lane.runner.runner_image_reference
-    values: dict[str, Any] = {
-        "deployment": DEPLOYMENT,
-        "environment": "gcpbatch",
-        "preparation_identity": preparation_identity(workflow_id, reference),
-        "request_workflow_id": workflow_id,
-        "configured_reference": reference,
-    }
-    if updated_at is not None:
-        values["updated_at"] = updated_at
-    row = RunnerPreparationPolicy(**values)
-    async with sessions() as session:
-        session.add(row)
-        await session.commit()
-    return row
-
-
-async def _contract_check(sessions: async_sessionmaker) -> RunnerContractCheck:
-    """Read the current lane's persisted runner contract check."""
-    async with sessions() as session:
-        row = await session.get(RunnerContractCheck, (DEPLOYMENT, "gcpbatch"))
-        assert row is not None
-        return row
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 async def test_the_awaiter_restarts_once_after_its_backoff_then_settles() -> None:
     """The awaiter restarts after its backoff, then settles on the next outcome."""
     calls: list[tuple[str, Any]] = []
@@ -323,73 +257,3 @@ async def test_the_awaiter_restarts_once_after_its_backoff_then_settles() -> Non
     assert (first_run, second_run) == ("run-1", "run-2")
     assert second_at - first_at >= RESTART_BACKOFF
     assert calls[3][1] == AwaiterOutcome("ready", DIGEST)
-
-
-
-
-
-
-class _SignalClient:
-    """A Temporal client that records each workflow it is asked to wake."""
-
-    def __init__(self) -> None:
-        """Nothing woken yet."""
-        self.woken: list[str] = []
-
-    def get_workflow_handle(self, workflow_id: str) -> Any:
-        """A handle whose `signal` records *workflow_id*."""
-        woken = self.woken
-
-        class Handle:
-            """Signals one workflow."""
-
-            async def signal(self, name: str) -> None:
-                """Record the wake."""
-                woken.append(workflow_id)
-
-        return Handle()
-
-    async def start_workflow(self, *args: Any, **kwargs: Any) -> None:
-        """Accept an awaiter start."""
-
-
-class _WakeLog(logging.Handler):
-    """Keeps each record's message so a test can read what the worker logged."""
-
-    def __init__(self) -> None:
-        """Start with no records."""
-        super().__init__(logging.INFO)
-        self.lines: list[str] = []
-
-    def emit(self, record: logging.LogRecord) -> None:
-        """Keep the formatted message."""
-        self.lines.append(record.getMessage())
-
-
-async def _deliver_looks(
-    activities: Any, client: _SignalClient, held: list[UUID]
-) -> None:
-    """Deliver the holds' looks as the dispatcher's first pass does, then clear them;
-    a deadline wake, or a wake for any other job, fails here before they are cleared."""
-    log = logging.getLogger("ge_worker.activities")
-    seen, level = _WakeLog(), log.level
-    log.addHandler(seen)
-    log.setLevel(logging.INFO)
-    try:
-        await activities.wake_due()
-    finally:
-        log.removeHandler(seen)
-        log.setLevel(level)
-    wakes = re.findall(
-        r"held runner image wake delivered (\S+) source=(\w+)", "\n".join(seen.lines)
-    )
-    assert sorted(client.woken) == sorted(target for target, _ in wakes)
-    assert all(
-        kind == "look" and target in {f"job-{job}" for job in held}
-        for target, kind in wakes
-    )
-    client.woken.clear()
-
-
-
-

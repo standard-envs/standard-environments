@@ -7,17 +7,14 @@ import asyncio
 import hashlib
 import hmac
 import json
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
 import sqlalchemy as sa
-from pydantic import SecretStr
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables.identity import IdentityDeletion, IdentityEventCursor
-from ge_api.settings import get_api_settings
-from ge_core.adapters.oidc_identity import workos_provider
 
 FIXTURES = Path(__file__).parent / "fixtures" / "workos_webhooks"
 BODY = (FIXTURES / "user_deleted.json").read_bytes()
@@ -90,41 +87,6 @@ class Wired:
     events: EventsApi
     provider: str
     sessions: async_sessionmaker[AsyncSession]
-
-
-def wire_workos(
-    api_app,
-    sessions: async_sessionmaker[AsyncSession],
-    events: EventsApi,
-    *,
-    secret: str | None = SECRET,
-    key: str | None = API_KEY,
-) -> Wired:
-    """Give the app a WorkOS identity, both secrets (None unsets), sessions, feed."""
-    services = api_app.state.services
-    identity = services.settings.identity.model_copy(
-        update={
-            "workos_client_id": "client_01TEST",
-            "oidc_issuer": "https://api.workos.com/",
-        }
-    )
-    api_app.state.services = replace(
-        services, settings=services.settings.model_copy(update={"identity": identity})
-    )
-    api_app.state.api_settings = get_api_settings().model_copy(
-        update={
-            "workos_api_key": SecretStr(key) if key else None,
-            "workos_webhook_secret": SecretStr(secret) if secret else None,
-        }
-    )
-    api_app.state.sessionmaker = sessions
-    api_app.state.workos_events_transport = httpx.MockTransport(events)
-    return Wired(events, workos_provider(identity), sessions)
-
-
-def own_sessions(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
-    """Sessions over the test's own database, committing as the route's do."""
-    return async_sessionmaker(engine, expire_on_commit=False)
 
 
 async def deliver(

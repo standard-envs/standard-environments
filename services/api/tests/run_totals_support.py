@@ -1,25 +1,10 @@
 """Helpers for tests of run totals per configuration."""
 
 import sqlalchemy as sa
-from custom_benchmark_rounds_api_support import (
-    _benchmark,
-    _group,
-)
 
 from ge_api.db.tables import ScoreRefreshQueue
 from ge_api.services.score_projection import project_family
 from ge_api.testing import as_user
-from ge_core.models.task import TaskProvenance, TaskVisibility
-
-
-async def _public_family(session):
-    """One benchmark-visible task, so other users' runs are listed to a viewer."""
-    benchmark, tasks = await _benchmark(session, 1)
-    task = tasks[0]
-    task.visibility = TaskVisibility.BENCHMARK
-    task.provenance = TaskProvenance.BENCHMARK_REFERENCE
-    await session.flush()
-    return task, await _group(session, benchmark, tasks)
 
 
 async def _project(session, task):

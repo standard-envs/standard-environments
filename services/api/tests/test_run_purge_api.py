@@ -3,34 +3,22 @@
 
 from __future__ import annotations
 
-import hashlib
-from collections import OrderedDict
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import uuid4
 
-import pytest
-import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     Job,
     JobProviderPhase,
     JobSubmission,
-    RunPurge,
-    RunPurgePreviewToken,
     Trial,
     TrialCriterionResult,
-    TrialMetricProjection,
-    TrialRecord,
     TrialReward,
 )
 from ge_api.services import run_group_lanes
-from ge_api.services import run_purge as run_purge_module
-from ge_api.services.run_outputs import LaneOutputUnavailable
 from ge_api.testing import as_user
-from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.models.market import CredentialSource
 from ge_core.ports.runner import RunStatus
 
@@ -38,20 +26,10 @@ ADMIN = "dev-admin"
 RUNNER = "dev-contributor"
 
 _OLD = timedelta(hours=48)
-_YOUNG = timedelta(hours=1)
 
 
 def _now() -> datetime:
     return datetime.now(UTC)
-
-
-def _point_data_root(api_app, data_root: Path) -> Path:
-    """455: `runner_work_dir` is `data_dir/runs`; point it at a temp tree so
-    the containment check in `_local_target` has something real to check."""
-    services = api_app.state.services
-    new_settings = services.settings.model_copy(update={"data_dir": data_root})
-    api_app.state.services = replace(services, settings=new_settings)
-    return data_root / "runs"
 
 
 async def _job(
@@ -155,76 +133,6 @@ async def _preview(
     )
     assert response.status_code == 200, response.text
     return response.json()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_api_tests_do_not_reach_the_local_docker_daemon() -> None:

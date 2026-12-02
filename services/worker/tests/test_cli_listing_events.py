@@ -2,18 +2,13 @@
 
 import asyncio
 import contextlib
-import json
-import logging
 import time
-from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import asyncpg
 import pytest
 import sqlalchemy as sa
 import test_cli_model_listing as listing_doubles
-from db_errors import asyncpg_error
 from test_cli_model_listing import (
     FakeCli,
     _agy,
@@ -21,10 +16,8 @@ from test_cli_model_listing import (
     _deps,
 )
 
-from ge_api.db.tables import User, UserCliModels
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.user_cli_models import (
-    read_listing,
     request_listing,
 )
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, WorkerWakes
@@ -167,26 +160,6 @@ async def idle(queue):
             return
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 async def test_a_failing_pass_keeps_doubling_its_wait_with_no_ceiling(monkeypatch):
     """A pass that keeps failing waits 1, 2, 4 ... s with no ceiling (Code rule 12); the
     next request's own notice ends a long wait."""
@@ -258,27 +231,3 @@ async def test_the_start_pass_retries_beside_the_drains_until_it_passes_once(
     )
     assert calls == ["drain", "start", "drain", "start", "drain", "start"]
     assert retried == [1.0, 2.0]
-
-
-
-
-def _fail_queue_read_once(monkeypatch, error: Exception) -> list[int]:
-    """Make the first queue read raise `error`; return the list of read attempts."""
-    original = listing.next_listing_delay
-    attempts: list[int] = []
-
-    async def delay(session):
-        """Raise on the first read, then run the production read."""
-        attempts.append(len(attempts) + 1)
-        if len(attempts) == 1:
-            raise error
-        return await original(session)
-
-    monkeypatch.setattr(listing, "next_listing_delay", delay)
-    return attempts
-
-
-
-
-
-

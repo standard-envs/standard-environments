@@ -11,20 +11,14 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
-from custom_benchmarks_api_support import BODY as BENCHMARK
+from repo_sources_api_support import OWNER, recorded
 from test_prompt_workspaces_api import (
     ORCHESTRATOR,
-    PLUGIN_FILES,
-    PROMPTS_MANIFEST,
     _linked,
-    _listing,
-    _picks,
     _put,
-    committed,
 )
-from test_repo_imports_api import COMMIT, REPO, FakeRepo
+from test_repo_imports_api import COMMIT, REPO
 from test_repo_imports_api import repo as repo_fixture  # noqa: F401 -- a fixture
-from repo_sources_api_support import OWNER, STRANGER, recorded
 
 from ge_api.testing import as_user
 
@@ -181,8 +175,6 @@ async def _start(client, benchmark_id: str, user: str = OWNER) -> httpx.Response
     )
 
 
-
-
 async def _push(client, benchmark_id: str, state: str | None = None) -> httpx.Response:
     """Complete the sign-in with GitHub's code, as the owner."""
     if state is None:
@@ -193,63 +185,3 @@ async def _push(client, benchmark_id: str, state: str | None = None) -> httpx.Re
         json={"code": "code", "state": state},
         headers=as_user(OWNER),
     )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-async def _merge_onto_main(
-    api_app, writes: FakeWrites, landed: dict[str, bytes]
-) -> None:
-    """Close the pull as merged and move main to a commit whose tree holds *landed*
-    (path to content) over the imported tree."""
-    client = api_app.state.github_app._client
-    imported = (await client.get(f"https://api.github.com{GIT}/trees/{COMMIT}")).json()
-    head = "e" * 40
-    tree = [
-        {**entry, "sha": FakeRepo._blob_sha(landed[entry["path"]])}
-        if entry["path"] in landed
-        else entry
-        for entry in imported["tree"]
-    ]
-    for number in writes.pulls:
-        writes.pulls[number] = "closed"
-    writes.refs["main"] = head
-    handler = client._transport.handler
-    moved = httpx.Response(200, json={"sha": head, "tree": tree, "truncated": False})
-    client._transport.handler = lambda request: (
-        moved if request.url.path == f"{GIT}/trees/{head}" else handler(request)
-    )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

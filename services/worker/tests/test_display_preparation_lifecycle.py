@@ -482,8 +482,6 @@ async def test_the_control_worker_refreshes_stale_traces_once_at_start(
         await asyncio.gather(running, return_exceptions=True)
 
 
-
-
 async def test_the_control_worker_gives_the_record_refresh_the_secret_store(
     lifecycle, monkeypatch
 ):
@@ -772,8 +770,6 @@ async def test_shutdown_interrupts_worker_change_waits(lifecycle, monkeypatch):
         await asyncio.gather(
             running, *([waiting] if waiting is not None else []), return_exceptions=True
         )
-
-
 
 
 @pytest.mark.parametrize(

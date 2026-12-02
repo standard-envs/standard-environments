@@ -3,29 +3,17 @@ models per credential kind and the listings still requested (plan U4, KTD1/KTD2)
 
 from __future__ import annotations
 
-import asyncio
-import copy
-from datetime import UTC, datetime, timedelta
-from uuid import UUID, uuid4
+from uuid import UUID
 
-import pytest
-import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import User, UserCliModels, UserCredential
+from ge_api.db.tables import User, UserCliModels
 from ge_api.services.user_cli_models import (
     ListingClaim,
     ListingGroup,
-    claim_listings,
-    drop_listing_group,
     listing_groups,
-    next_listing_delay,
-    read_listing,
     record_listing,
-    renew_listing_lease,
     request_listing,
-    request_unlisted_groups,
-    unusable_sign_ins,
 )
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.user import Role
@@ -114,138 +102,7 @@ def _asks(row: UserCliModels) -> list[tuple[str, list[str]]]:
     return [(request["kind"], request["asked"]) for request in row.requested]
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-async def _fail_by_listing(session: AsyncSession, user_id: str) -> None:
-    """A listing of the API-key group at a newer release that ran and failed."""
-    await _record(
-        session,
-        user_id=user_id,
-        kind=KEY,
-        version="0.160.0",
-        models=[],
-        reason="provider_timeout",
-    )
-
-
-async def _fail_by_lease(session: AsyncSession, user_id: str) -> None:
-    """A listing of the API-key group at a newer release whose two leases expired."""
-    await _ask(session, user_id=user_id, kind=KEY, version="0.160.0")
-    for _ in range(3):
-        await claim_listings(session, lease=timedelta(seconds=-1), limit=5)
-
-
-
-
-
-
-async def _legacy_grok_list(session: AsyncSession, user_id: str) -> None:
-    """Strip the backfill marker, leaving the entry an older release wrote: grok
-    models with no `context_windows` key and no tried catalog fields."""
-    held = await read_listing(session, user_id=user_id, harness="grok-build")
-    held.versions = {
-        listed: {
-            group: {
-                key: value
-                for key, value in entry.items()
-                if key != "tried_catalog_fields"
-            }
-            for group, entry in groups.items()
-        }
-        for listed, groups in held.versions.items()
-    }
-    await session.flush()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def test_anthropic_listing_groups_follow_harness_lock_order() -> None:
     """A refresh takes the same ordered group locks as revocation and startup."""
     rows = listing_groups(CredentialProvider.ANTHROPIC, KEY)
     assert [row.harness or row.id for row in rows] == ["anthropic", "claude-code"]
-
-

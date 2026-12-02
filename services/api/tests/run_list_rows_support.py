@@ -17,13 +17,6 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.services import run_list_rows as stored
-from ge_api.services.run_visibility import viewer_run_keys
-from ge_api.services.runs import (
-    RunFilters,
-    list_runs,
-    run_read,
-    viewer_owns,
-)
 
 
 async def _stored(session) -> tuple[dict[UUID, Any], dict[UUID, list[RunListPart]]]:
@@ -35,30 +28,6 @@ async def _stored(session) -> tuple[dict[UUID, Any], dict[UUID, list[RunListPart
     for part in await session.scalars(sa.select(RunListPart)):
         parts.setdefault(part.job_id, []).append(part)
     return rows, parts
-
-
-async def _both_reads(session, principal, job_id: UUID) -> tuple[dict, dict]:
-    """*job_id* as REST reads it for *principal*, and as its stored row and the parts
-    that principal's keys unlock assemble."""
-    listed, _total = await list_runs(
-        session,
-        principal,
-        RunFilters(include_purged=principal is not None),
-        limit=500,
-        offset=0,
-    )
-    row = next(row for row in listed if row.job.job_id == job_id)
-    rows, parts = await _stored(session)
-    keys = set(await viewer_run_keys(session, principal))
-    held = parts.get(job_id, [])
-    bodies = [p.body for p in held if p.part != "owner_part" and p.key in keys]
-    if viewer_owns(row.job, principal):
-        bodies += [p.body for p in held if p.part == "owner_part"]
-    expected = run_read(row, principal).model_dump(mode="json")
-    assembled = stored.assemble_run(rows[job_id], bodies)
-    # The one per-viewer field never stored; the reader computes it per request.
-    assembled["can_retry_agent"] = expected["can_retry_agent"]
-    return expected, assembled
 
 
 async def _runs(session, count: int) -> list[tuple[JobSubmission, Trial]]:

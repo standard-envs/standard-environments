@@ -7,26 +7,14 @@ from unittest.mock import AsyncMock
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.sql import visitors
-from test_durability import FakeRunner, make_service
 
-from ge_api.db.tables import PreparationBuild
-from ge_core.gcp_batch.testing import FakeImages, Harness, batch_settings
 from ge_core.ports.runner import RunStatus
-from ge_core.runner_contract import worker_runner_contract_digest
-from ge_core.runner_images import RunnerImageRequest, RunnerPreparationFailed
+from ge_core.runner_images import RunnerPreparationFailed
 from ge_worker import store
 from ge_worker.runner_policy import preparation_identity
-from ge_worker.settings import WorkerSettings
-from ge_worker.testing import select_runner_policy
-from ge_worker.workflows.payloads import Phase
 
 pytest_plugins = ["test_worker_runner_preparation"]
-
-
-
-
 
 
 async def test_structural_vm_capability_completes_without_a_gcp_type(
@@ -97,10 +85,6 @@ async def test_unsupported_vm_fails_clearly_but_local_runner_skips(
     job.environment = "docker"
     assert await service._prepare_runner_image(session, job) is None
     assert job.wait_reason is None
-
-
-
-
 
 
 @pytest.mark.parametrize(
@@ -217,8 +201,6 @@ async def test_image_identity_invalidation_preserves_host_vm_capacity_wait(
     statement = session.execute.await_args.args[0]
     assert not _evaluate_admission_predicate(statement.whereclause, "docker")
     assert _evaluate_admission_predicate(statement.whereclause, "gcpbatch")
-
-
 
 
 async def test_incomplete_launch_keeps_a_stored_permanent_preparation_failure(

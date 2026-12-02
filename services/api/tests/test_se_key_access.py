@@ -6,57 +6,33 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
-import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
-from contextlib import asynccontextmanager, contextmanager
-from datetime import UTC, datetime
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock
-from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from alembic import command
-from sqlalchemy import event
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from test_migrations import _alembic_config
 
 from ge_api.db.tables import (
-    GatewayKeyCredential,
     GatewaySyncAsk,
-    SeKeyAccess,
-    User,
-    UserCredential,
 )
-from ge_api.db.tables.identity import ApiKey, Identity, IdentityDeletion
 from ge_api.services import se_key_access
-from ge_api.services.api_keys import list_own_keys_with_gateway_access
-from ge_api.services.credentials import register_credential
 from ge_api.services.se_key_access import (
     drain_sync_asks,
-    hold_on_first_use,
-    se_key_reaches_models,
-    settle_record_switch,
-    settle_saved_key,
 )
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, WorkerWakes
-from ge_api.testing import as_user, temporary_migrated_database, worker_sessions
+from ge_api.testing import as_user
 from ge_core.adapters.litellm_proxy import LiteLlmProxyError
-from ge_core.adapters.local_secrets import LocalFileSecretStore
-from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.saved_key_routes import saved_key_credential_name, se_key_bearer
-from ge_core.models.user import Role
+from ge_core.models.saved_key_routes import saved_key_credential_name
 
 KEYS = "/settings/api-keys"
 SAVED = "/settings/credentials"
-FIRST_USE = "/internal/gateway/saved-keys"
 PUBLIC = "https://gateway.example"
 HOOK_TOKEN = "hook-token-for-tests"
 OWNER = "dev-contributor"
 OTHER = "dev-admin"
 ANTHROPIC_KEY = "sk-ant-api03-one-se-key-A9x_Kd3Qw8Ex2m"
-SECOND_KEY = "sk-ant-api03-one-se-key-second-B7y_Lm4R"
-NEW_KEY = "sk-ant-api03-one-se-key-replaced-C5z_Np"
 
 
 def _name(name: str, user: str = OWNER) -> str:
@@ -135,44 +111,6 @@ class _Gateway:
         return names
 
 
-class _KeyStore(_Gateway):
-    """A gateway that keeps the keys it mints and revokes as the proxy client does:
-    it looks the alias up, then deletes only if the lookup found a key."""
-
-    def __init__(self) -> None:
-        """Start with no key minted and nothing waiting inside a revoke."""
-        super().__init__()
-        self.live: set[str] = set()
-        self.bearers: dict[str, str] = {}
-        self.after_lookup: Callable[[], Awaitable[None]] | None = None
-
-    async def mint_se_key(
-        self, *, prefix: str, bearer: str, user_id: str, days: int | None
-    ) -> None:
-        """Note the mint and keep the key it made."""
-        await super().mint_se_key(
-            prefix=prefix, bearer=bearer, user_id=user_id, days=days
-        )
-        self.bearers[bearer] = prefix
-        self.live.add(prefix)
-
-    async def unblock_se_key(self, *, bearer: str) -> None:
-        """Refuse to unblock a key it no longer holds, as LiteLLM answers 404."""
-        await super().unblock_se_key(bearer=bearer)
-        if self.bearers.get(bearer) not in self.live:
-            raise LiteLlmProxyError("Key not found.")
-
-    async def revoke_se_key(self, prefix: str, *, gateway_id: str) -> None:
-        """Look the alias up, run whatever lands between, then delete what was found."""
-        await super().revoke_se_key(prefix, gateway_id=gateway_id)
-        found = prefix in self.live
-        between, self.after_lookup = self.after_lookup, None
-        if between is not None:
-            await between()
-        if found:
-            self.live.discard(prefix)
-
-
 @pytest.fixture
 def gateway(api_app, monkeypatch) -> _Gateway:
     """An OIDC deployment with own-key routing on, a hook token, and a recording
@@ -227,33 +165,6 @@ async def _save(
     return await client.post(SAVED, json=body, headers=as_user(user))
 
 
-async def _saved_id(client, **kwargs) -> UUID:
-    """Save a key and return its id."""
-    response = await _save(client, **kwargs)
-    assert response.status_code == 201, response.text
-    return UUID(response.json()["credential_id"])
-
-
-async def _se_key(client, user: str = OWNER) -> dict:
-    """Make an SE key through Settings and return the response body."""
-    response = await client.post(
-        KEYS,
-        json={"label": "beast", "expires_in_days": 30},
-        headers=as_user(user),
-    )
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
-async def _first_use(client, name: str, user: str = OWNER, token: str = HOOK_TOKEN):
-    """Ask for a saved key as LiteLLM's hook does on an SE key call."""
-    return await client.post(
-        FIRST_USE,
-        json={"user_id": user, "name": name},
-        headers={"x-ge-gateway-token": token},
-    )
-
-
 def _sessions(session):
     """A session factory over the test's one session, as the worker's would be."""
 
@@ -289,124 +200,6 @@ async def _asks(session) -> list[tuple[str, str]]:
     return [tuple(row) for row in rows]
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def _stop_an_owner_mid_mint(session, store: _KeyStore, api_app) -> None:
-    """Before the mint lands, deactivate the owner, run the stop, then reactivate."""
-
-    async def deactivate_stop_and_reactivate() -> None:
-        """Stop the new key before LiteLLM holds it, then reactivate its owner."""
-        for active in (False, True):
-            await session.execute(
-                sa.update(User).where(User.user_id == OWNER).values(is_active=active)
-            )
-            await session.commit()
-            if not active:
-                await _drain(session, store, api_app)
-
-    store.before["mint"] = deactivate_stop_and_reactivate
-
-
-async def _minted_at(session, prefix: str) -> datetime | None:
-    """The key's recorded gateway confirmation, read fresh."""
-    session.expire_all()
-    return await session.scalar(
-        sa.select(SeKeyAccess.minted_at).where(SeKeyAccess.prefix == prefix)
-    )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def test_the_checked_in_openapi_names_the_gateway_fields_settings_returns() -> None:
     """Clients built from `openapi.json` see what Settings sends for SE keys."""
     path = Path(__file__).resolve().parents[1] / "openapi.json"
@@ -417,55 +210,6 @@ def test_the_checked_in_openapi_names_the_gateway_fields_settings_returns() -> N
     )
     assert "reaches_models" in schemas["ApiKeyRead"]["properties"]
     assert "gateway_env" in schemas["UserCredentialRead"]["properties"]
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-RECORDING = "/settings/gateway-calls"
-
-
-
-
-
-
-
-
-
-
-
-
-@contextmanager
-def _notified(session) -> Iterator[list[tuple]]:
-    """The parameters of each `pg_notify` the session's engine sends in the block."""
-    sent: list[tuple] = []
-
-    def _record(_conn, _cursor, statement, parameters, *_args) -> None:
-        """Keep the parameters of a notify."""
-        if "pg_notify" in statement:
-            sent.append(tuple(parameters))
-
-    engine = session.bind.sync_engine
-    event.listen(engine, "before_cursor_execute", _record)
-    try:
-        yield sent
-    finally:
-        event.remove(engine, "before_cursor_execute", _record)
 
 
 def _live_wakes(monkeypatch) -> WorkerWakes:
@@ -574,16 +318,3 @@ async def test_a_consumer_with_nothing_failing_wakes_on_either_notice(
     ):
         wakes.receive(None, 0, QUEUE_CHANNEL, getattr(se_key_access, subject))
         await asyncio.wait_for(passes.get(), 1)
-
-
-
-
-BEFORE_MINTED_AT = "9a3c7e51d2f4"
-
-
-
-
-
-
-
-

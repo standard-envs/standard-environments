@@ -1,25 +1,14 @@
 """SQL-selected rollout policy wins over worker-local contracts and image pointers."""
 
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
 
 import pytest
-import sqlalchemy as sa
 from test_durability import FakeRunner, make_service
 
-from ge_api.db.tables import JobSubmission, RunnerPreparationPolicy
-from ge_core.ports.runner import RunStatus
-from ge_core.runner_images import (
-    RunnerImageRequest,
-    RunnerPreparationFailed,
-    RunnerPreparationPending,
-)
+from ge_api.db.tables import RunnerPreparationPolicy
 from ge_worker import store
 from ge_worker.runner_policy import preparation_identity
-from ge_worker.service import HOLD_RETRY
 from ge_worker.settings import WorkerSettings
-from ge_worker.testing import batch_handle_json
-from ge_worker.workflows.payloads import Phase
 
 
 class PolicyRunner(FakeRunner):
@@ -80,22 +69,6 @@ async def prepared_job(session, service, request, reference):
     row.runner_image_digest = request.repository + "@sha256:" + "a" * 64
     await session.commit()
     return row
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 @pytest.mark.parametrize("control", [False, True])
@@ -170,19 +143,3 @@ async def test_startup_publishes_only_on_leased_controller_before_temporal(
     assert events == (["publish", "temporal"] if control else ["temporal"])
     assert main.acquire_control_lease.await_count == int(control)
     assert lease.release.await_count == int(control)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

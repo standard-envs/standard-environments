@@ -3,16 +3,11 @@ when idle."""
 
 import asyncio
 from unittest.mock import AsyncMock
-from uuid import uuid4
 
 import pytest
-import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import RunGroupSummaryAsk
 from ge_api.services import ask_consumer
 from ge_api.services import run_group_summaries as summaries
-from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.worker_wakes import LIVE_CHANNEL, WorkerWakes
 
 #: The deadline of every wait that only notices a consumer that never woke.
@@ -192,7 +187,3 @@ async def test_asks_during_a_backoff_wait_for_it(monkeypatch, wakes) -> None:
     finally:
         stop.set()
         await asyncio.wait_for(running, 1)
-
-
-
-

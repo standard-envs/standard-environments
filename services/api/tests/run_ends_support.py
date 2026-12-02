@@ -3,45 +3,24 @@ boards that count it for a rebuild, once per run."""
 
 from __future__ import annotations
 
-import asyncio
 from uuid import uuid4
 
 import sqlalchemy as sa
-from analyze_board_support import _scored
-from custom_benchmark_rounds_api_support import (
-    FINISHED,
-    OWNER,
-    _benchmark,
-    _trial,
-)
-from custom_benchmark_rounds_api_support import (
-    _group as _run_group,
-)
-from dataset_reads_api_support import _run
 from leaderboard_groups_kept_support import _save, _settings
 from leaderboard_groups_support import comparison_document
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
-    JobSubmission,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
     RunGroupAttemptInitialJob,
     RunGroupAttemptSlot,
-    RunGroupJob,
     RunGroupSampleOrdinal,
     RunGroupTarget,
     ScoreRefreshQueue,
-    Task,
-    User,
 )
-from ge_api.services import run_ends, score_projection
 from ge_api.services.analyze_rebuild import REBUILD_KEY, RUN_FINISHED_KEY
-from ge_api.services.run_ends import runs_ended
-from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
-from ge_api.services.score_projection import QUEUE_COLUMNS, drain, project_pending
+from ge_api.services.score_projection import QUEUE_COLUMNS
 from ge_api.testing import drain_queued, drain_score_queue
-from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
 
 
@@ -118,76 +97,3 @@ async def _asked(session, job) -> set:  # noqa: ANN001
     assert queued, "the job's change queued nothing"
     await drain_queued(session, queued)
     return set(info.pop(RUN_FINISHED_KEY, set()))
-
-
-async def _ended_run(client, session):  # noqa: ANN001, ANN202
-    """A saved group over a benchmark with a finished run: the benchmark, its tasks,
-    the run group and the group's id."""
-    benchmark, tasks, launch = await _scored(session)
-    await drain_score_queue(session)
-    group = await _saved_group(client, session, benchmark)
-    return benchmark, tasks, launch, group
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-async def _finished_run_and_a_running_one(isolated_engine):  # noqa: ANN001
-    """A finished run and a running one on one benchmark."""
-    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    async with sessions() as session, session.begin():
-        session.add(User(user_id=OWNER, role=Role.CONTRIBUTOR, is_active=True))
-    async with sessions() as session, session.begin():
-        benchmark, tasks = await _benchmark(session, 2)
-        planned_run = await _run_group(session, benchmark, [tasks[0]])
-        late_run = await _run_group(session, benchmark, [tasks[1]])
-        planned, _ = await _trial(session, planned_run, tasks[0])
-        await _slot(session, planned_run, tasks[0], planned)
-        late, _ = await _trial(session, late_run, tasks[1])
-        late.status = RunStatus.RUNNING
-        await _slot(session, late_run, tasks[1], late)
-        await session.flush()
-        await session.execute(
-            sa.delete(ScoreRefreshQueue).where(ScoreRefreshQueue.job_id == late.job_id)
-        )
-    return sessions, planned, late, planned_run, late_run
-
-
-def _closed_sets(monkeypatch):  # noqa: ANN001
-    """Each closed set `runs_ended` returned, and that call's going flag."""
-    recorded: list[set] = []
-    goings: list[bool] = []
-    real_ended = run_ends.runs_ended
-
-    async def record(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
-        """The closed set and going flag `runs_ended` returned."""
-        closed, going = await real_ended(*args, **kwargs)
-        recorded.append(closed)
-        goings.append(going)
-        return closed, going
-
-    monkeypatch.setattr(run_ends, "runs_ended", record)
-    return recorded, goings
-
-
-
-
-
-

@@ -7,36 +7,23 @@ import shutil
 from uuid import UUID, uuid4
 
 import pytest
-import sqlalchemy as sa
-from sqlalchemy.engine import Engine
 from plugin_runs_api_support import (
     ADMIN,
     CODEX_PICK,
-    NATIVE_PICKS,
     _credential,
     _with_gateway,
 )
-from test_repo_imports_api import repo as repo  # noqa: F401 -- fixture
 from task_tree_api_support import _published_task
+from test_repo_imports_api import repo as repo  # noqa: F401 -- fixture
 
-from ge_api.db.tables import PluginRunGatewayRoute, TaskDraft
 from ge_api.db.tables.task_qa import (
-    BENCHMARK_PICKS,
-    TaskQaEvent,
-    TaskQaProposal,
     TaskQaSession,
-    TaskQaTurn,
 )
-from ge_api.routers import task_qa as task_qa_router
 from ge_api.services import plugin_runs
-from ge_api.services.custom_benchmarks import BenchmarkFields, create_custom_benchmark
 from ge_api.services.task_qa import digest
 from ge_api.testing import as_user
-from ge_core.conversation_tools import OPERATIONS, Operation
 from ge_core.models.task import TaskVisibility
-from ge_core.ports.identity import Principal, Role
-from ge_core.run_plugins import DEFAULT_ROLE, plugins_root
-from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
+from ge_core.run_plugins import plugins_root
 
 
 @pytest.fixture
@@ -147,46 +134,6 @@ async def chat(client, session, qa, tmp_path, monkeypatch):
     return response.json()
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 async def candidate(client, session, qa):
     """Prepare a concrete instruction diff through the capability-authenticated tool."""
     row, context = qa
@@ -217,45 +164,3 @@ async def candidate(client, session, qa):
         f"/task-qa/sessions/{row['session_id']}/proposals/"
         f"{response.json()['proposal_id']}"
     )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

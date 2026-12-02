@@ -113,8 +113,6 @@ def test_root_total_is_not_added_to_step_totals(tmp_path):
     assert results.collect_atif_final_metrics(tmp_path) == {"total_cost_usd": 1.0}
 
 
-
-
 def test_step_trajectories_override_a_stale_root_summary(tmp_path):
     """A root aggregate cannot hide the other retained agent trajectories."""
     _write(
@@ -255,8 +253,6 @@ def test_per_call_usage_fills_null_final_metrics_without_summing_both(tmp_path):
     }
 
 
-
-
 def test_resumed_codex_session_snapshots_are_not_added_twice(tmp_path):
     """Copied rollouts of a resumed session describe one cumulative total."""
     _write(
@@ -286,8 +282,6 @@ def test_resumed_codex_session_snapshots_are_not_added_twice(tmp_path):
         "total_prompt_tokens": 20,
         "total_completion_tokens": 3,
     }
-
-
 
 
 def test_codex_session_budget_keeps_observed_effort_and_later_atif(
@@ -698,8 +692,6 @@ def test_manifest_session_budget_does_not_materialize_glob(tmp_path, monkeypatch
     )
 
 
-
-
 @pytest.mark.parametrize("overflow", [False, True])
 def test_manifest_sessions_use_lazy_indexed_subtree(tmp_path, overflow):
     """Session discovery ignores unrelated phase entries and stops at file overflow."""
@@ -848,5 +840,3 @@ def test_manifest_session_nonmatches_are_bounded(tmp_path):
     tree._children["agent/sessions"] = ManyNonmatches()
     assert results.collect_retained_agent_metadata(tree.root) == (None, ())
     assert count == 4096
-
-

@@ -11,25 +11,15 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-from datetime import UTC, datetime, timedelta
-from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from studio_lane_admission_support import _endpoint, _job
 
-from ge_api.db.tables import StudioLoadJob as StudioLoadJobRow
-from ge_api.db.tables.endpoints import ModelEndpoint
-from ge_api.db.tables.gateway_routes import JobGatewayRoute
 from ge_api.services.worker_wakes import worker_wakes
 from ge_core.adapters.self_hosted_probe import HttpResponse
 from ge_core.config import Settings
-from ge_core.models.load_settings import published_load_settings
-from ge_core.models.self_hosted import EndpointStatus
-from ge_core.ports.runner import RunStatus
-from ge_worker.studio_admission import _studio_load_outcome, studio_admission_for_tick
+from ge_worker.studio_admission import studio_admission_for_tick
 
 
 class _StudioServer:
@@ -216,93 +206,7 @@ def _studio_listener_available():
         worker_wakes.disconnect()
 
 
-async def _session_bound_sessionmaker(session) -> async_sessionmaker:
-    """Give background loads independent connections to the test's physical database."""
-    return async_sessionmaker(
-        bind=session.bind, expire_on_commit=False, autoflush=False
-    )
-
-
-async def _stored_load(session, endpoint_id: UUID) -> StudioLoadJobRow:
-    """Read the durable load outcome after a background transaction finishes."""
-    row = await session.get(StudioLoadJobRow, endpoint_id, populate_existing=True)
-    assert row is not None
-    return row
-
-
-async def _seed_load(
-    session,
-    endpoint,
-    alias: str,
-    *,
-    minutes: int = 0,
-    state: str = "loading",
-    request_id: str | None = None,
-    error: str | None = None,
-) -> StudioLoadJobRow:
-    """Write the identity and lease shape a committed Studio load owns."""
-    now = datetime.now(UTC)
-    endpoint.studio_load_expires_at = (
-        now + timedelta(minutes=15 - minutes) if state == "loading" else None
-    )
-    row = StudioLoadJobRow(
-        endpoint_id=endpoint.endpoint_id,
-        load_request_id=request_id or f"req-{alias}",
-        gateway_alias=alias,
-        model_id=f"unsloth/{alias}",
-        started_at=now - timedelta(minutes=minutes),
-        state=state,
-        error=error,
-    )
-    session.add(row)
-    await session.flush()
-    return row
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 _KEY = "hunter2-hunter2-xyz"
-
-
-
-
-
-
-
-
-
-
-async def _second_model(session, endpoint, alias: str, *, loaded: bool, slots):
-    from ge_api.db.tables import EndpointModel
-
-    row = EndpointModel(
-        endpoint_id=endpoint.endpoint_id,
-        model_id=f"unsloth/{alias}",
-        display_name=alias,
-        gateway_alias=alias,
-        parallel_slots=slots,
-        loaded=loaded,
-        seen_at=datetime.now(UTC),
-    )
-    session.add(row)
-    await session.flush()
-    return row
 
 
 def _hung() -> asyncio.Task[None]:
@@ -315,20 +219,6 @@ async def _settle(task: asyncio.Task[None]) -> None:
     task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await task
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 async def test_worker_close_cancels_an_in_flight_studio_load(tmp_path) -> None:
@@ -352,43 +242,11 @@ async def test_worker_close_cancels_an_in_flight_studio_load(tmp_path) -> None:
     assert worker._studio_load_jobs == {}  # noqa: SLF001
 
 
-
-
-
-
 def test_a_studio_error_is_scrubbed_of_the_endpoint_key_it_was_sent() -> None:
     from ge_api.services.studio_control import _truncate_error
 
     key = "studio-endpoint-key-" + "a1B2c3D4" * 3
     assert key not in _truncate_error(f"401 for {key}", (key,))
-
-
-
-
-
-
-
-
-
-
-_SECRET_ARGUMENTS = ("--api-key", "sk-SECRET-VALUE")
-_SECRET_FINGERPRINT = published_load_settings({"llama_extra_args": _SECRET_ARGUMENTS})[
-    "llama_extra_args"
-]
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_automatic_reload_uses_saved_settings_instead_of_observed_fallback() -> None:
@@ -416,14 +274,6 @@ def test_automatic_reload_uses_saved_settings_instead_of_observed_fallback() -> 
         "--flash-attn",
         "on",
     ]
-
-
-
-
-
-
-
-
 
 
 def test_saved_clear_overrides_observed_optional_settings() -> None:
@@ -454,104 +304,3 @@ def test_auto_load_preserves_observed_settings_without_saved_request() -> None:
     assert options.context_length == 8192
     assert options.lanes == 2
     assert options.settings == model.load_settings
-
-
-
-
-async def _failed_worker_load(session, users):
-    """Create a real worker-origin failure before its admission consumer runs."""
-    alias = "sh-00000260-consume"
-    endpoint, _ = await _endpoint(
-        session,
-        users,
-        label="studio-consume",
-        alias=alias,
-        parallel_slots=None,
-        loaded=False,
-    )
-    pending = _job(status=RunStatus.PENDING, alias=alias)
-    session.add(pending)
-    await session.flush()
-    factory = await _session_bound_sessionmaker(session)
-    server = _StudioServer(f"unsloth/{alias}", alias)
-    server.fail_load = True
-    jobs: dict[UUID, asyncio.Task[None]] = {}
-    first = await _tick(session, sessionmaker=factory, load_jobs=jobs, transport=server)
-    assert first.blocked_job_ids == [pending.job_id]
-    await jobs[endpoint.endpoint_id]
-    row = await _stored_load(session, endpoint.endpoint_id)
-    assert row.state == "failed"
-    request_id = row.load_request_id
-    await session.commit()
-    return endpoint, alias, pending, factory, server, jobs, request_id
-
-
-async def _consume_worker_failure(
-    session, factory, server, jobs, *, candidate_ids=None
-):
-    """Use the worker's shared lock and fail decisions before the caller commits."""
-    from types import SimpleNamespace
-
-    from ge_worker.service import JobService
-
-    session.info.setdefault("studio_load_task_maps", []).append(jobs)
-    await session.execute(
-        sa.text(
-            "SELECT pg_advisory_xact_lock(hashtext(current_database()), :lock_key)"
-        ),
-        {"lock_key": 0x474521},
-    )
-    admission = await studio_admission_for_tick(
-        session,
-        store=_UnusedStore(),
-        settings=Settings(),
-        resolver=_FakeResolver(),
-        transport=server,
-        sessionmaker=factory,
-        load_jobs=jobs,
-        candidate_job_ids=candidate_ids,
-    )
-    await JobService._fail_studio_load_losses(
-        SimpleNamespace(_studio_wait_logged={}),
-        session,
-        admission.load_failures,
-        failure_claims=admission.failure_claims,
-    )
-    return admission
-
-
-async def _assert_page_retains_failure(factory, endpoint_id, alias, request_id):
-    """Read page progress independently and verify consumption preserves its outcome."""
-    from ge_api.services.studio_control import progress
-    from ge_worker.studio_admission import _load_endpoint_for_load
-
-    async with factory() as reader:
-        endpoint = await _load_endpoint_for_load(reader, endpoint_id)
-        assert endpoint is not None
-        view = await progress(
-            reader,
-            _UnusedStore(),
-            Settings(),
-            _FakeResolver(),
-            _StudioServer(f"unsloth/{alias}", alias),
-            endpoint,
-            alias,
-        )
-        assert view.state == "failed"
-        assert view.job is not None
-        assert view.job.load_request_id == request_id
-        assert "out of memory" in (view.job.error or "")
-
-
-
-
-
-
-
-
-
-
-
-
-
-

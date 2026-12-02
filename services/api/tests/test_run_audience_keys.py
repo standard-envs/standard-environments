@@ -1,7 +1,6 @@
 """Run visibility as audience keys names exactly the runs the old predicate did, for
 every kind of reader and every way a run is shared, hidden or graded."""
 
-import json
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -17,7 +16,7 @@ from custom_benchmark_rounds_api_support import (
     _slot_revision,
     _trial,
 )
-from shared_job_walk_up_support import _lineage, _walked
+from shared_job_walk_up_support import _lineage
 from skill2env_support import add_generation, stamp_historical_unapproved_tasks
 from sqlalchemy.dialects import postgresql
 
@@ -34,18 +33,12 @@ from ge_api.db.tables import (
     TaskDraft,
     TaskShare,
     Trial,
-    User,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.db.tables.task_run_returns import TaskRunReturn
 from ge_api.services.benchmark_access import shared_job
 from ge_api.services.run_visibility import (
-    AUDIENCES,
     job_visible_to,
-    keyed_runs_visible,
-    run_audience_keys,
-    run_live_checks,
-    viewer_run_keys,
 )
 from ge_api.services.trial_policy import completed_graded_run
 from ge_api.services.visibility import job_evidence_allowed, ran_a_draft, returned_fork
@@ -350,13 +343,6 @@ async def _grant_state(session, benchmark, successor, state: str) -> None:
     await session.flush()
 
 
-async def _visible(session, jobs, clause) -> set[str]:
-    """The jobs *clause* admits, by fixture name, or by id for any unnamed job."""
-    names = {job.job_id: name for name, job in jobs.items()}
-    ids = await session.scalars(sa.select(JobSubmission.job_id).where(clause))
-    return {names.get(job_id, str(job_id)) for job_id in ids}
-
-
 STATES = [
     "view",
     "withdrawn",
@@ -369,82 +355,5 @@ STATES = [
 ]
 
 
-
-
 #: The viewers with an account row, so a stored list.
 STORED = ["benchmark owner", "benchmark grantee", "published-benchmark reader"]
-#: Per reader and state, the runs no stored key names and the live check lends: the
-#: reader reaches the later version's task by a grant of it or of its private benchmark.
-_CROSSED = {"changed version", "under changed version", "retry of legacy parent"}
-LIVE_ONLY = {
-    ("benchmark grantee", "successor readable"): _CROSSED,
-    ("benchmark grantee", "successor in benchmark"): _CROSSED,
-    ("benchmark grantee", "another's successor in benchmark"): _CROSSED,
-}
-
-
-
-
-
-
-SEEN = {
-    ("visitor", "view"): (
-        {"visitor graded", "returned fork", "approved generated"},
-        {"visitor ungraded", "visitor failed", "purged", "owner-only evidence"}
-        | {"owner-only skill", "draft", "generated", "listed accepted", "launched"}
-        | {"returned fork ungraded"},
-    ),
-    ("grant-less account", "view"): (
-        {"listed accepted", "visitor ungraded", "purged", "returned fork"}
-        | {"returned fork ungraded"},
-        {"accepted, not listed", "draft", "generated", "owner-only evidence"}
-        | {"launched"},
-    ),
-    ("benchmark grantee", "view"): (
-        {"launched", "replacement", "grantee's own", "grantee's own private"},
-        {"unapproved group run", "private in shared run", "changed version"}
-        | {"retry of legacy parent", "owner-only group run", "draft slot run"},
-    ),
-    ("benchmark grantee", "successor readable"): (
-        {"changed version", "under changed version", "retry of legacy parent"},
-        {"unapproved group run", "private under changed version"},
-    ),
-    ("benchmark owner", "view"): (
-        {"unapproved group run", "launched", "draft", "owner-only evidence"}
-        | {"owner-only group run", "draft slot run", "reader's group run"},
-        {"grantee's own private"},
-    ),
-    ("published-benchmark reader", "published"): (
-        {"launched", "regrade"},
-        {"unapproved group run", "private in shared run", "changed version"}
-        | {"owner-only group run", "draft slot run"},
-    ),
-    ("published-benchmark reader", "published, archived"): (
-        {"reader's group run"},
-        {"launched", "regrade"},
-    ),
-    ("published-benchmark reader", "published, deleting"): (
-        {"reader's group run"},
-        {"launched", "regrade"},
-    ),
-    ("operator", "view"): (
-        {"unapproved group run", "draft", "generated", "accepted, not listed"}
-        | {"owner-only group run", "draft slot run"},
-        {"owner-only evidence", "private in shared run", "grantee's own private"}
-        | {"private group's private run"},
-    ),
-}
-
-
-
-
-
-
-def _unions(node: dict) -> int:
-    """How many recursive walks an executed plan holds."""
-    own = 1 if node["Node Type"] == "Recursive Union" else 0
-    return own + sum(_unions(child) for child in node.get("Plans", ()))
-
-
-
-

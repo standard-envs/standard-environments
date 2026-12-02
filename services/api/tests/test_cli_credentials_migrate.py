@@ -3,24 +3,13 @@ read back, and only then rewrite the references in one transaction."""
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
-from datetime import UTC, datetime
-from pathlib import Path
-
 import pytest
-import sqlalchemy as sa
-from kms_fakes import kms_store
 
-from ge_api.db.tables import UserCredential
 from ge_api.services.credentials import (
-    collect_orphaned_secrets,
-    migrate_secret_store,
     register_credential,
 )
-from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.config import get_settings
 from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.run_plugins import DEFAULT_ROLE
 
 SALT = "migrate-test-salt"
 
@@ -39,38 +28,11 @@ async def _credential(session, store, users, label: str, secret: str) -> str:
     return row.secret_ref
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 @pytest.fixture(autouse=True)
 def _fresh_settings():
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
-
-
-def _wire_cli(monkeypatch, session, stores: dict[str, object]) -> None:
-    import ge_api.cli as api_cli
-
-    @asynccontextmanager
-    async def scope(settings=None):
-        yield session
-
-    monkeypatch.setattr(api_cli, "session_scope", scope)
-    monkeypatch.setattr(
-        api_cli, "build_secret_store", lambda s: stores[s.secrets.backend.value]
-    )
 
 
 async def test_the_cli_refuses_the_same_backend_twice(capsys) -> None:
@@ -98,13 +60,3 @@ async def test_the_cli_refuses_kms_without_its_key_and_bucket(
 
     assert await api_cli._run_credentials_migrate_store(args) == 2
     assert "kms_key and vault_bucket" in capsys.readouterr().err
-
-
-
-
-
-
-
-
-
-

@@ -11,17 +11,14 @@ import asyncpg
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.engine import URL, make_url
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from test_cloud_sql_engine import _GoogleCredentials, _TokenService
 
 from ge_api.db import cloud_sql, plan_mode, session
-from ge_api.db.plan_mode import PlanMode, plan_as
 from ge_api.settings import ApiSettings
 
 INSTANCE = "general-envs-poc-20260824:us-east1:ge-dev-pg"
 DEFAULT = "auto"
-#: A statement cheap enough that `auto` switches to its generic plan from the sixth run.
-LOOKUP = "SELECT count(*) FROM pg_class WHERE relname = :name"
 
 
 class _LocalConnector:
@@ -85,25 +82,6 @@ async def engine(
 async def _mode(connection: AsyncConnection) -> str | None:
     """The connection's `plan_cache_mode`."""
     return await connection.scalar(sa.text("SHOW plan_cache_mode"))
-
-
-
-
-
-
-
-
-async def _local_mode(held: AsyncSession, mode: str) -> None:
-    """Set the transaction's mode the way a caller that had already pinned one would."""
-    await held.execute(sa.select(sa.func.set_config("plan_cache_mode", mode, True)))
-
-
-
-
-
-
-
-
 
 
 def test_the_plan_mode_module_keeps_docstrings_to_two_lines() -> None:

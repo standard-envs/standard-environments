@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import json
 import os
@@ -11,15 +10,13 @@ import sys
 import threading
 from collections import Counter
 from contextlib import contextmanager
-from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
-import sqlalchemy as sa
 from harbor.environments.docker.docker import (
     _sanitize_docker_compose_project_name as harbor_project_name,
 )
@@ -33,22 +30,12 @@ from harbor.trial import single_step as harbor_single_step
 from harbor.trial.hooks import TrialEvent, TrialHookEvent
 from harbor.trial.queue import TrialQueue
 from harbor.trial.trial import Trial as HarborTrial
-from reference_receipt_stager import ReferenceRunBinding, stage_reference_run
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import ge_core.harbor_plugin_shim as shim
-from ge_api.db.tables import Trial, TrialCriterionResult, TrialReward
-from ge_api.services.results import ingest_job_result
-from ge_core.adapters.factory import build_services
 from ge_core.adapters.local_runner import LocalHarborRunner
-from ge_core.config import Settings
 from ge_core.harbor import evidence as harbor_evidence
 from ge_core.harbor.provider_liveness import docker_client_environment
-from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
-from ge_core.ports.runner import JobSpec, RunStatus
-from ge_worker import store
-from ge_worker.service import JobService
-from ge_worker.settings import WorkerSettings
+from ge_core.ports.runner import JobSpec
 
 FIXTURE = Path(__file__).parent / "data/harbor_criterion_judged_v1/recovery"
 FIXTURE_TRIAL = FIXTURE / "task-recovery__Lp7bgke"
@@ -139,30 +126,6 @@ class _ProviderOps(harbor_evidence._RealOps):  # noqa: SLF001 - private test sea
 
     def lstat(self, path: Path) -> os.stat_result:
         return path.lstat()
-
-
-class _BlockingProviderOps(_ProviderOps):
-    """Hold the first provider probe while recording independent loop progress."""
-
-    def __init__(self, heartbeat_ticks: list[int]) -> None:
-        super().__init__({AGENT_SESSION: "absent", VERIFIER_SESSION: "absent"})
-        self._heartbeat_ticks = heartbeat_ticks
-        self.entered = threading.Event()
-        self.release = threading.Event()
-        self.probe_thread_id: int | None = None
-        self.heartbeat_ticks_during_probe: int | None = None
-        self._blocked = False
-
-    def provider_session_state(self, session_id: str) -> ProviderState:
-        if not self._blocked:
-            self._blocked = True
-            self.probe_thread_id = threading.get_ident()
-            before = self._heartbeat_ticks[0]
-            self.entered.set()
-            if not self.release.wait(timeout=2):
-                raise AssertionError("blocking provider probe was never released")
-            self.heartbeat_ticks_during_probe = self._heartbeat_ticks[0] - before
-        return super().provider_session_state(session_id)
 
 
 @contextmanager
@@ -382,8 +345,6 @@ async def test_r11_provider_session_names_match_pinned_harbor_runtime(
     assert shim._agent_provider_session(event) == expected[0]  # noqa: SLF001
 
 
-
-
 def test_r11_reconciler_snapshots_provider_sessions_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -489,11 +450,6 @@ def test_r11_terminal_credential_cleanup_does_not_gc_quarantine(
     }
 
 
-
-
-RESOURCE_REASON = "verifier_resource_bounds_exceeded"
-
-
 def _tree_entry_count(path: Path) -> int:
     if not path.exists():
         return 0
@@ -580,8 +536,6 @@ def test_r12_gc_is_bounded_resumable_and_no_follow(
     assert ops.provider_probes[VERIFIER_SESSION] >= 2
 
 
-
-
 def test_r12_gc_final_rmdir_race_is_resumable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -629,93 +583,3 @@ def test_r12_gc_final_rmdir_race_is_resumable(
     assert not resumed.provider_blocked
     assert not state_dir.exists()
     assert outside_marker.read_bytes() == b"safe\n"
-
-
-
-
-async def _terminal_gc_case(
-    session,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    provider_state: ProviderState,
-) -> SimpleNamespace:
-    harbor_result = json.loads((FIXTURE / "result.json").read_text())
-    job = await store.enqueue(
-        session,
-        harbor_job_config=json.loads((FIXTURE / "lock.json").read_text()),
-        submitted_by="dev-contributor",
-        environment="docker",
-    )
-    destination = tmp_path / f"terminal-gc-{uuid4()}"
-    output = destination / "output"
-    output.mkdir(parents=True)
-    identity = output.stat()
-    staged = stage_reference_run(
-        capture=FIXTURE,
-        destination=destination,
-        binding=ReferenceRunBinding(
-            platform_job_id=job.job_id,
-            harbor_job_id=UUID(harbor_result["id"]),
-            output_device=identity.st_dev,
-            output_inode=identity.st_ino,
-            launch_nonce=uuid4(),
-        ),
-        hmac_key=bytes(range(32)),
-    )
-    runner = LocalHarborRunner(tmp_path / f"runner-{job.job_id}")
-    job_dir = runner.job_dir(job.job_id)
-    job_dir.mkdir(parents=True)
-    _, state_path = runner._prepare_harbor_plugin(job_dir)  # noqa: SLF001
-    runtime_trial = (
-        runner._harbor_output_dir(job.job_id)  # noqa: SLF001
-        / "task-recovery__Lp7bgke"
-    )
-    runtime_trial.mkdir(parents=True)
-    states: dict[str, ProviderState] = {
-        AGENT_SESSION: provider_state,
-        VERIFIER_SESSION: provider_state,
-    }
-    ops = _ProviderOps(states)
-    monkeypatch.setattr(harbor_evidence, "_RealOps", lambda: ops)
-
-    ack_calls: list[tuple[UUID, RunStatus]] = []
-    submit_calls: list[JobSpec] = []
-    real_ack = store.ack
-
-    async def counted_ack(*args: Any, **kwargs: Any) -> None:
-        ack_calls.append((args[1].job_id, kwargs["status"]))
-        await real_ack(*args, **kwargs)
-
-    async def counted_submit(spec: JobSpec):
-        submit_calls.append(spec)
-        raise AssertionError("terminal cleanup must not relaunch Harbor")
-
-    monkeypatch.setattr(store, "ack", counted_ack)
-    monkeypatch.setattr(runner, "submit", counted_submit)
-
-    job.status = RunStatus.RUNNING
-    job.terminal_status = RunStatus.SUCCEEDED
-    job.external_ref = "reference-staged-terminal"
-    job.output_dir = str(staged.output_dir)
-    await session.flush()
-    service = JobService(
-        async_sessionmaker(session.bind, expire_on_commit=False),
-        replace(build_services(Settings()), runner=runner),
-        WorkerSettings(),
-    )
-    return SimpleNamespace(
-        job=job,
-        runner=runner,
-        service=service,
-        state_path=state_path,
-        states=states,
-        ops=ops,
-        ack_calls=ack_calls,
-        submit_calls=submit_calls,
-    )
-
-
-
-
-
-

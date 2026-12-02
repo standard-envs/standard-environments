@@ -20,51 +20,20 @@ so the evaluator definition and the criterion set are the real ones.
 
 from __future__ import annotations
 
-import json
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
-import sqlalchemy as sa
 
-from ge_api.db.tables import (
-    DraftQualityCheckRun,
-    GateHistory,
-    JobSubmission,
-    UserCredential,
-    ValidityGateResult,
-    ValidityGateRun,
-)
-from ge_api.services.bundles import harbor_content_digest, ingest_bundle
-from ge_api.services.gate import GATE_KIND, enqueue_gate_run
-from ge_api.services.quality import (
-    QUALITY_AGENT,
-    QUALITY_MODEL,
-    load_quality_definition,
-)
-from ge_api.services.submission_eligibility import (
-    SubmissionEligibilityCode,
-    SubmissionEligibilityError,
-    evaluate_submission_eligibility,
-)
-from ge_api.testing import as_user, write_bundle
+from ge_api.services.bundles import ingest_bundle
+from ge_api.testing import write_bundle
 from ge_core.config import Settings
-from ge_core.models.credential import (
-    CredentialKind,
-    CredentialProvider,
-    CredentialRole,
-)
-from ge_core.models.review import SubmissionTarget
-from ge_core.models.task import GateOutcome, GateRung
 from ge_core.ports.identity import Principal, Role
-from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
-from ge_worker import store
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
-from ge_worker.testing import drive
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 QUALITY_SECRET = "sk-ant-oat01-" + "A9x_Kd3" * 8
@@ -136,139 +105,6 @@ def _job_result(trials: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-class _LadderRunner:
-    """Answers nop, oracle, and the check child, each in its own job."""
-
-    def __init__(
-        self,
-        digest: str,
-        *,
-        check_failed: str | None = None,
-        check_reasoning: str | None = "checked",
-    ) -> None:
-        self.digest = digest
-        self.check_failed = check_failed
-        self.agents_run: list[str] = []
-        self.submissions: list[JobSpec] = []
-        self._by_job: dict[UUID, str] = {}
-        started = datetime(2026, 8, 27, 10, 0, tzinfo=UTC)
-        self._results = {
-            GateRung.NOP.value: _job_result(
-                [
-                    _trial(
-                        agent="nop",
-                        reward_map={"reward": 0.0},
-                        lock_digest=digest,
-                        started=started,
-                    )
-                ]
-            ),
-            GateRung.ORACLE.value: _job_result(
-                [
-                    _trial(
-                        agent="oracle",
-                        reward_map={"reward": 1.0},
-                        lock_digest=digest,
-                        started=started,
-                    )
-                ]
-            ),
-        }
-        criteria = load_quality_definition().criteria
-        self._check_details = {
-            "quality": {
-                "kind": "harbor_quality_check",
-                "criteria": [
-                    {
-                        "id": name,
-                        "name": name,
-                        "value": 0 if name == check_failed else 1,
-                        "raw": "fail" if name == check_failed else "pass",
-                        **({"reasoning": check_reasoning} if check_reasoning else {}),
-                    }
-                    for name in criteria
-                ],
-            }
-        }
-        self._results[QUALITY_AGENT] = _job_result(
-            [
-                _trial(
-                    agent=QUALITY_AGENT,
-                    model=QUALITY_MODEL,
-                    reward_map={
-                        "reward": 1.0,
-                        "quality": 0.0 if check_failed else 1.0,
-                    },
-                    lock_digest=digest,
-                    started=started,
-                )
-            ]
-        )
-
-    @staticmethod
-    def _agent(config: dict[str, Any]) -> str:
-        agents = config.get("agents") or []
-        assert len(agents) == 1, f"a gate job names one agent, got {agents}"
-        return str(agents[0]["name"])
-
-    def _write_check_output(self, output_dir: Path) -> None:
-        """The check child's trials are read off disk, not from `collect`.
-
-        Its wrapper is a task Harbor built for us, so the trial's lock digest
-        is the *wrapper's* -- which is exactly why the worker must not resolve
-        a check trial to the task under review.
-        """
-        [trial] = self._results[QUALITY_AGENT]["trial_results"]
-        trial_dir = output_dir / trial["trial_name"]
-        verifier_dir = trial_dir / "verifier"
-        verifier_dir.mkdir(parents=True)
-        (trial_dir / "result.json").write_text(
-            json.dumps(
-                {k: v for k, v in trial.items() if not k.startswith("_ge_")},
-            )
-        )
-        (trial_dir / "lock.json").write_text(
-            json.dumps({"task": {"digest": trial["_lock_task_digest"]}})
-        )
-        (verifier_dir / "reward-details.json").write_text(
-            json.dumps(self._check_details)
-        )
-
-    async def submit(self, spec: JobSpec) -> RunHandle:
-        agent = self._agent(spec.harbor_job_config)
-        if agent == QUALITY_AGENT:
-            wrapper = Path(spec.harbor_job_config["tasks"][0]["path"])
-            self._results[agent]["trial_results"][0]["_lock_task_digest"] = (
-                harbor_content_digest(wrapper)
-            )
-        self.submissions.append(spec)
-        self.agents_run.append(agent)
-        self._by_job[spec.job_id] = agent
-        output_dir = Path(f"/tmp/ge-task-check/{spec.job_id}")
-        if agent == QUALITY_AGENT:
-            self._write_check_output(output_dir)
-        return RunHandle(
-            job_id=spec.job_id,
-            status=RunStatus.RUNNING,
-            external_ref=f"task-{agent}",
-            output_dir=output_dir,
-            started_at=datetime.now(UTC),
-        )
-
-    async def status(self, handle: RunHandle) -> RunHandle:
-        return handle.model_copy(update={"status": RunStatus.SUCCEEDED})
-
-    async def cancel(self, handle: RunHandle) -> RunHandle:  # pragma: no cover
-        return handle.model_copy(update={"status": RunStatus.CANCELLED})
-
-    async def collect(self, handle: RunHandle) -> dict[str, Any]:
-        agent = self._by_job[handle.job_id]
-        result = self._results[agent]
-        if agent == QUALITY_AGENT:
-            return {k: v for k, v in result.items() if k != "trial_results"}
-        return result
-
-
 class _Secrets:
     def __init__(self) -> None:
         self._materials: dict[str, str | None] = {}
@@ -329,78 +165,9 @@ async def gated_task(session, users, bundle_storage, tmp_path):
     return result.task
 
 
-@pytest.fixture
-async def claude_credential(session, users) -> UserCredential:
-    credential = UserCredential(
-        user_id=CONTRIBUTOR.user_id,
-        provider=CredentialProvider.ANTHROPIC,
-        kind=CredentialKind.OAUTH_SUBSCRIPTION,
-        label="check_rung",
-        secret_ref=f"test:check-{uuid4()}",
-        fingerprint=uuid4().hex,
-        hint="test credential",
-    )
-    session.add(credential)
-    await session.flush()
-    return credential
-
-
-async def _drive(
-    session,
-    task,
-    bundle_storage,
-    bundle_root: Path,
-    *,
-    credential_id: UUID | None,
-    quality_estimated_usd: float | None,
-    runner: _LadderRunner | None = None,
-) -> tuple[_LadderRunner, ValidityGateResult | None]:
-    """Run the check rung for *task* to completion and return its gate run."""
-    runner = runner or _LadderRunner(task.digest)
-    service = _service(session, runner, bundle_storage)
-    await enqueue_gate_run(
-        session,
-        task,
-        meter=service._services.meter,
-        submitted_by=CONTRIBUTOR.user_id,
-        estimated_usd=0.25,
-        quality_estimated_usd=quality_estimated_usd,
-        quality_credential_id=credential_id,
-    )
-    # Bounded: three rungs, never six.
-    for _ in range(6):
-        await drive(service)
-        if await store.pending_count(session, kinds=[GATE_KIND]) == 0:
-            break
-    gate = await session.get(ValidityGateResult, task.task_id)
-    if gate is not None:
-        await session.refresh(gate)
-    return runner, gate
-
-
 # --------------------------------------------------------------------------
 # the acceptance property: PASSING is reachable for a task
 # --------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 # --------------------------------------------------------------------------
@@ -442,5 +209,3 @@ def test_the_check_wrapper_is_a_prebuilt_image_task(tmp_path: Path) -> None:
 # --------------------------------------------------------------------------
 # the submit conjunct
 # --------------------------------------------------------------------------
-
-

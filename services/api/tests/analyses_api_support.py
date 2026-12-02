@@ -18,7 +18,6 @@ from ge_core.ports.runner import RunStatus
 OWNER = "dev-contributor"
 STRANGER = "dev-reviewer"
 DIGEST = "sha256:" + "c" * 64
-GZIP = {"content-type": "application/gzip"}
 
 
 def _report(root: Path) -> bytes:

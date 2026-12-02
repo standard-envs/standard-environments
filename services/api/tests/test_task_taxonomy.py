@@ -2,22 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
-
-import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
-from ge_api.db.tables import TaskTaxonomySuggestion, TaskTaxonomyTerm
 from ge_api.services.task_taxonomy import (
     ExtractedTaxonomy,
-    ResolvedTaxonomy,
     TaxonomyCandidate,
-    TaxonomySuggestionDecision,
     extract_taxonomy,
     normalize_taxonomy_key,
-    resolve_taxonomies,
-    resolve_taxonomy,
-    set_taxonomy_alias,
 )
 
 
@@ -306,14 +295,6 @@ def test_oversized_explicit_taxonomy_label_is_ignored() -> None:
     assert extracted.domain is None
 
 
-
-
-
-
-
-
-
-
 def _requests() -> list[tuple[ExtractedTaxonomy, str | None, str | None]]:
     """Exact, aliased, near-miss and new labels; one new label is asked twice, spelled
     two ways."""
@@ -338,9 +319,3 @@ def _requests() -> list[tuple[ExtractedTaxonomy, str | None, str | None]]:
         )
         for index, (domain, category) in enumerate(pairs)
     ]
-
-
-
-
-
-

@@ -4,24 +4,14 @@ lane quota pacing and stacking with Studio lane admission (ticket 429)."""
 from __future__ import annotations
 
 import hashlib
-import math
-from dataclasses import replace
-from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from uuid import UUID, uuid4
 
-import pytest
-import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
-from test_job_submission import FakeRunner, RecordingGatewayRoutes, make_service
 
 from ge_api.db.tables import (
-    Campaign,
-    CampaignTask,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     Dataset,
-    JobGatewayRoute,
     JobSubmission,
     RunGroup,
     RunGroupAttemptCurrentExecution,
@@ -33,40 +23,11 @@ from ge_api.db.tables import (
     RunGroupTask,
     Task,
 )
-from ge_api.services import campaign_cells
-from ge_api.services.bundles import harbor_content_digest
-from ge_api.services.credentials import register_credential, replace_credential_secret
-from ge_api.services.jobs import (
-    OWN_KEY_BUDGET_CONFIG_KEY,
-    request_job_cancellation,
-    task_job_config,
-)
-from ge_api.testing import write_bundle
-from ge_core.adapters.cheaperinference_catalog import PRICE_MAX_AGE
-from ge_core.adapters.noop_meter import NoopCostMeter
-from ge_core.config import MeterSettings
 from ge_core.lanes import VM_LANES
-from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.model_shapes import login_deployment_alias
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
-from ge_core.ports.meter import CostRecord
-from ge_core.ports.model_gateway import (
-    CatalogFreshness,
-    CatalogModel,
-    CatalogUnavailableReason,
-    FreshnessRequirement,
-    ModelCatalog,
-    ModelPrice,
-)
 from ge_core.ports.runner import RunStatus
-from ge_worker.run_group_concurrency import run_group_concurrency_for_tick
-from ge_worker.settings import WorkerSettings
-from ge_worker.store import claim_readiness_conditions
-from ge_worker.studio_admission import StudioTickAdmission
 from ge_worker.testing import (
-    batch_handle_json,
-    drive,
     select_runner_policy,
     synthetic_preparation_identity,
     synthetic_runner_request,
@@ -272,126 +233,3 @@ async def _seed_capped_group(
             "registry.test/ge/runner:main",
         )
     return group.group_id, jobs
-
-
-
-
-
-
-async def _share_campaign(
-    session: AsyncSession, *group_ids: UUID, status: str = "open"
-) -> UUID:
-    """Put run groups in one campaign, as the pieces of a long range are."""
-    first = await session.get(RunGroup, group_ids[0])
-    campaign = Campaign(
-        dataset_id=first.dataset_id,
-        started_by=first.submitted_by,
-        status=status,
-        setup={},
-        harness="nop",
-        harness_version="1.0.0",
-        provider="openai",
-        model="gpt-test",
-        task_total=len(group_ids),
-    )
-    session.add(campaign)
-    await session.flush()
-    for group_id in group_ids:
-        group = await session.get(RunGroup, group_id)
-        group.campaign_id = campaign.campaign_id
-    await session.flush()
-    return campaign.campaign_id
-
-
-async def _ready_job_ids(session: AsyncSession) -> set[UUID]:
-    """The rows admission may claim now, read through the one shared readiness rule."""
-    return set(
-        await session.scalars(
-            sa.select(JobSubmission.job_id).where(
-                *claim_readiness_conditions(datetime.now(UTC))
-            )
-        )
-    )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-async def _add_second_sample(session: AsyncSession, group_id: UUID, job) -> None:
-    """Non-AWS groups bind one job to every sample slot of its task."""
-    slot = RunGroupAttemptSlot(
-        slot_id=uuid4(),
-        group_id=group_id,
-        task_id=job.task_id,
-        target_ordinal=0,
-        sample_ordinal=1,
-    )
-    session.add(slot)
-    await session.flush()
-    session.add(
-        RunGroupAttemptExecution(
-            slot_id=slot.slot_id,
-            attempt_number=0,
-            group_id=group_id,
-            task_id=job.task_id,
-            job_id=job.job_id,
-        )
-    )
-    await session.flush()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

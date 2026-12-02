@@ -2,30 +2,17 @@
 
 from __future__ import annotations
 
-from argparse import Namespace
 from pathlib import Path
 from typing import Any
-from uuid import UUID, uuid4
 
 import sqlalchemy as sa
-from alembic import command
-from alembic.config import Config
 
 from ge_api.db.tables import (
     Job,
-    JobGatewayRoute,
     JobServingProvider,
     JobSubmission,
-    Trial,
 )
-from ge_api.services.job_serving_providers import (
-    cache_share_by_provider,
-    record_job_serving_providers,
-    record_trial_serving_providers,
-)
-from ge_api.testing import API_ROOT, temporary_migrated_database
-from ge_core.harbor.trajectory_metrics import MAX_METRIC_COUNT
-from ge_core.models.market import CredentialSource
+from ge_api.testing import API_ROOT
 from ge_core.ports.gateway_route import GatewayUsage, ProviderUsage
 from ge_core.ports.runner import RunStatus
 
@@ -41,8 +28,6 @@ def test_the_serving_provider_migration_follows_the_head_and_cascades() -> None:
     assert "job_serving_providers" in text
     assert 'ondelete="CASCADE"' in text
     assert '"job_submissions.job_id"' in text
-
-
 
 
 def _usage(*providers: ProviderUsage) -> GatewayUsage:
@@ -83,66 +68,6 @@ async def _rows(session, job_id):
     ).all()
 
 
-
-
-
-
-
-
-
-
-
-
-def _direct_trial(job_id: UUID, served_by_calls: Any = None) -> Trial:
-    """A direct-lane trial row as ingest stores it, with the port's metadata."""
-    trial_id = uuid4()
-    metadata: dict[str, Any] = {"port_identity": "atlas-direct-harbor"}
-    if served_by_calls is not None:
-        metadata["served_by_calls"] = served_by_calls
-    return Trial(
-        trial_id=trial_id,
-        job_id=job_id,
-        trial_name=f"trial-{trial_id.hex[:6]}",
-        task_name="atlas/widget",
-        agent_name="atlas",
-        model_name="deepseek/deepseek-v4-flash",
-        model_provider="openrouter",
-        credential_source=CredentialSource.UNKNOWN,
-        harbor_payload={
-            "id": str(trial_id),
-            "agent_info": {
-                "name": "atlas",
-                "version": "1.0.0",
-                "model_info": {
-                    "name": "deepseek/deepseek-v4-flash",
-                    "provider": "openrouter",
-                },
-            },
-            "agent_result": {
-                "n_input_tokens": 1200,
-                "n_output_tokens": 300,
-                "metadata": metadata,
-            },
-        },
-    )
-
-
 def _tokens(row: JobServingProvider) -> tuple[Any, ...]:
     """A row's calls and token columns, in table order."""
     return (row.calls, row.prompt_tokens, row.cached_tokens, row.cache_write_tokens)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

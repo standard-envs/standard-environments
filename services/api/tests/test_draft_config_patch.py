@@ -8,19 +8,7 @@ clobber comments or ordering an author can see in the raw file.
 
 from __future__ import annotations
 
-import tomllib
-
 from ge_api.testing import as_user
-
-
-async def _new_draft(client, users) -> dict:
-    response = await client.post(
-        "/drafts",
-        headers=as_user(users["contributor"]),
-        json={"org": "acme", "name": "widget", "description": "start"},
-    )
-    assert response.status_code == 200, response.text
-    return response.json()
 
 
 async def _read_toml(client, users, draft_id: str) -> str:
@@ -30,20 +18,6 @@ async def _read_toml(client, users, draft_id: str) -> str:
     )
     assert response.status_code == 200, response.text
     return response.json()["content"]
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_harbor_schema_validation_names_the_failing_key() -> None:

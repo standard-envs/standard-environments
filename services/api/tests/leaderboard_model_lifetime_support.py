@@ -1,34 +1,18 @@
 """Shared model setup outlives its preparer; personal setup follows its owner."""
 
-from uuid import UUID, uuid4
+from uuid import uuid4
 
-import pytest
-import sqlalchemy as sa
-from analyze_board_support import _scored
-from custom_benchmark_rounds_api_support import OWNER, _benchmark, _group, _trial
-from leaderboard_model_consistency_support import _save
 from analyze_board_public_support import _dataset, _round
-from zero_key_support import keyed_pages
+from analyze_board_support import _scored
+from custom_benchmark_rounds_api_support import OWNER, _benchmark
+from leaderboard_model_consistency_support import _save
 
 from ge_api.db.tables import (
-    AnalyzeDatasetModelStats,
-    AnalyzeModelStats,
-    CanonicalDatasetPublication,
-    CustomBenchmark,
-    CustomBenchmarkTask,
-    LeaderboardModelGroup,
-    LeaderboardModelSettings,
-    Skill2EnvGeneration,
-    Skill2EnvSource,
-    Skill2EnvTaskOrigin,
     User,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import leaderboard_model_groups as groups
-from ge_api.services import leaderboard_model_refresh
-from ge_api.services.identity import DatabasePrincipalRepository
-from ge_api.testing import build_setup, drain_score_queue, setup_page, stored_setup
-from ge_core.models.task import TaskVisibility
+from ge_api.testing import drain_score_queue, setup_page
 from ge_core.ports.identity import Principal, Role
 
 
@@ -84,41 +68,3 @@ async def _setup(session, audience, *, evidence=False):
     # A personal setup is built as its creator, as shared ones are.
     assert await setup_page(session, context.row) is not None
     return actor, context
-
-
-async def _stored_rows(session, settings_id):
-    """How many stored rows (page and board) the setup keeps, in either table."""
-    return sum(
-        [
-            await session.scalar(
-                sa.select(sa.func.count()).where(table.settings_id == settings_id)
-            )
-            for table in (AnalyzeModelStats, AnalyzeDatasetModelStats)
-        ]
-    )
-
-
-async def _stored_groups(session, settings_id):
-    """Read stable row IDs, ordering and exact rules directly from storage."""
-    return (
-        await session.execute(
-            sa.select(
-                LeaderboardModelGroup.id,
-                LeaderboardModelGroup.group_id,
-                LeaderboardModelGroup.position,
-                LeaderboardModelGroup.definition,
-            )
-            .where(LeaderboardModelGroup.settings_id == settings_id)
-            .order_by(LeaderboardModelGroup.position)
-        )
-    ).all()
-
-
-
-
-
-
-
-
-
-

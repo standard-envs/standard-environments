@@ -7,19 +7,15 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
-import sqlalchemy as sa
 
 from ge_api.db.tables import (
     CustomBenchmark,
     CustomBenchmarkTask,
-    RunGroup,
-    RunGroupTask,
     Task,
 )
 from ge_api.routers.run_groups import _comparison_siblings
 from ge_api.schemas import RunGroupComparisonSubmitRequest, RunGroupSubmitRequest
 from ge_api.services import run_groups as run_groups_service
-from ge_api.testing import as_user
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 
@@ -135,14 +131,6 @@ def test_a_request_names_exactly_one_task_source() -> None:
             )
 
 
-
-
-
-
-
-
-
-
 def test_comparison_siblings_carry_the_custom_source() -> None:
     """Comparison siblings of a custom launch keep its custom source."""
     benchmark_id = uuid4()
@@ -160,5 +148,3 @@ def test_comparison_siblings_carry_the_custom_source() -> None:
         benchmark_id,
     ]
     assert all(sibling.dataset_id is None for sibling in siblings)
-
-

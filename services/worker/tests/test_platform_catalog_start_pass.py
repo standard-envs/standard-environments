@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -12,10 +11,6 @@ from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock
 
-import sqlalchemy as sa
-
-from ge_api.db.tables import GatewayPlatformCatalog, PlatformCatalog
-from ge_api.testing import worker_sessions
 from ge_core.adapters.factory import Services, build_services
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient, LiteLlmProxyError
 from ge_core.config import GcpBatchSettings, Settings
@@ -23,15 +18,12 @@ from ge_core.models.credential import CredentialProvider
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
-    CatalogUnavailableReason,
     FreshnessRequirement,
     ModelCatalog,
     ModelGateway,
     ModelPrice,
 )
 from ge_worker import main
-from ge_worker.service import JobService
-from ge_worker.settings import WorkerSettings
 
 _T0 = datetime(2026, 11, 19, 9, tzinfo=UTC)
 
@@ -79,8 +71,6 @@ class _Gateway:
         """The next answer, recording how fresh the read asked to be."""
         self.asked.append(freshness)
         return self.answers.pop(0)
-
-
 
 
 async def test_a_start_fetch_cancelled_during_its_backoff_exits_clean() -> None:
@@ -134,13 +124,6 @@ class _Proxy:
         )
 
 
-async def _stored_providers(session) -> set[str]:
-    """Provider IDs written across the public and gateway-scoped tables."""
-    public = await session.scalars(sa.select(PlatformCatalog.provider_id))
-    gateway = await session.scalars(sa.select(GatewayPlatformCatalog.provider_id))
-    return set(public) | set(gateway)
-
-
 def _services(
     tmp_path: Path, gateway: _Gateway, proxy: _Proxy | None = None
 ) -> Services:
@@ -152,13 +135,3 @@ def _services(
         model_gateway=cast(ModelGateway, gateway),
         litellm_proxy=cast(LiteLlmProxyClient | None, proxy),
     )
-
-
-
-
-
-
-
-
-
-

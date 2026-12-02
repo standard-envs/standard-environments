@@ -4,22 +4,14 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 
-import pytest
-from test_trial_artifacts_api import RUNNER, _private, _run, _task
+from test_trial_artifacts_api import _private
 
 import ge_api.services.trial_artifacts as trial_artifacts
 from ge_api.services.trial_artifacts import (
     _LocalFile,
     _scrubbed_json_file_chunks,
 )
-from ge_api.testing import as_user
-from ge_core.models.task import TaskVisibility
-
-
-
-
 
 
 def test_trajectory_json_stream_preserves_a_large_tool_free_document(tmp_path) -> None:
@@ -77,21 +69,3 @@ def test_parameter_schema_pre_scan_accepts_fragmentless_uri_and_rejects_duplicat
         assert trial_artifacts._draft3_schema_flags(opened) == [True, False]
     finally:
         opened.close()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

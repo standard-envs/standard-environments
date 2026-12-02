@@ -1,47 +1,12 @@
 """An upstream tree is stored once per exact commit and read back after a restart."""
 
-import asyncio
-import importlib
-
-import httpx
-import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import HarnessUpstreamTree
 from ge_api.services import harness_sources
-from ge_api.services import harness_upstream as upstream
-from ge_api.testing import as_user
-
-REVISION = "c" * 40
-
-
-def stub_upstream(monkeypatch, reads: list[str], sizes: dict[str, int]) -> None:
-    """Answer HEAD and archive downloads without network access, recording each one."""
-
-    async def head(client, repo):
-        """Resolve every repository to the same exact commit."""
-        return REVISION
-
-    async def read(client, url, limit):
-        """Record one upstream download."""
-        reads.append(url)
-        return b"archive"
-
-    monkeypatch.setattr(upstream, "head_commit", head)
-    monkeypatch.setattr(upstream, "read_bounded", read)
-    monkeypatch.setattr(upstream, "archive_tree", lambda data: dict(sizes))
-
-
-
-
-
 
 HEAD = "d" * 40
-
-
-
-
 
 
 def test_catalog_pins_skip_a_harbor_agent_that_cannot_import(monkeypatch):
@@ -84,15 +49,6 @@ def test_catalog_pins_build_the_catalog_once(monkeypatch):
     assert len(builds) == 1
 
 
-def table_rows() -> sa.Select:
-    """Count every stored tree row."""
-    return sa.select(sa.func.count()).select_from(HarnessUpstreamTree)
-
-
-
-
-
-
 async def stored_rows(sessions: async_sessionmaker) -> int:
     """Count the committed tree rows, read through a fresh session."""
     async with sessions() as session:
@@ -100,7 +56,3 @@ async def stored_rows(sessions: async_sessionmaker) -> int:
             sa.select(sa.func.count()).select_from(HarnessUpstreamTree)
         )
     return rows or 0
-
-
-
-

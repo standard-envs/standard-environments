@@ -3,35 +3,14 @@ run is its own configuration, and reads and replays carry the overlay."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from uuid import UUID
 
-import pytest
-import sqlalchemy as sa
-from run_groups_api_support import (
-    _benchmark,
-    _children,
-    _comparison,
-    _request,
-    _retry_policy,
-    create_run_group_attempt_replacement,
-)
-
-from ge_api.db.tables import JobSubmission, RunGroup, RunGroupAttemptSlot, SkillOverlay
-from ge_api.services.bundles import ingest_bundle
-from ge_api.services.evaluation_config import PROVIDER_DEFAULT, evaluation_config
+from ge_api.services.evaluation_config import evaluation_config
 from ge_api.services.jobs import task_job_config
 from ge_api.services.runs import skill_overlay_read
-from ge_api.services.skill_overlays import overlay_record
-from ge_api.services.skill_overlays import overlay_skills as overlay_skills_for
-from ge_api.services.visibility import private_job
-from ge_api.testing import as_user, write_bundle
 from ge_core.bundle import bundle_path, skill_reference
 from ge_core.models.market import CredentialSource
-from ge_core.ports.identity import Principal, Role
-from ge_core.ports.runner import RunStatus
 
 OVERLAY = "sha256:" + "d" * 64
 OTHER = "sha256:" + "e" * 64
@@ -127,52 +106,6 @@ OWNER = "dev-contributor"
 STRANGER = "dev-reviewer"
 
 
-async def _overlay(
-    session, owner: str = OWNER, *, owner_only: bool = False
-) -> SkillOverlay:
-    """A stored overlay shaped as `store_skill_overlay` records one, or as a skill
-    refinement records its private one when *owner_only*."""
-    row = SkillOverlay(
-        owner_only=owner_only,
-        owner_id=owner,
-        manifest_digest=OVERLAY,
-        folders=["review-orchestrator", "review-security"],
-        file_count=4,
-        unpacked_bytes=83,
-        label="tighter security prompt",
-    )
-    session.add(row)
-    await session.commit()
-    return row
-
-
-async def _launch_request(session):
-    """`_request` over a two-task benchmark, with *run* fields merged in."""
-    dataset_id, tasks = await _benchmark(session, count=2)
-
-    def request(key: str, run: dict | None = None) -> dict:
-        """One group's body; *run* overrides the launch fields."""
-        body = _request(dataset_id, tasks, key=key)
-        body["run"] = {**body["run"], "n_attempts": 1, **(run or {})}  # type: ignore[dict-item]
-        return body
-
-    return request
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def test_a_run_read_names_the_overlay_and_ignores_a_malformed_record() -> None:
     """RunRead.skill_overlay mirrors the frozen record; a bad one reads as absent."""
     read = skill_overlay_read({"skill_overlay": RECORD})
@@ -184,11 +117,3 @@ def test_a_run_read_names_the_overlay_and_ignores_a_malformed_record() -> None:
     )
     assert skill_overlay_read({}) is None
     assert skill_overlay_read({"skill_overlay": {"overlay_id": "x"}}) is None
-
-
-
-
-
-
-
-

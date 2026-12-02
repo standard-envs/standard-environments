@@ -4,27 +4,11 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import UTC, datetime
 from pathlib import Path
-from unittest.mock import AsyncMock
 
 import pytest
-import sqlalchemy as sa
-from test_trial_artifacts_api import RUNNER, STRANGER, _run, _task
 
-from ge_api.db.tables import (
-    DisplayProjectionJob,
-    JobSubmission,
-    TaskDisplayProjection,
-    TrialDisplayChunk,
-    TrialDisplayProjection,
-)
 from ge_api.services import trial_display
-from ge_api.services.bundles import ingest_bundle
-from ge_api.services.task_workspace import read_task_workspace
-from ge_api.testing import as_user, write_bundle
-from ge_core.models.task import TaskVisibility
-from ge_core.ports.identity import Principal, Role
 from ge_core.scrubber import Scrubber
 
 
@@ -81,10 +65,6 @@ def test_step_chunks_preserve_large_unicode_and_scrub_before_splitting():
     assert [row["chunk_index"] for row in chunks] == list(range(len(chunks)))
 
 
-
-
-
-
 def test_the_synced_display_query_reads_the_current_scrub_version():
     """Zero's trial display query names the same scrub version the API stamps, so the
     synced read never serves a projection the REST read withholds."""
@@ -95,26 +75,6 @@ def test_the_synced_display_query_reads_the_current_scrub_version():
     projectors = re.findall(r"trialDisplay.*?where\('projectorVersion', (\d+)\)", text)
     assert projectors == [str(trial_display.PROJECTOR_VERSION)]
     assert "trialDisplay.where('state', 'ready')" in text
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 @pytest.mark.parametrize("limit", ["bytes", "chunks"])
@@ -168,10 +128,6 @@ def test_native_prepared_source_limit_precedes_fold(tmp_path, monkeypatch):
         trial_artifacts.read_single_step_transcript_source(
             tmp_path, "codex", max_bytes=32
         )
-
-
-
-
 
 
 @pytest.mark.parametrize("value", ["\n\t\x00界😀", {1: [True, None, 3.5]}, {}])

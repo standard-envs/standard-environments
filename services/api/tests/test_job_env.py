@@ -83,8 +83,6 @@ def test_the_selector_pairs_an_agy_judge_model_with_its_tier(
             build_job_env(_agy_env(model, effort))
 
 
-
-
 @pytest.mark.parametrize(
     "selector",
     [
@@ -244,8 +242,6 @@ def test_a_judge_level_pairs_with_its_own_judge_only(
     else:
         with pytest.raises(JobEnvRefused):
             build_job_env(env)
-
-
 
 
 def test_a_regrade_that_picks_a_judge_gets_medium_and_an_inherited_one_does_not() -> (

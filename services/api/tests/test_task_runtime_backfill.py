@@ -8,16 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from ge_api.db.tables import Task
 from ge_api.services import task_runtime_backfill
 from ge_api.services.task_runtime import (
-    RUNTIME_INDEX_REVISION,
     DeclaredLimits,
     inspect_task_runtime,
     inspect_task_runtime_files,
 )
 from ge_api.services.task_runtime_backfill import (
-    backfill_task_runtime,
     facts_from_storage,
 )
 from ge_core.layer_manifest import LayerEntry, digest_bytes, encode_layer_manifest
@@ -42,12 +39,6 @@ def _storage(payloads: dict[str, bytes]):
             return payloads[digest]
 
     return Storage()
-
-
-
-
-
-
 
 
 #: The shape of a real bundle (`apex-agents-v1.1`, read 2026-10-30), shortened.
@@ -193,8 +184,6 @@ async def test_instruction_size_comes_from_the_manifest_alone() -> None:
     assert runtime.declared_limits.declared_instruction_bytes == too_big
 
 
-
-
 async def test_legacy_tarball_is_refused_by_name_without_a_read() -> None:
     import pytest
 
@@ -221,12 +210,6 @@ def test_unknown_verifier_mode_indexes_as_ineligible_shared_mode() -> None:
     )
 
     assert runtime.verifier_environment_mode == "shared"
-
-
-
-
-
-
 
 
 async def test_the_case_key_is_parsed_off_the_event_loop(monkeypatch) -> None:

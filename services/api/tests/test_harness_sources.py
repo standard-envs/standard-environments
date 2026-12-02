@@ -2,24 +2,13 @@
 
 import httpx
 import pytest
-import sqlalchemy as sa
 
-from ge_api.db.tables import HarnessUpstreamTree
 from ge_api.services.harness_sources import (
     is_exact_commit,
     repository_name,
     source_file,
     source_location,
 )
-
-
-async def stored_sizes(session, repo: str, revision: str) -> dict[str, int] | None:
-    """The file sizes stored for one commit, or None before its first listing."""
-    return await session.scalar(
-        sa.select(HarnessUpstreamTree.sizes).where(
-            HarnessUpstreamTree.repo == repo, HarnessUpstreamTree.revision == revision
-        )
-    )
 
 
 def test_native_original_is_not_the_harbor_wrapper():
@@ -66,10 +55,6 @@ async def test_file_read_uses_requested_commit():
         )
 
 
-
-
-
-
 def test_every_upgraded_harbor_entry_has_a_source_inventory_decision():
     """A Harbor upgrade cannot silently leave new source locations unaccounted for."""
     from harbor.agents.factory import AgentFactory
@@ -103,12 +88,6 @@ def test_library_keeps_every_factory_harness_even_without_original_source():
     assert "your chosen harness" in catalog["acp"].description
 
 
-
-
-
-
-
-
 @pytest.mark.parametrize(
     "name", ["pathology-json-agent", "digital-hospital-role-agent"]
 )
@@ -118,12 +97,6 @@ def test_external_source_provider_has_an_actionable_unavailable_message(name):
         LookupError, match="Browse the upstream source at https://huggingface.co/"
     ):
         source_location(name, "original")
-
-
-
-
-
-
 
 
 def test_adapter_browser_and_hash_share_canonical_source_paths(monkeypatch):
@@ -176,8 +149,6 @@ def test_archive_tree_rejects_metadata_budget(monkeypatch, budget):
     message = "file count" if budget == "members" else "expanded"
     with pytest.raises(harness_upstream.SourceBudgetExceeded, match=message):
         harness_upstream.archive_tree(data)
-
-
 
 
 @pytest.mark.parametrize(

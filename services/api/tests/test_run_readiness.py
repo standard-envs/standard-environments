@@ -4,14 +4,11 @@ launch; and an owner's re-push moving their live benchmarks to the new version."
 from __future__ import annotations
 
 from types import SimpleNamespace
-from uuid import uuid4
 
-from ge_api.db.tables import Task
 from ge_api.schemas import RunAdmission
 from ge_api.services.bundles import archive_dir
-from ge_api.services.run_admission import _generated, run_readiness
-from ge_api.testing import as_user, write_bundle
-from ge_core.models.review import ReviewState
+from ge_api.services.run_admission import _generated
+from ge_api.testing import as_user
 
 OWNER = "dev-contributor"
 PINNED = "docker.io/library/python@sha256:" + "b" * 64
@@ -22,18 +19,6 @@ BENCHMARK = {
     "domain_keys": ["software_computing"],
     "capability_keys": ["coding_software_maintenance"],
 }
-
-
-def _on_demand(root):
-    """The corpus task, building its environment from an approved base."""
-    write_bundle(root, name="acme/reviewed-change")
-    with (root / "task.toml").open("a") as toml:
-        toml.write(
-            '\n[metadata.ge]\nimage_policy = "on_demand"\n'
-            '[metadata.ge.build_network]\nmode = "none"\n'
-            f'[metadata.ge.source_images]\n"python:3.12-slim" = "{PINNED}"\n'
-        )
-    return root
 
 
 async def _upload(client, root, *, visibility: str | None = "private") -> dict:
@@ -62,14 +47,6 @@ async def _readiness(client, task_id: str) -> dict:
     return response.json()["run_readiness"]
 
 
-
-
-
-
-
-
-
-
 def test_a_generated_version_follows_its_receipts() -> None:
     """Validated or freshly created bytes run; a version changed since does not."""
     task = SimpleNamespace(digest="sha256:" + "d" * 64)
@@ -95,18 +72,6 @@ def test_a_generated_version_follows_its_receipts() -> None:
     )
 
 
-
-
-
-
-
-
-
-
-
-
-
-
 def test_the_published_schema_requires_readiness_on_every_task_read() -> None:
     """Every task response fills it, so generated clients may rely on it."""
     from ge_api.schemas import TaskDetail, TaskRead
@@ -115,5 +80,3 @@ def test_the_published_schema_requires_readiness_on_every_task_read() -> None:
         schema = model.model_json_schema(mode="serialization")
         assert "run_readiness" in schema["required"]
         assert "anyOf" not in schema["properties"]["run_readiness"]
-
-

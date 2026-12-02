@@ -13,9 +13,7 @@ status: stable
 sources:
   - "services/api/src/ge_api/services/credentials.py"
   - "services/api/src/ge_api/services/run_group_retries.py"
-  - "services/api/tests/test_credentials.py"
   - "services/api/tests/test_run_groups_api.py"
-  - "services/api/tests/test_run_groups_api_replay.py"
   - "services/api/tests/test_run_groups_api_intent.py"
 verified:
   - by: "claude/docker-auto-publish"

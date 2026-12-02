@@ -5,16 +5,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.services.evaluation_config import PROVIDER_DEFAULT
-from ge_api.services.harness_releases import (
-    HarnessVersionRefused,
-    freeze_launch_versions,
-    release_digests,
-)
 from ge_api.services.jobs import (
-    JobSubmissionRefused,
     _frozen_harness_versions,
     task_job_config,
 )
@@ -42,8 +34,6 @@ def _job(kwargs: dict[str, object]) -> SimpleNamespace:
     )
 
 
-
-
 def test_a_stored_pin_the_release_row_does_not_admit_is_not_read_as_frozen() -> None:
     config = {"agents": [{"name": "codex", "kwargs": {"version": "0.1.0; curl x"}}]}
 
@@ -60,36 +50,10 @@ def test_the_execution_snapshot_refuses_a_pin_the_release_row_does_not_admit() -
         execution_snapshot(_job({"version": "0.1.0; curl x"}))
 
 
-
-
 # agy 1.1.28's linux digests, recorded by adapters/github_releases._artifact.
 _X64 = "sha256:074ff4f732a750ad727aeed5fc82ed34b1fb72fda2a6ceba6c8e652ffd0a94b0"
 _ARM = "sha256:789420d2937393498eb158c4af8321d78c387e31c861db0c79627879509aa8a8"
 _AGY_DIGESTS = f"linux_arm64={_ARM},linux_x64={_X64}"
-
-
-async def _agy_release(session: AsyncSession, version: str, artifact) -> None:
-    from datetime import UTC, datetime
-
-    from ge_api.db.tables import HarnessReleaseRow
-
-    now = datetime.now(UTC)
-    session.add(
-        HarnessReleaseRow(
-            harness="antigravity-cli",
-            version=version,
-            published_at=now,
-            source="github",
-            first_seen_at=now,
-            last_seen_at=now,
-            artifact=artifact,
-        )
-    )
-    await session.flush()
-
-
-
-
 
 
 def test_the_job_config_carries_the_digests_beside_the_version(tmp_path) -> None:
@@ -138,21 +102,6 @@ CODEX_WARNING = (
 )
 
 
-def _replayed_round(version: str, harness: str = "openhands") -> SimpleNamespace:
-    """A round configuration naming *version* as its stored harness version."""
-    return SimpleNamespace(
-        harness=harness,
-        harness_version=version,
-        model_name="gpt-6-luna",
-        reasoning_effort=PROVIDER_DEFAULT,
-        agent_options={},
-    )
-
-
-
-
-
-
 def test_the_evaluation_config_keeps_only_the_version_the_cli_printed() -> None:
     """A trial recorded with captured output shares the round of one recorded bare."""
     from ge_api.services.evaluation_config import evaluation_config
@@ -179,9 +128,3 @@ def test_the_evaluation_config_keeps_only_the_version_the_cli_printed() -> None:
     assert printed[0]["harness_version"] == "0.62.0"
     assert printed[1] == clean[1]
     assert projected(CODEX_WARNING) is None
-
-
-
-
-
-

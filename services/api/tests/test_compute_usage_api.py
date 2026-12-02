@@ -6,15 +6,12 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
 
-import pytest
-
 from ge_api.db.tables import (
     ComputeBillLine,
     ComputeUsageAmount,
     ComputeUsageAttempt,
     ComputeUsageClose,
 )
-from ge_api.testing import as_user
 from ge_core.metering.cost_classes import CostClass
 from ge_core.metering.payer import PAYER_RULE_VERSION, AttemptOutcome, Payer
 from ge_core.metering.usage import AmountKind, UsageSource
@@ -147,26 +144,6 @@ def _line(
     )
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def test_a_real_zero_sorts_above_a_missing_number() -> None:
     """PR 1053 review: an attempt priced at 0 cents ranks above one with no estimate."""
     from types import SimpleNamespace
@@ -213,7 +190,3 @@ def test_a_negative_billed_adjustment_sorts_above_a_missing_number() -> None:
     negative = SimpleNamespace(billed=SimpleNamespace(cents=-500))
     missing = SimpleNamespace(billed=SimpleNamespace(cents=None))
     assert _SORTS["billed"](negative) > _SORTS["billed"](missing)
-
-
-
-

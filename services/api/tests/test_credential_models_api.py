@@ -9,9 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-import functools
-from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -19,13 +17,10 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 
-from ge_api.deps import get_model_catalogs
-from ge_api.testing import as_user, seed_cli_listing
+from ge_api.testing import as_user
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.adapters.provider_http_catalogs import (
     CheaperInferenceModelsCatalog,
-    OpenAICompatibleModelsCatalog,
-    OpenAIModelsCatalog,
 )
 from ge_core.models.model_providers import MODEL_PROVIDERS
 
@@ -298,26 +293,6 @@ def _recorded_catalog_now() -> dict[str, Any]:
     return {**_RECORDED_CATALOG, "pricing_checked_at": datetime.now(UTC).isoformat()}
 
 
-async def _store_listing(
-    session, credential_id: UUID, service: ModelCatalogService, provider_id: str
-) -> None:
-    """Store the credential's list as registration does: *service* lists it live
-    once with the user's key and the group's `user_cli_models` row keeps it."""
-    from ge_api.db.tables import UserCredential
-    from ge_api.services.credentials import _store_or_request_listings
-    from ge_api.services.model_catalogs import credential_ref
-    from ge_core.ports.model_gateway import FreshnessRequirement
-
-    credential = await session.get(UserCredential, credential_id)
-    listed = await service.account_catalog(
-        provider_id,
-        credential=credential_ref(credential),
-        freshness=FreshnessRequirement.ADMISSION_FRESH,
-    )
-    await _store_or_request_listings(session, credential=credential, listed=listed)
-    await session.flush()
-
-
 class _FakeSecretStore:
     async def put(self, secret: str) -> str:
         del secret
@@ -376,18 +351,10 @@ async def _register_cheaperinference_credential(
     return UUID(response.json()["credential_id"])
 
 
-
-
 DEEPSEEK_MODELS_BODY = (
     Path(__file__).resolve().parents[3]
     / "packages/ge-core/tests/fixtures/deepseek-models-2026-09-22.json"
 ).read_bytes()
-
-
-
-
-
-
 
 
 def test_a_credential_whose_row_cannot_list_reports_listing_unsupported() -> None:
@@ -412,10 +379,6 @@ def test_a_credential_whose_row_cannot_list_reports_listing_unsupported() -> Non
     )
 
     assert catalog.reason is CatalogUnavailableReason.LISTING_UNSUPPORTED
-
-
-
-
 
 
 def test_an_openai_api_key_resolves_to_the_direct_openai_row_not_codex() -> None:
@@ -455,20 +418,6 @@ def test_an_openrouter_api_key_resolves_to_the_openrouter_row() -> None:
 
     assert provider is not None
     assert provider.id == "openrouter"
-
-
-class _NoPlatformRow:
-    """A platform row a per-credential read must never take."""
-
-    async def read(self):
-        """Fail: the user's own list is the one a credential's picker shows."""
-        raise AssertionError("the picker read the platform's row")
-
-
-
-
-
-
 
 
 class _EditDuringFetch:
@@ -537,77 +486,6 @@ def test_a_credential_listing_follows_a_key_edited_mid_fetch(monkeypatch) -> Non
     )
 
     assert listed == "listing for vault:new-key"
-
-
-async def _two_cheaperinference_keys(
-    client: httpx.AsyncClient,
-    api_app,
-    session,
-    monkeypatch: pytest.MonkeyPatch,
-    users: dict[str, str],
-) -> tuple[dict[str, UUID], list[str], ModelCatalogService]:
-    """Register and store two keys' distinct lists; return ids, call log and service."""
-
-    async def accept(*args, **kwargs):
-        """Admit every registration, as the real check is not under test."""
-        return None
-
-    monkeypatch.setattr("ge_api.routers.settings.validate_credential_material", accept)
-    api_app.state.services = dataclasses.replace(
-        api_app.state.services,
-        settings=api_app.state.services.settings.model_copy(
-            update={"cheaperinference_byok_enabled": True}
-        ),
-    )
-    secrets = {
-        "first": "ci-private-key-A9x_Kd3Qw8Ex2mQw8Ex2m",
-        "second": "ci-backup-key-B8y_Le4Rx9Fy3nRx9Fy3n",
-    }
-    models = {"first": "claude-opus-5", "second": "glm-5.3"}
-    ids: dict[str, UUID] = {}
-    for name, secret in secrets.items():
-        created = await client.post(
-            "/settings/credentials",
-            json={
-                "provider": "cheaperinference",
-                "kind": "api_key",
-                "label": f"{name}_cheaperinference",
-                "secret": secret,
-            },
-            headers=as_user(users["contributor"]),
-        )
-        assert created.status_code == 201, created.text
-        ids[name] = UUID(created.json()["credential_id"])
-    asked: list[str] = []
-
-    def respond(request: httpx.Request) -> httpx.Response:
-        """Each key's own account list, noting which key asked."""
-        key = request.headers["authorization"].removeprefix("Bearer ")
-        name = next(n for n, secret in secrets.items() if secret == key)
-        asked.append(name)
-        body = _recorded_catalog_now()
-        body["data"] = [m for m in body["data"] if m["id"] == models[name]]
-        return httpx.Response(200, json=body)
-
-    source = CheaperInferenceModelsCatalog(
-        MODEL_PROVIDERS["cheaperinference"],
-        api_app.state.services.secrets,
-        transport=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
-    )
-    service = ModelCatalogService({"cheaperinference": source}, MODEL_PROVIDERS)
-    # Registration lists each key once and stores its own list.
-    for name in ("first", "second"):
-        await _store_listing(session, ids[name], service, "cheaperinference")
-    asked.clear()
-    return ids, asked, service
-
-
-
-
-
-
-
-
 
 
 @pytest.mark.parametrize(
@@ -726,9 +604,3 @@ def test_a_provider_listing_follows_a_key_edited_mid_fetch(monkeypatch) -> None:
     )
 
     assert listed == "listing for vault:new-key"
-
-
-
-
-
-

@@ -38,41 +38,30 @@ the evidence is in the ticket's Review.
 
 from __future__ import annotations
 
-import asyncio
 import json
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from stat import S_IMODE
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
-import sqlalchemy as sa
-from harbor_fixtures import gate_job_result, job_result, rung_job_result, rung_trial
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from harbor_fixtures import job_result, rung_job_result
 
 from ge_api.db.tables import (
-    GateHistory,
-    GateHistoryRung,
-    GateHistoryTrial,
-    Job,
     JobSubmission,
     Task,
-    Trial,
     ValidityGateResult,
     ValidityGateRun,
 )
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.gate import (
     GATE_KIND,
-    GateRunRefused,
     bundle_path,
     enqueue_gate_run,
-    enqueue_gate_run_idempotent,
     gate_job_config,
     materialise_bundle,
 )
@@ -82,15 +71,14 @@ from ge_core.adapters.local_runner import LOCAL_TASK_INPUTS_SUBDIR, LocalHarborR
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import task_reference
 from ge_core.config import Settings
-from ge_core.models.market import CredentialSource
-from ge_core.models.task import GateError, GateOutcome, GateRung
+from ge_core.models.task import GateRung
 from ge_core.ports.identity import Principal, Role
-from ge_core.ports.meter import CeilingDecision, SpendRefused
+from ge_core.ports.meter import CeilingDecision
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_worker import store
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
-from ge_worker.testing import claim, drive
+from ge_worker.testing import drive
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 
@@ -193,33 +181,6 @@ def ladder(
     )
 
 
-def evidence_ladder(
-    digest: str, *, offset: timedelta = timedelta()
-) -> tuple[FakeRunner, dict[GateRung, UUID]]:
-    """Two trials per rung, with the later one supplying the gate verdict."""
-    started = datetime(2026, 8, 17, 10, 0, tzinfo=UTC) + offset
-    by_rung: dict[str, dict[str, Any]] = {}
-    selected: dict[GateRung, UUID] = {}
-    for rung, reward in ((GateRung.NOP, 0.0), (GateRung.ORACLE, 1.0)):
-        older = rung_trial(
-            rung.value,
-            reward,
-            _lock_task_digest=digest,
-            started_at=started.isoformat(),
-            finished_at=(started + timedelta(minutes=1)).isoformat(),
-        )
-        latest = rung_trial(
-            rung.value,
-            reward,
-            _lock_task_digest=digest,
-            started_at=(started + timedelta(minutes=2)).isoformat(),
-            finished_at=(started + timedelta(minutes=3)).isoformat(),
-        )
-        by_rung[rung.value] = job_result([older, latest])
-        selected[rung] = UUID(latest["id"])
-    return FakeRunner(**by_rung), selected
-
-
 class RefusingMeter:
     """A `CostMeter` that always says no."""
 
@@ -317,63 +278,9 @@ async def run_gate(
     return gate
 
 
-async def gate_history_state(session, history: GateHistory) -> tuple:
-    rungs = list(
-        await session.scalars(
-            sa.select(GateHistoryRung)
-            .where(GateHistoryRung.history_id == history.history_id)
-            .order_by(GateHistoryRung.rung)
-        )
-    )
-    evidence = []
-    for rung in rungs:
-        trial_ids = tuple(
-            await session.scalars(
-                sa.select(GateHistoryTrial.trial_id)
-                .where(GateHistoryTrial.history_rung_id == rung.history_rung_id)
-                .order_by(GateHistoryTrial.trial_id)
-            )
-        )
-        evidence.append((rung.rung, rung.job_id, trial_ids))
-    return (
-        history.history_id,
-        history.checked_at,
-        history.outcome,
-        tuple(evidence),
-    )
-
-
-async def enable_passing_quality_check(session, task_id: UUID) -> None:
-    """Supply the already-completed fifth validity check for history tests."""
-    await session.execute(
-        sa.update(ValidityGateResult)
-        .where(ValidityGateResult.task_id == task_id)
-        .values(quality_check_passed=True)
-    )
-    await session.flush()
-
-
 # --------------------------------------------------------------------------
 # the acceptance pair
 # --------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 # --------------------------------------------------------------------------
@@ -381,33 +288,9 @@ async def enable_passing_quality_check(session, task_id: UUID) -> None:
 # --------------------------------------------------------------------------
 
 
-
-
-
-
-
-
-
-
 # --------------------------------------------------------------------------
 # what the rungs mean
 # --------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 # --------------------------------------------------------------------------
@@ -427,32 +310,6 @@ async def test_a_gate_job_names_exactly_one_agent() -> None:
         assert [agent["name"] for agent in config["agents"]] == [rung.value]
         assert config["tasks"] == [{"path": "cas:sha256:" + "a" * 64}]
         assert config["n_attempts"] == 1
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 # --------------------------------------------------------------------------
@@ -555,31 +412,6 @@ async def test_a_layered_bundle_materialises_too(bundle_storage, tmp_path) -> No
     assert again == root
 
 
-async def _repoll_rung(
-    session, runner, worker_settings, bundle_storage, rung, *, job_id=None
-):
-    """Re-drive one rung's job through `poll`, lease and all.
-
-    Selected by rung rather than by `submitted_at`: both jobs of a ladder are
-    written inside one transaction, and Postgres `now()` is transaction start,
-    so the two timestamps are identical and "the latest job" is a coin flip.
-    """
-
-    statement = (
-        sa.select(JobSubmission)
-        .join(ValidityGateRun, ValidityGateRun.job_id == JobSubmission.job_id)
-        .where(ValidityGateRun.rung == rung)
-    )
-    if job_id is not None:
-        statement = statement.where(JobSubmission.job_id == job_id)
-    job = await session.scalar(statement)
-    assert job is not None
-    job.status = RunStatus.RUNNING
-    await session.flush()
-    service = make_service(session, runner, worker_settings, storage=bundle_storage)
-    await service.poll(session, job)
-
-
 def _snapshot(gate: ValidityGateResult) -> tuple:
     return (
         gate.nop_reward,
@@ -591,7 +423,3 @@ def _snapshot(gate: ValidityGateResult) -> tuple:
         gate.checked_at,
         gate.passed,
     )
-
-
-
-

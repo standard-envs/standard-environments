@@ -9,9 +9,7 @@ import subprocess
 from pathlib import Path, PurePosixPath
 
 import pytest
-import sqlalchemy as sa
 
-from ge_api.db.tables.catalog import EnvironmentImage
 from ge_api.services import dataset_images as di
 from ge_api.services.dataset_images import (
     DatasetImagePublisher,
@@ -62,16 +60,6 @@ def publisher(build: FakeShell, registry: FakeShell) -> DatasetImagePublisher:
     )
 
 
-@pytest.fixture
-async def catalog_session(session, users):
-    """An active association for the direct publisher tests."""
-    await _definition(session, "ds/ds", "ds")
-    await _definition(session, "ds-dir/ds-dir", "ds-dir")
-    await _imported(session, "ds/ds", "ds", "direct-ds")
-    await _imported(session, "ds-dir/ds-dir", "ds-dir", "direct-ds-dir")
-    return session
-
-
 def test_registry_ref_and_build_flag_follow_the_naming_convention() -> None:
     assert (
         registry_ref_for(REGISTRY, "ace-food-env:0.1.0")
@@ -109,14 +97,6 @@ def test_a_task_image_named_like_a_cleaned_runner_package_is_refused(
     assert refused.value.code == "registry_path_reserved"
 
 
-
-
-
-
-
-
-
-
 def test_batch_registry_derives_from_the_runner_image() -> None:
     api = ApiSettings(image_registry=None)
     core = Settings(gcpbatch={"runner_image": f"{REGISTRY}/batch-runner@{DIGEST}"})
@@ -124,22 +104,6 @@ def test_batch_registry_derives_from_the_runner_image() -> None:
     assert batch_registry(ApiSettings(image_registry="r/x/y"), core) == "r/x/y"
     with pytest.raises(ImagePublishError, match="image_registry_unset"):
         batch_registry(api, Settings(gcpbatch={"runner_image": None}))
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 async def test_a_missing_docker_is_infra_not_a_gone_image() -> None:
@@ -180,14 +144,6 @@ async def test_ssh_exit_255_names_the_build_host(monkeypatch) -> None:
         await SshShell("beast").run("true")
     assert exc.value.code == "build_host_unreachable"
     assert "beast" in exc.value.detail
-
-
-
-
-
-
-
-
 
 
 async def test_heartbeating_shell_reports_while_a_command_runs() -> None:
@@ -239,18 +195,6 @@ async def test_preflight_survives_an_unreachable_publisher() -> None:
 
 
 # --- Devin pass 1 on #133 -----------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 async def test_cancelling_the_heartbeating_shell_ends_the_command() -> None:
@@ -349,12 +293,6 @@ async def _wait_until_dead(pid: int) -> None:
             await asyncio.sleep(0.01)
 
 
-
-
-
-
-
-
 @pytest.mark.parametrize("bad", ["../etc", "/abs", "a/../../b", "", "."])
 def test_dataset_dir_never_escapes_the_catalog(bad: str) -> None:
     with pytest.raises(ImagePublishError, match="catalog_path_forbidden"):
@@ -363,10 +301,6 @@ def test_dataset_dir_never_escapes_the_catalog(bad: str) -> None:
         di.contained_dataset_dir(PurePosixPath("/catalog"), "ds/sub")
         == "/catalog/ds/sub"
     )
-
-
-
-
 
 
 async def _definition(session, catalog_dataset_id: str, root: str) -> None:
@@ -417,17 +351,7 @@ async def _imported(session, catalog_dataset_id: str, org: str, seed: str) -> No
     await session.flush()
 
 
-
-
-
-
-
-
-
-
 # --- Devin pass 2 on #133 -----------------------------------------------------
-
-
 
 
 async def test_forced_and_plain_publishes_have_their_own_ids_and_are_reused() -> None:
@@ -471,8 +395,6 @@ async def test_forced_and_plain_publishes_have_their_own_ids_and_are_reused() ->
         "dataset-images/force/ds",
         "dataset-images/plain/ds-force",
     ]
-
-
 
 
 def _ready_publisher(registry: FakeShell, build: FakeShell) -> DatasetImagePublisher:
@@ -584,8 +506,6 @@ def test_dataset_suffix_pattern_escapes_like_wildcards() -> None:
     # `foo%` must not match unrelated datasets: the name's wildcards are escaped.
     assert di._dataset_suffix_pattern("foo%_bar") == "%/foo\\%\\_bar"
     assert di._dataset_suffix_pattern("plain") == "%/plain"
-
-
 
 
 async def test_submit_probes_fail_open_when_every_slot_is_busy(monkeypatch) -> None:
@@ -845,10 +765,6 @@ async def test_liveness_via_the_dataset_queue_fails_open_when_beast_is_away(
     assert check is not None
     assert await check({f"{REGISTRY}/a@{DIGEST}"}) == set()
     assert di._SUBMIT_PROBES.active == 0
-
-
-
-
 
 
 def test_nested_runner_paths_protect_the_whole_artifact_registry_repository():

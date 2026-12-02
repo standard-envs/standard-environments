@@ -207,8 +207,6 @@ def test_malformed_compose_yields_no_images(tmp_path) -> None:
     assert local_image_references(tmp_path) == ["ge-minimal:0.1.0"]
 
 
-
-
 def test_multi_stage_from_names_are_not_images(tmp_path: Path) -> None:
     from ge_api.services.sandbox import local_image_references
 
@@ -633,8 +631,6 @@ async def test_run_group_defers_a_mapped_images_liveness_probe_to_the_worker(
         assert entry.environment_kwargs["images"]  # frozen at submit (427 Codex)
 
 
-
-
 async def test_docker_lane_stages_the_approved_bases_of_a_source_built_task(
     monkeypatch, tmp_path: Path
 ) -> None:
@@ -686,8 +682,6 @@ async def test_docker_lane_stages_the_approved_bases_of_a_source_built_task(
     assert resolved == [("docker", {"images": {"large-base:1": pinned}})]
 
 
-
-
 async def test_docker_lane_refuses_a_task_bound_to_two_digests_of_one_tag(
     monkeypatch, tmp_path: Path
 ) -> None:
@@ -733,8 +727,6 @@ async def test_docker_lane_refuses_a_task_bound_to_two_digests_of_one_tag(
         )
 
 
-
-
 def _docker_bundle(tmp_path: Path, environment: str, *, compose: str | None = None):
     root = tmp_path / "bundle"
     (root / "environment" / "filesystem").mkdir(parents=True)
@@ -768,8 +760,6 @@ async def _docker_resolve(monkeypatch, root: Path, session, task=None, **kwargs)
         storage=object(),
         **kwargs,
     )
-
-
 
 
 async def test_docker_lane_admits_a_pinned_public_image_as_itself(
@@ -1178,10 +1168,6 @@ async def test_resolve_sandbox_does_not_hold_when_another_reason_also_refuses(
 # --- the Docker lane holds a job on the publish like gcpbatch --------------
 
 
-
-
-
-
 async def test_a_group_launches_a_shorthand_pin_no_row_maps(monkeypatch) -> None:
     """The group path built its own unmapped list, so a pin held on a publish there."""
     from ge_api.schemas import SandboxSelection
@@ -1209,22 +1195,6 @@ async def test_a_group_launches_a_shorthand_pin_no_row_maps(monkeypatch) -> None
     )
 
     assert resolved == [("gcpbatch", {"project_id": "p", "region": "r"})]
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def _on_demand_with_compose(
@@ -1513,5 +1483,3 @@ async def test_a_submit_maps_the_collector_base(monkeypatch, tmp_path) -> None:
         "apex-swe-env:0.1.0",
         "apex-swe-collector:0.1.0",
     }
-
-

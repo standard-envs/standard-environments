@@ -8,8 +8,6 @@ group pinning it (`run_group_tasks`), and a harbor job with a scored trial.
 from __future__ import annotations
 
 import hashlib
-from datetime import UTC, datetime
-from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
@@ -18,33 +16,16 @@ import sqlalchemy as sa
 from ge_api.db.base import Base
 from ge_api.db.tables import (
     AccessGrant,
-    Analysis,
-    CustomBenchmark,
-    CustomBenchmarkTask,
     Job,
     JobSubmission,
     Listing,
     ListingSampleTask,
-    McpIntake,
-    RunGroup,
-    RunGroupTask,
     Submission,
     Task,
     Trial,
     TrialReward,
-    ValidityGateRun,
 )
-from ge_api.db.tables.repo_sources import RepoImport, RepoImportTask, RepoSource
-from ge_api.db.tables.run_groups import (
-    RunGroupAttemptExecution,
-    RunGroupAttemptRetryRequest,
-    RunGroupAttemptSlot,
-    RunGroupOperatorRetryRequest,
-    RunGroupSampleOrdinal,
-    RunGroupTarget,
-)
-from ge_api.services import owned_run_deletion, task_deletion
-from ge_api.services.gate import GATE_KIND
+from ge_api.services import owned_run_deletion
 from ge_api.services.task_deletion import (
     CASCADE_OWNERS,
     CHILDREN_OF_OWNERS,
@@ -53,11 +34,8 @@ from ge_api.services.task_deletion import (
     OWNERS_OWN,
     _blocking_columns,
 )
-from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource
-from ge_core.models.task import TaskVisibility
 from ge_core.ports.runner import RunStatus
-from ge_core.retry_policy import SystemErrorKind
 
 OWNER = "dev-contributor"
 STRANGER = "dev-reviewer"
@@ -78,84 +56,6 @@ def _no_files(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(owned_run_deletion, "_purge_bucket", freed)
     monkeypatch.setattr(owned_run_deletion, "_purge_local", freed)
-
-
-async def _imported_task(session, *, visibility=TaskVisibility.PRIVATE) -> Task:
-    """A private version a repository import wrote, in a benchmark and a run group."""
-    task = Task(
-        org="code-review-team",
-        name=f"ge-d{uuid4().hex[:4]}",
-        version=2,
-        digest=_digest(f"task-{uuid4()}"),
-        archive_digest=_digest(f"archive-{uuid4()}"),
-        contributor_id=OWNER,
-        title="Team review",
-    )
-    task.visibility = visibility
-    benchmark = CustomBenchmark(
-        owner_id=OWNER,
-        name=f"repo-{uuid4().hex[:6]}",
-        domain_keys=["software_computing"],
-        capability_keys=["coding_software_maintenance"],
-        taxonomy_version="v1",
-    )
-    source = RepoSource(
-        owner_id=OWNER,
-        installation_id=1,
-        github_repo_id=uuid4().int % 2**62,
-        github_user_id=3,
-        full_name="davidbzyk/general-environments",
-        default_branch="main",
-        manifest_path="packages/plugins/code-review/se.toml",
-    )
-    session.add_all([task, benchmark, source])
-    await session.flush()
-    imported = RepoImport(source_id=source.source_id, commit_sha="a" * 40)
-    session.add(imported)
-    await session.flush()
-    group = RunGroup(
-        custom_benchmark_id=benchmark.benchmark_id,
-        dataset_manifest_digest=_digest("manifest"),
-        submitted_by=OWNER,
-        idempotency_key=uuid4().hex,
-        request_digest=_digest(f"request-{uuid4()}"),
-        task_set_digest=_digest("set"),
-        n_attempts=1,
-        selected_task_count=1,
-        target_count=1,
-        retry_max_retries=0,
-        retry_spend_ceiling_usd=Decimal(0),
-        planned_trial_count=1,
-        environment="gcpbatch",
-    )
-    session.add(group)
-    await session.flush()
-    session.add_all(
-        [
-            CustomBenchmarkTask(
-                benchmark_id=benchmark.benchmark_id,
-                ordinal=0,
-                task_id=task.task_id,
-                task_digest=task.digest,
-            ),
-            RepoImportTask(
-                import_id=imported.import_id,
-                path="packages/plugins/code-review/evals/team-tasks/ge-d02",
-                tree_sha="b" * 40,
-                state="done",
-                task_id=task.task_id,
-            ),
-            RunGroupTask(
-                group_id=group.group_id,
-                ordinal=0,
-                task_id=task.task_id,
-                task_digest=task.digest,
-                archive_digest=task.archive_digest,
-            ),
-        ]
-    )
-    await session.flush()
-    return task
 
 
 async def _run(
@@ -215,18 +115,6 @@ async def _references(session, row: dict) -> dict[str, int]:
     return found
 
 
-
-
-
-
-
-
-
-
-
-
-
-
 def test_what_refuses_a_delete_is_read_from_the_schema() -> None:
     """A reference that would block the delete or take someone else's rows refuses;
     what the delete clears itself, and what the database nulls, does not."""
@@ -243,14 +131,6 @@ def test_what_refuses_a_delete_is_read_from_the_schema() -> None:
         "trials",
         "tasks",
     }
-
-
-
-
-
-
-
-
 
 
 async def _held(session, task: Task, table: str) -> None:
@@ -282,16 +162,6 @@ async def _held(session, task: Task, table: str) -> None:
                 )
             )
     await session.flush()
-
-
-
-
-
-
-
-
-
-
 
 
 #: Column names that say whose row it is; a cascading table carrying one is classified.
@@ -331,114 +201,3 @@ def test_every_cascading_table_naming_a_person_is_classified() -> None:
 
     classified = set(CASCADE_OWNERS) | OWNERS_OWN | HELD_BY_OTHERS | CHILDREN_OF_OWNERS
     assert naming - classified == set()
-
-
-
-
-
-
-
-
-
-
-#: Job ids where a regrade's source sorts first, so only child-first ordering frees it.
-SOURCE_FIRST = UUID(int=1)
-REGRADE_LAST = UUID(int=2**128 - 1)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-async def _retry_request(session, task: Task, table: str) -> None:
-    """Another person's retry request on the version's sole-member group, as the
-    operator retry and the per-slot retry write them."""
-    group_id = await session.scalar(
-        sa.select(RunGroupTask.group_id).where(RunGroupTask.task_id == task.task_id)
-    )
-    if table == "run_group_operator_retry_requests":
-        session.add(
-            RunGroupOperatorRetryRequest(
-                group_id=group_id,
-                submitted_by=STRANGER,
-                idempotency_key=uuid4().hex,
-                request_digest=_digest("operator-retry"),
-                max_replacements=1,
-                affected_count=0,
-                created_count=0,
-                skipped_count=0,
-            )
-        )
-        await session.commit()
-        return
-    source, replacement = await _run(session, task), await _run(session, task)
-    session.add_all(
-        [
-            RunGroupTarget(group_id=group_id, ordinal=0, harness="claude-code"),
-            RunGroupSampleOrdinal(group_id=group_id, sample_ordinal=0, n_attempts=1),
-        ]
-    )
-    await session.flush()
-    slot = RunGroupAttemptSlot(
-        group_id=group_id, task_id=task.task_id, target_ordinal=0, sample_ordinal=0
-    )
-    session.add(slot)
-    await session.flush()
-    session.add(
-        RunGroupAttemptExecution(
-            slot_id=slot.slot_id,
-            attempt_number=0,
-            group_id=group_id,
-            task_id=task.task_id,
-            job_id=source.job_id,
-        )
-    )
-    await session.flush()
-    session.add(
-        RunGroupAttemptExecution(
-            slot_id=slot.slot_id,
-            attempt_number=1,
-            group_id=group_id,
-            task_id=task.task_id,
-            job_id=replacement.job_id,
-            predecessor_attempt_number=0,
-            predecessor_job_id=source.job_id,
-        )
-    )
-    await session.flush()
-    session.add(
-        RunGroupAttemptRetryRequest(
-            slot_id=slot.slot_id,
-            group_id=group_id,
-            task_id=task.task_id,
-            submitted_by=STRANGER,
-            idempotency_key=uuid4().hex,
-            request_digest=_digest("attempt-retry"),
-            source_attempt_number=0,
-            source_job_id=source.job_id,
-            reason_code=SystemErrorKind.RATE_LIMIT,
-            next_attempt_at=datetime.now(UTC),
-            max_retries=1,
-            replacement_attempt_number=1,
-            replacement_job_id=replacement.job_id,
-        )
-    )
-    await session.commit()
-
-
-
-
-
-
-
-
-
-

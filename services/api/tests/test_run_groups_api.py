@@ -3,83 +3,36 @@
 from __future__ import annotations
 
 import asyncio
-import math
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
-import sqlalchemy as sa
 from run_groups_api_support import (
     _REAL_REQUIRE_LOCAL_DOCKER,
-    USER,
-    _bare_sandboxes,
-    _benchmark,
-    _comparison,
-    _digest,
-    _ingest_failed_source,
-    _lanes,
-    _request,
-    _request_with_retry,
-    _retry_state,
     _RetryGatewayLifecycle,
-    _stub_lane_reasons,
-    _versioned_codex_launch,
-    schedule_automatic_run_group_retries,
 )
 
 from ge_api.db.tables import (
-    EnvironmentImage,
-    Job,
     JobGatewayRoute,
     JobSubmission,
-    RunGroup,
-    RunGroupAttemptCurrentExecution,
-    RunGroupAttemptExecution,
-    RunGroupAttemptSlot,
-    RunGroupOperatorRetryReason,
-    RunGroupOperatorRetryRequest,
-    RunGroupTarget,
-    RunGroupTask,
-    TaskEnvironmentImage,
-    Trial,
     UserCredential,
 )
-from ge_api.schemas import RunGroupSubmitRequest
 from ge_api.services import run_groups as run_groups_service
-from ge_api.services.group_trial_outcomes import (
-    regraded_no_answers,
-    regraded_unrecorded,
-    void_trials_by_job,
-)
 from ge_api.services.jobs import JobSubmissionRefused, PlatformGatewayIntent
-from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL
-from ge_api.services.run_group_retries import (
-    AutomaticRetryBatchResult,
-)
 from ge_api.services.run_groups import (
     RunGroupRefused,
-    canonical_run_group_digest,
 )
-from ge_api.services.runs import retained_trial_cost_totals
-from ge_api.testing import as_user, drain_group_asks, drain_score_queue
-from ge_core.config import Settings
-from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
-from ge_core.models.catalog import ImageDigestSource, ImageOrigin
-from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.market import CredentialSource
 from ge_core.models.model_shapes import (
     login_deployment_alias,
     self_hosted_canonical_model,
 )
-from ge_core.models.task import TaskVisibility
 from ge_core.ports.gateway_route import (
     GatewayProtocol,
     GatewayRoutePlan,
     gateway_protocol_definition,
 )
-from ge_core.ports.runner import RunStatus
 from ge_core.retry_policy import (
     RetryClassification,
     RetryDisposition,
@@ -87,18 +40,6 @@ from ge_core.retry_policy import (
     SystemErrorKind,
     decide_retry_schedule,
 )
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 async def test_sandbox_provider_must_be_a_registered_lane() -> None:
@@ -109,10 +50,6 @@ async def test_sandbox_provider_must_be_a_registered_lane() -> None:
         assert SandboxSelection(provider=provider).provider == provider
     with pytest.raises(ValueError, match="unknown execution lane"):
         SandboxSelection(provider="modal")
-
-
-
-
 
 
 class _HangingProbe:
@@ -156,8 +93,6 @@ def _hang_the_docker_probe(monkeypatch) -> _HangingProbe:
         "ge_api.services.run_group_lanes.asyncio.create_subprocess_exec", hanging_cli
     )
     return probe
-
-
 
 
 @pytest.mark.parametrize("kill_is_ignored", [False, True])
@@ -238,38 +173,6 @@ async def test_cancelled_docker_probe_is_killed(monkeypatch) -> None:
         await check
     assert probe.killed
     assert probe.reaped
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_default_retry_spend_ceiling_derives_a_positive_budget_from_launch_cost() -> (
@@ -376,47 +279,6 @@ def test_default_retry_spend_ceiling_stays_zero_for_a_free_launch() -> None:
     assert ceiling == Decimal(0)
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def _void_grading_trial(job_id: UUID, task) -> Trial:
-    """The trial row a run keeps when its agent finished and its grader failed."""
-    return Trial(
-        trial_id=uuid4(),
-        job_id=job_id,
-        trial_name=f"retained-void-{job_id}",
-        task_id=task.task_id,
-        task_name=task.name,
-        task_digest=task.digest,
-        agent_name="nop",
-        submitted_by=USER,
-        credential_source=CredentialSource.UNKNOWN,
-        exception_type="GraderTransportError",
-        harbor_payload={},
-    )
-
-
-
-
-
-
-
-
 def test_a_refusal_outside_the_registry_is_one_fixed_code() -> None:
     """Review 6: a dead-image refusal's text names image references, and a map keyed
     by free text grows with every distinct failure."""
@@ -424,30 +286,6 @@ def test_a_refusal_outside_the_registry_is_one_fixed_code() -> None:
 
     refused = RunGroupRefused("sandbox image us-east1-docker.pkg.dev/p/ge/x@sha256:ab")
     assert _refusal_code(refused) == "refused"
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def _gateway_route(kind: str, job_id: UUID, key: UserCredential) -> JobGatewayRoute:
@@ -489,37 +327,9 @@ def _gateway_route(kind: str, job_id: UUID, key: UserCredential) -> JobGatewayRo
     return route
 
 
-
-
 def test_lane_registry_owns_docker_source_image_scope():
     """Only Docker declares its new source pins as task-scoped configuration."""
     from ge_api.services.run_group_lanes import lane_for
 
     assert "source_build_images" in lane_for("docker").per_task_kwargs
     assert "source_build_images" not in lane_for("gcpbatch").per_task_kwargs
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

@@ -8,31 +8,21 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from fastapi import HTTPException
-from sqlalchemy.ext.asyncio import async_sessionmaker
 from task_qa_api_support import ADMIN
 from task_qa_api_support import qa as qa  # noqa: F401
 
-from ge_api.db.tables import User
-from ge_api.db.tables.task_qa import TaskQaEvent, TaskQaSession
+from ge_api.db.tables.task_qa import TaskQaEvent
 from ge_api.routers import task_qa_sessions as router
 from ge_api.services.identity import DatabasePrincipalRepository
-from ge_api.services.task_qa import append_event
-from ge_api.services.task_qa_commands import command_wakes
 from ge_api.services.task_qa_wakes import (
     TASK_QA_EVENT_CHANNEL,
     TaskQaWakes,
-    task_qa_wakes,
 )
-from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
-from ge_core.ports.identity import Role
 
 
 def _notify(wakes: TaskQaWakes, payload: object) -> None:
     """Deliver a notification the way the asyncpg listener calls it."""
     wakes.receive(None, 0, TASK_QA_EVENT_CHANNEL, str(payload))
-
-
 
 
 async def test_a_notification_wakes_only_its_own_conversation():
@@ -93,31 +83,3 @@ async def body(session, qa):  # noqa: F811
         frames=response.body_iterator, session_id=session_id, request=request
     )
     await response.body_iterator.aclose()
-
-
-async def _add_event(session, session_id: UUID, sequence: int = 1) -> None:
-    """Write an event directly, as if its notification were lost."""
-    session.add(
-        TaskQaEvent(
-            session_id=session_id,
-            sequence=sequence,
-            event_id=uuid4(),
-            kind="text",
-            payload={"text": "new evidence"},
-        )
-    )
-    await session.flush()
-
-
-
-
-
-
-
-
-
-
-
-
-
-

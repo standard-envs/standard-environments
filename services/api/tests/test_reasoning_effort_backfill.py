@@ -7,38 +7,21 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
-import sqlalchemy as sa
 from custom_benchmark_leaderboard_support import _launch
 from custom_benchmark_rounds_api_support import OWNER, _benchmark, _trial
 from leaderboard_model_groups_support import _body, _group, _settings, _setup_row, _url
 
 from ge_api.db.tables import Trial
-from ge_api.services.analyze_parts import marks_of
-from ge_api.services.analyze_stats import mark_default_effort_pages
-from ge_api.services.effective_effort import observed_efforts
 from ge_api.services.evaluation_config import (
     PROVIDER_DEFAULT,
-    RETAINED_REASONING_EFFORTS_KEY,
     round_identity_digest,
 )
 from ge_api.services.reasoning_effort_backfill import (
-    backfill_reasoning_efforts,
     logging_harnesses,
 )
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
-from ge_api.testing import as_user, build_setup, stored_setup, worker_sessions
+from ge_api.testing import as_user, build_setup, stored_setup
 
-#: A Claude Code session as 2.1.309 writes it (trials b23ab15f, 86d7b362): the request
-#: the CLI sent carries the level, and the assistant lines repeat it.
-CLAUDE_SESSION: list[dict] = [
-    {"type": "assistant", "effort": "medium", "perTurnEffort": "medium"},
-    {"type": "api-request", "params": {"output_config": {"effort": "medium"}}},
-]
-#: The same session shape at another level, for a trial that adds one to its digest.
-HIGH_SESSION: list[dict] = [
-    {"type": "assistant", "effort": "high", "perTurnEffort": "high"},
-    {"type": "api-request", "params": {"output_config": {"effort": "high"}}},
-]
 SESSION = "agent/sessions/projects/-app/e85b428f-958b-4f06-8e9d-d535bfea8f92.jsonl"
 
 
@@ -83,16 +66,6 @@ async def _default(session, run, task, *, request=PROVIDER_DEFAULT, version="1.0
     return trial
 
 
-
-
-
-
-
-
-
-
-
-
 async def _built(client, session, request):
     """A benchmark whose trials sent *request* and whose model setup page is built."""
     benchmark, tasks = await _benchmark(session, 2)
@@ -110,8 +83,6 @@ async def _built(client, session, request):
     setup = await _setup_row(session, benchmark)
     await build_setup(session, setup)
     return await stored_setup(session, setup)
-
-
 
 
 @pytest.mark.parametrize("harness", ["opencode", "pi", "antigravity-cli"])

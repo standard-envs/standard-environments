@@ -64,8 +64,6 @@ from reference_receipt_stager import ReferenceRunBinding, stage_reference_run
 from test_harbor_preactivation_boundary import (
     FIXTURE,
     HMAC_KEY,
-    _persisted,
-    _terminal_job,
 )
 from test_harbor_rotation_faults import (
     _HookJob,
@@ -77,7 +75,6 @@ import ge_core.harbor_plugin_shim as shim
 from ge_api.services.results import _evidence_projection, _TrialEvidence
 from ge_core.harbor import evidence as harbor_evidence
 from ge_core.harbor.evidence import FilesystemEvidence, inspect_completed_run
-from ge_core.ports.runner import RunStatus
 
 AUTHORITY_KEY = "_ge_evidence_authority"
 AUTHORITY_REASON_KEY = "_ge_evidence_reason"
@@ -109,8 +106,6 @@ def _trial_dir(capture: Path) -> Path:
 # --------------------------------------------------------------------------
 # 1. the untampered control through the worker's terminal ingest path
 # --------------------------------------------------------------------------
-
-
 
 
 # --------------------------------------------------------------------------

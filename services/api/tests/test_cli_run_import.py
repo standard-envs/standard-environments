@@ -2,34 +2,20 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
-import json
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
-import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
-    CLI_TASK_RUN,
-    CLI_TRIAL_ANALYSIS,
-    Agent,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
-    CliJobImport,
     Dataset,
-    Job,
     JobSubmission,
-    Model,
     Task,
-    Trial,
-    TrialAnalysis,
-    TrialReward,
-    User,
 )
 from ge_api.services import cli_run_import, results
 from ge_api.services.cli_run_artifacts import (
@@ -39,37 +25,16 @@ from ge_api.services.cli_run_artifacts import (
 )
 from ge_api.services.cli_run_import import (
     CliRunArtifactError,
-    CliRunImportConflict,
-    CliRunImportReport,
     apply_cli_run_import,
-    plan_cli_run_import,
 )
 from ge_api.services.results import _TrialCandidate, _TrialEvidence
-from ge_api.services.runs import HARBOR_RUN_KIND, RunFilters, list_runs
-from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
-from ge_api.testing import as_user
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.bundle import task_reference_digest
-from ge_core.layer_manifest import decode_layer_manifest
-from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 ADMIN = Principal(user_id="dev-admin", role=Role.ADMIN)
-
-
-def _typed_calls_evidence(trial: Path) -> _TrialEvidence:
-    from ge_core.harbor.attempt_outcome import collect_agent_model_call_evidence
-
-    agent = trial / "agent"
-    agent.mkdir(exist_ok=True)
-    (agent / "trajectory.json").write_text(
-        json.dumps({"steps": [{"source": "agent", "model_name": "openai/gpt-oss"}] * 3})
-    )
-    count, digest = collect_agent_model_call_evidence(trial)
-    return _TrialEvidence(agent_model_calls=count, agent_model_calls_digest=digest)
 
 
 async def test_prelock_trial_identities_has_one_order_for_reversed_datasets(
@@ -322,62 +287,6 @@ async def _publication(session) -> tuple[UUID, list[Task]]:
     return dataset.dataset_id, tasks
 
 
-async def _publication_sharing_tasks(session, tasks: list[Task]) -> UUID:
-    dataset = Dataset(
-        name="example/benchmark",
-        org="example",
-        version="2.0.0",
-        content_hash=_digest("dataset-v2"),
-        task_count=len(tasks),
-    )
-    session.add(dataset)
-    await session.flush()
-    session.add(
-        CanonicalDatasetPublication(
-            dataset_id=dataset.dataset_id,
-            name=dataset.name,
-            version=dataset.version,
-            source_revision_kind="git_commit",
-            source_revision_value=_commit("source-v2"),
-            manifest_digest=_digest("manifest-v2"),
-            manifest_format="ge.harbor-dataset-manifest/v1",
-            converter_name="harbor-convert",
-            converter_version="1",
-            converter_source_commit=_commit("converter-v2"),
-            converter_mapping_digest=_digest("mapping-v2"),
-            harbor_version="1",
-            source_upstream="https://example.invalid/benchmark",
-            source_digest=_digest("source-v2"),
-            license_expression="Apache-2.0",
-            license_source="https://example.invalid/LICENSE",
-            notices=[],
-            created_by=ADMIN.user_id,
-        )
-    )
-    for ordinal, task in enumerate(tasks):
-        marker = chr(ord("a") + ordinal)
-        session.add(
-            CanonicalDatasetTask(
-                dataset_id=dataset.dataset_id,
-                ordinal=ordinal,
-                source_task_id=f"task-{marker}",
-                harbor_name=f"example/task-{marker}",
-                bundle_path=f"tasks/task-{marker}",
-                task_id=task.task_id,
-                task_digest=task.digest,
-                bundle_manifest_digest=_digest(f"bundle-v2-{marker}"),
-                step_count=1,
-                verifier_environment_mode="separate",
-                environment_type="docker",
-                criterion_count=1,
-                dimensions=["reward"],
-                app_identities=[],
-            )
-        )
-    await session.flush()
-    return dataset.dataset_id
-
-
 def _candidate(payload: dict[str, object]) -> _TrialCandidate:
     return _TrialCandidate(result=payload, evidence=_TrialEvidence())
 
@@ -510,57 +419,6 @@ async def _apply(session, inventory: DatasetRunInventory, root: Path):
     )
 
 
-def _with_runtime_identities(
-    inventory: DatasetRunInventory, names: tuple[str, ...]
-) -> DatasetRunInventory:
-    def candidate_with_identity(
-        candidate: _TrialCandidate, name: str
-    ) -> _TrialCandidate:
-        payload = dict(candidate.result)
-        agent_info = dict(payload.get("agent_info") or {})
-        model_info = dict(agent_info.get("model_info") or {})
-        agent_info.update(
-            name=name,
-            version="1",
-            model_info={
-                **model_info,
-                "name": f"model-{name}",
-                "provider": "test-provider",
-            },
-        )
-        payload["agent_info"] = agent_info
-        return replace(candidate, result=payload)
-
-    return replace(
-        inventory,
-        trials=tuple(
-            replace(
-                artifact,
-                trial_candidate=candidate_with_identity(artifact.trial_candidate, name),
-                analysis=replace(
-                    artifact.analysis,
-                    agent=name,
-                    model=f"test-provider/model-{name}",
-                    trial_candidate=candidate_with_identity(
-                        artifact.analysis.trial_candidate, name
-                    ),
-                ),
-            )
-            for artifact, name in zip(inventory.trials, names, strict=True)
-        ),
-    )
-
-
-
-
-
-
-
-
-
-
-
-
 async def test_plan_forwards_the_pinned_publication_identity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -671,46 +529,6 @@ async def test_plan_resolves_one_publication_for_all_unpinned_trials(
     assert selected == [resolved_publication_id] * 3
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 @pytest.mark.parametrize(
     ("role", "expected"),
     (
@@ -799,22 +617,6 @@ def test_a_numeric_projection_withholds_an_analysis_trials_version_report(
     )
 
     assert projected.evidence.reported_agent_version == expected
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 @pytest.mark.parametrize("score", [0.0, 0.5])
@@ -1068,8 +870,6 @@ def test_a_crashed_grader_fails_import_and_admission_as_ingest_does(exception_in
         candidate, graded_error=exception_info is not None
     )
     assert failure is not None and failure.code == "verifier_not_scored"
-
-
 
 
 def _crashed_step_payload() -> dict:

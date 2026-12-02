@@ -3,46 +3,21 @@
 from __future__ import annotations
 
 import asyncio
-import threading
-from uuid import UUID
 
 import pytest
-import sqlalchemy as sa
 from prompt_workspace_helpers import (
     ORCHESTRATOR,
     REFERENCE,
     SKILLS,
     TEMPLATE,
-    _linked,
-    _listing,
-    _many_tasks,
-    _picks,
-    _put,
-    _row_values,
 )
 from prompt_workspace_helpers import (
     repo as repo,
 )
-from test_repo_imports_api import _import
-from repo_sources_api_support import OWNER, STRANGER
 
-from ge_api.db.tables import (
-    CustomBenchmarkTask,
-    DraftRevision,
-    PromptWorkspace,
-    RepoBenchmark,
-    RepoImportTask,
-    Task,
-    TaskDraft,
-    ValidityGateResult,
-)
-from ge_api.services.prompt_workspaces import WorkspaceRefused
-from ge_api.services.score_projection import projection_differences
 from ge_api.services.task_tree import ManifestReadBudget
-from ge_api.testing import drain_score_queue
 from ge_core.bundle import bundle_entries
 from ge_core.layer_manifest import LayerEntry
-from ge_core.models.task import TaskVisibility
 from ge_core.ports.storage import ObjectStorage
 
 
@@ -66,12 +41,6 @@ def test_prompts_from_picks_runs_picked_skill_files_as_skill_folders() -> None:
         skills=[SKILLS, "src/plugin/skills/review-orchestrator"],
         files=[TEMPLATE],
     )
-
-
-
-
-
-
 
 
 async def test_configuration_batches_reuse_digests_within_working_set(
@@ -110,40 +79,6 @@ async def test_configuration_batches_reuse_digests_within_working_set(
     assert not budget.files
     assert peak == 8
     assert reads == [(entry.digest, 9) for entry in entries]
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 @pytest.mark.parametrize(

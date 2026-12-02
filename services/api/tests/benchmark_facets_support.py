@@ -5,27 +5,13 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-import sqlalchemy as sa
 from dataset_reads_api_support import (
     _digest,
 )
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
-    CanonicalDatasetTask,
     Task,
 )
-
-
-async def _without_apps(session: AsyncSession, *dataset_ids: UUID) -> None:
-    """Members of *dataset_ids* that use no app, so the deferred check that each app
-    binds a component passes without one."""
-    await session.flush()
-    await session.execute(
-        sa.update(CanonicalDatasetTask)
-        .where(CanonicalDatasetTask.dataset_id.in_(dataset_ids))
-        .values(app_identities=[])
-    )
 
 
 def _membership(dataset_id: UUID, ordinal: int, task: Task) -> dict[str, Any]:

@@ -10,7 +10,6 @@ import pytest
 
 from ge_api.services import task_qa_tools
 from ge_api.services.task_qa_tools import PAGE_SIZE, QaTools
-from ge_api.services.trial_records import save_trial_records
 
 #: Trajectories Harbor wrote for real runs, one per way a harness records tool failures.
 CAPTURED = Path(__file__).resolve().parents[3] / "packages" / "ge-core" / "tests"
@@ -314,46 +313,3 @@ async def retained_tools(client, session, users, tmp_path, api_app):
         _reads(api_app, lane_outputs),
     )
     return tools, trial
-
-
-
-
-
-
-
-
-
-
-
-
-async def _recorded_trial(tools, trial, session):
-    """Copy the retained trial into rows, as the worker does at its last step."""
-    from datetime import UTC, datetime
-
-    trial.finished_at = datetime(2026, 11, 1, tzinfo=UTC)
-    await session.commit()
-    saved = await save_trial_records(
-        session,
-        trial.trial_id,
-        secrets=tools.reads.services.secrets,
-        storage=tools.reads.artifact_storage,
-        original_storage=tools.reads.original_storage,
-        lane_output_storage=tools.reads.lane_outputs,
-    )
-    assert saved is not None and saved["state"] == "available"
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

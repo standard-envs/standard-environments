@@ -2,20 +2,13 @@
 
 from __future__ import annotations
 
-import copy
 import os
 import subprocess
 import sys
-from datetime import UTC, datetime
 from uuid import UUID
 
-import litellm
-import pytest
-
 from ge_api.cli import build_parser
-from ge_api.db.tables import CostAttribution, Trial
-from ge_api.services.harbor_pricing_backfill import backfill_harbor_pricing
-from ge_api.services.leaderboard_usage import aggregate_usage
+from ge_api.db.tables import Trial
 from ge_core.harbor.trajectory_metrics import (
     RETAINED_METRICS_KEY,
     summarize_trajectories,
@@ -24,22 +17,10 @@ from ge_core.harbor.trajectory_metrics import (
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import CostMeasurementSource
 
-ARGON_ID = UUID("0a0a0a0a-1111-4222-8333-444444444444")
-UNPRICED_ID = UUID("0b0b0b0b-1111-4222-8333-444444444444")
 COSTED_ID = UUID("0c0c0c0c-1111-4222-8333-444444444444")
-NO_USAGE_ID = UUID("0d0d0d0d-1111-4222-8333-444444444444")
-ZERO_RATE_ID = UUID("0e0e0e0e-1111-4222-8333-444444444444")
-STALE_ID = UUID("0f0f0f0f-1111-4222-8333-444444444444")
-PARTIAL_ID = UUID("0a0b0c0d-1111-4222-8333-444444444444")
 
 # Trial 046fe6f2 (gemini-4-argon, agy 1.4.0, 2026-10-17) as ingestion stored it.
 ARGON_TOKENS = (18_376_771, 17_218_461, 44_016)
-_ARGON_RATES = {
-    "input_cost_per_token": 2e-06,
-    "output_cost_per_token": 1e-05,
-    "cache_read_input_token_cost": 1e-07,
-    "mode": "chat",
-}
 # Trial 9d06a0b3's eight agent logs (prompt, cached, completion): tokens, no cost.
 ARGON_TRAJECTORIES = (
     (4_369_476, 4_162_729, 8_121),
@@ -51,13 +32,6 @@ ARGON_TRAJECTORIES = (
     (2_871_200, 2_717_013, 8_619),
     (55_171, 34_580, 238),
 )
-# Argon as LiteLLM's published map lists it (2026-10-17): provider prefixes only.
-PUBLISHED_MAP = {
-    "gemini/gemini-4-argon": dict(_ARGON_RATES, litellm_provider="gemini"),
-    "vertex_ai/gemini-4-argon": dict(_ARGON_RATES, litellm_provider="vertex_ai"),
-    # A free preview listed with zero rates, which ingestion records as no cost.
-    "free-preview-zz9": {"input_cost_per_token": 0, "output_cost_per_token": 0},
-}
 
 
 def _ingested_summary(cost: float | None) -> dict:
@@ -111,42 +85,12 @@ def _trial(
     )
 
 
-def _cost_complete(trial: Trial) -> bool:
-    """Whether the leaderboard reads `trial`'s cost as known for its whole attempt."""
-    usage = aggregate_usage(
-        [
-            {
-                "counted_receipts": [
-                    {
-                        "receipt_trial_id": trial.trial_id,
-                        "retained_metrics": trial.harbor_payload[RETAINED_METRICS_KEY],
-                        "source_cost_usd": trial.cost_usd,
-                    }
-                ]
-            }
-        ]
-    )
-    return usage.cost_complete_attempts == 1
-
-
 def test_operator_names_the_agent_and_can_preview() -> None:
     """The CLI takes an agent from the registry, a dry-run flag and a limit."""
     args = build_parser().parse_args(
         ["pricing-backfill", "--agent", "antigravity-cli", "--dry-run", "--limit", "3"]
     )
     assert (args.agent, args.dry_run, args.limit) == ("antigravity-cli", True, 3)
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_import_applies_litellm_policy_before_litellm_loads() -> None:

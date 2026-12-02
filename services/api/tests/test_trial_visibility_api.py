@@ -22,39 +22,23 @@ from __future__ import annotations
 
 import ast
 import hashlib
-import json
-import shutil
-from datetime import UTC, datetime
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
-import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import ge_api
 from ge_api.db.tables import (
-    Job,
-    JobCredential,
-    JobGatewayRoute,
-    JobSubmission,
     Task,
     Trial,
-    TrialAnalysis,
-    TrialCriterionResult,
     TrialReward,
 )
-from ge_api.services.trial_analysis import prepare_trial_analysis, record_trial_analysis
-from ge_api.testing import allow_only_lanes, as_user
-from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
-from ge_core.models.credential import CredentialRole
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.models.trial import CostMeasurementSource
-from ge_core.ports.gateway_route import GatewayProtocol
 from ge_core.ports.identity import Principal, Role
-from ge_core.ports.runner import RunStatus
 
 # Analysis lifecycle cases share this module's public/private trial corpus and
 # retained-source helpers to test authorization alongside report behavior.
@@ -193,102 +177,9 @@ def _ids(page: dict) -> set[str]:
 # --------------------------------------------------------------------------
 
 
-
-
-async def _retain(
-    session: AsyncSession,
-    trial: Trial,
-    tmp_path,
-    *,
-    submitted_by: str = RUNNER,
-    agent_credential_id=None,
-) -> JobSubmission:
-    """Give `trial` a retained, finished source job, so `enqueue_trial_analysis`
-    finds a real trajectory on disk and analysis readiness is not blocked on
-    the artifact itself (ticket 170's credential-route tests all start here)."""
-    source_output = tmp_path / f"source-{trial.trial_id}" / "jobs" / "source-job"
-    (source_output / trial.trial_name).mkdir(parents=True)
-    credentials = (
-        [JobCredential(role=CredentialRole.AGENT, credential_id=agent_credential_id)]
-        if agent_credential_id is not None
-        else []
-    )
-    source = JobSubmission(
-        submitted_by=submitted_by,
-        status=RunStatus.SUCCEEDED,
-        output_dir=str(source_output),
-        harbor_job_config={},
-        credentials=credentials,
-    )
-    session.add(source)
-    await session.flush()
-    session.add(Job(job_id=source.job_id, harbor_payload={}))
-    await session.flush()
-    trial.job_id = source.job_id
-    trial.finished_at = datetime.now(UTC)
-    await session.flush()
-    return source
-
-
 # --------------------------------------------------------------------------
 # credential-aware analysis readiness and launch (ticket 170)
 # --------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 # --------------------------------------------------------------------------
@@ -296,29 +187,9 @@ async def _retain(
 # --------------------------------------------------------------------------
 
 
-
-
-
-
-
-
-
-
 # --------------------------------------------------------------------------
 # redaction -- what a stranger reads, not just whether
 # --------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_the_redacted_field_list_is_stated_once() -> None:
@@ -326,110 +197,6 @@ def test_the_redacted_field_list_is_stated_once() -> None:
     from ge_api.services.trial_projection import REDACTED_FIELDS
 
     assert set(REDACTED_FIELDS) == {"trial_uri", "submitted_by"}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-async def _gateway_analysis_source(session, corpus, tmp_path, api_app, *, byok=False):
-    """Retain a source with a production-shaped platform or BYOK route."""
-    from dataclasses import replace
-
-    from test_jobs_api import (
-        _RecordingGatewayRouteLifecycle,
-        _with_deepseek_byok,
-        _with_gateway_registry,
-    )
-
-    trial = corpus["private_trial"]
-    source = await _retain(session, trial, tmp_path)
-    trial.agent_name = "goose"
-    trial.model_name = "deepseek/deepseek-flash"
-    credential = await _with_deepseek_byok(api_app, session, tmp_path) if byok else None
-    if not byok:
-        api_app.state.services = replace(
-            api_app.state.services,
-            gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
-        )
-        _with_gateway_registry(api_app, smoke_proven=True)
-    if not credential:
-        source.gateway_route = JobGatewayRoute(
-            gateway_id="https://gateway.example",
-            key_alias=f"ge-job-{source.job_id}",
-            model=trial.model_name,
-            protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
-            secret_ref=f"secret://source/{source.job_id}",
-            funding_route="byo_api_key" if byok else "platform",
-            credential_id=credential.credential_id if credential else None,
-            provider=credential.provider if credential else None,
-        )
-    if credential:
-        from ge_api.deps import get_harness_registry
-        from ge_api.services.jobs import _litellm_byok_intent
-
-        intent = await _litellm_byok_intent(
-            session,
-            api_app.state.services.gateway_route_lifecycle,
-            await api_app.dependency_overrides[get_harness_registry](),
-            api_app.state.model_catalogs,
-            job_id=source.job_id,
-            submitted_by=RUNNER,
-            credential_id=credential.credential_id,
-            targets=(),
-            agents=["goose"],
-            models=[trial.model_name],
-            self_hosted={},
-            judge_selector=None,
-            judge_credential_id=None,
-        )
-        source.gateway_route = intent.route_row(job_id=source.job_id)
-    await session.flush()
-    return trial, source, credential
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 @pytest.mark.parametrize(

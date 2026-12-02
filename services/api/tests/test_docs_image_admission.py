@@ -151,5 +151,3 @@ async def test_image_reads_limit_each_principal_and_clean_up(monkeypatch):
         release.set()
         await asyncio.gather(*tasks, return_exceptions=True)
     assert slots._value == 4 and readers == {}
-
-

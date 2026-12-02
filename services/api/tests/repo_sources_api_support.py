@@ -4,9 +4,7 @@ platform's GitHub App, against bodies recorded from GitHub."""
 from __future__ import annotations
 
 import json
-from datetime import timedelta
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
@@ -43,12 +41,6 @@ TREE_ROUTE = f"GET /repos/davidbzyk/Ollama/git/trees/{recorded('commit_head')['s
 TREE = json.loads(
     (FIXTURES.parent / "github-app-2026-10-10/git_tree_folder.json").read_text()
 )
-
-
-def tree_with(*paths: str) -> dict:
-    """The recorded tree with a blob at each of *paths*, listed as GitHub lists one."""
-    blob = next(entry for entry in TREE["tree"] if entry["type"] == "blob")
-    return {**TREE, "tree": TREE["tree"] + [{**blob, "path": p} for p in paths]}
 
 
 def github_app(overrides: dict | None = None) -> GithubApp:
@@ -127,8 +119,6 @@ async def _state(client, user: str = OWNER) -> str:
     return start["authorize_url"].split("state=", 1)[1]
 
 
-
-
 async def _connect(client, state: str | None = None) -> httpx.Response:
     """Run the post-install connect step as the owner."""
     return await client.post(
@@ -152,22 +142,10 @@ async def _add(
     )
 
 
-
-
 def _added(response: httpx.Response) -> dict[str, bool]:
     """Each listed repository's name and whether the connect marked it added."""
     [installation] = response.json()["installations"]
     return {repo["full_name"]: repo["added"] for repo in installation["repositories"]}
-
-
-
-
-
-
-
-
-
-
 
 
 async def _manifest(client, source_id: str) -> dict:
@@ -179,66 +157,8 @@ async def _manifest(client, source_id: str) -> dict:
     return read.json()
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 RENAMED = {
     **recorded("repository"),
     "full_name": "davidbzyk/ollama-v2",
     "default_branch": "trunk",
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

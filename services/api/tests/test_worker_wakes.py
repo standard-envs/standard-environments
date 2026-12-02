@@ -9,14 +9,9 @@ from contextlib import suppress
 from pathlib import Path
 
 import pytest
-import sqlalchemy as sa
-from alembic import command
-from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_migrations import _alembic_config
 from test_trial_stream_invalidation import _FakeListenerConnection
 
 import ge_api.services.task_share_invalidation as invalidation_module
-from ge_api.db.tables import User
 from ge_api.services.image_compose import ComposeCancelled, _run
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.worker_wakes import (
@@ -24,8 +19,6 @@ from ge_api.services.worker_wakes import (
     WorkerWakes,
     WorkerWakesUnavailable,
 )
-from ge_api.testing import temporary_migrated_database
-from ge_core.ports.identity import Role
 
 
 def test_worker_wake_migration_follows_user_runs_revision() -> None:
@@ -40,8 +33,6 @@ def test_worker_wake_migration_follows_user_runs_revision() -> None:
     spec.loader.exec_module(migration)
     assert migration.revision == "6b8e2a41c9f0"
     assert migration.down_revision == "8494e917aa03"
-
-
 
 
 async def test_idle_child_reads_once_then_cancels_on_subject_change() -> None:
@@ -167,8 +158,6 @@ async def test_unavailable_listener_interrupts_instead_of_polling(
     with pytest.raises(WorkerWakesUnavailable):
         await asyncio.wait_for(wait, timeout=1)
     assert not wakes._waiters
-
-
 
 
 async def test_orderly_listener_close_interrupts_subscribed_worker_wait(

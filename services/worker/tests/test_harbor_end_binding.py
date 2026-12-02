@@ -6,26 +6,14 @@ import json
 import os
 import shutil
 from collections import Counter
-from dataclasses import replace
 from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
-import sqlalchemy as sa
 from reference_receipt_stager import ReferenceRunBinding, stage_reference_run
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import Trial, TrialCriterionResult, TrialReward
 from ge_api.services.results import _read_trial_results
-from ge_core.adapters.factory import build_services
-from ge_core.adapters.local_runner import LocalHarborRunner
-from ge_core.config import Settings
 from ge_core.harbor import evidence as harbor_evidence
-from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
-from ge_core.ports.runner import RunStatus
-from ge_worker import store
-from ge_worker.service import JobService
-from ge_worker.settings import WorkerSettings
 
 FIXTURE = Path(__file__).parent / "data/harbor_criterion_judged_v1/recovery"
 AUTHORITY_KEY = "_ge_evidence_authority"
@@ -308,65 +296,6 @@ def test_r10a_duplicate_observation_ids_fail_closed_for_the_batch(
         and candidate.evidence.reward_errors is None
         for candidate in batch.candidates
     )
-
-
-def _same_inode_rewrite(path: Path) -> None:
-    before = path.stat()
-    payload = path.read_bytes()
-    offset = payload.index(b"reasoning")
-    replacement = b"Reasoning"
-    with path.open("r+b") as artifact:
-        artifact.seek(offset)
-        artifact.write(replacement)
-        artifact.flush()
-        os.fsync(artifact.fileno())
-    after = path.stat()
-    assert (after.st_dev, after.st_ino, after.st_size) == (
-        before.st_dev,
-        before.st_ino,
-        before.st_size,
-    )
-
-
-def _replace_file(path: Path) -> None:
-    before = path.stat()
-    replacement = path.with_name("replacement.json")
-    replacement.write_bytes(path.read_bytes())
-    os.replace(replacement, path)
-    after = path.stat()
-    assert (after.st_dev, after.st_ino) != (before.st_dev, before.st_ino)
-
-
-def _substitute_symlink(path: Path) -> None:
-    target = path.with_name("symlink-target.json")
-    target.write_bytes(path.read_bytes())
-    path.unlink()
-    path.symlink_to(target.name)
-    assert path.is_symlink()
-
-
-def _scrub_credential(path: Path) -> None:
-    before = path.stat()
-    payload = path.read_bytes()
-    original = b"sk-test-credential"
-    scrubbed = b"[REDACTED]xxxxxxxx"
-    assert len(original) == len(scrubbed)
-    assert original in payload
-    with path.open("r+b") as artifact:
-        artifact.seek(payload.index(original))
-        artifact.write(scrubbed)
-        artifact.flush()
-        os.fsync(artifact.fileno())
-    after = path.stat()
-    assert (after.st_dev, after.st_ino, after.st_size) == (
-        before.st_dev,
-        before.st_ino,
-        before.st_size,
-    )
-    assert original not in path.read_bytes()
-    assert scrubbed in path.read_bytes()
-
-
 
 
 @pytest.mark.parametrize(

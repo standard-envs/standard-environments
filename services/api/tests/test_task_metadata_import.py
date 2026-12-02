@@ -5,14 +5,11 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
-from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import uuid4
 
-import pytest
 import sqlalchemy as sa
 
-from ge_api import cli
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
@@ -22,7 +19,6 @@ from ge_api.db.tables import (
     TaskMetadataDocument,
 )
 from ge_api.db.tables.task_metadata import SEARCH_TEXT
-from ge_api.services import task_metadata_import
 from ge_api.services.task_metadata_import import import_task_metadata
 from ge_api.testing import write_bundle
 from ge_core.models.task import TaskProvenance
@@ -218,59 +214,8 @@ async def _run(session, storage, path: Path, **kwargs):
     return await import_task_metadata(session, storage, path, **kwargs)
 
 
-
-
-def _plain_scope(session):
-    """Like production's `session_scope`: a plain session the import may end."""
-
-    @asynccontextmanager
-    async def scope(*_args, **_kwargs):
-        """Yield the test session with no savepoint around it."""
-        yield session
-
-    return scope
-
-
 async def _document(session, task: Task) -> TaskMetadataDocument | None:
     """The stored document for *task*, read fresh from the database."""
     task_id = sa.inspect(task).identity[0]  # the import expired the loaded objects
     session.expire_all()
     return await session.get(TaskMetadataDocument, task_id)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

@@ -9,28 +9,18 @@ import subprocess
 import sys
 import time
 import types
-from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 
 import httpx
-import pytest
-import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api import leaderboard_admission
 from ge_api.performance import (
     SLOW_STEP_CPU_SECONDS,
     RequestTimingMiddleware,
     TimedFastAPI,
     _count_gc,
     _TimedSteps,
-    measure_stage,
     time_loop_steps,
 )
-from ge_api.testing import as_user
-
-
 
 
 def test_timing_logs_are_emitted_with_default_uvicorn_configuration():
@@ -49,22 +39,6 @@ def test_timing_logs_are_emitted_with_default_uvicorn_configuration():
     assert "api_request probe" in result.stderr
 
 
-
-
-
-
-def _request_line(caplog) -> dict:
-    """The one `api_request` line a request logged."""
-    [record] = [
-        record
-        for record in caplog.records
-        if record.name == "uvicorn.error.ge_api.performance"
-    ]
-    return json.loads(record.message.removeprefix("api_request "))
-
-
-
-
 def test_the_page_labels_use_the_shapes_the_web_registry_names():
     """The API's two shapes are the registry's, so bridge and API cannot drift."""
     from ge_api.performance import PAGE_SHAPE, VIEW_SHAPE
@@ -76,8 +50,6 @@ def test_the_page_labels_use_the_shapes_the_web_registry_names():
         registry["page"],
         registry["view"],
     )
-
-
 
 
 async def test_the_request_line_counts_the_cpu_the_event_loop_spent(caplog):
@@ -137,12 +109,6 @@ async def test_timing_forwards_stream_chunks_before_completion():
 
     await RequestTimingMiddleware(app)({"type": "http", "method": "GET"}, receive, send)
     assert [message.get("body") for message in messages[1:]] == [b"first", b"last"]
-
-
-
-
-
-
 
 
 def _slow_steps(caplog) -> list[dict]:

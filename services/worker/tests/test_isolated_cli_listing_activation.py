@@ -1,30 +1,12 @@
 """An isolated development database owns its listing worker without a VM switch."""
 
-from dataclasses import replace
-from pathlib import Path
 from types import SimpleNamespace
 
-import httpx
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import User
-from ge_api.services.credentials import register_credential
-from ge_api.services.user_cli_models import read_listing, request_listing
 from ge_api.settings import ApiSettings
-from ge_core.adapters.factory import build_services
-from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.config import Settings
-from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.user import Role
 from ge_worker.service import JobService
-from ge_worker.settings import WorkerSettings
-
-
-
-
-
-
 
 
 @pytest.mark.parametrize("host", ["localhost", "127.0.0.1", "[::1]"])

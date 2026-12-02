@@ -2,58 +2,19 @@
 
 import json
 import os
-import shutil
 import subprocess
-from datetime import UTC, datetime
 from pathlib import Path
-from uuid import UUID, uuid4
 
 import pytest
-import sqlalchemy as sa
-from skill2env_support import (
-    OWNER,
-    accepted_parent,
-    add_generation,
-    candidate,
-    generated_task,
-    receipt,
-    request,
-    revalidation_job,
-)
-from sqlalchemy.exc import DBAPIError
 
-from ge_api.db.tables import JobSubmission, Task, TaskShare
-from ge_api.db.tables.skill2env import Skill2EnvGeneration, Skill2EnvTaskOrigin
 from ge_api.services.generated_task_receipts import runtime_validated_tasks
-from ge_api.services.owned_run_deletion import preview_owned_deletion
-from ge_api.services.run_visibility import job_visible_to
 from ge_core.git_cmd import GIT_NO_AUTO_MAINTENANCE
-from ge_core.models.review import ReviewState
-from ge_core.models.task import TaskVisibility
-from ge_core.ports.identity import Principal, Role
-from ge_core.ports.runner import RunStatus
 
 
 async def runtime_validated(session, task_id, digest):
     """One version's verdict from the batched receipt query that admission uses."""
     receipts = await runtime_validated_tasks(session, [(task_id, digest)])
     return receipts.get((task_id, digest), False)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def _files(root: Path) -> dict[str, bytes]:
@@ -112,7 +73,3 @@ def test_snapshot_repo_commit_does_not_start_detached_maintenance(
         and "maintenance" in event.get("argv", [])
     ]
     assert maintenance == []
-
-
-
-

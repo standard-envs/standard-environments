@@ -5,13 +5,6 @@ from __future__ import annotations
 
 from uuid import uuid4
 
-from ge_api.db.tables import TrialTranscriptProjection
-from ge_api.services.results import _TrialEvidence, ingest_trial_result
-from ge_api.services.trial_artifacts import (
-    ProjectedTranscriptAgent,
-    ProjectedTranscriptRead,
-)
-
 
 def _result(trial_id) -> dict:
     """A goose trial as Harbor's `result.json` records it."""
@@ -29,17 +22,6 @@ def _result(trial_id) -> dict:
         "verifier_result": {"rewards": {"reward": 1.0}},
         "exception_info": None,
     }
-
-
-def _projection(message: str) -> ProjectedTranscriptRead:
-    """A one-step goose projection saying *message*."""
-    return ProjectedTranscriptRead(
-        schema_version="ATIF-v1.7-preview",
-        agent=ProjectedTranscriptAgent(
-            name="goose", version=None, model_name=None, extra={}
-        ),
-        steps=[{"step_id": 1, "source": "agent", "message": message}],
-    )
 
 
 def test_the_ingest_reader_schedules_no_transcript_fold(tmp_path) -> None:
@@ -63,12 +45,6 @@ def test_the_ingest_reader_schedules_no_transcript_fold(tmp_path) -> None:
 
     [candidate] = _read_trial_results(tmp_path).candidates
     assert not [f.name for f in fields(candidate.evidence) if "transcript" in f.name]
-
-
-
-
-
-
 
 
 async def test_a_cancelled_fold_keeps_its_slot_until_the_thread_finishes() -> None:
@@ -100,13 +76,3 @@ async def test_a_cancelled_fold_keeps_its_slot_until_the_thread_finishes() -> No
     with pytest.raises(asyncio.CancelledError):
         await task
     assert PROJECTION_SLOTS._value == free_before
-
-
-
-
-
-
-
-
-
-

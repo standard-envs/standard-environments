@@ -5,10 +5,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from ge_api.services.bundles import archive_dir
-from ge_api.testing import as_user, recorded_disk_writes
+from ge_api.testing import as_user
 
 OWNER = "dev-contributor"
 STRANGER = "dev-reviewer"
@@ -40,13 +38,3 @@ async def _upload(client, body: bytes, user: str = OWNER, label: str = "edited")
         content=body,
         headers={**as_user(user), "content-type": "application/gzip"},
     )
-
-
-
-
-
-
-
-
-
-

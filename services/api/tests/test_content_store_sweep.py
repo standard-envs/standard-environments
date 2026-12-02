@@ -2,34 +2,15 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
-import sqlalchemy as sa
 
-from ge_api.db.tables import (
-    Analysis,
-    ContentScan,
-    DeletedAnalysisTree,
-    JobProviderPhase,
-    JobSubmission,
-    Task,
-)
 from ge_api.services.content_store_sweep import (
     SweepRefused,
-    digest_check_columns,
-    live_root_digests,
-    purged_job_manifest_digests,
     sweep_content_store,
 )
-from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.bundle import task_reference
 from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
-from ge_core.models.review import ReviewState
-from ge_core.models.task import TaskProvenance
-from ge_core.ports.runner import RunStatus
 
 RUNNER = "dev-contributor"
 
@@ -46,92 +27,12 @@ def _handle(job_id, *, agent: str | None = None, grader: str | None = None) -> s
     ).model_dump_json()
 
 
-async def _purged_job(
-    session, job_id, *, output_digest: str, retained_output_ref: str | None = None
-) -> None:
-    session.add(
-        JobSubmission(
-            job_id=job_id,
-            env=[],
-            credentials=[],
-            submitted_by=RUNNER,
-            kind="harbor_run",
-            status=RunStatus.FAILED,
-            environment="gcpbatch",
-            harbor_job_config={},
-            purged_at=datetime.now(UTC),
-            retained_output_ref=retained_output_ref,
-        )
-    )
-    session.add(
-        JobProviderPhase(
-            job_id=job_id,
-            phase="grader",
-            provider="gcpbatch",
-            external_job_name=str(job_id),
-            output_digest=output_digest,
-        )
-    )
-    await session.flush()
-
-
-async def _task_with_bundle(session, *, name: str, archive_digest: str) -> Task:
-    task = Task(
-        org="acme",
-        name=name,
-        version=1,
-        digest="sha256:" + "1" * 64,
-        archive_digest=archive_digest,
-        contributor_id=RUNNER,
-        title=name.title(),
-        domain="office",
-        difficulty="medium",
-        state=ReviewState.DRAFT,
-        provenance=TaskProvenance.CONTRIBUTED,
-    )
-    session.add(task)
-    await session.flush()
-    return task
-
-
 def _tree(root: Path, *files: tuple[str, bytes]) -> Path:
     for name, payload in files:
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(payload)
     return root
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 async def test_the_sweep_never_walks_the_batch_bucket(
@@ -164,28 +65,6 @@ async def test_the_sweep_never_walks_the_batch_bucket(
     client.bucket.assert_not_called()
 
 
-def _report_row(manifest_digest: str, status: str = "ready") -> Analysis:
-    """A live analysis whose report is *manifest_digest*, as `store_report` files it."""
-    ready = status == "ready"
-    return Analysis(
-        target_kind="jobs",
-        producer="run-analysis@0.4.0",
-        submitted_by=RUNNER,
-        status=status,
-        manifest_digest=manifest_digest if ready else None,
-        file_count=1 if ready else None,
-        unpacked_bytes=1 if ready else None,
-    )
-
-
-
-
-
-
-
-
-
-
 async def test_destructive_sweep_requires_stopped_writer_confirmation() -> None:
     """Even an idle database cannot prove that uploads have stopped across stacks."""
     from unittest.mock import Mock
@@ -210,7 +89,3 @@ async def test_cli_refuses_delete_without_writer_confirmation(
     args = cli.build_parser().parse_args(["content-store-sweep", "--delete"])
     assert await cli._run_content_store_sweep(args) == 2
     assert "--writers-stopped" in capsys.readouterr().err
-
-
-
-

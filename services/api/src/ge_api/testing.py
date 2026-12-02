@@ -23,7 +23,6 @@ cannot leave a row behind for the next one to trip over.
 
 from __future__ import annotations
 
-import asyncio
 import gc
 import hashlib
 import os
@@ -44,14 +43,12 @@ import sqlalchemy as sa
 from anyio import lowlevel
 from anyio._backends import _asyncio as asyncio_backend
 from psycopg import errors as pg_errors
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_core.models.user import ContributorStatus
 from ge_core.ports.identity import Capability, Role
 
 if TYPE_CHECKING:
-    import httpx
-
     from ge_core.ports.model_gateway import (
         FreshnessRequirement,
         ModelCatalog,
@@ -71,34 +68,6 @@ DEFAULT_TEST_DSN = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test"
 # Hang guard for awaited work, not a speed bound. The slowest measured
 # drain was 21.7s on 2026-11-24, in the d4c161759 hook run.
 HANG_GUARD_S = 60
-
-
-class SetupStop(AssertionError):
-    """The scene never reached its crossing, so no lock order was tested."""
-
-
-# No PostgreSQL event says a session began to wait on a lock, so a lock-order
-# test samples `pg_stat_activity`, bounded at 2 s. Only the api and worker test
-# suites import this module (both conftests do), and it reads no application
-# state; it lives here so both suites can import it.
-async def some_lock_waits(observer, pending: asyncio.Task, holder: int) -> None:
-    """Require a session waiting on a lock the paused backend `holder` holds."""
-    # polling-allowed: sampling some_lock_waits Postgres emits no lock-wait event
-    for _ in range(200):
-        waiting = await observer.scalar(
-            sa.text(
-                "SELECT count(*) FROM pg_stat_activity"
-                " WHERE :holder = ANY(pg_blocking_pids(pid))"
-            ).bindparams(holder=holder)
-        )
-        await observer.rollback()
-        if waiting:
-            return
-        if pending.done():
-            pending.result()  # a failed request raises its own error here
-            break
-        await asyncio.sleep(0.01)
-    raise SetupStop("the second request never waited on a PostgreSQL lock")
 
 
 API_ROOT = Path(__file__).resolve().parents[2]
@@ -130,36 +99,6 @@ def worker_database_url(base: str, worker: str | None) -> str:
     )
 
 
-def ensure_database(url: str) -> None:
-    """Create the database if it is absent. Never drop one.
-
-    **Deliberately create-only.** Rule 10's corollary is that a dropped
-    database takes another agent's in-flight run with it, and under xdist the
-    same mistake would be made by a worker against its own siblings on a name
-    collision. Destructive reset is a separate operation that requires a
-    validated xdist worker suffix.
-
-    Connects to `postgres` rather than the target, since the target is what may
-    not exist, and in AUTOCOMMIT because `CREATE DATABASE` cannot run inside a
-    transaction.
-    """
-    target = sa.engine.make_url(url)
-    if not target.database:
-        return
-    engine = _admin_engine(target)
-    try:
-        with engine.connect() as connection:
-            exists = connection.execute(
-                sa.text("SELECT 1 FROM pg_database WHERE datname = :name"),
-                {"name": target.database},
-            ).scalar()
-            if exists:
-                return
-            _create_database(connection, target.database)
-    finally:
-        engine.dispose()
-
-
 def _create_database(
     connection: Any, name: str, *, sleep: Callable[[float], None] | None = None
 ) -> None:
@@ -176,38 +115,6 @@ def _create_database(
             if sqlstate != pg_errors.ObjectInUse.sqlstate or attempt == 9:
                 raise
             (sleep or time.sleep)(0.2 * (attempt + 1))
-
-
-def recreate_worker_database(url: str, worker: str) -> None:
-    """Recreate only the database derived for one active xdist worker."""
-    target = sa.engine.make_url(url)
-    expected_suffix = f"_{worker}"
-    if (
-        re.fullmatch(r"gw\d+", worker) is None
-        or not target.database
-        or not target.database.endswith(expected_suffix)
-    ):
-        raise ValueError("refusing to recreate a non-worker test database")
-
-    engine = _admin_engine(target)
-    try:
-        with engine.connect() as connection:
-            connection.execute(
-                sa.text(
-                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                    "WHERE datname = :name AND backend_type = 'client backend' "
-                    "AND pid <> pg_backend_pid()"
-                ),
-                {"name": target.database},
-            )
-            connection.execute(
-                sa.text(  # noqa: S608 - validated worker-derived identifier
-                    f'DROP DATABASE IF EXISTS "{target.database}"'
-                )
-            )
-    finally:
-        engine.dispose()
-    ensure_database(url)
 
 
 _TEST_DATABASE_RE = re.compile(r"ge_test[a-z0-9_]*")
@@ -526,45 +433,6 @@ def configure_test_database_url(url: str) -> None:
     get_api_settings.cache_clear()
 
 
-#: A pytest run owns each worker database once across suite fixture registrations.
-_WORKER_DATABASES = pytest.StashKey[set[str]]()
-
-
-@pytest.fixture(scope="session")
-def database_url(request: pytest.FixtureRequest) -> str:
-    """The database this session owns, recreated once per worker (read from
-    `PYTEST_XDIST_WORKER`, so it works without xdist) when a suite asks for it."""
-    worker = os.environ.get("PYTEST_XDIST_WORKER")
-    url = worker_database_url(test_database_url(), worker)
-    if worker and worker != "master":
-        initialized = request.config.stash.setdefault(_WORKER_DATABASES, set())
-        if url not in initialized:
-            recreate_worker_database(url, worker)
-            initialized.add(url)
-    else:
-        ensure_database(url)
-    # Point the application at the same database, so anything constructing a
-    # session from settings rather than from a fixture still lands here.
-    configure_test_database_url(url)
-    return url
-
-
-_MIGRATED_SESSION_DATABASES: set[str] = set()
-
-
-@pytest.fixture(scope="session")
-def migrated_database(database_url: str) -> str:
-    """Run Alembic to head once per process on this session's test database.
-
-    Downgrade-then-upgrade stays in `test_migrations.py`, avoiding 3x setup
-    cost to re-prove what that dedicated test already covers.
-    """
-    if database_url not in _MIGRATED_SESSION_DATABASES:
-        migrate_test_database(sa.engine.make_url(database_url))
-        _MIGRATED_SESSION_DATABASES.add(database_url)
-    return database_url
-
-
 def _release_anyio_root_tasks() -> None:
     """Drop anyio's cached root task per loop, so a finished test's loop can free.
     anyio 4.15 drops it (anyio#1203); once pinned, a test fails and says delete this."""
@@ -650,22 +518,6 @@ def forget_fastapi_callables() -> Iterator[None]:
         gc.collect()
 
 
-@pytest.fixture
-async def isolated_engine(
-    database_url: str,
-) -> AsyncIterator[sa.ext.asyncio.AsyncEngine]:
-    """A migrated physical database for tests that commit or alter schema."""
-    from ge_api.db.background import stop_beside
-
-    with temporary_migrated_database(database_url, purpose="destructive") as url:
-        isolated = create_async_engine(url, poolclass=sa.pool.NullPool)
-        try:
-            yield isolated
-        finally:
-            await stop_beside()
-            await isolated.dispose()
-
-
 @pytest.fixture(scope="session")
 def anyio_backend() -> str:
     return "asyncio"
@@ -686,48 +538,6 @@ class SuiteSession:
     async def close(self) -> None:
         """Keep the suite's session open."""
         return None
-
-
-@pytest.fixture
-async def engine(migrated_database: str) -> AsyncIterator[sa.ext.asyncio.AsyncEngine]:
-    """A per-test async engine with no connection pooling."""
-    from ge_api.db.background import stop_beside
-
-    engine = create_async_engine(migrated_database, poolclass=sa.pool.NullPool)
-    try:
-        yield engine
-    finally:
-        await stop_beside()
-        await engine.dispose()
-
-
-@pytest.fixture
-async def session(engine) -> AsyncIterator[AsyncSession]:
-    """A session inside a transaction that is always rolled back.
-
-    `join_transaction_mode="create_savepoint"` lets code under test call
-    `commit()` -- which the request dependency does -- without escaping the
-    outer transaction. Without it, the first commit in a handler would make the
-    test's writes permanent and the next test would inherit them.
-    """
-    from ge_api.db.session import SESSION_AUTOFLUSH
-
-    async with engine.connect() as connection:
-        transaction = await connection.begin()
-        # Production's own setting: nothing is flushed before a query, so a route
-        # that reads back what it has not flushed fails here as it would on the site.
-        factory = async_sessionmaker(
-            bind=connection,
-            expire_on_commit=False,
-            autoflush=SESSION_AUTOFLUSH,
-            join_transaction_mode="create_savepoint",
-        )
-        async with factory() as session:
-            try:
-                yield session
-            finally:
-                await session.close()
-        await transaction.rollback()
 
 
 async def seed_dev_users(session: AsyncSession) -> None:
@@ -781,20 +591,6 @@ async def seed_dev_users(session: AsyncSession) -> None:
         ]
     )
     await session.flush()
-
-
-@pytest.fixture
-async def users(session: AsyncSession) -> dict[str, str]:
-    """The dev principals as user rows for foreign keys, under the exact ids of
-    `ge_core.adapters.DEFAULT_FIXTURES`, so a test can sign in as one and own rows."""
-    await seed_dev_users(session)
-    return {
-        "contributor": "dev-contributor",
-        "reviewer": "dev-reviewer",
-        "lab": "dev-lab",
-        "dev": "dev-dev",
-        "admin": "dev-admin",
-    }
 
 
 @pytest.fixture
@@ -969,37 +765,6 @@ class InertOpenRouterGateway:
 
     def clear_cache(self) -> None:
         return None
-
-
-@pytest.fixture
-async def published_corpus_images(session: AsyncSession) -> None:
-    """The suite's bundle images, published to the central registry.
-
-    Production runs only images `ge-ingest dataset-images publish` recorded with
-    a registry digest (PR 345). The shared corpus bundle names `python:3.12-slim`
-    and every scaffolded draft names the default agent and verifier images, so
-    each API-app test starts with those rows present."""
-    from ge_api.db.tables.catalog import EnvironmentImage
-    from ge_core.harbor.scaffold import DEFAULT_AGENT_IMAGE, DEFAULT_VERIFIER_IMAGE
-    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
-    from ge_core.models.sandbox_images import CENTRAL_REPOSITORY
-
-    for index, reference in enumerate(
-        ("python:3.12-slim", DEFAULT_AGENT_IMAGE, DEFAULT_VERIFIER_IMAGE)
-    ):
-        name, tag = reference.rsplit(":", 1)
-        session.add(
-            EnvironmentImage(
-                reference=reference,
-                repository=f"{CENTRAL_REPOSITORY}/{name.rsplit('/', 1)[-1]}",
-                tag=tag,
-                registry_host=CENTRAL_REPOSITORY.split("/", 1)[0],
-                resolved_digest="sha256:" + str(5 + index) * 64,
-                digest_source=ImageDigestSource.REGISTRY_DIGEST,
-                image_origin=ImageOrigin.PLATFORM,
-            )
-        )
-    await session.flush()
 
 
 @contextmanager
@@ -1204,81 +969,6 @@ async def drain_usage_asks(session: AsyncSession) -> None:
         await store_month(session, month)
 
 
-@pytest.fixture
-def api_app(
-    session: AsyncSession, bundle_storage, published_corpus_images, tmp_path: Path
-):
-    """The FastAPI app, wired to the test session and temp storage.
-
-    `get_session` is overridden with one that does *not* commit. The real
-    dependency commits per request, which would end the test's outer
-    transaction and leak rows into the next test.
-    """
-    from ge_api.deps import get_harness_registry, get_session
-    from ge_api.main import create_app
-    from ge_api.services.lock_order import forget_for_harness
-    from ge_core.adapters.factory import build_services
-    from ge_core.adapters.local_storage import LocalFileStorage
-    from ge_core.harbor.harness_registry import HarnessRegistryView
-
-    app = create_app()
-    app.state.services = replace(
-        build_services(),
-        storage=bundle_storage,
-        gateway_route_lifecycle=None,
-        litellm_proxy=None,
-        model_gateway=InertOpenRouterGateway(),
-    )
-    # Mirror production: distinct adapters and semaphores over one content store.
-    app.state.artifact_storage = LocalFileStorage(tmp_path / "blobs")
-    # A stored public list is read through the app's sessionmaker: the test's.
-    app.state.sessionmaker = worker_sessions(session)
-
-    async def _session_override() -> AsyncIterator[AsyncSession]:
-        # A request begins on a fresh session in production, with earlier work
-        # committed: what the test set up is written before the route runs.
-        await session.flush()
-        # The worker projects queued families, and the control worker rebuilds the
-        # boards they mark, within seconds; a test that reads a still-queued or marked
-        # state sets `session.info["score_projector"] = False`.
-        if session.info.get("score_projector", True):
-            fresh = not session.in_transaction()
-            await drain_score_queue(session)
-            await drain_group_asks(session)
-            # Close the transaction the drain opened, so the route starts without one.
-            if fresh:
-                await session.commit()
-        forget_for_harness(session)
-        yield SuiteSession(session)  # type: ignore[misc]
-        # Production commits when the route succeeds, so its edits are written.
-        await session.flush()
-        forget_for_harness(session)
-
-    app.dependency_overrides[get_session] = _session_override
-
-    async def _no_harness_registry() -> HarnessRegistryView:
-        return HarnessRegistryView.unavailable("harness discovery disabled in tests")
-
-    app.dependency_overrides[get_harness_registry] = _no_harness_registry
-    return app
-
-
-@pytest.fixture
-async def client(api_app) -> AsyncIterator[httpx.AsyncClient]:  # noqa: F821
-    """An HTTP client speaking to the app in-process.
-
-    Lifespan is deliberately not run: it would build its own sessionmaker and
-    open a second connection pool, outside the test's transaction.
-    """
-    import httpx
-
-    transport = httpx.ASGITransport(app=api_app)
-    async with httpx.AsyncClient(
-        transport=transport, base_url="http://testserver"
-    ) as client:
-        yield client
-
-
 def allow_only_lanes(api_app, *lanes: str) -> None:  # noqa: ANN001
     """Set the app's deployment lane allowlist, as the hosted VM does."""
     services = api_app.state.services
@@ -1324,36 +1014,6 @@ def write_bundle(root: Path, *, name: str = "acme/widget", canary: bool = True) 
 @pytest.fixture
 def bundle_dir(tmp_path: Path) -> Path:
     return write_bundle(tmp_path / "bundle")
-
-
-@pytest.fixture
-def pass_gate(session: AsyncSession):
-    """Mark a task's validity gate as passed.
-
-    A helper rather than a fixture value because the review tests need it for
-    specific tasks. Running the real gate would mean running Harbor twice per
-    test -- nop and oracle -- which is exactly the metered cost SPEC 3.4 says
-    to record rather than repeat.
-    """
-
-    async def _pass(task_id) -> None:
-        from ge_api.db.tables import ValidityGateResult
-
-        await session.execute(
-            sa.update(ValidityGateResult)
-            .where(ValidityGateResult.task_id == task_id)
-            .values(
-                nop_reward=0.0,
-                oracle_reward=1.0,
-                canary_present=True,
-                schema_valid=True,
-                quality_check_passed=True,
-                checked_at=sa.func.now(),
-            )
-        )
-        await session.flush()
-
-    return _pass
 
 
 @pytest.fixture(autouse=True)

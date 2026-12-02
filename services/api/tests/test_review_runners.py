@@ -260,8 +260,6 @@ def test_a_delivery_signed_by_github_verifies() -> None:
     assert not signature_matches(SECRET, "sha256=é", body)
 
 
-
-
 def test_the_job_cannot_become_root_in_its_container() -> None:
     """Unmasked system paths make container root the VM's root, so none is offered."""
     assert "--security-opt no-new-privileges" in CONTAINER_OPTIONS
@@ -323,16 +321,6 @@ def test_the_entrypoint_refuses_to_start_without_a_configuration(
     assert not (tmp_path / "args").exists()
 
 
-
-
-
-
-
-
-
-
-
-
 async def test_a_busy_runner_keeps_its_vm() -> None:
     """GitHub refuses to remove a runner that is running a job, so the VM stays."""
     runners, batch = FakeRunners(busy=True), FakeBatch()
@@ -351,12 +339,6 @@ async def test_a_job_another_pool_ran_deletes_nothing() -> None:
     )
 
     assert batch.deleted == [] and runners.removed == []
-
-
-
-
-
-
 
 
 async def test_a_job_id_batch_still_holds_fails_the_start_and_frees_the_runner() -> (

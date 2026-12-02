@@ -2,37 +2,19 @@
 
 from __future__ import annotations
 
-from copy import deepcopy
-from datetime import timedelta
-from uuid import uuid4
-
 import pytest
-import sqlalchemy as sa
-from analyze_board_support import _boards
-from custom_benchmark_leaderboard_support import _launch, _read
-from custom_benchmark_rounds_api_support import FINISHED, OWNER, _benchmark, _trial
-from leaderboard_model_groups_support import _body, _group, _settings, _setup_row, _url
-from payload_key_writers_support import SUMMARY as RETAINED
+from custom_benchmark_rounds_api_support import FINISHED, _trial
 from test_attempt_outcome_backfill_replacements import _batch_job
-from test_attempt_outcome_ingest import _trial_result
 
-from ge_api.db.tables import ConfigurationObservedEfforts, Job, Trial
-from ge_api.services import results
+from ge_api.db.tables import Job, Trial
 from ge_api.services.effective_effort import (
     DEFAULT_EFFORT_LABEL,
     effective_effort,
     logged_levels,
-    observed_efforts,
     record_observed_efforts,
     slug_tier,
 )
 from ge_api.services.evaluation_config import PROVIDER_DEFAULT, round_identity_digest
-from ge_api.services.results import ingest_trial_result
-from ge_api.services.trial_projection import trial_read
-from ge_api.testing import as_user, build_setup, drain_score_queue, stored_setup
-from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
-from ge_core.models.market import CredentialSource
-from ge_core.ports.identity import Principal, Role
 
 DIGEST = "sha256:" + "a" * 64
 #: The summary key that marks a job inventory short of its expected trials.
@@ -66,52 +48,6 @@ def test_a_suffixed_agy_slug_fixes_its_tier_and_a_bare_one_does_not() -> None:
     assert logged_levels("antigravity-cli", "gemini-3.8-flash") == set()
 
 
-
-
-def _claude_result(trial_id, effort_kwarg=None):
-    """A Claude Code Haiku 5.5 trial's result document."""
-    result = _trial_result(trial_id, usage=412, rewards={"reward": 1.0})
-    result["agent_info"] = {
-        "name": "claude-code",
-        "version": "2.1.309",
-        "model_info": {"name": "claude-haiku-5-5", "provider": "anthropic"},
-    }
-    kwargs = {"version": "2.1.309"}
-    if effort_kwarg:
-        kwargs["reasoning_effort"] = effort_kwarg
-    result["config"] = {
-        "agent": {
-            "name": "claude-code",
-            "model_name": "anthropic/claude-haiku-5-5",
-            "kwargs": kwargs,
-        }
-    }
-    return result
-
-
-async def _ingest_claude(session, users, *, efforts, effort_kwarg=None):
-    """Ingest a Claude Code Haiku 5.5 trial as the platform records one."""
-    trial_id = uuid4()
-    await ingest_trial_result(
-        session,
-        _claude_result(trial_id, effort_kwarg),
-        submitted_by="dev-admin",
-        credential_source=CredentialSource.BYO_API_KEY,
-        _evidence=results._TrialEvidence(
-            authority="host_attested", reasoning_efforts=efforts
-        ),
-    )
-    trial = await session.get(Trial, trial_id)
-    assert trial is not None
-    return trial
-
-
-
-
-
-
-
-
 async def _stored_job(session, *trials: Trial) -> Job:
     """A stored job holding *trials*, as receipt validation hands the replay."""
     job_id = await _batch_job(session)
@@ -125,10 +61,6 @@ async def _stored_job(session, *trials: Trial) -> Job:
     return job
 
 
-
-
-
-
 async def _ran(session, run, task, levels, *, request=PROVIDER_DEFAULT, at=FINISHED):
     """A trial stored as `ingest_trial_result` stores one (`results.py`): the request,
     the digest over it, and the levels its log stated, under that digest."""
@@ -139,16 +71,6 @@ async def _ran(session, run, task, levels, *, request=PROVIDER_DEFAULT, at=FINIS
     await record_observed_efforts(session, trial.evaluation_config_digest, levels)
     await session.flush()
     return trial
-
-
-
-
-
-
-
-
-
-
 
 
 def test_a_level_does_not_move_a_rounds_published_digest() -> None:
@@ -188,7 +110,3 @@ def test_a_level_does_not_move_a_grouped_rows_published_digest() -> None:
         merge_original_configurations(row, [], {})
         digests.add(row.configuration.digest)
     assert len(digests) == 1
-
-
-
-

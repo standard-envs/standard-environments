@@ -1,48 +1,29 @@
 """A finished trial's files as rows: what is kept, what stays a file, who reads it."""
 
-import hashlib
-import json
 from datetime import UTC, datetime
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
 from test_plugin_inputs import _batch_trial
-from test_trial_artifacts_api import AGENT, LEAKED, RUNNER, STRANGER, _run, _task
+from test_trial_artifacts_api import RUNNER
 
 from ge_api.db.tables import (
-    JobSubmission,
-    Trial,
     TrialRecord,
     TrialRecordFile,
-    TrialRecordText,
-    TrialStep,
 )
-from ge_api.services import trial_records
 from ge_api.services.run_outputs import LaneOutputStorage
-from ge_api.services.task_qa_tools import QaTools
-from ge_api.services.trace_metrics import outline_row, trajectory_harness
 from ge_api.services.trial_artifacts import (
     open_run_file_download,
     resolve_trial_artifacts,
 )
 from ge_api.services.trial_records import (
-    RECORD_VERSION,
-    TEXT_CHUNK_CHARS,
     record_kind,
     recorded,
-    recorded_file,
-    recorded_paths,
-    recorded_steps,
-    recorded_window,
-    save_trial_records,
     storable,
-    trials_missing_records,
     walks,
 )
-from ge_core import file_scrub
-from ge_core.models.task import TaskVisibility
 from ge_core.native_projection_registry import HARNESS_LIVE_PROFILES
 from ge_core.ports.identity import Principal, Role
 
@@ -52,32 +33,6 @@ CLAUDE_CODE_TRACE = CAPTURED / "fixtures" / "claude-code-2.1.190-trajectory.json
 CODEX_TRACE = CAPTURED / "data" / "codex_live" / "trajectory.json"
 #: The trial folder the shared test helpers write.
 TRIAL = "widget__abc1234"
-
-
-async def _local_trial(session, tmp_path, *, steps: dict[str, Path] | None = None):
-    """A finished trial on this host, with real trajectories in a V9-shaped folder."""
-    task = await _task(session, name="records", visibility=TaskVisibility.PRIVATE)
-    trial = await _run(session, tmp_path, task=task, submitted_by=RUNNER)
-    trial.finished_at = datetime(2026, 11, 1, tzinfo=UTC)
-    job = await session.get(JobSubmission, trial.job_id)
-    assert job is not None and job.output_dir is not None
-    root = Path(job.output_dir) / TRIAL
-    (root / "trial.log").write_text("trial started\ntrial finished\n")
-    (root / "result.json").write_text(json.dumps({"verifier_result": {"reward": 0.5}}))
-    (root / "exception.txt").write_text(f"token {LEAKED} leaked\n")
-    (root / "config.json").write_text("{}")
-    for name, trace in (steps or {}).items():
-        agent = root / "steps" / name / "agent"
-        verifier = root / "steps" / name / "verifier"
-        agent.mkdir(parents=True)
-        verifier.mkdir(parents=True)
-        (agent / "trajectory.json").write_bytes(trace.read_bytes())
-        (agent / f"{AGENT}.txt").write_text("raw agent output\n")
-        (verifier / "reward.json").write_text('{"reward": 0.5}')
-        (verifier / "reward-details.json").write_text('{"criteria": []}')
-        (verifier / "test-stdout.txt").write_text("1 passed\n")
-    await session.commit()
-    return trial, job
 
 
 async def _stored_trial(session, tmp_path):
@@ -221,112 +176,3 @@ def test_a_value_postgres_refuses_keeps_its_place():
         "over": None,
         "pair": "\U0001f600",
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-async def _recorded_log(session, tmp_path, api_app, log: str) -> TrialRecordFile:
-    """The file row of a finished trial whose `trial.log` is *log*."""
-    trial, job = await _local_trial(session, tmp_path)
-    (Path(job.output_dir) / TRIAL / "trial.log").write_text(log)
-    await session.commit()
-    await save_trial_records(
-        session,
-        trial.trial_id,
-        secrets=api_app.state.services.secrets,
-        storage=api_app.state.services.storage,
-    )
-    record = await _current(session, trial.trial_id)
-    return (await _files(session, record))["trial.log"]
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-async def _revoked_capture_trial(session, tmp_path, secrets, storage):
-    """A copied trial whose launch capture was then revoked, as its purge marks it."""
-    from ge_api.db.tables import JobLogRedactionContext
-    from ge_api.services.job_log_redaction import record_job_log_redaction_context
-
-    trial, _job = await _local_trial(session, tmp_path)
-    context = await record_job_log_redaction_context(
-        session, secrets, trial.job_id, ["Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"]
-    )
-    context_id = context.context_id
-    await session.commit()
-    saved = await save_trial_records(
-        session, trial.trial_id, secrets=secrets, storage=storage
-    )
-    assert saved is not None and saved["state"] == "available"
-    first_id = (await _current(session, trial.trial_id)).record_id
-    revoked = await session.get(JobLogRedactionContext, context_id)
-    assert revoked is not None
-    revoked.invalidated_at = datetime.now(UTC)
-    await session.commit()
-    return trial, first_id
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-async def _copies(session, trial_id: UUID) -> int:
-    """How many records a trial holds, finished or not."""
-    count = await session.scalar(
-        sa.select(sa.func.count())
-        .select_from(TrialRecord)
-        .where(TrialRecord.trial_id == trial_id)
-    )
-    assert count is not None
-    return count
-
-
-
-
-
-
-
-
-
-
-
-

@@ -11,157 +11,17 @@ import base64
 import importlib
 import importlib.util
 import tomllib
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-import sqlalchemy as sa
 
-from ge_api.db.tables import (
-    CatalogApp,
-    CatalogAppCredential,
-    DraftRevision,
-    EnvironmentImage,
-    EnvironmentImageContractCheck,
-    ImageBuildSpec,
-    ImageBuildSpecMcp,
-    JobSubmission,
-    RegistryComponent,
-    Task,
-)
 from ge_api.main import create_app
-from ge_api.services.bundles import ingest_bundle, task_toml_app_slugs
 from ge_api.services.image_spec import directory_digest
 from ge_api.testing import as_user
-from ge_core.harbor.scaffold import build_task_scaffold, write_task_scaffold
-from ge_core.models.catalog import (
-    ComponentKind,
-    ContractVerbStatus,
-    ImageBuildStatus,
-    ImageOrigin,
-    McpTransport,
-    SecurityReviewState,
-)
-from ge_core.ports.identity import Principal, Role
 
 SHA_A = "sha256:" + "a" * 64
-SHA_B = "sha256:" + "b" * 64
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CATALOG_ROOT = REPO_ROOT / "catalog" / "mcp"
-
-
-async def _approved_app(
-    session,
-    *,
-    slug: str,
-    stateful: bool = False,
-    bind_component: bool = True,
-    required_credential: bool = False,
-) -> CatalogApp:
-    """Create an approved app, optionally declaring one required secret."""
-    component_root = CATALOG_ROOT / slug
-    descriptor = tomllib.loads((component_root / "component.toml").read_text())
-    app = CatalogApp(
-        slug=slug,
-        name=slug.title(),
-        version=descriptor["version"],
-        description=f"{slug} test app",
-        source_repo_url=f"https://example.invalid/{slug}.git",
-        source_commit="a" * 40,
-        license="Apache-2.0",
-        license_allows_commercial_redistribution=True,
-        transport=McpTransport.STDIO,
-        command="/usr/local/bin/ge-mcp",
-        args=[slug],
-        install_lines=[],
-        is_stateful=stateful,
-        state_dump_command=(
-            f"{slug} dump > /.ge_state/{slug}/state.json" if stateful else None
-        ),
-        state_dump_path=(f"/.ge_state/{slug}/state.json" if stateful else None),
-        review_state=SecurityReviewState.APPROVED,
-        submitted_by="dev-contributor",
-    )
-    session.add(app)
-    await session.flush()
-    if required_credential:
-        session.add(
-            CatalogAppCredential(
-                app_id=app.app_id,
-                env_var="LEDGER_TOKEN",
-                description="Required per-run token",
-                required=True,
-                third_party_api=True,
-            )
-        )
-        await session.flush()
-    if bind_component:
-        session.add(
-            RegistryComponent(
-                kind=ComponentKind.CATALOG_APP,
-                org="ge",
-                name=slug,
-                version=app.version,
-                digest=directory_digest(component_root),
-                publisher_id="dev-contributor",
-                app_id=app.app_id,
-                review_state=SecurityReviewState.APPROVED,
-            )
-        )
-        await session.flush()
-    return app
-
-
-async def _certified_base(
-    session,
-    *,
-    origin: ImageOrigin = ImageOrigin.PLATFORM,
-    reference: str = "ge-minimal:0.1.0",
-    resolved_digest: str = SHA_A,
-) -> EnvironmentImage:
-    checked_at = datetime.now(UTC)
-    repository, _, tag = reference.partition(":")
-    image = EnvironmentImage(
-        reference=reference,
-        repository=repository,
-        tag=tag or "latest",
-        resolved_digest=resolved_digest,
-        image_origin=origin,
-        contract_version="1",
-        contract_checked_at=checked_at,
-        contract_ok=True,
-    )
-    session.add(image)
-    await session.flush()
-    paths = {
-        "entrypoint": "/usr/local/bin/ge-entrypoint",
-        "stage": "/usr/local/bin/ge-stage",
-        "mcp": "/usr/local/bin/ge-mcp",
-        "collect": "/usr/local/bin/ge-collect",
-        "import": "/usr/local/bin/ge-import",
-    }
-    session.add_all(
-        EnvironmentImageContractCheck(
-            image_id=image.image_id,
-            verb=verb,
-            status=ContractVerbStatus.OK,
-            verb_path=path,
-            checked_at=checked_at,
-        )
-        for verb, path in paths.items()
-    )
-    await session.flush()
-    return image
-
-
-async def _draft(client, users, *, name: str) -> dict:
-    response = await client.post(
-        "/drafts",
-        headers=as_user(users["contributor"]),
-        json={"org": "app-selection", "name": name},
-    )
-    assert response.status_code == 200, response.text
-    return response.json()
 
 
 async def _read(client, users, draft_id: str, path: str) -> tuple[str, str]:
@@ -184,8 +44,6 @@ def test_app_selection_route_is_explicit_in_openapi() -> None:
     assert set(operation["responses"]) >= {"202", "401", "404", "409", "422", "503"}
 
 
-
-
 def test_selection_marker_cannot_substitute_a_different_task_identity() -> None:
     module = importlib.import_module("ge_api.services.app_selection")
     substituted = b"""schema_version = "1.4"\n[task]\nname = "attacker/substituted"\n"""
@@ -198,22 +56,6 @@ def test_selection_marker_cannot_substitute_a_different_task_identity() -> None:
 
     with pytest.raises(ValueError, match="changed task identity"):
         module.restore_app_selection_base(current)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_selection_plan_is_pure_order_independent_and_refuses_collisions() -> None:
@@ -402,7 +244,3 @@ collect = [] # not configured yet
 
     assert generated["environment"]["docker_image"] == plan.build_spec.tag
     assert [row["name"] for row in generated["environment"]["mcp_servers"]] == ["clock"]
-
-
-
-

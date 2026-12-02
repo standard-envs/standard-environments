@@ -1,8 +1,6 @@
 """A quiet conversation stream ends on a committed authority change and reads nothing
 between changes: real commits, a real LISTEN connection, no timer."""
 
-import asyncio
-from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
@@ -13,17 +11,13 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from task_qa_api_support import ADMIN
 from task_qa_api_support import qa as qa  # noqa: F401
 
-from ge_api.db.tables import Identity, IdentityDeletion, Task, User
 from ge_api.db.tables.task_qa import TaskQaEvent
 from ge_api.routers import task_qa_sessions as router
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.task_qa_commands import COMMAND_CHANNEL, command_wakes
 from ge_api.services.task_qa_wakes import TASK_QA_EVENT_CHANNEL, task_qa_wakes
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
-from ge_core.models.task import TaskVisibility
-from ge_core.ports.identity import Role
 
-HEARTBEAT = ": heartbeat\n\n"
 UNAVAILABLE = "event: unavailable\ndata: {}\n\n"
 
 
@@ -80,14 +74,6 @@ async def conversation(session, qa, isolated_engine):  # noqa: F811
     finally:
         await response.body_iterator.aclose()
         await listener.close()
-
-
-
-
-
-
-
-
 
 
 async def test_a_new_conversation_stream_is_refused_with_503_while_listen_is_down():

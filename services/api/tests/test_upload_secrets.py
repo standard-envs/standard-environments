@@ -3,25 +3,21 @@ author's machine is refused again on what the API stored, before anything indexe
 
 from __future__ import annotations
 
-import asyncio
 import io
 import tarfile
-import threading
-import time
-import zipfile
 from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
 
-from ge_api.db.tables import ContentScan, SkillOverlay, Task
+from ge_api.db.tables import Task
 from ge_api.services import upload_secrets
 from ge_api.services.bundle_stream import UploadRefused
 from ge_api.services.bundles import archive_dir
 from ge_api.testing import as_user
 from ge_core import secret_scan
 from ge_core.layer_manifest import LayerEntry
-from ge_core.storage_stream import SMALL_OBJECT_BYTES, CorruptObject
+from ge_core.storage_stream import SMALL_OBJECT_BYTES
 
 OWNER = "dev-contributor"
 #: A GitHub token shape from the platform's sensitive-shape registry.
@@ -36,15 +32,6 @@ def _tar_gz(files: dict[str, bytes]) -> bytes:
             info = tarfile.TarInfo(name)
             info.size = len(data)
             archive.addfile(info, io.BytesIO(data))
-    return buffer.getvalue()
-
-
-def _zip(files: dict[str, bytes]) -> bytes:
-    """A `.zip` holding *files* by path."""
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        for name, data in files.items():
-            archive.writestr(name, data)
     return buffer.getvalue()
 
 
@@ -63,12 +50,6 @@ async def _task_count(session) -> int:
     return await session.scalar(sa.select(sa.func.count()).select_from(Task)) or 0
 
 
-
-
-
-
-
-
 def _skills(root: Path, **extra: str) -> bytes:
     """One skill folder plus any *extra* files by path."""
     (root / "review").mkdir(parents=True)
@@ -77,10 +58,6 @@ def _skills(root: Path, **extra: str) -> bytes:
         (root / path).parent.mkdir(parents=True, exist_ok=True)
         (root / path).write_text(text)
     return archive_dir(root)
-
-
-
-
 
 
 def test_a_task_toml_past_the_toml_bound_is_refused_unread() -> None:
@@ -102,30 +79,6 @@ def test_a_task_toml_past_the_toml_bound_is_refused_unread() -> None:
         upload_secrets._reasons(_NoReads(), entries, set())  # type: ignore[arg-type]
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 class _Clock:
     """A `time` stand-in whose clock moves only when a test moves it."""
 
@@ -137,8 +90,6 @@ class _Clock:
         """The current time, then move on by *step*."""
         self.now += self.step
         return self.now
-
-
 
 
 async def test_a_slowly_streamed_clean_upload_is_not_refused(
@@ -259,17 +210,3 @@ def _reads(monkeypatch: pytest.MonkeyPatch, storage) -> list[str]:
 
     monkeypatch.setattr(storage, "open_reader", spy)
     return reads
-
-
-
-
-
-
-
-
-
-
-
-
-
-

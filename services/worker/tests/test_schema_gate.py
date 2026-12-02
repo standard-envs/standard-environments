@@ -14,7 +14,6 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.schema_revision import alembic_head
 from ge_worker import main as worker_main
 from ge_worker.control_lease import ControlLeaseHeld, ControlLeaseLost
 from ge_worker.schema_gate import (
@@ -24,8 +23,6 @@ from ge_worker.schema_gate import (
     WorkerRestartRequired,
     assert_database_schema_current,
 )
-
-
 
 
 async def test_worker_refuses_before_verifier_checks_or_polling(monkeypatch) -> None:

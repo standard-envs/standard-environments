@@ -18,12 +18,10 @@ principle, because there was no single machine to test.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
-from uuid import UUID, uuid4
+from datetime import UTC, datetime
+from uuid import uuid4
 
-import pytest
 import sqlalchemy as sa
-from sqlalchemy.exc import DBAPIError
 
 from ge_api.db.tables import (
     GateHistory,
@@ -31,35 +29,18 @@ from ge_api.db.tables import (
     GateHistoryTrial,
     Job,
     JobSubmission,
-    Review,
-    ReviewComment,
     Submission,
-    Task,
     Trial,
     ValidityGateResult,
     ValidityGateRun,
 )
-from ge_api.services.bundles import archive_dir, ingest_bundle
+from ge_api.services.bundles import ingest_bundle
 from ge_api.services.review import (
-    AuthoredRunRequired,
-    IllegalTransition,
-    PrivateWorkNotReviewed,
-    ReviewForbidden,
-    claim,
-    decide,
     open_submission,
-    transition,
 )
-from ge_api.testing import as_user, write_bundle
+from ge_api.testing import write_bundle
 from ge_core.models.market import CredentialSource
-from ge_core.models.review import (
-    ALLOWED_TRANSITIONS,
-    ReviewDecision,
-    ReviewState,
-    SubmissionTarget,
-    SubmissionTargetError,
-)
-from ge_core.models.task import GateOutcome, GateRung, TaskProvenance, TaskVisibility
+from ge_core.models.task import GateOutcome, GateRung
 from ge_core.ports.identity import Capability, Principal, Role
 from ge_core.ports.runner import RunStatus
 
@@ -90,21 +71,6 @@ async def _submission(session, storage, tmp_path, pass_gate, name="acme/widget")
         oracle_trial_source=CredentialSource.UNKNOWN,
     )
     return await open_submission(session, CONTRIBUTOR, task.task_id)
-
-
-def _eligibility_api():
-    """Import the wished-for public API without breaking unrelated collection."""
-    try:
-        from ge_api.services.submission_eligibility import (
-            SubmissionEligibilityError,
-            evaluate_submission_eligibility,
-        )
-    except ModuleNotFoundError:
-        pytest.fail(
-            "missing public ge_api.services.submission_eligibility API",
-            pytrace=False,
-        )
-    return evaluate_submission_eligibility, SubmissionEligibilityError
 
 
 async def _passing_history(
@@ -287,50 +253,9 @@ async def _passing_history(
 # --------------------------------------------------------------------------
 
 
-
-
-
-
-
-
-
-
 # --------------------------------------------------------------------------
 # entry conditions
 # --------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-#: Collection-time ids must be deterministic: a `uuid4()` inside parametrize
-#: makes every xdist worker collect DIFFERENT test ids, which aborts the
-#: whole parallel suite with "Different tests were collected" (it took the
-#: 2026-08-27 gate down). Any fixed UUID exercises the same behaviour.
-_STRAY_RFQ_ID = UUID("00000000-0000-4000-8000-00000000c0de")
-
-
 
 
 def test_submission_table_enforces_target_and_protects_rfq_history() -> None:
@@ -340,57 +265,11 @@ def test_submission_table_enforces_target_and_protects_rfq_history() -> None:
     assert rfq_fk.ondelete == "RESTRICT"
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # --------------------------------------------------------------------------
 # decisions
 # --------------------------------------------------------------------------
 
 
-
-
-
-
-
-
-
-
-
-
 # --------------------------------------------------------------------------
 # over HTTP
 # --------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

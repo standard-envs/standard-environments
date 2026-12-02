@@ -5,13 +5,11 @@ refreshed sign-in back, and deletes the secret whatever happened."""
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
@@ -26,19 +24,12 @@ from test_cli_model_listing import SALT, _access_expiry, _codex_auth
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
 from ge_api.db.tables import (
     Analysis,
-    AnalysisJob,
-    DeletedAnalysisRun,
-    GatewayLoginModel,
-    Identity,
-    IdentityDeletion,
-    JobSubmission,
     PluginRunGatewayRoute,
     PluginSettings,
     User,
     UserCredential,
 )
 from ge_api.services.credentials import (
-    CredentialUnusable,
     register_credential,
     replace_credential_secret,
     revoke_credential,
@@ -54,14 +45,6 @@ from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.user import Role
-from ge_core.plugin_exec import (
-    FINISH_RESERVE_SEC,
-    ORDER_ENV,
-    STAGE_RESERVE_SEC,
-    PluginOrder,
-    PluginResult,
-    result_name,
-)
 from ge_core.ports.gateway_route import (
     GatewayRoute,
     GatewayRouteRequest,
@@ -69,8 +52,6 @@ from ge_core.ports.gateway_route import (
     GatewayUsage,
     LoginModelRegistration,
 )
-from ge_core.ports.model_gateway import CatalogModel, ModelPrice
-from ge_core.ports.runner import RunStatus
 from ge_core.run_plugins import DEFAULT_ROLE, plugin, role_route_id
 from ge_core.storage_stream import CorruptObject
 from ge_worker.plugin_runs import (
@@ -78,9 +59,7 @@ from ge_worker.plugin_runs import (
     PluginRunActivities,
     PluginRunDeps,
     PluginRunUnavailable,
-    Seen,
 )
-from ge_worker.service import JobService
 
 ADMIN = "plugin-admin"
 LAUNCHER = "plugin-launcher"
@@ -191,7 +170,7 @@ def store(tmp_path) -> LocalFileSecretStore:
 
 def _producer() -> str:
     """The producer the shipped run-analysis plugin stamps, as a launch writes it."""
-    from ge_core.run_plugins import plugin, plugins_root
+    from ge_core.run_plugins import plugins_root
 
     root = plugins_root()
     assert root is not None
@@ -278,12 +257,6 @@ async def _seed(
         return analysis.analysis_id
 
 
-
-
-
-
-
-
 def park_claim(module, monkeypatch):  # noqa: ANN001, ANN201
     """Stop `module`'s launch just before it claims the credential's use: the first
     event is set when it gets there, and setting the second lets it go on."""
@@ -339,35 +312,11 @@ async def launch_during_revoke(  # noqa: ANN001, ANN201
     return launching
 
 
-
-
 def edited_auth(refresh_token: str) -> str:
     """A sign-in for another account: the secret an edit stores in its place."""
     auth = json.loads(_codex_auth(refresh_token))
     auth["tokens"]["account_id"] = "acct-2"
     return json.dumps(auth)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 async def test_no_plugin_job_configured_fails_the_run_saying_so() -> None:
@@ -385,18 +334,6 @@ def test_launched_round_trips_as_the_workflow_carries_it() -> None:
     assert Launched.model_validate_json(launched.model_dump_json()) == launched
 
 
-
-
-
-
-
-
-
-
-
-
-
-
 class _Starts:
     """A Temporal client that records which plugin runs it was asked to start."""
 
@@ -409,151 +346,10 @@ class _Starts:
         self.ids.append(analysis_id)
 
 
-async def _two_stacks(sessions, store) -> tuple[UUID, UUID]:  # noqa: ANN001
-    """A queued run launched on this laptop (`local-djb`) and one on the VM (`prod`)."""
-    mine = await _seed(sessions, store)
-    async with sessions() as session, session.begin():
-        first = await session.get(Analysis, mine)
-        assert first is not None
-        first.deployment = "local-djb"
-        theirs = Analysis(
-            target_kind=first.target_kind,
-            producer=first.producer,
-            submitted_by=first.submitted_by,
-            status=AnalysisStatus.QUEUED,
-            agent=first.agent,
-            model=first.model,
-            picked_model=first.picked_model,
-            effort=first.effort,
-            credential_id=first.credential_id,
-            deployment="prod",
-        )
-        session.add(theirs)
-        await session.flush()
-        for analysis in (first, theirs):  # a JOBS launch links the jobs it reads
-            job = JobSubmission(
-                harbor_job_config={},
-                submitted_by=first.submitted_by,
-                status=RunStatus.SUCCEEDED,
-            )
-            session.add(job)
-            await session.flush()
-            session.add(
-                AnalysisJob(analysis_id=analysis.analysis_id, job_id=job.job_id)
-            )
-    return mine, theirs.analysis_id
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-async def _comparison_of(sessions, source_id: UUID) -> UUID:  # noqa: ANN001
-    """A queued comparison that lists *source_id* as its only source."""
-    from ge_api.db.tables import AnalysisSource
-
-    async with sessions() as session, session.begin():
-        source = await session.get_one(Analysis, source_id)
-        comparison = Analysis(
-            target_kind=AnalysisTarget.COMPARISON,
-            producer=_producer(),
-            agent="codex",
-            model=source.model,
-            picked_model=source.picked_model,
-            effort=source.effort,
-            credential_id=source.credential_id,
-            submitted_by=LAUNCHER,
-            status=AnalysisStatus.QUEUED,
-            baseline_analysis_id=source_id,
-        )
-        session.add(comparison)
-        await session.flush()
-        session.add(
-            AnalysisSource(
-                analysis_id=comparison.analysis_id, source_analysis_id=source_id
-            )
-        )
-        return comparison.analysis_id
-
-
-async def _look_of(sessions, analysis_id: UUID):  # noqa: ANN001, ANN202
-    """The analysis's `look_at`."""
-    async with sessions() as session:
-        return await session.scalar(
-            sa.select(Analysis.look_at).where(Analysis.analysis_id == analysis_id)
-        )
-
-
-
-
-
-
-async def _seed_other_source(sessions) -> UUID:  # noqa: ANN001
-    """A second queued analysis no finished source relates to."""
-    async with sessions() as session, session.begin():
-        row = Analysis(
-            target_kind=AnalysisTarget.JOBS,
-            producer=_producer(),
-            agent="codex",
-            submitted_by=LAUNCHER,
-            status=AnalysisStatus.QUEUED,
-        )
-        session.add(row)
-        await session.flush()
-        return row.analysis_id
-
-
 async def test_round_staging_keeps_private_previous_recommendations_private(
     store, tmp_path, monkeypatch
 ) -> None:
     """The round-specific publication guard cannot widen inherited private context."""
-    from types import SimpleNamespace
     from unittest.mock import AsyncMock, MagicMock
     from uuid import uuid4
 
@@ -630,8 +426,6 @@ async def test_a_stage_refusal_is_not_retried_and_a_fault_is(
         assert caught.value is raised
 
 
-
-
 def _grok_session(expires_at: datetime) -> str:
     """A `grok login` session file, every field as grok 1.0.62 wrote it (2026-10-18)."""
     entry = {
@@ -655,38 +449,6 @@ def _grok_session(expires_at: datetime) -> str:
     return json.dumps({scope: entry}, indent=2)
 
 
-async def _seed_grok(sessions, store, expires_at: datetime) -> UUID:  # noqa: ANN001
-    """The admin's grok-build settings on their grok sign-in, and one queued launch."""
-    analysis_id = await _seed(
-        sessions,
-        store,
-        provider=CredentialProvider.XAI,
-        kind=CredentialKind.OAUTH_SUBSCRIPTION,
-        secret=_grok_session(expires_at),
-        expires_at=expires_at,
-    )
-    async with sessions() as db, db.begin():
-        analysis = await db.get(Analysis, analysis_id)
-        settings = await db.get(PluginSettings, "run-analysis")
-        for row in (analysis, settings):
-            row.agent = "grok-build"
-            row.model = "xai/grok-4.7"
-            row.picked_model = "grok-4.7"
-    return analysis_id
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def test_plugin_activity_import_does_not_load_job_service():
     """Plugin activity imports do not initialize the job service stack."""
     import subprocess
@@ -702,8 +464,6 @@ def test_plugin_activity_import_does_not_load_job_service():
         check=True,
         timeout=30,
     )
-
-
 
 
 async def _usage(sessions, analysis_id):  # noqa: ANN001, ANN202
@@ -722,22 +482,6 @@ async def _usage(sessions, analysis_id):  # noqa: ANN001, ANN202
             else None
         )
     return attempt, close
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 class FakeGateway(GatewayRouteLifecycleStubs):
@@ -837,73 +581,3 @@ async def _route(  # noqa: ANN001
         analysis = await session.get(Analysis, analysis_id)
         credential = await session.get(UserCredential, analysis.credential_id)
         await session.merge(_route_row(run_id, credential, gateway))
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-async def _launched_run_on_a_login(sessions, store, tmp_path, gateway, *, revoked):  # noqa: ANN001, ANN202
-    """A routed run that has launched, with its login revoked while it ran when
-    *revoked*: its activities and its id."""
-    analysis_id = await _seed(sessions, store)
-    await _route(sessions, analysis_id, gateway)
-    deps = dataclasses.replace(
-        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
-        gateway=gateway,
-        byok_enabled=True,
-    )
-    activities = PluginRunActivities(deps)
-    await activities.launch(
-        str(analysis_id), "cas:sha256:" + "b" * 64 + "/analyze-runs"
-    )
-    if revoked:
-        async with sessions() as session, session.begin():
-            analysis = await session.get(Analysis, analysis_id)
-            credential = await session.get(UserCredential, analysis.credential_id)
-            credential.revoked_at = datetime.now(UTC)
-    return activities, analysis_id
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

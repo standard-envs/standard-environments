@@ -27,21 +27,13 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
-from uuid import uuid4
 
-import pytest
-import sqlalchemy as sa
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
-from ge_api.authoring_schemas import TaskWorkspaceRead
-from ge_api.db.tables import Task, TaskShare, ValidityGateResult
-from ge_api.schemas import Page, TaskDetail, TaskRead
-from ge_api.services.visibility import may_edit
-from ge_api.testing import as_user
+from ge_api.db.tables import Task
 from ge_core.config import get_settings
 from ge_core.models.review import ReviewState
 from ge_core.models.task import (
-    GateError,
     TaskProvenance,
     TaskVisibility,
     default_visibility_for_new_tasks,
@@ -134,12 +126,6 @@ async def _task(
 # --------------------------------------------------------------------------
 
 
-
-
-
-
-
-
 def test_the_switch_is_derived_from_the_auth_backend(monkeypatch) -> None:
     """No override set, real identity configured -> private, automatically.
 
@@ -174,19 +160,9 @@ def test_every_ladder_rung_exists_before_it_is_used() -> None:
     }
 
 
-
-
 # --------------------------------------------------------------------------
 # the stranger
 # --------------------------------------------------------------------------
-
-
-
-
-
-
-
-
 
 
 # --------------------------------------------------------------------------
@@ -194,99 +170,14 @@ def test_every_ladder_rung_exists_before_it_is_used() -> None:
 # --------------------------------------------------------------------------
 
 
-
-
-
-
-
-
-
-
-
-
 # --------------------------------------------------------------------------
 # the three values a user may not set
 # --------------------------------------------------------------------------
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # --------------------------------------------------------------------------
 # the canary
 # --------------------------------------------------------------------------
-
-#: Every route that hands a caller a task row, and how each is protected.
-#:
-#: Written down rather than inferred, because "is this route filtered" is not a
-#: question a machine can answer -- `get_submission` is correctly *not*
-#: filtered by D17 and correctly gated on the submission instead. The value of
-#: the mapping is that adding a task-returning route without adding a line here
-#: fails the build, so the exemption is always a decision someone made on
-#: purpose.
-TASK_READ_ROUTES: dict[tuple[str, str], str] = {
-    ("GET", "/tasks"): "visible_to in list_tasks, on both the page and the count",
-    ("GET", "/tasks/{task_id}"): "visible_to in get_task",
-    ("POST", "/forks"): "visible_to on the parents; returns only the caller's forks",
-    (
-        "POST",
-        "/forks/{fork_task_id}/update",
-    ): "visible_to in fork_updates._sources on the fork and both origin versions; "
-    "owner-only, returns the owner's new fork version",
-    (
-        "POST",
-        "/drafts/{draft_id}/versions",
-    ): "owner's own draft over their own private task; returns that new version",
-    (
-        "GET",
-        "/custom-benchmarks/{benchmark_id}/tasks",
-    ): "owner-only load_owned, then visible_to in member_rows_query",
-    (
-        "GET",
-        "/tasks/{task_id}/workspace",
-    ): "visible_to in read_task_workspace before bundle materialization",
-    ("GET", "/tasks/{org}/{name}/versions"): "visible_to in list_versions",
-    (
-        "GET",
-        "/tasks/{task_id}/tree",
-    ): "visible_to in read_visible_task_digest, before any storage read",
-    (
-        "GET",
-        "/datasets/{dataset_id}/tasks",
-    ): "visible_to in list_publication_tasks, on both the page and the count",
-    (
-        "PATCH",
-        "/tasks/{task_id}/visibility",
-    ): "_own_task applies visible_to before set_visibility, which is author-only",
-    ("POST", "/bundles"): "ingest; the caller authored what comes back",
-    (
-        "POST",
-        "/uploads/{session_id}/finalize",
-    ): "ingest as POST /bundles, on the caller's own upload session",
-    ("GET", "/bundles/{digest}"): "visible_to in get_bundle",
-    (
-        "GET",
-        "/review/submissions/{submission_id}",
-    ): "gated on submission ownership or can_review, deliberately not on D17",
-}
-
-#: Response models that carry a task row out of the service.
-_TASK_BEARING = {TaskRead, TaskDetail, TaskWorkspaceRead, Page[TaskRead]}
 
 
 def _routes(routes) -> Iterator[object]:
@@ -309,46 +200,6 @@ def _routes(routes) -> Iterator[object]:
             yield route
 
 
-def _carries_task(model: object, seen: frozenset[object] = frozenset()) -> bool:
-    """Whether a response model hands a task row out, at any nesting depth.
-
-    Recursive rather than one level deep. `BundleIngestResponse` and
-    `SubmissionDetail` embed a `TaskRead` directly, but
-    `Page[DatasetTaskRead]` embeds one *inside* its item model -- a one-level
-    walk stops at `DatasetTaskRead` and reports no task, which would let a
-    dataset-shaped read route skip the ledger entirely.
-
-    `seen` guards the cycle a self-referencing model would otherwise create.
-    """
-    if model in _TASK_BEARING:
-        return True
-    if model in seen:
-        return False
-    seen = seen | {model}
-    for field in getattr(model, "model_fields", {}).values():
-        annotation = field.annotation
-        candidates = (annotation, *getattr(annotation, "__args__", ()))
-        if any(_carries_task(candidate, seen) for candidate in candidates):
-            return True
-    return False
-
-
-def _task_bearing_routes(app) -> set[tuple[str, str]]:
-    found: set[tuple[str, str]] = set()
-    for route in _routes(app.routes):
-        model = getattr(route, "response_model", None)
-        if model is not None and _carries_task(model):
-            for method in route.methods - {"HEAD", "OPTIONS"}:
-                found.add((method, route.path))
-    return found
-
-
-
-
-
-
-
-
 # --------------------------------------------------------------------------
 # 008 -- fork lineage
 # --------------------------------------------------------------------------
@@ -359,22 +210,6 @@ def _task_bearing_routes(app) -> set[tuple[str, str]]:
 # specifies.
 
 
-
-
 # --------------------------------------------------------------------------
 # the predicate itself
 # --------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-

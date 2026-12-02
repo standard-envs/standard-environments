@@ -5,37 +5,20 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import pytest
-import sqlalchemy as sa
-from dataset_reads_api_support import CURATOR, _classify, _digest, _member, _publication
-from sqlalchemy.dialects import postgresql
+from dataset_reads_api_support import CURATOR, _digest, _member, _publication
 
 from ge_api.db.tables import (
-    CanonicalDatasetPublication,
-    CanonicalDatasetTask,
     CustomBenchmark,
     CustomBenchmarkTask,
     Task,
     TaskMetadataDocument,
-    TaskTaxonomyAssignment,
 )
-from ge_api.db.tables.task_metadata import SEARCH_LINES
-from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
-from ge_api.services.run_admission import admitted_by_columns, run_readiness
 from ge_api.services.task_catalog_search import (
-    COMMUNITY_SUFFIX,
     LIMIT_COLUMNS,
-    CatalogFilters,
-    catalog_tasks,
-    grep_catalog,
-    matched_lines,
-    pattern_match_set,
-    pattern_problem,
-    search_catalog,
 )
 from ge_core.conversation_tools import OPERATIONS
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
-from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
 
 def _admit(task: Task, **declared: object) -> Task:
@@ -58,16 +41,6 @@ class _Index:
 def _index_for_text_searches(index_catalog) -> None:
     """A text search reads the index, so each test can build one from its catalog."""
     _Index.build = index_catalog
-
-
-async def _search(session, filters=None, seed="s", limit=50, offset=0):
-    """Run one search after pending fixtures reach the database and the index."""
-    await session.flush()
-    if filters is not None and filters.q:
-        await _Index.build(session)
-    return await search_catalog(
-        session, filters or CatalogFilters(), seed=seed, limit=limit, offset=offset
-    )
 
 
 def _names(page) -> set[str]:
@@ -145,28 +118,6 @@ async def community(
     return members
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def test_the_tool_schema_offers_every_limit_and_no_other() -> None:
     """The agent's filter names and the columns they bound cannot drift apart."""
     properties = OPERATIONS["search_tasks"].arguments["properties"]
@@ -174,28 +125,6 @@ def test_the_tool_schema_offers_every_limit_and_no_other() -> None:
     assert {name for name in properties if name.startswith("max_")} == set(
         LIMIT_COLUMNS
     )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def metadata_record(
@@ -298,47 +227,3 @@ def describe(session, task: Task, **record: object) -> None:
             generator={"plugin": "0.1.6", "model": "claude-haiku-5-5"},
         )
     )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

@@ -10,7 +10,6 @@ import textwrap
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from uuid import uuid4
 
 import pytest
 
@@ -344,8 +343,6 @@ def test_a_stop_lets_in_flight_steps_finish_for_one_heartbeat(
     worker_main._worker(object(), scope, "q", activities, settings)  # type: ignore[arg-type]
 
     assert built[0]["graceful_shutdown_timeout"] == timedelta(seconds=45)
-
-
 
 
 def test_the_import_queue_is_named_per_deployment() -> None:

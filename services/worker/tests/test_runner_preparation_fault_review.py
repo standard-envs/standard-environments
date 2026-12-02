@@ -1,22 +1,11 @@
 """Worker preparation frees activity slots and persists exact unstarted state."""
 
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock
 
 import pytest
-import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_durability import FakeRunner, make_service
 
-from ge_api.db.tables import JobSubmission, PreparationBuild
 from ge_core.ports.runner import RunStatus
-from ge_core.runner_images import RunnerImageRequest
-from ge_worker import store
-from ge_worker.runner_policy import preparation_identity
-from ge_worker.service import HOLD_RETRY, JobService
-from ge_worker.settings import WorkerSettings
-from ge_worker.testing import select_runner_policy
+from ge_worker.service import HOLD_RETRY
 
 pytest_plugins = ["test_worker_runner_preparation"]
 
@@ -43,12 +32,6 @@ async def test_formatted_digest_absence_uses_original_deadline(preparation, age)
     assert job.runner_image_started_at == original
     assert job.runner_image_run_id == "exact"
     client.start_runner_image.assert_not_awaited()
-
-
-
-
-
-
 
 
 async def test_unrelated_launch_request_error_keeps_its_type(preparation):

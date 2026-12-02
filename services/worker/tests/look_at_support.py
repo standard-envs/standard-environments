@@ -3,38 +3,23 @@ dispatcher pass wakes due rows and clears only the look it delivered."""
 
 from __future__ import annotations
 
-import asyncio
-import shutil
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from temporalio.service import RPCError, RPCStatusCode
-from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import Worker
-from test_plugin_run_workflow import FakeRun
 
 from ge_api.db.background import drain_beside
 from ge_api.db.session import set_dispatcher_waker
-from ge_api.db.tables import Analysis, JobSubmission, RunGroupJob, User
-from ge_api.db.tables.task_qa import TaskQaSession
-from ge_api.services.jobs import request_job_cancellation
-from ge_core.adapters.cloud_run_jobs import ExecutionState
-from ge_core.config import TemporalSettings
-from ge_core.ports.identity import Role
+from ge_api.db.tables import JobSubmission
 from ge_core.ports.runner import RunStatus
-from ge_worker import activities as activities_module
-from ge_worker import plugin_runs as plugin_run_activities_module
 from ge_worker.activities import JobActivities
-from ge_worker.plugin_runs import PluginRunActivities, plugin_run_workflow_id
-from ge_worker.workflows.plugin_run import PluginRunWorkflow
 
 DEPLOYMENT = "look-test"
 CONTROL_QUEUE = "ge-control-test"
@@ -77,14 +62,6 @@ async def _look(sessions: async_sessionmaker, job_id: UUID) -> datetime | None:
         return await session.scalar(
             sa.select(JobSubmission.look_at).where(JobSubmission.job_id == job_id)
         )
-
-
-async def _db_now(sessions: async_sessionmaker) -> datetime:
-    """Read the database clock, the one the due pass compares against."""
-    async with sessions() as session:
-        now = await session.scalar(sa.select(sa.func.clock_timestamp()))
-    assert now is not None
-    return now
 
 
 async def _due(sessions: async_sessionmaker, job_id: UUID) -> datetime | None:
@@ -161,12 +138,6 @@ def sessions(isolated_engine: AsyncEngine) -> async_sessionmaker:
     return async_sessionmaker(isolated_engine, expire_on_commit=False)
 
 
-
-
-
-
-
-
 @asynccontextmanager
 async def _passes() -> AsyncIterator[list[str]]:
     """The dispatcher passes asked for inside the block, drained before it ends."""
@@ -182,49 +153,3 @@ async def _passes() -> AsyncIterator[list[str]]:
         await drain_beside()
     finally:
         set_dispatcher_waker(None)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

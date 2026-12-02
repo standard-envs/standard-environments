@@ -3,26 +3,18 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import NoReturn
-from unittest.mock import AsyncMock
 
 import pytest
 from harbor_dataset_test_support import (
-    PublisherFactory,
-    RecordingStorage,
     admin_principal,
-    canonical_publication_count,
-    import_attempt_rows,
-    imported_task_count,
-    valid_storage,
 )
 from harbor_dataset_test_support import canonical_fixture as canonical_fixture
 from harbor_dataset_test_support import canonical_import as canonical_import
 from harbor_dataset_test_support import publisher_factory as publisher_factory
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.services import harbor_dataset_publish
 from ge_api.services.harbor_dataset_import import ValidatedDatasetImport
@@ -153,5 +145,3 @@ async def test_unconfirmed_presence_surfaces_as_the_original_storage_error(
         )
 
     assert raised.value is failure
-
-
