@@ -7,7 +7,7 @@ import logging
 import re
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import suppress
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 import sqlalchemy as sa
@@ -141,6 +141,27 @@ async def settle_deletion(session: AsyncSession, user_id: str, bucket: Any) -> N
         await session.execute(
             insert(GatewayCallWork).values(kind="delete", subject=user_id)
         )
+
+
+async def settle_record_work(
+    session: AsyncSession, kind: str, subject: str, bucket: Any, days: int | None
+) -> None:
+    """Settle one recorded ask by its kind, then close the bucket's client: a dropped
+    client sits in reference cycles and keeps its sockets until a full collection."""
+    try:
+        if kind == "delete":
+            await settle_deletion(session, subject, bucket)
+        elif kind == "backfill":
+            await backfill_creation_times(session, bucket)
+        elif kind == "expiry":
+            cutoff = (
+                datetime.now(UTC) - timedelta(days=days) if days is not None else None
+            )
+            await settle_expiry(session, subject, bucket, cutoff)
+        else:
+            raise ValueError(f"unknown call-record work kind {kind!r}")
+    finally:
+        bucket.client.close()
 
 
 async def bucket_for_subscription(

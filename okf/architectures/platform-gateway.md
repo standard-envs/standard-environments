@@ -1740,7 +1740,9 @@ is indexed and queues expiry in the same transaction, so the object remains disc
 cleanup succeeds. A custom role (`geGatewayCallRecordDeletion`) grants the batch worker's service
 account object list and delete on this bucket only. It is declared in `infra/gcpbatch/main.tf`
 because Deploy's terraform job applies that root whole, while its gateway job applies only the
-gateway's Cloud Run services. The merge's own release therefore applies the grant.
+gateway's Cloud Run services. The merge's own release therefore applies the grant. Each work ask
+opens its own Storage client as that account and closes it when the ask settles or fails, so its
+sockets do not wait for garbage collection.
 
 **Reading records.** Find a person's calls in `gateway_call_records` by `user_id`, `key_kind`,
 `se_key_prefix` (partial index `ix_gateway_call_records_user_se_key_started` on

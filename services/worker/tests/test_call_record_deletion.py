@@ -956,3 +956,29 @@ async def test_retry_removes_index_for_objects_deleted_before_a_failure() -> Non
     statements = [str(call.args[0]).lower() for call in session.execute.await_args_list]
     assert "delete from gateway_call_records" in statements[0]
     assert "update gateway_call_deletions" in statements[1]
+
+
+@pytest.mark.parametrize(
+    ("kind", "handler", "error"),
+    [("delete", "settle_deletion", None), ("expiry", "settle_expiry", NotFound("x"))],
+    ids=["settled", "raised"],
+)
+async def test_each_record_work_ask_closes_its_storage_client(
+    monkeypatch: pytest.MonkeyPatch, kind: str, handler: str, error: Exception | None
+) -> None:
+    """A dropped client keeps its sockets until a full collection, so each ask closes
+    the client it was given, whether its handler settles or raises."""
+    from unittest.mock import AsyncMock
+
+    import ge_worker.call_record_deletion as records
+
+    settle = AsyncMock(side_effect=error)
+    monkeypatch.setattr(records, handler, settle)
+    bucket = Mock()
+    if error is None:
+        await records.settle_record_work(Mock(), kind, "owner", bucket, 30)
+    else:
+        with pytest.raises(NotFound):
+            await records.settle_record_work(Mock(), kind, "owner", bucket, 30)
+    assert bucket in settle.await_args.args
+    bucket.client.close.assert_called_once_with()

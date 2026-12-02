@@ -40,3 +40,10 @@
   status: pass
   method: "Reread the call-record deletion paragraph against settle_deletion and drain_record_work in services/worker/src/ge_worker/call_record_deletion.py at this commit: the cutoff-scoped absence check, the commit before the generation compare-and-set, and the queued ask for a newer request, which the drain commits with the ask ids it read. Did not reread other sections."
   details: "Folded the settle_deletion progress fix from #3191 (c574db47b8): the paragraph now says the absence check reads only rows the cutoff covers, commits before the compare-and-set, and queues a newer request instead of failing."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-98-gateway-record-deletion"
+  at: "2026-12-02T14:20:28.465582Z"
+  kind: reread
+  status: pass
+  method: "Reread the record-work paragraph and the batch worker grant against settle_record_work and bucket_for_subscription in services/worker/src/ge_worker/call_record_deletion.py and handle_record_work in services/worker/src/ge_worker/main.py at this commit: each ask opens its client, dispatches by kind and closes the client in a finally. Did not reread other sections."
+  details: "Each record-work ask now closes the Storage client it opened, on success or failure; the note says so beside the batch worker's grant."

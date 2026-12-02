@@ -17,7 +17,7 @@ import signal
 import sys
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from functools import partial
 from pathlib import Path
 from types import FrameType
@@ -617,11 +617,9 @@ async def serve(settings: WorkerSettings) -> None:
     from ge_api.services.trace_metrics_refresh import refresh_stale_metrics
     from ge_api.services.trial_records import refresh_stale_records
     from ge_worker.call_record_deletion import (
-        backfill_creation_times,
         bucket_for_subscription,
         run_record_work,
-        settle_deletion,
-        settle_expiry,
+        settle_record_work,
     )
 
     async def handle_record_work(
@@ -635,18 +633,9 @@ async def serve(settings: WorkerSettings) -> None:
         )
         if bucket is None:
             raise RuntimeError("call-record bucket is not configured")
-        if kind == "delete":
-            await settle_deletion(session, subject, bucket)
-        elif kind == "backfill":
-            await backfill_creation_times(session, bucket)
-        elif kind == "expiry":
-            days = settings.gateway_calls_retention_days
-            cutoff = (
-                datetime.now(UTC) - timedelta(days=days) if days is not None else None
-            )
-            await settle_expiry(session, subject, bucket, cutoff)
-        else:
-            raise ValueError(f"unknown call-record work kind {kind!r}")
+        await settle_record_work(
+            session, kind, subject, bucket, settings.gateway_calls_retention_days
+        )
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
