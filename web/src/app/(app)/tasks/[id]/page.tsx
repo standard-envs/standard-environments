@@ -2,7 +2,7 @@ import { isTaskSection } from "@/lib/task-links";
 
 import { Workbench } from "./workbench";
 
-/** The task page; `?job=` opens that run, `?toml=1` the task.toml panel, `?view=` and `?file=` a section. */
+/** Opens a task workspace and restores linked runs, analysis reports, files, or sections. */
 export default async function TaskWorkbenchPage({
   params,
   searchParams,
@@ -13,16 +13,21 @@ export default async function TaskWorkbenchPage({
     toml?: string | string[];
     view?: string | string[];
     file?: string | string[];
+    analysis?: string | string[];
+    analysisTrial?: string | string[];
   }>;
 }) {
   const { id } = await params;
-  const { job, toml, view, file } = await searchParams;
+  const { job, toml, view, file, analysis, analysisTrial } = await searchParams;
+  const section = typeof view === "string" && isTaskSection(view) ? view : undefined;
+  const linkedAnalysis = typeof analysis === "string" && analysis.length > 0
+    && typeof analysisTrial === "string" && analysisTrial.length > 0;
   return (
     <Workbench
       taskId={id}
       initialJobId={typeof job === "string" ? job : undefined}
       initialTomlOpen={toml === "1"}
-      initialView={typeof view === "string" && isTaskSection(view) ? view : undefined}
+      initialView={linkedAnalysis ? "runs" : section}
       initialFile={typeof file === "string" ? file : undefined}
     />
   );
