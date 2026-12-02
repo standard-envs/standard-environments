@@ -41,7 +41,6 @@ from ge_api.db.tables import (
 )
 from ge_api.services.results import _scrubbed, _TrialCandidate, _TrialEvidence
 from ge_core.models.market import CredentialSource, is_delivery_eligible
-from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.runner import RunStatus
 from ge_core.scrubber import Scrubber
 from ge_worker.ingest import ingest_job_result, ingest_trial_result
@@ -1731,32 +1730,23 @@ async def test_harbor_price_guess_never_becomes_measured_trial_spend(
 
 
 @pytest.mark.parametrize(
-    ("costs", "existing", "reported", "prior_source"),
+    ("costs", "existing", "reported"),
     [
-        ([0.2, None], False, 1.5, None),
-        ([0.2, 0.3], False, 1.5, None),
-        ([0.2, None], True, None, None),
-        ([0.2, None], True, 0, None),
-        ([0.2, None], True, 0.4, None),
-        ([0.2, None], True, 0.4, CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT),
-        ([0.2, None], True, None, CostMeasurementSource.ATIF_FINAL_METRICS),
+        ([0.2, None], False, 1.5),
+        ([0.2, 0.3], False, 1.5),
+        ([0.2, None], True, None),
+        ([0.2, None], True, 0),
+        ([0.2, None], True, 0.4),
     ],
 )
 async def test_recorded_job_cost_survives_retained_trial_aggregation(
-    session, submission, costs, existing, reported, prior_source
+    session, submission, costs, existing, reported
 ):
     """A recorded aggregate is not replaced by missing or smaller trial totals."""
     from ge_core.harbor.trajectory_metrics import summarize_trajectories
 
     if existing:
-        session.add(
-            Job(
-                job_id=submission.job_id,
-                cost_usd=1.5,
-                cost_measurement_source=prior_source,
-                harbor_payload={},
-            )
-        )
+        session.add(Job(job_id=submission.job_id, cost_usd=1.5, harbor_payload={}))
         await session.flush()
     trials = [trial_result(agent_result={"cost_usd": cost}) for cost in costs]
     payload = job_result(trials)
@@ -1781,10 +1771,8 @@ async def test_recorded_job_cost_survives_retained_trial_aggregation(
     )
     job = await session.get(Job, submission.job_id, populate_existing=True)
     assert job.cost_usd == 1.5
-    # A kept earlier cost keeps its source, even none; a reported one is Harbor's.
-    assert job.cost_measurement_source == (
-        prior_source if existing else "harbor_context"
-    )
+    # A kept earlier cost keeps its source (none here); a reported one is Harbor's.
+    assert job.cost_measurement_source == (None if existing else "harbor_context")
     summary = job.harbor_payload["_ge_retained_metrics"]
     assert summary["known_cost_usd"] == 1.5
     assert summary["cost_usd_covered_trajectories"] == 2

@@ -9,7 +9,9 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
+from ge_api.services import results
 from ge_api.services.retained_job_metrics import (
     project_retained_job_metrics,
     summed_cost_source,
@@ -128,6 +130,18 @@ async def test_a_gateway_reading_fills_a_cost_the_harness_left_at_zero() -> None
     assert written == {"cost_usd": 3.0, "cost_measurement_source": _GATEWAY}
 
 
+async def test_a_recorded_job_cost_keeps_its_source_over_the_trials() -> None:
+    """A recorded cost above the trials' sum stays, with the source it was recorded with
+    and not the trials'."""
+    written = await _projected(
+        job_cost=1.5,
+        job_source=_GATEWAY,
+        trials=[(0.2, _HARNESS)],
+    )
+
+    assert written == {"cost_usd": 1.5, "cost_measurement_source": _GATEWAY}
+
+
 async def test_summed_trial_costs_take_their_sources() -> None:
     """With no job-level cost the job sums its trials', and takes their one source."""
     gateway = await _projected(
@@ -143,3 +157,67 @@ async def test_summed_trial_costs_take_their_sources() -> None:
 
     assert gateway == {"cost_usd": 0.75, "cost_measurement_source": _GATEWAY}
     assert mixed == {"cost_usd": 0.75, "cost_measurement_source": _HARNESS}
+
+
+class _Upserted(Exception):
+    """Stops `ingest_job_result` once its job upsert is captured."""
+
+
+async def _upserted(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    previous_source: CostMeasurementSource | None,
+    reported: float | None,
+) -> dict[str, Any]:
+    """The cost columns `ingest_job_result` upserts beside a recorded 1.5, mocked."""
+    previous = SimpleNamespace(
+        cost_usd=1.5,
+        cost_measurement_source=previous_source,
+        judge_cost_usd=None,
+        reported_cost=None,
+        gateway_cost=None,
+    )
+    session = SimpleNamespace(
+        scalar=AsyncMock(return_value=SimpleNamespace()),
+        execute=AsyncMock(
+            side_effect=[SimpleNamespace(one_or_none=lambda: previous), _Upserted()]
+        ),
+    )
+    monkeypatch.setattr(
+        results, "_receipt_replay_outcome", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr(results, "prelock_trial_identities", AsyncMock())
+    stats = {} if reported is None else {"cost_usd": reported}
+    with pytest.raises(_Upserted):
+        await results.ingest_job_result(
+            session,  # type: ignore[arg-type]
+            uuid4(),
+            {"n_total_trials": 2, "stats": stats},
+            _trial_candidates=[],
+        )
+    upsert = session.execute.await_args_list[1].args[0]
+    params = upsert.compile(dialect=postgresql.dialect()).params
+    return {key: params.get(key) for key in ("cost_usd", "cost_measurement_source")}
+
+
+@pytest.mark.parametrize(
+    ("previous_source", "reported", "expected"),
+    [
+        (_GATEWAY, 0.4, {"cost_usd": 1.5, "cost_measurement_source": _GATEWAY}),
+        (_ATIF, None, {"cost_usd": 1.5, "cost_measurement_source": _ATIF}),
+        (_GATEWAY, 2.0, {"cost_usd": 2.0, "cost_measurement_source": _HARNESS}),
+    ],
+)
+async def test_a_kept_job_cost_keeps_its_source(
+    monkeypatch: pytest.MonkeyPatch,
+    previous_source: CostMeasurementSource,
+    reported: float | None,
+    expected: dict[str, Any],
+) -> None:
+    """A smaller or missing reported cost leaves the recorded cost and its source; a
+    larger one replaces both with the harness's."""
+    written = await _upserted(
+        monkeypatch, previous_source=previous_source, reported=reported
+    )
+
+    assert written == expected
