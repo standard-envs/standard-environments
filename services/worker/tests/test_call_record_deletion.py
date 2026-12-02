@@ -451,6 +451,35 @@ async def test_post_commit_requeues_a_manual_deletion_after_a_late_notice() -> N
     )
 
 
+async def test_post_commit_requeues_any_deletion_for_a_timeless_notice() -> None:
+    """A notice with no creation time is indexed under any cutoff, so every deletion
+    request of its owner is marked pending, whatever its cutoff."""
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.dialects import postgresql
+
+    from ge_worker.batch_events import CallRecordNotice, queue_tombstoned_records
+
+    session = Mock()
+    session.scalars = AsyncMock(return_value=[])
+    session.execute = AsyncMock()
+    notice = CallRecordNotice(
+        "users/owner/sessions/a/call.json.gz", (("user_id", "owner"),), 10, None
+    )
+    await queue_tombstoned_records(session, {notice})
+    [update] = [
+        str(
+            call.args[0].compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+        ).lower()
+        for call in session.execute.await_args_list
+        if "update gateway_call_deletions" in str(call.args[0]).lower()
+    ]
+    assert "user_id = 'owner'" in update
+    assert "cutoff" not in update and "account_deleted" not in update
+
+
 def test_expired_notice_can_be_indexed_for_cleanup() -> None:
     """An expired or timeless notice stays indexed until cleanup settles it: a time is
     compared only with a deletion request's cutoff, and a missing one is not refused."""
