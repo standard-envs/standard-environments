@@ -64,11 +64,13 @@ function qualifiesAfter(after: string): boolean {
       /\b(?:it|the reference(?: solution)?)\b/gi,
     )) {
       const tail = clause.slice(subject.index + subject[0].length);
+      if (/(?:does not|doesn't|no longer|never)\s+fail/i.test(tail)) return true;
       const verb = /\b(?:passes|succeeds|works)\b/i.exec(tail);
-      if (
-        verb &&
-        !/(?:\b(?:never|not)\b|n't)/i.test(tail.slice(0, verb.index))
-      ) {
+      if (!verb) continue;
+      const before = tail.slice(0, verb.index);
+      const afterVerb = tail.slice(verb.index + verb[0].length);
+      if (!/(?:\b(?:never|not)\b|n't|no longer)/i.test(before) &&
+          !/^\s*(?:no|not|nothing|zero)\b/i.test(afterVerb)) {
         return true;
       }
     }
