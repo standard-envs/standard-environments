@@ -156,9 +156,6 @@ export function CampaignBoard({
   const queryClient = useQueryClient();
   const replica = useZeroReadClient();
   const liveCampaign = useZeroCampaign(campaignId, true);
-  // Only the detail query carries the viewer row; a bare row is the old status overlay,
-  // and a campaign written by an old API process has no row yet, so REST still answers.
-  const zeroDetail = liveCampaign && "campaignId" in liveCampaign && Array.isArray(liveCampaign.viewers) && liveCampaign.viewers.length > 0 ? liveCampaign : undefined;
   const liveTiles = useZeroCampaignTasks(campaignId, true);
   const liveComparison = useZeroCampaignComparison(campaignId, true);
   const live = Array.isArray(liveTiles);
@@ -179,9 +176,13 @@ export function CampaignBoard({
   if (!sameBoard || markers.some((marker, index) => marker !== authorization.markers[index])) {
     setAuthorization({ userId: identity.userId, campaignId, markers, sequence, withdrawn });
   }
+  // A withdrawal must use REST, so the replica detail cannot hide the access error.
+  const zeroDetail = revoked === undefined && liveCampaign && "campaignId" in liveCampaign && Array.isArray(liveCampaign.viewers) ? liveCampaign : undefined;
+  // A viewer row absent (a non-contributor, or a campaign an old API wrote) needs REST
+  // for the viewer's own facts, but the campaign and tile facts still come from Zero.
+  const needsViewerFacts = zeroDetail !== undefined && zeroDetail.viewers?.length === 0;
   // A new key starts a fresh authorized read even when the old key has a request in flight.
-  // A withdrawal must still reach REST, even when the replica detail is cached.
-  const stored = useCampaign(identity.userId, campaignId, revoked, zeroDetail === undefined || revoked !== undefined);
+  const stored = useCampaign(identity.userId, campaignId, revoked, zeroDetail === undefined || needsViewerFacts);
   const { refetch: reread } = stored;
   const reauthorizing = revoked !== undefined && stored.data === undefined;
   const retriedAuthorization = useRef<string>(undefined);
@@ -246,7 +247,7 @@ export function CampaignBoard({
   const joining = moving || started !== null;
 
   // A board with no tiles has nothing true to say, so a failed read replaces it whole.
-  const failure = (zeroDetail ? null : stored.error) ?? (tilesLoaded ? null : storedTiles.error);
+  const failure = (zeroDetail && !needsViewerFacts ? null : stored.error) ?? (tilesLoaded ? null : storedTiles.error);
   useMarkContent(!failure && !!base && !reauthorizing && tilesLoaded);
   if (failure) {
     return <p role="alert" className="p-5 font-mono text-[11.5px] text-err">{failure.message}</p>;
@@ -286,7 +287,7 @@ export function CampaignBoard({
         title={campaignBenchmarkName(campaign)}
         meta={<CampaignStatusChip status={status} />}
         actions={
-          viewerCanEnd && isLive && (zeroDetail !== undefined || stored.data?.status === status) ? (
+          viewerCanEnd && isLive && ((zeroDetail !== undefined && !needsViewerFacts) || stored.data?.status === status) ? (
             <EndCampaignAction campaignId={campaignId} filling={filling} onEnded={refresh} />
           ) : undefined
         }

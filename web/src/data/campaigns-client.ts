@@ -49,7 +49,7 @@ const CAMPAIGN_TASK_PAGE = 1000;
 /** A stored time as the replica carries it, so one tile type serves both reads. */
 const timeSchema = z.string().datetime({ offset: true }).transform((value) => Date.parse(value));
 
-const setupWireSchema = z.object({
+export const setupWireSchema = z.object({
   harness: z.string(),
   harness_version: z.string().nullable(),
   provider: z.string(),
@@ -297,20 +297,9 @@ async function campaignReply(response: Response): Promise<unknown> {
   throw launchRequestError(payload, response.status, "Campaign");
 }
 
-/** The stored setup in the app's names, from REST or the replica's same JSON. */
-type CampaignSetupWire = {
-  harness: string;
-  harness_version: string | null;
-  provider: string;
-  model: string;
-  reasoning_effort?: string | null;
-  options?: Record<string, string>;
-  n_attempts: number;
-  judge?: Record<string, string>;
-  lane: string;
-};
+type CampaignSetupWire = z.infer<typeof setupWireSchema>;
 
-/** Convert a stored setup from either read to the app's names. */
+/** Convert a parsed setup from either read to the app's names. */
 export function campaignSetupFromWire(setup: CampaignSetupWire | null | undefined): Campaign["setup"] {
   if (!setup) return null;
   return {

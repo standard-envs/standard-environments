@@ -49,3 +49,10 @@ it("maps the replica's snake-case setup to the campaign setup shape", /** The jo
   expect(campaign.viewerRef).toBe("my-ref");
   expect(campaign.viewerGroupIds).toEqual(["g1"]);
 });
+
+it("drops a replica setup that is not the REST shape", /** A malformed row cannot make a partial setting. */ () => {
+  const identity: Identity = { userId: "alice", displayName: "Alice", role: "contributor", canReview: false };
+  const campaign = campaignFromZeroDetail({ ...zeroRow(), dataset: null, benchmark: null, viewers: [], setup: { harness: "codex" } } as never, identity);
+
+  expect(campaign.setup).toBeNull();
+});

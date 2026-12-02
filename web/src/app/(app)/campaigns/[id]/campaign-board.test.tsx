@@ -508,6 +508,20 @@ describe("a filling campaign", () => {
     expect(campaignsApi.fetchCampaign).not.toHaveBeenCalled();
   });
 
+  it("keeps the replica's campaign facts when the viewer row is missing", /** REST only supplies the viewer facts of a non-contributor. */ async () => {
+    zero.campaign = {
+      ...campaign({ status: "open" }),
+      model: "zero-model",
+      dataset: { datasetId: campaign().datasetId, name: "from-zero", org: "mercor" },
+      starterMayEnd: false,
+      viewers: [],
+    };
+    renderBoard(campaign({ status: "open", model: "rest-model" }), []);
+
+    expect(await screen.findByText(/zero-model/)).toBeInTheDocument();
+    await waitFor(() => expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(1));
+  });
+
   it("shows a participant no end control from the replica row", /** Only the starter or an admin may end it. */ async () => {
     zero.campaign = {
       ...campaign({ status: "open" }),

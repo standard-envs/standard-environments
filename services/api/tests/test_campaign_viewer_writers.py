@@ -83,6 +83,7 @@ async def test_cancel_run_group_rewrites_the_starter_then_the_viewer(monkeypatch
     session = AsyncMock()
     session.scalar.return_value = group
     monkeypatch.setattr(run_groups, "can_read_run_group", lambda *_: True)
+    monkeypatch.setattr(run_groups, "lock_campaigns", AsyncMock())
     monkeypatch.setattr(run_groups, "request_group_cancel", AsyncMock())
     starter = AsyncMock()
     viewer = AsyncMock()
@@ -129,7 +130,7 @@ async def test_status_recount_uses_the_shared_starter_predicate(monkeypatch) -> 
     rows.all.return_value = [(False, CAMPAIGN, "open", None)]
     session = AsyncMock()
     session.execute.side_effect = [rows, None]
-    predicate = Mock(return_value=sa.false())
+    predicate = Mock(return_value=sa.literal_column("other_contributor"))
     monkeypatch.setattr(campaigns, "someone_else_in", predicate)
     monkeypatch.setattr(score_projection, "project_before_locks", AsyncMock())
     monkeypatch.setattr(campaign_cells, "lock_campaigns", AsyncMock())
@@ -138,4 +139,9 @@ async def test_status_recount_uses_the_shared_starter_predicate(monkeypatch) -> 
 
     predicate.assert_called_once()
     statement = session.execute.await_args_list[1].args[0]
-    assert "starter_may_end" in str(statement)
+    sql = str(statement.compile(compile_kwargs={"literal_binds": True}))
+    assert "starter_may_end=CASE" in sql
+    assert "campaigns.status = 'filling'" in sql
+    assert "campaigns.status = 'open'" in sql
+    assert "NOT other_contributor" in sql
+    assert "ELSE false END" in sql

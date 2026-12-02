@@ -6,6 +6,7 @@ import {
   CampaignDuplicateError,
   CampaignRangeError,
   campaignSetupFromWire,
+  setupWireSchema,
   fetchCampaign,
   fetchCampaignComparison,
   fetchCampaigns,
@@ -86,12 +87,13 @@ export function useCampaign(userId: string, campaignId: string, revocation?: str
 export function campaignFromZeroDetail(row: ZeroCampaignDetail, identity: Identity): Campaign {
   const { dataset, benchmark: custom, viewers, ...campaign } = row;
   const viewer = viewers?.[0];
+  const setup = setupWireSchema.nullable().safeParse(row.setup);
   const live = row.status === "filling" || row.status === "open";
   return {
     ...campaign,
     benchmark: dataset?.name ?? custom?.name ?? "",
     benchmarkOrg: dataset?.org ?? null,
-    setup: campaignSetupFromWire(row.setup as Parameters<typeof campaignSetupFromWire>[0]),
+    setup: setup.success ? campaignSetupFromWire(setup.data) : null,
     viewerRef: viewer?.contributorRef ?? null,
     viewerGroupIds: viewer?.groupIds ?? [],
     viewerCanEnd: capabilitiesFor(identity).isAdmin || (!!viewer?.isStarter && row.starterMayEnd === true && live),
