@@ -626,7 +626,9 @@ gate invocation reuses its completion path.
 `contracts-terraform` runs `init -backend=false` and `test` in each root
 `infra/terraform-roots.toml` names with a `tests/` folder, in registry order, as
 `scripts/terraform_roots.py tested` lists them; an empty list exits red, so the target cannot
-pass by testing nothing. The selector adds it for a `.tf`, `.tf.json`, `.tftest.hcl`,
+pass by testing nothing. The shared hook also runs this recipe in older pushed trees, so it
+calls the script beside its own Makefile with `--repo .`, and a tree with no registry tests
+nothing. The selector adds it for a `.tf`, `.tf.json`, `.tftest.hcl`,
 `.tftest.json`, `.tfvars`, `.tfvars.json` or `.terraform.lock.hcl` file under `infra/`, for the
 registry and that script, and for the mise pin.
 
