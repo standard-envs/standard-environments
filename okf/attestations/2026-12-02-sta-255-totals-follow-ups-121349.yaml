@@ -1,0 +1,13 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-255-totals-follow-ups"
+  at: "2026-12-02T14:18:47.209246Z"
+  kind: reread
+  status: pass
+  method: "Reread the 'Leaderboard totals' section against leaderboard_totals.py (with_creators, stored_owners, store_owner_totals, store_task_totals, unstore_new_creator, _store_whole, store_new_creators, backfill_task_totals), dataset_groups.create_dataset_group, leaderboard_model_groups.write_model_settings and analyze_stats.rebuild_dataset/_rebuild_creator_totals; reread the rebuild timing line's field list against pass_timing.Phase. The rest of the note was not reread."
+  details: "Added the STA-255 paragraph (a first custom group or setup unstores its creator in the save; the dataset rebuild's totals step stores unstored creators whole after commit) and totals_ms in the rebuild line's fields."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-255-totals-follow-ups"
+  at: "2026-12-02T14:18:48.595025Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md changed. Searched campaigns.md for totals, creator, rebuild_dataset, pass_lap and _ms fields: its one analyze-board.md reference is round completion on a Standard saved group, which this change does not touch. The note was not reread."
