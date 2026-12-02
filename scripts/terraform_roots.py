@@ -9,8 +9,8 @@ import posixpath
 import re
 import sys
 import tomllib
-from collections.abc import Iterator
-from itertools import chain
+from collections.abc import Iterable, Iterator
+from itertools import chain, takewhile
 from pathlib import Path
 from typing import Any
 
@@ -36,8 +36,11 @@ LITERAL = re.compile(r'"\$\{path\.module\}/([^"$%\\]+)"')
 ARGUMENT_END = re.compile(r"\s*[,)]")
 #: A heredoc's opening `<<MARKER` or `<<-MARKER`, its template body starting next line.
 HEREDOC = re.compile(r"<<-?([A-Za-z_][\w-]*)\n")
-#: A JSON string token, with the `:` after it when it is an object key.
-JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"(\s*:)?')
+#: A JSON string token, key or value: an expression object's keys are templates too.
+JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
+#: A fileset's literal pattern after its path. A `[class]` or `{a,b}` set is left out,
+#: as Python's glob reads it differently, so the link check walks the whole folder.
+PATTERN = re.compile(r'\s*,\s*"(?!/)([^"$%\\\[\]{}]+)"\s*\)')
 #: Where `terraform test` finds a root's test files: the root itself and its tests/.
 TEST_FILES = (
     "*.tftest.hcl",
@@ -112,9 +115,9 @@ def _code(text: str, template: bool = False) -> str:
 
 def _read_calls(
     folder: Path, repo: Path, tests: bool = False
-) -> Iterator[tuple[str, str | None]]:
+) -> Iterator[tuple[str, str | None, str | None]]:
     """Each read Terraform evaluates in *folder*'s .tf, .tf.json and (with *tests*) test
-    files, as its `file:line` and the repo path read, or None when it is not literal."""
+    files: its `file:line`, the repo path read or None, and a fileset's pattern."""
     base = folder.relative_to(repo).as_posix()
     kinds = ("*.tf", "*.tf.json", *(TEST_FILES if tests else ()))
     for tf in sorted(path for kind in kinds for path in folder.glob(kind)):
@@ -134,41 +137,53 @@ def _read_calls(
                 if literal and not ARGUMENT_END.match(code, literal.end()):
                     literal = None
                 read = posixpath.normpath(f"{base}/{literal[1]}") if literal else None
-                yield f"{tf.relative_to(repo).as_posix()}:{line}", read
+                glob = PATTERN.match(source, literal.end()) if literal else None
+                pattern = glob[1] if glob and call[1] == "fileset" else None
+                yield f"{tf.relative_to(repo).as_posix()}:{line}", read, pattern
                 if call[1] == "templatefile" and read and (repo / read).is_file():
                     yield from _template_reads(repo, read)
 
 
 def _evaluated(path: Path, text: str) -> Iterator[tuple[int, str, bool]]:
     """*path*'s evaluated text as (offset, source, is a template): a native file whole,
-    or each JSON string value decoded, since an escaped quote would hide a call."""
+    or each JSON string decoded, keys too, since an escaped quote would hide a call."""
     if path.suffix != ".json":
         yield 0, text, False
         return
     for token in JSON_STRING.finditer(text):
-        if token[1] is None:
-            # A string JSON cannot decode is skipped: Terraform refuses the file anyway.
-            try:
-                yield token.start(), json.loads(token[0]), True
-            except ValueError:
-                continue
+        # A string JSON cannot decode is skipped: Terraform refuses the file anyway.
+        try:
+            yield token.start(), json.loads(token[0]), True
+        except ValueError:
+            continue
 
 
-def _through_link(repo: Path, read: str) -> bool:
-    """Whether *read*, a file below it or a folder on its path is a symlink. The
-    selection matches changed paths at or below *read*, so it misses the target's."""
-    on_path = (repo / read, *(repo / part for part in Path(read).parents[:-1]))
-    below = (repo / read).rglob("*") if (repo / read).is_dir() else ()
+def _through_link(repo: Path, read: str, pattern: str | None = None) -> bool:
+    """Whether *read*, a folder on its path or a file below it (one *pattern* selects,
+    if given) is or passes through a symlink, whose target the selection misses."""
+    folder = repo / read
+    on_path = (folder, *(repo / part for part in Path(read).parents[:-1]))
+    below: Iterable[Path]
+    if not folder.is_dir():
+        below = ()
+    elif pattern is None:
+        below = folder.rglob("*")
+    else:
+        below = chain.from_iterable(
+            takewhile(folder.__ne__, (match, *match.parents))
+            for match in folder.glob(pattern, recurse_symlinks=True)
+            if match.is_file()
+        )
     return any(path.is_symlink() for path in chain(on_path, below))
 
 
-def _template_reads(repo: Path, template: str) -> Iterator[tuple[str, None]]:
+def _template_reads(repo: Path, template: str) -> Iterator[tuple[str, None, None]]:
     """Each read in a templatefile *template*'s interpolations, as its `file:line`; no
     `${path.module}` anchors a path there, so the selection cannot follow one."""
     text = (repo / template).read_text()
     for call in READ_CALL.finditer(_code(text, template=True)):
         line = text.count("\n", 0, call.start()) + 1
-        yield f"{template}:{line}", None
+        yield f"{template}:{line}", None, None
 
 
 def _one_root(job: str, count: int) -> str:
@@ -221,13 +236,15 @@ def problems(repo: Path = REPO_ROOT) -> list[str]:
         if not f"{path}/".startswith(GATEWAY)
     ]
     for entry in roots:
-        for where, read in _read_calls(repo / entry.get("path", ""), repo, True):
+        for where, read, pattern in _read_calls(
+            repo / entry.get("path", ""), repo, True
+        ):
             if read is None:
                 found.append(
                     f'{where} reads a path other than "${{path.module}}/<literal>",'
                     " which the pre-push selection cannot follow"
                 )
-            elif _through_link(repo, read):
+            elif _through_link(repo, read, pattern):
                 found.append(
                     f"{where} reads {read} through a symlink, which the pre-push"
                     " selection does not follow"
@@ -236,7 +253,7 @@ def problems(repo: Path = REPO_ROOT) -> list[str]:
         found += [
             f"{where} reads a file from a module, which the pre-push selection does not"
             " follow"
-            for where, _ in _read_calls(repo / entry.get("path", ""), repo)
+            for where, _, _ in _read_calls(repo / entry.get("path", ""), repo)
         ]
     return found
 
@@ -271,7 +288,7 @@ def reads(repo: Path = REPO_ROOT) -> list[str]:
         {
             read
             for root in tested(repo)
-            for _, read in _read_calls(repo / root, repo, tests=True)
+            for _, read, _ in _read_calls(repo / root, repo, tests=True)
             if read is not None
         }
     )

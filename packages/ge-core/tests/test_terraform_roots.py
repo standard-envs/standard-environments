@@ -315,6 +315,11 @@ UNFOLLOWED = (
             'locals {\n  x = file("${path.module}/data/" + var.name)\n}\n',
             UNFOLLOWED.format("infra/app/reads.tf:2"),
         ),
+        (
+            "infra/app/main.tf.json",
+            '{"locals": {"m": {"${file(var.p)}": 1}}}\n',
+            UNFOLLOWED.format("infra/app/main.tf.json:1"),
+        ),
     ],
     ids=[
         "variable",
@@ -327,6 +332,7 @@ UNFOLLOWED = (
         "test-json",
         "root-test-json",
         "suffix",
+        "json-key",
     ],
 )
 def test_a_read_the_selection_cannot_follow_is_refused(
@@ -365,6 +371,33 @@ def test_a_read_through_a_symlink_is_refused(
         f"infra/app/reads.tf:2 reads infra/app/{read} through a symlink, which the"
         " pre-push selection does not follow"
     ]
+
+
+@pytest.mark.parametrize(
+    ("pattern", "link", "target", "refused"),
+    [
+        ("*.json", "notes.txt", "shared/a.sh", False),
+        ("*.json", "b.json", "shared/a.json", True),
+        ("**/*.json", "sub", "shared", True),
+        ("{a,b}.txt", "notes.md", "shared/a.sh", True),
+    ],
+    ids=["unselected", "selected", "selected-below-a-linked-folder", "brace-set"],
+)
+def test_a_fileset_refuses_only_links_its_pattern_selects(
+    tmp_path: Path, pattern: str, link: str, target: str, refused: bool
+) -> None:
+    """A literal fileset pattern limits the link check to the files it selects; a
+    `{a,b}` set, which Python's glob reads differently, checks the whole folder."""
+    call = f'fileset("${{path.module}}/conf", "{pattern}")'
+    repo = _repo(tmp_path, **{"infra/app/reads.tf": f"locals {{\n  x = {call}\n}}\n"})
+    _write(repo, {"infra/app/conf/a.json": "", "shared/a.sh": "", "shared/a.json": ""})
+    os.symlink(repo / target, repo / "infra/app/conf" / link)
+
+    refusal = (
+        "infra/app/reads.tf:2 reads infra/app/conf through a symlink, which the"
+        " pre-push selection does not follow"
+    )
+    assert _roots().problems(repo) == ([refusal] if refused else [])
 
 
 @pytest.mark.parametrize(

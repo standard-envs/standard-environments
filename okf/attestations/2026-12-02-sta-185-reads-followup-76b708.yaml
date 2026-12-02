@@ -12,3 +12,10 @@
   status: pass
   method: "Reread the contracts-terraform section (from its first paragraph to the TMPDIR paragraph) against scripts/terraform_roots.py (tested, TEST_FILES, reads, _read_calls, _evaluated, _through_link, problems), scripts/run_touched_tests.py (_terraform_read_changed, contract_targets) and the Makefile recipe; the rest of the runbook was not reread."
   details: "A root counts as tested with a test file beside its .tf files or in tests/; an undecodable JSON string is skipped; a tree whose reads cannot be listed selects contracts-terraform."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-185-reads-followup"
+  at: "2026-12-02T10:26:28.340111Z"
+  kind: reread
+  status: pass
+  method: "Reread the reads paragraph (from 'It also adds it for each file a tested root reads' to 'A tree whose reads cannot be listed') against scripts/terraform_roots.py (JSON_STRING, PATTERN, _read_calls, _evaluated, _through_link, problems, reads); the rest of the runbook was not reread."
+  details: "JSON object keys are decoded and read as templates like values; a fileset with a literal pattern refuses only links among the files that pattern selects, while a [class] or {a,b} pattern or a non-literal one checks the whole folder; the link check stops at the first link."
