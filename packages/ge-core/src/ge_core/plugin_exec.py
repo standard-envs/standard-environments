@@ -669,6 +669,7 @@ class _StreamMaskBuffer:
     block, or an unsplit cut past `TRACE_HOLD`) and emit masked pieces."""
 
     def __init__(self, mask: Callable[[str, Sequence[str]], str]) -> None:
+        """Initialize the masker with *mask* and an empty hold buffer."""
         self._mask = mask
         self._carry = ""
         # A held carry is looked at again at a newline or once it grew by the hold.
@@ -1791,7 +1792,7 @@ async def _run_role(
         and listing.signin_file is not None
         else None
     )
-    cached_stat: tuple[int, int, int, int] | None = None
+    cached_stat: tuple[int, int, int, int, int] | None = None
     cached_material: tuple[str, ...] = pre_material
 
     def _current_material() -> tuple[str, ...]:
@@ -1803,7 +1804,13 @@ async def _run_role(
             info = signin_path.lstat()
         except OSError:
             return cached_material
-        key = (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size)
+        key = (
+            info.st_dev,
+            info.st_ino,
+            info.st_mtime_ns,
+            info.st_ctime_ns,
+            info.st_size,
+        )
         if key == cached_stat:
             return cached_material
         current = rotated_signin(listing, home, signin)

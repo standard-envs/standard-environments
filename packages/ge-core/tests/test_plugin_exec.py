@@ -3206,7 +3206,7 @@ async def test_live_relay_streams_role_output_while_running(
         for _ in range(100):
             steps, _ = await reader.steps("default", after_sequence=0, after_step=0)
             err_steps, _ = await reader.steps(
-                "default-stderr", after_sequence=0, after_step=0
+                "default.stderr", after_sequence=0, after_step=0
             )
             if steps and err_steps:
                 break
@@ -3486,7 +3486,7 @@ async def test_live_relay_does_not_leak_a_credential_split_across_stderr_writes(
     )
     assert result.exit_code == 0
     reader = LiveRelayReader(store, prefix=plugin_live_prefix(order.analysis_id))
-    steps, _ = await reader.steps("default-stderr", after_sequence=0, after_step=0)
+    steps, _ = await reader.steps("default.stderr", after_sequence=0, after_step=0)
     joined = json.dumps(steps)
     assert "sk-split-" not in joined and "token-9999" not in joined
     assert "prefix [redacted:" in joined
@@ -3523,15 +3523,18 @@ async def test_live_relay_exits_promptly_when_a_descendant_keeps_pipes_open(
     launcher = _fake_sandbox(tmp_path)
     order = _order(skill, CredentialKind.SIGNIN)
     try:
-        result = await run_plugin(
-            order,
-            found=short_found,
-            storage=storage,
-            secret=SIGNED_IN,
-            work=tmp_path / "work",
-            binary=binary,
-            launcher=launcher,
-            traces=store,
+        result = await asyncio.wait_for(
+            run_plugin(
+                order,
+                found=short_found,
+                storage=storage,
+                secret=SIGNED_IN,
+                work=tmp_path / "work",
+                binary=binary,
+                launcher=launcher,
+                traces=store,
+            ),
+            timeout=5.0,
         )
         assert result.exit_code == 0
     finally:

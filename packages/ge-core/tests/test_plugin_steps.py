@@ -1366,7 +1366,7 @@ async def test_a_served_key_printed_live_is_masked_in_the_live_relay(
     reader = LiveRelayReader(store, prefix=plugin_live_prefix(analysis_id))
     assert "first" in await reader.trials()
     stdout_steps, _ = await reader.steps("first", after_sequence=0, after_step=0)
-    stderr_steps, _ = await reader.steps("first-stderr", after_sequence=0, after_step=0)
+    stderr_steps, _ = await reader.steps("first.stderr", after_sequence=0, after_step=0)
     out_text = json.dumps(stdout_steps)
     err_text = json.dumps(stderr_steps)
     assert "reviewer key" in out_text and "gw-key-reviewer" not in out_text

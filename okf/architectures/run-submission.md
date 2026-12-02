@@ -3379,7 +3379,7 @@ The import records that store's scope beside its private snapshot digest; the co
   `omitted_unrecorded`, and a regrade still reads every file. Its named objects sit beside each other under `plugin-runs/<analysis_id>/`: the
   result document `result.json` (`plugin_exec.result_name`), the run's live role stream under
   `live/` (`live_relay.plugin_live_prefix`: append-only `<role>/batches/NNNNNNNN.jsonl`,
-  `<role>-stderr/batches/NNNNNNNN.jsonl`, one-shot `meta.json`, and `-trials/<channel>` discovery
+  `<role>.stderr/batches/NNNNNNNN.jsonl`, one-shot `meta.json`, and `-trials/<channel>` discovery
   markers, written create-only while each role runs with no overwrites to match
   `roles/storage.objectCreator`), and the run's final traces under
   `traces/` (`plugin_exec.trace_name`; a plugin with several roles keeps each role's under

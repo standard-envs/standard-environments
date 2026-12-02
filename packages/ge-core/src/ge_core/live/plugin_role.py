@@ -47,12 +47,12 @@ def open_private(path: Path) -> IO[bytes]:
 def prepare_role_live(
     work: Path, *, role: str, agent: str, model: str
 ) -> tuple[Path, Path, Path]:
-    """Create a 0700 live-relay tree holding `<role>` stdout and `<role>-stderr`."""
+    """Create a 0700 live-relay tree holding `<role>` stdout and `<role>.stderr`."""
     live_root = Path(tempfile.mkdtemp(prefix="ge-plugin-live-", dir=work))
     try:
         live_stdout = _prepare_live_channel(live_root, role, agent, model)
         live_stderr = _prepare_live_channel(
-            live_root, f"{role}-stderr", "stderr", model
+            live_root, f"{role}.stderr", "stderr", model
         )
     except Exception:
         shutil.rmtree(live_root, ignore_errors=True)
