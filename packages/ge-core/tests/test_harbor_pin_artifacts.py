@@ -680,6 +680,7 @@ async def test_the_pin_streams_a_docker_folder_into_the_host_with_no_archive(
 ) -> None:
     """A Docker folder download pipes `tar cf -` from the container into the host, so
     neither disk holds an archive copy of it (#115, the full boot disk of STA-170)."""
+    from harbor.constants import MAIN_SERVICE_NAME
     from harbor.environments.base import ExecResult
     from harbor.environments.docker.docker import DockerEnvironment
     from harbor.models.task.config import EnvironmentConfig
@@ -724,7 +725,11 @@ async def test_the_pin_streams_a_docker_folder_into_the_host_with_no_archive(
 
     assert (tmp_path / "out" / "keep.txt").read_text() == "kept"
     assert not (tmp_path / "out" / "node_modules").exists()
-    assert commands[0][commands[0].index("tar") :][:3] == ["tar", "cf", "-"]
+    command = commands[0]
+    tar = command.index("tar")
+    assert command[0] == "exec" and "-T" in command[:tar]
+    assert command[tar - 1] == MAIN_SERVICE_NAME
+    assert command[tar : tar + 3] == ["tar", "cf", "-"]
     archive_path.assert_not_awaited()
 
 
