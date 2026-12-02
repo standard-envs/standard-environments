@@ -54,7 +54,7 @@ Run only the checks that exercise the surfaces changed in your diff (from the re
   ```
 - When `services/api/src/ge_api/docs_seed*` or API docs services change (plus the cross-surface `DOCS_TARGETS` registry test when seed `targets` bindings change; `tsc` is not needed for JSON-only edits):
   ```bash
-  GE_API_TEST_DATABASE_URL="postgresql+asyncpg://ge:ge@localhost:5432/ge_test_<ticket>" python3 scripts/suite_lock.py -- uv run pytest services/api/tests/test_docs_seed.py
+  python3 scripts/suite_lock.py -- uv run pytest services/api/tests/test_docs_seed_content.py services/api/tests/test_call_models_guide.py services/api/tests/test_owner_keys_copy.py
   python3 scripts/suite_lock.py -- bash -c 'cd web && npm exec -- vitest run src/lib/docs-context.test.tsx -t "connects seeded guide targets to registered DOCS_TARGETS"'
   ```
 

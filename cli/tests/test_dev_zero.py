@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import fcntl
 import importlib.util
@@ -13,11 +12,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-import asyncpg
 import pytest
 from pydantic import SecretStr
-
-from ge_api import testing
 
 LOCAL = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_eq_03"
 LOGIN = "ge-dev-zero@example.iam"
@@ -889,59 +885,3 @@ def test_the_start_command_hands_start_the_stacks_port(
 
     values = {"database_url": LOCAL, "web_port": web_port}
     assert seen == [(dev_zero.ROOT, {**values, "signing_secret": SECRET})]
-
-
-@pytest.mark.parametrize("login_is_the_user", [True, False], ids=["exists", "missing"])
-def test_the_server_read_maps_each_catalog_column_and_closes_its_connection(
-    monkeypatch: pytest.MonkeyPatch, login_is_the_user: bool
-) -> None:
-    """Review finding (2026-11-16): every start test injects `read_server`, so its
-    catalog query never ran; this reads a loopback `ge_test` database."""
-    dev_zero = _load_dev_zero()
-    url = testing.test_database_url()
-    testing.ensure_database(url)
-    upstream = dev_zero.upstream_url(url)
-    connect = dev_zero.asyncpg.connect
-    opened: list[asyncpg.Connection] = []
-
-    async def recording(dsn: str) -> asyncpg.Connection:
-        """Open the real connection and keep it."""
-        opened.append(await connect(dsn))
-        return opened[-1]
-
-    async def server() -> tuple[str, str, bool, bool, int]:
-        """Read each expected fact from the server with a query of its own."""
-        connection = await connect(upstream)
-        try:
-            user = await connection.fetchval("SELECT current_user")
-            role = await connection.fetchrow(
-                "SELECT rolreplication, rolsuper FROM pg_roles WHERE rolname = $1", user
-            )
-            wal_level = await connection.fetchval("SHOW wal_level")
-            version = int(await connection.fetchval("SHOW server_version_num"))
-        finally:
-            await connection.close()
-        return wal_level, user, role["rolreplication"], role["rolsuper"], version
-
-    wal_level, user, replicates, superuser, version = asyncio.run(server())
-    login = user if login_is_the_user else f"ge-no-such-login-{os.getpid()}"
-    monkeypatch.setattr(
-        dev_zero.zero_publication,
-        "load_document",
-        lambda: {"zero_server_db_login": login},
-    )
-    monkeypatch.setattr(dev_zero.asyncpg, "connect", recording)
-
-    facts = dev_zero.read_server(upstream)
-
-    assert facts == dev_zero.ServerFacts(
-        wal_level=wal_level,
-        user=user,
-        user_replicates=replicates,
-        superuser=superuser,
-        login=login,
-        login_exists=login_is_the_user,
-        major=version // 10000,
-    )
-    [connection] = opened
-    assert connection.is_closed()

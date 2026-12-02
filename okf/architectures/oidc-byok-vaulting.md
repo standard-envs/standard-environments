@@ -41,7 +41,6 @@ covers:
   - "packages/ge-core/src/ge_core/gcp_batch/credentials.py"
   - "services/api/src/ge_api/services/credential*.py"
   - "services/api/src/ge_api/cli.py"
-  - "services/api/tests/test_credentials.py"
   - "services/api/src/ge_api/db/tables/credentials.py"
   - "web/src/modules/credential-vault/manifest.ts"
   - "web/src/modules/credential-vault/module.tsx"

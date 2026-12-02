@@ -321,12 +321,11 @@ matched before. Since 2026-11-27 it also fails when an API test that calls `load
 names the manifest or a guide (from `docs_seed` on) is not selected by an edit to that file. A
 Python test outside `services/api/tests` that reads a guide is not checked, so a test edit in
 another package does not run the guard's `tools` shard (`test_ci_gate.py`). Before then, an
-edit to a guide alone ran none of its Python checks. The four tests that load every guide
+edit to a guide alone ran none of its Python checks. The three tests that load every guide
 (`GUIDE_READERS`) now run from one `SHARED_GUARD_INPUTS` row matching the manifest and
-`docs_seed/*.json` (`GUIDE_FILES`), and `test_credentials.py` spells its guide's path whole. `test_docs_seed.py`'s row also matches `docs_seed/media/*`, since it
-serves every file there through `SEED_MEDIA` without naming it, each video from the video route and
-each image from the image route; before, a video edit ran none of the tests that play it, and the
-test played only the first `.mp4`. A guard row selects its test but, as for source files, does not take
+`docs_seed/*.json` (`GUIDE_FILES`). STA-107 deleted `test_credentials.py`, which spelled its
+guide's path whole, and `test_docs_seed.py`, whose row also matched `docs_seed/media/*`, so an
+edit to a guide video or image now selects no test. A guard row selects its test but, as for source files, does not take
 the path off the hook's `no test surface` line. Only the file's own folder counts,
 not a folder above it, so `docs_seed/sub/x.json` would select a test naming `docs_seed/sub/` and not
 one naming `docs_seed/`. Naming another file in that folder is not a match, and a comment that ends a line on a folder path selects its test too, which only runs
@@ -517,12 +516,11 @@ and two accounts on one server never share one. The gate ignores the caller's da
 a plain pytest run still uses it. `slot_environment` in `scripts/suite_lock.py` sets
 both variables for every slot holder: the push gate, `merge_check` and the
 `suite_lock.py --` wrapper. A run that holds no slot keeps its own database.
-Each slot-backed pytest run recreates its worker database when first requested;
-`migrated_database` migrates it from empty when needed. The older `ge_test_gw<n>`
-databases are left in place and no longer used by a gate. API and worker conftests
-register the same `ge_api.testing.database_url` fixture separately; the pytest run
-records each URL in its config stash only after successful recreation, so switching
-between suites cannot drop a database a prior suite already migrated.
+No pytest suite creates that database any more: STA-107 removed the `database_url`,
+`migrated_database` and `session` fixtures with every test that used them, so the URL
+is only a name. The Zero suite is the one gate step that still builds a database: a
+temporary migrated copy, dropped when it ends, cloned from one `_tpl_` template per
+slot name that `migrated_template` replaces when the migrations change.
 
 Pushes in one clone queue on a kernel lock through `scripts/suite_lock.py` on Mac and Linux. A contended push prints one waiting message and blocks without polling; it keeps its collected outbound SHA, which the classifier rechecks after admission. A waiter checks its parent once after admission and skips execution if that hook has exited. A gate already verifying retains the lock if its hook shell exits. Updated hooks serialize on `ge-prepush.lock.queue` in the clone git directory, then acquire `ge-prepush.lock` for compatibility with an already-running legacy gate. Both descriptors remain open through verification. The queue inode is retained, so delayed legacy cleanup of the compatibility path cannot split updated gates. A live owner left by the older macOS `shlock` backend is refused until it exits; a stale PID does not block admission. Pytest does not keep that clone lock. It releases the lock for the whole pytest stage, holds only its lane slot, and takes the clone lock back when pytest ends. Contract, static and web stages keep the clone for their whole command. Two worktrees can therefore run pytest at once, on different slots. An eleventh run blocks until a slot is released or its holder exits, and that wake reaches every waiter, so a run that needs two slots cannot leave a free slot with a one-slot run still asleep. A killed holder wakes those waiters too, because the wait watches the holder's exit and not only a byte the holder would have written. The runner names itself the holder before it cleans an exited lane, so a waiter never watches the unreaped leader, whose exit is already readable. A queued run treats `SIGTERM` and `SIGHUP` as a stop and reaps its lock helpers first, except a `SIGHUP` the caller ignores. A new run holds the legacy suite lock shared for the whole lane, so an older exclusive run and a new lane do not use one worker database. It does not poll. `suite_lock.py --` takes one slot and exports that `gw<n>` and the `ge_test_slot_u<euid>` database on the caller's server for the command, so a plain pytest does not use the unsuffixed shared database. The Zero gate appends that `gw<n>` to its database before it builds the migration template, so two Zero gates do not rename one template. That database is `ge_test_slot_u<euid>` inside a slot and `ge_test_zero_gate` outside one.
 

@@ -2,27 +2,17 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
-
-from ge_api.db.tables import JobSubmission
-from ge_api.services.bundles import ingest_bundle
 from ge_api.services.continuation import (
     ContinuationPlan,
     plan_continuation,
-    read_task_continuation,
 )
 from ge_api.services.evaluation_config import evaluation_config
 from ge_api.services.jobs import task_job_config
 from ge_api.services.runs import _continuation_read
-from ge_api.testing import as_user, seed_cli_listing, write_bundle
-from ge_core.adapters.factory import build_services
-from ge_core.adapters.noop_meter import NoopCostMeter
-from ge_core.config import MeterSettings, Settings
-from ge_core.gcp_batch.shape import DeclaredTask
+from ge_api.testing import write_bundle
 from ge_core.harbor.continuation import TaskContinuation
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
@@ -173,219 +163,6 @@ def test_a_continuation_run_is_labelled_and_shares_its_setups_identity() -> None
     }
     assert single[1] == continued[1]
     assert forged is None
-
-
-async def test_a_round_replay_names_no_continuation(session) -> None:
-    """Each task decides, so a replay names none on a continued or a plain round, and
-    the source job's stored continuation kwargs are dropped."""
-    from ge_api.services.round_completion import _replayed_launch
-
-    job = SimpleNamespace(
-        harbor_job_config={
-            "agents": [
-                {
-                    "name": "codex",
-                    "model_name": "openai/gpt-6-luna",
-                    "kwargs": {"reasoning_effort": "medium", **TIMER_KWARGS},
-                }
-            ],
-            "n_attempts": 1,
-        },
-        credentials=[],
-        env=[],
-        gateway_route=None,
-        model_route=None,
-        environment="docker",
-        sandbox_project_id=None,
-        sandbox_region=None,
-        sandbox_machine_type=None,
-        sandbox_provisioning_model=None,
-        sandbox_disk_gib=None,
-    )
-
-    def progress(options: dict) -> SimpleNamespace:
-        """A round configuration naming *options* as its agent options."""
-        return SimpleNamespace(
-            configuration=SimpleNamespace(
-                harness="codex",
-                harness_version="0.156.0",
-                model_name="gpt-6-luna",
-                reasoning_effort="medium",
-                agent_options=options,
-            )
-        )
-
-    continued = await _replayed_launch(
-        session,
-        None,
-        job,
-        progress({"continue_until_budget": True}).configuration,  # type: ignore[arg-type]
-    )
-    single = await _replayed_launch(session, None, job, progress({}).configuration)  # type: ignore[arg-type]
-
-    for replay in (continued, single):
-        assert "continue_until_budget" not in replay.model_dump()
-        assert replay.agent_options == {"reasoning_effort": "medium"}
-
-
-@pytest.fixture
-async def long_task(session, users, bundle_storage, tmp_path):
-    """A stored long-horizon task whose task.toml injects the sandbox timer."""
-    result = await ingest_bundle(
-        session, bundle_storage, CONTRIBUTOR, _bundle(tmp_path / "long", LONG_HORIZON)
-    )
-    return result.task
-
-
-async def test_a_stored_task_toml_gives_the_launch_its_facts(
-    long_task, bundle_storage
-) -> None:
-    """The stored bundle answers; a missing digest or object has no default."""
-    facts = await read_task_continuation(bundle_storage, long_task.archive_digest)
-
-    assert facts == TaskContinuation(
-        default=True,
-        agent_timeout_sec=72000.0,
-        has_timer=True,
-        # Its separate verifier is built from the one-CPU task environment, rebuilding
-        # the task image first, so it adds the default 600 s build clock (#1758).
-        clocks=DeclaredTask(
-            cpus=1,
-            agent_sec=72000.0,
-            verifier_build_sec=600.0,
-            builds_verifier=True,
-            task_cpus=1,
-        ),
-    )
-    assert await read_task_continuation(bundle_storage, None) == TaskContinuation(
-        default=False
-    )
-    missing = "sha256:" + "0" * 64
-    assert await read_task_continuation(bundle_storage, missing) == TaskContinuation(
-        default=False
-    )
-
-
-async def test_a_long_budget_without_the_tasks_flag_launches_one_turn(
-    session, users, bundle_storage, tmp_path
-) -> None:
-    """An 8 h agent budget that states nothing no longer continues on codex, as 1,090
-    production tasks did until 2026-11-12."""
-    silent = await ingest_bundle(
-        session,
-        bundle_storage,
-        CONTRIBUTOR,
-        _bundle(tmp_path / "silent", "\n[agent]\ntimeout_sec = 28800.0\n"),
-    )
-    facts = await read_task_continuation(bundle_storage, silent.task.archive_digest)
-
-    assert facts.default is False
-    assert plan_continuation(facts, ["codex"]).kwargs == {}
-
-
-async def test_a_long_horizon_codex_launch_continues_and_no_launch_field_changes_it(
-    client, api_app, session, long_task, tmp_path
-) -> None:
-    """A 20 h codex launch continues unless turned off; raw kwargs stay hidden."""
-    settings = Settings(data_dir=tmp_path / "data", meter=MeterSettings())
-    api_app.state.services = replace(
-        build_services(settings),
-        storage=api_app.state.services.storage,
-        meter=NoopCostMeter(settings.meter),
-    )
-    created = await client.post(
-        "/settings/credentials",
-        json={
-            "provider": "openai",
-            "kind": "api_key",
-            "label": "codex_continuation",
-            "secret": "sk-proj-" + "C9vLq4T" * 7,
-        },
-        headers=as_user("dev-contributor"),
-    )
-    assert created.status_code == 201, created.text
-    # Codex reads the sign-in's list the main VM stored (cli-model-lists L4)
-    await seed_cli_listing(
-        session,
-        created.json()["credential_id"],
-        harness="codex",
-        version="0.159.3",
-        slugs=[("gpt-5.4-mini", ["low", "medium", "high"])],
-    )
-    body = {
-        "task_id": str(long_task.task_id),
-        "agents": ["codex"],
-        "credential_id": created.json()["credential_id"],
-        "models": ["openai/gpt-5.4-mini"],
-        "agent_options": {"reasoning_effort": "high"},
-    }
-
-    async def launch(**extra: object) -> dict:
-        """Submit once, return the stored config, and cancel to free the scope."""
-        response = await client.post(
-            "/jobs", json={**body, **extra}, headers=as_user("dev-contributor")
-        )
-        assert response.status_code == 202, response.text
-        job = await session.get(JobSubmission, response.json()["job_id"])
-        assert job is not None
-        config = dict(job.harbor_job_config)
-        await session.delete(job)
-        await session.commit()
-        return config
-
-    by_default = await launch()
-    forced = await client.post(
-        "/jobs",
-        json={**body, "continue_until_budget": False},
-        headers=as_user("dev-contributor"),
-    )
-
-    assert by_default["agents"][0]["kwargs"] == {
-        **TIMER_KWARGS,
-        "reasoning_effort": "high",
-    }
-    assert by_default["continuation"] == {
-        "requested": True,
-        "applied": ["codex"],
-        "unsupported": [],
-    }
-    # A launch cannot turn it off (or on): the field is gone, so the body is refused.
-    assert forced.status_code == 422, forced.text
-    assert "continue_until_budget" in forced.text
-    hidden = await client.post(
-        "/jobs",
-        json={
-            **body,
-            "agent_options": {
-                "reasoning_effort": "high",
-                "continue_min_remaining_sec": 1,
-            },
-        },
-        headers=as_user("dev-contributor"),
-    )
-    assert hidden.status_code == 409, hidden.text
-    assert "continue_min_remaining_sec" in hidden.text
-
-
-async def test_a_task_declaring_a_non_boolean_choice_is_refused_at_launch(
-    client, session, users, bundle_storage, tmp_path
-) -> None:
-    """A non-boolean `[metadata.ge] continue_until_budget` refuses the launch."""
-    result = await ingest_bundle(
-        session,
-        bundle_storage,
-        CONTRIBUTOR,
-        _bundle(tmp_path / "bad", '\n[metadata.ge]\ncontinue_until_budget = "yes"\n'),
-    )
-
-    response = await client.post(
-        "/jobs",
-        json={"task_id": str(result.task.task_id), "agents": ["nop"]},
-        headers=as_user("dev-contributor"),
-    )
-
-    assert response.status_code == 409, response.text
-    assert "continue_until_budget must be true or false" in response.text
 
 
 def _child(agents: list[dict]) -> SimpleNamespace:

@@ -151,28 +151,3 @@ async def test_image_reads_limit_each_principal_and_clean_up(monkeypatch):
         release.set()
         await asyncio.gather(*tasks, return_exceptions=True)
     assert slots._value == 4 and readers == {}
-
-
-@pytest.mark.parametrize("depth", [1200, 25_000])
-async def test_deep_valid_json_gets_a_safe_validation_response(client, users, depth):
-    """Invalid deep input is rejected without recursively encoding the input value."""
-    from ge_api.testing import as_user
-
-    tree = (
-        "".join(
-            '{"id":"b' + str(index) + '","type":"paragraph","children":['
-            for index in range(depth)
-        )
-        + "]}" * depth
-    )
-    body = '{"slug":"depth","title":"Depth","blocks":[' + tree + "]}"
-    response = await client.post(
-        "/docs/pages",
-        headers=as_user("dev-admin") | {"content-type": "application/json"},
-        content=body,
-    )
-    assert response.status_code == (422 if depth == 1200 else 400)
-    if depth == 1200:
-        assert all(
-            set(item) <= {"type", "loc", "msg"} for item in response.json()["detail"]
-        )

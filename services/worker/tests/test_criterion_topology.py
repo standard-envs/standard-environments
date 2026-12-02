@@ -24,29 +24,17 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
-from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
-import sqlalchemy as sa
 from reference_receipt_stager import ReferenceRunBinding, stage_reference_run
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import ge_core.harbor_plugin_shim as shim
-from ge_api.db.tables import Trial, TrialCriterionResult, TrialReward
 from ge_api.services.results import _read_trial_results
-from ge_core.adapters.factory import build_services
-from ge_core.adapters.local_runner import LocalHarborRunner
-from ge_core.config import Settings
 from ge_core.harbor import evidence as harbor_evidence
 from ge_core.harbor.evidence import FilesystemEvidence, inspect_completed_run
-from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
-from ge_core.ports.runner import RunStatus
-from ge_worker import store
-from ge_worker.service import JobService
-from ge_worker.settings import WorkerSettings
 
 TOPOLOGY = Path(__file__).parent / "data/harbor_topology_v1"
 SHARED_VERIFIER = TOPOLOGY / "shared_verifier"
@@ -243,78 +231,6 @@ def test_r6a_divert_keeps_end_artifact_checks_for_the_observed_scope(
         "non_docker/end_mutated": FilesystemEvidence(
             "invalid", "artifact_hmac_mismatch", False
         ),
-    }
-
-
-@pytest.mark.parametrize("label", sorted(UNSUPPORTED))
-async def test_r6a_unsupported_platform_run_is_durably_legacy_unverified(
-    label: str, session, users, tmp_path: Path
-) -> None:
-    """The existing terminal caller keeps the merged projection for both axes."""
-    capture = tmp_path / f"{label}-capture"
-    shutil.copytree(UNSUPPORTED[label], capture)
-
-    job = await store.enqueue(
-        session,
-        harbor_job_config=json.loads((capture / "lock.json").read_text()),
-        submitted_by="dev-contributor",
-        environment="docker",
-    )
-    staged = _stage(capture, tmp_path / "reference-stage", job.job_id)
-
-    job.status = RunStatus.RUNNING
-    job.terminal_status = RunStatus.SUCCEEDED
-    job.external_ref = f"reference-staged-{label}"
-    job.output_dir = str(staged.output_dir)
-    await session.flush()
-
-    runner = LocalHarborRunner(tmp_path / "runner-work")
-    services = replace(build_services(Settings()), runner=runner)
-    service = JobService(
-        async_sessionmaker(session.bind, expire_on_commit=False),
-        services,
-        WorkerSettings(),
-    )
-
-    outcome = await service.poll(session, job)
-
-    assert outcome.status is RunStatus.SUCCEEDED
-    assert outcome.ingested is not None
-    assert outcome.ingested.n_trials == 1
-    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
-    assert trial is not None
-    criterion_rows = {
-        (row.dimension, row.criterion_id, row.score, row.weight)
-        for row in await session.scalars(
-            sa.select(TrialCriterionResult).where(
-                TrialCriterionResult.trial_id == trial.trial_id
-            )
-        )
-    }
-    reward_dimensions = set(
-        await session.scalars(
-            sa.select(TrialReward.dimension).where(
-                TrialReward.trial_id == trial.trial_id
-            )
-        )
-    )
-    observed = {
-        "criterion_rows": criterion_rows,
-        "reward_dimensions": reward_dimensions,
-        "raw_ge_projection": {
-            key: value
-            for key, value in trial.harbor_payload.items()
-            # Ingest stamps each record's Harbor commit; the rest is authority.
-            if key.startswith("_ge_") and key != HARBOR_COMMIT_KEY
-        },
-        "host_attested_present": "host_attested"
-        in json.dumps(trial.harbor_payload, sort_keys=True),
-    }
-    assert observed == {
-        "criterion_rows": EXPECTED_CRITERION_ROWS,
-        "reward_dimensions": EXPECTED_REWARD_DIMENSIONS,
-        "raw_ge_projection": {AUTHORITY_KEY: "legacy_unverified"},
-        "host_attested_present": False,
     }
 
 

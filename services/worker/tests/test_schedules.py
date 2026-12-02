@@ -15,11 +15,9 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
-from uuid import uuid4
 
 import pytest
 from pydantic import SecretStr
-from temporalio import workflow
 from temporalio.client import (
     Client,
     Schedule,
@@ -33,14 +31,11 @@ from temporalio.client import (
 from temporalio.exceptions import ApplicationError
 from temporalio.service import RPCError
 from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
-from ge_api.db.tables import JobSubmission
 from ge_api.services.review_runners import runner_settings
 from ge_api.settings import ApiSettings
 from ge_core.config import GcpBatchSettings, IdentitySettings, TemporalSettings
-from ge_core.ports.runner import RunStatus
-from ge_worker.activities import JobActivities, job_workflow_id
+from ge_worker.activities import JobActivities
 from ge_worker.schedules import (
     Kind,
     Sweep,
@@ -57,11 +52,6 @@ from ge_worker.workflows.housekeeping import HousekeepingInput
 HOST_QUEUE = "ge-runs-local-test"
 PROD = "prod"
 DISPATCHER = "job-dispatcher.prod"
-#: `cursor.com/install` on 2026-11-17 embeds one lab version and sends no Last-Modified.
-CURSOR_INSTALL_SCRIPT = (
-    'DOWNLOAD_URL="https://downloads.cursor.com/lab/2026.11.13-eacade1/'
-    '${OS}/${ARCH}/agent-cli-package.tar.gz"\n'
-)
 
 
 def test_housekeeping_does_not_schedule_subscription_refresh() -> None:
@@ -377,65 +367,6 @@ async def test_two_deployments_on_one_server_keep_their_own_reconcile(temporal) 
     assert described.task_queue == "ge-runs-control.local-djb"
 
 
-@workflow.defn(name="JobWorkflow")
-class _Parked:
-    @workflow.run
-    async def run(self, _request: dict) -> None:
-        await workflow.wait_condition(lambda: False)
-
-
-async def test_orphan_reconcile_releases_only_rows_whose_workflow_is_gone(
-    temporal, session, users
-) -> None:
-    from test_durability import FakeRunner, make_service
-
-    from ge_worker.testing import run_id_for
-
-    service = make_service(session, FakeRunner(), WorkerSettings())
-    orphan = JobSubmission(
-        job_id=uuid4(),
-        kind="harbor_run",
-        status=RunStatus.RUNNING,
-        external_ref="4242",
-        harbor_job_config={},
-    )
-    live = JobSubmission(
-        job_id=uuid4(),
-        kind="harbor_run",
-        status=RunStatus.RUNNING,
-        external_ref="4243",
-        harbor_job_config={},
-    )
-    orphan.workflow_run_id = run_id_for(orphan.job_id)
-    live.workflow_run_id = run_id_for(live.job_id)
-    session.add_all([orphan, live])
-    await session.commit()
-    # Unsandboxed: this module imports the API, which a sandbox refuses to load.
-    async with Worker(
-        temporal.client,
-        task_queue="orphan-test",
-        workflows=[_Parked],
-        workflow_runner=UnsandboxedWorkflowRunner(),
-    ):
-        await temporal.client.start_workflow(
-            "JobWorkflow",
-            {},
-            id=job_workflow_id(live.job_id),
-            task_queue="orphan-test",
-        )
-        activities = JobActivities(
-            service, temporal.client, TemporalSettings(), host_queue=HOST_QUEUE
-        )
-
-        released = await activities.reconcile_orphans()
-
-    await session.refresh(orphan)
-    await session.refresh(live)
-    assert released == 1
-    assert orphan.workflow_run_id is None
-    assert live.workflow_run_id == run_id_for(live.job_id)
-
-
 def test_a_retry_skipped_under_its_groups_lock_is_left_to_no_sweep() -> None:
     """Siblings of one run group finish together; a `finish` that finds its group held
     fails and runs again, so no housekeeping row decides those sources."""
@@ -472,68 +403,6 @@ def test_the_remote_lane_reconcile_runs_at_the_reconcile_interval() -> None:
 
     assert rows["remote-lane-reconcile"].every == timedelta(seconds=420)
     assert rows["remote-lane-reconcile"].method == "reconcile_remote_lanes"
-
-
-async def test_the_secret_gc_sweep_deletes_an_orphan_and_keeps_live_material(
-    session, users, tmp_path
-) -> None:
-    """Run through the housekeeping activity as its Schedule runs it."""
-    from dataclasses import replace
-
-    from test_durability import FakeRunner, make_service
-
-    from ge_api.db.tables import JobGatewayRoute
-    from ge_api.services.job_log_redaction import record_job_log_redaction_context
-    from ge_core.adapters.local_secrets import LocalFileSecretStore
-    from ge_core.config import GcpBatchSettings, Settings
-    from ge_core.ports.secrets import SecretNotFound
-
-    store = LocalFileSecretStore(tmp_path / "vault")
-    # OQ4: the retired worker key's vault copy is an orphan, even under a stale ref.
-    worker_ref = await store.put("worker-service-account-key-material")
-    service = make_service(session, FakeRunner(), WorkerSettings(), secrets=store)
-    service._services = replace(
-        service._services,
-        settings=Settings(gcpbatch=GcpBatchSettings(worker_credential_ref=worker_ref)),
-    )
-    job = JobSubmission(
-        job_id=uuid4(),
-        kind="harbor_run",
-        status=RunStatus.RUNNING,
-        submitted_by=users["contributor"],
-        harbor_job_config={},
-    )
-    # A route's deterministic ref (`LiteLlmRouteLifecycle._secret_ref_for`).
-    route_ref = store.reference_for(f"gateway:https://gateway.test:{job.job_id}")
-    await store.put_at(route_ref, "sk-funded-gateway-key")
-    job.gateway_route = JobGatewayRoute(
-        gateway_id="https://gateway.test",
-        key_alias=f"ge-job-{job.job_id}",
-        model="openrouter/openai/gpt-4.1",
-        secret_ref=route_ref,
-    )
-    session.add(job)
-    await session.flush()
-    context = await record_job_log_redaction_context(
-        session, store, job.job_id, ["sk-injected-key-0123456789abcdef"]
-    )
-    await session.commit()
-    # What a capture whose transaction rolled back leaves (job_log_redaction.py).
-    orphan = await store.put('["sk-rolled-back-capture-0123456789"]')
-
-    activities = JobActivities(
-        service,
-        object(),
-        TemporalSettings(),
-        host_queue=HOST_QUEUE,  # type: ignore[arg-type]
-    )
-    await activities.housekeeping("collect_orphaned_secrets")
-
-    for swept in (orphan, worker_ref):
-        with pytest.raises(SecretNotFound):
-            await store.get(swept)
-    assert await store.get(route_ref) == "sk-funded-gateway-key"
-    assert await store.get(context.secret_ref) == '["sk-injected-key-0123456789abcdef"]'
 
 
 def _timed_activities(sweep: AsyncMock) -> JobActivities:
@@ -761,151 +630,6 @@ def test_no_row_polls_a_public_provider_list() -> None:
     assert "sync_platform_catalogs" not in {row.method for row in _every_row()}
 
 
-async def test_the_harness_release_sweep_catalogs_the_newest_codex(
-    session, isolated_engine, monkeypatch
-) -> None:
-    """Run through the housekeeping activity as its Schedule runs it, over the
-    trimmed real npm packuments the API sync tests use."""
-    import json
-    from pathlib import Path
-
-    import httpx
-    from sqlalchemy.ext.asyncio import async_sessionmaker
-    from test_durability import FakeRunner, make_service
-
-    from ge_api.services.harness_releases import newest_release
-
-    fixtures = (
-        Path(__file__).resolve().parents[3]
-        / "packages"
-        / "ge-core"
-        / "tests"
-        / "fixtures"
-        / "npm"
-    )
-    packuments = {
-        "https://registry.npmjs.org/@openai/codex": "codex-packument.json",
-        "https://registry.npmjs.org/@google/gemini-cli": "gemini-cli-packument.json",
-        "https://registry.npmjs.org/@anthropic-ai/claude-code": (
-            "claude-code-packument.json"
-        ),
-    }
-
-    def respond(request: httpx.Request) -> httpx.Response:
-        if request.url.host == "x.ai":
-            # grok's stable pointer as x.ai returned it on 2026-10-19.
-            return httpx.Response(
-                200,
-                text="1.0.62",
-                headers={"last-modified": "Fri, 16 Oct 2026 19:18:08 GMT"},
-            )
-        if request.url.host == "api.github.com":
-            # agy's releases as GitHub returned them on 2026-10-01, one page.
-            recorded = fixtures.parent / "cli_listing" / "agy-github-releases.json"
-            first = request.url.params.get("page") == "1"
-            return httpx.Response(
-                200, json=json.loads(recorded.read_text()) if first else []
-            )
-        if request.url.host == "cursor.com":
-            return httpx.Response(200, text=CURSOR_INSTALL_SCRIPT)
-        body = json.loads((fixtures / packuments[str(request.url)]).read_text())
-        return httpx.Response(200, json=body)
-
-    real_client = httpx.AsyncClient
-    monkeypatch.setattr(
-        httpx,
-        "AsyncClient",
-        lambda **kwargs: real_client(transport=httpx.MockTransport(respond), **kwargs),
-    )
-    service = make_service(session, FakeRunner(), WorkerSettings())
-    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    service._sessionmaker = sessions
-    activities = JobActivities(
-        service,
-        object(),
-        TemporalSettings(),
-        host_queue=HOST_QUEUE,  # type: ignore[arg-type]
-    )
-
-    await activities.housekeeping("sync_harness_releases")
-
-    async with sessions() as read:
-        newest = await newest_release(read, "codex")
-    assert newest is not None
-    assert newest.version == "0.156.1"
-
-
-async def test_a_failed_harness_sync_fails_the_sweep_after_the_rest_commit(
-    session, isolated_engine, monkeypatch
-) -> None:
-    """A green activity over an unreachable npm would hide the stale catalog the
-    Schedule exists to prevent; the harnesses that did sync still commit."""
-    import json
-    from pathlib import Path
-
-    import httpx
-    from sqlalchemy.ext.asyncio import async_sessionmaker
-    from temporalio.exceptions import ApplicationError
-    from test_durability import FakeRunner, make_service
-
-    from ge_api.services.harness_releases import newest_release
-
-    fixtures = (
-        Path(__file__).resolve().parents[3]
-        / "packages"
-        / "ge-core"
-        / "tests"
-        / "fixtures"
-        / "npm"
-    )
-
-    def respond(request: httpx.Request) -> httpx.Response:
-        if str(request.url).endswith("/@openai/codex"):
-            return httpx.Response(503)
-        if request.url.host == "x.ai":
-            # grok's stable pointer as x.ai returned it on 2026-10-19.
-            return httpx.Response(
-                200,
-                text="1.0.62",
-                headers={"last-modified": "Fri, 16 Oct 2026 19:18:08 GMT"},
-            )
-        if request.url.host == "api.github.com":
-            # agy's releases as GitHub returned them on 2026-10-01, one page.
-            recorded = fixtures.parent / "cli_listing" / "agy-github-releases.json"
-            first = request.url.params.get("page") == "1"
-            return httpx.Response(
-                200, json=json.loads(recorded.read_text()) if first else []
-            )
-        if request.url.host == "cursor.com":
-            return httpx.Response(200, text=CURSOR_INSTALL_SCRIPT)
-        name = str(request.url).rsplit("/", 1)[-1]
-        body = json.loads((fixtures / f"{name}-packument.json").read_text())
-        return httpx.Response(200, json=body)
-
-    real_client = httpx.AsyncClient
-    monkeypatch.setattr(
-        httpx,
-        "AsyncClient",
-        lambda **kwargs: real_client(transport=httpx.MockTransport(respond), **kwargs),
-    )
-    service = make_service(session, FakeRunner(), WorkerSettings())
-    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    service._sessionmaker = sessions
-    activities = JobActivities(
-        service,
-        object(),
-        TemporalSettings(),
-        host_queue=HOST_QUEUE,  # type: ignore[arg-type]
-    )
-
-    with pytest.raises(ApplicationError, match="codex"):
-        await activities.housekeeping("sync_harness_releases")
-
-    async with sessions() as read:
-        assert await newest_release(read, "codex") is None
-        assert await newest_release(read, "gemini-cli") is not None
-
-
 def test_the_identity_sync_is_a_row_at_the_one_interval_while_workos_is_set() -> None:
     """The five-minute shell loop is one row, paced by the API's own setting."""
     api = ApiSettings(
@@ -1017,134 +741,6 @@ async def test_the_relaunch_row_runs_one_pass_on_the_clients_it_opens(
     [(given, shape_project, now)] = passes
     assert given == clients and shape_project == "proj"
     assert before <= now <= datetime.now(UTC)
-
-
-async def _identity_sync_service(session, isolated_engine, monkeypatch, events):
-    """A service whose sync reads `events` (an Events API stand-in) and writes the
-    isolated database; returns its housekeeping activities and the provider."""
-    from dataclasses import replace
-
-    import httpx
-    from pydantic import SecretStr
-    from sqlalchemy.ext.asyncio import async_sessionmaker
-    from test_durability import FakeRunner, make_service
-
-    import ge_worker.service as service_module
-    from ge_core.adapters.oidc_identity import workos_provider
-
-    identity = IdentitySettings(
-        workos_client_id="client_01TEST", oidc_issuer="https://api.workos.com/"
-    )
-    api = ApiSettings(workos_api_key=SecretStr("sk_test_synthetic"))
-    monkeypatch.setattr(service_module, "get_api_settings", lambda: api)
-    real_client = httpx.AsyncClient
-    monkeypatch.setattr(
-        httpx,
-        "AsyncClient",
-        lambda **kwargs: real_client(
-            **{**kwargs, "transport": httpx.MockTransport(events)}
-        ),
-    )
-    service = make_service(session, FakeRunner(), WorkerSettings())
-    service._services = replace(
-        service._services,
-        settings=service._services.settings.model_copy(update={"identity": identity}),
-    )
-    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    service._sessionmaker = sessions
-    activities = JobActivities(
-        service,
-        object(),
-        TemporalSettings(),
-        host_queue=HOST_QUEUE,  # type: ignore[arg-type]
-    )
-    return activities, workos_provider(identity), sessions
-
-
-async def test_the_identity_sweep_applies_a_deletion_the_webhook_never_delivered(
-    session, isolated_engine, monkeypatch
-) -> None:
-    """Run through the housekeeping activity as the reconcile loop runs the row, over
-    the recorded `user.deleted` event as the Events API lists it."""
-    import json
-    from pathlib import Path
-
-    import httpx
-    import sqlalchemy as sa
-
-    from ge_api.db.tables.identity import IdentityDeletion, IdentityEventCursor
-
-    recorded = (
-        Path(__file__).resolve().parents[2]
-        / "api"
-        / "tests"
-        / "fixtures"
-        / "workos_webhooks"
-        / "user_deleted.json"
-    )
-    event = json.loads(recorded.read_text())
-
-    def events(request: httpx.Request) -> httpx.Response:
-        """The recorded deletion on the first page, then an empty page after it."""
-        assert request.url.path == "/events"
-        event_type = request.url.params["events"]
-        assert event_type in {"user.deleted", "session.revoked"}
-        first_deletion_page = (
-            event_type == "user.deleted" and "after" not in request.url.params
-        )
-        page = [event] if first_deletion_page else []
-        return httpx.Response(
-            200,
-            json={
-                "object": "list",
-                "data": page,
-                "list_metadata": {"after": page[-1]["id"] if page else None},
-            },
-        )
-
-    activities, provider, sessions = await _identity_sync_service(
-        session, isolated_engine, monkeypatch, events
-    )
-
-    await activities.housekeeping("sync_workos_identities")
-
-    async with sessions() as read:
-        deleted = list(
-            await read.scalars(
-                sa.select(IdentityDeletion.subject).where(
-                    IdentityDeletion.provider == provider
-                )
-            )
-        )
-        cursor = await read.get(IdentityEventCursor, provider)
-    assert deleted == [event["data"]["id"]]
-    assert cursor is not None and cursor.event_id == event["id"]
-
-
-async def test_a_failed_identity_sweep_logs_the_error_the_alert_reads(
-    session, isolated_engine, monkeypatch, caplog
-) -> None:
-    """An Events API outage fails the sweep and logs the ERROR the alert counts."""
-    import logging
-
-    import httpx
-    from temporalio.exceptions import ApplicationError
-
-    activities, _provider, _sessions = await _identity_sync_service(
-        session, isolated_engine, monkeypatch, lambda _: httpx.Response(503)
-    )
-
-    with (
-        caplog.at_level(logging.ERROR),
-        pytest.raises(ApplicationError, match="HTTPStatusError"),
-    ):
-        await activities.housekeeping("sync_workos_identities")
-
-    assert [
-        record.getMessage()
-        for record in caplog.records
-        if record.levelno == logging.ERROR
-    ] == ["identity sync pass failed"]
 
 
 def test_the_worker_closes_attempts_and_never_runs_the_billing_passes() -> None:

@@ -3,26 +3,17 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import NoReturn
-from unittest.mock import AsyncMock
 
 import pytest
 from harbor_dataset_test_support import (
-    PublisherFactory,
-    RecordingStorage,
     admin_principal,
-    canonical_publication_count,
-    import_attempt_rows,
-    imported_task_count,
-    valid_storage,
 )
 from harbor_dataset_test_support import canonical_fixture as canonical_fixture
 from harbor_dataset_test_support import canonical_import as canonical_import
-from harbor_dataset_test_support import publisher_factory as publisher_factory
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.services import harbor_dataset_publish
 from ge_api.services.harbor_dataset_import import ValidatedDatasetImport
@@ -153,45 +144,3 @@ async def test_unconfirmed_presence_surfaces_as_the_original_storage_error(
         )
 
     assert raised.value is failure
-
-
-@pytest.mark.parametrize(
-    "failure",
-    [OSError("incomplete batch"), ConnectionError("provider connection lost")],
-)
-async def test_failed_presence_leaves_no_publication_rows(
-    canonical_import: ValidatedDatasetImport,
-    publisher_factory: PublisherFactory,
-    session: AsyncSession,
-    failure: OSError,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """An inconclusive batch stops before the publication transaction."""
-
-    class BrokenStore(RecordingStorage):
-        """Upload normally but fail the subsequent presence gate."""
-
-        async def all_exist(
-            self,
-            digests: Sequence[str],
-            *,
-            expected_sizes: Mapping[str, int] | None = None,
-        ) -> bool:
-            """Raise the simulated provider failure."""
-            assert digests
-            raise failure
-
-    storage = BrokenStore(valid_storage())
-    publisher = publisher_factory(storage)
-    write = AsyncMock(wraps=publisher._publish_locked)
-    monkeypatch.setattr(publisher, "_publish_locked", write)
-
-    with pytest.raises(type(failure)) as raised:
-        await publisher.publish(canonical_import)
-
-    assert raised.value is failure
-    write.assert_not_awaited()
-    assert storage.calls
-    assert await canonical_publication_count(session) == 0
-    assert await imported_task_count(session) == 0
-    assert await import_attempt_rows(session, canonical_import.manifest_digest) == ()

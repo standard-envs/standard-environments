@@ -12,9 +12,7 @@ sources:
 depends_on: []
 covers:
   - "services/api/src/ge_api/services/skill_refinement_discussion.py"
-  - "services/api/tests/test_skill_refinement_dialogue.py"
   - "services/api/tests/test_skill_refinement_execution_display.py"
-  - "services/api/tests/test_refinement_collection.py"
   - "services/worker/src/ge_worker/plugin_runs.py"
   - "web/src/components/task-qa/selector-divider.tsx"
   - "web/src/components/task-qa/refinement-dialogue.test.tsx"
@@ -30,8 +28,6 @@ covers:
   - "services/api/src/ge_api/services/task_qa_approval.py"
   - "services/api/tests/task_qa_prompt_concurrency_support.py"
   - "services/api/tests/test_task_qa_prompt_selection.py"
-  - "services/api/tests/test_task_qa_prompt_discovery.py"
-  - "services/api/tests/test_task_qa_prompt_submission.py"
   - "web/src/components/task-qa/benchmark-start.test.tsx"
   - "web/src/components/task-qa/evidence-selection.ts"
   - "web/src/components/task-qa/evidence-picker.test.tsx"
@@ -48,7 +44,6 @@ covers:
   - "packages/plugins/skill-refinement/src/config/fetch-rules.toml"
   - "services/api/src/ge_api/services/skill_refinement.py"
   - "services/api/src/ge_api/services/skill_refinement_targets.py"
-  - "services/api/tests/test_skill_refinement_prompt_scope.py"
   - "services/api/src/ge_api/refinement_schemas.py"
   - "services/api/src/ge_api/db/tables/skill_refinements.py"
   - "services/api/migrations/versions/20261014_skill_refinement.py"
@@ -109,7 +104,6 @@ covers:
   - "services/api/src/ge_api/routers/run_groups.py"
   - "services/api/src/ge_api/routers/settings.py"
   - "services/api/src/ge_api/routers/task_qa.py"
-  - "services/api/tests/test_task_qa_prompt_config_budget.py"
   - "services/api/src/ge_api/schemas.py"
   - "services/api/src/ge_api/services/authoring.py"
   - "services/api/src/ge_api/services/plugin_runs.py"
@@ -120,7 +114,6 @@ covers:
   - "services/api/src/ge_api/services/task_qa_wakes.py"
   - "services/api/src/ge_api/services/task_qa_expiry.py"
   - "services/worker/tests/test_task_qa_expiry.py"
-  - "services/worker/tests/test_task_qa_benchmark_deletion.py"
   - "services/api/src/ge_api/services/task_share_invalidation.py"
   - "services/api/tests/test_task_qa_wakes.py"
   - "services/api/src/ge_api/services/task_qa_analyze.py"
@@ -905,7 +898,7 @@ deletion reads a generation a pass committed first. After commit the API signals
 or `running` generation, whose next activity sees the missing row and stops. A signal that
 arrives before its workflow has started finds none and is dropped: that launch finds no row and
 starts nothing, and a launch already past its first read cancels the container it started
-(`test_task_qa_benchmark_deletion.py`). If a signal fails, the next `remote-lane-reconcile`
+(`test_task_qa_benchmark_deletion.py`, deleted in STA-107). If a signal fails, the next `remote-lane-reconcile`
 pass (interval: `temporal-orchestration.md`, Schedules) finds its open workflow with no
 session row and signals it.
 The 10 s batch status sweep was removed on 2026-11-27. A credential that is never refreshed

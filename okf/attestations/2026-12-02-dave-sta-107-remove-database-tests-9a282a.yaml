@@ -1,0 +1,70 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave-sta-107-remove-database-tests"
+  at: "2026-12-02T02:58:01.953556Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a test source changed. Searched each note for every removed test file path, every removed test name and the fixture names database_url, migrated_database, isolated_engine and GE_API_TEST_DATABASE_URL: the bodies name none (two notes name removed tests only inside earlier verified: records, left as history). The bodies were not otherwise re-read."
+  details: "STA-107 removed every test that reached the test database, the database fixtures in ge_api.testing, and the helpers only those tests used."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/dave-sta-107-remove-database-tests"
+  at: "2026-12-02T02:58:01.953556Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a test source changed. Searched each note for every removed test file path, every removed test name and the fixture names database_url, migrated_database, isolated_engine and GE_API_TEST_DATABASE_URL: the bodies name none (two notes name removed tests only inside earlier verified: records, left as history). The bodies were not otherwise re-read."
+  details: "STA-107 removed every test that reached the test database, the database fixtures in ge_api.testing, and the helpers only those tests used."
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/dave-sta-107-remove-database-tests"
+  at: "2026-12-02T02:58:01.953556Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a test source changed. Searched each note for every removed test file path, every removed test name and the fixture names database_url, migrated_database, isolated_engine and GE_API_TEST_DATABASE_URL: the bodies name none (two notes name removed tests only inside earlier verified: records, left as history). The bodies were not otherwise re-read."
+  details: "STA-107 removed every test that reached the test database, the database fixtures in ge_api.testing, and the helpers only those tests used."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/dave-sta-107-remove-database-tests"
+  at: "2026-12-02T02:58:01.953556Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a test source changed. Searched each note for every removed test file path, every removed test name and the fixture names database_url, migrated_database, isolated_engine and GE_API_TEST_DATABASE_URL: the bodies name none (two notes name removed tests only inside earlier verified: records, left as history). The bodies were not otherwise re-read."
+  details: "STA-107 removed every test that reached the test database, the database fixtures in ge_api.testing, and the helpers only those tests used."
+- note: "okf/architectures/task-metadata-documents.md"
+  by: "claude/dave-sta-107-remove-database-tests"
+  at: "2026-12-02T02:58:01.953556Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a test source changed. Searched each note for every removed test file path, every removed test name and the fixture names database_url, migrated_database, isolated_engine and GE_API_TEST_DATABASE_URL: the bodies name none (two notes name removed tests only inside earlier verified: records, left as history). The bodies were not otherwise re-read."
+  details: "STA-107 removed every test that reached the test database, the database fixtures in ge_api.testing, and the helpers only those tests used."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/dave-sta-107-remove-database-tests"
+  at: "2026-12-02T02:58:01.953556Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a test source changed. Searched each note for every removed test file path, every removed test name and the fixture names database_url, migrated_database, isolated_engine and GE_API_TEST_DATABASE_URL: the bodies name none (two notes name removed tests only inside earlier verified: records, left as history). The bodies were not otherwise re-read."
+  details: "STA-107 removed every test that reached the test database, the database fixtures in ge_api.testing, and the helpers only those tests used."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/dave-sta-107-remove-database-tests"
+  at: "2026-12-02T02:58:01.953556Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a test source changed. Searched each note for every removed test file path, every removed test name and the fixture names database_url, migrated_database, isolated_engine and GE_API_TEST_DATABASE_URL: the bodies name none (two notes name removed tests only inside earlier verified: records, left as history). The bodies were not otherwise re-read."
+  details: "STA-107 removed every test that reached the test database, the database fixtures in ge_api.testing, and the helpers only those tests used."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/dave-sta-107-remove-database-tests"
+  at: "2026-12-02T02:58:01.953556Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a test source changed. Searched each note for every removed test file path, every removed test name and the fixture names database_url, migrated_database, isolated_engine and GE_API_TEST_DATABASE_URL: the bodies name none (two notes name removed tests only inside earlier verified: records, left as history). The bodies were not otherwise re-read."
+  details: "STA-107 removed every test that reached the test database, the database fixtures in ge_api.testing, and the helpers only those tests used."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/dave-sta-107-remove-database-tests"
+  at: "2026-12-02T02:58:01.953556Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a test source changed. Searched each note for every removed test file path, every removed test name and the fixture names database_url, migrated_database, isolated_engine and GE_API_TEST_DATABASE_URL: the bodies name none (two notes name removed tests only inside earlier verified: records, left as history). The bodies were not otherwise re-read."
+  details: "STA-107 removed every test that reached the test database, the database fixtures in ge_api.testing, and the helpers only those tests used."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "claude/dave-sta-107-remove-database-tests"
+  at: "2026-12-02T02:58:01.953556Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a test source changed. Searched each note for every removed test file path, every removed test name and the fixture names database_url, migrated_database, isolated_engine and GE_API_TEST_DATABASE_URL: the bodies name none (two notes name removed tests only inside earlier verified: records, left as history). The bodies were not otherwise re-read."
+  details: "STA-107 removed every test that reached the test database, the database fixtures in ge_api.testing, and the helpers only those tests used."

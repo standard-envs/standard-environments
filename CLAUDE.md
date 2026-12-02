@@ -34,9 +34,9 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 2. Every fix has a test that fails before it and passes after it.
 3. Fixtures match the shape production writes.
 4. Never weaken an assertion to go green.
-5. A test that needs a database (rule 9) uses your own: `postgresql+asyncpg://ge:ge@localhost:5432/ge_test_<ticket>` in `GE_API_TEST_DATABASE_URL`.
-6. Before blaming a change for a red test, re-run it alone on a freshly created test database.
-7. Run each test suite and gate on one lane per 25 test files, up to four and only from free slots, at most ten lanes at a time, each on its slot's worker database, as [pre-push reviews](okf/runbooks/pre-push-reviews.md) describes.
+5. No test uses a database: STA-107 removed the database fixtures, so a test mocks the session instead of creating a `ge_test_*` database.
+6. Before blaming a change for a red test, re-run it alone on `main`.
+7. Run each test suite and gate on one lane per 25 test files, up to four and only from free slots, at most ten lanes at a time, as [pre-push reviews](okf/runbooks/pre-push-reviews.md) describes.
 8. Never write a tautological test, one that still passes when the code under test is broken (it asserts only that a mock returned what it was given, or compares against a value the code itself computed); if you cannot write one that catches a real break, write none and hand the test to a Haiku subagent (Luna in Codex; an exception to Agents rule 1) that follows the `test-driven-development` skill and checks its work with `test-guard`.
 9. Every new test runs in under a second: unit-test the function with mocks, never build real database rows, boards or API flows where a mock exercises the same behavior, and an existing test file averaging over five seconds a test is deleted, not sped up, with its behavior rewritten later under this rule, and this rule wins over any skill that prefers real code to mocks, including rule 8's `test-driven-development` (STA-107).
 

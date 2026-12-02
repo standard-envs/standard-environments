@@ -254,7 +254,6 @@ covers:
 - services/api/src/ge_api/routers/custom_benchmarks.py
 - services/api/src/ge_api/services/custom_benchmarks.py
 - services/api/src/ge_api/services/forks.py
-- services/api/tests/test_skill2env_benchmark_feedback.py
 - services/api/src/ge_api/services/run_visibility.py
 - services/api/src/ge_api/services/trial_artifacts.py
 - services/api/src/ge_api/services/trial_policy.py
@@ -262,23 +261,19 @@ covers:
 - services/api/tests/test_cli_credentials.py
 - services/api/tests/test_migrations.py
 - services/api/tests/test_no_local_task_data.py
-- services/api/tests/test_api_second_wave.py
 - services/api/src/ge_api/services/run_group_retries.py
 - services/api/openapi.json
 - services/api/src/ge_api/main.py
 - services/api/src/ge_api/services/jobs.py
 - services/api/src/ge_api/services/trial_analysis.py
 - services/api/tests/test_skill2env_portfolio.py
-- services/api/tests/test_skill2env_684_retention.py
 - services/api/src/ge_api/plugins/__init__.py
 - services/worker/src/ge_worker/service.py
 - services/worker/src/ge_worker/settings.py
 - services/worker/tests/test_durability.py
 - services/worker/tests/test_runner_policy_configuration.py
 - services/worker/tests/test_runner_selected_policy.py
-- services/worker/tests/test_runner_preparation_capacity_recovery.py
 - services/worker/tests/test_runner_preparation_phase_boundary.py
-- services/worker/tests/test_runner_preparation_vm_slot.py
 - services/worker/tests/test_worker_runner_preparation.py
 - services/api/src/ge_api/services/run_group_lanes.py
 - packages/ge-core/src/ge_core/gcp_batch/runner.py
@@ -288,9 +283,7 @@ covers:
 - packages/ge-core/tests/test_harness_setup_feedback.py
 - services/api/tests/test_trial_directory_outputs.py
 - services/api/tests/test_trial_directory_work_feedback.py
-- services/api/tests/test_skill2env_runtime_lane_feedback.py
 - services/api/tests/test_gcpbatch_gpu_admission.py
-- services/api/tests/test_skill2env_local_runs.py
 - packages/ge-core/src/ge_core/adapters/local_runner.py
 - packages/ge-core/tests/test_local_runner.py
 - services/api/src/ge_api/db/tables/jobs.py
@@ -315,7 +308,7 @@ covers:
 - services/api/migrations/versions/20261123_stamp_generated_origin.py
 - packages/ge-core/tests/test_skill2env_removed.py
 - services/api/tests/test_skill2env_routes_removed.py
-- services/api/tests/test_skill2env_retire_migration.py
+
 ---
 
 

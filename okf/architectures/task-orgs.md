@@ -49,8 +49,6 @@ covers:
   - "services/api/src/ge_api/routers/orgs.py"
   - "services/api/src/ge_api/db/tables/orgs.py"
   - "services/api/migrations/versions/20261010_orgs.py"
-  - "services/api/tests/test_task_orgs.py"
-  - "services/api/tests/test_orgs_api.py"
   - "web/src/app/(app)/settings/organizations.tsx"
   - "web/src/app/(app)/settings/organizations.test.tsx"
   - "web/src/data/orgs-client.ts"

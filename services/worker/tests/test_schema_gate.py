@@ -14,7 +14,6 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.schema_revision import alembic_head
 from ge_worker import main as worker_main
 from ge_worker.control_lease import ControlLeaseHeld, ControlLeaseLost
 from ge_worker.schema_gate import (
@@ -24,32 +23,6 @@ from ge_worker.schema_gate import (
     WorkerRestartRequired,
     assert_database_schema_current,
 )
-
-
-async def test_startup_refuses_a_database_behind_the_worker_code(engine) -> None:
-    factory = async_sessionmaker(engine, expire_on_commit=False)
-    async with engine.begin() as connection:
-        current = await connection.scalar(
-            sa.text("SELECT version_num FROM alembic_version")
-        )
-        await connection.execute(
-            sa.text("UPDATE alembic_version SET version_num = '136a1b2c3d4e'")
-        )
-
-    try:
-        try:
-            await assert_database_schema_current(factory)
-        except DatabaseSchemaMismatch as exc:
-            assert exc.code_revision == alembic_head()
-            assert exc.database_revisions == ("136a1b2c3d4e",)
-        else:  # pragma: no cover - the assertion explains the contract
-            raise AssertionError("stale database was allowed to start polling")
-    finally:
-        async with engine.begin() as connection:
-            await connection.execute(
-                sa.text("UPDATE alembic_version SET version_num = :revision"),
-                {"revision": current},
-            )
 
 
 async def test_worker_refuses_before_verifier_checks_or_polling(monkeypatch) -> None:
@@ -64,6 +37,10 @@ async def test_worker_refuses_before_verifier_checks_or_polling(monkeypatch) -> 
 
     monkeypatch.setattr(worker_main, "assert_database_schema_current", refuse_schema)
     monkeypatch.setattr(worker_main, "assert_verifier_parity", inspect_verifier)
+    # Settings need a URL; the replaced schema check means nothing connects to it.
+    monkeypatch.setenv(
+        "GE_API_DATABASE_URL", "postgresql+asyncpg://ge:ge@localhost:1/ge"
+    )
 
     with pytest.raises(DatabaseSchemaMismatch):
         await worker_main.run()

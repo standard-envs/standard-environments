@@ -65,34 +65,6 @@ def test_invalid_native_scale_is_still_rejected(replacement: str) -> None:
         project_criteria_sources([("tests/quality/judge.toml", source)])
 
 
-async def test_workspace_reads_actual_analysis_rubric(
-    client, session, users, bundle_storage, tmp_path: Path
-) -> None:
-    """The task workspace API serializes the generated scales and penalty rules."""
-    import shutil
-
-    from ge_api.services.bundles import ingest_bundle
-    from ge_api.testing import as_user, write_bundle
-    from ge_core.ports.identity import Principal, Role
-
-    root = write_bundle(tmp_path / "analysis-rubric")
-    shutil.copytree(_rubric("ra-be80aadf"), root / "tests/rubric")
-    owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
-    task = (
-        await ingest_bundle(session, bundle_storage, owner, root, layered=True)
-    ).task
-    response = await client.get(
-        f"/tasks/{task.task_id}/workspace", headers=as_user(users["contributor"])
-    )
-    assert response.status_code == 200, response.text
-    criteria = response.json()["criteria"]
-    assert criteria["aggregation"] == "reported"
-    hazard = next(c for c in criteria["criteria"] if c["id"] == "weaken-grader")
-    assert hazard["weight"] == 1.0 and hazard["rubric"]["negated"] is True
-    assert hazard["editable"] is True
-    assert not any(d["path"] == hazard["path"] for d in criteria["rubric_documents"])
-
-
 @pytest.mark.parametrize(
     "source",
     [

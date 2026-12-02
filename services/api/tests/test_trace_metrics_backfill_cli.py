@@ -5,8 +5,6 @@ from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
-import sqlalchemy as sa
-
 from ge_api import cli
 from ge_api.services import trace_metrics_refresh
 
@@ -233,29 +231,6 @@ async def test_the_worker_refresh_re_reads_every_stale_trace_and_logs_failures(
     assert str(ids[0]) in caplog.text
 
 
-async def test_the_records_refresh_finishes_what_a_copy_left(
-    session, monkeypatch, caplog
-):
-    """The start-up pass reads only trials a copy started, and survives a failed one."""
-    from test_score_projection import _sessions
-
-    from ge_api.services import trial_records
-
-    ids = [uuid4(), uuid4()]
-    missing = AsyncMock(return_value=ids)
-    save = AsyncMock(side_effect=[RuntimeError("storage down"), {"state": "available"}])
-    monkeypatch.setattr(trial_records, "trials_missing_records", missing)
-    monkeypatch.setattr(trial_records, "save_trial_records", save)
-
-    outcomes = await trial_records.refresh_stale_records(
-        _sessions(session), storage=None, lane_output_storage=None, secrets=None
-    )
-
-    assert missing.await_args.kwargs == {"stored_only": True}
-    assert outcomes == {"failed": 1, "available": 1}
-    assert f"trial records refresh failed trial={ids[0]}" in caplog.text
-
-
 async def test_a_version_bump_copies_two_trials_at_a_time(monkeypatch):
     """A bump rewrites every record, so the pass must not burst the database."""
     from ge_api.services import trial_records
@@ -268,34 +243,6 @@ async def test_a_version_bump_copies_two_trials_at_a_time(monkeypatch):
     )
 
     assert refresh.await_args.kwargs["concurrency"] == 2
-
-
-async def test_the_worker_refresh_survives_a_save_that_closes_its_session(
-    session, monkeypatch
-):
-    """`save_trial_metrics` closes its session for artifact I/O; the refresh's own
-    per-trial scope must still finish on a real sessionmaker."""
-    from test_score_projection import _sessions
-
-    from ge_api.services.trace_metrics_refresh import refresh_stale_metrics
-
-    async def save(trial_session, trial_id, **_kwargs):
-        """Close for artifact I/O, then read and commit, as `_project_metrics` does."""
-        await trial_session.close()
-        await trial_session.execute(sa.text("SELECT 1"))
-        await trial_session.commit()
-        return {"state": "available"}
-
-    monkeypatch.setattr(
-        trace_metrics_refresh,
-        "trials_missing_metrics",
-        AsyncMock(return_value=[uuid4()]),
-    )
-    monkeypatch.setattr(trace_metrics_refresh, "save_trial_metrics", save)
-    outcomes = await refresh_stale_metrics(
-        _sessions(session), storage=None, lane_output_storage=None
-    )
-    assert outcomes == {"available": 1}
 
 
 async def test_a_failed_commit_is_counted_and_the_other_trials_still_save():

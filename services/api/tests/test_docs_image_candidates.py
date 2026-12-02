@@ -5,8 +5,6 @@ import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import sqlalchemy as sa
-
 from ge_api.services.docs_pages import published_media_digests
 
 
@@ -93,28 +91,3 @@ async def test_published_image_lookup_closes_cursor_when_cancelled():
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
     assert closed.is_set()
-
-
-async def test_cancelled_lookup_closes_the_postgres_cursor(session, monkeypatch):
-    """A cancelled lookup closes its actual cursor and leaves its session usable."""
-    entered = asyncio.Event()
-    original = session.execute
-
-    async def execute(statement, *args, **kwargs):
-        """Pause just before fetching from the already-declared cursor."""
-        if str(statement).startswith("FETCH"):
-            entered.set()
-            await asyncio.Event().wait()
-        return await original(statement, *args, **kwargs)
-
-    monkeypatch.setattr(session, "execute", execute)
-    task = asyncio.create_task(published_media_digests(session, {"a" * 64}))
-    await asyncio.wait_for(entered.wait(), 5)
-    task.cancel()
-    await asyncio.gather(task, return_exceptions=True)
-    result = await original(
-        sa.text("SELECT count(*) FROM pg_cursors WHERE name = :name"),
-        {"name": "ge_docs_image_candidates"},
-    )
-    assert result.scalar_one() == 0
-    assert (await original(sa.text("SELECT 1"))).scalar_one() == 1

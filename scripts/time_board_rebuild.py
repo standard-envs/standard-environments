@@ -9,7 +9,7 @@ import platform
 import sys
 from datetime import timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -154,7 +154,7 @@ async def measure(
     logging.getLogger(LINE_LOGGER).addHandler(lines)
     try:
         async with sessions() as session:
-            await cast(Any, testing.users).__wrapped__(session)
+            await testing.seed_dev_users(session)
             benchmark, rows, group = await seed_board_evidence(
                 session, configurations, tasks
             )

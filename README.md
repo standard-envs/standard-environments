@@ -233,11 +233,7 @@ local mise launchers supply it when unset. Keep the API bound to loopback as
 
 ## Testing
 
-Each test run needs its own database:
-
-```bash
-export GE_API_TEST_DATABASE_URL="postgresql+asyncpg://ge:ge@localhost:5432/ge_test_my_ticket"
-```
+Tests need no database: STA-107 removed the test-database fixtures.
 
 | Command | Runs |
 | --- | --- |

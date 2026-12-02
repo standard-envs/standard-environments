@@ -741,7 +741,7 @@ against `RETRY_READ`, so a fact the registry drops fails there, checks that a ti
 wakes the groups holding its task and no other, and sets each watched column to its own
 value to hold that an unchanged value sends nothing.
 Its guard, `test_the_retry_read_uses_no_column_without_a_place`, captures every statement
-the read sends (with `statement_columns.py`) on a group where each branch runs, and fails on
+the read sends (with `statement_columns.py`, deleted in STA-107) on a group where each branch runs, and fails on
 a table the statements name, or a column they join, filter, order on or return in a
 narrower projection, that no list holds; a whole row's columns are held at table level.
 It then runs the read again with each loaded row, and each row an eager (`selectin` or
@@ -756,7 +756,7 @@ bare subject `activity`. Its own registry, `ACTIVITY_TABLES`, triggers it on ins
 in `job_submissions`, `analyses`, `task_qa_sessions` and `skill2env_generations`, and on an
 update of `status` in the first three, the column Activity reads for work in flight. A
 skill2env generation's in-flight work is its job's row, so its `stage` wakes nothing.
-`test_activity_hears_every_table_it_counts` compares the installed triggers with
+`test_activity_hears_every_table_it_counts` (deleted in STA-107) compares the installed triggers with
 `PLUGIN_USE_SOURCES`, so a later source needs its triggers in its own migration. The 20261103
 subject functions are left as they were. Postgres folds repeats in a transaction, so a burst that queues a whole group sends
 one notice. `activity` names no row, so the owner check its REST read makes
@@ -791,12 +791,12 @@ is refused with 503 before any read. Opening a stream loads the job row without 
 (`raiseload("*")`), because the resolve reads none and each one costs a statement; a model route
 adds none. It reads `meta.json` on a thread. A running local job opened by trial id takes at most
 six statements from `resolve_trial_stream` to the first `read_steps` for the job's submitter, and no
-`meta.json` read runs on the event loop (all in `test_trial_stream_queries.py`:
-`test_a_stream_loads_none_of_the_jobs_seven_eager_collections`,
-`test_a_model_routed_stream_loads_no_route_rows`,
-`test_opening_a_local_stream_reads_meta_json_off_the_event_loop`). Each authorization recheck
+`meta.json` read runs on the event loop (all in `test_trial_stream_queries.py` (deleted in STA-107):
+`test_a_stream_loads_none_of_the_jobs_seven_eager_collections` (deleted in STA-107),
+`test_a_model_routed_stream_loads_no_route_rows` (deleted in STA-107),
+`test_opening_a_local_stream_reads_meta_json_off_the_event_loop`, deleted in STA-107). Each authorization recheck
 loads the row the same way: `may_continue_trial_stream` takes at most five statements for the
-submitter (`test_the_authorization_recheck_loads_none_of_the_jobs_collections`). A shared reader
+submitter (`test_the_authorization_recheck_loads_none_of_the_jobs_collections`, deleted in STA-107). A shared reader
 adds one grant lookup to the open and to each recheck. A draft stream is outside both counts: its
 open resolves the draft revision, and its recheck calls `get_draft` instead of reloading the job.
 The router's `reauthorize` also runs `trial_stream_subjects` on connect and on authorization hints;

@@ -2,11 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
-import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import JSONB
-
-from ge_api.services.dataset_leaderboard import round_identity_sql
 from ge_api.services.evaluation_config import (
     ROUND_EXCLUDED_PATHS,
     round_identity_document,
@@ -30,17 +25,6 @@ STORED = {
         "credential_source": "byo_oauth",
     },
 }
-VARIANTS = {
-    "every path present": STORED,
-    "plain options": {**STORED, "agent_options": {"reasoning_effort": "high"}},
-    "no image kind": {**STORED, "environment": {"type": "docker"}},
-    "options not a table": {**STORED, "agent_options": None},
-    "no judge or route": {
-        key: value
-        for key, value in STORED.items()
-        if key not in ("judge", "credential_source")
-    },
-}
 
 
 def test_the_stored_shape_holds_every_registry_path() -> None:
@@ -53,15 +37,3 @@ def test_the_stored_shape_holds_every_registry_path() -> None:
             value, stripped = value[key], stripped[key]
         assert isinstance(value, dict) and isinstance(stripped, dict)
         assert path[-1] in value and path[-1] not in stripped, path
-
-
-@pytest.mark.parametrize("name", VARIANTS)
-async def test_sql_and_python_leave_the_same_document(session, name: str) -> None:
-    """The leaderboard groups on the SQL document and the digest hashes the Python
-    one, so they must agree on every stored shape."""
-    document = VARIANTS[name]
-    in_sql = await session.scalar(
-        sa.select(round_identity_sql(sa.literal(document, JSONB)))
-    )
-
-    assert in_sql == round_identity_document(document)

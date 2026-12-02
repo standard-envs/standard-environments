@@ -3,16 +3,11 @@ when idle."""
 
 import asyncio
 from unittest.mock import AsyncMock
-from uuid import uuid4
 
 import pytest
-import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import RunGroupSummaryAsk
 from ge_api.services import ask_consumer
 from ge_api.services import run_group_summaries as summaries
-from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.worker_wakes import LIVE_CHANNEL, WorkerWakes
 
 #: The deadline of every wait that only notices a consumer that never woke.
@@ -192,70 +187,3 @@ async def test_asks_during_a_backoff_wait_for_it(monkeypatch, wakes) -> None:
     finally:
         stop.set()
         await asyncio.wait_for(running, 1)
-
-
-async def test_a_committed_ask_wakes_the_consumer_and_clears(
-    isolated_engine, monkeypatch
-) -> None:
-    """The trigger's notice reaches the consumer through a real listener and commit."""
-    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    wakes = WorkerWakes()
-    monkeypatch.setattr(ask_consumer, "worker_wakes", wakes)
-    listener = TaskShareAuthorizationListener(
-        isolated_engine.url.render_as_string(hide_password=False),
-        channels={LIVE_CHANNEL: wakes.receive},
-        on_reconnect=(wakes.resync,),
-        on_disconnect=(wakes.disconnect,),
-    )
-    await listener.start()
-    assert listener.connected
-    wakes.resync()
-    stop = asyncio.Event()
-    drained = asyncio.Event()
-    drain = summaries.drain_asks
-
-    async def draining(factory_):
-        """Report each pass that found an ask."""
-        result = await drain(factory_)
-        if result[0]:
-            drained.set()
-        return result
-
-    monkeypatch.setattr(summaries, "drain_asks", draining)
-    running = asyncio.create_task(summaries.run_group_summaries(factory, stop))
-    try:
-        async with factory() as session, session.begin():
-            session.add(RunGroupSummaryAsk(group_id=uuid4()))
-        await asyncio.wait_for(drained.wait(), WAKE_DEADLINE_SECONDS)
-        async with factory() as session:
-            left = await session.scalar(
-                sa.select(sa.func.count()).select_from(RunGroupSummaryAsk)
-            )
-        assert left == 0
-    finally:
-        stop.set()
-        await asyncio.wait_for(running, 3)
-        await listener.close()
-
-
-async def test_concurrent_commits_in_one_group_never_wait_on_each_other(
-    isolated_engine,
-) -> None:
-    """Eight open transactions all append for one group before any of them commits."""
-    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    group_id = uuid4()
-    all_in = asyncio.Barrier(8)
-
-    async def job_end() -> None:
-        """Append, then hold the transaction open until every other has appended."""
-        async with factory() as session, session.begin():
-            session.add(RunGroupSummaryAsk(group_id=group_id))
-            await session.flush()
-            await all_in.wait()
-
-    await asyncio.wait_for(asyncio.gather(*(job_end() for _ in range(8))), 5)
-
-    async with factory() as session, session.begin():
-        await session.execute(
-            sa.delete(RunGroupSummaryAsk).where(RunGroupSummaryAsk.group_id == group_id)
-        )

@@ -14,13 +14,7 @@ from ge_api.db.tables import (
     Job,
     JobSubmission,
     RunGroup,
-    RunGroupAttemptCurrentExecution,
-    RunGroupAttemptExecution,
-    RunGroupAttemptInitialJob,
-    RunGroupAttemptSlot,
     RunGroupJob,
-    RunGroupSampleOrdinal,
-    RunGroupTarget,
     RunGroupTask,
     RunGroupTaskRevision,
     Task,
@@ -39,7 +33,6 @@ from ge_core.ports.runner import RunStatus
 OWNER = "dev-contributor"
 STRANGER = "dev-reviewer"
 ADMIN = "dev-admin"
-READ_SHARE = "dev-lab"
 PAGE = {"limit": 500}
 FINISHED = datetime(2026, 10, 1, 12, 0, tzinfo=UTC)
 
@@ -238,155 +231,6 @@ async def _trial(
     return job, trial
 
 
-async def _replaced_slot(
-    session,
-    group: RunGroup,
-    task: Task,
-    *,
-    failures: int = 1,
-    errored: bool = False,
-    **trial,
-) -> Trial:
-    """A slot whose first `failures` executions failed (with an errored trial when
-    `errored`) and whose next replacement is graded, as the retry service writes it."""
-
-    async def failed(member: bool) -> JobSubmission:
-        """One failed execution; only the launch is a `run_group_jobs` member."""
-        if errored:
-            job, _ = await _trial(session, group, task, failed=True, member=member)
-            return job
-        job = JobSubmission(
-            job_id=uuid4(),
-            kind="harbor_run",
-            submitted_by=group.submitted_by,
-            task_id=task.task_id,
-            status=RunStatus.FAILED,
-            harbor_job_config={},
-            estimated_usd=None,
-        )
-        session.add(job)
-        await session.flush()
-        if member:
-            session.add(
-                RunGroupJob(
-                    group_id=group.group_id, task_id=task.task_id, job_id=job.job_id
-                )
-            )
-        return job
-
-    launch = await failed(member=True)
-    if await session.get(RunGroupTarget, (group.group_id, 0)) is None:
-        session.add(
-            RunGroupTarget(
-                group_id=group.group_id, ordinal=0, harness="codex", model_name="m"
-            )
-        )
-        session.add(
-            RunGroupSampleOrdinal(
-                group_id=group.group_id, sample_ordinal=0, n_attempts=group.n_attempts
-            )
-        )
-    await session.flush()
-    slot = RunGroupAttemptSlot(
-        slot_id=uuid4(),
-        group_id=group.group_id,
-        task_id=task.task_id,
-        target_ordinal=0,
-        sample_ordinal=0,
-    )
-    session.add(slot)
-    await session.flush()
-    ids = dict(slot_id=slot.slot_id, group_id=group.group_id, task_id=task.task_id)
-    session.add(RunGroupAttemptInitialJob(**ids, job_id=launch.job_id))
-    session.add(RunGroupAttemptExecution(**ids, attempt_number=0, job_id=launch.job_id))
-    await session.flush()
-    current = RunGroupAttemptCurrentExecution(
-        slot_id=slot.slot_id, attempt_number=0, job_id=launch.job_id
-    )
-    session.add(current)
-    await session.flush()
-    previous, graded = launch, None
-    # A replacement carries no retry_of_job_id and no run_group_jobs row.
-    for attempt in range(1, failures + 1):
-        if attempt < failures:
-            job = await failed(member=False)
-        else:
-            job, graded = await _trial(session, group, task, member=False, **trial)
-        session.add(
-            RunGroupAttemptExecution(
-                **ids,
-                attempt_number=attempt,
-                job_id=job.job_id,
-                predecessor_attempt_number=attempt - 1,
-                predecessor_job_id=previous.job_id,
-            )
-        )
-        await session.flush()
-        current.attempt_number, current.job_id = attempt, job.job_id
-        await session.flush()
-        previous = job
-    assert graded is not None
-    return graded
-
-
-async def _running_current(
-    session, group: RunGroup, task: Task, launch: JobSubmission
-) -> None:
-    """Leave the scored launch on attempt 0 and a RUNNING job as the current one."""
-    if await session.get(RunGroupTarget, (group.group_id, 0)) is None:
-        session.add(
-            RunGroupTarget(
-                group_id=group.group_id, ordinal=0, harness="codex", model_name="m"
-            )
-        )
-        session.add(
-            RunGroupSampleOrdinal(
-                group_id=group.group_id, sample_ordinal=0, n_attempts=group.n_attempts
-            )
-        )
-    await session.flush()
-    slot = RunGroupAttemptSlot(
-        slot_id=uuid4(),
-        group_id=group.group_id,
-        task_id=task.task_id,
-        target_ordinal=0,
-        sample_ordinal=0,
-    )
-    session.add(slot)
-    await session.flush()
-    ids = dict(slot_id=slot.slot_id, group_id=group.group_id, task_id=task.task_id)
-    session.add(RunGroupAttemptInitialJob(**ids, job_id=launch.job_id))
-    session.add(RunGroupAttemptExecution(**ids, attempt_number=0, job_id=launch.job_id))
-    await session.flush()
-    running = JobSubmission(
-        job_id=uuid4(),
-        kind="harbor_run",
-        submitted_by=group.submitted_by,
-        task_id=task.task_id,
-        status=RunStatus.RUNNING,
-        harbor_job_config={},
-        estimated_usd=None,
-    )
-    session.add(running)
-    await session.flush()
-    session.add(
-        RunGroupAttemptExecution(
-            **ids,
-            attempt_number=1,
-            job_id=running.job_id,
-            predecessor_attempt_number=0,
-            predecessor_job_id=launch.job_id,
-        )
-    )
-    await session.flush()
-    session.add(
-        RunGroupAttemptCurrentExecution(
-            slot_id=slot.slot_id, attempt_number=1, job_id=running.job_id
-        )
-    )
-    await session.flush()
-
-
 async def _slot_revision(session, group: RunGroup, task: Task) -> str:
     """A draft revision of `task` that `group` ran in its slot, recorded as
     `run_groups.finalize_run_group` records it; returns its Harbor digest."""
@@ -444,23 +288,3 @@ async def _members(client, benchmark: CustomBenchmark) -> list[dict]:
     )
     assert response.status_code == 200, response.text
     return response.json()["items"]
-
-
-async def _graded_run_lists(client, task: Task) -> dict[str, set[str]]:
-    """Job ids of the task's graded-runs panel list and its graded-only Runs page."""
-    panel = await client.post(
-        "/runs/by-tasks", headers=as_user(OWNER), json={"task_ids": [str(task.task_id)]}
-    )
-    runs = await client.get(
-        f"/runs?task_id={task.task_id}&graded_only=true", headers=as_user(OWNER)
-    )
-    assert panel.status_code == runs.status_code == 200, panel.text + runs.text
-    return {
-        "by_tasks": {row["job_id"] for row in panel.json()["tasks"][0]["items"]},
-        "runs": {row["job_id"] for row in runs.json()["items"]},
-    }
-
-
-def _uses_private_round_scores(statements: list[str]) -> bool:
-    """Whether a logged statement built the live rounds CTE."""
-    return any("private_round_scores" in statement for statement in statements)

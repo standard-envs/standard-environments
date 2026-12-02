@@ -1668,7 +1668,7 @@ without `graded_only` still shows those runs.
 estimates at 200 rows, so it hashes them once. The recursive closure's own estimate can run
 about 40 times too high, and past `hash_mem` each run used to rescan every superseded id: on one
 database with 23,763 runs and 8,913 superseded, the filter took 18.7 s that way and 31 ms
-hashed. `test_replaced_by_retry_plan.py` fails if that scan repeats.
+hashed. `test_replaced_by_retry_plan.py` (deleted in STA-107) fails if that scan repeats.
 The generated OpenAPI contract exposes this optional filter with a default of
 `false`, preserving the all-status Runs API for existing callers.
 It requires a succeeded Harbor job holding at least one counted authoritative
@@ -2111,7 +2111,7 @@ The leaderboard executes its ranked page, exact total, communal progress, and
 bounded missing-task page in one statement so the lineage and round aggregate is
 materialized once per request. The missing-task page excludes the round's covered tasks
 with an uncorrelated `NOT IN`, which Postgres hashes once. An anti join or `NOT EXISTS`
-would rescan the round's trials once per dataset task, and `test_missing_task_window.py`
+would rescan the round's trials once per dataset task, and `test_missing_task_window.py` (deleted in STA-107)
 fails if a scan of them repeats. A live read waits for admission before it computes: one
 request per principal and four per API process may enter. There is no deadline and no
 `503`; a saved group's stored page takes no slot.
@@ -2317,7 +2317,7 @@ not from a host directory: `results._task_trees` loads each `cas:` task digest i
 config through `load_manifest_tree`, fetching only `TASK_COMPANION_FILES` (derived from the
 registry's companion paths) up to `MAX_COMPANION_BYTES`, so verifier details no longer depend
 on whether a gate happened to materialise the task on this host
-(`test_a_tasks_rubric_is_read_from_its_manifest_though_never_materialised`). `is_grader_path` in
+(`test_a_tasks_rubric_is_read_from_its_manifest_though_never_materialised`, deleted in STA-107). `is_grader_path` in
 the same module names the task files that define scoring, at the task root or in a step, for
 Task QA's refinement packet (`okf/architectures/task-qa.md`); a reference `solution/` is never
 one. A host bundle root
@@ -2397,7 +2397,7 @@ read by the phase digest ingestion recorded, and the verifying reader checks the
 every blob against that digest (SN-U7). The same holds for a tree recorded as `host_attested`:
 the host checks passed at ingest, and a stored copy that matches the recorded digest is that
 tree, so both backfills read it (`retained_evidence_validator`;
-`test_a_host_attested_stored_tree_is_trusted_by_its_digest`,
+`test_a_host_attested_stored_tree_is_trusted_by_its_digest` (deleted in STA-107),
 `test_a_stored_host_attested_trial_reads_its_retained_evidence`). A worker-local tree is still
 re-attested under its own authority. Both commands resolve trials through one admin resolver
 in `cli._admin_trial_resolver`, built from settings alone (no identity services, which an OIDC
@@ -2409,7 +2409,7 @@ no stores, so the database-only agent-failure pass never depends on storage cred
 (`test_the_outcome_backfill_builds_no_stores_without_score_reasons`). A job whose evidence is a
 protected projection (`cli_evidence_policy.protected_projection`, e.g. `numeric-grading-v1`)
 resolves to its private original, so neither backfill reads it: no public criteria and no
-score reason (`test_a_protected_projection_never_backfills_from_its_private_original`,
+score reason (`test_a_protected_projection_never_backfills_from_its_private_original` (deleted in STA-107),
 `test_a_protected_projection_gets_no_score_reason`).
 
 A trial counts as backfilled only when `storable_criterion_rows` accepts its details, the same

@@ -1500,9 +1500,9 @@ model, alias `ge-se-<prefix>`, metadata `{ge_user_id, ge_se_key}`. Its `se_key_a
 before the mint with `minted_at` NULL, and a stop revokes by that alias (`revoke_se_key`), so a key LiteLLM made but never
 answered for is still revoked with the SE key; `grant_se_key` stamps `minted_at` only once `mint_se_key` succeeds and the key and owner still work (`_still_works`).
 The row commits unreleased, so a `released_at` the grant finds set means a stop ran during the mint (an owner deactivated and reactivated mid-mint, say).
-That stop may have revoked before LiteLLM held the key, so the grant leaves `minted_at` NULL and writes an `se_key` ask, whose stop revokes the alias (`test_an_owner_reactivated_during_the_mint_gets_no_live_key`).
+That stop may have revoked before LiteLLM held the key, so the grant leaves `minted_at` NULL and writes an `se_key` ask, whose stop revokes the alias (`test_an_owner_reactivated_during_the_mint_gets_no_live_key`, deleted in STA-107).
 The key stays unconfirmed and its owner issues another one, since minting it again would undo that stop.
-Every stop-ask trigger skips a released row, so this ask is that key's only revoke: a failed one is logged and the ask kept for the next pass (`test_a_failed_revoke_after_a_stop_during_the_mint_is_logged_and_retried`).
+Every stop-ask trigger skips a released row, so this ask is that key's only revoke: a failed one is logged and the ask kept for the next pass (`test_a_failed_revoke_after_a_stop_during_the_mint_is_logged_and_retried`, deleted in STA-107).
 Migration `4b7d2e8f1c3a` backfills `minted_at` solely from `gateway_call_records` rows matching `(user_id, se_key_prefix)` with `key_kind = 'se'`; because pre-PR-#2396 call records carry no `se_key_prefix`, existing SE keys stay `minted_at` NULL and read `ApiKeyRead.reaches_models = false` on `GET /settings/api-keys` until their next recorded SE call through the gateway confirms them in one `minted_at IS NULL`-guarded batch `UPDATE` inside `store_call_records` (or until a new key is granted). `ApiKeyRead.reaches_models`
 on `GET` and `POST /settings/api-keys` shares one SQL predicate (`se_key_reaches_models_expr`): true only while `minted_at` is set, `released_at` is NULL, the key is unrevoked and unexpired, and its owner can still sign in (`can_sign_in`). For a call on such a key,
 `ServingProviderStamp.async_pre_call_hook` names the credential `ge-sk-cred-<sha256(user/name)[:32]>`
@@ -1550,35 +1550,35 @@ key exists, so the grant's own re-check writes the ask and leaves a released row
 deleted meanwhile took its row with it, so the re-check writes the ask alone. Until 2026-11-21 the
 re-check reopened a released row, so after a reactivation that landed after its failed works check
 the ask's stop found an unreleased key that worked and kept the key a lost mint made
-(`test_a_reactivation_after_the_grants_failed_check_keeps_the_release`). `stop_se_key` revokes on every ask
+(`test_a_reactivation_after_the_grants_failed_check_keeps_the_release`, deleted in STA-107). `stop_se_key` revokes on every ask
 whose key no longer works, even when `released_at` is already set, and on every ask for a released
 row even while its key works, since nothing mints a released key again. It commits `released_at`
 before the alias lookup, so a grant whose re-check runs after that commit finds the row released
 and writes the ask, and one whose re-check ran first had already minted a key that lookup finds
-(`test_an_owner_reactivated_while_a_stop_looks_the_key_up_gets_no_live_key`). A mint whose answer
+(`test_an_owner_reactivated_while_a_stop_looks_the_key_up_gets_no_live_key`, deleted in STA-107). A mint whose answer
 was lost may make its key after that lookup, and the re-check cannot see a release still
 committing, so the grant writes the ask whenever the mint did not answer
-(`test_a_lost_mint_asks_a_stop_while_a_release_is_still_committing`); with no stop, that ask's
+(`test_a_lost_mint_asks_a_stop_while_a_release_is_still_committing`, deleted in STA-107); with no stop, that ask's
 stop finds the key unreleased and working and leaves it in LiteLLM, still blocked
-(`test_a_lost_mint_with_no_stop_keeps_its_key_blocked`). Until 2026-11-21 a lost mint whose
+(`test_a_lost_mint_with_no_stop_keeps_its_key_blocked`, deleted in STA-107). Until 2026-11-21 a lost mint whose
 re-check found the key working and unreleased wrote no ask, so a stop still committing then left
 the late key live. Since 2026-11-21 `mint_se_key` sends `blocked: true`, so LiteLLM 1.100.4
 answers every call the key makes with 401 until the grant posts `/key/unblock` with the bearer
 (probe 2026-11-21). The grant posts it only once its re-check confirms the key, just before it
 stamps `minted_at`, and a failed unblock (404 for a missing key) takes the grant's fail-closed
-revoke (`test_a_failed_unblock_revokes_the_blocked_key`). It commits the re-check's read first, so
-the call holds no pooled connection (`test_the_unblock_holds_no_database_transaction`); a stop
+revoke (`test_a_failed_unblock_revokes_the_blocked_key`, deleted in STA-107). It commits the re-check's read first, so
+the call holds no pooled connection (`test_the_unblock_holds_no_database_transaction`, deleted in STA-107); a stop
 that deletes the key before the unblock, or a key deleted during it, leaves no live key
-(`test_a_stop_landing_before_the_unblock_leaves_no_live_key`,
-`test_a_key_deleted_during_the_unblock_is_revoked`). A key LiteLLM makes after its answer was
+(`test_a_stop_landing_before_the_unblock_leaves_no_live_key` (deleted in STA-107),
+`test_a_key_deleted_during_the_unblock_is_revoked`, deleted in STA-107). A key LiteLLM makes after its answer was
 lost therefore serves no call, so no recorded call confirms it through `store_call_records` as
 one did before; its owner, told the key reaches no models, issues another. A call on it gets
 LiteLLM's 401 `Key is blocked`, which the API keys guide's refusal table lists with the step to
 revoke it and create a new key (`test_the_guide_lists_each_refusal_the_gateway_gives`). If the
 grant's revoke fails after an unblock LiteLLM applied but never answered, the row stays
 unreleased, so revoking the SE key still deletes the key
-(`test_an_unblock_whose_answer_was_lost_is_revoked`,
-`test_a_lost_unblock_whose_revoke_failed_is_stopped_with_its_se_key`). `/key/list` still returns
+(`test_an_unblock_whose_answer_was_lost_is_revoked` (deleted in STA-107),
+`test_a_lost_unblock_whose_revoke_failed_is_stopped_with_its_se_key`, deleted in STA-107). `/key/list` still returns
 a blocked key, so a later stop finds and
 deletes it. Before 2026-11-21 such a key was minted unblocked and served its owner's calls. Job
 route and judge-certification keys are not minted blocked: LiteLLM picks their text and returns
@@ -1586,14 +1586,14 @@ it only in its answer, so a key made after a lost answer is held by no one. A fa
 leaves the row released and its ask kept. The re-check reads the row after its works check, so a
 stop that commits while that check runs is seen as a release, and the key a lost mint made after
 that stop's empty lookup is revoked by the ask
-(`test_a_stop_landing_during_the_grants_recheck_is_still_seen`); before 2026-11-21 it read the row
+(`test_a_stop_landing_during_the_grants_recheck_is_still_seen`, deleted in STA-107); before 2026-11-21 it read the row
 first, and a stop that landed during the check left that key live.
 Until 2026-11-21 the stop committed `released_at` after
 the revoke, so an empty lookup answered after the owner was reactivated and the mint confirmed left
 that key live with nothing to revoke it. Until 2026-11-15 a stop that looked the alias up before
 the mint and released the row after the grant's re-check wrote its ask left the key live too, as
 that ask found the row released and did nothing
-(`test_a_mint_landing_inside_a_stops_revoke_is_still_revoked`). A repeated revoke costs one
+(`test_a_mint_landing_inside_a_stops_revoke_is_still_revoked`, deleted in STA-107). A repeated revoke costs one
 `/key/list` call and logs no error.
 
 **Rules this sets for users.** A saved key's name is lowercase letters, digits and underscores, unique

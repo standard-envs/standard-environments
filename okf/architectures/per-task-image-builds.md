@@ -170,12 +170,10 @@ and derives the new policy. No production backfill is performed by migration.
 4. Retain task receipts, scored results, failure classifications, and cleanup evidence.
    Do not mark live acceptance complete from mocked provider tests or local Docker runs.
 
-Focused verification:
+Focused verification (STA-107 deleted `services/api/tests/test_on_demand_images.py`):
 
 ```sh
-GE_API_TEST_DATABASE_URL=postgresql+asyncpg://ge:ge@localhost:5432/ge_test_265 \
-  uv run pytest -c pyproject.toml services/api/tests/test_on_demand_images.py \
-  packages/ge-core/tests/test_image_sources.py packages/ge-core/tests/test_task_image_build.py
+uv run pytest -c pyproject.toml packages/ge-core/tests/test_image_sources.py packages/ge-core/tests/test_task_image_build.py
 uv run pytest -c pyproject.toml packages/ge-core/tests/test_task_image_build.py -m docker
 ```
 

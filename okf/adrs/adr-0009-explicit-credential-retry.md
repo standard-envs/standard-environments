@@ -13,9 +13,7 @@ status: stable
 sources:
   - "services/api/src/ge_api/services/credentials.py"
   - "services/api/src/ge_api/services/run_group_retries.py"
-  - "services/api/tests/test_credentials.py"
   - "services/api/tests/test_run_groups_api.py"
-  - "services/api/tests/test_run_groups_api_replay.py"
   - "services/api/tests/test_run_groups_api_intent.py"
 verified:
   - by: "claude/docker-auto-publish"
@@ -176,7 +174,7 @@ reason codes, expired original judges with a different default, unused revoked
 agent credentials, and same-credential recovery/idempotent replay.
 Since 2026-10-07 that HTTP matrix's grader-stage case is an operator rerun with an
 agent; the judge-only regrade with an unused revoked agent credential is covered on
-the automatic path by `test_grader_regrade_ignores_a_revoked_agent_credential`.
+the automatic path by `test_grader_regrade_ignores_a_revoked_agent_credential` (deleted in STA-107).
 No claim is made that the full auth/BYOK rollout or its lifecycle review gates are
 complete.
 
@@ -217,7 +215,7 @@ unreferenced material.
 
 `retry_run_group_failures` takes `may_spend_owner_keys` for the acting principal (`may_spend_platform` until #1581) and raises `RunGroupRefused` after the group authorization check when the group spends the owner's keys. A clone keeps the original submitter, so the check cannot rely on the submitter.
 
-A group spends the owner's keys when the route of any one of its jobs does (`group_spends_owner_keys`). Since 2026-11-17 (#1967), `test_a_dev_cannot_retry_a_group_with_any_route_on_the_owner_keys` checks that a dev's retry is refused when the group's one owner's-keys route sits first or last beside caller-key and self-hosted routes, and goes through when no route is on the owner's keys.
+A group spends the owner's keys when the route of any one of its jobs does (`group_spends_owner_keys`). Since 2026-11-17 (#1967), `test_a_dev_cannot_retry_a_group_with_any_route_on_the_owner_keys` (deleted in STA-107) checks that a dev's retry is refused when the group's one owner's-keys route sits first or last beside caller-key and self-hosted routes, and goes through when no route is on the owner's keys.
 
 ## Custom benchmark source (2026-09-30)
 

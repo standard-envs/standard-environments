@@ -26,8 +26,6 @@ covers:
   - "services/api/migrations/versions/20261121_harness_upstream_trees.py"
   - "services/api/tests/test_harness_sources.py"
   - "services/api/tests/test_harness_upstream_trees.py"
-  - "services/api/tests/test_harness_public_api.py"
-  - "services/api/tests/test_harness_versions_api.py"
   - "cli/src/ge_cli/_harness.py"
   - "cli/tests/test_harness_source.py"
   - "web/src/app/(app)/harnesses/**"

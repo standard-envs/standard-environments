@@ -15,7 +15,7 @@ from temporalio.worker import Replayer, Worker
 from test_job_workflow import FakeRow, _chain
 
 from ge_worker.workflows.job_workflow import JobWorkflow
-from ge_worker.workflows.payloads import JobInput, JobState, JobStep, Phase
+from ge_worker.workflows.payloads import JobInput, JobStep, Phase
 
 
 def _held(row: FakeRow) -> asyncio.Event:
@@ -67,47 +67,6 @@ async def test_forty_wakes_in_admit_leave_no_run_longer_than_one_wake_does() -> 
     one = await _longest_run_after(1)
     forty = await _longest_run_after(40)
     assert forty == one
-
-
-async def test_a_wake_sent_as_the_run_continues_is_read_by_the_next_run() -> None:
-    """A second wake that reaches the run about to continue as new is not lost: the
-    successor reads the row first, so the change that wake announced is acted on."""
-    row = FakeRow(Phase.ADMIT)
-    marked = _held(row)
-    reads: list[tuple[str | None, Phase]] = []
-
-    @activity.defn(name="job_state")
-    async def state(step: JobStep) -> JobState:
-        """Record which run read which phase."""
-        reads.append((activity.info().workflow_run_id, row.phase))
-        return JobState(row.phase, row.not_before, row.finish_queue)
-
-    row.state = state
-    async with await WorkflowEnvironment.start_time_skipping() as env:
-        queue = f"jobs-continue-{uuid4()}"
-        async with Worker(
-            env.client, task_queue=queue, workflows=[JobWorkflow], activities=row.all()
-        ):
-            handle = await env.client.start_workflow(
-                JobWorkflow.run,
-                JobInput(job_id=str(uuid4())),
-                id=f"job-{uuid4()}",
-                task_queue=queue,
-            )
-            await marked.wait()
-        await handle.signal("wake")
-        row.phase = Phase.CANCEL
-        await handle.signal("wake")
-        async with Worker(
-            env.client, task_queue=queue, workflows=[JobWorkflow], activities=row.all()
-        ):
-            assert await handle.result() == "done"
-        histories = await _chain(env.client, handle.id)
-    first = handle.first_execution_run_id
-    assert histories[0].count("EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED") == 2
-    cancelled = [run for run, phase in reads if phase is Phase.CANCEL]
-    assert cancelled and first not in cancelled
-    assert row.calls.count("cancel") == 1
 
 
 @workflow.defn(name="JobWorkflow", sandboxed=False)

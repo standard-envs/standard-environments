@@ -10,7 +10,6 @@ import sqlalchemy as sa
 from pydantic import ValidationError
 
 from ge_api.db.tables import (
-    AnalyzeModelStats,
     CustomBenchmark,
     LeaderboardModelSettings,
     PublicBenchmark,
@@ -78,72 +77,6 @@ async def _parts(session, listing_id: UUID) -> list[str]:
     return sorted(rows)
 
 
-async def test_deleting_a_listing_removes_its_parts(session, users) -> None:
-    """Unlisting needs one delete: the documents leave with the row."""
-    listing = await _listing(session, users["contributor"])
-    session.add(_part(listing.listing_id))
-    await session.flush()
-    listing_id = listing.listing_id
-    await session.execute(
-        sa.delete(PublicBenchmark).where(PublicBenchmark.listing_id == listing_id)
-    )
-    assert await _parts(session, listing_id) == []
-
-
-async def test_any_number_of_benchmarks_can_be_listed(session, users) -> None:
-    """Each listing keeps its own documents, so the list can hold any number."""
-    first = await _listing(session, users["contributor"])
-    second = await _listing(session, users["contributor"])
-    session.add_all([_part(first.listing_id), _part(second.listing_id)])
-    await session.flush()
-    assert await _parts(session, first.listing_id) == ["leaderboard"]
-    assert await _parts(session, second.listing_id) == ["leaderboard"]
-
-
-async def test_deleting_the_benchmark_removes_its_listing_and_parts(
-    session, users
-) -> None:
-    """A deleted benchmark leaves nothing on the public site."""
-    listing = await _listing(session, users["contributor"])
-    session.add(_part(listing.listing_id))
-    await session.flush()
-    listing_id, benchmark_id = listing.listing_id, listing.benchmark_id
-    await session.execute(
-        sa.delete(CustomBenchmark).where(CustomBenchmark.benchmark_id == benchmark_id)
-    )
-    assert await _parts(session, listing_id) == []
-    assert (
-        await session.scalar(
-            sa.select(sa.func.count())
-            .select_from(PublicBenchmark)
-            .where(PublicBenchmark.listing_id == listing_id)
-        )
-        == 0
-    )
-
-
-async def _stored_page(session, settings_id: UUID, benchmark_id: UUID) -> None:
-    """The setup's stored page row, not updating yet."""
-    session.add(
-        AnalyzeModelStats(
-            settings_id=settings_id,
-            benchmark_id=benchmark_id,
-            trial_ids=[],
-            run_group_ids=[],
-        )
-    )
-    await session.flush()
-
-
-async def _flip(session, settings_id: UUID, updating: bool) -> None:
-    """Move the stored page's flag as the score triggers do."""
-    await session.execute(
-        sa.update(AnalyzeModelStats)
-        .where(AnalyzeModelStats.settings_id == settings_id)
-        .values(scores_updating=updating)
-    )
-
-
 async def _status(session, listing_id: UUID) -> dict[str, bool]:
     """The stored status document."""
     return await session.scalar(
@@ -154,60 +87,6 @@ async def _status(session, listing_id: UUID) -> dict[str, bool]:
         )
         .execution_options(populate_existing=True)
     )
-
-
-async def test_the_listed_setups_flag_writes_the_status_part(session, users) -> None:
-    """A flip reaches the public document with nobody reading the stored page."""
-    listing = await _listing(session, users["contributor"])
-    session.add(
-        PublicBenchmarkPart(
-            listing_id=listing.listing_id,
-            part="status",
-            digest="flag",
-            content={"updating": False},
-        )
-    )
-    # Before the page row, whose insert trigger writes this part, so flush order holds.
-    await session.flush()
-    await _stored_page(session, listing.settings_id, listing.benchmark_id)
-    await _flip(session, listing.settings_id, True)
-    flags = {"updating": True, "stale": False}
-    assert await _status(session, listing.listing_id) == flags
-    await _flip(session, listing.settings_id, False)
-    flags = {"updating": False, "stale": False}
-    assert await _status(session, listing.listing_id) == flags
-
-
-async def test_a_failed_projection_marks_the_status_part_stale(session, users) -> None:
-    """Codex, PR 1529: a failed score update reaches the public document, as the app's
-    stale warning does, with nobody reading the stored page."""
-    listing = await _listing(session, users["contributor"])
-    await _stored_page(session, listing.settings_id, listing.benchmark_id)
-    await session.execute(
-        sa.update(AnalyzeModelStats)
-        .where(AnalyzeModelStats.settings_id == listing.settings_id)
-        .values(scores_stale=True)
-    )
-    stale = {"updating": False, "stale": True}
-    assert await _status(session, listing.listing_id) == stale
-
-
-async def test_another_setups_flag_writes_nothing(session, users) -> None:
-    """Only the listed setup's page moves the public document."""
-    listing = await _listing(session, users["contributor"])
-    session.add(
-        PublicBenchmarkPart(
-            listing_id=listing.listing_id,
-            part="status",
-            digest="flag",
-            content={"updating": False},
-        )
-    )
-    other = await _benchmark(session, users["contributor"])
-    settings = await _setup(session, other)
-    await _stored_page(session, settings.id, other.benchmark_id)
-    await _flip(session, settings.id, True)
-    assert await _status(session, listing.listing_id) == {"updating": False}
 
 
 def test_a_document_model_refuses_an_unknown_field() -> None:

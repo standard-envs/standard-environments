@@ -112,7 +112,6 @@ HARBOR_READERS = (
 # Read every seeded guide through `load_seed_guides`, so none names the file it reads.
 GUIDE_READERS = (
     "services/api/tests/test_call_models_guide.py",
-    "services/api/tests/test_docs_seed.py",
     "services/api/tests/test_docs_seed_content.py",
     "services/api/tests/test_owner_keys_copy.py",
 )
@@ -129,12 +128,6 @@ SHARED_GUARD_INPUTS = {
     # Review finding invalid: a guard row selects its test but leaves the path on the
     # hook's `no test surface` line, since a guard sets no source dependency, as
     # `test_unlinked_mapped_source_refuses_despite_guards` asserts.
-    # Replaces its row above: it also serves every file in `docs_seed/media` through
-    # `SEED_MEDIA`, so no test names a media file.
-    "services/api/tests/test_docs_seed.py": (
-        *GUIDE_FILES,
-        "services/api/src/ge_api/docs_seed/media/*",
-    ),
     # A new revision is named by no test, and the head constant is written by hand.
     # The timeout guard reads every workflow, and no workflow change names it.
     "cli/tests/test_ci_timeout_guard.py": (".github/workflows/*",),

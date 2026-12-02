@@ -597,43 +597,6 @@ async def test_an_open_legacy_run_adopts_the_versioned_pass(monkeypatch) -> None
     assert steps == ["pass", "30", "fired", "pass", "60", "fired", "pass"]
 
 
-async def test_asks_arriving_during_passes_end_the_run_on_the_servers_suggestion() -> (
-    None
-):
-    """Repeated asks during cleanup passes hand over when Temporal suggests it."""
-    import test_analyze_rebuild as rebuild_tests
-
-    passes = Passes([])
-    passes.gate.clear()
-    async with (
-        rebuild_tests._suggesting_server(rebuild_tests.SUGGEST_AT) as env,
-        Worker(
-            env.client,
-            task_queue=SETTINGS.control_task_queue,
-            workflows=[GatewayCleanupWorkflow],
-            activities=[passes.run],
-        ),
-    ):
-        run = await _ask(env.client)
-        for opened in range(1, 7):
-            await _passes_reach(passes, opened)
-            for _ in range(15):
-                await _ask(env.client)
-            passes.gate.set()
-            passes.gate.clear()
-        await _passes_reach(passes, 7)
-        runs = list(dict.fromkeys(passes.runs))
-        histories = [
-            await env.client.get_workflow_handle(run.id, run_id=item).fetch_history()
-            for item in runs
-        ]
-        await env.client.get_workflow_handle(run.id).terminate()
-        passes.gate.set()
-    assert len(runs) > 1
-    assert max(len(h.events) for h in histories) < 3 * rebuild_tests.SUGGEST_AT
-    await Replayer(workflows=[GatewayCleanupWorkflow]).replay_workflow(histories[0])
-
-
 async def test_a_pass_lost_with_its_worker_times_out_on_its_heartbeat() -> None:
     """A deploy kills a pass mid-run: its heartbeat timeout frees the run, where the
     start-to-close timeout would hold every later ask for 30 minutes."""

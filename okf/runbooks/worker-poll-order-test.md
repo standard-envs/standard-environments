@@ -24,7 +24,7 @@ related:
 ---
 
 The durability regression
-`test_a_rollback_inside_one_poll_does_not_break_the_rest_of_the_tick` must poll
+`test_a_rollback_inside_one_poll_does_not_break_the_rest_of_the_tick` (deleted in STA-107) must poll
 the rollback job first, then prove that the next job still gets polled.
 Both submissions happen in one SQL transaction and can receive the same
 transaction-clock timestamp. The test driver orders active jobs by
@@ -50,33 +50,21 @@ A gcpbatch row's `external_ref` in a worker test is the JSON of a typed
 `GcpBatchHandle`, as production writes it. `ge_worker.testing.batch_handle_json`
 builds one. `launch_ref` returns it for a gcpbatch job and the plain `"4242"` for a
 docker or local one; `FakeRunner.submit` in `test_durability.py` and
-`test_job_submission.py` uses it. A test that moves a launched job onto the gcpbatch
-lane calls `move_to_lane`, which sets the lane and, for gcpbatch, the typed ref.
+`test_job_submission.py` uses it. STA-107 deleted `move_to_lane`, which moved a
+launched job onto the gcpbatch lane, with the database tests that called it.
 `services/worker/tests/conftest.py` refuses, when the ORM inserts or updates one, a
 gcpbatch `JobSubmission` whose ref the production reader cannot decode (`_parse_handle`;
 a new creation kind needs a reader added there), and `test_gcpbatch_ref_guard.py` pins that. A bulk `sa.update` is not checked, because it
 can set a ref without naming the row's lane. The guard is armed only while a worker
 test runs. A test that must store an undecodable ref past the flush carries
 `@pytest.mark.corrupt_gcpbatch_ref`, which turns the guard off for that test; a test
-that expects the guard's refusal never does. Two tests carry it:
-`test_batch_sweep.py`'s unparseable-handle test, and the guard's own test that a
-disarmed guard stores a bad ref as written.
+that expects the guard's refusal never does. No test carries it now: STA-107
+deleted the two that did, `test_batch_sweep.py`'s unparseable-handle test and the
+guard's own test that a disarmed guard stores a bad ref as written.
 
-`test_capacity_lock_is_released_before_runner_submit` in the same file waits on
-the blocking runner's `started` event, never on elapsed time. Admission commits
-both slot claims before any launch starts, so once `started` fires a second
-`admit()` that returns proves the capacity lock is free. The 60 second bounds
-are hang guards: a regression blocks on the lock rather than running slowly.
-
-`test_slow_launch_cancellation_is_attempted_only_once_in_the_tick` also ends
-each wait on an event. It races the runner's `started` event against the tick
-itself. If the tick ends first or `HANG_GUARD_S` runs out,
-`assert started.done()` fails with "runner.submit was not reached", unless the
-tick ended with an exception: the `finally` block awaits the tick and raises
-that exception in the assertion's place. The cancelling session then
-selects the job row with `FOR UPDATE NOWAIT`. The worker holds no row lock
-across `runner.submit`, so the select answers at once, and a lock held there
-fails the test with `LockNotAvailableError` on `job_submissions`. After
-`release.set()` the test awaits the tick under `HANG_GUARD_S` again. Both 60
-second bounds are hang guards: a slow worker fails this test only after 60
-seconds. The worker code is unchanged.
+STA-107 deleted the two event-driven timing tests this note described,
+`test_capacity_lock_is_released_before_runner_submit` and
+`test_slow_launch_cancellation_is_attempted_only_once_in_the_tick`, with the
+`HANG_GUARD_S` bound they waited under: both ran the worker tick against the test
+database. No test now checks that the capacity lock is free before `runner.submit`,
+or that the worker holds no row lock across it.

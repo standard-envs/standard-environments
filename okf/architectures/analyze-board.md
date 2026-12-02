@@ -44,7 +44,6 @@ covers:
   - "services/api/migrations/versions/20261103_analyze_board_cells.py"
   - "services/api/tests/test_board_inputs.py"
   - "services/api/migrations/versions/20261102_watched_groups.py"
-  - "services/api/tests/test_run_ends.py"
   - "services/api/tests/test_analyze_click_only.py"
   - "services/api/migrations/versions/20261030_stored_flag_follows_mark.py"
   - "services/worker/src/ge_worker/workflows/analyze_rebuild.py"
@@ -61,7 +60,6 @@ covers:
   - "web/src/data/leaderboard-group-owners.ts"
   - "services/api/src/ge_api/services/board_keys.py"
   - "services/api/migrations/versions/20261130_analyze_board_keys.py"
-  - "services/api/tests/test_analyze_board_public.py"
   - "services/api/tests/test_analyze_statistics.py"
   - "services/api/tests/test_analyze_statistics_parity.py"
   - "services/api/tests/analyze_statistics_support.py"
@@ -1756,7 +1754,7 @@ nothing. In tests it is each fixture or helper that stands in for a commit, such
 publish scope `session_scope_for`, the public-analysis `_pass` and the builder-tool `_turn`.
 The catalog test's seed (`test_leaderboard_model_catalog.py`, deleted in STA-107) committed its
 queued scores before it saved a setup, as production's separate requests do. `worker_sessions` share the
-test's transaction id. The run-list `_answer_asks` (`run_withheld_test_support.py`) therefore
+test's transaction id. The run-list `_answer_asks` (`run_withheld_test_support.py`, deleted in STA-107) therefore
 re-stamps the test's queued rows with `xact_id` 0 before its worker pass, so a worker
 commit's `project_pending` (one select matching `txid_current_if_assigned()`, empty when no
 id is assigned) leaves them to the drain. Production's worker runs in its own
@@ -1827,7 +1825,7 @@ The counts: `groups` is group steps run, `partitions` is documents built, `held`
 that returned early because a run was still going, and `again` is 1 when a mark arrived
 during the pass. `setups` is setups whose build started. A setup that fails still counts, as
 a failed group step does in `groups`, so `setups_ms` divided by `setups` is the time per
-attempt (`test_a_setup_whose_build_fails_still_counts_with_the_time_it_took`).
+attempt (`test_a_setup_whose_build_fails_still_counts_with_the_time_it_took`, deleted in STA-107).
 
 The tally is a `ContextVar` set for the length of a pass. No signature carries it, a lap
 outside a pass does nothing, and passes open at once in one loop keep their own tallies

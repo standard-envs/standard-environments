@@ -27,7 +27,6 @@ covers:
   - "services/api/migrations/versions/20261104_se_toml_manifest_paths.py"
   - "services/api/src/ge_api/services/repo_sources.py"
   - "services/api/src/ge_api/routers/repo_sources.py"
-  - "services/api/tests/test_repo_sources_api.py"
   - "web/src/data/repo-sources-client.ts"
   - "web/src/app/(app)/settings/repositories.tsx"
   - "web/src/app/(app)/settings/repositories.test.tsx"

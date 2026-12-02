@@ -10,7 +10,7 @@ sources:
 depends_on: []
 covers:
   - "services/api/src/ge_api/services/task_qa_comparisons.py"
-  - "services/api/tests/test_task_qa_prompt_experiments.py"
+
 ---
 
 Configure comparison is for My Tasks and ordinary collections only and freezes exact

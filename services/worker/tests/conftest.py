@@ -15,18 +15,8 @@ from ge_api.db.tables import JobSubmission
 from ge_api.testing import (  # noqa: F401 -- re-exported as fixtures
     _reset_settings_cache,
     anyio_backend,
-    api_app,
     bundle_dir,
     bundle_storage,
-    client,
-    database_url,
-    engine,
-    isolated_engine,
-    migrated_database,
-    pass_gate,
-    published_corpus_images,
-    session,
-    users,
 )
 from ge_core.config import RunnerEnvironment
 
@@ -99,19 +89,3 @@ def gateway_wakes(monkeypatch: pytest.MonkeyPatch) -> _Wakes:
     woken.real = service.wake_gateway_at_launch
     monkeypatch.setattr(service, "wake_gateway_at_launch", woken.append)
     return woken
-
-
-@pytest.fixture
-async def cleanup_asks():
-    """Record each gateway cleanup ask the worker's commits send."""
-    from ge_api.services.gateway_cleanup import set_gateway_cleanup_starter
-
-    asked: list[int] = []
-
-    async def start() -> None:
-        """Record one ask."""
-        asked.append(1)
-
-    set_gateway_cleanup_starter(start)
-    yield asked
-    set_gateway_cleanup_starter(None)

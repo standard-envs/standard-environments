@@ -15,31 +15,19 @@ from __future__ import annotations
 
 import json
 import shutil
-from dataclasses import replace
 from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
-import sqlalchemy as sa
 from reference_receipt_stager import ReferenceRunBinding, stage_reference_run
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import Trial, TrialCriterionResult, TrialReward
 from ge_api.services.results import _read_trial_results
-from ge_core.adapters.factory import build_services
-from ge_core.adapters.local_runner import LocalHarborRunner
-from ge_core.config import Settings
 from ge_core.harbor import evidence as harbor_evidence
 from ge_core.harbor.evidence import (
     FilesystemEvidence,
     inspect_completed_run,
     reconcile_completed_runs,
 )
-from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
-from ge_core.ports.runner import RunStatus
-from ge_worker import store
-from ge_worker.service import JobService
-from ge_worker.settings import WorkerSettings
 
 MULTI_STEP = Path(__file__).parent / "data/harbor_multi_step_v1/two_step"
 SINGLE_STEP = Path(__file__).parent / "data/harbor_criterion_judged_v1/recovery"
@@ -160,110 +148,6 @@ def test_r5a_unbound_two_step_directory_namespaces_shared_criterion_ids(
     assert candidate.evidence.reason is None
 
 
-async def test_r5a_two_step_platform_run_is_durably_legacy_unverified(
-    session, users, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The existing terminal caller keeps the merged projection for two steps."""
-    monkeypatch.setattr(
-        harbor_evidence._RealOps,  # noqa: SLF001 - reference-stage absence proof
-        "provider_session_state",
-        lambda _self, _session_id: "absent",
-    )
-    capture = tmp_path / "two-step-capture"
-    shutil.copytree(MULTI_STEP, capture)
-    trial_dir = _trial_dir(capture)
-    trial_result = json.loads((trial_dir / "result.json").read_text())
-    assert [step["step_name"] for step in trial_result["step_results"]] == [
-        "alpha",
-        "beta",
-    ]
-    assert not (trial_dir / "verifier").exists()
-
-    job = await store.enqueue(
-        session,
-        harbor_job_config=json.loads((capture / "lock.json").read_text()),
-        submitted_by="dev-contributor",
-        environment="docker",
-    )
-    staged = _stage(capture, tmp_path / "reference-stage", job.job_id)
-
-    job.status = RunStatus.RUNNING
-    job.terminal_status = RunStatus.SUCCEEDED
-    job.external_ref = "reference-staged-two-step"
-    job.output_dir = str(staged.output_dir)
-    await session.flush()
-
-    runner = LocalHarborRunner(tmp_path / "runner-work")
-    services = replace(build_services(Settings()), runner=runner)
-    service = JobService(
-        async_sessionmaker(session.bind, expire_on_commit=False),
-        services,
-        WorkerSettings(),
-    )
-
-    outcome = await service.poll(session, job)
-
-    assert outcome.status is RunStatus.SUCCEEDED
-    assert outcome.ingested is not None
-    assert outcome.ingested.n_trials == 1
-    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
-    assert trial is not None
-    criterion_rows = {
-        (row.dimension, row.criterion_id, row.score, row.weight)
-        for row in await session.scalars(
-            sa.select(TrialCriterionResult).where(
-                TrialCriterionResult.trial_id == trial.trial_id
-            )
-        )
-    }
-    reward_dimensions = set(
-        await session.scalars(
-            sa.select(TrialReward.dimension).where(
-                TrialReward.trial_id == trial.trial_id
-            )
-        )
-    )
-    observed = {
-        "criterion_rows": criterion_rows,
-        "reward_dimensions": reward_dimensions,
-        "raw_ge_projection": {
-            key: value
-            for key, value in trial.harbor_payload.items()
-            # Ingest stamps each record's Harbor commit; the rest is authority.
-            if key.startswith("_ge_") and key != HARBOR_COMMIT_KEY
-        },
-        "host_attested_present": "host_attested"
-        in json.dumps(trial.harbor_payload, sort_keys=True),
-    }
-    assert observed == {
-        "criterion_rows": EXPECTED_CRITERION_ROWS,
-        "reward_dimensions": EXPECTED_REWARD_DIMENSIONS,
-        "raw_ge_projection": {
-            AUTHORITY_KEY: "legacy_unverified",
-            "_ge_retained_metrics": {
-                "total_trajectories": 2,
-                "observed_trajectories": 0,
-                "estimated_trajectories": 0,
-                "estimated_cost_usd": None,
-                "model_names": [],
-                "trajectories": [
-                    {"name": name, "model_name": None, "metrics": {}}
-                    for name in ("alpha", "beta")
-                ],
-                "known_prompt_tokens": None,
-                "prompt_tokens_covered_trajectories": 0,
-                "known_cached_tokens": None,
-                "cached_tokens_covered_trajectories": 0,
-                "known_completion_tokens": None,
-                "completion_tokens_covered_trajectories": 0,
-                "known_cost_usd": None,
-                "cost_usd_covered_trajectories": 0,
-            },
-        },
-        "host_attested_present": False,
-    }
-
-
 def test_r5a_two_step_topology_is_not_activation_eligible(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -348,76 +232,6 @@ def test_r5a_divert_keeps_end_artifact_checks_for_an_observed_root_scope(
     assert observed == {
         "untampered": FilesystemEvidence("legacy_unverified", None, True),
         "end_mutated": FilesystemEvidence("invalid", "artifact_hmac_mismatch", False),
-    }
-
-
-async def test_r5a_end_mutated_root_scope_persists_no_criterion_rows(
-    session, users, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The refused mutation reaches the database as aggregate-only `invalid`."""
-    monkeypatch.setattr(
-        harbor_evidence._RealOps,  # noqa: SLF001 - reference-stage absence proof
-        "provider_session_state",
-        lambda _self, _session_id: "absent",
-    )
-    capture = tmp_path / "end-mutated-capture"
-    shutil.copytree(MULTI_STEP, capture)
-    _preseed_root_verifier_scope(capture)
-    job = await store.enqueue(
-        session,
-        harbor_job_config=json.loads((capture / "lock.json").read_text()),
-        submitted_by="dev-contributor",
-        environment="docker",
-    )
-    staged = _stage(capture, tmp_path / "reference-stage", job.job_id)
-    details = (
-        staged.output_dir / _trial_dir(capture).name / "verifier/reward-details.json"
-    )
-    mutated = json.loads(json.dumps(PRESEEDED_ROOT_DETAILS))
-    mutated["accuracy"]["criteria"][0]["value"] = 0.0
-    details.write_text(json.dumps(mutated) + "\n")
-
-    job.status = RunStatus.RUNNING
-    job.terminal_status = RunStatus.SUCCEEDED
-    job.external_ref = "reference-staged-end-mutated"
-    job.output_dir = str(staged.output_dir)
-    await session.flush()
-
-    runner = LocalHarborRunner(tmp_path / "runner-work")
-    services = replace(build_services(Settings()), runner=runner)
-    service = JobService(
-        async_sessionmaker(session.bind, expire_on_commit=False),
-        services,
-        WorkerSettings(),
-    )
-
-    outcome = await service.poll(session, job)
-
-    assert outcome.status is RunStatus.SUCCEEDED
-    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
-    assert trial is not None
-    criterion_ids = set(
-        await session.scalars(
-            sa.select(TrialCriterionResult.criterion_id).where(
-                TrialCriterionResult.trial_id == trial.trial_id
-            )
-        )
-    )
-    observed = {
-        "criterion_ids": criterion_ids,
-        "raw_ge_projection": {
-            key: value
-            for key, value in trial.harbor_payload.items()
-            # Ingest stamps each record's Harbor commit; the rest is authority.
-            if key.startswith("_ge_") and key != HARBOR_COMMIT_KEY
-        },
-    }
-    assert observed == {
-        "criterion_ids": set(),
-        "raw_ge_projection": {
-            AUTHORITY_KEY: "invalid",
-            AUTHORITY_REASON_KEY: "artifact_hmac_mismatch",
-        },
     }
 
 

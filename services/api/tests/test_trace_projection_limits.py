@@ -103,6 +103,10 @@ async def test_size_refusal_is_explicit_and_never_cached(monkeypatch):
     monkeypatch.setattr(
         trace_metrics, "resolve_trial_artifacts", AsyncMock(return_value=resolved)
     )
+    # STA-170's agent-tree lookup reads the tree's agent name, which the mock lacks.
+    monkeypatch.setattr(
+        trace_metrics, "with_agent_tree", AsyncMock(return_value=(resolved, ()))
+    )
     monkeypatch.setattr(
         trace_metrics,
         "extract_async",

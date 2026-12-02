@@ -18,15 +18,11 @@ exit criterion survives a week of green builds.
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
 
 import pytest
-import sqlalchemy as sa
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
-from ge_api.db.tables import EnvironmentImage, EnvironmentImageContractCheck
 from ge_api.services.image_contract import (
-    CONTRACT_VERSION,
     ContractCheckError,
     ContractManifest,
     ContractReport,
@@ -36,9 +32,8 @@ from ge_api.services.image_contract import (
     _manifest_from_prefix,
     _parse_records,
     certify_image,
-    record_contract_check,
 )
-from ge_core.models.catalog import ContractVerbStatus, ImageOrigin
+from ge_core.models.catalog import ContractVerbStatus
 
 APEX_IMAGE = "apex-agents-env:0.2.0"
 MINIMAL_IMAGE = "ge-minimal:0.1.0"
@@ -373,169 +368,6 @@ async def test_certification_without_docker_reports_rather_than_raising(
 # --------------------------------------------------------------------------
 # recording
 # --------------------------------------------------------------------------
-
-
-async def test_recording_derives_contract_ok_and_writes_one_row_per_verb(
-    session,
-) -> None:
-    report = _report_from(_passing_records())
-    report.resolved = None
-
-    image_id = await record_contract_check(session, report, origin=ImageOrigin.PLATFORM)
-
-    image = await session.get(EnvironmentImage, image_id)
-    assert image.contract_ok is True
-    assert image.contract_version == CONTRACT_VERSION
-    assert image.contract_checked_at is not None
-
-    rows = (
-        await session.scalars(
-            sa.select(EnvironmentImageContractCheck).where(
-                EnvironmentImageContractCheck.image_id == image_id
-            )
-        )
-    ).all()
-    assert {row.verb for row in rows} == {
-        "entrypoint",
-        "stage",
-        "mcp",
-        "collect",
-        "import",
-    }
-
-
-async def test_a_failing_image_is_recorded_and_is_not_certified(session) -> None:
-    """The acceptance criterion: `contract_ok = false` is recordable, and is
-    not certification.
-
-    Both halves matter. Refusing to record a failure would lose the finding
-    entirely; recording it as certified would be the bug. `contract_ok` is
-    derived inside `record_contract_check` and there is no argument through
-    which a caller could claim otherwise.
-    """
-    records = [
-        r for r in _passing_records() if not r.startswith("GE-CHECK\tcollect_reporting")
-    ]
-    records.append(_record("collect_reporting", "failed", "SILENT FAILURE"))
-    report = _report_from(records, reference=APEX_IMAGE)
-
-    image_id = await record_contract_check(session, report, origin=ImageOrigin.PLATFORM)
-
-    image = await session.get(EnvironmentImage, image_id)
-    assert image.contract_ok is False
-    assert image.contract_checked_at is not None
-
-    collect = await session.get(EnvironmentImageContractCheck, (image_id, "collect"))
-    assert collect.status is ContractVerbStatus.FAILED
-    assert "SILENT FAILURE" in collect.detail
-
-
-async def test_the_database_refuses_a_certified_row_with_no_check_behind_it(
-    session,
-) -> None:
-    """In the schema, not the service.
-
-    The value of this rule is that it survives a backfill, a psql session, and
-    a future writer that has not read `image_contract.py`.
-    """
-    async with rejects(session, match="certified_has_a_check_behind_it"):
-        session.add(
-            EnvironmentImage(
-                reference="ge-liar:0.1.0",
-                repository="ge-liar",
-                tag="0.1.0",
-                image_origin=ImageOrigin.PLATFORM,
-                contract_ok=True,
-            )
-        )
-
-
-async def test_an_unchecked_image_is_neither_certified_nor_failed(session) -> None:
-    """NULL means never checked, and must not read as a failure.
-
-    Every row written before certification existed is NULL here, and marking
-    the apex corpus "failed" on that basis would be a claim nobody measured.
-    """
-    image = EnvironmentImage(
-        reference="ge-unchecked:0.1.0",
-        repository="ge-unchecked",
-        tag="0.1.0",
-        image_origin=ImageOrigin.PLATFORM,
-    )
-    session.add(image)
-    await session.flush()
-
-    assert image.contract_ok is None
-    assert image.contract_checked_at is None
-    assert image.contract_version is None
-
-
-async def test_rechecking_replaces_the_previous_run(session) -> None:
-    """The primary key is `(image_id, verb)`: latest run only, by construction."""
-    failing = _report_from(
-        [
-            r
-            for r in _passing_records()
-            if not r.startswith("GE-CHECK\tcollect_reporting")
-        ]
-        + [_record("collect_reporting", "failed", "SILENT FAILURE")],
-        reference="ge-fixed:0.1.0",
-    )
-    image_id = await record_contract_check(
-        session, failing, origin=ImageOrigin.PLATFORM
-    )
-
-    passing = _report_from(_passing_records(), reference="ge-fixed:0.1.0")
-    passing.checked_at = datetime.now(UTC)
-    assert (
-        await record_contract_check(session, passing, origin=ImageOrigin.PLATFORM)
-        == image_id
-    )
-
-    rows = (
-        await session.scalars(
-            sa.select(EnvironmentImageContractCheck).where(
-                EnvironmentImageContractCheck.image_id == image_id
-            )
-        )
-    ).all()
-    assert len(rows) == 5  # one row per verb, replaced not appended
-    image = await session.get(EnvironmentImage, image_id)
-    assert image.contract_ok is True
-
-
-async def test_a_check_that_never_ran_is_not_recorded(session) -> None:
-    report = ContractReport(reference="ge-nope:0.1.0", verbs=[])
-    report.error = "docker is not on PATH"
-
-    with pytest.raises(ContractCheckError, match="did not run"):
-        await record_contract_check(session, report, origin=ImageOrigin.PLATFORM)
-
-
-async def test_recording_reuses_the_row_the_ingest_already_wrote(session) -> None:
-    """Certification annotates an image, it does not fork it.
-
-    A second row for the same (reference, digest) would be a unique-constraint
-    violation at best and a split history at worst -- the trials that ran
-    against the ingested row would point at the uncertified copy.
-    """
-    existing = EnvironmentImage(
-        reference="ge-known:0.1.0",
-        repository="ge-known",
-        tag="0.1.0",
-        image_origin=ImageOrigin.PLATFORM,
-        resolved_digest=None,
-    )
-    session.add(existing)
-    await session.flush()
-
-    report = _report_from(_passing_records(), reference="ge-known:0.1.0")
-    report.resolved = None
-
-    assert (
-        await record_contract_check(session, report, origin=ImageOrigin.PLATFORM)
-        == existing.image_id
-    )
 
 
 # --------------------------------------------------------------------------

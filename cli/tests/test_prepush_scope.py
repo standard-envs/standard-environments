@@ -1420,7 +1420,7 @@ def test_worker_change_does_not_select_web_or_terraform() -> None:
         "services/api/tests/test_row_lock_strength.py",
         "cli/tests/test_prepush_scope.py",
     ]
-    assert "services/worker/tests/test_control_lease.py" in roots
+    assert "services/worker/tests/test_schema_gate.py" in roots
     assert "services/worker/tests" not in roots
     assert (web, unknown) == (False, [])
 
@@ -1724,26 +1724,13 @@ def test_a_guide_edit_selects_the_python_tests_that_check_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """An edit to the Settings guide alone runs its content checks, which load every
-    guide through `load_seed_guides`, and the import test that reads it by path."""
+    guide through `load_seed_guides`."""
     monkeypatch.chdir(Path(__file__).resolve().parents[2])
     guide = "services/api/src/ge_api/docs_seed/settings-credentials.json"
     roots, _, unknown = gate.touched_surfaces([guide])
 
     assert "services/api/tests/test_docs_seed_content.py" in roots
-    assert "services/api/tests/test_credentials.py" in roots
     assert unknown == []
-
-
-def test_a_guide_video_edit_runs_the_test_that_plays_it(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A guide video, which `test_docs_seed.py` serves from `SEED_MEDIA` without naming
-    its file, selects that test."""
-    monkeypatch.chdir(Path(__file__).resolve().parents[2])
-    video = "services/api/src/ge_api/docs_seed/media/zz-probe.mp4"
-    roots, _, _ = gate.touched_surfaces([video])
-
-    assert "services/api/tests/test_docs_seed.py" in roots
 
 
 def test_a_web_test_naming_a_changed_file_outside_web_runs_alone(

@@ -162,46 +162,6 @@ async def test_review_malformed_optional_model_does_not_abort_pricing(
     assert result["estimated_trajectories"] == 1
 
 
-@pytest.mark.parametrize("value", [1e308, "1e999", "1e-999", "Infinity", "invalid"])
-@pytest.mark.parametrize("field", ["estimated_cost_usd", "known_cost_usd"])
-async def test_review_retained_currency_cannot_abort_round_sql(session, value, field):
-    """Extreme or malformed retained currency cannot break a scored round read."""
-    import sqlalchemy as sa
-    from sqlalchemy.dialects.postgresql import JSONB
-
-    from ge_api.services.retained_metrics import (
-        retained_metric_columns,
-        retained_metrics_from_row,
-    )
-
-    summary = {
-        "total_trajectories": 1,
-        "observed_trajectories": 1,
-        "known_prompt_tokens": 11,
-        "prompt_tokens_covered_trajectories": 1,
-        field: value,
-        "estimated_trajectories": 1,
-        "cost_usd_covered_trajectories": 1,
-    }
-    row = sa.select(
-        sa.literal(summary, JSONB).label("retained_metrics"),
-        sa.literal(None, sa.Float).label("cost_usd"),
-    )
-    eligible = sa.union_all(row, row).subquery()
-    result = retained_metrics_from_row(
-        (await session.execute(sa.select(*retained_metric_columns(eligible))))
-        .mappings()
-        .one()
-    )
-    assert result is not None
-    assert result.estimated_cost_usd is None
-    assert result.estimated_trajectories == 0
-    assert result.known_cost_usd is None
-    assert result.cost_usd_covered_trajectories == 0
-    assert result.known_prompt_tokens == 22
-    assert result.prompt_tokens_covered_trajectories == 2
-
-
 def _summary():
     """One measured trajectory, one priceable trajectory and one missing trajectory."""
     metrics = [
@@ -671,74 +631,6 @@ async def test_current_catalog_uses_recorded_provider_for_unprefixed_model(
     assert result["estimated_cost_usd"] == pytest.approx(0.63)
 
 
-@pytest.mark.parametrize("value", [10**100, (1 << 63), "garbage", "2.5"])
-async def test_stored_retained_count_cannot_overflow_round_sql(session, value):
-    """Untrusted JSONB counts remain partial instead of failing SQL pages."""
-    import sqlalchemy as sa
-    from sqlalchemy.dialects.postgresql import JSONB
-
-    from ge_api.services.retained_metrics import (
-        retained_metric_columns,
-        retained_metrics_from_row,
-    )
-
-    summary = {
-        "total_trajectories": 1,
-        "observed_trajectories": 1,
-        "known_prompt_tokens": value,
-        "prompt_tokens_covered_trajectories": 1,
-    }
-    eligible = sa.select(
-        sa.literal(summary, JSONB).label("retained_metrics"),
-        sa.literal(None, sa.Float).label("cost_usd"),
-    ).subquery()
-    row = (
-        (await session.execute(sa.select(*retained_metric_columns(eligible))))
-        .mappings()
-        .one()
-    )
-    result = retained_metrics_from_row(row)
-    assert result.known_prompt_tokens is None
-    assert result.prompt_tokens_covered_trajectories == 0
-    assert result.total_trajectories == 1
-
-
-async def test_summed_retained_count_cannot_overflow_round_sql(session):
-    """Individually valid counters cannot overflow their SQL aggregate."""
-    import sqlalchemy as sa
-    from sqlalchemy.dialects.postgresql import JSONB
-
-    from ge_api.services.retained_metrics import (
-        retained_metric_columns,
-        retained_metrics_from_row,
-    )
-
-    def row(value):
-        """Select the minimal round aggregation inputs for one retained trial."""
-        return sa.select(
-            sa.literal(
-                {
-                    "total_trajectories": 1,
-                    "observed_trajectories": 1,
-                    "known_prompt_tokens": value,
-                    "prompt_tokens_covered_trajectories": 1,
-                },
-                JSONB,
-            ).label("retained_metrics"),
-            sa.literal(None, sa.Float).label("cost_usd"),
-        )
-
-    eligible = sa.union_all(row((1 << 63) - 1), row(1)).subquery()
-    result = retained_metrics_from_row(
-        (await session.execute(sa.select(*retained_metric_columns(eligible))))
-        .mappings()
-        .one()
-    )
-    assert result.known_prompt_tokens is None
-    assert result.prompt_tokens_covered_trajectories == 0
-    assert result.total_trajectories == 2
-
-
 @pytest.mark.parametrize("values", [[10**100], [(1 << 63) - 1, 1]])
 def test_retained_token_counts_reject_individual_and_summed_overflow(values):
     """The collector cannot persist a count the database cannot represent."""
@@ -867,37 +759,6 @@ async def test_unknown_cache_write_needs_attribution_for_different_rate(
             0.13 + (0.001 * (write or 0) if write_rate == "0.002" else 0)
         )
         assert result["estimated_trajectories"] == 1
-
-
-@pytest.mark.parametrize(
-    "second_cost,second_scope,expected",
-    [(None, None, None), (0.2, None, None), (0.2, "job", "job")],
-)
-async def test_round_cost_scope_requires_every_receipt_authority(
-    session, second_cost, second_scope, expected
-):
-    """One authoritative job receipt cannot promote a partial round cost to complete."""
-    import sqlalchemy as sa
-    from sqlalchemy.dialects.postgresql import JSONB
-
-    from ge_api.services.retained_metrics import retained_metric_columns
-
-    def row(cost, scope):
-        """Select one job receipt with unknown per-trajectory cost coverage."""
-        return sa.select(
-            sa.literal(
-                {"total_trajectories": 1, "recorded_cost_scope": scope}, JSONB
-            ).label("retained_metrics"),
-            sa.literal(cost, sa.Float).label("cost_usd"),
-        )
-
-    eligible = sa.union_all(row(0.1, "job"), row(second_cost, second_scope)).subquery()
-    result = (
-        (await session.execute(sa.select(*retained_metric_columns(eligible))))
-        .mappings()
-        .one()
-    )
-    assert result["retained_recorded_cost_scope"] == expected
 
 
 @pytest.mark.parametrize("original_first", [False, True])
