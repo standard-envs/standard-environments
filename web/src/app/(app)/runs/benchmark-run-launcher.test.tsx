@@ -575,6 +575,38 @@ describe("BenchmarkRunLauncher", () => {
     }
   });
 
+  /** A click in the first enabled render launched on no judge, so Launch must wait for the kept judge. */
+  it("keeps Launch disabled until the draft's judge is back on the form", async () => {
+    const slot = launchDraftSlot("dev-contributor", sourceKey(datasetSource(DATASET_ID)), "tasks");
+    writeLaunchDraft(slot, {
+      targets: [{ harness: "aider", providerModelId: "vendor/model", credentialId: CREDENTIAL_ID }],
+      rounds: 1, maxConcurrency: null, useActiveSkill: false,
+      skillOverlay: { overlayId: "", compare: false }, automaticRetries: 1, runLane: "docker",
+      judge: { backend: "codex", model: "gpt-5.6-sol", effort: "low", credentialId: JUDGE_CREDENTIAL_ID },
+    });
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [task(1)], total: 1, limit: 500, offset: 0 });
+    stubAgentRoster({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+    let releaseCatalog: (sources: readonly JudgeSourceCatalog[]) => void = () => undefined;
+    vi.mocked(api.fetchJudgeCatalog).mockReturnValue(new Promise((resolve) => { releaseCatalog = resolve; }));
+    let credentialWhenEnabled: string | undefined;
+    try {
+      await renderLauncher();
+      const launch = await screen.findByRole("button", { name: "Launch run group" });
+      await screen.findByRole("option", { name: /aider/ });
+      expect(launch).toBeDisabled();
+      releaseCatalog(JUDGE_SOURCES);
+
+      await waitFor(() => {
+        expect(launch).toBeEnabled();
+        credentialWhenEnabled = (screen.queryByRole("combobox", { name: "judge credential" }) as HTMLSelectElement | null)?.value;
+      });
+
+      expect(credentialWhenEnabled).toBe(JUDGE_CREDENTIAL_ID);
+    } finally {
+      window.sessionStorage.clear();
+    }
+  });
+
   it("saves the key a sign-in switch gives a card the roster had filled with it (PR 2707 IkB-)", async () => {
     const keyA = "5f1c2e7a-9b3d-4c8e-a1f0-6d2b7e9c4a13";
     const slot = launchDraftSlot("dev-contributor", sourceKey(datasetSource(DATASET_ID)), "tasks");

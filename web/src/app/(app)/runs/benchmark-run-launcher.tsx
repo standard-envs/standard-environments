@@ -281,6 +281,10 @@ function BenchmarkRunLauncherIntent({
   // Review finding shown invalid (2026-11-11): every mount follows a client action (a task pick, Run,
   // a chosen benchmark), so the launcher never renders on the server and this read cannot mismatch.
   const [draft] = useState(() => (locked ? null : readLaunchDraft(draftSlot)));
+  const keptJudge = draft?.judge.backend ? draft.judge : null;
+  // The kept judge stays stored until it is back on the form, so an early write cannot clear it.
+  // A join's judge is restored the same way, and a launch is refused until either is back on the form.
+  const [judgeRestored, setJudgeRestored] = useState(!locked && keptJudge === null);
   const [rawTargets, setTargets] = useState<readonly RunTargetSelection[]>(
     locked ? [seedTarget(locked)] : (draft?.targets ?? []),
   );
@@ -450,6 +454,10 @@ function BenchmarkRunLauncherIntent({
     studioLoadRefusal(roster, targets, vault.resources.endpoints, activeStudioLoads) ??
     samplingPendingRefusal(targets, pendingSampling) ??
     judge.judgeCatalogRefusal ??
+    // Review findings shown invalid: a loaded catalog is never empty (see the seeding effect below), so that
+    // effect always runs and this wait ends; the text is the refusal that shipped in cd298abb1e, so the
+    // in-app guide gains no new check.
+    (judgeRestored ? null : "Wait for the judge catalog to load.") ??
     judgeConfigurationRefusal(
       judge.judgeSources,
       judge.judgeBackend,
@@ -551,9 +559,6 @@ function BenchmarkRunLauncherIntent({
   // read once the catalog loads. Review finding shown invalid: `/judges/models` sends one row per
   // judge provider, so a loaded list is never empty, and a loading or failed one already blocks the launch.
   const judgeSeeded = useRef(false);
-  const keptJudge = draft?.judge.backend ? draft.judge : null;
-  // The kept judge stays stored until it is back on the form, so an early write cannot clear it.
-  const [judgeRestored, setJudgeRestored] = useState(keptJudge === null);
   const { judgeSources, pickJudgeBackend, pickJudgeModel, setJudgeEffort, setJudgeCredentialId } = judge;
   useEffect(() => {
     if ((!locked && !keptJudge) || judgeSeeded.current || judgeSources.length === 0) return;

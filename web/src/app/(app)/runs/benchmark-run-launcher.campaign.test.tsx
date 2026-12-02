@@ -384,6 +384,28 @@ describe("a join's locked launcher", () => {
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
     expect(submit.mock.calls[0]?.[0 as never]).toMatchObject({ env: judgeEnv, judgeCredentialId: JUDGE_CREDENTIAL_ID });
   });
+
+  /** A click in the first enabled render joined with no judge, so Join must stay disabled until the starter's judge is picked. */
+  it("keeps Join disabled until the starter's judge is on the form", async () => {
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([
+      credential(CREDENTIAL_ID, "openrouter"),
+      credential(JUDGE_CREDENTIAL_ID, "openai", { kind: "oauth_subscription", credentialSource: "byo_oauth", isDefault: false }),
+    ]);
+    stubAgentRoster({ items: [rosterRow()], total: 1, limit: 100, offset: 0 });
+    renderCampaign({ ...SETUP, judge: { REWARDKIT_JUDGE: "codex", REWARDKIT_MODEL: "gpt-5.6-sol" } });
+    const join = await screen.findByRole("button", { name: "Join campaign" });
+    let judgeWhenEnabled: string | undefined;
+
+    // Review finding shown invalid: the judge is read in the first render where Join is enabled, so an
+    // enabled render before the seeding effect fails below with an empty judge (red without the gate).
+    await waitFor(() => {
+      expect(join).toBeEnabled();
+      const judge = within(screen.getByRole("group", { name: "Judge configuration" })).getAllByRole("combobox")[0];
+      judgeWhenEnabled = (judge as HTMLSelectElement).value;
+    });
+
+    expect(judgeWhenEnabled).toBe("codex");
+  });
 });
 
 describe("a join's count while its own launch claims the tasks it counted", () => {
