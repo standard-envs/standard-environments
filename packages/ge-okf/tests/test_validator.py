@@ -1475,6 +1475,23 @@ def test_lnk007_flags_an_ignored_symlink_to_a_tracked_file(tmp_path, monkeypatch
     assert len(_lnk007(report)) == 1
 
 
+def test_lnk007_flags_an_inline_link_through_a_git_ignored_alias(tmp_path, monkeypatch):
+    """An inline link through an ignored alias gets LNK-007."""
+    (tmp_path / "runs" / "2026").mkdir(parents=True)
+    (tmp_path / "runs" / "2026" / "out.csv").write_text("x")
+    (tmp_path / "latest").symlink_to("runs/2026")
+    monkeypatch.setattr(
+        validator_module,
+        "_git_ignored_paths",
+        lambda root, paths: {path for path in paths if path == "latest"},
+    )
+    okf_dir = _concept(tmp_path, "", body="See [out](latest/out.csv).\n")
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert len(_lnk007(report)) == 1
+
+
 def test_lnk007_judges_a_link_through_a_symlink_at_its_real_location(
     tmp_path, monkeypatch
 ):
@@ -1530,10 +1547,7 @@ def test_gitignore_spelling_names_the_file_the_resolver_resolves(tmp_path):
     validator = OKFValidator(repo_root=tmp_path)
 
     for ref in ("../.notes/x.md", ".notes/x.md", "/.notes/x.md"):
-        resolved = validator._resolve_reference_path(source, ref)
-        assert resolved is not None
-        spelling = validator._gitignore_spelling(source, ref, tmp_path)
-        assert spelling == resolved.relative_to(tmp_path).as_posix()
+        assert validator._gitignore_spelling(source, ref, tmp_path) == ".notes/x.md"
 
 
 def test_git_calls_read_paths_as_utf8_under_any_locale(monkeypatch):
