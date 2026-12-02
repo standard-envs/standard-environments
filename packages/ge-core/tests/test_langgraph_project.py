@@ -6,6 +6,7 @@ from __future__ import annotations
 import tomllib
 from pathlib import Path
 
+import ge_core
 from ge_core.harbor.langgraph_project import (
     GE_CORE_FILES,
     RUNNER_EXTRA,
@@ -44,3 +45,21 @@ def test_staging_copies_the_graph_beside_the_ge_core_files_it_reads(
         *(f"ge_core/{name}" for name in GE_CORE_FILES),
     }
     assert options == {"project_path": str(dest), "dependency_overrides": runner_pins()}
+
+
+def test_staged_files_hold_the_bytes_of_their_sources(tmp_path: Path) -> None:
+    """Each staged file, the graph's own and every ge_core one, holds the bytes of
+    its source."""
+    graph = tmp_path / "graph"
+    (graph / "pkg").mkdir(parents=True)
+    (graph / "langgraph.json").write_text('{"graphs": {}}')
+    (graph / "pkg" / "mod.py").write_text("x = 1\n")
+    dest = tmp_path / "staged"
+    stage_project(graph, dest)
+    assert (dest / "langgraph.json").read_text() == '{"graphs": {}}'
+    assert (dest / "pkg" / "mod.py").read_text() == "x = 1\n"
+    package = Path(ge_core.__path__[0])
+    for name in GE_CORE_FILES:
+        source = (package / name).read_bytes()
+        assert source
+        assert (dest / "ge_core" / name).read_bytes() == source
