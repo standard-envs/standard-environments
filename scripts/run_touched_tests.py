@@ -632,6 +632,10 @@ def _terraform_read_changed(paths: list[str]) -> bool:
         reads = terraform_reads(Path.cwd())
     except Exception:
         return True
+    # Review (#3227), shown invalid: "a change to a linked read's target is missed".
+    # A link cannot land unseen: adding or retargeting one changes the read, a path
+    # below it, the files a linked folder replaced or the .tf naming it, so `check`
+    # runs and refuses the link before any later push can change its target.
     return any(Path(path).is_relative_to(file) for file in reads for path in paths)
 
 
