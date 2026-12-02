@@ -893,6 +893,31 @@ test('unremovable stale-standby marker skips teardown without polling across tic
     const callsAfterFirst = locked.calls();
     assert.equal(spawnSync('bash', [script, '--once'], {encoding: 'utf8', env}).status, 0);
     assert.equal(locked.calls(), callsAfterFirst);
+
+    const daemonLoop = spawnSync('bash', ['-c', 'set +e; apply_once_src="$(sed \'/^case "\\${1:-}"/,$d\' "$SCRIPT_PATH")"; eval "$apply_once_src"; apply_once; apply_once'], {
+      encoding: 'utf8',
+      env: {...env, SCRIPT_PATH: script},
+    });
+    assert.equal(daemonLoop.status, 0);
+    assert.equal([...daemonLoop.stderr.matchAll(/cannot remove ge-zero-stale-standby/g)].length, 1);
+
+    const bare = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(bare.clean);
+    const bareRes = spawnSync('bash', [script, '--once'], {
+      cwd: bare.directory,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${bare.bin}:${process.env.PATH}`,
+        GE_ZERO_CONFIG_DIR: bare.config,
+        GE_ZERO_DATA_DIR: bare.dataDir,
+        GE_ZERO_LOCK_FILE: 'release.lock',
+        GE_NFT_BIN: join(bare.bin, 'nft'),
+        TEST_STATE: bare.directory,
+      },
+    });
+    assert.equal(bareRes.status, 0, bareRes.stderr);
+    assert.equal(bare.activeSlot(), 'green');
   });
 
 test('failed or missing nft probe preserves serving standby and avoids writing failed-image',
