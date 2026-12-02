@@ -122,16 +122,21 @@ def test_run_public_read_distinguishes_spend_from_result_counters(cost: float) -
 
 
 @pytest.mark.parametrize(
-    ("stored", "provisional", "expected_cost", "label"),
+    ("stored", "provisional", "complete", "expected_cost", "label"),
     [
-        (0.0, False, 1.25, "$1.25"),
-        (0.75, True, None, "$1.2500 recorded · partial"),
-        (1.50, False, 1.50, "$1.50"),
+        (0.0, False, True, 1.25, "$1.25"),
+        (0.75, True, True, 1.25, "$1.25"),
+        (0.75, True, False, None, "$1.2500 recorded · partial"),
+        (1.50, False, True, 1.50, "$1.50"),
     ],
-    ids=["stale-zero", "provisional-subtotal", "existing-job-total"],
+    ids=["stale-zero", "replayed-subtotal", "still-partial", "existing-job-total"],
 )
 def test_runs_cost_after_matching_receipt_backfill(
-    stored: float, provisional: bool, expected_cost: float | None, label: str
+    stored: float,
+    provisional: bool,
+    complete: bool,
+    expected_cost: float | None,
+    label: str,
 ) -> None:
     """Use newly recovered coverage while preserving an independent job total."""
     row = _fake_run_row(trial_ids=(), failure_trial_id=None)
@@ -139,9 +144,11 @@ def test_runs_cost_after_matching_receipt_backfill(
         "total_trajectories": 2,
         "observed_trajectories": 2,
         "known_cost_usd": 1.25,
-        "cost_usd_covered_trajectories": 2,
-        "recorded_cost_scope": "job",
+        "cost_usd_covered_trajectories": 2 if complete else 1,
+        "missing_trajectory_inventory": not complete,
     }
+    if complete:
+        retained["recorded_cost_scope"] = "job"
     payload = {"n_total_trials": 2, RETAINED_METRICS_KEY: retained}
     if provisional:
         payload[PARTIAL_TRIAL_COST_KEY] = True

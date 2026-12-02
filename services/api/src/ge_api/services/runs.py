@@ -586,15 +586,14 @@ def run_public_read(row: RunRow) -> RunRead:
         if row.stats is not None and row.stats.cost_usd is not None
         else row.retained_cost_usd
     )
-    if (
+    provisional = (
         result is not None
         and isinstance(result.harbor_payload, dict)
-        and result.harbor_payload.get(PARTIAL_TRIAL_COST_KEY)
-    ):
-        cost_usd = None
-    elif (
+        and result.harbor_payload.get(PARTIAL_TRIAL_COST_KEY) is True
+    )
+    if (
         result is not None
-        and cost_usd == 0
+        and (provisional or cost_usd == 0)
         and retained is not None
         and retained.known_cost_usd is not None
         and retained.known_cost_usd > 0
@@ -603,6 +602,8 @@ def run_public_read(row: RunRow) -> RunRead:
         and retained.cost_usd_covered_trajectories == retained.total_trajectories
     ):
         cost_usd = retained.known_cost_usd
+    elif provisional:
+        cost_usd = None
     agents, models = config_agents(job.harbor_job_config)
     return RunRead(
         job_id=job.job_id,

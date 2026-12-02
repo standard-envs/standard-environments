@@ -5,3 +5,10 @@
   status: pass
   method: "Read retained currency and receipt replay against run_public_read and the end-to-end mocked ingest/replay evidence."
   details: "Use complete measured retained cost when a historical zero survives replay. Keep provisional job spend in the retained display and preserve the stored receipt."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-02T17:18:07.714996Z"
+  kind: reread
+  status: pass
+  method: "Check complete and partial replay coverage against the Runs read and its red-first review regression."
+  details: "Complete measured coverage can replace a provisional amount or a historical zero in the read. An incomplete provisional amount stays in retained usage."
