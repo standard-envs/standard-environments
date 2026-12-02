@@ -78,6 +78,31 @@ def test_cli_validate_table_prints_markup_in_findings_literally(
     assert "[b]f[/b].md" in result.output
 
 
+def test_cli_validate_table_drops_terminal_controls_from_findings(
+    tmp_path: Path, monkeypatch
+):
+    """A finding carrying an ESC sequence reaches the terminal without the ESC."""
+    report = ValidationReport(
+        file_count=1,
+        errors=[
+            ValidationErrorItem(
+                rule_id="LNK-007",
+                message="clear\x1b[2Jme",
+                file_path="spoof\x1b]0;title\x07.md",
+                line=3,
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        cli_module, "validate_directory", lambda *args, **kwargs: report
+    )
+
+    result = runner.invoke(app, ["validate", str(tmp_path)])
+
+    assert "\x1b" not in result.output
+    assert "clear" in result.output
+
+
 def test_cli_freshness_table_prints_markup_in_findings_literally(
     tmp_path: Path, monkeypatch
 ):
@@ -143,6 +168,43 @@ def test_cli_impact_prints_markup_in_the_base_and_findings_literally(
     assert result.exit_code == 1
     assert "Base: [u]HEAD[/u]" in result.output
     assert "[b]src[/b].py requires: [i]c[/i].md" in result.output
+
+
+def test_cli_impact_drops_terminal_controls_from_the_paths_it_prints(
+    tmp_path: Path, monkeypatch
+):
+    """The impact unmapped-path and dependency-only lines carry no ESC byte."""
+    report = SimpleNamespace(
+        changed_paths=["src\x1b[2J.py"],
+        unmapped_paths=["src\x1b[2J.py"],
+        required_unmapped_paths=[],
+        excluded_paths=[],
+        missing_updates=[],
+        edited_dependency_only=["note\x1b]0;t\x07.md"],
+        is_current=False,
+    )
+    monkeypatch.setattr(cli_module, "check_impact", lambda *args, **kwargs: report)
+
+    result = runner.invoke(app, ["impact", str(tmp_path), "--base", "HEAD"])
+
+    assert "\x1b" not in result.output
+    assert "src[2J.py: advisory" in result.output
+    assert "note]0;t.md: edited here" in result.output
+
+
+def test_cli_freshness_base_error_drops_terminal_controls(tmp_path: Path, monkeypatch):
+    """A comparison error that names a hostile ref reaches stderr without the ESC."""
+
+    def refuse(*args, **kwargs):
+        raise ValueError("bad\x1b[2Jref")
+
+    monkeypatch.setattr(cli_module, "compare_freshness", refuse)
+
+    result = runner.invoke(app, ["freshness", str(tmp_path), "--base", "main"])
+
+    assert result.exit_code == 2
+    assert "\x1b" not in result.stderr
+    assert "error: bad[2Jref" in result.stderr
 
 
 def test_cli_validate_missing_target():
