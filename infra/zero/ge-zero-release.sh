@@ -11,6 +11,7 @@ readonly poll="${GE_ZERO_RELEASE_POLL_SECONDS:-30}"
 readonly nft_bin="${GE_NFT_BIN:-$(command -v nft 2>/dev/null || echo /usr/sbin/nft)}"
 readonly lock_file="${GE_ZERO_LOCK_FILE:-$([ "$config_dir" = /etc/ge-zero ] && echo /run/ge-zero-swap.lock || echo "${config_dir%/*}/ge-zero-swap.lock")}"
 readonly stale_marker="$(dirname "$lock_file")/ge-zero-stale-standby"
+stale_marker_checked=0
 stale_marker_unremovable=""
 
 # Acquire an exclusive advisory lock on open file descriptor 9.
@@ -346,10 +347,10 @@ swap_to_standby() {
         else
           echo "ge-zero-release: redirect rollback failed; keeping serving zero-$standby" >&2
         fi
-        rm -f "$stale_marker"
+        rm -f "$stale_marker" 2>/dev/null || true
         return 1
       fi
-      rm -f "$stale_marker"
+      rm -f "$stale_marker" 2>/dev/null || true
       return 0
     fi
     if [ "$active" = legacy ]; then
@@ -370,6 +371,7 @@ swap_to_standby() {
     rm -rf "$data_dir/$standby"
   fi
   ensure_slot_dir "$data_dir/litestream" && ensure_slot_dir "$data_dir/$standby" || return 1
+  stale_marker_checked=0
   stale_marker_unremovable=""
   [ ! -L "$stale_marker" ] \
     && printf '%s\n' "$standby" >"$stale_marker.new" \
@@ -379,12 +381,12 @@ swap_to_standby() {
   # Twice: on 2026-12-01 one exit, which Docker restarted, rolled back a good image.
   if ! wait_healthy "$standby" "$new_image" "$keep_image" && ! wait_healthy "$standby" "$new_image" "$keep_image"; then
     teardown_slot "$standby" "$new_image" "$keep_image" || true
-    rm -f "$stale_marker"
+    rm -f "$stale_marker" 2>/dev/null || true
     return 1
   fi
   if ! apply_redirect "$standby_port"; then
     teardown_slot "$standby" "$new_image" "$keep_image" || true
-    rm -f "$stale_marker"
+    rm -f "$stale_marker" 2>/dev/null || true
     return 1
   fi
   verified_new_lineage="$(resolve_new_lineage "$pre_lineages")"
@@ -394,11 +396,12 @@ swap_to_standby() {
     else
       echo "ge-zero-release: redirect rollback failed; keeping serving zero-$standby" >&2
     fi
-    rm -f "$stale_marker"
+    rm -f "$stale_marker" 2>/dev/null || true
     verified_new_lineage=""
     return 1
   fi
-  rm -f "$stale_marker"
+  rm -f "$stale_marker" 2>/dev/null || true
+  return 0
 }
 
 # Stop and delete the retired container and its slot working directory.
@@ -421,7 +424,8 @@ retire_active_slot() {
 # Consume the pre-redirect crash marker before tearing down standby so cleanup never repeats across polls or crashes.
 cleanup_stale_standby() {
   local target_standby="$1" current="$2" recorded=""
-  [ "$stale_marker_unremovable" != "$stale_marker" ] || return 0
+  [ "$stale_marker_checked" -eq 0 ] && [ "$stale_marker_unremovable" != "$stale_marker" ] || return 0
+  stale_marker_checked=1
   [ ! -s "$config_dir/pending-retire" ] && [ -s "$stale_marker" ] && [ ! -L "$stale_marker" ] || return 0
   recorded="$(cat "$stale_marker" 2>/dev/null || true)"
   if ! rm -f "$stale_marker" 2>/dev/null || [ -e "$stale_marker" ]; then
