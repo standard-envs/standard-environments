@@ -172,3 +172,46 @@ def test_a_reader_token_cannot_cross_into_another_project(wired, path):
         response = client.get(f"https://{HOST}{path}", headers={"Authorization": f"Bearer {TOKEN}"})
     assert response.status_code == 403
     assert "PERMISSION_DENIED" in response.text
+
+
+def _raw_stats(wired) -> dict:
+    """The fake's groupStats entry for the group, read as the bytes the API would send."""
+    with httpx.Client(transport=httpx.MockTransport(wired.handler)) as client:
+        response = client.get(
+            f"https://{HOST}/v1beta1/projects/{PROJECT}/groupStats?groupId=abc123",
+            headers={"Authorization": f"Bearer {TOKEN}"},
+        )
+    return response.json()["errorGroupStats"][0]
+
+
+def test_first_and_last_seen_put_a_whole_second_before_its_fraction(wired):
+    """The same second without a fraction is the earliest of the two, whatever the list order."""
+    wired.fake._events[GROUP] = [
+        {**EVENTS[0], "eventTime": "2026-11-05T19:30:00.5Z"},
+        {**EVENTS[0], "eventTime": "2026-11-05T19:30:00Z"},
+    ]
+    stats = _raw_stats(wired)
+    assert stats["firstSeenTime"] == "2026-11-05T19:30:00Z"
+    assert stats["lastSeenTime"] == "2026-11-05T19:30:00.5Z"
+
+
+def test_first_and_last_seen_accept_lowercase_rfc3339_separators(wired):
+    """RFC 3339 allows a lowercase t and z; the fake reads them rather than failing the request."""
+    wired.fake._events[GROUP] = [
+        {**EVENTS[0], "eventTime": "2026-11-05T19:30:00.5Z"},
+        {**EVENTS[0], "eventTime": "2026-11-05t19:30:00z"},
+    ]
+    stats = _raw_stats(wired)
+    assert stats["firstSeenTime"] == "2026-11-05t19:30:00z"
+    assert stats["lastSeenTime"] == "2026-11-05T19:30:00.5Z"
+
+
+def test_first_and_last_seen_order_nanoseconds_past_microseconds(wired):
+    """Times that differ only in digits 7 to 9 order by those digits, not by list position."""
+    wired.fake._events[GROUP] = [
+        {**EVENTS[0], "eventTime": "2026-11-05T19:30:00.123456999Z"},
+        {**EVENTS[0], "eventTime": "2026-11-05T19:30:00.123456001Z"},
+    ]
+    stats = _raw_stats(wired)
+    assert stats["firstSeenTime"] == "2026-11-05T19:30:00.123456001Z"
+    assert stats["lastSeenTime"] == "2026-11-05T19:30:00.123456999Z"

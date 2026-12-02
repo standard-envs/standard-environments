@@ -185,6 +185,10 @@ def world_dockerfile(b: dict[str, Any], slug: str, tops: list[str]) -> str:
     copies = "\n".join(f"COPY {top} {LAYOUT}/{top}" for top in tops)
     # Review (bot, 2026-12-02), not changed: git comes at Debian's current version, as in every image and generator
     # here, since a pinned version leaves the archive at its next update; the git fake refuses a git before 2.31.
+
+    # locked() reads only the repository's committed uv.lock, which every uv sync installs from,
+    # so an entry there already decides what each install runs. The RUN line is committed, and
+    # test_eval_generate holds it file for file.
     return f"""# harbor-canary GUID {b["canary"]}
 # The world's sidecar: every fake on its real host name. The case's commit is copied by name, so a build without it fails.
 FROM {b["images"]["python"]}
