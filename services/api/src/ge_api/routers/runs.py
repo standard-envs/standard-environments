@@ -50,7 +50,7 @@ from ge_api.schemas import (
     TaskRunPage,
 )
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
-from ge_api.services.run_group_failures import failure_trials
+from ge_api.services.run_group_failures import viewer_failure_trials
 from ge_api.services.run_list_reads import (
     RunFilters,
     graded_runs_by_tasks,
@@ -58,7 +58,12 @@ from ge_api.services.run_list_reads import (
     read_runs_page,
 )
 from ge_api.services.run_totals import task_run_totals
-from ge_api.services.runs import RunSort, SortOrder, read_trial_summaries
+from ge_api.services.runs import (
+    RunSort,
+    SortOrder,
+    read_trial_summaries,
+    viewer_trial_clause,
+)
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
@@ -248,7 +253,12 @@ async def list_runs_route(
     )
     failures = failure_candidates(items)
     if failures:
-        items = with_failure_trial_ids(items, await failure_trials(session, failures))
+        items = with_failure_trial_ids(
+            items,
+            await viewer_failure_trials(
+                session, failures, viewer_trial_clause(principal)
+            ),
+        )
     return Page(items=items, total=total, limit=limit, offset=offset)
 
 

@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
-from uuid import uuid4
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
 
+import sqlalchemy as sa
 from run_group_summary_support import _migration
 
 from ge_api.services.run_group_failures import (
@@ -206,3 +209,85 @@ def test_only_unresolved_multi_trial_failures_need_a_lookup() -> None:
     single = unresolved.model_copy(update={"job_id": single_id, "trial_ids": [uuid4()]})
     silent = unresolved.model_copy(update={"job_id": silent_id, "last_error": None})
     assert failure_candidates([unresolved, resolved, single, silent]) == {job: "boom"}
+
+
+class _ViewerSession:
+    """A session that matches the failure to *rows* and admits only *shown* trials."""
+
+    def __init__(self, rows: list[tuple[object, ...]], shown: list[UUID]) -> None:
+        """Hold the stored attempt text and the trial ids the viewer may open."""
+        self.rows, self.shown = rows, shown
+        self.viewer_reads: list[object] = []
+
+    async def execute(self, statement: object) -> SimpleNamespace:
+        """Answer the failure query with the stored attempt text."""
+        return SimpleNamespace(tuples=lambda: self.rows)
+
+    async def scalars(self, statement: object) -> list[UUID]:
+        """Record the viewer's trial read; answer with the ids the viewer may open."""
+        self.viewer_reads.append(statement)
+        return self.shown
+
+
+async def _runs_page_failure_id(
+    monkeypatch, *, viewer_opens_failed: bool
+) -> tuple[UUID | None, UUID, _ViewerSession]:
+    """Return what `GET /runs` gives as `failure_trial_id` for a failed two-trial run
+    (the second trial holds the failure text), that trial's id, and the session."""
+    from ge_api.routers import runs as runs_router
+    from ge_api.schemas import RunRead
+    from ge_api.services.run_list_reads import RunFilters
+    from ge_core.ports.identity import Principal, Role
+
+    job, ok, failed = uuid4(), uuid4(), uuid4()
+    item = RunRead(
+        job_id=job,
+        kind="harbor_run",
+        status="failed",
+        last_error="boom",
+        trial_ids=[ok, failed],
+    )
+    session = _ViewerSession(
+        [(job, ok, None, None, None), (job, failed, "boom", None, None)],
+        [ok, failed] if viewer_opens_failed else [ok],
+    )
+    monkeypatch.setattr(runs_router, "read_runs", AsyncMock(return_value=([item], 1)))
+    page = await runs_router.list_runs_route(
+        Principal(user_id="dev-stranger", role=Role.CONTRIBUTOR),
+        session,  # type: ignore[arg-type]
+        SimpleNamespace(max_page_size=100),  # type: ignore[arg-type]
+        RunFilters(),
+    )
+    return page.items[0].failure_trial_id, failed, session
+
+
+async def test_runs_page_leaves_out_a_failure_trial_the_viewer_cannot_open(
+    monkeypatch,
+) -> None:
+    """The fallback match never names a trial `_visible_failure_trial_id` withheld."""
+    named, _failed, _session = await _runs_page_failure_id(
+        monkeypatch, viewer_opens_failed=False
+    )
+    assert named is None
+
+
+async def test_runs_page_names_a_failure_trial_the_viewer_can_open(monkeypatch) -> None:
+    """A matched trial the viewer can open keeps its id on the page."""
+    named, failed, _session = await _runs_page_failure_id(
+        monkeypatch, viewer_opens_failed=True
+    )
+    assert named == failed
+
+
+async def test_runs_page_checks_the_match_under_the_viewer_clause(monkeypatch) -> None:
+    """The page's visibility read applies the clause the route builds for the viewer."""
+    from ge_api.routers import runs as runs_router
+
+    clause = sa.literal_column("viewer_clause", sa.Boolean)
+    monkeypatch.setattr(runs_router, "viewer_trial_clause", lambda _principal: clause)
+    _named, _failed, session = await _runs_page_failure_id(
+        monkeypatch, viewer_opens_failed=True
+    )
+    [read] = session.viewer_reads
+    assert "trials.trial_id IN" in str(read)
+    assert "AND viewer_clause" in str(read)
