@@ -510,10 +510,20 @@ async def test_pg_gate_and_reconcile_expire_overdue_starts_and_claims_offline(
     assert await campaign_reconcile.has_pending_campaign_work(session) is False
 
     stale_at = world.now - ABANDONED_AFTER - timedelta(minutes=1)
+    # Overdue start alone trips the gate while unbound claim stays fresh.
     starting.created_at = stale_at
+    await session.flush()
+    assert await campaign_reconcile.has_pending_campaign_work(session) is True
+
+    # Overdue unbound claim alone trips the gate while starting reservation stays fresh.
+    starting.created_at = world.now
     unbound_claim.claimed_at = stale_at
     await session.flush()
     assert await campaign_reconcile.has_pending_campaign_work(session) is True
+
+    # Both remain overdue across offline LISTEN fallback recovery.
+    starting.created_at = stale_at
+    await session.flush()
 
     starting_id, ended_id, task_id = (
         starting.campaign_id,
