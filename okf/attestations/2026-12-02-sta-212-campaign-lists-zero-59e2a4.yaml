@@ -1,0 +1,32 @@
+- note: "okf/architectures/campaigns.md"
+  by: "pi/agent10-sta-212"
+  at: "2026-12-02T09:44:46.991801Z"
+  kind: reread
+  status: pass
+  method: "Re-read the List sentence against the new campaigns.list query and local paging; the rest of the note was not re-read."
+  details: "STA-212: the Campaigns tab reads campaigns.list over Zero and pages the six production campaigns locally."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "pi/agent10-sta-212"
+  at: "2026-12-02T09:44:50.601251Z"
+  kind: reread
+  status: pass
+  method: "Re-read the campaign publication paragraph and the new campaigns.list sentence; the rest of the note was not re-read."
+  details: "STA-212: campaigns.list opens the viewer's keyed campaigns with their dataset/custom benchmark names; the page sections and pages the rows locally."
+- note: "okf/architectures/live-events.md"
+  by: "pi/agent10-sta-212"
+  at: "2026-12-02T09:46:28.617922Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: zero-reads.tsx adds the campaign-list hook and leaves the retry/event behavior this note describes unchanged; the note was not re-read."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "pi/agent10-sta-212"
+  at: "2026-12-02T09:46:31.114150Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: zero-reads.tsx adds the campaign-list hook and leaves the skew/fallback behavior this note describes unchanged; the note was not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "pi/agent10-sta-212"
+  at: "2026-12-02T10:32:04.915204Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the Campaigns guide adds one sentence about live list updates; the authoring shape this note describes is unchanged and it was not re-read."

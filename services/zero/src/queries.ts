@@ -124,7 +124,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'jobs.viewport': jobViewportArgs,
   'runGroups.reviewEvents': groupArgs, 'runGroups.forSource': groupListArgs, 'runGroups.idsForSource': groupListArgs,
   'runGroups.ownForSource': groupListArgs, 'tasks.display': taskId, 'trials.display': trialDisplayArgs, 'viewer.generation': viewerArgs,
-  'viewer.profile': viewerArgs, 'apiKeys.own': viewerArgs, 'repoSources.own': viewerArgs, 'organizations.named': viewerArgs, 'organizations.github': viewerArgs, 'githubOrganizations.own': viewerArgs,
+  'viewer.profile': viewerArgs, 'apiKeys.own': viewerArgs, 'repoSources.own': viewerArgs, 'campaigns.list': viewerArgs, 'organizations.named': viewerArgs, 'organizations.github': viewerArgs, 'githubOrganizations.own': viewerArgs,
   'analyzeBoards.parts': boardArgs, 'leaderboards.page': leaderboardPageArgs, 'leaderboards.datasetPage': datasetPageArgs,
   'leaderboards.modelPage': modelPageArgs, 'leaderboards.datasetModelPage': modelPageArgs, 'leaderboards.evidence': evidenceArgs,
   'campaigns.get': campaignArgs, 'campaigns.viewport': campaignViewportArgs, 'campaigns.tasks': campaignArgs, 'campaigns.comparison': campaignArgs, 'people.names': personNamesArgs,
@@ -237,6 +237,15 @@ export const queries = defineQueries({
       const keys = ctx.keys;
       const rows = zql.campaigns.where('campaignId', 'IN', args.campaignIds);
       return (keys ? rows.whereExists('keys', /** One of the viewer's keys. */ held => held.where('key', 'IN', keys)) : rows).limit(100);
+    }),
+    // Every campaign the viewer's keys open, newest first; the page sections and pages the rows locally.
+    list: defineQuery(viewerArgs, /** The readable campaigns, with the dataset or custom benchmark their card names. */ ({ctx}) => {
+      const keys = ctx.keys;
+      const rows = zql.campaigns;
+      return (keys ? rows.whereExists('keys', /** One of the viewer's keys. */ held => held.where('key', 'IN', keys)) : rows)
+        .related('dataset', /** The dataset's name and org for the card. */ dataset => dataset)
+        .related('benchmark', /** A published custom benchmark's name for the card. */ benchmark => benchmark)
+        .orderBy('createdAt', 'desc').orderBy('campaignId', 'asc');
     }),
     comparison: defineQuery(campaignArgs, /** Shared standings for a campaign the viewer can read. */ ({args, ctx}) => {
       const keys = ctx.keys;
