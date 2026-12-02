@@ -279,7 +279,7 @@ esac
   });
 
 test('startup installs scripts atomically, locks active poller restart, handles inactive boot, and stamps ge/startup-hash',
-  /** Verify startup.sh atomic writes, swap-locked restart, inactive --no-block path, and stamp. */
+  /** Verify startup.sh atomic writes, swap-locked install/restart, inactive --no-block path, and stamp. */
   () => {
     const directory = mkdtempSync(join(tmpdir(), 'ge-zero-startup-hash-'));
     const bin = join(directory, 'bin');
@@ -292,6 +292,7 @@ test('startup installs scripts atomically, locks active poller restart, handles 
     mkdirSync(unitDir);
     writeFileSync(join(etcDir, '.env'), 'GE_ZERO_BLUE_IMAGE=img:v1\nGE_ZERO_GREEN_IMAGE=img:v1\n');
     const source = readFileSync(new URL('../../../infra/zero/startup.sh', import.meta.url), 'utf8');
+    const lockHelper = source.slice(source.indexOf('acquire_lock()'), source.indexOf('# Serialize concurrent boot'));
     const tail = source
       .slice(source.indexOf('startup_hash='))
       .replaceAll('/etc/ge-zero', etcDir)
@@ -300,7 +301,7 @@ test('startup installs scripts atomically, locks active poller restart, handles 
     const runner = join(directory, 'tail.sh');
     writeFileSync(
       runner,
-      `#!/usr/bin/env bash\nset -euo pipefail\nreadonly md="http://metadata.test"\nreadonly swap_lock="$TEST_STATE/swap.lock"\nmetadata() { curl -fsS -H 'Metadata-Flavor: Google' "$md/instance/attributes/$1"; }\n${tail}`,
+      `#!/usr/bin/env bash\nset -euo pipefail\nreadonly md="http://metadata.test"\nreadonly swap_lock="$TEST_STATE/swap.lock"\n${lockHelper}\nmetadata() { curl -fsS -H 'Metadata-Flavor: Google' "$md/instance/attributes/$1"; }\n${tail}`,
     );
     const expectedHash = 'f'.repeat(64);
     writeFileSync(join(bin, 'curl'), `#!/usr/bin/env bash
@@ -308,10 +309,13 @@ set -euo pipefail
 for url in "$@"; do :; done
 case "$url" in
   */attributes/ge-startup-hash) echo '${expectedHash}' ;;
-  */attributes/ge-zero-compose) echo 'services: {}' ;;
+  */attributes/ge-zero-compose)
+    python3 -c 'import fcntl, os, sys; fd=os.open(sys.argv[1], os.O_CREAT|os.O_RDWR); fcntl.flock(fd, fcntl.LOCK_EX|fcntl.LOCK_NB)' "$TEST_STATE/swap.lock" 2>/dev/null \
+      && echo unlocked >"$TEST_STATE/compose-lock" || echo locked >"$TEST_STATE/compose-lock"
+    echo 'services: {}' ;;
   */attributes/ge-zero-release)
     test ! -f "$TEST_STATE/fail-release" || exit 22
-    printf '#!/usr/bin/env bash\\nprintf "%%s\\\\n" "$*" >>"$TEST_STATE/release-calls"\\n' ;;
+    echo '#!/usr/bin/env bash' ;;
   */attributes/ge-zero-start) echo '#!/usr/bin/env bash' ;;
   */guest-attributes/ge/startup-hash)
     prev=; for a in "$@"; do [ "$prev" = --data ] && printf '%s' "$a" >"$TEST_STATE/stamped"; prev="$a"; done ;;
@@ -321,6 +325,10 @@ esac
     writeFileSync(join(bin, 'systemctl'), `#!/usr/bin/env bash
 printf '%s\\n' "$*" >>"$TEST_STATE/systemctl-calls"
 if [ "$1" = is-active ] && [ -f "$TEST_STATE/inactive" ]; then exit 3; fi
+if [ "$1" = restart ] && [ "$2" = ge-zero-release.service ]; then
+  python3 -c 'import fcntl, os, sys; fd=os.open(sys.argv[1], os.O_CREAT|os.O_RDWR); fcntl.flock(fd, fcntl.LOCK_EX|fcntl.LOCK_NB)' "$TEST_STATE/swap.lock" 2>/dev/null \
+    && echo unlocked >"$TEST_STATE/restart-lock" || echo locked >"$TEST_STATE/restart-lock"
+fi
 exit 0
 `);
     for (const name of ['curl', 'systemctl']) chmodSync(join(bin, name), 0o700);
@@ -329,7 +337,14 @@ exit 0
       const ok = spawnSync('bash', [runner], {encoding: 'utf8', env});
       assert.equal(ok.status, 0, ok.stderr);
       assert.equal(readFileSync(join(directory, 'stamped'), 'utf8'), expectedHash);
-      assert.match(readFileSync(join(directory, 'release-calls'), 'utf8'), /^--lock-fd$/m);
+      assert.equal(readFileSync(join(directory, 'compose-lock'), 'utf8').trim(), 'locked');
+      assert.equal(readFileSync(join(directory, 'restart-lock'), 'utf8').trim(), 'locked');
+      const released = spawnSync('python3', [
+        '-c',
+        'import fcntl, os, sys; fd=os.open(sys.argv[1], os.O_CREAT|os.O_RDWR); fcntl.flock(fd, fcntl.LOCK_EX|fcntl.LOCK_NB)',
+        join(directory, 'swap.lock'),
+      ]);
+      assert.equal(released.status, 0, 'swap lock must be released after startup exits');
       assert.match(readFileSync(join(directory, 'systemctl-calls'), 'utf8'), /^restart ge-zero-release\.service$/m);
       assert.equal(existsSync(join(localBin, 'ge-zero-release.new')), false);
       rmSync(join(directory, 'systemctl-calls'));
@@ -337,6 +352,7 @@ exit 0
       writeFileSync(join(directory, 'inactive'), '');
       const inactive = spawnSync('bash', [runner], {encoding: 'utf8', env});
       assert.equal(inactive.status, 0, inactive.stderr);
+      assert.equal(readFileSync(join(directory, 'compose-lock'), 'utf8').trim(), 'unlocked');
       assert.match(readFileSync(join(directory, 'systemctl-calls'), 'utf8'), /^restart --no-block ge-zero-release\.service$/m);
       assert.equal(readFileSync(join(directory, 'stamped'), 'utf8'), expectedHash);
       rmSync(join(directory, 'inactive'));

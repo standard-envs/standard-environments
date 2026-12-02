@@ -6,19 +6,20 @@ readonly md="${GE_METADATA_URL:-http://metadata.google.internal/computeMetadata/
 readonly startup_lock="${GE_ZERO_STARTUP_LOCK_FILE:-/run/ge-zero-startup.lock}"
 readonly swap_lock="${GE_ZERO_LOCK_FILE:-/run/ge-zero-swap.lock}"
 
-# Acquire an exclusive advisory lock on open file descriptor 8.
-acquire_lock_fd8() {
+# Acquire an exclusive advisory lock on open file descriptor $1.
+acquire_lock() {
+  local fd="$1"
   if command -v flock >/dev/null 2>&1; then
-    flock 8 8<&8
+    flock "$fd"
   else
-    python3 -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX)' 8<&8
+    python3 -c 'import fcntl, sys; fcntl.flock(int(sys.argv[1]), fcntl.LOCK_EX)' "$fd"
   fi
 }
 
 # Serialize concurrent boot and SSH reruns so apt and file installs never race.
 if [ "${GE_ZERO_STARTUP_LOCKED:-0}" != 1 ] && [ -w "$(dirname "$startup_lock")" ]; then
   exec 8>"$startup_lock"
-  acquire_lock_fd8
+  acquire_lock 8
   export GE_ZERO_STARTUP_LOCKED=1
 fi
 
@@ -62,6 +63,13 @@ chown 1000:1000 /var/lib/ge-zero
 # Capture the target hash before reading files so a mid-run metadata update still triggers a rerun.
 startup_hash="$(metadata ge-startup-hash 2>/dev/null || true)"
 trap 'rm -f /etc/ge-zero/compose.yaml.new /usr/local/bin/ge-zero-release.new /usr/local/bin/ge-zero-start.new' EXIT
+# Hold the swap lock across file installs and poller restart while ge-zero is active.
+swap_locked=0
+if systemctl is-active --quiet ge-zero.service; then
+  exec 9>"$swap_lock"
+  acquire_lock 9
+  swap_locked=1
+fi
 metadata ge-zero-compose >/etc/ge-zero/compose.yaml.new
 mv /etc/ge-zero/compose.yaml.new /etc/ge-zero/compose.yaml
 # The metadata image is only the first-boot default; ge-zero-release.sh keeps .env on the active slot's image.
@@ -108,17 +116,15 @@ WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload
 systemctl enable --now --no-block ge-zero.service ge-zero-release.service
-# Hold the swap lock while restarting an active poller so no in-flight swap is cut off.
-if systemctl is-active --quiet ge-zero.service; then
-  (
-    exec 9>"$swap_lock"
-    /usr/local/bin/ge-zero-release --lock-fd 9<&9
-    systemctl restart ge-zero-release.service
-  )
+if [ "$swap_locked" -eq 1 ]; then
+  systemctl restart ge-zero-release.service
+  exec 9>&-
 else
   systemctl restart --no-block ge-zero-release.service
 fi
 if [ -n "$startup_hash" ]; then
   curl -fsS --max-time 30 -X PUT -H 'Metadata-Flavor: Google' --data "$startup_hash" \
     "$md/instance/guest-attributes/ge/startup-hash" >/dev/null
+else
+  echo "startup: ge-startup-hash metadata unavailable; ge/startup-hash not stamped" >&2
 fi

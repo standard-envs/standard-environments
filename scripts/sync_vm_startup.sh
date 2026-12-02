@@ -60,6 +60,8 @@ if [ "$applied" = "$desired" ]; then
 fi
 
 echo "sync-vm-startup: rerunning startup on $instance (${applied:-none} -> $desired)"
+# Review note (STA-197): no arbitrary SSH timeout cap; Code rule 12 bars caps without a
+# recorded incident (same decision as deploy.yml's terraform and gateway jobs).
 gcloud compute ssh "$instance" --zone "$zone" --project "$project" \
   --tunnel-through-iap --quiet --ssh-flag=-oBatchMode=yes \
   --command 'sudo google_metadata_script_runner startup' < /dev/null \
