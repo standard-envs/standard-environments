@@ -274,6 +274,16 @@ def test_the_debian_runtime_build_refreshes_ca_certificates(name: str) -> None:
     assert "ca-certificates" in packages.split("=", 1)[1].split()
 
 
+def test_the_plugin_run_build_installs_jq() -> None:
+    """The plugin-run image carries jq on PATH for the pre-push gate."""
+    mod = _load()
+    command = mod.build_command(
+        mod.IMAGES["plugin-run"], "r/ge/app:sha-abc", "abc", Path("context"), push=True
+    )
+    packages = next(arg for arg in command if arg.startswith("GE_APT_PACKAGES="))
+    assert "jq" in packages.split("=", 1)[1].split()
+
+
 @pytest.mark.parametrize("record_state", ["missing", "expired", "mismatched", "deploy"])
 def test_build_rebuilds_a_registry_hit_without_a_matching_record(
     record_state: str, tmp_path: Path, monkeypatch
