@@ -24,6 +24,8 @@ from pathlib import Path
 #: How much of a failed check's output the grader keeps.
 OUTPUT_TAIL = 4000
 MIB = 1024 * 1024
+#: What Harbor sets on each collect hook when it recorded an error for the agent run: the error's type name.
+AGENT_EXCEPTION = "HARBOR_AGENT_EXCEPTION"
 
 
 def _plain(path: Path) -> bool:
@@ -76,8 +78,12 @@ def collect(plugin_file: Path, skill: Path, inputs: Path, order: Path, out: Path
     shutil.rmtree(report, ignore_errors=True)
     report.mkdir(parents=True)
     files = recorded(plugin, out)
-    if refused := too_large(out, files, facts["report_limits"]):
-        # The app files nothing past its caps, so the grader gets no report either.
+    if (kind := os.environ.get(AGENT_EXCEPTION)) is not None:  # `plugin_exec._finish_role` files no report
+        refused: str | None = f"the agent did not finish: Harbor recorded {kind}"
+    else:
+        refused = too_large(out, files, facts["report_limits"])
+    if refused:
+        # The app files nothing past its caps or from an unfinished run, so the grader gets no report either.
         verdict = {"passed": False, "steps": {"collect": {"exit": 1, "output": refused}}}
         (artifacts / "check.json").write_text(json.dumps(verdict, indent=2))
         return 0

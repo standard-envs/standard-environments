@@ -37,6 +37,8 @@ def flat(finding: dict) -> dict:
 
 def collect(skills: Path, out: Path, artifacts: Path, max_bytes: int = MAX_BYTES) -> int:
     """Finalize, then write the grader's files; returns how many findings were handed over."""
+    # Ignores HARBOR_AGENT_EXCEPTION on purpose: after a timeout production still posts the review
+    # rebuilt from the reviewer files (`launcher/run.py`, `run-review.sh`), so the grader gets it.
     script = skills / "review-orchestrator" / "scripts" / "aggregate.py"
     # The workspace is the agent's by design, candidates.json and validation.json included, so a
     # file raced in after finalize gains nothing the normal path cannot write; the golden issues

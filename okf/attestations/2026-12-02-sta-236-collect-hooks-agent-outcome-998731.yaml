@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude/sta-236-collect-hooks-agent-outcome"
+  at: "2026-12-02T07:38:56.577131Z"
+  kind: reread
+  status: pass
+  method: "Read the collect-hook paragraphs (the hook and its report caps) against collect_report.collect (the new HARBOR_AGENT_EXCEPTION branch and too_large), rubric/finish.py finish and has_report (no report scores 0.0), plugin_exec._finish_role (a timed-out or non-zero first role files no report) and harbor-patches#114's _run_collect_hooks at 03c7a8d5. The rest of the note was not reread."
+  details: "The collect hook now hands the grader no report and runs no check when Harbor names an agent error; check.json names the type (STA-236)."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/sta-236-collect-hooks-agent-outcome"
+  at: "2026-12-02T07:38:58.242051Z"
+  kind: reread
+  status: pass
+  method: "Read the team-task bullets against generator/team/collect_findings.py collect (finalize runs whatever the agent outcome), review_core/launcher/run.py run_review (a timed-out run still rebuilds review.json from the reviewer files), run-review.sh (posts the review.json of a failed run) and review_core/ci/comments.py _outcome (names unfinished reviewers). Other sections were not reread."
+  details: "New bullet: the validator step's collect hook ignores HARBOR_AGENT_EXCEPTION because production keeps a timed-out team's findings (STA-236)."
