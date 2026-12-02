@@ -167,7 +167,14 @@ holds when the run is over.
   keys, the bytes the API stages, then calls `before`. Triage's HOME gets a copy of the inputs,
   an empty report folder and `before`'s files for triage, as `_run_role` lays them. Its exit
   status is its only signal; when the agent may start is the compose command's to decide.
-  `closing.py` runs after the agent exits. It builds triage's outcome as the runner does for a
+  `closing.py` runs once the agent run ends. When Harbor recorded an error for the agent run, it
+  sets `HARBOR_AGENT_EXCEPTION` to the error's type on the hook, and any value means the agent
+  did not finish: the driver files no report and fails the step as `_finish_role` does. A
+  timeout (`AgentTimeoutError`) gets exit -1 and the runner's own "the agent did not finish in
+  <timeout>s", a non-zero exit (`NonZeroAgentExitCodeError`) gets exit 1 and "the agent exited
+  non-zero" (Harbor passes neither the agent's exit code nor its stderr), and any other type, a setup error
+  included, gets exit 1 and its name. Whatever the agent left in its HOME, `after` then ends the
+  run needing you. Otherwise the driver builds triage's outcome as the runner does for a
   first role that exited 0: its report folder and the recorded files in it, or "the role wrote
   no report" when there are none. The report folder is read where `_run_role` makes it, never
   through a link. The executor and the reviewer are reported as not run. A report the runner
