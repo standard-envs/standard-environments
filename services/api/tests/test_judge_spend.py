@@ -170,6 +170,51 @@ async def test_a_copied_harness_estimate_keeps_the_largest_gateway_reading(
     }
 
 
+@pytest.mark.parametrize(
+    ("latest_spend", "expected_spend"), [(None, 0.0), (0.25, 0.25)]
+)
+async def test_recovered_metered_zero_has_a_cost_source(
+    latest_spend: float | None, expected_spend: float
+) -> None:
+    """A measured zero survives missing trial costs and can take a larger reading."""
+    source = CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+    recorded = SimpleNamespace(cost_usd=0.0, cost_measurement_source=source)
+    rows = [({"total_trajectories": 1}, None, None, None, None, None)]
+    session: Any = SimpleNamespace(
+        execute=AsyncMock(
+            side_effect=[
+                Mock(all=Mock(return_value=rows)),
+                Mock(one=Mock(return_value=recorded)),
+                None,
+            ]
+        )
+    )
+    candidate = results._TrialCandidate(
+        {"id": str(uuid4()), "agent_result": {}}, results._TrialEvidence()
+    )
+
+    await retained_job_metrics.project_retained_job_metrics(
+        session,
+        uuid4(),
+        n_trials=1,
+        expected_trials=1,
+        n_unreadable=0,
+        quarantined=[],
+        trial_candidates=[candidate],
+        reported_cost=None,
+        previous_cost=0.0,
+        previous_reported_cost=None,
+        previous_gateway_cost=0.0,
+        previous_source=source,
+        gateway_usage=_usage(4, latest_spend) if latest_spend is not None else None,
+        harbor_replay_costs={},
+    )
+
+    written = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    assert written.params["cost_usd"] == expected_spend
+    assert written.params["cost_measurement_source"] is source
+
+
 async def test_reimporting_a_recovered_result_keeps_metered_agent_spend(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

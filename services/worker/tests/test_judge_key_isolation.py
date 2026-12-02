@@ -761,11 +761,11 @@ async def test_a_missing_success_result_remembers_spend_across_retries(
         service._ack_terminal.assert_not_awaited()
 
 
-@pytest.mark.parametrize("failure", ["collect", "ingest"])
+@pytest.mark.parametrize("failure", ["collect", "ingest", "bookkeeping"])
 async def test_a_failed_terminal_retry_commits_spend_before_cleanup(
     monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
-    """Persist both sampled costs when collection or ingest exhausts retries."""
+    """Persist both sampled costs when terminal result processing exhausts retries."""
     job_id = uuid4()
     judge_id = role_route_id(job_id, JUDGE_ROLE)
     gateway = Meter({f"token-{job_id}": 0.25, f"token-{judge_id}": 0.07})
@@ -782,9 +782,14 @@ async def test_a_failed_terminal_retry_commits_spend_before_cleanup(
     )
     runner = service._runner_for(job)
     ingest = AsyncMock()
-    failing_call = runner.collect if failure == "collect" else ingest
+    failing_call = {
+        "collect": runner.collect,
+        "ingest": ingest,
+        "bookkeeping": service._reconcile_model_usage,
+    }[failure]
     failing_call.side_effect = RuntimeError(f"{failure} failed")
     monkeypatch.setattr(worker_service, "ingest_job_result", ingest)
+    monkeypatch.setattr(worker_service, "record_job_serving_providers", AsyncMock())
 
     async def cleanup(_: object) -> SimpleNamespace:
         """Check persistence precedes secret cleanup and terminal acknowledgement."""
