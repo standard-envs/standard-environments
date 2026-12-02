@@ -207,6 +207,7 @@ def test_selected_live_mode_reads_dotenv_during_collection(tmp_path):
     ],
 )
 def test_collection_dotenv_marker_selection(request, marker_expression, allows_dotenv):
+    """The root conftest lets a live marker select the operator dotenv."""
     root_conftest = Path(__file__).resolve().parents[3] / "conftest.py"
     selects = runpy.run_path(str(root_conftest))["_selects_live_dotenv"]
     assert selects(marker_expression) is allows_dotenv

@@ -24,7 +24,11 @@ def private_umask() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def _local_dev_header_opt_in(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Core tests run the explicit local stack; the env is the opt-in."""
+def _local_dev_header_opt_in(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Core tests run the explicit local stack unless they are live-marked."""
+    if request.node.get_closest_marker("live") is not None:
+        return
     if not any(key.casefold() == "ge_environment_name" for key in os.environ):
         monkeypatch.setenv("GE_ENVIRONMENT_NAME", "local")
