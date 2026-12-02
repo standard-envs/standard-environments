@@ -382,3 +382,49 @@ async def test_catalog_ignores_display_quantity_for_unit_price() -> None:
             unit_price=Decimal("0.000018"),
         )
     ]
+
+
+async def test_catalog_rejects_non_usd_prices() -> None:
+    """Non-USD Catalog tiers are dropped rather than stored as dollar rates."""
+    url = (
+        "https://cloudbilling.googleapis.com/v1/services/"
+        f"{CATALOG_SERVICES['Cloud Run']}/skus"
+    )
+    session = _FakeSession(
+        {
+            (url, None): _Response(
+                200,
+                {
+                    "skus": [
+                        {
+                            "skuId": "EUR-1",
+                            "description": "Jobs CPU in us-east1",
+                            "serviceRegions": ["us-east1"],
+                            "pricingInfo": [
+                                {
+                                    "pricingExpression": {
+                                        "usageUnitDescription": "second",
+                                        "displayQuantity": 1,
+                                        "tieredRates": [
+                                            {
+                                                "startUsageAmount": 0,
+                                                "unitPrice": {
+                                                    "currencyCode": "EUR",
+                                                    "units": "0",
+                                                    "nanos": 18000,
+                                                },
+                                            }
+                                        ],
+                                    }
+                                }
+                            ],
+                        }
+                    ]
+                },
+            )
+        }
+    )
+    catalog = PriceCatalog(
+        services={"Cloud Run": CATALOG_SERVICES["Cloud Run"]}, session=session
+    )
+    assert await catalog.prices() == []

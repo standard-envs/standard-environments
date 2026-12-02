@@ -252,7 +252,8 @@ async def test_run_pass_syncs_catalog_before_bill_import_and_allocation(
     monkeypatch.setattr(billing_job, "sync_billing", _sync_billing)
     monkeypatch.setattr(billing_job, "allocate_usage", _allocate)
 
-    now = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)  # 02:00 America/Los_Angeles -> Dec 1
+    # 00:30 UTC on Dec 2 (scheduled cadence) is 16:30 PST on Dec 1 in BILL_DAY.
+    now = datetime(2026, 12, 2, 0, 30, tzinfo=UTC)
     got = await billing_job.run_pass(
         object(),  # type: ignore[arg-type]
         object(),  # type: ignore[arg-type]
