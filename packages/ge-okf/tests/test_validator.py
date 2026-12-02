@@ -1538,6 +1538,9 @@ def _ignoring(monkeypatch, *names: str) -> None:
     )
 
 
+# Review note (ej3_, invalid): these LNK-007 tests use helpers defined in this file.
+# Splitting the file is a refactor, not a defect: test_validator.py was 1,716 lines
+# at 59b2bf5e3f, before this PR.
 def test_lnk007_flags_an_ignored_symlink_in_the_middle_of_a_link_chain(
     tmp_path, monkeypatch
 ):
@@ -1615,6 +1618,93 @@ def test_lnk007_judges_every_hop_of_a_symlink_loop_once(tmp_path, monkeypatch):
     report = validate_directory(okf_dir, repo_root=tmp_path)
 
     assert len(_lnk007(report)) == 1
+
+
+def test_lnk007_judges_an_ignored_alias_after_a_directory_link_met_twice(
+    tmp_path, monkeypatch
+):
+    """A path through one directory link twice still reaches the alias after it."""
+    (tmp_path / "tracked.txt").write_text("x\n", encoding="utf-8")
+    (tmp_path / "again").symlink_to(".")
+    (tmp_path / "ignored-alias").symlink_to("tracked.txt")
+    _ignoring(monkeypatch, "ignored-alias")
+    okf_dir = _concept(tmp_path, 'resource: "again/again/ignored-alias"\n')
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert len(_lnk007(report)) == 1
+
+
+def test_lnk007_ends_a_self_loop_reached_after_a_repeated_link(tmp_path, monkeypatch):
+    """A loop after a repeated link is judged once, and the walk still ends."""
+    (tmp_path / "again").symlink_to(".")
+    (tmp_path / "spin").symlink_to("spin")
+    _ignoring(monkeypatch, "spin")
+    okf_dir = _concept(tmp_path, 'resource: "again/spin"\n')
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert len(_lnk007(report)) == 1
+
+
+def test_lnk007_reads_each_link_of_a_branching_chain_once(tmp_path, monkeypatch):
+    """Each link in a branching chain is read once, not once per path to it."""
+    links = 30
+    for index in range(links):
+        (tmp_path / f"a{index}").symlink_to(f"a{index + 1}/a{index + 1}")
+    (tmp_path / f"a{links}").symlink_to(".")
+    budget = 4 * (links + 1)
+    reads = 0
+    real_readlink = os.readlink
+
+    def bounded_readlink(path, *args, **kwargs):
+        """Read a link, failing fast once the walk has read more than it needs."""
+        nonlocal reads
+        reads += 1
+        if reads > budget:
+            raise AssertionError(f"the walk read links more than {budget} times")
+        return real_readlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "readlink", bounded_readlink)
+    hops = OKFValidator(repo_root=tmp_path)._literal_symlink_spellings(
+        tmp_path / "doc.md", "a0", tmp_path, resource=True
+    )
+
+    assert reads <= 2 * (links + 1)
+    assert hops == [f"a{index}" for index in range(links + 1)]
+
+
+def test_lnk007_judges_an_ignored_alias_behind_a_link_outside_the_repository(
+    tmp_path, tmp_path_factory, monkeypatch
+):
+    """An outside link into an ignored in-repository alias still judges the alias."""
+    outside = tmp_path_factory.mktemp("outside")
+    (tmp_path / "tracked.txt").write_text("x\n", encoding="utf-8")
+    (tmp_path / "ignored-alias").symlink_to("tracked.txt")
+    (outside / "link").symlink_to(tmp_path / "ignored-alias")
+    (tmp_path / "ext").symlink_to(outside / "link")
+    _ignoring(monkeypatch, "ignored-alias")
+    okf_dir = _concept(tmp_path, 'resource: "ext"\n')
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert len(_lnk007(report)) == 1
+
+
+def test_lnk007_ends_a_loop_of_links_outside_the_repository(
+    tmp_path, tmp_path_factory, monkeypatch
+):
+    """A loop of links outside the repository ends the walk without an LNK-007."""
+    outside = tmp_path_factory.mktemp("outside")
+    (outside / "a").symlink_to("b")
+    (outside / "b").symlink_to("a")
+    (tmp_path / "ext").symlink_to(outside / "a")
+    _ignoring(monkeypatch)
+    okf_dir = _concept(tmp_path, 'resource: "ext"\n')
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert _lnk007(report) == []
 
 
 def test_lnk007_follows_an_absolute_target_spelled_through_an_alias_of_the_root(

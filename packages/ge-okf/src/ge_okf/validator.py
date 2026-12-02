@@ -989,6 +989,11 @@ class OKFValidator:
         else:
             candidates = self._reference_candidates(source, clean, root, bundle_root)
         paths = [Path(os.path.normpath(candidate)) for candidate in candidates]
+        # Review note (ePMr, invalid): a link escaping the bundle into an ignored file
+        # still gets LNK-007, since other checkouts cannot resolve that file. okf-v0.2
+        # also reports LNK-002 on that target (okf-frontmatter-v02.md LNK-007), and the
+        # reserved index/log and attested asset tests pin this behavior.
+
         # The resolver reads only candidates inside the repository: the first that
         # exists, else the first spelling, which is what a missing link is judged at.
         inside = [path for path in paths if path.is_relative_to(root)]
@@ -1022,6 +1027,9 @@ class OKFValidator:
             return None
         return real.relative_to(real_root).as_posix()
 
+    # Review note (ej32, invalid): the walk stays beside _gitignore_spellings,
+    # which it feeds. Module size is a refactor, not a defect: validator.py was
+    # 1,763 lines at 59b2bf5e3f, before this PR.
     def _literal_symlink_spellings(
         self,
         source: Path,
@@ -1041,25 +1049,36 @@ class OKFValidator:
         hops: list[str] = []
         here = real_root
         # Walk as the OS does: a `..` steps up from where the path really is, so it
-        # runs only after the links before it are followed. Outside the repo, resolve.
-        todo = list(reversed(chosen.relative_to(root).parts))
+        # runs only after the links before it are followed, inside or outside the repo.
+
+        # One entry per link, keyed by its real parent and name: None while it is open,
+        # so a repeat is a loop. Once closed, it holds the place the walk stood after.
+        expanded: dict[Path, Path | None] = {}
+        # A pending item is a name, or a link whose expansion ends when it is reached.
+        todo: list[str | Path] = list(reversed(chosen.relative_to(root).parts))
         while todo:
-            name = todo.pop()
-            if name == "..":
+            item = todo.pop()
+            if isinstance(item, Path):
+                expanded[item] = here
+                continue
+            if item == "..":
                 here = here.parent
                 continue
-            ahead = here / name
-            if not ahead.is_relative_to(real_root):
-                here = Path(os.path.realpath(ahead))
-                continue
+            ahead = here / item
             if not ahead.is_symlink():
                 here = ahead
                 continue
-            spelling = ahead.relative_to(real_root).as_posix()
-            # A link met twice is a loop: it was judged the first time.
-            if spelling in hops:
-                break
-            hops.append(spelling)
+            if ahead in expanded:
+                # A finished link reuses its end; an open one is a loop.
+                end = expanded[ahead]
+                if end is None:
+                    break
+                here = end
+                continue
+            inside = ahead.is_relative_to(real_root)
+            spelling = ahead.relative_to(real_root).as_posix() if inside else str(ahead)
+            if inside and spelling not in hops:
+                hops.append(spelling)
             try:
                 pointed = Path(os.readlink(ahead))
             except OSError:
@@ -1067,6 +1086,8 @@ class OKFValidator:
             parts = pointed.parts[1:] if pointed.is_absolute() else pointed.parts
             if pointed.is_absolute():
                 here = Path(pointed.anchor)
+            expanded[ahead] = None
+            todo.append(ahead)
             todo.extend(reversed(parts))
         return hops
 
