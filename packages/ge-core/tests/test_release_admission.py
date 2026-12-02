@@ -20,6 +20,11 @@ from test_deploy_workflow_script import (
 from test_deploy_workflow_script import repo as repo
 
 
+def _gh_command(command: list[str]) -> list[str]:
+    """The `gh` command a call runs, without the network retry helper before it."""
+    return command[1:] if command[0].endswith("retry_network.sh") else command
+
+
 def test_only_hosted_build_admission_checks_freshness_and_can_cancel() -> None:
     """Keep a queued Beast build eligible while newer main CI is pending."""
     workflow = _workflow(WORKFLOWS / "build-images.yml")
@@ -110,6 +115,7 @@ def test_stale_build_requests_its_own_cancellation_and_cannot_succeed(
 
     def run(command: list[str], **_kwargs) -> subprocess.CompletedProcess[str]:
         """Check both the cancel target and the summary already on disk."""
+        command = _gh_command(command)
         if command[2].endswith("/git/ref/heads/main"):
             return subprocess.CompletedProcess(command, 0, latest + "\n", "")
         assert command == [
@@ -184,6 +190,7 @@ def test_only_the_newest_build_supersedes_older_runs(
 
     def run(command: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
         """Record calls to the fixed Build endpoint and use real Git for ancestry."""
+        command = _gh_command(command)
         if command[0] != "gh":
             return original_run(command, **kwargs)
         if command[2].endswith("/git/ref/heads/main"):
@@ -252,3 +259,55 @@ def test_only_the_newest_build_supersedes_older_runs(
     assert "cancellation conflicted" in summary.read_text()
     assert f"Superseded by {latest}" in summary.read_text()
     assert all(f"/actions/runs/{run_id}" in summary.read_text() for run_id in requested)
+
+
+# The first call to each endpoint fails on a network error; its retry gets the answer
+# below (a 409 for the cancel, which admission already treats as "conflicted").
+BLIPPING_GH = """#!/bin/sh
+key=$(printf '%s' "$*" | tr -c 'a-z0-9' _)
+echo "$key" >> "$STUBS/calls"
+if [ ! -e "$STUBS/seen_$key" ]; then
+  : > "$STUBS/seen_$key"
+  echo "error connecting to api.github.com" >&2
+  exit 1
+fi
+case "$*" in
+  *git/ref/heads/main*) echo "$LATEST" ;;
+  */cancel*) echo "gh: Conflict (HTTP 409)" >&2; exit 1 ;;
+  */jobs?filter=latest*) echo '[{"jobs":[{"name":"build","status":"queued"}]}]' ;;
+  *) echo '[{"workflow_runs":[{"id":11,"display_title":"Build images '"$OLDER"'",'\
+'"status":"queued","event":"workflow_run","head_branch":"main"}]}]' ;;
+esac
+"""
+
+
+def test_a_network_blip_on_each_admission_call_is_retried_not_failed(
+    repo: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Build admission reads main's tip, the queued runs and their jobs, then cancels
+    one; a blip on any of those four calls reruns it instead of failing the job."""
+    mod = _load()
+    older = _commit(repo, "services/a.py")
+    latest = _commit(repo, "services/b.py")
+    stubs = tmp_path_factory.mktemp("stubs")
+    for name, body in (("gh", BLIPPING_GH), ("sleep", "#!/bin/sh\n")):
+        (stubs / name).write_text(body)
+        (stubs / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{stubs}:{os.environ['PATH']}")
+    monkeypatch.setenv("STUBS", str(stubs))
+    monkeypatch.setenv("OLDER", older)
+    monkeypatch.setenv("LATEST", latest)
+    monkeypatch.setattr(mod, "BUILD_ACTIVE_STATES", ("queued",))
+    summary = repo / "summary"
+
+    admitted = mod.build_admission(
+        latest, "example/ge", cwd=repo, summary=summary, cancel_older=True
+    )
+
+    calls = (stubs / "calls").read_text().split()
+    assert admitted is True
+    assert "cancellation conflicted" in summary.read_text()
+    assert len(set(calls)) == 4
+    assert all(calls.count(call) == 2 for call in set(calls))

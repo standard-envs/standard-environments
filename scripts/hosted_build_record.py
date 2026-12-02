@@ -19,6 +19,8 @@ _FILE = f"{_NAME}.json"
 
 def _api(repository: str, path: str, *, paginate: bool = False) -> bytes:
     """Read an Actions response, following listing pages only when requested."""
+    # Review note (STA-198): no network retry here. The zip read is binary, which the
+    # retry helper's variable buffer cannot carry, and a failed read already rebuilds.
     return subprocess.run(
         [
             "gh",

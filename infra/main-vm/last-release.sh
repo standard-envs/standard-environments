@@ -49,7 +49,8 @@ commit_head() {
     --jq '.[] | "\(.id):\(.sha)"')" || return 1
   for deployment in ${listed}; do
     [[ "${deployment#*:}" == "$1" ]] || continue
-    # stderr goes to a file, not into `head`, so a retry notice never reads as a value.
+    # stderr goes to a file, not into `head`, so a retry notice never reads as a value;
+    # its ::warning lines are replayed below on every path that does not fail.
     err="$(mktemp)"
     if head="$("$retry_network" gh api "repos/${repo}/deployments/${deployment%%:*}" \
       --jq '.payload.alembic_head // empty' 2>"${err}")"; then
@@ -61,6 +62,7 @@ commit_head() {
       rm -f "${err}"
       return 1
     fi
+    grep '^::warning' "${err}" >&2 || true
     rm -f "${err}"
     if [[ -n "${head}" ]]; then
       echo "${head}"

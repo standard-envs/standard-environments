@@ -1016,3 +1016,47 @@ def test_a_network_blip_on_a_lookup_is_retried_not_failed(tmp_path: Path) -> Non
     assert "::warning title=Network retry::gh failed on 'error connecting to'" in (
         done.stderr
     )
+
+
+# Fails the first single-deployment read of deployment 3 on a network error, then
+# answers as the fixture's fake `gh` does.
+BLIP_ONCE_GH = """#!/usr/bin/env bash
+case " $* " in *"/deployments/3 "*)
+  if [[ ! -f "$STATE/blipped" ]]; then
+    touch "$STATE/blipped"; echo "error connecting to api.github.com" >&2; exit 1
+  fi ;;
+esac
+exec "$REAL_GH" "$@"
+"""
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_a_retried_head_read_still_reports_its_network_retry(
+    github: dict[str, str], tmp_path: Path, recorded: bool
+) -> None:
+    """`commit_head` keeps the single-deployment read's stderr in a file, so a retry
+    notice never reads as a head; the notice still reaches the log when the head is
+    recorded and when the read is a 404."""
+    repo = "repos/davidbzyk/general-environments"
+    if recorded:
+        payload = _payload(FAILED, "head-absent")
+        _api(tmp_path, f"{repo}/deployments/3", {"id": 3, "payload": payload})
+    blip_dir = tmp_path / "blip"
+    blip_dir.mkdir()
+    for name, body in (("gh", BLIP_ONCE_GH), ("sleep", "#!/usr/bin/env bash\n")):
+        (blip_dir / name).write_text(body)
+        (blip_dir / name).chmod(0o755)
+    env = {
+        **github,
+        "PATH": f"{blip_dir}:{github['PATH']}",
+        "REAL_GH": str(tmp_path / "bin" / "gh"),
+        "STATE": str(tmp_path),
+    }
+
+    done = _last(env, "billing-digest", FAILED)
+
+    assert done.returncode != 0
+    assert done.stdout == ""
+    assert "::warning title=Network retry::gh failed on 'error connecting to'" in (
+        done.stderr
+    )

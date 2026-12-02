@@ -4,6 +4,8 @@
 set -uo pipefail
 
 # Stderr text of a transient network failure; the first three were seen on 2026-12-02 (STA-198).
+# Review note: the scan reads a try's whole stderr, so a real failure whose log printed one of
+# these earlier reruns up to three times (about 14 s) and ends with the same error.
 signatures='network is unreachable|Temporary failure in name resolution|error connecting to|i/o timeout|TLS handshake timeout|connection reset by peer'
 # Pauses before each retry: three blips on 2026-12-02 (Deploy 46799254696 twice, Build images 46801298160) each cleared on a rerun.
 pauses=(2 4 8)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -171,10 +172,23 @@ def test_a_push_prints_the_digest_reference_buildx_reported(
     )
 
 
-def test_the_buildx_build_runs_through_the_network_retry_helper(monkeypatch) -> None:
+@pytest.mark.parametrize("terminal", [False, True])
+def test_the_buildx_build_runs_through_the_network_retry_helper(
+    monkeypatch, terminal: bool
+) -> None:
     """Build images 46801298160 died on one DNS blip in a Dockerfile download; the build
-    now goes through the helper, streaming, so a blip reruns it on cached layers."""
+    now goes through the helper, streaming, so a blip reruns it on cached layers. A
+    terminal run keeps buildx's own progress and calls it directly."""
     mod = _load()
+
+    class Stderr(io.StringIO):
+        """A stderr that is, or is not, a terminal."""
+
+        def isatty(self) -> bool:
+            """Whether this run is at a terminal."""
+            return terminal
+
+    monkeypatch.setattr(mod.sys, "stderr", Stderr())
     monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
     monkeypatch.setitem(
         mod.IMAGES,
@@ -194,13 +208,8 @@ def test_the_buildx_build_runs_through_the_network_retry_helper(monkeypatch) -> 
 
     mod.main(["web", "--registry", "r.example/p/ge", "--image-version", "v1"])
 
-    assert commands[0][:5] == [
-        str(mod.RETRY_NETWORK),
-        "--stream",
-        "docker",
-        "buildx",
-        "build",
-    ]
+    helper = [] if terminal else [str(mod.RETRY_NETWORK), "--stream"]
+    assert commands[0][: len(helper) + 3] == [*helper, "docker", "buildx", "build"]
     assert mod.RETRY_NETWORK.is_file()
 
 

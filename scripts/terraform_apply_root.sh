@@ -8,8 +8,9 @@ if [ "${1:-}" = "--check" ]; then
   shift
 fi
 root="${1:?usage: terraform_apply_root.sh [--check] <root>}"
-# init and both plans only read, so a network blip retries (STA-198); apply never does,
-# since a drop mid-apply can leave a held state lock.
+# init and both plans only read, so a network blip retries (STA-198); apply never does, since
+# a drop mid-apply can leave a partial apply a second run would hide. Review note: a plan locks
+# state too, but a lock a dropped try leaves held is held with or without the retry.
 retry="$(dirname "$0")/retry_network.sh"
 
 # Prints an error annotation naming the root and exits 1.

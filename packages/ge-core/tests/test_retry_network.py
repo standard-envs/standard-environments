@@ -227,6 +227,47 @@ def test_every_gh_call_follows_the_read_or_repeat_safe_classification() -> None:
     assert "write" not in kinds
 
 
+GH_SPAWN = re.compile(r'(?<![\w./-])gh (?:api|run|release|pr|workflow)\b|"gh"')
+RETRIED_PYTHON = ["scripts/deploy_decide.py"]
+# Files that spawn `gh` and stay off the helper, each with the reason (STA-198).
+LEFT_OUT = {
+    ".github/workflows/deploy-landing.yml": "the landing site's deploy, no release",
+    "scripts/hosted_build_record.py": "a failed read rebuilds; its zip is binary",
+    "scripts/release_healer.py": "a five-minute timer pass; the next tick is its retry",
+    "scripts/harbor_update.py": "a developer's local tool, not a release job",
+    "scripts/merge_check.py": "a developer's local tool, not a release job",
+    "scripts/watch_pr.py": "a developer's local tool, not a release job",
+    "scripts/watch_pr_hook.py": "a developer's local tool, not a release job",
+}
+
+
+def test_every_file_that_spawns_gh_is_wrapped_or_named_with_its_reason() -> None:
+    """A new `gh` caller outside the release chain fails here until it goes through
+    the helper or is named in LEFT_OUT, so a gap is a stated one."""
+    paths = [
+        *ROOT.glob(".github/workflows/*.yml"),
+        *ROOT.glob("infra/**/*.sh"),
+        *ROOT.glob("scripts/*.py"),
+        *ROOT.glob("scripts/*.sh"),
+    ]
+    spawning = {
+        str(path.relative_to(ROOT))
+        for path in paths
+        if GH_SPAWN.search(path.read_text())
+    }
+
+    assert spawning == {*CHAIN, *RETRIED_PYTHON, *LEFT_OUT}
+
+
+def test_deploy_decide_spawns_gh_only_through_the_retry_helper() -> None:
+    """Its four calls (three reads and the cancel POST) share one `_gh`; a bare
+    `["gh", ...]` added beside it would skip the retry."""
+    text = (ROOT / "scripts" / "deploy_decide.py").read_text()
+
+    assert text.count('"gh"') == 1
+    assert '[str(RETRY_NETWORK), "gh", *args]' in text
+
+
 TERRAFORM = re.compile(
     r"(?<![\w./-])terraform -chdir=\S+ (init|plan|apply|show)\b([^\n]*)"
 )
@@ -249,7 +290,7 @@ def test_terraform_reads_retry_and_an_apply_never_does() -> None:
             expected = verb in ("init", "plan") or bool(reads_state)
             wrapped = bool(
                 re.search(
-                    r'(?:scripts/retry_network\.sh|"\$retry")(?: --stream)? $',
+                    r'(?:retry_network\.sh"?|"\$retry")(?: --stream)? $',
                     text[max(0, hit.start() - 40) : hit.start()],
                 )
             )

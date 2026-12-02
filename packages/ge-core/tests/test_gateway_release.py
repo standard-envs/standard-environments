@@ -50,7 +50,7 @@ STATE = {
 
 def _read_keys(tmp_path: Path, state: dict) -> subprocess.CompletedProcess[str]:
     """Source the gateway job's provider-key script against *state* with a stub
-    `terraform`, printing each exported key after it."""
+    `terraform`, from *tmp_path* so the script finds its retry helper beside itself."""
     stub = tmp_path / "terraform"
     stub.write_text(f"#!/usr/bin/env bash\ncat <<'JSON'\n{json.dumps(state)}\nJSON\n")
     stub.chmod(0o755)
@@ -62,7 +62,12 @@ def _read_keys(tmp_path: Path, state: dict) -> subprocess.CompletedProcess[str]:
     )
     env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "TF_ROOT": "."}
     return subprocess.run(
-        ["bash", "-c", script], env=env, capture_output=True, text=True, check=False
+        ["bash", "-c", script],
+        env=env,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
     )
 
 
