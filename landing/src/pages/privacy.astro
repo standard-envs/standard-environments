@@ -1,0 +1,31 @@
+---
+import { CONTACT_EMAIL, MAILING_ADDRESS, SITE_NAME } from "../lib/brand";
+/** Privacy policy for the landing contact form and hosted model calls. */
+import Header from "../components/Header.astro";
+import Base from "../layouts/Base.astro";
+import "../styles/blog.css";
+---
+<Base title={`Privacy policy · ${SITE_NAME}`} description={`How ${SITE_NAME} handles contact form information and describes model calls on the hosted platform.`}>
+  <Header />
+  <main id="main" class="post">
+    <div class="postHead">
+      <h1>Privacy policy</h1>
+      <p class="dek">How we handle contact form information and describe model calls on the hosted platform.</p>
+    </div>
+    <div class="prose">
+      <p>Effective date: December 1, 2026</p>
+      <p>This policy describes contact form information handled by Standard Environments LLC, a Florida limited liability company.</p>
+
+      <h2>Contact form</h2>
+      <p>The contact form asks for your name and email address, a request type and a message. You may also provide your organization. We use the details to respond to your message.</p>
+      <p>The form uses Cloudflare Turnstile to check submissions. For verification, the contact Worker sends Cloudflare the Turnstile response and, when available, your request IP address. It sends your message by email to our Google Workspace inbox at <a class="button" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>, using your email address as the reply-to. The contact Worker does not store a copy of the submission.</p>
+
+      <h2>Hosted platform</h2>
+      <p>Model calls on the hosted platform run through your subscription with a vendor's command-line tool, an API key from a model or inference provider, or a model you serve yourself. The terms of the providers you choose apply to your use of their services. See our <a class="button" href="/terms/">Terms of service</a> for the terms that govern use of the platform.</p>
+
+      <h2>Contact us</h2>
+      <p>Questions about this policy can go to <a class="button" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> or to {MAILING_ADDRESS}.</p>
+    </div>
+  </main>
+  <footer class="footer"><span>© 2026 {SITE_NAME}</span><p><a class="button" href="/about/">About</a> · <a class="button" href="/contact/">Contact</a> · <a class="button" href="/security-policy/">Security</a> · <a class="button" href="/terms/">Terms</a></p></footer>
+</Base>
