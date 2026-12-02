@@ -255,7 +255,7 @@ on main; the "timeless language" line is a plugin checklist, not a repo rule. --
 The section reads successive trial pages of 50 until it has the full visible history.
 The version history loads alongside the trials. A different total or repeated row ID between
 pages fails the load. The shared query client retries a failed load once. An HTTP 403 displays
-**Runs unavailable** immediately.
+**Runs unavailable** immediately. The error view offers **Try again** to reload the history.
 The count, mean duration and total cost cover the API and bundled corpus rows together.
 API rows take their `v<N>` chip from `task_version`. The paged `fetchTaskRuns` overload for sharing
 reads one exact task version.
@@ -265,9 +265,12 @@ API trials. Trials from hidden versions stay subject to the API's trial visibili
 versions are absent from the corpus join. A run the platform failed before grading (`attempt_outcome: failed`)
 reads **Failed**, not a dash, and its Error cell names the `attempt_failure` code
 with the message in the tooltip; every lane and harness is shown the same way. The
-table scrolls sideways when it is wider than the pane. Each row offers GE analyze on
-the run's job and, where `can_analyze` allows, Harbor's Analyze, whose report opens
-under the table. The run pane's **Outputs** tab shows the retained outputs, the run
+table scrolls sideways when it is wider than the pane. One observer starts each row's
+job and analysis reads within 100px of the viewport. Its trace link stays available
+while the analysis controls load. Opening a linked Harbor report brings its row into
+view. Each row offers GE analyze on the run's job and, where `can_analyze` allows,
+Harbor's Analyze, whose report opens under the table. The run pane's **Outputs** tab
+shows the retained outputs, the run
 folder (`RunFolder`), and, when `shouldOfferAgentPhaseFolder` (`components/run-folder.tsx`)
 holds for a regraded trial, the **agent phase folder** (`phase="agent"`) below it (#2281;
 the draft workbench `/tasks/drafts/{id}` has no Outputs tab or run folder). When the

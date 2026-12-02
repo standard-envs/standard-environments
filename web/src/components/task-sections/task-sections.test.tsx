@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -483,6 +483,19 @@ describe("TaskRunsSection", () => {
     expect(screen.getByRole("link", { name: /Browse all runs/ })).toHaveAttribute("href", "/runs");
   });
 
+  it("reloads the run history when the reader tries again after a failed load", async () => {
+    const load = vi.spyOn(datasetApi, "fetchTaskRuns")
+      .mockRejectedValueOnce(new datasetApi.DatasetRequestError("Service unavailable", 503))
+      .mockResolvedValueOnce(runs());
+    show(<TaskRunsSection task={task()} devUserId={USER} />);
+
+    expect(await screen.findByText("Runs unavailable")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByRole("table")).toBeVisible();
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
   it("reads a reviewed run's preference when its grader wrote no reward", async () => {
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({
       items: [{ ...runs().items[1], reward: null, humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1, leading: true } }],
@@ -565,6 +578,49 @@ describe("TaskRunsSection", () => {
     const [solved, unsolved] = await screen.findAllByText("1.00");
     expect(unsolved.className).not.toBe(solved.className);
     expect(screen.getByText("0.98").className).toBe(unsolved.className);
+  });
+
+  it("reads analysis and job details only when a run row comes near", async () => {
+    const near = analyzable(USER).items[0];
+    const far = {
+      ...near,
+      agent: "claude-code",
+      trialId: "7c2d4e10-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+      jobId: "6774db92-7c34-46c8-bf1e-341461258471",
+      href: "/trials/7c2d4e10-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+    };
+    let notify!: (entries: Pick<IntersectionObserverEntry, "target" | "isIntersecting">[]) => void;
+    const observe = vi.fn();
+    const observer = { observe, unobserve: vi.fn(), disconnect: vi.fn() };
+    vi.stubGlobal("IntersectionObserver", vi.fn(function MockObserver(callback: typeof notify) {
+      notify = callback;
+      return observer;
+    }));
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [near, far] });
+    const history = vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
+    const trial = vi.spyOn(trialStream, "fetchTrialAnalysis").mockResolvedValue(null);
+    const jobRead = vi.mocked(api.fetchJob);
+    stubLaunchOptions();
+    show(<TaskRunsSection task={task()} devUserId={USER} />);
+
+    const nearRow = (await screen.findByRole("link", { name: "Open codex run" })).closest("tr")!;
+    const farRow = screen.getByRole("link", { name: "Open claude-code run" }).closest("tr")!;
+    expect(history).not.toHaveBeenCalled();
+    expect(trial).not.toHaveBeenCalled();
+    expect(jobRead).not.toHaveBeenCalled();
+    expect(observe).toHaveBeenCalledWith(nearRow);
+    expect(observe).toHaveBeenCalledWith(farRow);
+
+    act(() => notify([
+      { target: nearRow, isIntersecting: true },
+      { target: farRow, isIntersecting: false },
+    ]));
+
+    expect(await within(nearRow).findByRole("button", { name: "SE analyze" })).toBeVisible();
+    expect(history).toHaveBeenCalledExactlyOnceWith({ kind: "jobs", jobIds: [JOB_ID] }, expect.anything());
+    expect(trial).toHaveBeenCalledExactlyOnceWith(near.trialId);
+    expect(jobRead).toHaveBeenCalledExactlyOnceWith(JOB_ID);
+    expect(within(farRow).queryByRole("button", { name: "SE analyze" })).toBeNull();
   });
 
   it("offers SE analyze on the run's job to the person who launched it", async () => {

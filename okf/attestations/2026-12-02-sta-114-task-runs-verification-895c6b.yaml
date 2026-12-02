@@ -103,3 +103,17 @@
   status: pass
   method: "Read the Workbench Runs passage against the guide seed and restored the date next to its ticket citation."
   details: "Restored the dated STA-114 citation."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:57:29.291877Z"
+  kind: reread
+  status: pass
+  method: "Read the Workbench Runs guide and task section against the shared row observer, run actions, retry button and the offscreen and error recovery regressions."
+  details: "Job and analysis reads begin as rows approach the viewport. The error view offers Try again to reload the complete history."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:57:29.291877Z"
+  kind: reread
+  status: pass
+  method: "Read the Workbench Runs guide and task section against the shared row observer, run actions, retry button and the offscreen and error recovery regressions."
+  details: "Job and analysis reads begin as rows approach the viewport. The error view offers Try again to reload the complete history."
