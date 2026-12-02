@@ -19,3 +19,10 @@
   status: pass
   method: "Compared the generator bullet's Harbor sentence with generate.py healthcheck_block and bundle.toml opened_timeout_sec. The rest of the note was read at 2026-12-02T06:41:02Z and this edit does not change it."
   details: "Harbor waits once for /run/opened under opened_timeout_sec (STA-234)."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/sta-234-sidecar-ready"
+  at: "2026-12-02T10:22:57.086882Z"
+  kind: reread
+  status: pass
+  method: "Compared the world bullet's gh-fake sentence with graphql_cut.py setting the operation type to multiple for a second operation or a shorthand selection, and fake_github_gh.py graphql() refusing that type as NOT_FOUND before a handler runs, and returning undefinedField for a field on the other root. Compared the generator bullet's start.sh, Harbor, and Compose sentences with generate.py start_sh, healthcheck_block, and compose, and with bundle.toml ready_timeout_sec and opened_timeout_sec. The rest of the note was read at 2026-12-02T06:41:02Z and this rebase does not change it."
+  details: "Kept #3224's gh-fake refusal line and this PR's start.sh and Harbor sentences in the same note."
