@@ -240,6 +240,30 @@ def test_run_list_projector_shape_and_asks_cover_failure_trial_backfill() -> Non
     ]
 
 
+def test_preserved_singleton_makes_version_six_run_rows_stale() -> None:
+    """Stored version 6 rows miss the preserved singleton failure link."""
+    stored_at_six = run_list_rows.canonical_run_group_digest(
+        [
+            6,
+            run_list_rows.without_prose(RunRead.model_json_schema()),
+            run_list_rows.without_prose(runs.RunOwnerPart.model_json_schema()),
+        ]
+    )
+    assert stored_at_six != run_list_rows.SHAPE
+
+
+def test_the_stored_row_keeps_a_hydrated_singleton_failure_trial() -> None:
+    """No calculated match preserves the row's hydrated id; a match replaces it."""
+    matched = uuid4()
+    read: dict[str, object] = {"failure_trial_id": "hydrated"}
+    assert (
+        run_list_rows._with_failure_trial(read, None)["failure_trial_id"] == "hydrated"
+    )
+    assert run_list_rows._with_failure_trial(read, matched)["failure_trial_id"] == str(
+        matched
+    )
+
+
 def test_split_whitespace_clip_makes_version_five_run_rows_stale() -> None:
     """Stored run-list rows from version 5 miss a trial the new clip can match."""
     stored_at_five = run_list_rows.canonical_run_group_digest(
