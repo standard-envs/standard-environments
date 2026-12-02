@@ -1079,7 +1079,12 @@ async def test_the_identity_sweep_applies_a_deletion_the_webhook_never_delivered
     def events(request: httpx.Request) -> httpx.Response:
         """The recorded deletion on the first page, then an empty page after it."""
         assert request.url.path == "/events"
-        page = [] if "after" in request.url.params else [event]
+        event_type = request.url.params["events"]
+        assert event_type in {"user.deleted", "session.revoked"}
+        first_deletion_page = (
+            event_type == "user.deleted" and "after" not in request.url.params
+        )
+        page = [event] if first_deletion_page else []
         return httpx.Response(
             200,
             json={

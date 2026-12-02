@@ -11,16 +11,19 @@ import pytest
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import OperationalError
 
-from ge_api.db.tables.identity import SessionRevocation, SessionRevocationCursor
+from ge_api.db.tables.identity import SessionRevocation, SessionRevocationCursor, User
 from ge_api.routers.workos_webhook import workos_webhook
+from ge_api.services import identity as identity_service
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.identity_lifecycle import (
     IdentityLifecycle,
     SessionRevokedEvent,
     WorkOSEventFeed,
 )
+from ge_api.services.identity_sync import IdentitySync, sync_identities
 from ge_api.settings import ApiSettings
 from ge_core.config import IdentitySettings
+from ge_core.ports.identity import Role
 
 IDENTITY = IdentitySettings(
     workos_client_id="client_test", oidc_issuer="https://api.workos.com/"
@@ -75,19 +78,124 @@ async def test_revocation_query_rides_with_the_existing_principal_lookup():
     assert "session_revocations.session_id" in str(request)
     assert "session_a" in request.params.values()
 
-    assert (
-        await repo.principal_for_identity(
-            PROVIDER, "user_alice", session_id="session_a"
-        )
-        is None
-    )
-    session.scalar.assert_awaited_once()
-    stream = session.scalar.await_args.args[0].compile(dialect=postgresql.dialect())
-    assert "identities.subject" in str(stream)
-    assert "NOT (EXISTS" in str(stream)
-    assert "session_revocations.session_id" in str(stream)
-    assert "session_a" in stream.params.values()
     session.get.assert_not_awaited()
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_session_revoked_while_waiting_for_identity_locks_is_refused(
+    monkeypatch, stream
+):
+    """Use the revocation state after the identity locks have been acquired."""
+    sessions, session = mock_database()
+    user = SimpleNamespace(
+        user_id="ge-alice",
+        is_active=True,
+        role=Role.CONTRIBUTOR,
+        email=None,
+        display_name=None,
+        first_name=None,
+        last_name=None,
+        linkedin_url=None,
+    )
+    session.get.return_value = user
+    session.scalars = AsyncMock(return_value=[])
+    session.scalar.side_effect = ["ge-alice", False]
+    revoked = False
+
+    async def lock(*_):
+        """Let the revocation commit while the request waits for the lock."""
+        nonlocal revoked
+        revoked = True
+
+    async def execute(statement):
+        """Return the account only if the query allows the current session."""
+        checked = "session_a" in statement.compile().params.values()
+        rows = [] if revoked and checked else [(user, None)]
+        return MagicMock(one=lambda: ("ge-alice", revoked), all=lambda: rows)
+
+    monkeypatch.setattr(identity_service, "lock_user_identities", lock)
+    session.execute.side_effect = execute
+    repo = DatabasePrincipalRepository(sessions)
+    authenticate = repo.principal_for_identity if stream else repo.resolve
+
+    assert await authenticate(PROVIDER, "user_alice", session_id="session_a") is None
+    assert revoked
+
+
+@pytest.mark.parametrize("profile", [None, object()])
+async def test_session_revoked_during_profile_recovery_is_refused(monkeypatch, profile):
+    """Refuse a session revoked during a WorkOS lookup with or without a profile."""
+    sessions, session = mock_database()
+    user = SimpleNamespace(
+        user_id="ge-alice",
+        is_active=True,
+        role=Role.CONTRIBUTOR,
+        email=None,
+        display_name=None,
+        first_name=None,
+        last_name=None,
+        linkedin_url=None,
+    )
+    session.get.side_effect = lambda model, _: user if model is User else None
+    session.scalars = AsyncMock(return_value=[])
+    session.scalar.side_effect = lambda statement: (
+        "ge-alice" if statement.selected_columns.keys() == ["user_id"] else False
+    )
+    revoked = False
+
+    async def get_profile(*_):
+        """Let the revocation commit while WorkOS is preparing its response."""
+        nonlocal revoked
+        revoked = True
+        return profile
+
+    async def execute(statement):
+        """Return the account only if the query allows the current session."""
+        checked = "session_a" in statement.compile().params.values()
+        rows = [] if revoked and checked else [(user, None)]
+        return MagicMock(one=lambda: ("ge-alice", revoked), all=lambda: rows)
+
+    monkeypatch.setattr(identity_service, "lock_user_identities", AsyncMock())
+    monkeypatch.setattr(
+        identity_service, "claim_profile_lookup", AsyncMock(return_value=True)
+    )
+    monkeypatch.setattr(identity_service, "apply_workos_profile", AsyncMock())
+    session.execute.side_effect = execute
+    repo = DatabasePrincipalRepository(
+        sessions, workos_users=SimpleNamespace(get=get_profile)
+    )
+
+    assert await repo.resolve(PROVIDER, "user_alice", session_id="session_a") is None
+    assert revoked
+
+
+async def test_scheduled_sync_applies_the_revocation_feed_and_reports_its_count(
+    monkeypatch,
+):
+    """Apply a missed revocation from the scheduled feed and report its count."""
+    sessions, session = mock_database()
+
+    async def fetch(_, event, after):
+        """Provide the revocation on the revocation feed's first page only."""
+        assert after is None
+        return {"user.deleted": [], "session.revoked": [revocation()]}[event]
+
+    monkeypatch.setattr(WorkOSEventFeed, "_fetch", fetch)
+    monkeypatch.setattr(
+        DatabasePrincipalRepository,
+        "recover_missing_profiles",
+        AsyncMock(return_value=0),
+    )
+
+    assert await sync_identities(sessions, IDENTITY, "synthetic") == IdentitySync(
+        0, 1, 0
+    )
+    insert = next(
+        stmt
+        for call in session.execute.await_args_list
+        if (stmt := call.args[0]).is_insert and stmt.table.name == "session_revocations"
+    )
+    assert list(insert.compile().params.values()) == [PROVIDER, "session_a"]
 
 
 async def test_feed_uses_client_scoped_idempotent_inserts_and_its_own_cursor():
@@ -239,3 +347,34 @@ async def test_webhook_acks_matching_revocation_only_after_it_is_durable(
     else:
         fetch.assert_not_awaited()
         session.get.assert_not_awaited()
+
+
+async def test_revocation_webhook_drains_under_the_shared_catch_up_lock(monkeypatch):
+    """Hold the webhook lock while reading and acknowledging a revocation."""
+    from asyncio import Lock
+
+    body = json.dumps(revocation()).encode()
+    stamp = "1700000000000"
+    signature = hmac.new(b"synthetic", stamp.encode() + b"." + body, hashlib.sha256)
+    storage, session = mock_database()
+    lock = Lock()
+    session.get.side_effect = [None, object()]
+    request = SimpleNamespace(
+        body=AsyncMock(return_value=body),
+        headers={"workos-signature": f"t={stamp},v1={signature.hexdigest()}"},
+        app=SimpleNamespace(
+            state=SimpleNamespace(sessionmaker=storage, workos_webhook_lock=lock)
+        ),
+    )
+
+    async def fetch(*_):
+        """Observe whether another delivery would have to wait before reading."""
+        assert lock.locked()
+        return []
+
+    monkeypatch.setattr(WorkOSEventFeed, "fetch_revocations", fetch)
+    api = ApiSettings(workos_webhook_secret="synthetic", workos_api_key="synthetic")
+    services = SimpleNamespace(settings=SimpleNamespace(identity=IDENTITY))
+
+    assert (await workos_webhook(request, api, services)).status_code == 200
+    assert not lock.locked()

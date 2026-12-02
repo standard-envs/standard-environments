@@ -253,7 +253,7 @@ The sync is one row of the worker's reconcile loop, `Sweep("workos-identity", <G
 
 WorkOS delivers subscribed events to `POST /api/workos/webhook`. The web route (`web/src/app/api/workos/webhook/route.ts`, outside the AuthKit matcher) reads the raw body, refuses one over the shared 256 KiB `MAX_BODY_BYTES` with 413, and forwards the bytes and `WorkOS-Signature` header with no cookie or authorization to the API's `POST /workos/webhook` (10 s, no redirect). It holds no secret and answers with the API's status and an empty body, or 503 when the API cannot be reached. The API route (`routers/workos_webhook.py`, not in the OpenAPI schema) answers 404 until both `WORKOS_WEBHOOK_SECRET` and `WORKOS_API_KEY` are set, and 401 unless the header (`t=<ms>, v1=<hex>`) is the HMAC-SHA256 of `<t>.<body>` under the secret (`signature_matches`). Duplicate and reordered deliveries can trigger another authenticated Events API read. Writes remain idempotent.
 
-The signed `user.deleted` hint runs `IdentityLifecycle.drain` under its existing process-local lock.
+Both signed hints share a process-local lock while they read and apply an Events API page.
 The signed `session.revoked` hint uses the application and session ID to decide when to acknowledge
 the delivery. A delivery for another or unspecified application returns 200. A malformed
 revocation returns 400.
@@ -278,8 +278,9 @@ update preserves a concurrent pass's progress. The cursor advances across events
 application attribution. The provider and session ID form the revocation table's primary key.
 
 The next request using that signed session ID is refused once the revocation commits. The existing
-OIDC principal query reads the revocation, including before first login and when a stream
-reauthenticates with its bearer token. Other sessions for the same account can still sign in.
+OIDC lookup checks revocation before creating an account. Its principal query checks again after
+acquiring the identity locks and after any WorkOS profile lookup. Streams check revocation after
+acquiring the same locks when they reauthenticate. Other sessions for the account can still sign in.
 The hosted credential lifetimes and session-to-API-key policy are tracked on STA-102.
 
 ## User CLI model lists schema (2026-10-02)

@@ -123,9 +123,12 @@ async def lock_user_identities(session: AsyncSession, user_id: str) -> None:
 
 
 class WorkOSEventFeed:
+    """Read account deletion and session revocation pages from WorkOS."""
+
     def __init__(
         self, api_key: str, *, transport: httpx.AsyncBaseTransport | None = None
     ):
+        """Keep the server-side API key and optional HTTP transport."""
         if not api_key:
             raise ValueError("WorkOS Events API key is required")
         self._api_key = api_key

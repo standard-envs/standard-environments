@@ -110,16 +110,17 @@ def _to_principal(user: User, capabilities: Iterable[Capability]) -> Principal:
 
 
 async def _account_with_principal(
-    session: AsyncSession, user_id: str
+    session: AsyncSession, user_id: str, *, session_revoked: sa.Exists | None = None
 ) -> tuple[User, Principal] | None:
     """Read an authorized account and its grants after the locks have been acquired."""
-    rows = (
-        await session.execute(
-            sa.select(User, UserCapability.capability)
-            .outerjoin(UserCapability, UserCapability.user_id == User.user_id)
-            .where(User.user_id == user_id, can_sign_in())
-        )
-    ).all()
+    statement = (
+        sa.select(User, UserCapability.capability)
+        .outerjoin(UserCapability, UserCapability.user_id == User.user_id)
+        .where(User.user_id == user_id, can_sign_in())
+    )
+    if session_revoked is not None:
+        statement = statement.where(~session_revoked)
+    rows = (await session.execute(statement)).all()
     if not rows:
         return None
     user = rows[0][0]
@@ -286,6 +287,9 @@ class DatabasePrincipalRepository:
     ) -> Principal | None:
         """Map the identity to its account, creating one on first sign-in."""
         principal = None
+        revoked = (
+            _session_revoked(provider, session_id) if session_id is not None else None
+        )
         async with self._sessions() as session, session.begin():
             user_id, blocked = await _identity_state(
                 session, provider, subject, session_id
@@ -309,7 +313,9 @@ class DatabasePrincipalRepository:
                     return None
             else:
                 await lock_user_identities(session, user_id)
-                account = await _account_with_principal(session, user_id)
+                account = await _account_with_principal(
+                    session, user_id, session_revoked=revoked
+                )
                 if account is None:
                     return None
                 user, principal = account
@@ -334,19 +340,21 @@ class DatabasePrincipalRepository:
             if lookup_due and self._workos_users
             else None
         )
-        if profile is None:
-            return await self.principal_for(user_id)
+        if profile is not None:
+            async with self._sessions() as session, session.begin():
+                if await session.get(IdentityDeletion, (provider, subject)) is not None:
+                    return None
+                await apply_workos_profile(
+                    session,
+                    user_id,
+                    profile,
+                    token_email=email,
+                    lookup_email=lookup_email,
+                )
         async with self._sessions() as session, session.begin():
-            if await session.get(IdentityDeletion, (provider, subject)) is not None:
-                return None
-            await apply_workos_profile(
-                session,
-                user_id,
-                profile,
-                token_email=email,
-                lookup_email=lookup_email,
+            return await self.locked_principal(
+                session, user_id, session_revoked=revoked
             )
-        return await self.principal_for(user_id)
 
     async def recover_missing_profiles(self) -> int:
         """Fill missing email and names from WorkOS for accounts that send no requests.
@@ -409,23 +417,34 @@ class DatabasePrincipalRepository:
             owner = sa.select(Identity.user_id).where(
                 Identity.provider == provider, Identity.subject == subject
             )
-            if session_id is not None:
-                owner = owner.where(~_session_revoked(provider, session_id))
             user_id = await session.scalar(owner)
             if user_id is None:
                 return None
-            return await self.locked_principal(session, user_id)
+            revoked = (
+                _session_revoked(provider, session_id)
+                if session_id is not None
+                else None
+            )
+            return await self.locked_principal(
+                session, user_id, session_revoked=revoked
+            )
 
     async def principal_for(self, user_id: str) -> Principal | None:
         async with self._sessions() as session, session.begin():
             return await self.locked_principal(session, user_id)
 
     @staticmethod
-    async def locked_principal(session: AsyncSession, user_id: str) -> Principal | None:
-        """`_principal` under the users key-share lock and each identity's shared
-        advisory lock, so a concurrent reconcile() tombstone serialises with it."""
+    async def locked_principal(
+        session: AsyncSession, user_id: str, *, session_revoked: sa.Exists | None = None
+    ) -> Principal | None:
+        """Read the principal after the account and its linked identities are locked."""
         await lock_user_identities(session, user_id)
-        return await DatabasePrincipalRepository._principal(session, user_id)
+        if session_revoked is None:
+            return await DatabasePrincipalRepository._principal(session, user_id)
+        account = await _account_with_principal(
+            session, user_id, session_revoked=session_revoked
+        )
+        return account[1] if account is not None else None
 
     @staticmethod
     async def read_principal(session: AsyncSession, user_id: str) -> Principal | None:

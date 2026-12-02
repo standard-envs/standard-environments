@@ -830,7 +830,8 @@ its usage timestamp once per five minutes. OIDC verifies JWT signature and expir
 cached JWKS (five-minute lifetime and bounded discovery), and normal account resolution may
 update signed email or recover missing WorkOS profile fields under its five-minute claim
 cooldown. The existing OIDC principal query checks the locally recorded WorkOS session
-revocation during initial authentication and each bearer reauthentication. Private
+revocation after acquiring the identity locks during bearer reauthentication. Initial
+authentication also checks after any WorkOS profile lookup. Private
 subscriptions drop when a changed batch or resync reauthenticates a revoked session.
 An unavailable signing-key discovery fails ordinary authentication closed. On an already
 admitted stream it remains distinct from an invalid credential: private notices wait while

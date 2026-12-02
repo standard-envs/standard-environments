@@ -33,3 +33,31 @@
   status: unknown
   method: "Dependency-only: Searched the in-app docs architecture for WorkOS, session revocation, principal and live events. Its relevant claims concern signed-in readers and proposal admission. Other sections were outside this read."
   details: "Live-events dependency update concerns WorkOS session credential resolution."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent4"
+  at: "2026-12-02T00:55:13.252849Z"
+  kind: reread
+  status: pass
+  method: "Read the edited stream and lifecycle sections against identity.py, the webhook router, the reconciliation service and their mock regressions. Other sections were outside this read."
+  details: "Both webhook hints share the catch-up lock. Principal queries check revocation after identity locks and after WorkOS profile recovery."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/agent4"
+  at: "2026-12-02T00:55:13.252849Z"
+  kind: reread
+  status: pass
+  method: "Read the edited stream and lifecycle sections against identity.py, the webhook router, the reconciliation service and their mock regressions. Other sections were outside this read."
+  details: "Both webhook hints share the catch-up lock. Principal queries check revocation after identity locks and after WorkOS profile recovery."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent4"
+  at: "2026-12-02T01:00:55.235613Z"
+  kind: reread
+  status: pass
+  method: "Read the edited starter guides paragraph against the Getting started seed, the identity principal query and the live-stream reauthentication path. Other sections were outside this read."
+  details: "Getting started describes signing in again after a WorkOS revocation and when open views lose private updates."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "codex/agent4"
+  at: "2026-12-02T01:04:05.260042Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0010 decision 1 against the identity port, OIDC adapter, principal repository and WorkOS lifecycle note. Other decisions were outside this read."
+  details: "Decision 1 now records refusal of a session after its WorkOS revocation is stored."

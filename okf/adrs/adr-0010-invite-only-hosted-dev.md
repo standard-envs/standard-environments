@@ -69,6 +69,8 @@ an operator-level friend must not be able to spend them.
    GitHub are enabled on the WorkOS hosted page and sign-up is off, so only an
    invitation creates an account. GE's `/auth/sign-in` is a plain page that says
    so and continues to `/auth/start`, the PKCE handoff. GE still owns every role.
+   When GE records a WorkOS session revocation, requests using that session are refused.
+   See [WorkOS identity lifecycle](../runbooks/workos-identity-lifecycle.md#session-revocation).
 2. **A `dev` role has the owner's admin reach but cannot spend the owner's keys.**
    `Principal.is_admin` is true for `admin` and `dev`; `Principal.is_owner` is
    true for `admin` only. Launching or retrying a run on the owner's keys needs

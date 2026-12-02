@@ -4,12 +4,13 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "b93fd50218ae"
-down_revision = "a7c3f1d9b2e4"
+down_revision = "9d2f6b1c4e87"
 branch_labels = None
 depends_on = None
 
 
 def upgrade() -> None:
+    """Create the revocation and event cursor tables."""
     op.create_table(
         "session_revocations",
         sa.Column("provider", sa.Text(), primary_key=True),
@@ -23,5 +24,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    """Drop the revocation and event cursor tables."""
     op.drop_table("session_revocation_cursors")
     op.drop_table("session_revocations")
