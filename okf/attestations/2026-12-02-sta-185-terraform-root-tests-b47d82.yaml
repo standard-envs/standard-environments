@@ -5,3 +5,10 @@
   status: pass
   method: "read-against-code"
   details: "Read the new contracts-terraform paragraph against the Makefile recipe (init -backend=false then test per root from scripts/terraform_roots.py tested), terraform_roots.tested (registry roots, applied or exempt, with tests/), and run_touched_tests.contract_targets (TERRAFORM_INPUTS under infra/ plus TERRAFORM_TOOLING). Also re-read the socket paragraph after it; unchanged. Did not re-read other sections."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "sta-185-terraform-root-tests"
+  at: "2026-12-02T02:53:18.172972Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Re-read the contracts-terraform paragraph after the review fixes: TERRAFORM_INPUTS now also holds .tftest.json and .tfvars.json, and terraform_roots.py tested exits 1 with an ::error on stderr when no root has tests/, which the Makefile's || exit 1 turns red. Other sections not re-read."

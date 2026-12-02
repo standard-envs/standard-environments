@@ -1856,6 +1856,8 @@ def test_shared_runtime_input_keeps_the_changed_source_owner(
         ("infra/gcpbatch/main.tf", ["contracts-policy", "contracts-terraform"]),
         ("infra/control-plane/dev/tests/zero.tftest.hcl", ["contracts-terraform"]),
         ("infra/gcpbatch/poc.auto.tfvars", ["contracts-terraform"]),
+        ("infra/gcpbatch/poc.auto.tfvars.json", ["contracts-terraform"]),
+        ("infra/litellm/gcp/tests/route.tftest.json", ["contracts-terraform"]),
         ("infra/terraform-roots.toml", ["contracts-terraform"]),
         ("scripts/terraform_roots.py", ["contracts-terraform"]),
         ("infra/gcpbatch/README.md", []),

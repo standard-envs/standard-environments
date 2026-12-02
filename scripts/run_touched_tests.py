@@ -607,7 +607,15 @@ def collect_paths(remote_name: str, updates_file: Path, paths_file: Path) -> int
 
 
 #: What `terraform test` reads in an infra/ root: code, tests, variables, locks.
-TERRAFORM_INPUTS = (".tf", ".tf.json", ".tftest.hcl", ".tfvars", ".terraform.lock.hcl")
+TERRAFORM_INPUTS = (
+    ".tf",
+    ".tf.json",
+    ".tftest.hcl",
+    ".tftest.json",
+    ".tfvars",
+    ".tfvars.json",
+    ".terraform.lock.hcl",
+)
 #: Beyond infra/: the Terraform pin, the registry, and the script listing tested roots.
 TERRAFORM_TOOLING = {
     "mise.toml",

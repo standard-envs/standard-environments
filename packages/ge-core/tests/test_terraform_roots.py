@@ -111,6 +111,28 @@ def test_the_gate_tests_each_root_with_a_tests_folder(tmp_path: Path) -> None:
     assert _roots().tested(repo) == ["infra/app", "infra/app/bootstrap"]
 
 
+@pytest.mark.parametrize(
+    ("files", "code", "out"),
+    [({"infra/app/tests/app.tftest.hcl": ""}, 0, "infra/app\n"), ({}, 1, "")],
+    ids=["a-root", "none"],
+)
+def test_the_tested_command_lists_roots_and_refuses_none(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    files: dict[str, str],
+    code: int,
+    out: str,
+) -> None:
+    """`tested` prints a root per line for the Makefile loop, and none at all exits red
+    on stderr, so the contract cannot pass by testing nothing."""
+    repo = _repo(tmp_path, **files)
+
+    done = _roots().main(["tested", "--repo", str(repo)])
+
+    printed = capsys.readouterr()
+    assert (done, printed.out, "::error" in printed.err) == (code, out, code == 1)
+
+
 def test_registered_roots_and_modules_pass(tmp_path: Path) -> None:
     """A registry naming each root and module under infra/ passes."""
     assert _roots().problems(_repo(tmp_path)) == []

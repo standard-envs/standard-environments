@@ -166,7 +166,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "check-plan":
         return _check_plan()
     if args.command == "tested":
-        print("\n".join(tested(args.repo)))
+        roots = tested(args.repo)
+        if not roots:
+            print(
+                f"::error title=No Terraform root tested::{REGISTRY} names no root"
+                " with a tests/ folder",
+                file=sys.stderr,
+            )
+            return 1
+        print("\n".join(roots))
         return 0
     if args.command == "deploy":
         roots = deployed(args.repo, args.job)
