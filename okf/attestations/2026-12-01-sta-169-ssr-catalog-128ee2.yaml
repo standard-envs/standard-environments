@@ -1,0 +1,28 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude-sonnet-5-5/sta-169-ssr-catalog"
+  at: "2026-12-01T19:55:10.411561Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md or custom-benchmarks.md, which these notes depend on, gained sentences on the landing's benchmark cards. Searched each note with rg for site_counts, site-counts, site-benchmarks, SiteCountsPublisher, landing, /benchmarks/, public_benchmark_parts, card part and KV: in-app-docs.md, benchmark-builder.md and the RandomBench README have no match; analyze-board.md matches only 'landing' as a word (a score landing during a pass, the landing ring and lane colors, the public Benchmarks page's bar chart), none about the counts push or the catalog list. The rest of each note was not read."
+  details: "Attestation only: the dependency changed by adding the site-benchmarks KV key and the server-written /benchmarks/ card list (STA-169); none of these notes states that behavior."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude-sonnet-5-5/sta-169-ssr-catalog"
+  at: "2026-12-01T19:55:10.411561Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md or custom-benchmarks.md, which these notes depend on, gained sentences on the landing's benchmark cards. Searched each note with rg for site_counts, site-counts, site-benchmarks, SiteCountsPublisher, landing, /benchmarks/, public_benchmark_parts, card part and KV: in-app-docs.md, benchmark-builder.md and the RandomBench README have no match; analyze-board.md matches only 'landing' as a word (a score landing during a pass, the landing ring and lane colors, the public Benchmarks page's bar chart), none about the counts push or the catalog list. The rest of each note was not read."
+  details: "Attestation only: the dependency changed by adding the site-benchmarks KV key and the server-written /benchmarks/ card list (STA-169); none of these notes states that behavior."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude-sonnet-5-5/sta-169-ssr-catalog"
+  at: "2026-12-01T19:55:10.411561Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md or custom-benchmarks.md, which these notes depend on, gained sentences on the landing's benchmark cards. Searched each note with rg for site_counts, site-counts, site-benchmarks, SiteCountsPublisher, landing, /benchmarks/, public_benchmark_parts, card part and KV: in-app-docs.md, benchmark-builder.md and the RandomBench README have no match; analyze-board.md matches only 'landing' as a word (a score landing during a pass, the landing ring and lane colors, the public Benchmarks page's bar chart), none about the counts push or the catalog list. The rest of each note was not read."
+  details: "Attestation only: the dependency changed by adding the site-benchmarks KV key and the server-written /benchmarks/ card list (STA-169); none of these notes states that behavior."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude-sonnet-5-5/sta-169-ssr-catalog"
+  at: "2026-12-01T19:55:10.411561Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md or custom-benchmarks.md, which these notes depend on, gained sentences on the landing's benchmark cards. Searched each note with rg for site_counts, site-counts, site-benchmarks, SiteCountsPublisher, landing, /benchmarks/, public_benchmark_parts, card part and KV: in-app-docs.md, benchmark-builder.md and the RandomBench README have no match; analyze-board.md matches only 'landing' as a word (a score landing during a pass, the landing ring and lane colors, the public Benchmarks page's bar chart), none about the counts push or the catalog list. The rest of each note was not read."
+  details: "Attestation only: the dependency changed by adding the site-benchmarks KV key and the server-written /benchmarks/ card list (STA-169); none of these notes states that behavior."

@@ -441,7 +441,9 @@ and a row trigger when a task's `visibility` moves into or out of `benchmark`, o
 send a `site_counts` notification at commit; no recount or lock runs in the writer's
 transaction. The API recounts after the notification, at most twice per burst, and
 pushes the row to the landing's KV key when a count moved (`services/site_counts.py`),
-so the landing can lag a burst of writes by a few seconds. `tests/test_site_counts.py`
+so the landing can lag a burst of writes by a few seconds. A statement trigger on
+`public_benchmark_parts` sends the same notification, and every pass also writes the
+`site-benchmarks` key from the `card` parts (STA-169). `tests/test_site_counts.py`
 checks the row against `list_publications` and `matching_members` after each kind of
 write. Its `harnesses` is the length of `GET /agents/catalog`, the list the Harnesses page
 shows, stored at each API start by `harness_library_count`: the roster and the maintained

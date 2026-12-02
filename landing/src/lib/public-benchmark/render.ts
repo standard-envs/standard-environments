@@ -310,14 +310,23 @@ export function mountCards(root: HTMLElement) {
   const doc = root.ownerDocument;
   let cards: StoredPart[] | null = null;
   let connection: Connection = "connecting";
-  const status = statusLine(doc);
-  const list = el(doc, "div", "benchmarkCards");
-  root.append(el(doc, "h1", "", "Benchmarks"), el(doc, "p", "benchmarkName", "Some examples from the lab"), status, list);
+  // The Worker writes the heading, status line and cards into the page (worker/benchmarks.ts); adopt them, and keep
+  // those cards until the first rows arrive, so the list neither doubles nor blanks while Zero connects.
+
+  // Review finding shown invalid: nothing here lets the two card markups drift apart unseen, because the test
+  // "the server-written cards are the markup the live client draws" fails when either side changes.
+  const adopted = root.querySelector<HTMLElement>(".benchmarkCards");
+  const status = root.querySelector<HTMLElement>(".benchmarkStatus") ?? statusLine(doc);
+  const list = adopted ?? el(doc, "div", "benchmarkCards");
+  if (!adopted) root.append(el(doc, "h1", "", "Benchmarks"), el(doc, "p", "benchmarkName", "Some examples from the lab"), status, list);
 
   /** Draw the cards and say what state the list is in. */
   function render(): void {
-    showStatus(status, connection === "unavailable" ? UNAVAILABLE : cards === null ? CONNECTING : cards.length ? "" : "No benchmark is listed right now.");
-    const shown = [...(cards ?? [])].sort((a, b) => (a.content as PublicCard).name.localeCompare((b.content as PublicCard).name));
+    const waiting = list.hasChildNodes() ? "" : CONNECTING;
+    showStatus(status, connection === "unavailable" ? UNAVAILABLE : cards === null ? waiting : cards.length ? "" : "No benchmark is listed right now.");
+    if (cards === null) return;
+    const shown = [...cards].sort(/** Orders cards by name in English, then listing id, as the Worker does. */ (a, b) => (a.content as PublicCard).name.localeCompare((b.content as PublicCard).name, "en")
+      || a.listingId.localeCompare(b.listingId, "en"));
     redraw(list, ...shown.map(row => benchmarkCard(doc, row)));
   }
 
@@ -325,7 +334,7 @@ export function mountCards(root: HTMLElement) {
   return {
     /** Take the stored cards; `complete` says the server has answered in full. */
     setCards(rows: StoredPart[], complete: boolean): void {
-      cards = rows.length > 0 || complete ? rows : cards;
+      cards = complete || (rows.length > 0 && !adopted) ? rows : cards;
       render();
     },
     /** Take the socket's state. */

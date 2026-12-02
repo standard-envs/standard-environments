@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { before, test } from "node:test";
 import vm from "node:vm";
 import { parseHTML } from "linkedom";
+import { fillBenchmarks } from "../worker/benchmarks.ts";
 import { fillCounts } from "../worker/counts.ts";
 import { workerVars } from "../src/lib/site-config.ts";
 import { buildSite, readAssets, readBuilt } from "./build-fixture.mjs";
@@ -61,6 +62,16 @@ test("the built stylesheet hides the as-of line while it is empty", () => {
   assert.ok(slot.classList.contains("countsAsOf"), "the as-of line lost the class its hiding rule selects");
   assert.equal(slot.textContent, "", "the built as-of line is not empty");
   assert.match(readAssets(site.out, ".css") + html, /\.countsAsOf:empty\s*\{\s*display:\s*none/, "no built rule hides the empty as-of line");
+});
+
+/** Checks the built catalog page ships an empty `<main>` that the Worker fills with one link per card. */
+test("the built benchmarks page ships an empty catalog the Worker fills with one link per card", () => {
+  const built = readBuilt(site.out, "benchmarks/index.html");
+  assert.match(built, /<main\b[^>]*\bdata-public-benchmark=[^>]*><\/main>/, "the built <main> is not empty");
+  const cards = [{ listing_id: "8f0e2c1a-5b7d-4c3e-9a11-2d6f7e8a9b0c", name: "RandomBench", owner: null, task_count: 275 }];
+  const filled = fillBenchmarks(built, cards);
+  assert.match(filled, /<main\b[^>]*\bdata-public-benchmark=[^>]*><h1>Benchmarks<\/h1>[\s\S]*<a class="benchmarkCard" href="\/benchmarks\/\?listing=8f0e2c1a-/);
+  assert.equal(filled.match(/<main\b/g)?.length, 1);
 });
 
 test("the early-access form stays folded behind its heading until asked for", () => {

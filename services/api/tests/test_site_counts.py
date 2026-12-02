@@ -226,6 +226,13 @@ class _Kv:
             raise RuntimeError("cloudflare unavailable")
         self.pushed.append(counts)
 
+    async def put_benchmarks(
+        self, cards: site_counts_service.SiteBenchmarksOut
+    ) -> None:
+        """Accept the cards a pass also pushes; test_site_benchmarks.py checks them."""
+        if self.broken:
+            raise RuntimeError("cloudflare unavailable")
+
 
 async def _settle(publisher: site_counts_service.SiteCountsPublisher) -> None:
     """Wait for the publisher's running passes to finish."""
