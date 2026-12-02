@@ -177,8 +177,10 @@ The signing-key cache lasts five minutes. Refresh attempts are coalesced and lim
 to one per thirty seconds per process; a newly rotated unknown key can be temporarily
 refused during that cooldown. Expired cache plus unavailable JWKS fails closed. HTTP
 redirects are not followed and the key response is bounded to 128 KB/50 entries.
-Provider-side session revocation may remain visible only after token expiry until
-the lifecycle integration lands; GE account suspension is checked from durable state.
+The OIDC principal lookup refuses a signed session ID after its WorkOS revocation is
+recorded. The existing WorkOS webhook and identity reconcile pass ingest the event
+through the Events API. Enable `session.revoked` on the dashboard webhook for delivery
+between reconcile runs. Account suspension is checked from durable state on each request.
 
 ## WorkOS test application and web configuration
 
@@ -204,7 +206,7 @@ automatically. Deployed configuration belongs in the deployment secret store:
 | `WORKOS_API_KEY` | Empty for local public PKCE; an administrative server key is owner-only |
 | `WORKOS_COOKIE_PASSWORD` | Dedicated randomly generated secret of at least 32 characters |
 | `NEXT_PUBLIC_WORKOS_REDIRECT_URI` | Same callback registered in the dashboard |
-| `WORKOS_COOKIE_MAX_AGE` | Explicit reviewed lifetime; local helper defaults to `28800` seconds (eight hours), distinct from WorkOS session/token lifetimes |
+| `WORKOS_COOKIE_MAX_AGE` | The local helper defaults to `28800` seconds (eight hours). The pinned AuthKit Next.js SDK 4.6.3 falls back to 400 days when unset. The hosted override is tracked on STA-102. |
 
 The build derives `NEXT_PUBLIC_GE_AUTH_BACKEND` from `GE_IDENTITY__BACKEND`; rebuild
 when changing auth mode. Never prefix administrative keys or the cookie password with

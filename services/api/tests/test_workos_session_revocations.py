@@ -1,0 +1,466 @@
+"""Verify the WorkOS revocation path with a mocked database and event transport."""
+
+import hashlib
+import hmac
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import httpx
+import pytest
+from fastapi import HTTPException
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.exc import OperationalError
+
+from ge_api.db.tables.identity import SessionRevocation, SessionRevocationCursor, User
+from ge_api.routers.workos_webhook import workos_webhook
+from ge_api.services import identity as identity_service
+from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.identity_lifecycle import (
+    IdentityLifecycle,
+    SessionRevokedEvent,
+    WorkOSEventFeed,
+)
+from ge_api.services.identity_sync import IdentitySync, sync_identities
+from ge_api.settings import ApiSettings
+from ge_core.config import IdentitySettings
+from ge_core.ports.identity import Role
+
+IDENTITY = IdentitySettings(
+    workos_client_id="client_test", oidc_issuer="https://api.workos.com/"
+)
+PROVIDER = "oidc:https://api.workos.com/:client_test"
+
+
+def revocation(sid="session_a", event_id="event_a", client_id="client_test"):
+    """Build a minimal WorkOS revocation delivery."""
+    return {
+        "event": "session.revoked",
+        "id": event_id,
+        "data": {"id": sid, "object": "session", "user_id": "user_alice"},
+        "context": {"client_id": client_id},
+    }
+
+
+def mock_database():
+    """Supply an async session context and recorded SQL calls."""
+    session = MagicMock()
+    session.__aenter__.return_value = session
+    session.get = AsyncMock(return_value=None)
+    session.execute = AsyncMock(return_value=MagicMock())
+    session.scalar = AsyncMock(return_value=None)
+    return MagicMock(return_value=session), session
+
+
+def test_revocation_event_accepts_provider_identifiers_without_local_length_caps():
+    """Preserve identifiers from WorkOS rather than truncating or dropping a page."""
+    sid, event_id, client_id = (
+        "session_" + "a" * 260,
+        "event_" + "b" * 260,
+        "client_" + "c" * 260,
+    )
+    event = SessionRevokedEvent.model_validate(revocation(sid, event_id, client_id))
+    assert event.id == event_id
+    assert event.data.id == sid
+    assert event.matches_application(client_id)
+
+
+async def test_revocation_query_rides_with_the_existing_principal_lookup():
+    """Assert one lookup contains both identity and revocation predicates."""
+    sessions, session = mock_database()
+    session.execute.return_value.one.return_value = ("ge-alice", True)
+    repo = DatabasePrincipalRepository(sessions)
+
+    assert await repo.resolve(PROVIDER, "user_alice", session_id="session_a") is None
+    session.execute.assert_awaited_once()
+    request = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    assert "identities.subject" in str(request)
+    assert "session_revocations.provider" in str(request)
+    assert "session_revocations.session_id" in str(request)
+    assert "session_a" in request.params.values()
+
+    session.get.assert_not_awaited()
+
+
+async def test_first_sign_in_refuses_a_revocation_committed_at_the_subject_lock(
+    monkeypatch,
+):
+    """A revoked first sign-in cannot create an account or identity."""
+    sessions, session = mock_database()
+    revoked = False
+
+    async def lock(db, key):
+        """Commit the revocation as the first sign-in acquires its subject lock."""
+        nonlocal revoked
+        assert db is session
+        assert key == f"{PROVIDER}\nuser_alice"
+        revoked = True
+
+    async def execute(statement):
+        """Return the revocation only if the query checks the signed session."""
+        query = statement.compile(dialect=postgresql.dialect())
+        reads_sid = "session_revocations" in str(query) and {
+            "session_a",
+            PROVIDER,
+        } <= set(query.params.values())
+        result = MagicMock()
+        result.one.return_value = (None, revoked and reads_sid)
+        return result
+
+    create = AsyncMock(return_value=None)
+    monkeypatch.setattr(identity_service, "identity_lock", lock)
+    monkeypatch.setattr(identity_service, "_create_identity", create)
+    session.execute.side_effect = execute
+
+    repo = DatabasePrincipalRepository(sessions)
+    assert await repo.resolve(PROVIDER, "user_alice", session_id="session_a") is None
+    assert revoked
+    assert session.execute.await_count == 2
+    create.assert_not_awaited()
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_session_revoked_while_waiting_for_identity_locks_is_refused(
+    monkeypatch, stream
+):
+    """Use the revocation state after the identity locks have been acquired."""
+    sessions, session = mock_database()
+    user = SimpleNamespace(
+        user_id="ge-alice",
+        is_active=True,
+        role=Role.CONTRIBUTOR,
+        email=None,
+        display_name=None,
+        first_name=None,
+        last_name=None,
+        linkedin_url=None,
+    )
+    session.get.return_value = user
+    session.scalars = AsyncMock(return_value=[])
+    session.scalar.side_effect = ["ge-alice", False]
+    revoked = False
+
+    async def lock(*_):
+        """Let the revocation commit while the request waits for the lock."""
+        nonlocal revoked
+        revoked = True
+
+    async def execute(statement):
+        """Return the account only if the query allows the current session."""
+        checked = "session_a" in statement.compile().params.values()
+        rows = [] if revoked and checked else [(user, None)]
+        return MagicMock(one=lambda: ("ge-alice", revoked), all=lambda: rows)
+
+    monkeypatch.setattr(identity_service, "lock_user_identities", lock)
+    session.execute.side_effect = execute
+    repo = DatabasePrincipalRepository(sessions)
+    authenticate = repo.principal_for_identity if stream else repo.resolve
+
+    assert await authenticate(PROVIDER, "user_alice", session_id="session_a") is None
+    assert revoked
+
+
+@pytest.mark.parametrize("profile", [None, object()])
+async def test_session_revoked_during_profile_recovery_is_refused(monkeypatch, profile):
+    """Refuse a revoked session and discard any profile fetched for it."""
+    sessions, session = mock_database()
+    user = SimpleNamespace(
+        user_id="ge-alice",
+        is_active=True,
+        role=Role.CONTRIBUTOR,
+        email=None,
+        display_name=None,
+        first_name=None,
+        last_name=None,
+        linkedin_url=None,
+    )
+    session.get.side_effect = lambda model, _: user if model is User else None
+    session.scalars = AsyncMock(return_value=[])
+    session.scalar.side_effect = lambda statement: (
+        "ge-alice" if statement.selected_columns.keys() == ["user_id"] else False
+    )
+    revoked = False
+
+    async def get_profile(*_):
+        """Let the revocation commit while WorkOS is preparing its response."""
+        nonlocal revoked
+        revoked = True
+        return profile
+
+    async def execute(statement):
+        """Return the account only if the query allows the current session."""
+        checked = "session_a" in statement.compile().params.values()
+        rows = [] if revoked and checked else [(user, None)]
+        return MagicMock(one=lambda: ("ge-alice", revoked), all=lambda: rows)
+
+    monkeypatch.setattr(identity_service, "lock_user_identities", AsyncMock())
+    monkeypatch.setattr(
+        identity_service, "claim_profile_lookup", AsyncMock(return_value=True)
+    )
+    apply_profile = AsyncMock()
+    monkeypatch.setattr(identity_service, "apply_workos_profile", apply_profile)
+    session.execute.side_effect = execute
+    repo = DatabasePrincipalRepository(
+        sessions, workos_users=SimpleNamespace(get=get_profile)
+    )
+
+    assert await repo.resolve(PROVIDER, "user_alice", session_id="session_a") is None
+    assert revoked
+    apply_profile.assert_not_awaited()
+
+
+async def test_scheduled_sync_applies_the_revocation_feed_and_reports_its_count(
+    monkeypatch,
+):
+    """Apply a missed revocation from the scheduled feed and report its count."""
+    sessions, session = mock_database()
+
+    async def fetch(_, event, after):
+        """Provide the revocation on the revocation feed's first page only."""
+        assert after is None
+        return {"user.deleted": [], "session.revoked": [revocation()]}[event]
+
+    monkeypatch.setattr(WorkOSEventFeed, "_fetch", fetch)
+    monkeypatch.setattr(
+        DatabasePrincipalRepository,
+        "recover_missing_profiles",
+        AsyncMock(return_value=0),
+    )
+
+    assert await sync_identities(sessions, IDENTITY, "synthetic") == IdentitySync(
+        0, 1, 0
+    )
+    insert = next(
+        stmt
+        for call in session.execute.await_args_list
+        if (stmt := call.args[0]).is_insert and stmt.table.name == "session_revocations"
+    )
+    assert list(insert.compile().params.values()) == [PROVIDER, "session_a"]
+
+
+async def test_feed_uses_client_scoped_idempotent_inserts_and_its_own_cursor():
+    """Unscoped or foreign events never write a revocation or stop cursor progress."""
+
+    def respond(request):
+        """Check the authenticated feed request and serve a mixed event page."""
+        assert request.url.host == "api.workos.com"
+        assert request.url.path == "/events"
+        assert request.headers["authorization"] == "Bearer synthetic"
+        assert dict(request.url.params) == {
+            "events": "session.revoked",
+            "limit": "100",
+            "order": "asc",
+            "after": "event_previous",
+        }
+        unscoped = revocation("session_unscoped", "event_unscoped")
+        del unscoped["context"]
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    unscoped,
+                    revocation("session_null", "event_null", None),
+                    revocation(),
+                    revocation(event_id="event_duplicate"),
+                    revocation("session_other", "event_last", "client_other"),
+                ]
+            },
+        )
+
+    sessions, session = mock_database()
+    session.get.return_value = SimpleNamespace(event_id="event_previous")
+    feed = WorkOSEventFeed("synthetic", transport=httpx.MockTransport(respond))
+
+    await IdentityLifecycle(sessions, PROVIDER).drain_revocations(
+        feed.fetch_revocations
+    )
+
+    session.get.assert_awaited_once_with(SessionRevocationCursor, PROVIDER)
+    insert, advance = (
+        call.args[0].compile(dialect=postgresql.dialect())
+        for call in session.execute.await_args_list
+    )
+    assert str(insert).startswith("INSERT INTO session_revocations")
+    assert list(insert.params.values()) == [PROVIDER, "session_a"]
+    assert str(insert).endswith("ON CONFLICT DO NOTHING")
+    assert "event_last" in advance.params.values()
+    assert "event_previous" in advance.params.values()
+    assert "WHERE session_revocation_cursors.event_id" in str(advance)
+    session.begin.assert_called_once()
+    session.begin.return_value.__aexit__.assert_awaited_once_with(None, None, None)
+
+
+async def test_retry_reads_same_cursor_if_insert_fails():
+    """A failed write leaves the event position available for retry."""
+    sessions, session = mock_database()
+    session.execute.side_effect = [
+        OperationalError(None, None, RuntimeError("write failed")),
+        None,
+        None,
+    ]
+    fetch = AsyncMock(return_value=[SessionRevokedEvent.model_validate(revocation())])
+    lifecycle = IdentityLifecycle(sessions, PROVIDER)
+
+    with pytest.raises(OperationalError):
+        await lifecycle.drain_revocations(fetch)
+    session.execute.assert_awaited_once()
+    await lifecycle.drain_revocations(fetch)
+
+    assert [call.args for call in fetch.await_args_list] == [(None,), (None,)]
+    assert session.execute.await_count == 3
+
+
+@pytest.mark.parametrize("initial_cursor", [None, "event_before"])
+async def test_overlapping_revocation_pages_preserve_the_newer_cursor(initial_cursor):
+    """A late page with a duplicate session neither rewinds nor duplicates state."""
+    sessions, session = mock_database()
+    cursor = initial_cursor
+    revoked = set()
+    lifecycle = IdentityLifecycle(sessions, PROVIDER)
+
+    async def get_cursor(model, provider):
+        """Allow only the page cursor read, never a sid existence check."""
+        assert (model, provider) == (SessionRevocationCursor, PROVIDER)
+        return SimpleNamespace(event_id=cursor) if cursor is not None else None
+
+    async def execute(statement):
+        """Apply the actual statements' conflict clauses to the mocked store."""
+        nonlocal cursor
+        query = statement.compile(dialect=postgresql.dialect())
+        params = query.params
+        if statement.table.name == SessionRevocation.__tablename__:
+            assert "ON CONFLICT DO NOTHING" in str(query)
+            revoked.update(
+                (params[key.replace("session_id", "provider")], value)
+                for key, value in params.items()
+                if key.startswith("session_id")
+            )
+            return
+        operator = "IS NULL" if initial_cursor is None else "="
+        assert f"WHERE session_revocation_cursors.event_id {operator}" in str(query)
+        if cursor is None or params.get("event_id_1") == cursor:
+            cursor = params["event_id"]
+
+    async def newer_page(after):
+        """Finish a newer page before the older catch-up can apply its response."""
+        assert after == initial_cursor
+        return [
+            SessionRevokedEvent.model_validate(revocation("session_a", "event_b")),
+            SessionRevokedEvent.model_validate(revocation("session_b", "event_c")),
+        ]
+
+    async def older_page(after):
+        """Return an older page after the concurrent catch-up commits."""
+        assert after == initial_cursor
+        await lifecycle.drain_revocations(newer_page)
+        return [SessionRevokedEvent.model_validate(revocation("session_a", "event_a"))]
+
+    session.get.side_effect = get_cursor
+    session.execute.side_effect = execute
+    await lifecycle.drain_revocations(older_page)
+
+    assert cursor == "event_c"
+    assert revoked == {(PROVIDER, "session_a"), (PROVIDER, "session_b")}
+    assert session.get.await_count == 2
+    assert session.execute.await_count == 4
+
+
+async def test_recovery_reads_past_a_full_page_of_other_applications(monkeypatch):
+    """Recovery reaches a matching revocation on a later page."""
+    monkeypatch.setattr("ge_api.services.identity_lifecycle.PAGE_SIZE", 2)
+    sessions, session = mock_database()
+    session.get.side_effect = [None, SimpleNamespace(event_id="event_second")]
+    fetch = AsyncMock(
+        side_effect=[
+            [
+                SessionRevokedEvent.model_validate(
+                    revocation("session_other", "event_first", "client_other")
+                ),
+                SessionRevokedEvent.model_validate(
+                    revocation("session_another", "event_second", "client_other")
+                ),
+            ],
+            [SessionRevokedEvent.model_validate(revocation())],
+        ]
+    )
+
+    assert await IdentityLifecycle(sessions, PROVIDER).drain_revocations(fetch) == 1
+    assert [call.args for call in fetch.await_args_list] == [(None,), ("event_second",)]
+    assert [call.args[0].table.name for call in session.execute.await_args_list] == [
+        "session_revocation_cursors",
+        "session_revocations",
+        "session_revocation_cursors",
+    ]
+
+
+async def test_full_revocation_page_at_the_current_cursor_stops_the_drain(monkeypatch):
+    """A full page whose last event repeats the cursor ends this catch-up."""
+    monkeypatch.setattr("ge_api.services.identity_lifecycle.PAGE_SIZE", 2)
+    sessions, session = mock_database()
+    session.get.return_value = SimpleNamespace(event_id="event_previous")
+    rows = [
+        SessionRevokedEvent.model_validate(revocation("session_a", "event_a")),
+        SessionRevokedEvent.model_validate(revocation("session_b", "event_previous")),
+    ]
+    fetch = AsyncMock(side_effect=[rows])
+
+    assert await IdentityLifecycle(sessions, PROVIDER).drain_revocations(fetch) == 2
+    fetch.assert_awaited_once_with("event_previous")
+
+
+@pytest.mark.parametrize(
+    ("client_id", "valid_signature", "persisted", "malformed", "expected"),
+    [
+        ("client_test", True, True, None, 200),
+        ("client_test", True, False, None, 503),
+        ("client_test", False, False, None, 401),
+        ("client_other", True, False, None, 200),
+        (None, True, False, None, 200),
+        ("client_test", True, False, "event", 400),
+        ("client_test", True, False, "session", 400),
+    ],
+)
+async def test_webhook_acks_matching_revocation_only_after_it_is_durable(
+    client_id,
+    valid_signature,
+    persisted,
+    malformed,
+    expected,
+    monkeypatch,
+):
+    """Only a signed delivery for this client can trigger the revocation feed."""
+    payload = revocation(client_id=client_id)
+    if malformed == "event":
+        del payload["id"]
+    elif malformed == "session":
+        payload["data"]["id"] = "invalid"
+    body = json.dumps(payload).encode()
+    stamp = "1700000000000"
+    signature = hmac.new(b"synthetic", stamp.encode() + b"." + body, hashlib.sha256)
+    header = f"t={stamp},v1={signature.hexdigest() if valid_signature else 'bad'}"
+    storage, session = mock_database()
+    session.get.side_effect = [None, object() if persisted else None]
+    fetch = AsyncMock(return_value=[])
+    monkeypatch.setattr(WorkOSEventFeed, "fetch_revocations", fetch)
+    request = SimpleNamespace(
+        body=AsyncMock(return_value=body),
+        headers={"workos-signature": header},
+        app=SimpleNamespace(state=SimpleNamespace(sessionmaker=storage)),
+    )
+    api = ApiSettings(workos_webhook_secret="synthetic", workos_api_key="synthetic")
+    services = SimpleNamespace(settings=SimpleNamespace(identity=IDENTITY))
+
+    if expected in (400, 401):
+        with pytest.raises(HTTPException) as failure:
+            await workos_webhook(request, api, services)
+        response = failure.value
+    else:
+        response = await workos_webhook(request, api, services)
+    assert response.status_code == expected
+    assert not hasattr(request.app.state, "workos_webhook_lock")
+    if expected == 503 or (expected == 200 and client_id == "client_test"):
+        fetch.assert_awaited_once_with(None)
+        session.get.assert_awaited_with(SessionRevocation, (PROVIDER, "session_a"))
+    else:
+        fetch.assert_not_awaited()
+        session.get.assert_not_awaited()

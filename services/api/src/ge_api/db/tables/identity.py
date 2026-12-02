@@ -265,6 +265,22 @@ class IdentityEventCursor(Base):
     )
 
 
+class SessionRevocation(Base):
+    """Durable revocation of one WorkOS session in a configured provider."""
+
+    __tablename__ = "session_revocations"
+    provider: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    session_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+
+
+class SessionRevocationCursor(Base):
+    """The last committed session revocation event for a provider environment."""
+
+    __tablename__ = "session_revocation_cursors"
+    provider: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    event_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+
+
 class ApiKey(Base):
     """A durable API key (SPEC 402): `prefix` is the only clear part stored;
     `key_hash` is sha256(salt + secret) and the secret never reaches this table."""

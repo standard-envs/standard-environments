@@ -1,0 +1,105 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-102"
+  at: "2026-12-01T06:13:16.052057Z"
+  kind: reread
+  status: pass
+  method: "Read the edited revocation, credential lifetime and stream paragraphs against workos_webhook, identity_lifecycle, identity_sync, OidcIdentity and the live stream router. Checked the WorkOS events and session documentation, local workos cookie configuration and pinned AuthKit SDK cookie implementation. The rest of each note was outside this review."
+  details: "Recorded WorkOS session revocation ingestion and the shared JWT lookup."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-102"
+  at: "2026-12-01T06:13:16.052057Z"
+  kind: reread
+  status: pass
+  method: "Read the edited revocation, credential lifetime and stream paragraphs against workos_webhook, identity_lifecycle, identity_sync, OidcIdentity and the live stream router. Checked the WorkOS events and session documentation, local workos cookie configuration and pinned AuthKit SDK cookie implementation. The rest of each note was outside this review."
+  details: "Recorded WorkOS session revocation ingestion and the shared JWT lookup."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-102"
+  at: "2026-12-01T06:13:16.052057Z"
+  kind: reread
+  status: pass
+  method: "Read the edited revocation, credential lifetime and stream paragraphs against workos_webhook, identity_lifecycle, identity_sync, OidcIdentity and the live stream router. Checked the WorkOS events and session documentation, local workos cookie configuration and pinned AuthKit SDK cookie implementation. The rest of each note was outside this review."
+  details: "Recorded WorkOS session revocation ingestion and the shared JWT lookup."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/sta-102"
+  at: "2026-12-01T06:13:16.052057Z"
+  kind: reread
+  status: pass
+  method: "Read the edited revocation, credential lifetime and stream paragraphs against workos_webhook, identity_lifecycle, identity_sync, OidcIdentity and the live stream router. Checked the WorkOS events and session documentation, local workos cookie configuration and pinned AuthKit SDK cookie implementation. The rest of each note was outside this review."
+  details: "Recorded WorkOS session revocation ingestion and the shared JWT lookup."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-102"
+  at: "2026-12-01T06:13:17.925457Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the in-app docs architecture for WorkOS, session revocation, principal and live events. Its relevant claims concern signed-in readers and proposal admission. Other sections were outside this read."
+  details: "Live-events dependency update concerns WorkOS session credential resolution."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent4"
+  at: "2026-12-02T00:55:13.252849Z"
+  kind: reread
+  status: pass
+  method: "Read the edited stream and lifecycle sections against identity.py, the webhook router, the reconciliation service and their mock regressions. Other sections were outside this read."
+  details: "Both webhook hints share the catch-up lock. Principal queries check revocation after identity locks and after WorkOS profile recovery."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/agent4"
+  at: "2026-12-02T00:55:13.252849Z"
+  kind: reread
+  status: pass
+  method: "Read the edited stream and lifecycle sections against identity.py, the webhook router, the reconciliation service and their mock regressions. Other sections were outside this read."
+  details: "Both webhook hints share the catch-up lock. Principal queries check revocation after identity locks and after WorkOS profile recovery."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent4"
+  at: "2026-12-02T01:00:55.235613Z"
+  kind: reread
+  status: pass
+  method: "Read the edited starter guides paragraph against the Getting started seed, the identity principal query and the live-stream reauthentication path. Other sections were outside this read."
+  details: "Getting started describes signing in again after a WorkOS revocation and when open views lose private updates."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "codex/agent4"
+  at: "2026-12-02T01:04:05.260042Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0010 decision 1 against the identity port, OIDC adapter, principal repository and WorkOS lifecycle note. Other decisions were outside this read."
+  details: "Decision 1 now records refusal of a session after its WorkOS revocation is stored."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/agent4"
+  at: "2026-12-02T01:36:20.927921Z"
+  kind: reread
+  status: pass
+  method: "Read the session revocation paragraph against the post-WorkOS identity check, profile writer and mock regression. Other sections were outside this read."
+  details: "Profile recovery discards a response after a recorded revocation or owner mapping change."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "codex/sta-102"
+  at: "2026-12-02T01:56:27.452530Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the ADR-0010 dependency and the reference to WorkOS invite-only sign-in in decision 2. Did not reread the hosting, network, release or deployment decisions against their sources."
+  details: "The identity port carries the signed session ID. ADR-0011 retains its hosting and invite-only decisions."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-102"
+  at: "2026-12-02T01:56:28.928411Z"
+  kind: reread
+  status: pass
+  method: "Read TM-32 and its revocation control row against the WorkOS webhook, scheduled sync, durable cursor and inserts, final OIDC principal queries, and live stream reauthentication. Compared the existing trial sharing check. Did not reread other threat rows or verify hosted lifetimes."
+  details: "Recorded revocation is enforced by the existing OIDC read. The WorkOS subscription, hosted lifetimes and API-key policy remain open on STA-102."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/sta-102"
+  at: "2026-12-02T01:56:30.403089Z"
+  kind: reread
+  status: pass
+  method: "Read the changed WorkOS webhook, revocation and stream paragraphs against the handler, scoped idempotent writes, cursor comparison, scheduled sync and final principal reads. Did not reread unrelated sections."
+  details: "This reread supersedes the shared webhook lock description. The lock is used only by deletion hints, and revocation feed reads can overlap."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-102"
+  at: "2026-12-02T01:56:30.403089Z"
+  kind: reread
+  status: unknown
+  method: "Read the changed WorkOS webhook, revocation and stream paragraphs against the handler, scoped idempotent writes, cursor comparison, scheduled sync and final principal reads. Did not reread unrelated sections."
+  details: "This reread supersedes the shared webhook lock description. The lock is used only by deletion hints, and revocation feed reads can overlap.\nRetraction: The copied record described the lifecycle runbook lock. That description did not assess the live-events note."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-102"
+  at: "2026-12-02T02:38:55.365413Z"
+  kind: reread
+  status: pass
+  method: "Read the OIDC and private subscription paragraphs against routers/live.py reauthentication, refresh_privileged_subjects, OidcIdentity.authenticate_for_stream and the final account query in DatabasePrincipalRepository. Did not reread other sections."
+  details: "When a changed batch or resync reauthenticates a recorded revoked session, the final OIDC principal lookup refuses its signed session ID and the stream drops private subscriptions."

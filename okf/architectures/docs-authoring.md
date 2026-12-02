@@ -50,6 +50,10 @@ name and time when present; older decisions without those fields remain unknown.
 
 ## Initial guides
 
+Getting started explains what happens when WorkOS revokes a session. Once the app records
+the revocation, requests using that session are refused and open views lose private updates
+on reauthentication. Signing in again starts a new session. See [WorkOS identity lifecycle](../runbooks/workos-identity-lifecycle.md).
+
 The checked-in guides, listed parents first in `services/api/src/ge_api/docs_seed.json`,
 distill the cited OKF notes in application navigation order and are maintained manually.
 Each navigation section has a top-level guide (`tasks` is titled `Evaluations`, `credentials`

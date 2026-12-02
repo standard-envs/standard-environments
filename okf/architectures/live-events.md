@@ -829,8 +829,10 @@ session into an Authorization bearer before forwarding. API-key authentication m
 its usage timestamp once per five minutes. OIDC verifies JWT signature and expiry with
 cached JWKS (five-minute lifetime and bounded discovery), and normal account resolution may
 update signed email or recover missing WorkOS profile fields under its five-minute claim
-cooldown. Streams do not refresh browser credentials or ask WorkOS whether a session was
-logged out; fresh-request authentication does not introspect remote session state either.
+cooldown. The existing OIDC principal query checks the locally recorded WorkOS session
+revocation after acquiring the identity locks during bearer reauthentication. Initial
+authentication also checks after any WorkOS profile lookup. Private
+subscriptions drop when a changed batch or resync reauthenticates a revoked session.
 An unavailable signing-key discovery fails ordinary authentication closed. On an already
 admitted stream it remains distinct from an invalid credential: private notices wait while
 one check retries after failure-only backoff (30 seconds, doubling to at most 120 seconds).

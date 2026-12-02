@@ -94,15 +94,20 @@ class PrincipalRepository(Protocol):
     """Resolve verified external identities and durable GE permissions."""
 
     async def resolve(
-        self, provider: str, subject: str, *, email: str | None = None
+        self,
+        provider: str,
+        subject: str,
+        *,
+        email: str | None = None,
+        session_id: str | None = None,
     ) -> Principal | None:
-        """The account for a verified identity; a signed `email` is stored on it."""
+        """The account for a verified identity, if its session can still sign in."""
         ...
 
     async def principal_for_identity(
-        self, provider: str, subject: str
+        self, provider: str, subject: str, *, session_id: str | None = None
     ) -> Principal | None:
-        """The account an existing identity maps to; never creates or writes."""
+        """Read the existing account if its session can still sign in."""
         ...
 
     async def principal_for(self, user_id: str) -> Principal | None: ...

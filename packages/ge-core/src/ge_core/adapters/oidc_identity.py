@@ -25,9 +25,10 @@ logger = logging.getLogger(__name__)
 
 
 class _VerifiedToken(NamedTuple):
-    """A verified token's subject and its signed email claim, if any."""
+    """A verified token's subject, session, and optional signed email claim."""
 
     subject: str
+    session_id: str
     email: str | None
 
 
@@ -187,7 +188,10 @@ class OidcIdentity:
             if verified is None:
                 return None
             return await self._repository.resolve(
-                self._provider, verified.subject, email=verified.email
+                self._provider,
+                verified.subject,
+                email=verified.email,
+                session_id=verified.session_id,
             )
         except IdentityUnavailable:
             return None
@@ -201,11 +205,11 @@ class OidcIdentity:
         if verified is None:
             return None
         return await self._repository.principal_for_identity(
-            self._provider, verified.subject
+            self._provider, verified.subject, session_id=verified.session_id
         )
 
     async def _authenticate(self, headers: Mapping[str, str]) -> _VerifiedToken | None:
-        """Verify the presented token: its subject and signed email, or None."""
+        """Return the verified claims used for principal lookup."""
         authorization = next(
             (
                 value
@@ -249,7 +253,7 @@ class OidcIdentity:
                 return None
         except (jwt.PyJWTError, ValueError, TypeError):
             return None
-        return _VerifiedToken(subject, _email_claim(claims))
+        return _VerifiedToken(subject, session_id, _email_claim(claims))
 
     async def principal_for(self, user_id: str) -> Principal | None:
         return await self._repository.principal_for(user_id)

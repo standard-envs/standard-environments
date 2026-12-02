@@ -5,22 +5,6 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-from collections.abc import Awaitable, Callable
-
-from ge_api.services.identity_lifecycle import IdentityLifecycle, WorkOSDeletionFeed
-
-
-async def _drain_deletions(
-    lifecycle: IdentityLifecycle, feed: WorkOSDeletionFeed
-) -> int:
-    """Apply every deletion the Events API holds past the stored cursor."""
-    return await lifecycle.drain(feed.fetch)
-
-
-#: The catch-up each subscribed event type asks for; a second event kind is one row.
-HINTS: dict[str, Callable[[IdentityLifecycle, WorkOSDeletionFeed], Awaitable[int]]] = {
-    "user.deleted": _drain_deletions
-}
 
 
 def signature_matches(secret: str, header: str, body: bytes) -> bool:

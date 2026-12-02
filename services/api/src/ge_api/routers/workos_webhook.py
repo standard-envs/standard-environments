@@ -1,20 +1,24 @@
-"""The WorkOS webhook, a signed hint that runs the Events API catch-up.
-No replay window: a replay costs one authenticated Events API read, nothing more."""
+"""The WorkOS webhook, a signed hint that runs the Events API catch-up."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from typing import cast
+from collections.abc import Awaitable, Callable
+from typing import NamedTuple, cast
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response, status
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 
 from ge_api.db.session import get_sessionmaker
 from ge_api.deps import ApiConfig, CoreServices
-from ge_api.services.identity_lifecycle import IdentityLifecycle, WorkOSDeletionFeed
-from ge_api.services.workos_webhook import HINTS, event_type, signature_matches
+from ge_api.services.identity_lifecycle import (
+    IdentityLifecycle,
+    SessionRevokedEvent,
+    WorkOSEventFeed,
+)
+from ge_api.services.workos_webhook import event_type, signature_matches
 from ge_core.adapters.oidc_identity import workos_provider
 
 logger = logging.getLogger(__name__)
@@ -36,6 +40,46 @@ def _lock(request: Request) -> asyncio.Lock:
     return cast(asyncio.Lock, lock)
 
 
+class _Hint(NamedTuple):
+    """Verified delivery and dependencies shared by the WorkOS hint handlers."""
+
+    request: Request
+    body: bytes
+    client_id: str | None
+    lifecycle: IdentityLifecycle
+    feed: WorkOSEventFeed
+
+
+async def _drain_deletions(hint: _Hint) -> int:
+    """Apply deletions under the existing per-process webhook lock."""
+    async with _lock(hint.request):
+        await hint.lifecycle.drain(hint.feed.fetch)
+    return status.HTTP_200_OK
+
+
+async def _drain_revocations(hint: _Hint) -> int:
+    """Acknowledge an app-scoped revocation once the Events API row is durable."""
+    try:
+        event = SessionRevokedEvent.model_validate_json(hint.body)
+    except ValidationError:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, "invalid session event"
+        ) from None
+    if event.matches_application(hint.client_id):
+        # Revocation inserts are idempotent and cursor updates compare the old cursor.
+        # Concurrent hints may overlap without sharing the deletion lock.
+        await hint.lifecycle.drain_revocations(hint.feed.fetch_revocations)
+        if not await hint.lifecycle.session_is_revoked(event.data.id):
+            return status.HTTP_503_SERVICE_UNAVAILABLE
+    return status.HTTP_200_OK
+
+
+HINTS: dict[str, Callable[[_Hint], Awaitable[int]]] = {
+    "user.deleted": _drain_deletions,
+    "session.revoked": _drain_revocations,
+}
+
+
 @router.post("/webhook")
 async def workos_webhook(
     request: Request, api: ApiConfig, services: CoreServices
@@ -49,25 +93,30 @@ async def workos_webhook(
     if not signature_matches(secret, header, body):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid signature")
     event = event_type(body)
-    hint = HINTS.get(event) if event is not None else None
-    if hint is None:
+    handler = HINTS.get(event) if event is not None else None
+    if handler is None:
         return Response(status_code=status.HTTP_200_OK)
+    identity = services.settings.identity
     sessions = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
     transport = cast(
         httpx.AsyncBaseTransport | None,
         getattr(request.app.state, "workos_events_transport", None),
     )
     try:
-        async with _lock(request):
-            await hint(
-                IdentityLifecycle(
-                    sessions, workos_provider(services.settings.identity)
-                ),
-                WorkOSDeletionFeed(key, transport=transport),
+        result = await handler(
+            _Hint(
+                request=request,
+                body=body,
+                client_id=identity.workos_client_id,
+                lifecycle=IdentityLifecycle(sessions, workos_provider(identity)),
+                feed=WorkOSEventFeed(key, transport=transport),
             )
+        )
+    except HTTPException:
+        raise
     except Exception:
         logger.exception("WorkOS webhook catch-up failed")
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, "catch-up failed"
         ) from None
-    return Response(status_code=status.HTTP_200_OK)
+    return Response(status_code=result)

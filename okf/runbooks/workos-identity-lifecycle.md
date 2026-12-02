@@ -1,7 +1,7 @@
 ---
 type: runbook
 title: "Runbook: WorkOS Identity Lifecycle Preparation"
-description: "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates."
+description: "WorkOS account deletions, session revocations and explicit dry-run owner mapping."
 status: draft
 timestamp: "2026-10-08T18:54:43Z"
 tags: [workos, identity, security, migrations]
@@ -68,12 +68,12 @@ recovery procedure before use.
 
 ## Deletion reconciliation
 
-The Events API client requests only `user.deleted`, in ascending order, from the fixed
+The account deletion feed requests `user.deleted`, in ascending order, from the fixed
 HTTPS WorkOS endpoint with an operator-provided environment API key. Redirects fail;
 responses are limited to 100 events and 1 MB, with a 10-second HTTP timeout. Validate
 that this key belongs to the same WorkOS environment as the configured client ID.
 No browser-accessible API key exists. The one public route is the signed webhook hint
-described under "Webhook hint and catch-up (2026-11-07)", which carries no event data.
+described under "Webhook hints and catch-up".
 
 `IdentityLifecycle.reconcile` applies one page. A PostgreSQL transaction serializes
 consumers per provider, stores permanent subject tombstones, and advances the cursor
@@ -198,9 +198,8 @@ application must prove its actual signed claims and pinned SDK redirect behavior
 The five-minute window remains proposed, and MFA/recovery policy remains undecided.
 Urgent owner-authorized disable/cancel must remain available without a new challenge.
 
-Session revocation ingestion, recovery assurance, fresh-auth sensitive actions, resource
-stream invalidation, already-running job cancellation, and full state reconciliation are
-not implemented here. Provider deletion sync is separate from session logout/revocation.
+Recovery assurance, fresh authentication for sensitive actions, credential revocation
+for running compute and full state reconciliation remain follow-up work.
 
 ## Review and proof
 
@@ -250,13 +249,42 @@ Identity tables, tombstones and owner mapping are unchanged.
 
 The sync is one row of the worker's reconcile loop, `Sweep("workos-identity", <GE_API_IDENTITY_SYNC_INTERVAL_SECONDS>, "sync_workos_identities", Kind.OUTSIDE_SYSTEM, <reason>)`: `JobService.sync_workos_identities` calls the same `sync_identities` as `reconcile_workos_identities.py`. The row exists only while `WORKOS_API_KEY` and `GE_IDENTITY__WORKOS_CLIENT_ID` are set (`schedules.identity_sync_every`, passed by `ge_worker.main`), and its cadence is the one existing setting (300 on the VM), so the People threshold and the row cannot drift. A failed pass logs `identity sync pass failed` at ERROR from `worker`. The `identity-sync` compose service and its shell loop were deleted on 2026-11-07. People in Settings shows the cursor's `checked_at` and marks the sync stale when it is older than three intervals or has never run, so a stalled sync is visible to the owner.
 
-## Webhook hint and catch-up (2026-11-07)
+## Webhook hints and catch-up
 
-WorkOS delivers `user.deleted` to `POST /api/workos/webhook`. The web route (`web/src/app/api/workos/webhook/route.ts`, outside the AuthKit matcher) reads the raw body, refuses one over the shared 256 KiB `MAX_BODY_BYTES` with 413, and forwards the bytes and `WorkOS-Signature` header with no cookie or authorization to the API's `POST /workos/webhook` (10 s, no redirect). It holds no secret and answers with the API's status and an empty body, or 503 when the API cannot be reached. The API route (`routers/workos_webhook.py`, not in the OpenAPI schema) answers 404 until both `WORKOS_WEBHOOK_SECRET` and `WORKOS_API_KEY` are set, and 401 unless the header (`t=<ms>, v1=<hex>`) is the HMAC-SHA256 of `<t>.<body>` under the secret (`signature_matches`). There is no timestamp window: a replayed delivery costs one authenticated Events API read and changes nothing.
+WorkOS delivers subscribed events to `POST /api/workos/webhook`. The web route (`web/src/app/api/workos/webhook/route.ts`, outside the AuthKit matcher) reads the raw body, refuses one over the shared 256 KiB `MAX_BODY_BYTES` with 413, and forwards the bytes and `WorkOS-Signature` header with no cookie or authorization to the API's `POST /workos/webhook` (10 s, no redirect). It holds no secret and answers with the API's status and an empty body, or 503 when the API cannot be reached. The API route (`routers/workos_webhook.py`, not in the OpenAPI schema) answers 404 until both `WORKOS_WEBHOOK_SECRET` and `WORKOS_API_KEY` are set, and 401 unless the header (`t=<ms>, v1=<hex>`) is the HMAC-SHA256 of `<t>.<body>` under the secret (`signature_matches`). Duplicate and reordered deliveries can trigger another authenticated Events API read. Writes remain idempotent.
 
-The webhook is a hint, never data. The route reads only the body's `event`, looks it up in `HINTS` (one row today, `user.deleted`, whose catch-up is `IdentityLifecycle.drain`), and runs it under a process-local lock so a burst waits there and holds no pooled connection; a second event kind is another row. Tombstones come from WorkOS's own Events API list, never from the body, so a duplicate, reordered or replayed delivery ends in the same state. An unsubscribed or unparseable event answers 200 and does nothing. A failed catch-up logs ERROR from `api` and answers 503 so WorkOS retries. A webhook WorkOS never delivers is recovered by the `workos-identity` row at its next run. Profile filling is not triggered by the hint: it runs at sign-in and on that row.
+The signed `user.deleted` hint uses its existing process-local lock. Revocation catch-up can
+overlap with other deliveries. Its idempotent inserts and conditional cursor update preserve
+the results of concurrent passes.
+The signed `session.revoked` hint uses the application and session ID to decide when to acknowledge
+the delivery. A delivery for another or unspecified application returns 200. A malformed
+revocation returns 400.
+Both feeds write from the authenticated Events API. A failed catch-up logs ERROR and returns 503.
+A matching revocation that has yet to appear in the feed returns 503 so WorkOS retries. An event
+the webhook misses is recovered by the existing `workos-identity` row. Profile filling runs
+at sign-in and on that row.
 
-The signing secret is created with the endpoint in the WorkOS dashboard and stored in `ge-main-control-plane-env` (`infra/main-vm/env.example`). The test fixtures are one real Staging delivery, signed here by the WorkOS SDK with a test secret (`services/api/tests/fixtures/workos_webhooks/README.md`); a live signature with the real secret is proved when the endpoint is registered.
+The signing secret is created with the endpoint in the WorkOS dashboard and stored in
+`ge-main-control-plane-env` (`infra/main-vm/env.example`). The deletion fixture is a
+Staging delivery, signed in tests with a test secret using the WorkOS SDK
+(`services/api/tests/fixtures/workos_webhooks/README.md`).
+
+### Session revocation
+
+Enable `session.revoked` on the existing WorkOS webhook endpoint for delivery between reconcile
+runs. Until the subscription is enabled, the worker's existing reconcile pass processes
+revocations from the Events API. `IdentityLifecycle.drain_revocations` reads a separate cursor,
+writes only sessions for the configured client ID, and commits the page's revocations and cursor
+in one transaction. An idempotent insert preserves existing entries and a conditional cursor
+update preserves a concurrent pass's progress. The cursor advances across events without
+application attribution. The provider and session ID form the revocation table's primary key.
+
+The next request using that signed session ID is refused once the revocation commits. The existing
+OIDC lookup checks revocation before creating an account. Its principal query checks again after
+acquiring the identity locks and after any WorkOS profile lookup. Profile recovery discards the
+response if the session was revoked or the identity no longer maps to that account. Streams check
+revocation after acquiring the same locks when they reauthenticate. Other sessions can still sign in.
+The hosted credential lifetimes and session-to-API-key policy are tracked on STA-102.
 
 ## User CLI model lists schema (2026-10-02)
 
