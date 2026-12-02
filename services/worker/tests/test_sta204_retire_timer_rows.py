@@ -7,8 +7,9 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import NamedTuple
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy.dialects import postgresql
@@ -48,8 +49,15 @@ async def test_claim_and_launch_commits_image_build_terminalized_at_on_finish(
         image_build_progress_terminalized_at=None,
         submitted_by="owner-1",
     )
+    committed_markers: list[datetime | None] = []
+
+    async def _record_commit() -> None:
+        """Record the terminalized marker value present at each session commit."""
+        committed_markers.append(job.image_build_progress_terminalized_at)
+
     session = AsyncMock()
     session.scalar = AsyncMock(return_value=job)
+    session.commit = AsyncMock(side_effect=_record_commit)
     service = JobService.__new__(JobService)
     service._settings = WorkerSettings(_env_file=None, retry_backoff_seconds=10)
     service._services = SimpleNamespace(
@@ -74,7 +82,8 @@ async def test_claim_and_launch_commits_image_build_terminalized_at_on_finish(
     result = await service.claim_and_launch(session, claimed_job=job, run_id="run-1")
 
     assert result.image_build_progress_terminalized_at is not None
-    assert session.commit.await_count == 2
+    assert len(committed_markers) == 2
+    assert committed_markers[-1] == result.image_build_progress_terminalized_at
 
 
 async def test_idle_prepare_reviews_executes_single_bounded_query() -> None:
@@ -269,34 +278,34 @@ async def test_nonempty_prepare_reviews_marks_attempted_commits_and_prepares_sco
     ]
 
 
-class _CandidateRow:
-    """Minimal row supporting both tuple unpacking and attribute access."""
+class _CandidateRow(NamedTuple):
+    """Row tuple matching SQLAlchemy candidate selection and attribute reads."""
 
-    def __init__(self, group_id, task_id, owner, key, org, name, stamped_at) -> None:
-        self.group_id = group_id
-        self.task_id = task_id
-        self._items = (group_id, task_id, owner, key, org, name, stamped_at)
-
-    def __iter__(self):
-        return iter(self._items)
-
-    def __getitem__(self, index: int):
-        return self._items[index]
+    group_id: UUID
+    task_id: UUID
+    submitter: str
+    scope_key: str
+    org: str
+    name: str
+    stamped_at: datetime
 
 
 async def test_slow_human_reviews_runs_after_gateway_image_and_remote_steps() -> None:
-    """Review prep runs last, after gateway wake, image builds, and remote lanes."""
+    """Review prep runs last; gateway wake runs first ahead of local/image/remote."""
     started: list[str] = []
     finished: list[str] = []
     release_reviews = asyncio.Event()
     reviews_started = asyncio.Event()
 
     service = AsyncMock()
-    service.mark_revoked_runs.return_value = ([], [])
+    service.mark_revoked_runs.side_effect = lambda: (
+        started.append("local_recovery") or ([], [])
+    )
     service.mark_exited_supervisors.return_value = []
     service.held_heads.return_value = []
 
     async def slow_reviews() -> int:
+        """Record review step start and wait until released by the test."""
         started.append("human_reviews")
         reviews_started.set()
         await release_reviews.wait()
@@ -304,7 +313,10 @@ async def test_slow_human_reviews_runs_after_gateway_image_and_remote_steps() ->
         return 0
 
     def _make_fast(name: str, count: int):
+        """Return an async step mock that records entry and completion."""
+
         async def _step() -> int:
+            """Execute the fast mock step."""
             started.append(name)
             await asyncio.sleep(0)
             finished.append(name)
@@ -336,6 +348,7 @@ async def test_slow_human_reviews_runs_after_gateway_image_and_remote_steps() ->
     assert await asyncio.wait_for(task, timeout=1.0) == 6
     assert started == [
         "gateway_sync_asks",
+        "local_recovery",
         "image_build_progress",
         "remote_lanes",
         "human_reviews",

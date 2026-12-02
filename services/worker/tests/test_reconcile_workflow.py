@@ -315,8 +315,8 @@ async def test_folded_local_recovery_runs_even_when_remote_lane_scan_fails() -> 
     await activities.housekeeping("reconcile_remote_lanes")
 
     assert order == [
-        "local",
         "gateway_sync_asks",
+        "local",
         "image_build_progress",
         "remote",
         "human_reviews",

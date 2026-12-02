@@ -713,10 +713,10 @@ refresh, revocation, secret-rotation and last-good-list rules. No stored-list TT
 scan runs. Startup removes the retired 30-second CLI Schedule; `list_cli_models`
 remains callable for existing housekeeping histories. The dispatcher's periodic full pass
 is gone: the registry rows are the one bounded recovery reconcile Code rule 10 allows.
-The retired `human-review-repair`, `image-build-progress`, and `gateway-sync-asks` rows now run as
-isolated sequential steps (`wake_gateway_sync_asks`, `recover_image_build_progress`, remote
-provider scans, then `prepare_human_reviews`) after `local-recovery` inside `remote-lane-reconcile`
-at the reconcile interval (300 s default): `JobService.finish`,
+The retired `gateway-sync-asks`, `image-build-progress`, and `human-review-repair` rows now run
+as isolated sequential steps inside `remote-lane-reconcile` at the reconcile interval (300 s
+default), starting with `wake_gateway_sync_asks`, then `local-recovery`, `recover_image_build_progress`,
+remote provider scans, and `prepare_human_reviews`: `JobService.finish`,
 retry evaluation, and `claim_and_launch` commit primary review preparation and terminal build
 progress sealing on the finish event, leaving only residual recovery for the reconcile step.
 `prepare_human_reviews` takes only tasks with a job finished after their `review_prepared_at`, a
