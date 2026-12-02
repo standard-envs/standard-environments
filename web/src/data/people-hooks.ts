@@ -1,6 +1,22 @@
+import { useEffect, useState } from "react";
+
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { ZERO_PENDING } from "@/lib/zero-connection";
+import { zeroQueryStatus } from "@/lib/zero-query";
 import {
+  useZeroPeopleAccounts,
+  useZeroPeopleInvitations,
+  useZeroPeopleState,
+  type ZeroPersonAccount,
+  type ZeroPersonInvitation,
+  type ZeroPeopleState,
+} from "@/lib/zero-reads";
+
+import {
+  type DeletionSync,
+  type Invitation,
+  type Person,
   changeInvitation,
   fetchInvitations,
   fetchPeople,
@@ -11,10 +27,98 @@ import { personNamesKeys } from "./person-names-hooks";
 
 export const peopleKeys = { all: ["people"] as const, invitations: ["people", "invitations"] as const };
 
-export function usePeople() {
-  return useQuery({ queryKey: peopleKeys.all, queryFn: ({ signal }) => fetchPeople(signal) });
+/** Missed reconcile runs before People calls the deletion sync stale. Matches `STALE_AFTER_INTERVALS`. */
+export const DELETION_SYNC_STALE_RUNS = 3;
+
+/** When a stored sync becomes stale, or null when it has never run. */
+export function deletionDue(checkedAt: string | null, intervalSeconds: number): number | null {
+  if (checkedAt === null) return null;
+  return Date.parse(checkedAt) + DELETION_SYNC_STALE_RUNS * intervalSeconds * 1000;
 }
 
+/** The deletion row the page reads, with `stale` flipped once at `deletionDue`. */
+function useLiveDeletionSync(sync: { checkedAt: string | null; intervalSeconds: number; stale?: boolean } | null): DeletionSync | null {
+  const due = sync?.checkedAt ? deletionDue(sync.checkedAt, sync.intervalSeconds) : null;
+  const [seen, setSeen] = useState(due);
+  const [flipped, setFlipped] = useState(false);
+  if (seen !== due) {
+    setSeen(due);
+    setFlipped(false);
+  }
+  useEffect(() => {
+    if (due === null) return;
+    const delay = Math.max(0, due - Date.now());
+    const timer = window.setTimeout(() => setFlipped(true), delay);
+    return () => window.clearTimeout(timer);
+  }, [due]);
+  if (!sync) return null;
+  const stale = sync.checkedAt === null || Boolean(sync.stale) || flipped;
+  return { checkedAt: sync.checkedAt, intervalSeconds: sync.intervalSeconds, stale };
+}
+
+/** One replica account in the page's shape. */
+function personFromZero(row: ZeroPersonAccount): Person {
+  return {
+    userId: row.userId,
+    displayName: row.displayName,
+    email: row.email,
+    githubUsername: row.githubUsername,
+    linkedinUrl: row.linkedinUrl,
+    websiteUrl: row.websiteUrl,
+    role: row.role as Person["role"],
+    isActive: row.isActive,
+    createdAt: new Date(row.createdAt).toISOString(),
+    hasIdentity: row.hasIdentity,
+  };
+}
+
+/** One replica invitation in the page's shape. */
+function invitationFromZero(row: ZeroPersonInvitation): Invitation {
+  return {
+    id: row.invitationId,
+    email: row.email,
+    state: row.state as Invitation["state"],
+    expiresAt: new Date(row.expiresAt).toISOString(),
+    createdAt: new Date(row.createdAt).toISOString(),
+  };
+}
+
+/** The deletion facts on the state row, or null when WorkOS is not configured. */
+function syncInput(row: ZeroPeopleState): { checkedAt: string | null; intervalSeconds: number } | null {
+  if (!row.configured) return null;
+  return {
+    checkedAt: row.checkedAt === null ? null : new Date(row.checkedAt).toISOString(),
+    intervalSeconds: row.intervalSeconds,
+  };
+}
+
+/** Accounts and deletion status: the replica for the owner, REST when it cannot answer. */
+export function usePeople() {
+  const accounts = useZeroPeopleAccounts(true);
+  const state = useZeroPeopleState(true);
+  const accountRows = Array.isArray(accounts) ? accounts : undefined;
+  const stateRows = Array.isArray(state) ? state : undefined;
+  const refused = accountRows !== undefined && accountRows.length === 0 && stateRows !== undefined && stateRows.length === 0;
+  const stateRow = stateRows?.length === 1 ? stateRows[0] : undefined;
+  const ownerReady = accountRows !== undefined && accountRows.length > 0 && stateRow !== undefined;
+  const pending = accounts === ZERO_PENDING || state === ZERO_PENDING;
+  const rest = useQuery({
+    queryKey: peopleKeys.all,
+    queryFn: ({ signal }) => fetchPeople(signal),
+    enabled: !refused && !ownerReady && !pending,
+  });
+  const live = useLiveDeletionSync(ownerReady ? syncInput(stateRow) : rest.data?.deletionSync ?? null);
+  const data = refused
+    ? { people: [], deletionSync: null }
+    : ownerReady
+      ? { people: accountRows.map(personFromZero), deletionSync: live }
+      : rest.data
+        ? { ...rest.data, deletionSync: live }
+        : undefined;
+  return { ...rest, ...zeroQueryStatus(refused || ownerReady, rest, pending), data };
+}
+
+/** Move one account between contributor and dev, then refresh the lists that show the role. */
 export function useSetPersonRole() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -28,13 +132,28 @@ export function useSetPersonRole() {
   });
 }
 
+/** Pending invitations: the stored snapshot for the owner, REST until that snapshot exists. */
 export function useInvitations() {
-  return useQuery({
+  const accounts = useZeroPeopleAccounts(true);
+  const state = useZeroPeopleState(true);
+  const invitations = useZeroPeopleInvitations(true);
+  const accountRows = Array.isArray(accounts) ? accounts : undefined;
+  const stateRows = Array.isArray(state) ? state : undefined;
+  const inviteRows = Array.isArray(invitations) ? invitations : undefined;
+  const refused = accountRows !== undefined && accountRows.length === 0 && stateRows !== undefined && stateRows.length === 0;
+  const stateRow = stateRows?.length === 1 ? stateRows[0] : undefined;
+  const synced = accountRows !== undefined && accountRows.length > 0 && stateRow !== undefined && stateRow.invitationsAt !== null && inviteRows !== undefined;
+  const pending = accounts === ZERO_PENDING || state === ZERO_PENDING || invitations === ZERO_PENDING;
+  const rest = useQuery({
     queryKey: peopleKeys.invitations,
     queryFn: ({ signal }) => fetchInvitations(signal),
+    enabled: !refused && !synced && !pending,
   });
+  const data = refused ? [] : synced ? inviteRows.map(invitationFromZero) : rest.data;
+  return { ...rest, ...zeroQueryStatus(refused || synced, rest, pending), data };
 }
 
+/** Send an invitation and refresh the pending list. */
 export function useSendInvitation() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -43,6 +162,7 @@ export function useSendInvitation() {
   });
 }
 
+/** Resend or revoke one invitation and refresh the pending list. */
 export function useChangeInvitation() {
   const queryClient = useQueryClient();
   return useMutation({

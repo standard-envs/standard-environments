@@ -60,6 +60,11 @@ class Capability(StrEnum):
 ADMIN_ROLES = (Role.ADMIN, Role.DEV)
 
 
+def people_owner(principal: Principal) -> bool:
+    """Who `require_owner` allows. The People replica key uses this same check."""
+    return principal.role is Role.ADMIN
+
+
 class Principal(BaseModel):
     """The authenticated caller.
 
@@ -82,7 +87,7 @@ class Principal(BaseModel):
     @property
     def is_owner(self) -> bool:
         """Only the owner spends the owner's keys, invites people or changes roles."""
-        return self.role is Role.ADMIN
+        return people_owner(self)
 
     def has(self, capability: Capability) -> bool:
         """Admins hold every capability implicitly; nobody else does."""

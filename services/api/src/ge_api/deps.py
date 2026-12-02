@@ -71,7 +71,7 @@ from ge_core.harbor.harness_registry import (
     harness_registry_source_key,
     stale_harness_registry,
 )
-from ge_core.ports.identity import Capability, Principal, Role
+from ge_core.ports.identity import Capability, Principal, Role, people_owner
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
@@ -565,7 +565,7 @@ TargetSlot = Annotated[None, Depends(target_slot)]
 
 def require_owner(principal: CurrentUser) -> Principal:
     """The owner alone; a dev's admin reach stops here."""
-    if principal.is_owner:
+    if people_owner(principal):
         return principal
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,

@@ -5,7 +5,10 @@ from __future__ import annotations
 
 from ge_api.services.key_triggers import trigger_sql
 from ge_api.services.run_visibility import OPEN_BENCHMARK_KEY, audience_keys
-from ge_core.ports.identity import ADMIN_ROLES, Principal, Role
+from ge_core.ports.identity import ADMIN_ROLES, Principal, Role, people_owner
+
+#: The People directory's replica key. Granted only where `people_owner` is true.
+OWNER_AUDIENCE_KEY = "audience:owner"
 
 #: Each table whose write changes an account's keys: the accounts a row `r` names, and
 #: the columns an update must change before it names any account.
@@ -23,14 +26,21 @@ SOURCES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 )
 
 
+def _role_keys(role: Role) -> list[str]:
+    """One role's audience keys, plus `audience:owner` when `people_owner` allows it."""
+    principal = Principal(user_id="", role=role)
+    keys = audience_keys(principal)
+    if people_owner(principal):
+        keys.append(OWNER_AUDIENCE_KEY)
+    return keys
+
+
 def _keys_sql() -> str:
     """The function that builds one account's keys, the stored list `viewer_run_keys`
     reads: nothing for an account that cannot sign in."""
     audiences = "\n".join(
         f"            WHEN '{role.value}' THEN ARRAY["
-        + ", ".join(
-            f"'{key}'" for key in audience_keys(Principal(user_id="", role=role))
-        )
+        + ", ".join(f"'{key}'" for key in _role_keys(role))
         + "]"
         for role in Role
     )

@@ -124,6 +124,9 @@ test('accounts replicate their id, name, role and two counters, and the permissi
   const columns = committed.tables.find(/** Locate the accounts table. */ (entry: {table: string}) => entry.table === 'users')?.columns;
   assert.deepEqual(columns, ['display_name', 'display_scrub_generation', 'permissions_generation', 'role', 'user_id']);
   assert.deepEqual(committed.server_reads, [{table: 'users', columns: ['user_id', 'permissions', 'role']}]);
+  assert.deepEqual(columnsOf('people_directory_rows'), ['created_at', 'display_name', 'email', 'github_username', 'has_identity', 'is_active', 'linkedin_url', 'owner_key', 'role', 'user_id', 'website_url']);
+  assert.deepEqual(columnsOf('people_invitations'), ['created_at', 'email', 'expires_at', 'invitation_id', 'owner_key', 'state']);
+  assert.deepEqual(columnsOf('people_directory_state'), ['checked_at', 'configured', 'interval_seconds', 'invitations_at', 'owner_key', 'state_id']);
 });
 
 test('org tables publish their display columns, and grants only non-secret columns', /** Pin the org allowlist. */ () => {
@@ -137,3 +140,8 @@ test('campaign datasets publish their id, name and org only', /** Pin the campai
   const columns = /** One table's published columns. */ (name: string) => committed.tables.find(/** The table of that name. */ (entry: {table: string}) => entry.table === name)?.columns;
   assert.deepEqual(columns('datasets'), ['dataset_id', 'name', 'org']);
 });
+
+/** One published table's columns, for the People directory pin beside the accounts pin. */
+function columnsOf(name: string): string[] | undefined {
+  return committed.tables.find((entry: {table: string}) => entry.table === name)?.columns;
+}

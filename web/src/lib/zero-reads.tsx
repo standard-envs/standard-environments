@@ -373,6 +373,32 @@ export function useZeroGithubOrganizations(enabled: boolean): ZeroGithubGrant[] 
   return useZeroRows<ZeroGithubGrant>("github-organizations", openGithubOrganizations, pickGithubGrant, enabled, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "githubOrganizations.own" });
 }
 
+/** One account as the owner reads it. Email is on this row, not on `people.names`. */
+export type ZeroPersonAccount = { userId: string; displayName: string | null; email: string | null;
+  githubUsername: string | null; linkedinUrl: string | null; websiteUrl: string | null; role: string;
+  isActive: boolean; createdAt: number; hasIdentity: boolean; ownerKey: string };
+/** One stored pending invitation. */
+export type ZeroPersonInvitation = { invitationId: string; email: string; state: string; expiresAt: number;
+  createdAt: number; ownerKey: string };
+/** The owner's deletion-sync facts and when the pending list was stored. */
+export type ZeroPeopleState = { stateId: string; checkedAt: number | null; intervalSeconds: number;
+  configured: boolean; invitationsAt: number | null; ownerKey: string };
+const openPeopleAccounts = (zero: Zero<Schema>) => zero.materialize(queries.people.accounts({}), { ttl: 60 }) as FileView;
+const openPeopleInvitations = (zero: Zero<Schema>) => zero.materialize(queries.people.invitations({}), { ttl: 60 }) as FileView;
+const openPeopleState = (zero: Zero<Schema>) => zero.materialize(queries.people.state({}), { ttl: 60 }) as FileView;
+/** The owner's accounts. An empty list is an answer: a non-owner is sent nothing. */
+export function useZeroPeopleAccounts(enabled: boolean): ZeroPersonAccount[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRows("people.accounts", openPeopleAccounts, (row: ZeroPersonAccount) => row, enabled, { emptyIsAnswer: true, read: "people.accounts" });
+}
+/** The owner's pending invitations. An empty list is an answer once the snapshot exists. */
+export function useZeroPeopleInvitations(enabled: boolean): ZeroPersonInvitation[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRows("people.invitations", openPeopleInvitations, (row: ZeroPersonInvitation) => row, enabled, { emptyIsAnswer: true, read: "people.invitations" });
+}
+/** The owner's deletion-sync row. An empty list means it has not been stored. */
+export function useZeroPeopleState(enabled: boolean): ZeroPeopleState[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRows("people.state", openPeopleState, (row: ZeroPeopleState) => row, enabled, { emptyIsAnswer: true, read: "people.state" });
+}
+
 /** One eval set a connected repository keeps as a benchmark. */
 export type ZeroRepoBenchmark = { benchmarkId: string; sourceId: string; manifestPath: string | null; importId: string | null };
 /** One repository the viewer connected, with its eval-set links. */

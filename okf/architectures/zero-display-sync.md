@@ -453,11 +453,15 @@ with no request. The web calls
 or coming, one that will not answer, one silent past `ZERO_WAIT_DEADLINE_MS`, or a revoked
 client), each logged as a `read_fallback` of `people.names`. A profile save and a role change
 still invalidate the REST names queries (`personNamesKeys.all`), which only a page on REST holds.
-Settings → People (`/admin/people`) and names the API writes into its own answers (a leaderboard
+Settings → People (`/admin/people`) is a separate owner-only read, below. Names the API writes into its own answers (a leaderboard
 credit, a docs author, a review refusal) are not this read. Tests: `person-names-hooks.test.tsx`,
 `run-groups-names-zero.test.tsx`, in `services/zero/tests`, `handler.test.ts` and
 `publication.test.ts`, and in `services/api/tests`, `test_zero_publication.py`, which checks
 with no database that the published tables grant the Zero login `display_name` and `role`.
+
+## People directory
+
+Since 2026-12-02 (STA-217) Settings → People reads accounts, pending invitations and the WorkOS deletion sync from `people.accounts`, `people.invitations` and `people.state`. Those rows live in `people_directory_rows`, `people_invitations` and `people_directory_state`, not on the published `users` row, so email and links do not reach `people.names`. Each query keeps a row only when the viewer's stored list holds `audience:owner`. That key is granted by the same check as `require_owner` (`people_owner`: role admin). A dev, a contributor and a lab account do not hold it, and a complete empty answer is a refusal: the page does not call `GET /admin/people` or `GET /admin/people/invitations`. Account rows are maintained by database triggers and backfilled. The identity sync (`sync_identities`, also the worker's `workos-identity` pass and `reconcile_workos_identities.py`) writes the deletion-sync row from the cursor and, when WorkOS answers, replaces the pending list; an invitation the owner sends, resends or revokes is stored on that route. A list only those routes wrote would miss an accept or revoke that happened in WorkOS, so the sync is what drops those. Until `invitations_at` is set, invitations still come from REST, and that GET stores the snapshot. The page calls the deletion sync stale at `checked_at` plus three intervals (`STALE_AFTER_INTERVALS`), and a mounted page flips that once on a timeout at that instant, including a sync that has never run. REST remains the read when no replica answers, on the same terms as person names. Role changes, invites, resends and revokes stay writes.
 
 ## What the Runs page still reads over REST
 

@@ -17,6 +17,24 @@ const accountProfile = table('accountProfile').from('account_profile_rows').colu
   linkedinUrl: string().from('linkedin_url').optional(), websiteUrl: string().from('website_url').optional(),
   profileComplete: boolean().from('profile_complete'), recordGatewayCalls: boolean().from('record_gateway_calls'),
 }).primaryKey('userId');
+// The owner's People rows. Email and links stay off `users`, which `people.names` sends whole.
+const peopleDirectory = table('peopleDirectory').from('people_directory_rows').columns({
+  userId: string().from('user_id'), displayName: string().from('display_name').optional(),
+  email: string().optional(), githubUsername: string().from('github_username').optional(),
+  linkedinUrl: string().from('linkedin_url').optional(), websiteUrl: string().from('website_url').optional(),
+  role: string(), isActive: boolean().from('is_active'), createdAt: number().from('created_at'),
+  hasIdentity: boolean().from('has_identity'), ownerKey: string().from('owner_key'),
+}).primaryKey('userId');
+const peopleInvitations = table('peopleInvitations').from('people_invitations').columns({
+  invitationId: string().from('invitation_id'), email: string(), state: string(),
+  expiresAt: number().from('expires_at'), createdAt: number().from('created_at'),
+  ownerKey: string().from('owner_key'),
+}).primaryKey('invitationId');
+const peopleDirectoryState = table('peopleDirectoryState').from('people_directory_state').columns({
+  stateId: string().from('state_id'), checkedAt: number().from('checked_at').optional(),
+  intervalSeconds: number().from('interval_seconds'), configured: boolean(),
+  invitationsAt: number().from('invitations_at').optional(), ownerKey: string().from('owner_key'),
+}).primaryKey('stateId');
 // Named columns only: the salt, hash and secret stay behind REST.
 const apiKeys = table('apiKeys').from('api_keys').columns({
   prefix: string(), userId: string().from('user_id'), label: string().optional(),
@@ -297,7 +315,7 @@ const customBenchmarkRelations = relationships(customBenchmarks, /** A custom be
   behindForks: one({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarkBehindForks}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, accountProfile, apiKeys, userCredentials, credentialVaultOptions, repoSources, orgs, orgMembers, githubInstallationGrants, datasets, repoBenchmarks, customBenchmarks, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, accountProfile, peopleDirectory, peopleInvitations, peopleDirectoryState, apiKeys, userCredentials, credentialVaultOptions, repoSources, orgs, orgMembers, githubInstallationGrants, datasets, repoBenchmarks, customBenchmarks, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
   relationships: [taskDisplayRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, repoBenchmarkRelations, customBenchmarkRelations]});
 export type Schema = typeof schema;
 /** `keys` is the viewer's stored permission list (`users.permissions`); a client evaluating a query has none. */
