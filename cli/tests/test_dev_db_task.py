@@ -111,6 +111,23 @@ def test_dev_launch_only_supplies_local_when_the_label_is_unset(
             Settings(_env_file=tmp_path / ".env")
 
 
+def test_dev_launch_preserves_a_lowercase_process_label(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lowercase process label is explicit and is never overwritten."""
+    monkeypatch.chdir(tmp_path)
+    environment = {"ge_environment_name": "prod"}
+    monkeypatch.setattr(os, "environ", environment)
+    (tmp_path / ".env").write_text("")
+    monkeypatch.setattr(sys, "argv", ["dev_launch.py", "command"])
+    execvp = Mock()
+    monkeypatch.setattr(os, "execvp", execvp)
+
+    runpy.run_path(str(ROOT / "scripts/dev_launch.py"), run_name="__main__")
+
+    assert environment == {"ge_environment_name": "prod"}
+
+
 @pytest.mark.parametrize(
     ("name", "entrypoint"),
     [
