@@ -839,8 +839,8 @@ class JobActivities:
             ("gateway_sync_asks", self._service.wake_gateway_sync_asks),
             ("local_recovery", self.recover_local),
             ("image_build_progress", self._service.recover_image_build_progress),
-            ("remote_lanes", self._service.reconcile_remote_lanes),
             ("campaigns", self._service.reconcile_campaigns_residual),
+            ("remote_lanes", self._service.reconcile_remote_lanes),
             ("human_reviews", self._service.prepare_human_reviews),
         )
 

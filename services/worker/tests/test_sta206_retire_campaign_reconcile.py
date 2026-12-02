@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -193,8 +194,8 @@ async def test_residual_campaign_reconcile_runs_expiries_and_comparisons_when_du
     assert calls == ["reconcile_campaigns", "reconcile_comparisons"]
 
 
-async def test_reconcile_steps_include_campaigns_after_remote_lanes() -> None:
-    """Folded campaign step runs after remote_lanes and isolates failures."""
+async def test_reconcile_steps_run_campaigns_before_remote_lanes() -> None:
+    """Campaign recovery runs before remote provider scans and isolates failures."""
     ran: list[str] = []
     service = AsyncMock()
     service.mark_revoked_runs.side_effect = lambda: (
@@ -228,8 +229,8 @@ async def test_reconcile_steps_include_campaigns_after_remote_lanes() -> None:
         "gateway_sync_asks",
         "local_recovery",
         "image_build_progress",
-        "remote_lanes",
         "campaigns",
+        "remote_lanes",
         "human_reviews",
     ]
     assert total == 10
@@ -263,10 +264,8 @@ async def test_reconcile_campaigns_at_start_uses_failure_only_backoff() -> None:
     assert service.reconcile_campaigns.await_count == 3
 
 
-async def test_has_pending_campaign_work_and_expiry_fallback_against_postgresql(
-    session, users, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """All 7 gate arms flip on real PostgreSQL rows and overdue starts expire."""
+async def _seed_campaign_gate_world(session) -> SimpleNamespace:
+    """Seed an idle published/ended campaign pair with a RunGroup and JobSubmission."""
     now = await session.scalar(sa.select(sa.func.clock_timestamp()))
     user = "dev-contributor"
     dataset = Dataset(
@@ -299,7 +298,6 @@ async def test_has_pending_campaign_work_and_expiry_fallback_against_postgresql(
         )
     )
     await session.flush()
-
     setup_fields = {
         "started_by": user,
         "setup": {},
@@ -322,33 +320,6 @@ async def test_has_pending_campaign_work_and_expiry_fallback_against_postgresql(
         ended_at=now,
         **setup_fields,
     )
-    starting = Campaign(
-        dataset_id=dataset.dataset_id,
-        status="starting",
-        harness_version="0.157.0",
-        created_at=now,
-        **setup_fields,
-    )
-    session.add_all([settled, ended, starting])
-    await session.flush()
-
-    # Settled published + ended + non-overdue (<15m) starting reservations stay idle.
-    assert await campaign_reconcile.has_pending_campaign_work(session) is False
-
-    # 1. Live open / complete-unpublished campaigns
-    settled.status = "open"
-    settled.published_at = None
-    await session.flush()
-    assert await campaign_reconcile.has_pending_campaign_work(session) is True
-    settled.status = "complete"
-    await session.flush()
-    assert await campaign_reconcile.has_pending_campaign_work(session) is True
-    settled.published_at = now
-    await session.flush()
-    assert await campaign_reconcile.has_pending_campaign_work(session) is False
-
-    # 2. Stale cell on an ended campaign (terminal job, non-terminal cell)
-    cmp_id = uuid4()
     group = RunGroup(
         dataset_id=dataset.dataset_id,
         dataset_manifest_digest="sha256:" + "b" * 64,
@@ -364,40 +335,70 @@ async def test_has_pending_campaign_work_and_expiry_fallback_against_postgresql(
         planned_trial_count=1,
         environment="local",
     )
-    session.add(group)
-    await session.flush()
     job = JobSubmission(submitted_by=user, status=RunStatus.FAILED)
-    session.add(job)
+    session.add_all([settled, ended, group, job])
     await session.flush()
-    stale_tile = CampaignTask(
-        campaign_id=ended.campaign_id,
+    return SimpleNamespace(
+        now=now,
+        user=user,
+        dataset=dataset,
+        setup_fields=setup_fields,
+        settled=settled,
+        ended=ended,
+        group=group,
+        job=job,
+    )
+
+
+async def test_pg_gate_trips_for_live_and_unpublished_campaigns(session, users) -> None:
+    """Open, filling, and complete-unpublished campaigns trip the PostgreSQL gate."""
+    world = await _seed_campaign_gate_world(session)
+    assert await campaign_reconcile.has_pending_campaign_work(session) is False
+
+    for status in ("filling", "open", "complete"):
+        world.settled.status = status
+        world.settled.published_at = None
+        await session.flush()
+        assert await campaign_reconcile.has_pending_campaign_work(session) is True
+
+    world.settled.published_at = world.now
+    await session.flush()
+    assert await campaign_reconcile.has_pending_campaign_work(session) is False
+
+
+async def test_pg_gate_trips_for_ended_stale_cell_and_deleted_carry(
+    session, users
+) -> None:
+    """Stale cells and deleted-trial carries on ended campaigns trip the PG gate."""
+    world = await _seed_campaign_gate_world(session)
+    stale = CampaignTask(
+        campaign_id=world.ended.campaign_id,
         task_id=uuid4(),
         ordinal=0,
         task_name="org/task0",
         state="claimed",
-        contributor_user_id=user,
+        contributor_user_id=world.user,
         contributor_ref="c1",
-        group_id=group.group_id,
-        job_id=job.job_id,
-        claimed_at=now,
+        group_id=world.group.group_id,
+        job_id=world.job.job_id,
+        claimed_at=world.now,
     )
-    session.add(stale_tile)
+    session.add(stale)
     await session.flush()
     assert await campaign_reconcile.has_pending_campaign_work(session) is True
-    stale_tile.state = "finished"
-    stale_tile.reward = 0.0
+    stale.state = "finished"
+    stale.reward = 0.0
     await session.flush()
     assert await campaign_reconcile.has_pending_campaign_work(session) is False
 
-    # 3. Deleted-trial carried tile
     deleted_carry = CampaignTask(
-        campaign_id=ended.campaign_id,
+        campaign_id=world.ended.campaign_id,
         task_id=uuid4(),
         ordinal=1,
         task_name="org/task1",
         state="finished",
         reward=1.0,
-        contributor_user_id=user,
+        contributor_user_id=world.user,
         contributor_ref="carried",
         group_id=None,
         claimed_at=None,
@@ -410,20 +411,23 @@ async def test_has_pending_campaign_work_and_expiry_fallback_against_postgresql(
     await session.flush()
     assert await campaign_reconcile.has_pending_campaign_work(session) is False
 
-    # 4. Lost carry on an ended campaign (trial no longer counts)
+
+async def test_pg_gate_trips_for_ended_lost_carry(session, users) -> None:
+    """Carried tiles whose trial loses counting eligibility trip the PG gate."""
+    world = await _seed_campaign_gate_world(session)
     task = Task(
         org="org",
         name="task2",
         digest="sha256:" + "e" * 64,
-        contributor_id=user,
+        contributor_id=world.user,
         title="Task 2",
     )
-    session.add(Job(job_id=job.job_id))
+    session.add(Job(job_id=world.job.job_id))
     session.add(task)
     await session.flush()
     trial = Trial(
         trial_id=uuid4(),
-        job_id=job.job_id,
+        job_id=world.job.job_id,
         task_id=task.task_id,
         trial_name="trial-2",
         task_name="org/task2",
@@ -433,13 +437,13 @@ async def test_has_pending_campaign_work_and_expiry_fallback_against_postgresql(
     session.add(trial)
     await session.flush()
     lost_carry = CampaignTask(
-        campaign_id=ended.campaign_id,
+        campaign_id=world.ended.campaign_id,
         task_id=task.task_id,
         ordinal=2,
         task_name="org/task2",
         state="finished",
         reward=1.0,
-        contributor_user_id=user,
+        contributor_user_id=world.user,
         contributor_ref="carried",
         group_id=None,
         claimed_at=None,
@@ -452,19 +456,24 @@ async def test_has_pending_campaign_work_and_expiry_fallback_against_postgresql(
     await session.flush()
     assert await campaign_reconcile.has_pending_campaign_work(session) is False
 
-    # 5. Missing comparison verdict
+
+async def test_pg_gate_trips_for_missing_comparison_verdict(session, users) -> None:
+    """Comparisons missing stored verdicts trip the gate until verdicts exist."""
+    world = await _seed_campaign_gate_world(session)
+    cmp_id = uuid4()
     session.add(
-        ComparisonOrigin(comparison_id=cmp_id, baseline_group_id=group.group_id)
+        ComparisonOrigin(comparison_id=cmp_id, baseline_group_id=world.group.group_id)
     )
-    group.comparison_id = cmp_id
+    world.group.comparison_id = cmp_id
     await session.flush()
     assert await campaign_reconcile.has_pending_campaign_work(session) is True
+
     session.add(
         ComparisonVerdict(
             comparison_id=cmp_id,
-            group_id=group.group_id,
+            group_id=world.group.group_id,
             measure="pass_rate",
-            baseline_group_id=group.group_id,
+            baseline_group_id=world.group.group_id,
             verdict="no_change",
             tasks=1,
         )
@@ -472,38 +481,55 @@ async def test_has_pending_campaign_work_and_expiry_fallback_against_postgresql(
     await session.flush()
     assert await campaign_reconcile.has_pending_campaign_work(session) is False
 
-    # 6-7. Unbound claims and starting reservations only trip after ABANDONED_AFTER,
-    # and residual reconcile still expires them even when worker LISTEN is offline.
+
+async def test_pg_gate_and_reconcile_expire_overdue_starts_and_claims_offline(
+    session, users, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Overdue starts and ended-campaign unbound claims expire even with LISTEN down."""
+    world = await _seed_campaign_gate_world(session)
+    starting = Campaign(
+        dataset_id=world.dataset.dataset_id,
+        status="starting",
+        harness_version="0.157.0",
+        created_at=world.now,
+        **world.setup_fields,
+    )
     unbound_claim = CampaignTask(
-        campaign_id=ended.campaign_id,
+        campaign_id=world.ended.campaign_id,
         task_id=uuid4(),
         ordinal=3,
         task_name="org/task3",
         state="claimed",
-        contributor_user_id=user,
+        contributor_user_id=world.user,
         contributor_ref="c1",
         group_id=None,
-        claimed_at=now,
+        claimed_at=world.now,
     )
-    session.add(unbound_claim)
+    session.add_all([starting, unbound_claim])
     await session.flush()
     assert await campaign_reconcile.has_pending_campaign_work(session) is False
 
-    unbound_claim.claimed_at = now - ABANDONED_AFTER - timedelta(minutes=1)
-    await session.flush()
-    assert await campaign_reconcile.has_pending_campaign_work(session) is True
-    await session.delete(unbound_claim)
-    await session.flush()
-    assert await campaign_reconcile.has_pending_campaign_work(session) is False
-
-    starting.created_at = now - ABANDONED_AFTER - timedelta(minutes=1)
+    stale_at = world.now - ABANDONED_AFTER - timedelta(minutes=1)
+    starting.created_at = stale_at
+    unbound_claim.claimed_at = stale_at
     await session.flush()
     assert await campaign_reconcile.has_pending_campaign_work(session) is True
 
+    starting_id, ended_id, task_id = (
+        starting.campaign_id,
+        world.ended.campaign_id,
+        unbound_claim.task_id,
+    )
     monkeypatch.setattr(worker_wakes, "_available", False)
     await campaign_reconcile.reconcile_campaigns(session)
     session.expire_all()
-    assert await session.get(Campaign, starting.campaign_id) is None
+    assert await session.get(Campaign, starting_id) is None
+    reopened = await session.get(CampaignTask, (ended_id, task_id))
+    assert reopened is not None
+    assert reopened.state == "open"
+    assert reopened.claimed_at is None
+    assert reopened.contributor_user_id is None
+    assert reopened.join_key is None
     assert await campaign_reconcile.has_pending_campaign_work(session) is False
 
 

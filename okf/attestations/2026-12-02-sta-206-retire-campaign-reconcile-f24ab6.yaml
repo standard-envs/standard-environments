@@ -133,22 +133,22 @@
   details: "Retiring campaign-reconcile does not change in-app documentation targets."
 - note: "okf/architectures/campaigns.md"
   by: "gemini/sta-206-retire-campaign-reconcile"
-  at: "2026-12-02T09:15:30.000000Z"
+  at: "2026-12-02T10:02:30.000000Z"
   kind: reread
   status: pass
-  method: "Read edited paragraphs on 7-arm EXISTS gate (live/unpublished, stale cells, deleted-trial carries, lost carries, missing verdicts, overdue starts and unbound claims) and campaign-reconcile retirement against campaign_reconcile.py, campaign_expiry.py, schedules.py, main.py, activities.py, and service.py; other sections not re-read."
-  details: "Updated gate docs to include overdue starting reservations and unbound claims past 15 minutes and restore expire_due_campaigns as residual fallback when LISTEN is offline."
+  method: "Read edited paragraphs on 7-arm EXISTS gate and running reconcile_campaigns_residual before remote provider scans against campaign_reconcile.py, campaign_expiry.py, schedules.py, main.py, activities.py, and service.py; other sections not re-read."
+  details: "Updated gate docs to place residual campaign recovery before remote provider scans alongside overdue start/claim expiry fallback when LISTEN is offline."
 - note: "okf/architectures/live-events.md"
   by: "gemini/sta-206-retire-campaign-reconcile"
-  at: "2026-12-02T09:15:30.000000Z"
+  at: "2026-12-02T10:02:30.000000Z"
   kind: reread
   status: pass
-  method: "Read edited paragraphs on 7-arm EXISTS gate, two unconditional schedule rows, and campaign-reconcile retirement against campaign_reconcile.py, campaign_expiry.py, schedules.py, main.py, activities.py, and service.py; other sections not re-read."
-  details: "Updated unconditional row count after STA-205/STA-206 rebase (two unconditional rows) and updated gate docs for overdue expiry fallback when LISTEN is offline."
+  method: "Read edited paragraphs on 7-arm EXISTS gate, step ordering before remote provider scans, and two unconditional schedule rows against campaign_reconcile.py, campaign_expiry.py, schedules.py, main.py, activities.py, and service.py; other sections not re-read."
+  details: "Updated step order so campaign-reconcile runs before remote provider scans, two unconditional schedule rows, and overdue expiry fallback."
 - note: "okf/architectures/temporal-orchestration.md"
   by: "gemini/sta-206-retire-campaign-reconcile"
-  at: "2026-12-02T09:15:30.000000Z"
+  at: "2026-12-02T10:02:30.000000Z"
   kind: reread
   status: pass
-  method: "Read edited paragraphs on 7-arm EXISTS gate and campaign-reconcile retirement against campaign_reconcile.py, campaign_expiry.py, schedules.py, main.py, activities.py, and service.py; other sections not re-read."
-  details: "Updated gate docs to include overdue starts and unbound claims past 15 minutes as an expiry fallback when campaign_expiries lost LISTEN."
+  method: "Read edited paragraphs on 7-arm EXISTS gate and ordering campaigns before remote provider scans against campaign_reconcile.py, campaign_expiry.py, schedules.py, main.py, activities.py, and service.py; other sections not re-read."
+  details: "Updated step order so reconcile_campaigns_residual runs before remote provider scans, plus overdue start/claim expiry fallback when campaign_expiries lost LISTEN."

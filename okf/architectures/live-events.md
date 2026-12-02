@@ -1338,11 +1338,11 @@ authorization and durable evidence rules.
   awaiting them. The registry has two unconditional rows and six settings-gated rows.
   `remote-lane-reconcile` is unconditional (default every 300 s) and runs `gateway-sync-asks`
   via `wake_gateway_sync_asks` first, followed sequentially by `local-recovery`,
-  `image-build-progress` via `recover_image_build_progress`, remote provider scans,
+  `image-build-progress` via `recover_image_build_progress`,
   `campaign-reconcile` via `reconcile_campaigns_residual` (one read-only 7-arm `EXISTS` check
   when idle across live/unpublished campaigns, stale cells, deleted-trial/lost carries, missing
   verdicts, and overdue starts/claims past 15 minutes as an expiry fallback if
-  `campaign_expiries` lost `LISTEN`), and
+  `campaign_expiries` lost `LISTEN`), remote provider scans, and
   `human-review-repair` via `prepare_human_reviews` as isolated steps so tenant-amplifiable
   local recovery or review storage I/O cannot delay revocation wakes; at
   `reconcile_interval_seconds=0` it still runs those local recovery and

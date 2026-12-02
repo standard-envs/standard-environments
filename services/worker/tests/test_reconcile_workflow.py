@@ -323,8 +323,8 @@ async def test_folded_local_recovery_runs_even_when_remote_lane_scan_fails() -> 
         "gateway_sync_asks",
         "local",
         "image_build_progress",
-        "remote",
         "campaigns",
+        "remote",
         "human_reviews",
     ]
     service.prepare_human_reviews.assert_awaited_once_with()
