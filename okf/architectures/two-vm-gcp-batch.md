@@ -767,8 +767,9 @@ bounded `harbor.log.tail`. Both `LiveRelayPush` and `LiveRelayReader` also accep
 an explicit `prefix`, and `VmLivePublication` accepts an optional caller-owned
 `changed` event and `create_only=True`: plugin runs (`plugin_exec._run_role`) use
 that path at `plugin-runs/<analysis_id>/live/` (`plugin_live_prefix`), writing
-append-only batches and one-shot `meta.json` with no overwrites to stay within
-`roles/storage.objectCreator`. The first pushed batch opens on the task instruction
+append-only batches and one-shot `meta.json` (skipping overwriteable `trials.json`,
+since `LiveRelayReader.trials()` falls back to listing, and `restart.json`, since
+plugin runs use `max_retries = 0`) to stay within `roles/storage.objectCreator`. The first pushed batch opens on the task instruction
 (`test_the_agent_vm_pushes_a_stream_that_opens_on_the_task_instruction`; the rule
 lives in the publisher, see the worker-loop runbook). Only failed publication
 attempts, including transient discovery and relay reads, schedule a retry using the

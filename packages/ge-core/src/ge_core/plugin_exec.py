@@ -1682,8 +1682,14 @@ def _prepare_role_live(
 ) -> tuple[Path, Path, Path]:
     """Create a 0700 live-relay tree holding `<role>` stdout and `<role>-stderr`."""
     live_root = Path(tempfile.mkdtemp(prefix="ge-plugin-live-", dir=work))
-    live_stdout = _prepare_live_channel(live_root, role, agent, model)
-    live_stderr = _prepare_live_channel(live_root, f"{role}-stderr", "stderr", model)
+    try:
+        live_stdout = _prepare_live_channel(live_root, role, agent, model)
+        live_stderr = _prepare_live_channel(
+            live_root, f"{role}-stderr", "stderr", model
+        )
+    except Exception:
+        shutil.rmtree(live_root, ignore_errors=True)
+        raise
     return live_root, live_stdout, live_stderr
 
 
@@ -1706,13 +1712,21 @@ async def _pump_stream(
     target: IO[bytes],
     changed: asyncio.Event,
 ) -> None:
-    """Copy *stream* into *target* as bytes arrive, waking live publication."""
+    """Copy *stream* into *target* as bytes arrive, waking live publication; on write
+    errors keep draining the pipe so the child never deadlocks."""
     if stream is None:
         return
+    broken = False
     while chunk := await stream.read(65536):
-        target.write(chunk)
-        target.flush()
-        changed.set()
+        if broken:
+            continue
+        try:
+            target.write(chunk)
+            target.flush()
+            changed.set()
+        except OSError as exc:
+            broken = True
+            logger.warning("live log write failed: %s", type(exc).__name__)
 
 
 async def _drain_pumps(pumps: Sequence[asyncio.Task[None]]) -> None:
@@ -1816,6 +1830,17 @@ async def _run_role(
     pre_material = credential_material(secret, signin=signin is not None)
     for one in served:
         pre_material += credential_material(one.secret, signin=False)
+    listing = listing_row(route.cli)
+
+    def _live_scrub(text: str) -> str:
+        """Mask live output with pre-run credentials and any sign-in rotated mid-run."""
+        live_material = pre_material
+        if signin is not None and listing is not None:
+            current = rotated_signin(listing, home, signin)
+            if current is not None:
+                live_material = pre_material + credential_material(current, signin=True)
+        return native_trace.mask_text(text, live_material)
+
     # The CLI's output stays outside the mounted HOME, out of the agent's reach.
     stdout_path, stderr_path = logs / "stdout.jsonl", logs / "stderr.txt"
     live_root: Path | None = None
@@ -1823,26 +1848,33 @@ async def _run_role(
     live_stop = asyncio.Event()
     live_changed = asyncio.Event()
     live_task: asyncio.Task[None] | None = None
+    live_stdout, live_stderr = stdout_path, stderr_path
     if live is not None:
-        live_root, live_stdout, live_stderr = _prepare_role_live(
-            job.work,
-            role=route.role,
-            agent=run.harbor_agent or route.cli,
-            model=route.model,
-        )
-        publication = VmLivePublication(
-            live,
-            job_id=job.order.analysis_id,
-            phase="plugin",
-            output_dir=live_root,
-            harbor_log=None,
-            scrub=lambda text: native_trace.mask_text(text, pre_material),
-            poll_seconds=1.0,
-            prefix=plugin_live_prefix(job.order.analysis_id),
-            create_only=True,
-        )
-    else:
-        live_stdout, live_stderr = stdout_path, stderr_path
+        try:
+            live_root, live_stdout, live_stderr = _prepare_role_live(
+                job.work,
+                role=route.role,
+                agent=run.harbor_agent or route.cli,
+                model=route.model,
+            )
+            publication = VmLivePublication(
+                live,
+                job_id=job.order.analysis_id,
+                phase="plugin",
+                output_dir=live_root,
+                harbor_log=None,
+                scrub=_live_scrub,
+                poll_seconds=1.0,
+                prefix=plugin_live_prefix(job.order.analysis_id),
+                create_only=True,
+            )
+        except Exception as exc:
+            logger.warning("live publication setup failed: %s", type(exc).__name__)
+            if live_root is not None:
+                shutil.rmtree(live_root, ignore_errors=True)
+                live_root = None
+            publication = None
+            live_stdout, live_stderr = stdout_path, stderr_path
     try:
         with _open_private(live_stdout) as stdout, _open_private(live_stderr) as stderr:
             pumps: list[asyncio.Task[None]] = []
@@ -1906,7 +1938,6 @@ async def _run_role(
             if live_stderr.exists():
                 live_stderr.replace(stderr_path)
             shutil.rmtree(live_root, ignore_errors=True)
-    listing = listing_row(route.cli)
     rotated = (
         rotated_signin(listing, home, signin)
         if signin is not None and listing is not None

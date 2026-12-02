@@ -3313,3 +3313,88 @@ async def test_role_manifest_traces_join_kept_traces_masked(tmp_path: Path) -> N
     assert "home/.alert-triage/push.log" in kept
     assert api_key not in kept["home/.alert-triage/push.log"]
     assert kept["home/repo/.review/abc123.json"] == '{"status":"complete"}'
+
+
+async def test_live_relay_masks_a_sign_in_rotated_mid_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sign-in refreshed mid-run is masked in live batches written after rotation."""
+    from ge_core.live import vm
+    from ge_core.live_relay import LiveRelayReader, plugin_live_prefix
+
+    monkeypatch.setattr(vm, "_EVENT_BATCH_SECONDS", 0.05)
+    store = _CreateOnlyBucket(tmp_path / "bucket")
+    storage = LocalFileStorage(tmp_path / "cas")
+    found, skill = await _staged(storage)
+    event = json.dumps(
+        {
+            "type": "item.completed",
+            "item": {
+                "id": "i1",
+                "type": "agent_message",
+                "text": "leaked at-new and rt-new",
+            },
+        }
+    )
+    binary, _ = _fake_codex(
+        tmp_path, rotate=True, then=f"print({event!r}, flush=True)\n"
+    )
+    launcher = _fake_sandbox(tmp_path)
+    order = _order(skill, CredentialKind.SIGNIN)
+    result = await run_plugin(
+        order,
+        found=found,
+        storage=storage,
+        secret=SIGNED_IN,
+        work=tmp_path / "work",
+        binary=binary,
+        launcher=launcher,
+        traces=store,
+    )
+    assert result.exit_code == 0
+    reader = LiveRelayReader(store, prefix=plugin_live_prefix(order.analysis_id))
+    steps, _ = await reader.steps("default", after_sequence=0, after_step=0)
+    joined = json.dumps(steps)
+    assert "leaked" in joined
+    assert "at-new" not in joined and "rt-new" not in joined
+
+
+async def test_live_relay_setup_failure_still_runs_the_role(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A live-publication setup error falls back to direct log files safely."""
+    from ge_core import plugin_exec
+
+    def broken_setup(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        """Simulate a disk/permission error when preparing live publication."""
+        raise OSError("no space left")
+
+    monkeypatch.setattr(plugin_exec, "_prepare_role_live", broken_setup)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    result, _, _ = await _run(tmp_path, CredentialKind.SIGNIN, traces=store)
+    assert result.exit_code == 0
+    assert "cli/stdout.jsonl" in _kept(tmp_path / "bucket")
+
+
+async def test_pump_stream_write_error_keeps_draining_without_failing() -> None:
+    """If writing a live log fails, `_pump_stream` still drains the pipe to EOF."""
+    from ge_core.plugin_exec import _pump_stream
+
+    reader = asyncio.StreamReader()
+    reader.feed_data(b"chunk1\n")
+    reader.feed_data(b"chunk2\n")
+    reader.feed_eof()
+
+    class _FailingFile:
+        """A file whose write raises OSError."""
+
+        def write(self, data: bytes) -> int:
+            """Fail every write."""
+            raise OSError("disk full")
+
+        def flush(self) -> None:
+            """No-op flush."""
+
+    changed = asyncio.Event()
+    await _pump_stream(reader, _FailingFile(), changed)  # type: ignore[arg-type]
+    assert reader.at_eof()

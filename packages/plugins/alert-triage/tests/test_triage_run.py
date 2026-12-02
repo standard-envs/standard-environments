@@ -383,3 +383,34 @@ def test_triage_stopped_mid_run_still_leaves_streamed_steps(tmp_path, repo, monk
         run.invoke()
     out = capsys.readouterr().out
     assert "triage |" in out and "step-before-crash" in out
+
+
+def test_triage_streams_replacement_messages_when_middleware_shrinks_history(tmp_path, repo, monkeypatch, capsys):
+    """If summarization shrinks `state['messages']` with new message ids, the replacement and later steps still emit."""
+
+    class ShrinkingTriage:
+        """A triage agent whose second step shrinks and replaces earlier messages."""
+
+        async def astream(self, input_value, config=None, stream_mode=None):
+            """Yield three messages, then replace them with a shorter summary + follow-up."""
+            yield {
+                "messages": [
+                    HumanMessage("alert", id="m0"),
+                    AIMessage("step-1", id="m1"),
+                    AIMessage("step-2", id="m2"),
+                ]
+            }
+            yield {
+                "messages": [
+                    HumanMessage("summary-of-prior", id="m-sum"),
+                    AIMessage("step-after-summary", id="m3"),
+                ]
+            }
+
+    run = Run(tmp_path, repo, monkeypatch, None, None, "")
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: ShrinkingTriage())
+    result = run.invoke()
+    out = capsys.readouterr().out
+    assert "step-1" in out and "step-2" in out
+    assert "summary-of-prior" in out and "step-after-summary" in out
+    assert [m.content for m in result["messages"]] == ["summary-of-prior", "step-after-summary"]

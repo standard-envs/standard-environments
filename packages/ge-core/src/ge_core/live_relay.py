@@ -148,8 +148,8 @@ class LiveRelayPush:
         prefix: str | None = None,
         create_only: bool = False,
     ):
-        """Push deltas under *prefix* (or `live_prefix`); *create_only* skips
-        overwrites."""
+        """Push deltas under *prefix* (or `live_prefix`); *create_only* writes
+        append-only batches and one-shot `meta.json`, skipping overwrites."""
         self._store = store
         self._prefix = _resolve_prefix(job_id=job_id, phase=phase, prefix=prefix)
         self._create_only = create_only

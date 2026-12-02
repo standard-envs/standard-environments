@@ -81,10 +81,28 @@ def _window(event: dict[str, Any]) -> tuple[datetime, datetime] | None:
 async def _run_triage(agent: Any, payload: Mapping[str, Any], *, config: Mapping[str, Any]) -> list[Any]:
     """Run the triage agent, printing each new message as it arrives; return every final message."""
     messages: list[Any] = list(payload["messages"])
-    printed = len(messages)
+    initial_count = len(messages)
+    printed = initial_count
+    seen_ids: set[str] = set()
+    first_step = True
     async for state in agent.astream(payload, config=config, stream_mode="values"):
         step_messages = state["messages"]
-        emit_messages("triage", step_messages[printed:])
+        if first_step:
+            for msg in step_messages[:initial_count]:
+                if msg_id := getattr(msg, "id", None):
+                    seen_ids.add(str(msg_id))
+            first_step = False
+        new_messages: list[Any] = []
+        for idx, msg in enumerate(step_messages):
+            msg_id = getattr(msg, "id", None)
+            if msg_id:
+                key = str(msg_id)
+                if key not in seen_ids:
+                    seen_ids.add(key)
+                    new_messages.append(msg)
+            elif idx >= printed:
+                new_messages.append(msg)
+        emit_messages("triage", new_messages)
         printed = len(step_messages)
         messages = list(step_messages)
     return messages
