@@ -534,6 +534,60 @@ it("clears stale cached REST errors and sets full status flags on synthetic Zero
   await waitFor(/** Wait for fresh REST answer to settle cleanly. */ () => expect(hook.result.current.data).toBe(true));
   expect(hook.result.current.isError).toBe(false);
   expect(hook.result.current.error).toBeNull();
+
+  // Step 5: Fail a background refetch on cached data so isRefetchError becomes true, then verify Zero clears it.
+  let resolveAfterRefetchError!: (value: boolean) => void;
+  const afterRefetchErrorPromise = new Promise<boolean>(/** Hold post-refetch-error fallback read pending. */ (resolve) => {
+    resolveAfterRefetchError = resolve;
+  });
+  fetchSummary
+    .mockRejectedValueOnce(new Error("background refetch failure"))
+    .mockReturnValueOnce(afterRefetchErrorPromise);
+  await act(/** Trigger a failing background refetch against cached data. */ async () => {
+    await hook.result.current.refetch();
+  });
+  await waitFor(/** Wait for background refetch failure to set isRefetchError. */ () =>
+    expect(hook.result.current.isRefetchError).toBe(true),
+  );
+  expect(hook.result.current.isError).toBe(true);
+  expect(hook.result.current.error).toBeInstanceOf(Error);
+
+  zeroBenchmarkMock.value = zeroCustomBenchmark({
+    benchmarkId,
+    ownerId: "owner-1",
+    behindForks: { ownerId: "owner-1", hasUpdates: false },
+  });
+  hook.rerender();
+  expect(hook.result.current.status).toBe("success");
+  expect(hook.result.current.isSuccess).toBe(true);
+  expect(hook.result.current.isError).toBe(false);
+  expect(hook.result.current.isLoadingError).toBe(false);
+  expect(hook.result.current.isRefetchError).toBe(false);
+  expect(hook.result.current.error).toBeNull();
+
+  zeroBenchmarkMock.value = ZERO_PENDING;
+  hook.rerender();
+  expect(hook.result.current.status).toBe("pending");
+  expect(hook.result.current.isPending).toBe(true);
+  expect(hook.result.current.isError).toBe(false);
+  expect(hook.result.current.isLoadingError).toBe(false);
+  expect(hook.result.current.isRefetchError).toBe(false);
+  expect(hook.result.current.error).toBeNull();
+
+  zeroBenchmarkMock.value = { zeroReadRevokedAt: Date.now() + 1 };
+  hook.rerender();
+  expect(hook.result.current.status).toBe("pending");
+  expect(hook.result.current.isPending).toBe(true);
+  expect(hook.result.current.isError).toBe(false);
+  expect(hook.result.current.isLoadingError).toBe(false);
+  expect(hook.result.current.isRefetchError).toBe(false);
+  expect(hook.result.current.error).toBeNull();
+  await waitFor(/** Wait for post-revocation fallback fetch to start. */ () => expect(fetchSummary).toHaveBeenCalledTimes(4));
+
+  await act(/** Resolve the final fallback fetch so no promise stays open. */ async () => {
+    resolveAfterRefetchError(false);
+    await afterRefetchErrorPromise;
+  });
 });
 
 it("ignores late out-of-order settlements from older canceled REST requests", /** Verify a late pre-boundary REST response cannot overwrite a newer post-boundary settlement. */ async () => {
