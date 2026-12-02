@@ -36,7 +36,6 @@ import { usePersonNames } from "@/data/person-names-hooks";
 import { datasetSource } from "@/data/run-groups-client";
 import { useIdentity } from "@/lib/identity";
 import { queryView, useMarkContent } from "@/lib/page-reads";
-import { catalogViews } from "@/lib/benchmark-views";
 import { type BenchmarkView as View, useUrlParam, useUrlView } from "@/lib/url-view";
 import { ViewTab } from "@/components/view-tab";
 import { heldLaunch, type HeldLaunch } from "@/lib/held-launch";
@@ -49,6 +48,7 @@ import {
   BenchmarkRunLauncher,
   MAX_SUBSET_TASKS,
 } from "../../runs/benchmark-run-launcher";
+import { catalogViews } from "./catalog-views";
 
 /** Avoid duplicating the org prefix already present in qualified wire names. */
 function qualifiedSlug(dataset: DatasetSummary): string {

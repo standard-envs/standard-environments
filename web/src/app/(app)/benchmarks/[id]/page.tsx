@@ -1,6 +1,7 @@
-import { catalogViews, viewFrom } from "@/lib/benchmark-views";
+import { viewFrom } from "@/lib/benchmark-views";
 
 import { BenchmarkDetail } from "./benchmark-detail";
+import { catalogViews } from "./catalog-views";
 
 export default async function BenchmarkDetailPage({
   params,
