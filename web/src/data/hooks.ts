@@ -2398,6 +2398,7 @@ function restartQueuedListingWaits(
 }
 
 export interface Vault {
+  /** Credentials or a requested options or usage feed is still loading. */
   isLoading: boolean;
   error: Error | null;
   /** The self-hosted server list, reported apart from the credentials so a
@@ -2433,6 +2434,7 @@ export function useVault(
   const queryClient = useQueryClient();
   const replica = useVaultReplica(devUserId, loadCredentialOptions, loadCredentialUsage);
   const restCredentials = replica.metadata === undefined;
+  const restOptions = loadCredentialOptions && replica.options === undefined;
   const restUsage = loadCredentialUsage && replica.usage === undefined;
   const credentialKey = useMemo(
     () => queryKeys.credentials(devUserId),
@@ -2449,7 +2451,7 @@ export function useVault(
   const credentialOptions = useQuery({
     queryKey: queryKeys.credentialOptions(devUserId),
     queryFn: ({ signal }) => api.fetchCredentialOptions(signal),
-    enabled: loadCredentialOptions && replica.options === undefined,
+    enabled: restOptions,
   });
 
   /** The last Check usage answers the server stored. Review: the key sits under the
@@ -2645,7 +2647,11 @@ export function useVault(
 
   return {
     isLoading: replica.metadata === ZERO_PENDING
-      || (restCredentials && credentials.isPending && credentials.fetchStatus !== "idle"),
+      || replica.options === ZERO_PENDING
+      || replica.usage === ZERO_PENDING
+      || (restCredentials && credentials.isPending && credentials.fetchStatus !== "idle")
+      || (restOptions && credentialOptions.isPending && credentialOptions.fetchStatus !== "idle")
+      || (restUsage && credentialUsage.isPending && credentialUsage.fetchStatus !== "idle"),
     error: restCredentials ? credentials.error : null,
     endpointsLoading: endpoints.isPending && endpoints.fetchStatus !== "idle",
     endpointsError: (endpoints.error as Error | null) ?? null,

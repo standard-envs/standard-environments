@@ -247,7 +247,9 @@ secret references, display generations and usage versions off the replica. The
 deployment options and safe display facts come from the same settings and
 registry as REST. A disconnected browser or one that cannot parse a replica
 response falls back to REST. When an older writer leaves health pending, the
-page waits for the repair up to the Zero deadline before falling back.
+page waits for the repair up to the Zero deadline before falling back. Settings
+Credentials waits for requested options and saved usage on its initial load,
+including when REST answers after fallback. A ready empty list completes the read.
 
 **Saved key names (2026-11-09).** A saved key's `label` is its address on the gateway
 (`/k/<name>`, `platform-gateway.md`), so `POST` and `PATCH` refuse anything but lowercase letters,

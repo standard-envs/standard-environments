@@ -1,6 +1,7 @@
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import type { CredentialOption } from "@/contracts";
 import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 
@@ -154,6 +155,71 @@ it("holds Vault GETs while Zero is pending and reads REST once when it cannot an
   }
 });
 
+it("waits for requested options when Zero has no credential rows", /** A ready empty credential list does not answer the options feed. */ async () => {
+  installFakeEventSource();
+  zero.credentials.mockReturnValue([]);
+  zero.options.mockReturnValue(ZERO_PENDING);
+  let resolveOptions!: (options: readonly CredentialOption[]) => void;
+  const options = vi.spyOn(api, "fetchCredentialOptions").mockImplementation(/** Delay the fallback response. */ () =>
+    new Promise(/** Expose when the provider list finishes. */ (resolve) => {
+      resolveOptions = resolve;
+    }),
+  );
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+  const { Wrapper, client } = liveWrapper();
+  const vault = renderHook(/** Read credentials and options through the public hook. */ () => useVault("dev-contributor", {
+    credentialOptions: true,
+  }), { wrapper: Wrapper });
+
+  try {
+    expect(vault.result.current.isLoading).toBe(true);
+    expect(vault.result.current.resources.credentialOptions).toEqual([]);
+    expect(options).not.toHaveBeenCalled();
+
+    zero.options.mockReturnValue(undefined);
+    vault.rerender();
+    await waitFor(/** Wait until the REST options request starts. */ () => expect(options).toHaveBeenCalledOnce());
+    expect(vault.result.current.isLoading).toBe(true);
+
+    await act(/** Complete the delayed options request with the deployment's provider. */ async () => {
+      resolveOptions([{ provider: "openai", label: "OpenAI", kinds: ["api_key"], delivery: "env" }]);
+      await Promise.resolve();
+    });
+    await waitFor(/** Wait until the requested provider is visible. */ () => {
+      expect(vault.result.current.resources.credentialOptions).toMatchObject([{ provider: "openai" }]);
+      expect(vault.result.current.isLoading).toBe(false);
+    });
+  } finally {
+    vault.unmount();
+    client.clear();
+  }
+});
+
+it("finishes loading when an empty deployment option list is ready", /** A ready empty options list is a complete answer. */ () => {
+  installFakeEventSource();
+  zero.credentials.mockReturnValue([]);
+  zero.options.mockReturnValue(ZERO_PENDING);
+  vi.spyOn(api, "fetchCredentialOptions").mockResolvedValue([]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+  const { Wrapper, client } = liveWrapper();
+  const vault = renderHook(/** Read the empty Vault through its public hook. */ () => useVault("dev-contributor", {
+    credentialOptions: true,
+  }), { wrapper: Wrapper });
+
+  try {
+    expect(vault.result.current.isLoading).toBe(true);
+    zero.options.mockReturnValue({ id: "deployment", options: [], displayFacts: {} });
+    vault.rerender();
+    expect(vault.result.current.isLoading).toBe(false);
+    expect(vault.result.current.resources.credentialOptions).toEqual([]);
+  } finally {
+    vault.unmount();
+    client.clear();
+  }
+});
+
 it.each([
   ["future credential kind", { kind: "future_kind" }, {}, "metadata"],
   ["invalid balance", { vaultStatedBalance: { amount: 42, on: "2026-12-01" } }, {}, "metadata"],
@@ -176,21 +242,27 @@ it.each([
     id: "deployment", options: [],
     displayFacts: { "openai:api_key": fact, "openai:future_kind": fact }, ...optionsPatch,
   });
-  const credentials = vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
-  const options = vi.spyOn(api, "fetchCredentialOptions").mockResolvedValue([]);
-  const usage = vi.spyOn(api, "fetchStoredCredentialUsage").mockResolvedValue([]);
+  let resolveFallback!: (answer: []) => void;
+  const pendingFallback = new Promise<[]>(/** Keep the selected REST feed pending. */ (resolve) => {
+    resolveFallback = resolve;
+  });
+  const credentials = vi.spyOn(api, "fetchCredentials").mockReturnValue(pendingFallback);
+  const options = vi.spyOn(api, "fetchCredentialOptions").mockReturnValue(pendingFallback);
+  const usage = vi.spyOn(api, "fetchStoredCredentialUsage").mockReturnValue(pendingFallback);
   vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
   const { Wrapper, client } = liveWrapper();
   const vault = renderHook(/** Read every Vault replica feed. */ () => useVault("dev-contributor", {
     credentialOptions: true, credentialUsage: true,
   }), { wrapper: Wrapper });
   try {
-    await waitFor(/** Wait for the affected fallback to settle. */ () => {
+    await waitFor(/** Wait for the affected fallback to start. */ () => {
       expect(credentials).toHaveBeenCalledTimes(fallback === "metadata" ? 1 : 0);
       expect(options).toHaveBeenCalledTimes(fallback === "options" ? 1 : 0);
       expect(usage).toHaveBeenCalledTimes(fallback === "usage" ? 1 : 0);
-      expect(vault.result.current.isLoading).toBe(false);
     });
+    expect(vault.result.current.isLoading).toBe(true);
+    act(/** Deliver the REST answer. */ () => resolveFallback([]));
+    await waitFor(/** Check that every requested feed has settled. */ () => expect(vault.result.current.isLoading).toBe(false));
     expect(vault.result.current.error).toBeNull();
     expect(vault.result.current.credentialUsageError).toBeNull();
   } finally {

@@ -49,6 +49,8 @@ function metadataFromZero(row: ZeroVaultCredential, facts: DisplayFacts): Creden
     kind: row.kind,
     label: row.label,
     hint: row.hint,
+    // Review, shown invalid: the control worker runs credential_display_deadlines,
+    // which writes expiry transitions to this row without an API request.
     health: row.displayHealth,
     usable,
     is_default: row.isDefault,
