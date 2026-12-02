@@ -12,3 +12,10 @@
   status: pass
   method: "Read the note from its front matter through Known gaps. Compared the generator bullet with generate.py start_sh and compose, bundle.toml ready_timeout_sec, sidecar.py publishing the key then authority.pem, and the empty-folder rmdir. The sections before The eval were read; this change does not edit the code they describe."
   details: "start.sh waits on the trust directory under ready_timeout_sec; compose does not wait on the sidecar."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/sta-234-sidecar-ready"
+  at: "2026-12-02T06:52:34.377877Z"
+  kind: reread
+  status: pass
+  method: "Compared the generator bullet's Harbor sentence with generate.py healthcheck_block and bundle.toml opened_timeout_sec. The rest of the note was read at 2026-12-02T06:41:02Z and this edit does not change it."
+  details: "Harbor waits once for /run/opened under opened_timeout_sec (STA-234)."

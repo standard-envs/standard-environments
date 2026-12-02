@@ -348,9 +348,46 @@ def _source_image(ref: str) -> str:
     return f'"{ref}" = "docker.io/library/{name.split(":")[0]}@{digest}"'
 
 
+def healthcheck_block(b: dict[str, Any]) -> str:
+    """Harbor's check on `main`: one blocking directory watch for the file start.sh writes, then one try."""
+    opened = PurePosixPath(b["replay"]["opened"])
+    directory, name = opened.parent.as_posix(), opened.name
+    command = f"""set -eu
+dir={directory}
+name={name}
+out=$(mktemp -u)
+err=$(mktemp -u)
+mkfifo "$out" "$err"
+inotifywait -m -e create -e moved_to --format %f "$dir" >"$out" 2>"$err" &
+pid=$!
+exec 4<"$out" 3<"$err"
+while IFS= read -r line <&3; do
+  case $line in
+    *"Watches established."*) break ;;
+  esac
+done
+if [ ! -f "$dir/$name" ]; then
+  while IFS= read -r line <&4; do
+    [ "$line" = "$name" ] && break
+  done
+fi
+kill "$pid" 2>/dev/null || true
+wait "$pid" 2>/dev/null || true
+rm -f "$out" "$err"
+test -f "$dir/$name"
+"""
+    return f"""# Harbor runs this once before agent setup. The command blocks until start.sh creates the file.
+[environment.healthcheck]
+command = '''
+{command}'''
+timeout_sec = {float(b["opened_timeout_sec"])}
+retries = {b["healthcheck"]["retries"]}
+"""
+
+
 def task_toml(b: dict[str, Any], plugin_: Plugin, case: dict[str, Any], slug: str) -> str:
     """task.toml for one case: one step, its verifier apart and offline, fed by the two collect hooks."""
-    a, h, timeout = b["agent"], b["healthcheck"], plugin_.manifest.agent_timeout_sec
+    a, timeout = b["agent"], plugin_.manifest.agent_timeout_sec
     artifacts = ",\n".join(
         f'  {{ source = "{sidecar.OUT}/{name}", service = "{SERVICE}", destination = "{name}" }}'
         for name in (finish.CALLS, finish.STATE)
@@ -401,12 +438,7 @@ cpus = {a["cpus"]}
 memory_mb = {a["memory_mb"]}
 storage_mb = {a["storage_mb"]}
 
-# start.sh writes this once the opening driver has returned and the agent owns its HOME.
-[environment.healthcheck]
-command = "test -f {b["replay"]["opened"]}"
-interval_sec = {h["interval_sec"]}.0
-retries = {h["retries"]}
-
+{healthcheck_block(b)}
 [[steps]]
 name = "{STEP}"
 

@@ -10,6 +10,9 @@ tasks = ["dependency-bump", "aikido-cross-spawn"]
 # Review (STA-234), not changed: Code rule 11 allows this one-shot deadline. Rule 12's caps are size, count,
 # length or rate. The orchestrator required the named bound; without it the wait would not end.
 ready_timeout_sec = 60
+# Harbor's one-shot bound if start.sh never writes /run/opened (STA-234). The opening driver's
+# duration is not measured; 120 is the old 2×60 probe, now this deadline.
+opened_timeout_sec = 120
 
 [images]
 # The other evals' Python pin, for the sidecar and the verifier.
@@ -46,9 +49,6 @@ start = "/opt/replay/start.sh"
 # Written by start.sh once the opening driver has returned and HOME is the agent's.
 opened = "/run/opened"
 
-# Harbor's check on `main` only. It stops at its first success; the sidecar is not probed.
+# Harbor runs this command once. A non-zero exit fails without sleeping (STA-234).
 [healthcheck]
-interval_sec = 2
-# Review (STA-191), not changed: how long `main`'s opening driver takes is not measured, so whether 120 s fits it is
-# open, as the README's open items say.
-retries = 60
+retries = 1
