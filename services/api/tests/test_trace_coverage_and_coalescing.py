@@ -107,6 +107,10 @@ async def test_concurrent_completed_reads_reuse_committed_cache(
     monkeypatch.setattr(
         trace_metrics, "resolve_trial_artifacts", AsyncMock(return_value=resolved)
     )
+    # STA-170's agent-tree lookup reads the tree's agent name, which the mock lacks.
+    monkeypatch.setattr(
+        trace_metrics, "with_agent_tree", AsyncMock(return_value=(resolved, ()))
+    )
 
     async def store(session, trial_id, revision, document):
         """Writes become visible to other sessions only when the writer commits."""
