@@ -1028,7 +1028,9 @@ def _offline_xls2xlsx_factory():
         and not Path(raw_mod_file).with_name("fontnames.yaml").is_file()
     ):
         # Warm fontnames.yaml before _active_xls_conversion locks writes to temp root.
-        htmlxls2xlsx_mod.FontUtils()
+        # Tolerate read-only site-packages so native BIFF .xls still converts cleanly.
+        with contextlib.suppress(OSError):
+            htmlxls2xlsx_mod.FontUtils()
 
     return xls2xlsx_mod.XLS2XLSX
 

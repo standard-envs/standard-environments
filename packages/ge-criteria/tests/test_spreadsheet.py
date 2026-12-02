@@ -1384,3 +1384,85 @@ def test_validate_staged_xls_tree_refuses_encoded_source_mht_before_conversion(
         _sheets._validate_staged_xls_tree(
             temp_dir, source, temp_dir / "converted.xlsx", "source.xls"
         )
+
+
+def _make_minimal_biff_xls(cell_text: str) -> bytes:
+    """Build a minimal valid OLE2 BIFF8 .xls readable by xlrd."""
+    import struct
+
+    def rec(opcode: int, data: bytes = b"") -> bytes:
+        """Encode one BIFF8 record header and payload."""
+        return struct.pack("<HH", opcode, len(data)) + data
+
+    encoded = cell_text.encode("utf-16-le")
+    ws = bytearray(rec(0x0809, struct.pack("<HHHHII", 0x0600, 0x0010, 0, 0, 0, 0)))
+    ws += rec(0x0204, struct.pack("<HHHHB", 0, 0, 0, len(cell_text), 1) + encoded)
+    ws += rec(0x000A)
+
+    pre = bytearray(rec(0x0809, struct.pack("<HHHHII", 0x0600, 0x0005, 0, 0, 0, 0)))
+    pre += rec(0x0042, struct.pack("<H", 1200))
+    pre += rec(
+        0x003D, struct.pack("<HHHHHH", 0, 0, 0, 0, 0x38, 0) + b"\x01" + b"\x00" * 5
+    )
+    pre += rec(
+        0x0031,
+        struct.pack("<HHHHHBBBB", 200, 0, 0x7FFF, 400, 0, 0, 0, 0, 0)
+        + b"\x05\x00Arial",
+    )
+    pre += rec(0x00E0, struct.pack("<HHHIIHHHHH", 0, 0, 0xFFF5, 0, 0, 0, 0, 0, 0, 0))
+    sheet_name = "Sheet1".encode("utf-16-le")
+    dummy_bs = rec(0x0085, struct.pack("<IBBBB", 0, 0, 0, 6, 1) + sheet_name)
+    wb_end = rec(0x000A)
+    ws_offset = len(pre) + len(dummy_bs) + len(wb_end)
+    bs = rec(0x0085, struct.pack("<IBBBB", ws_offset, 0, 0, 6, 1) + sheet_name)
+    stream = bytes(pre + bs + wb_end + ws)
+
+    pad_len = ((len(stream) + 4095) // 4096) * 4096
+    padded = stream.ljust(pad_len, b"\x00")
+    wb_sectors = pad_len // 512
+    hdr = bytearray(512)
+    hdr[0:8] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+    struct.pack_into("<HHHHHH", hdr, 24, 0x003E, 0x0003, 0xFFFE, 9, 6, 0)
+    struct.pack_into("<IIIIIIiI", hdr, 44, 1, 1, 0, 4096, -2 & 0xFFFFFFFF, 0, -2, 0)
+    struct.pack_into("<I", hdr, 76, 0)
+    for idx in range(1, 109):
+        struct.pack_into("<i", hdr, 76 + 4 * idx, -1)
+    fat = bytearray(b"\xff" * 512)
+    struct.pack_into("<i", fat, 0, -3)
+    struct.pack_into("<i", fat, 4, -2)
+    for sec in range(wb_sectors):
+        nxt = -2 if sec == wb_sectors - 1 else (2 + sec + 1)
+        struct.pack_into("<i", fat, 4 * (2 + sec), nxt)
+    dsec = bytearray(512)
+    root_name = "Root Entry".encode("utf-16-le")
+    dsec[0 : len(root_name)] = root_name
+    struct.pack_into("<HBBiii", dsec, 64, len(root_name) + 2, 5, 1, -1, -1, 1)
+    struct.pack_into("<iI", dsec, 116, -2, 0)
+    wb_name = "Workbook".encode("utf-16-le")
+    dsec[128 : 128 + len(wb_name)] = wb_name
+    struct.pack_into("<HBBiii", dsec, 128 + 64, len(wb_name) + 2, 2, 1, -1, -1, -1)
+    struct.pack_into("<iI", dsec, 128 + 116, 2, pad_len)
+    return bytes(hdr + fat + dsec + padded)
+
+
+def test_native_biff_xls_converts_when_package_dir_is_read_only(tmp_path, monkeypatch):
+    """Native OLE2/BIFF .xls converts even when site-packages is read-only."""
+    import xls2xlsx.htmlxls2xlsx as htmlxls2xlsx_mod
+
+    from ge_criteria import _sheets
+
+    pkg_dir = tmp_path / "ro_pkg"
+    pkg_dir.mkdir()
+    pkg_dir.chmod(0o555)
+    monkeypatch.setattr(htmlxls2xlsx_mod, "__file__", str(pkg_dir / "htmlxls2xlsx.py"))
+    monkeypatch.setattr(htmlxls2xlsx_mod.sys, "platform", "linux")
+    monkeypatch.setenv("XDG_DATA_DIRS", str(tmp_path / "no_fonts"))
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "native.xls").write_bytes(_make_minimal_biff_xls("native-biff"))
+
+    try:
+        assert _sheets.load_grid(ws, "native.xls").rows == [["native-biff"]]
+    finally:
+        pkg_dir.chmod(0o755)
