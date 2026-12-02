@@ -1,0 +1,14 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/community-search-import"
+  at: "2026-12-02T12:20:00.921960Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the Community search paragraphs and searched both notes for search validation and error construction; the change moves error creation to first use and preserves the existing 422 behavior and error identity. Other sections were not re-read."
+  details: "The Community search contract and transport behavior are unchanged; only the time at which its existing validation error is instantiated changes."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/community-search-import"
+  at: "2026-12-02T12:20:00.921960Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the Community search paragraphs and searched both notes for search validation and error construction; the change moves error creation to first use and preserves the existing 422 behavior and error identity. Other sections were not re-read."
+  details: "The Community search contract and transport behavior are unchanged; only the time at which its existing validation error is instantiated changes."
