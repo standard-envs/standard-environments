@@ -608,6 +608,8 @@ Rules that keep it honest:
   `jobs.judge_cost_usd`, so the verifier's calls never count as the agent's.
   A failed or cancelled job with no Harbor result can retain both metered costs.
   Those costs commit before the remaining terminal bookkeeping.
+  If collection fails before ingest and no request was metered, the worker keeps
+  the current terminal transaction so its cancellation history can commit.
   Terminalization retries also retain each available reading when result collection
   or ingest fails. The spend-only row creates no trial or reward evidence and leaves
   result collection open.

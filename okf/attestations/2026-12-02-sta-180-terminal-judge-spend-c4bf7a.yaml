@@ -180,3 +180,10 @@
   status: pass
   method: "Read the recovery, metering and retry ceiling passages against the stored cost-source lookup, retained projection and repeated-ingest mock. Other sections were outside this read."
   details: "Repeated result ingest uses the persisted gateway snapshot source after the first ingest replaces the spend-only marker."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/agent4"
+  at: "2026-12-02T10:37:06.601509Z"
+  kind: reread
+  status: pass
+  method: "Read the terminal history and spend paragraphs against _finish_terminal and the locked worker regression. Other sections were outside this read."
+  details: "Unmetered cancellation keeps the terminal transaction when collection fails before ingest. Partial ingest and metered writes still roll back."

@@ -5067,6 +5067,7 @@ class JobService:
         gateway_usage: GatewayUsage | None = None
         judge_usage: GatewayUsage | None = None
         output_dir: str | ManifestPath | None = None
+        ingest_started = False
         try:
             runner = self._runner_for(job)
             # Each key is read once. The spend log has no completion event for a retry.
@@ -5093,6 +5094,7 @@ class JobService:
                     await session.get(DraftRevisionRun, job.job_id) is None
                 )
             model_identity = _route_model_identity(job.gateway_route)
+            ingest_started = True
             ingested = await ingest_job_result(
                 session,
                 job.job_id,
@@ -5137,13 +5139,18 @@ class JobService:
                     error,
                     missing_result_usage=(gateway_usage, judge_usage),
                 )
-            job_id = job.job_id
-            claimed = await self._commit_missing_result_spend(
-                session, job, gateway_usage, judge_usage
-            )
-            if claimed is None:
-                return PollOutcome(job_id=job_id, status=RunStatus.RUNNING)
-            job = claimed
+            # A collection miss without metered requests has no writes to discard.
+            if ingest_started or any(
+                usage is not None and usage.requests > 0
+                for usage in (gateway_usage, judge_usage)
+            ):
+                job_id = job.job_id
+                claimed = await self._commit_missing_result_spend(
+                    session, job, gateway_usage, judge_usage
+                )
+                if claimed is None:
+                    return PollOutcome(job_id=job_id, status=RunStatus.RUNNING)
+                job = claimed
             await record_job_serving_providers(session, job.job_id, gateway_usage)
         except Exception as exc:  # noqa: BLE001
             if not is_schema_programming_error(exc):
