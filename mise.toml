@@ -1,9 +1,5 @@
-# mise task runner — `mise run <task>` from anywhere in the repo.
-# One task per dev service, each teeing to logs/ (gitignored) exactly like the
-# hand-run commands in .notes/running/note.md did, so the terminal stays live
-# AND the file survives for grepping. Storage/env config comes from .env at
-# the repo root. The local launchers supply the development environment label
-# when the operator has not configured one.
+# mise task runner: one task per dev service, teeing to logs/; storage/env
+# comes from .env, and the launchers set the local label when none is configured.
 #
 # Pinned per repo rule 1 (== or nothing — a range is a standing invitation
 # to a hijacked patch release).
