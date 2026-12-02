@@ -8,7 +8,8 @@ canary = "1484b241-3b69-437c-870b-b684e3d46336"
 tasks = ["dependency-bump", "aikido-cross-spawn"]
 # start.sh's one-shot deadline if the sidecar never renames authority.pem into the trust volume (STA-234).
 # Review (STA-234), not changed: Code rule 11 allows this one-shot deadline. Rule 12's caps are size, count,
-# length or rate. The orchestrator required the named bound; without it the wait would not end.
+# length or rate. The orchestrator required the named bound. The old 2×60 probe waited for /run/opened,
+# which is opened_timeout_sec, not this certificate rename.
 ready_timeout_sec = 60
 # Harbor's one-shot bound if start.sh never writes /run/opened (STA-234). The opening driver's
 # duration is not measured; 120 is the old 2×60 probe, now this deadline.

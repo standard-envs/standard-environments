@@ -252,11 +252,39 @@ def _driver(b: dict[str, Any], name: str) -> str:
     return f"GOOGLE_APPLICATION_CREDENTIALS={key} python {_plugin_in_image(b)}/{(REPLAY / name).relative_to(PLUGIN).as_posix()} --settings {b['replay']['settings']}"
 
 
+def _directory_watch(out: str, err: str) -> str:
+    """Shell that watches directory `$1` until file `$2` is created or moved into it."""
+    return f"""set -eu
+out={out}
+err={err}
+rm -f "$out" "$err"
+mkfifo "$out" "$err"
+inotifywait -m -e create -e moved_to --format %f "$1" >"$out" 2>"$err" &
+pid=$!
+exec 4<"$out" 3<"$err"
+while IFS= read -r line <&3; do
+  case $line in
+    *"Watches established."*) break ;;
+  esac
+done
+if [ ! -f "$1/$2" ]; then
+  while IFS= read -r line <&4; do
+    [ "$line" = "$2" ] && break
+  done
+fi
+kill "$pid" 2>/dev/null || true
+wait "$pid" 2>/dev/null || true
+rm -f "$out" "$err"
+test -f "$1/$2"
+"""
+
+
 def start_sh(b: dict[str, Any]) -> str:
     """`main`'s entrypoint, as root before any agent exists; it waits for the sidecar's rename, then a failed step
     ends the container."""
     a = b["agent"]
     trust, name = sidecar.TRUST, authority.AUTHORITY
+    watch = _directory_watch("/run/trust-watch.out", "/run/trust-watch.err").rstrip("\n")
     return f"""#!/bin/sh
 # harbor-canary GUID {b["canary"]}
 # Trust the world, run the opening driver, hand the agent its HOME, then say `main` is ready.
@@ -265,28 +293,7 @@ trust={trust}
 name={name}
 # The certificate lands by a rename in this directory. Arm the watch, then take the file if it is already there.
 timeout {b["ready_timeout_sec"]} sh -c '
-  set -eu
-  out=/run/trust-watch.out
-  err=/run/trust-watch.err
-  rm -f "$out" "$err"
-  mkfifo "$out" "$err"
-  inotifywait -m -e create -e moved_to --format %f "$1" >"$out" 2>"$err" &
-  pid=$!
-  exec 4<"$out" 3<"$err"
-  while IFS= read -r line <&3; do
-    case $line in
-      *"Watches established."*) break ;;
-    esac
-  done
-  if [ ! -f "$1/$2" ]; then
-    while IFS= read -r line <&4; do
-      [ "$line" = "$2" ] && break
-    done
-  fi
-  kill "$pid" 2>/dev/null || true
-  wait "$pid" 2>/dev/null || true
-  rm -f "$out" "$err"
-  test -f "$1/$2"
+{watch}
 ' sh "$trust" "$name"
 cp "$trust/$name" /usr/local/share/ca-certificates/world-authority.crt
 update-ca-certificates
@@ -353,30 +360,10 @@ def healthcheck_block(b: dict[str, Any]) -> str:
     """Harbor's check on `main`: one blocking directory watch for the file start.sh writes, then one try."""
     opened = PurePosixPath(b["replay"]["opened"])
     directory, name = opened.parent.as_posix(), opened.name
-    command = f"""set -eu
-dir={directory}
-name={name}
-out=/run/opened-watch.out
-err=/run/opened-watch.err
-rm -f "$out" "$err"
-mkfifo "$out" "$err"
-inotifywait -m -e create -e moved_to --format %f "$dir" >"$out" 2>"$err" &
-pid=$!
-exec 4<"$out" 3<"$err"
-while IFS= read -r line <&3; do
-  case $line in
-    *"Watches established."*) break ;;
-  esac
-done
-if [ ! -f "$dir/$name" ]; then
-  while IFS= read -r line <&4; do
-    [ "$line" = "$name" ] && break
-  done
-fi
-kill "$pid" 2>/dev/null || true
-wait "$pid" 2>/dev/null || true
-rm -f "$out" "$err"
-test -f "$dir/$name"
+    watch = _directory_watch("/run/opened-watch.out", "/run/opened-watch.err").rstrip("\n")
+    command = f"""sh -c '
+{watch}
+' sh {directory} {name}
 """
     return f"""# Harbor runs this once before agent setup. The command blocks until start.sh creates the file.
 [environment.healthcheck]
