@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ApiRequestError } from "./client";
 
 import {
   retryTrialGrading,
