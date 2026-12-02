@@ -68,3 +68,10 @@
   status: unknown
   method: "Dependency-only: Searched the named notes for fetchTaskRuns, the task Runs section, all_versions, the version list route and bundled corpus. Checked the outcome and analysis passages that name the task page. No matched passage describes the paging or version join that changed. The notes were not read in full."
   details: "The task page changes which visible rows it fetches. Existing trial outcomes, analysis controls and other reads keep their contracts."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:19:41.467750Z"
+  kind: reread
+  status: pass
+  method: "Read the REST inventory note against its generator and checked the regenerated path row for the task versions read."
+  details: "The existing GET /tasks/{org}/{name}/versions is now a page read through dataset-client.ts."
