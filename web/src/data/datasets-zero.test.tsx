@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import type { ZeroDatasetPublication } from "@/lib/zero-reads";
 import * as datasetApi from "./dataset-client";
-import { useDataset, useDatasets } from "./hooks";
+import { queryKeys, useDataset, useDatasets } from "./hooks";
 
 const replica = vi.hoisted(/** Hold mutable mocked Zero answers for list and detail hooks. */ () => ({
   list: undefined as unknown,
@@ -75,19 +75,19 @@ function makeWrapper() {
   return { client, Wrapper };
 }
 
-beforeEach(() => {
+beforeEach(/** Reset controlled replica state before each test. */ () => {
   replica.list = undefined;
   replica.detail = undefined;
   replica.listEnabled = [];
   replica.detailCalls = [];
 });
 
-afterEach(() => {
+afterEach(/** Restore spies after each test. */ () => {
   vi.restoreAllMocks();
 });
 
-describe("useDatasets over Zero", () => {
-  it("renders current Library cards ordered by shared count, source date nulls last, and name with 0 REST calls", () => {
+describe("useDatasets over Zero", /** Cover Library card reads over Zero and REST fallback. */ () => {
+  it("renders current Library cards ordered by shared count, source date nulls last, and name with 0 REST calls", /** Verify Zero ordering, historical filtering, and live count updates. */ () => {
     replica.list = [
       zeroPublication({
         datasetId: UNDATED_ID,
@@ -164,10 +164,27 @@ describe("useDatasets over Zero", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("treats a completed empty Zero list as an answer and waits while ZERO_PENDING without calling REST", () => {
+  it("treats a completed empty Zero list as an answer and waits while ZERO_PENDING without calling REST", /** Verify ZERO_PENDING masks cached REST data and empty Zero answers cleanly. */ () => {
     replica.list = ZERO_PENDING;
     const fetch = vi.spyOn(datasetApi, "fetchDatasets");
-    const { Wrapper } = makeWrapper();
+    const { client, Wrapper } = makeWrapper();
+    client.setQueryData<datasetApi.DatasetCollection>([...queryKeys.datasets("dev-contributor"), {}], {
+      items: [{
+        id: AGENCY_ID,
+        org: "gair",
+        name: "gair/agencybench",
+        version: "1.0",
+        taskCount: 30,
+        scoredRunCount: 4,
+        matchingTaskCount: null,
+        licenseExpression: "MIT",
+        sourceRevision: "v1.0",
+        description: null,
+        sourcePublishedAt: null,
+        derived: false,
+      }],
+      total: 1,
+    });
 
     const hook = renderHook(/** Wait on pending replica. */ () => useDatasets("dev-contributor"), { wrapper: Wrapper });
     expect(hook.result.current.isPending).toBe(true);
@@ -181,7 +198,7 @@ describe("useDatasets over Zero", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("uses REST for filtered Library queries and when Zero cannot answer", async () => {
+  it("uses REST for filtered Library queries and when Zero cannot answer", /** Verify REST fallback for filtered reads and unavailable replica. */ async () => {
     replica.list = [zeroPublication()];
     const restCollection: datasetApi.DatasetCollection = {
       items: [{
@@ -217,7 +234,7 @@ describe("useDatasets over Zero", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
-  it("reads REST with public counts for signed-out visitors even when Zero is healthy", async () => {
+  it("reads REST with public counts for signed-out visitors even when Zero is healthy", /** Verify signed-out visitors bypass Zero and receive REST public counts. */ async () => {
     replica.list = [zeroPublication({ signedInScoredRunCount: 42 })];
     const publicCollection: datasetApi.DatasetCollection = {
       items: [{
@@ -248,8 +265,8 @@ describe("useDatasets over Zero", () => {
   });
 });
 
-describe("useDataset over Zero", () => {
-  it("renders canonical header and provenance from Zero with 0 REST calls, including historical publications", () => {
+describe("useDataset over Zero", /** Cover canonical benchmark detail header reads over Zero and REST fallback. */ () => {
+  it("renders canonical header and provenance from Zero with 0 REST calls, including historical publications", /** Verify full Zero provenance mapping for a historical publication UUID. */ () => {
     replica.detail = zeroPublication({ datasetId: OLD_APEX_ID, isCurrent: false, signedInScoredRunCount: 7 });
     const fetch = vi.spyOn(datasetApi, "fetchDataset");
     const { Wrapper } = makeWrapper();
@@ -286,7 +303,7 @@ describe("useDataset over Zero", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("waits on ZERO_PENDING, falls back to REST on missing row or missing dataset join, and keeps signed-out visitors on REST", async () => {
+  it("waits on ZERO_PENDING, falls back to REST on missing row or missing dataset join, and keeps signed-out visitors on REST", /** Verify ZERO_PENDING masks cached REST detail and missing rows fall back cleanly. */ async () => {
     replica.detail = ZERO_PENDING;
     const restDetail: datasetApi.DatasetDetail = {
       id: APEX_ID,
@@ -316,10 +333,12 @@ describe("useDataset over Zero", () => {
       },
     };
     const fetch = vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(restDetail);
-    const { Wrapper } = makeWrapper();
+    const { client, Wrapper } = makeWrapper();
+    client.setQueryData<datasetApi.DatasetDetail>(queryKeys.dataset(APEX_ID, "dev-contributor"), restDetail);
 
     const hook = renderHook(/** Wait while replica connects. */ () => useDataset(APEX_ID, "dev-contributor"), { wrapper: Wrapper });
     expect(hook.result.current.isPending).toBe(true);
+    expect(hook.result.current.data).toBeUndefined();
     expect(fetch).not.toHaveBeenCalled();
 
     // Missing related dataset falls back to REST instead of rendering blank org/taskCount.

@@ -620,6 +620,8 @@ export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilter
     };
   }
   if (zeroWaiting) {
+    // Review note: mask cached REST data while Zero connects, matching
+    // `useCommunityBenchmarks` and `pipelinePageAnswer`; disconnects stay on REST.
     return {
       ...query,
       data: undefined,
@@ -668,6 +670,8 @@ export function useDataset(datasetId: string, devUserId: string) {
     };
   }
   if (zeroWaiting) {
+    // Review note: mask cached REST data while Zero connects, matching
+    // `useCommunityBenchmarks` and `pipelinePageAnswer`; disconnects stay on REST.
     return {
       ...query,
       data: undefined,

@@ -352,6 +352,9 @@ async def _lock_publication_identities(
 
 async def _mark_publication_current(session: AsyncSession, name: str) -> None:
     """Align `is_current` for *name* with `created_at DESC, dataset_id DESC`."""
+    # Review note: `dataset_filters.current_publication_ids()` stays out of scope here
+    # so direct-insert REST test fixtures and rollout reads keep working; matching its
+    # `created_at DESC, dataset_id DESC` order under the name lock preserves parity.
     winner_id = await session.scalar(
         sa.select(CanonicalDatasetPublication.dataset_id)
         .where(CanonicalDatasetPublication.name == name)

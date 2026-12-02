@@ -48,7 +48,7 @@ function requireScalar(ast: QueryAST, column: string, op: string, value: unknown
   );
 }
 
-test('datasets.list filters to current publications, joins datasets, and rejects unauthenticated or deactivated viewers', async () => {
+test('datasets.list filters to current publications, joins datasets, and rejects unauthenticated or deactivated viewers', /** Assert AST predicates and auth guards on `datasets.list`. */ async () => {
   const response = await handleRequest(request('datasets.list', {}));
   assert.equal(response.status, 200);
   const ast: QueryAST = (await response.json()).queries[0].ast;
@@ -64,7 +64,7 @@ test('datasets.list filters to current publications, joins datasets, and rejects
   assert.equal((await handleRequest(request('datasets.list', {}, TOKEN), access([]))).status, 401);
 });
 
-test('datasets.get reads any publication by lowercased dataset_id without filtering is_current and joins datasets', async () => {
+test('datasets.get reads any publication by lowercased dataset_id without filtering is_current and joins datasets', /** Assert AST predicates and auth guards on `datasets.get`. */ async () => {
   const response = await handleRequest(request('datasets.get', {datasetId: DATASET_ID.toUpperCase()}));
   assert.equal(response.status, 200);
   const ast: QueryAST = (await response.json()).queries[0].ast;
