@@ -23,6 +23,7 @@ from ge_api.db.tables import (
 from ge_api.services import (
     cli_run_import,
     dataset_reads,
+    fork_run_returns,
     publication_ranking,
     review,
     score_projection,
@@ -653,3 +654,48 @@ def test_publication_triggers_and_backfill_sql_match_contract() -> None:
         "refresh_publication_run_counts(session, dataset_ids=[dataset.dataset_id])"
         in publish_src
     )
+
+
+@pytest.mark.asyncio
+async def test_fork_return_removal_queues_both_parent_and_fork_families() -> None:
+    """undo_return and revalidate_returns queue both parent and removed fork family."""
+    fork_id = uuid4()
+    found = SimpleNamespace(parent_org="bench", parent_name="parent-task")
+    fork_task = SimpleNamespace(org="user-org", name="fork-task")
+
+    undo_added: list[object] = []
+    undo_session = SimpleNamespace(
+        get=AsyncMock(side_effect=[found, fork_task]),
+        delete=AsyncMock(),
+        add=undo_added.append,
+    )
+    await fork_run_returns.undo_return(
+        undo_session,  # type: ignore[arg-type]
+        fork_id,
+    )
+    assert [
+        (r.task_org, r.task_name)
+        for r in undo_added
+        if isinstance(r, ScoreRefreshQueue)
+    ] == [("bench", "parent-task"), ("user-org", "fork-task")]
+
+    reval_added: list[object] = []
+    deleted_row = SimpleNamespace(
+        fork_task_id=fork_id, parent_org="bench", parent_name="parent-task"
+    )
+    reval_session = SimpleNamespace(
+        execute=AsyncMock(
+            side_effect=[_Rows([deleted_row]), _Rows([("user-org", "fork-task")])]
+        ),
+        add=reval_added.append,
+    )
+    removed = await fork_run_returns.revalidate_returns(
+        reval_session,  # type: ignore[arg-type]
+        [fork_id],
+    )
+    assert removed == {fork_id}
+    assert [
+        (r.task_org, r.task_name)
+        for r in reval_added
+        if isinstance(r, ScoreRefreshQueue)
+    ] == [("bench", "parent-task"), ("user-org", "fork-task")]
