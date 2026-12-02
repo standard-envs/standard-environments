@@ -193,6 +193,8 @@ BATCH_JOB_FAILED = "batch_job_failed"
 #: A grader under limits lowered to its measured peak that was OOM-killed, timed out
 #: or went unwatched: its grade is not kept and its output regrades.
 GRADER_LOWERED_LIMIT_FAILURE = "grader_lowered_limit_failure"
+#: An agent phase whose trial records a failed artifact copy no grader can replay.
+ARTIFACT_COLLECTION_FAILED = "artifact_collection_failed"
 #: A capacity expiry while the group's own decision was globally paced (180):
 #: the worker's KTD11 blanket non-retryable rule carves out this one reason.
 CAPACITY_UNAVAILABLE_QUOTA_PACED = "capacity_unavailable_quota_paced"
@@ -4175,6 +4177,10 @@ class GcpBatchRunner:
                 typed, RunStatus.FAILED, f"batch job in unexpected state {view.state}"
             )
 
+        if typed.settled_at_agent and typed.terminal_status is not None:
+            # A re-poll reads back how the agent phase settled the job: as agent-only,
+            # the checks below skip the lost copy and would turn its failure to success.
+            return self._settled(typed)
         done = await self._done(typed, typed.phase)
         if done is None:
             return await self._terminal(
@@ -4219,6 +4225,20 @@ class GcpBatchRunner:
                 # agent's own records, with Harbor's exception, are the job's result.
                 typed = typed.model_copy(update={"settled_at_agent": True})
                 return await self._terminal(typed, RunStatus.SUCCEEDED, None)
+            if _collection_lost_every_gradable_trial(record.usage):
+                # Harbor's regrade refuses a record whose copy failed, so the agent
+                # phase fails and settles the job: ingest stores its trials unscored.
+                typed = _with_record(typed, record.model_copy(update={"state": FAILED}))
+                # No older worker reads this handle while this one runs: a release stops
+                # each worker before starting the next (`ge-release.sh`).
+                typed = typed.model_copy(update={"settled_at_agent": True})
+                return await self._terminal(
+                    typed,
+                    RunStatus.FAILED,
+                    "artifact collection failed in the agent phase (a full boot disk "
+                    "or a copy error; see the trial's artifacts manifest)",
+                    failure=(BatchPhase.AGENT.value, ARTIFACT_COLLECTION_FAILED, False),
+                )
             typed = await self._release(typed, BatchPhase.AGENT)
             typed = await self._advance_to_grader(typed)
             await self._write_handle(typed)
@@ -4752,6 +4772,15 @@ def _no_agent_output(usage: PhaseUsage | None) -> bool:
     if usage is None or not usage.trials:
         return False
     return usage.trials_without_agent_output == usage.trials
+
+
+def _collection_lost_every_gradable_trial(usage: PhaseUsage | None) -> bool:
+    """Whether a trial lost its artifact copy and every other one recorded no agent
+    output, so a grader could score none; a packed job's partial loss is graded."""
+    if usage is None or not usage.trials_with_failed_collection:
+        return False
+    lost = usage.trials_with_failed_collection + usage.trials_without_agent_output
+    return lost == usage.trials
 
 
 def _limits_env(typed: GcpBatchHandle) -> dict[str, str]:

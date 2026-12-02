@@ -14,7 +14,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
-from ge_core.harbor.regrade_policy import agent_outputs_recorded
+from ge_core.harbor.regrade_policy import agent_outputs_recorded, collection_failed
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +47,9 @@ class PhaseUsage(BaseModel):
     #: recording no agent output, by the rule Regrade applies.
     trials: int | None = None
     trials_without_agent_output: int = 0
+    #: Agent-phase trials whose record Harbor's regrade refuses (`collection_failed`):
+    #: a missing or unreadable manifest, or a failed copy; 0 in a grader phase.
+    trials_with_failed_collection: int = 0
     disk_used_gib: int | None = None
     disk_total_gib: int | None = None
     #: The container limits trials ran under; None is the task's declaration.
@@ -113,6 +116,30 @@ def agent_output_counts(job_output: Path) -> tuple[int, int]:
                 recorded
             )
     return trials, without
+
+
+def failed_collection_count(job_output: Path) -> int:
+    """Trials under Harbor's *job_output* whose agent finished without an exception but
+    whose artifacts Harbor's regrade refuses (`collection_failed`; 3a9217b9)."""
+    found = 0
+    for result in job_output.glob("*/result.json"):
+        with contextlib.suppress(OSError, ValueError):
+            recorded = json.loads(result.read_text())
+            if not isinstance(recorded, Mapping) or not agent_outputs_recorded(
+                recorded
+            ):
+                continue
+            steps = recorded.get("step_results")
+            units = [recorded, *(steps if isinstance(steps, list) else [])]
+            # Harbor collects from a dead container after a trial's own exception too.
+            # Review finding shown invalid: only the split agent phase reads this count
+            # (`_collection_lost_every_gradable_trial`), and that phase runs with its
+            # verifier disabled (`_agent_config`), so no verifier exception reaches it.
+            crashed = any(
+                isinstance(u, Mapping) and u.get("exception_info") for u in units
+            )
+            found += not crashed and collection_failed(result.parent)
+    return found
 
 
 async def _output(args: list[str]) -> str:

@@ -35,8 +35,9 @@ class AttemptOutcome(StrEnum):
     NEVER_STARTED = "never_started"
 
 
-#: Bumped whenever a row below changes; every close stores the version it used.
-PAYER_RULE_VERSION = "2026-11-03.1"
+#: Bumped whenever a row or reason set below changes; every close stores the version
+#: it used.
+PAYER_RULE_VERSION = "2026-12-02.1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +95,10 @@ PLATFORM_FAILURE_REASONS = frozenset(
     }
 )
 
+#: Reasons the user pays for whatever their kind, since the run's own work can cause
+#: them: an agent that fills /app also fails `artifact_collection_failed` (STA-170).
+USER_PAID_REASONS = frozenset({"artifact_collection_failed"})
+
 _BY_REASON = {row.reason: row.payer for row in PAYER_ROWS}
 
 
@@ -117,6 +122,8 @@ def payer_for(outcome: AttemptOutcome, failure_reason: str | None = None) -> Pay
         return OUTCOME_PAYERS[outcome]
     if failure_reason in PLATFORM_FAILURE_REASONS:
         return Payer.PLATFORM
+    if failure_reason in USER_PAID_REASONS:
+        return Payer.USER
     kind = failure_kind(failure_reason)
     # Not shown to be the platform's: the user pays, per the payer rule.
     return _BY_REASON[kind] if kind is not None else Payer.USER

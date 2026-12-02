@@ -1,0 +1,86 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-170-collection-failure"
+  at: "2026-12-02T21:05:56.134469Z"
+  kind: reread
+  status: unknown
+  method: "Read the new 'A failed artifact collection fails the agent phase' section and the 'no agent output' section above it against gcp_batch_runner.py (the agent-phase branch after _no_agent_output, ARTIFACT_COLLECTION_FAILED), usage.py (PhaseUsage.trials_with_failed_collection, failed_collection_count), regrade_policy.collection_failed, retry_policy's artifact_collection_failed row and metering/payer.py's PLATFORM_FAILURE row; Harbor's artifact_handler._collect_artifact and regrade.py's failed-row refusal at pin 03c7a8d5. The rest of the note was not re-read."
+  details: "New section: an agent phase whose trial records a failed artifact copy fails the job at stage agent with artifact_collection_failed (platform_failure, operator retry only), places no grader, and its compute is the platform's.\nRetraction: Retracted: this stamp said the platform pays; payer.py now keeps the user as payer."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-170-collection-failure"
+  at: "2026-12-02T21:11:06.258017Z"
+  kind: reread
+  status: pass
+  method: "Read the 'A failed artifact collection fails the agent phase' section against gcp_batch_runner.py (the agent-phase branch after _no_agent_output, ARTIFACT_COLLECTION_FAILED), usage.py (trials_with_failed_collection, failed_collection_count), regrade_policy.collection_failed, retry_policy's artifact_collection_failed row, and metering/payer.py (USER_PAID_REASONS checked before the kind's payer; failure_class); Harbor's artifact_handler._collect_artifact and regrade.py's failed-row refusal at pin 03c7a8d5. The rest of the note was not re-read."
+  details: "New section: an agent phase whose trial records a failed artifact copy fails the job at stage agent with artifact_collection_failed (platform_failure kind, operator retry only), places no grader, counts as a system failure, and its compute stays the user's (USER_PAID_REASONS)."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-170-collection-failure"
+  at: "2026-12-02T21:11:26.624750Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Who pays' section against metering/payer.py (payer_for: PLATFORM_FAILURE_REASONS, then USER_PAID_REASONS, then the kind's payer row; failure_class) and retry_policy's artifact_collection_failed row. The rest of the note was not re-read."
+  details: "Who pays: USER_PAID_REASONS keeps the user as payer for artifact_collection_failed although its kind is platform_failure; failure_class still counts it as system."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-170-collection-failure"
+  at: "2026-12-02T21:13:24.345287Z"
+  kind: reread
+  status: pass
+  method: "Read the Run setup Who pays passage against run-setup.json's attempt table and metering/payer.py (OUTCOME_PAYERS, PAYER_ROWS, PLATFORM_FAILURE_REASONS, USER_PAID_REASONS), and the retry-and-rerun-collection-failed block. The rest of the note was not re-read."
+  details: "Who pays: the attempt table also follows USER_PAID_REASONS; artifact_collection_failed is the user's in Run setup and in Retry and rerun."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-170-collection-failure"
+  at: "2026-12-02T21:15:34.224530Z"
+  kind: reread
+  status: pass
+  method: "Read the RETRY_POLICY_REGISTRY passage against retry_policy.py's rows and the GCP Batch bucket usage.json passage against usage.py (PhaseUsage) and gcp_batch_runner.py's agent branch. The rest of the note was not re-read."
+  details: "Registry: artifact_collection_failed (agent, PLATFORM_FAILURE, operator retry only, user pays). usage.json: its failed-collection count fails the job at the agent stage."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-170-collection-failure"
+  at: "2026-12-02T21:15:35.825881Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for usage.json, PhaseUsage, RETRY_POLICY_REGISTRY, platform_failure and collection: only worker-loop names the registry, generically, and live-events' hits are DB-collection loading. None describes the new usage field or registry row. The notes were not re-read in full."
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/sta-170-collection-failure"
+  at: "2026-12-02T21:15:35.825881Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for usage.json, PhaseUsage, RETRY_POLICY_REGISTRY, platform_failure and collection: only worker-loop names the registry, generically, and live-events' hits are DB-collection loading. None describes the new usage field or registry row. The notes were not re-read in full."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/sta-170-collection-failure"
+  at: "2026-12-02T21:15:35.825881Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for usage.json, PhaseUsage, RETRY_POLICY_REGISTRY, platform_failure and collection: only worker-loop names the registry, generically, and live-events' hits are DB-collection loading. None describes the new usage field or registry row. The notes were not re-read in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-170-collection-failure"
+  at: "2026-12-02T21:15:35.825881Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for usage.json, PhaseUsage, RETRY_POLICY_REGISTRY, platform_failure and collection: only worker-loop names the registry, generically, and live-events' hits are DB-collection loading. None describes the new usage field or registry row. The notes were not re-read in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-170-collection-failure"
+  at: "2026-12-02T21:15:35.825881Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for usage.json, PhaseUsage, RETRY_POLICY_REGISTRY, platform_failure and collection: only worker-loop names the registry, generically, and live-events' hits are DB-collection loading. None describes the new usage field or registry row. The notes were not re-read in full."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-170-collection-failure"
+  at: "2026-12-02T21:25:49.853523Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'A failed artifact collection fails the agent phase' section after the review fixes against usage.failed_collection_count (agent output and no exception at top or in a step), regrade_policy.collection_failed (per-unit manifest, missing or unreadable refuses, latest row keyed by service, source and destination), gcp_batch_runner._collection_lost_every_gradable_trial, and Harbor's regrade read_artifact_manifest and _artifact_coverage_problems and Trial.run's _recover_outputs at pin 03c7a8d5. The rest of the note was not re-read."
+  details: "The count now covers only trials whose agent finished without an exception, also counts a missing or unreadable manifest, and keys rows as Harbor does; the job fails at the agent stage only when no trial is left for a grader, so a packed job's partial loss is still graded."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-170-collection-failure"
+  at: "2026-12-02T21:25:51.485969Z"
+  kind: reread
+  status: pass
+  method: "Re-read the ticket-445 'automatic scheduler keeps the registry' paragraph against retry_policy.py's RETRY_POLICY_REGISTRY (the one PLATFORM_FAILURE row, automatic=False). The rest of the note was not re-read."
+  details: "PLATFORM_FAILURE now has one registry row, artifact_collection_failed, which is not automatic, so the automatic scheduler still never selects it."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "claude/sta-170-collection-failure"
+  at: "2026-12-02T21:29:26.532918Z"
+  kind: reread
+  status: pass
+  method: "Read the Context and Decision sections (Phase 1 agent VM, Phase 2 grader VM, batch attestation) against gcp_batch_runner.py's agent-phase branch after this PR: the two-VM split, credential isolation and Phase 1's declared-artifact collection are unchanged; the PR only stops before Phase 2, failing at the agent stage, when every trial lost its artifact copy or recorded no agent output. The Consequences section was not re-read."
+  details: "No body change: the decision is unchanged; a split job whose agent phase lost every gradable trial's files now fails at the agent stage instead of placing a grader VM."

@@ -92,6 +92,8 @@ from ge_core.gcp_batch.testing import (
     image_labels,
 )
 from ge_core.gcp_batch.usage import PhaseUsage
+from ge_core.harbor.batch_evidence import inspect_batch_runs
+from ge_core.harbor.evidence import FilesystemEvidence
 from ge_core.models.market import CredentialSource
 from ge_core.ports.runner import (
     LaunchRecord,
@@ -100,6 +102,7 @@ from ge_core.ports.runner import (
     RuntimeState,
     SettledPlacement,
 )
+from ge_core.retry_policy import retry_policy_row
 from ge_core.runner_bootstrap import CODE_STORE_ENV, CODE_WHEELS_ENV
 from ge_core.runner_code import CodeBundleUnavailable, CodeWheel, RunnerCode
 from ge_core.runner_contract import (
@@ -1196,12 +1199,74 @@ async def test_an_agent_phase_with_no_agent_output_settles_without_a_grader(
 @pytest.mark.parametrize(
     "usage",
     [
+        PhaseUsage(trials=1, trials_with_failed_collection=1),
+        PhaseUsage(
+            trials=2, trials_without_agent_output=1, trials_with_failed_collection=1
+        ),
+    ],
+    ids=["the-one-trial", "every-trial-lost-or-outputless"],
+)
+async def test_an_agent_phase_whose_collection_failed_ends_as_a_platform_failure(
+    tmp_path: Path, usage: PhaseUsage
+) -> None:
+    """Every trial lost its copy (full disk, 3a9217b9) or had no output: the job fails
+    at the agent phase with no grader, and ingest reads its agent tree for each page."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.named.write(
+        usage_object(spec.job_id, BatchPhase.AGENT), usage.model_dump_json().encode()
+    )
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+
+    assert handle.status is RunStatus.FAILED
+    assert (
+        handle.failure_stage,
+        handle.failure_reason,
+        handle.failure_retryable,
+    ) == ("agent", "artifact_collection_failed", False)
+    assert (await h.runner.collect(handle))["phase"] == "agent"
+    typed = _typed(handle)
+    assert typed.settled_at_agent
+    assert typed.grader is None
+    assert len(h.batch.requests) == 1
+    assert handle.output_dir == h.runner.job_dir(spec.job_id) / "agent" / "jobs" / str(
+        spec.job_id
+    )
+    assert (await h.runner.status(handle)).status is RunStatus.FAILED
+    assert len(h.batch.requests) == 1
+    trial_id = uuid4()
+    evidence = inspect_batch_runs(
+        await h.runner.phase_tree(handle),
+        expected_platform_job_id=spec.job_id,
+        trial_ids=[trial_id],
+    )
+    assert evidence[trial_id] == FilesystemEvidence(
+        "invalid", "batch_phase_not_succeeded", False
+    )
+    row = retry_policy_row("artifact_collection_failed", "agent")
+    assert row is not None and not row.automatic
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
         None,
         PhaseUsage(),
         PhaseUsage(trials=0),
         PhaseUsage(trials=2, trials_without_agent_output=1),
+        PhaseUsage(trials=4, trials_with_failed_collection=1),
     ],
-    ids=["no-usage-json", "vm-without-the-count", "no-trials", "one-trial-of-two"],
+    ids=[
+        "no-usage-json",
+        "vm-without-the-count",
+        "no-trials",
+        "one-trial-of-two",
+        "one-lost-copy-of-four",
+    ],
 )
 async def test_an_agent_phase_without_that_count_hands_off_to_a_grader(
     tmp_path: Path, usage: PhaseUsage | None

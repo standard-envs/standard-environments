@@ -14,6 +14,13 @@ it("reads a stored reason code as its sentence", () => {
     );
   });
 
+  /** Without its registry row, this code would read as the unrecognized reason below. */
+it("names an agent phase whose files could not be copied off its machine", () => {
+    expect(failureReasonSentence("artifact_collection_failed")).toBe(
+      "The agent finished, but its files could not be copied off its machine, so no grader could score them.",
+    );
+  });
+
   /** An unknown reason still says the run failed. */
 it("still says the run failed for a code the registry does not hold", () => {
     expect(failureReasonSentence("a_new_code")).toBe(

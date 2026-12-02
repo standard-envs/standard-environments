@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from pathlib import PurePosixPath
 from typing import Any
 
+from harbor.constants import MAIN_SERVICE_NAME
 from harbor.models.task.config import TaskConfig
 
 from ge_core.harbor.attempt_outcome import (
@@ -233,6 +235,35 @@ def artifact_manifests[P: TaskPath](trial_dir: P) -> dict[str, P]:
         if name and manifest.is_file():
             found[f"steps/{name}/artifacts/manifest.json"] = manifest
     return found
+
+
+def collection_failed(trial_dir: TaskPath) -> bool:
+    """True when Harbor's regrade would refuse a unit's artifacts: its manifest is
+    missing or unreadable, or a copy's latest row (by service and source) failed."""
+    # Rows without `provenance` still count: Harbor's regrade reads every row whatever
+    # its provenance, so dropping them would no longer predict the refusal.
+    for unit in recorded_units(trial_dir).values():
+        try:
+            rows = json.loads((unit / "artifacts" / "manifest.json").read_bytes())
+        except (OSError, ValueError):
+            return True
+        if not isinstance(rows, list) or not all(isinstance(r, Mapping) for r in rows):
+            return True
+        # Review finding shown invalid: Harbor's regrade groups rows by service and
+        # source, then takes the latest row at each declared destination (regrade.py's
+        # `_artifact_coverage_problems`), so a later `ok` at one destination never
+        # clears a `failed` one at another destination the task also declares.
+        latest = {
+            (
+                row.get("service") or MAIN_SERVICE_NAME,
+                str(row.get("source", "")).rstrip("/"),
+                row.get("destination"),
+            ): row.get("status")
+            for row in rows
+        }
+        if "failed" in latest.values():
+            return True
+    return False
 
 
 def recorded_state_paths(payload: Mapping[str, Any]) -> tuple[str, ...]:

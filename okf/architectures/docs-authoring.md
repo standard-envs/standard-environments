@@ -155,8 +155,9 @@ Run setup's Who pays section (issue #1658, second slice) is a cost table (model 
 credential, on the owner's keys and on a self-hosted server, GCP Batch and Local Docker compute, plugin runs and
 Task QA chats), a table of who pays for an attempt, and The owner's keys with the words each surface shows for
 them. The owner's keys paragraph says a provider list taken from the gateway reflects
-the models configured there. The attempt table follows `OUTCOME_PAYERS`, `PAYER_ROWS` and `PLATFORM_FAILURE_REASONS`
-(`ge_core/metering/payer.py`). The section also says nothing is charged for compute yet and only the owner reads amounts. Run setup's Harness
+the models configured there. The attempt table follows `OUTCOME_PAYERS`, `PAYER_ROWS`, `PLATFORM_FAILURE_REASONS` and
+`USER_PAID_REASONS` (`ge_core/metering/payer.py`): its platform-failure row names `artifact_collection_failed`
+as the user's (STA-170), and Retry and rerun's paragraph on that reason says the same. The section also says nothing is charged for compute yet and only the owner reads amounts. Run setup's Harness
 options section (under Agent, #2361) says the controls come from the pinned harness, that a gateway route offers only
 reasoning effort, and that Grok Build's `context window` takes a whole number of tokens and needs a picked model. Its table
 lists each pinned harness's other user-facing options and values as `user_facing_launch_options` returns them at the pin;

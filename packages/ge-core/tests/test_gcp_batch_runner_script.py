@@ -64,9 +64,10 @@ def _fake_harbor(
     exit_code: int = 0,
     trial_exception: str | None = None,
     agent_ran: bool = True,
+    manifest_rows: list[dict[str, object]] | None = None,
 ) -> Path:
-    """Writes a Harbor job dir under `jobs_dir/job_name` with *trial_exception* in
-    `exception_info` and `agent_result` omitted when *agent_ran* is False."""
+    """Writes a Harbor job dir under `jobs_dir/job_name`: *trial_exception* in its
+    `exception_info`, no `agent_result` unless *agent_ran*, and *manifest_rows*."""
     agent_result = {"n_input_tokens": 10, "n_output_tokens": 2} if agent_ran else None
     exception = (
         {
@@ -91,6 +92,9 @@ def _fake_harbor(
                 trial = job_dir / f"trial-{{n}}"
                 (trial / "agent").mkdir(parents=True)
                 (trial / "artifacts").mkdir()
+                rows = {manifest_rows!r}
+                if rows is not None:
+                    (trial / "artifacts" / "manifest.json").write_text(json.dumps(rows))
                 trial_id = f"00000000-0000-0000-0000-{{n:012d}}"
                 (trial / "result.json").write_text(
                     json.dumps({{"id": trial_id, "exception_info": {exception!r},
@@ -533,6 +537,104 @@ async def test_usage_counts_the_trials_that_recorded_no_agent_output(
         await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
     )
     assert (usage.trials, usage.trials_without_agent_output) == (1, without)
+
+
+def _manifest_row(status: str) -> dict[str, object]:
+    """One `/app` row as Harbor's `ArtifactManifest.to_json_data` writes it."""
+    return {
+        "source": "/app",
+        "destination": "artifacts/app",
+        "type": "directory",
+        "status": status,
+        "service": None,
+        "exclude": ["node_modules", "__pycache__"],
+        "provenance": 1,
+    }
+
+
+@pytest.mark.parametrize(
+    ("statuses", "failed"),
+    [(["ok"], 0), (["failed"], 1), (["failed", "ok"], 0), (["ok", "failed"], 1)],
+)
+async def test_usage_counts_the_trials_whose_artifact_collection_failed(
+    tmp_path: Path, statuses: list[str], failed: int
+) -> None:
+    """A failed collection (a full boot disk, trial 3a9217b9) leaves Harbor's phase
+    succeeded; usage.json counts the trial by each destination's latest row."""
+    harbor = _fake_harbor(
+        tmp_path, manifest_rows=[_manifest_row(status) for status in statuses]
+    )
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    done = await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        collect_image_digests=lambda _dir, _refs: {},
+        usage=_Sampled(),
+    )
+    assert done.status is RunStatus.SUCCEEDED
+    usage = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
+    )
+    assert (usage.trials, usage.trials_with_failed_collection) == (1, failed)
+
+
+async def test_a_grader_phase_does_not_count_failed_collections(tmp_path: Path) -> None:
+    """Only the agent phase's transition reads the count, so a grader phase never walks
+    its trials' manifests for it, even when one records a failed copy."""
+    harbor = _fake_harbor(tmp_path, manifest_rows=[_manifest_row("failed")])
+    named, trees, task_cas, agent = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    agent_done = await run_phase(
+        job_id=agent.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work-agent",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        collect_image_digests=lambda _dir, _refs: {},
+    )
+    grader = PhaseManifest(
+        job_id=agent.job_id,
+        phase=BatchPhase.GRADER,
+        harbor_job_config={
+            "tasks": list(agent.harbor_job_config["tasks"]),
+            "source_jobs": [
+                {"action": "regrade", "type": "local", "path": SOURCE_PATH_PLACEHOLDER}
+            ],
+        },
+        task_archive_digests=agent.task_archive_digests,
+        task_cas=agent.task_cas,
+        tree_cas=agent.tree_cas,
+        source_output_digest=agent_done.output_digest,
+    )
+    await named.write(
+        manifest_object(grader.job_id, BatchPhase.GRADER),
+        grader.model_dump_json().encode(),
+    )
+    done = await run_phase(
+        job_id=grader.job_id,
+        phase=BatchPhase.GRADER,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work-grader",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        collect_image_digests=lambda _dir, _refs: {},
+        usage=_Sampled(),
+    )
+    assert done.status is RunStatus.SUCCEEDED
+    usage = PhaseUsage.model_validate_json(
+        await named.read(usage_object(grader.job_id, BatchPhase.GRADER))
+    )
+    assert (usage.trials, usage.trials_with_failed_collection) == (1, 0)
 
 
 async def test_grader_without_source_digest_is_a_setup_error(tmp_path: Path) -> None:
