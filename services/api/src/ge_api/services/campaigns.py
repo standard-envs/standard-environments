@@ -2244,9 +2244,7 @@ async def _may_end(
     return await _alone_in(session, campaign, principal)
 
 
-def someone_else_in(
-    campaign_id: sa.ColumnElement[Any], started_by: sa.ColumnElement[Any]
-) -> sa.ColumnElement[bool]:
+def someone_else_in(campaign_id: Any, started_by: Any) -> sa.ColumnElement[bool]:
     """A group or claim by anyone but the starter; a converted round's carried tile is
     nobody's join, so the board and the recount share this one rule."""
     return sa.or_(
@@ -2331,7 +2329,7 @@ async def store_campaign_viewer(
     statement = insert(CampaignViewer).values(**values)
     # Two joins of one user can each hold only their own new group, so merge the
     # stored set with this write's set instead of replacing it.
-    merged_groups = sa.literal_column(
+    merged_groups: sa.ColumnElement[Any] = sa.literal_column(
         "(SELECT jsonb_agg(DISTINCT value) "
         "FROM jsonb_array_elements_text("
         "campaign_viewers.group_ids || excluded.group_ids) AS value)"
