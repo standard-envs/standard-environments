@@ -151,9 +151,8 @@ def _lineage(
     judge_key: bool = True,
     cost_source: CostMeasurementSource | None = None,
 ) -> Any:
-    """A session whose lineage read yields (cost, judge cost, estimate, judge share,
-    attempt, judge selector), each job's route holding a judge-only key or not and its
-    cost recorded from one source."""
+    """A lineage read of (cost, judge cost, estimate, share, attempt, selector) rows,
+    each route keyed to a judge or not and each cost from one source."""
     keyed = tuple((*row, judge_key, cost_source) for row in rows)
     return SimpleNamespace(
         execute=AsyncMock(return_value=SimpleNamespace(tuples=lambda: keyed))

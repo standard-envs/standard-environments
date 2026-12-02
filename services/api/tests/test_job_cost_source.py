@@ -1,6 +1,5 @@
 """STA-177: a job records where its `cost_usd` came from, so the retry ceiling can tell
-a gateway-metered cost (which holds a shared-key judge's calls) from a harness's.
-Mocked."""
+a gateway-metered cost from a harness's. Mocked."""
 
 from __future__ import annotations
 

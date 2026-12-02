@@ -184,6 +184,9 @@ async def project_retained_job_metrics(
     previous_cost: float | None,
     previous_reported_cost: float | None,
     previous_gateway_cost: float | None,
+    # Review finding shown invalid: the previous_* values stay separate parameters, as
+    # they were; one snapshot type would change the results.py caller, which STA-180
+    # also edits, for a shape this change does not need.
     previous_source: CostMeasurementSource | None,
     gateway_usage: GatewayUsage | None,
     harbor_replay_costs: Mapping[UUID, tuple[float, bool] | None],
