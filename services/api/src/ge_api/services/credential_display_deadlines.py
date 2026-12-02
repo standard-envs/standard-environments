@@ -71,6 +71,8 @@ async def advance_credential_displays(
     """Repair due rows and, on startup, answers affected by a support change."""
     due = UserCredential.display_next_at <= now
     if reconcile_support:
+        # Changes to health rules such as the warning window must also mark
+        # affected rows due in their migration to refresh stored deadlines.
         due = sa.or_(due, _support_changed(now))
     credential_ids = await session.scalars(
         sa.select(UserCredential.credential_id)

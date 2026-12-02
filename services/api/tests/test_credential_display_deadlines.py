@@ -6,9 +6,10 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.evaluator import _EvaluatorCompiler
 
-from ge_api.db.tables import UserCredential
+from ge_api.db.tables import User, UserCredential
 from ge_api.services import credential_display_deadlines as displays
 from ge_api.services.worker_wakes import WorkerWakes
 from ge_core.credentials import oauth_refresh
@@ -17,6 +18,7 @@ from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
 )
+from ge_core.ports.identity import Role
 
 EXPIRY = datetime(2026, 12, 4, tzinfo=UTC)
 WARNING = EXPIRY - timedelta(days=1)
@@ -57,6 +59,43 @@ async def test_dated_key_warns_then_expires_without_a_read() -> None:
     )
     assert credential.display_next_at is None
     assert session.commit.await_count == 2
+
+
+@pytest.mark.anyio
+async def test_deadline_pass_persists_transitions_in_postgresql(
+    session: AsyncSession,
+) -> None:
+    """Run the locked ORM query and reload both writes from the migrated schema."""
+    credential = dated_key()
+    credential_id = credential.credential_id
+    user_id = f"deadline-{credential_id}"
+    session.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+    await session.flush()
+    credential.user_id = user_id
+    credential.secret_ref = f"synthetic:{credential_id}"
+    credential.fingerprint = str(credential_id)
+    credential.hint = "test"
+    session.add(credential)
+    await session.commit()
+    session.expunge_all()
+
+    await displays.advance_credential_displays(session, now=WARNING)
+    session.expunge_all()
+    warning = await session.get(UserCredential, credential_id)
+    assert warning is not None
+    assert warning.display_health is CredentialHealth.EXPIRING_SOON
+    assert warning.display_unusable_reason is None
+    assert warning.display_next_at == EXPIRY
+
+    await displays.advance_credential_displays(session, now=EXPIRY)
+    session.expunge_all()
+    expired = await session.get(UserCredential, credential_id)
+    assert expired is not None
+    assert expired.display_health is CredentialHealth.EXPIRED
+    assert (expired.display_unusable_reason or "").startswith(
+        "credential 'dated key' expired at 2026-12-04T00:00:00+00:00; re-register it"
+    )
+    assert expired.display_next_at is None
 
 
 @pytest.mark.parametrize(
