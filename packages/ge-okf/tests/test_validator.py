@@ -1294,6 +1294,30 @@ def test_gitignored_check_probes_git_once_when_it_cannot_use_the_repo(
     assert len(calls) == 2
 
 
+def test_gitignored_check_isolates_one_refused_path_in_few_probes(
+    tmp_path, monkeypatch
+):
+    """One path git refuses costs a handful of probes, not one per candidate."""
+    candidates = [f"d/{index:03d}.md" for index in range(64)]
+    ignored_paths = {"d/002.md"}
+    probes = []
+
+    def fake_check_ignore(root, paths):
+        """Refuse any batch holding d/031.md; otherwise report the ignored paths."""
+        probes.append(list(paths))
+        if "d/031.md" in paths:
+            return None
+        return {path for path in paths if path in ignored_paths}
+
+    monkeypatch.setattr(validator_module, "_check_ignore", fake_check_ignore)
+    monkeypatch.setattr(validator_module, "_in_git_checkout", lambda root: True)
+
+    ignored = validator_module._git_ignored_paths(tmp_path, candidates)
+
+    assert ignored == {"d/002.md"}
+    assert len(probes) <= 20
+
+
 def test_gitignore_spelling_judges_the_in_repo_candidate_the_resolver_reads(tmp_path):
     """Judge the in-repository spelling even when a sibling outside the repo exists."""
     repo = tmp_path / "repo"

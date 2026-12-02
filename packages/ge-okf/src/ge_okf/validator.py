@@ -135,12 +135,20 @@ def _git_ignored_paths(root: Path, paths: Iterable[str]) -> set[str]:
         if not _in_git_checkout(root):
             return set()
         # One path git cannot judge (beyond a symlink) fails the whole batch.
-        ignored: set[str] = set()
-        for path in candidates:
-            ignored |= _check_ignore(root, [path]) or set()
-        return ignored
+        return _judge_by_halves(root, candidates)
     except OSError:
         return set()
+
+
+def _judge_by_halves(root: Path, candidates: list[str]) -> set[str]:
+    """Ignored paths among candidates, halving any batch git refuses."""
+    batch = _check_ignore(root, candidates)
+    if batch is not None or len(candidates) == 1:
+        return batch or set()
+    middle = len(candidates) // 2
+    return _judge_by_halves(root, candidates[:middle]) | _judge_by_halves(
+        root, candidates[middle:]
+    )
 
 
 class OKFValidator:
