@@ -133,15 +133,17 @@ including when an older browser cannot parse a replica payload. A null health
 answer gets time to repair before the credential read falls back. Roster reads
 use REST.
 
-`vault.endpoints` (STA-248) reads the token owner's endpoint display rows
-oldest first. Revocation removes the endpoint from the active list and leaves it
-visible to its owner under **Show revoked**. REST and the stored rows use the
-same model and endpoint display fields. The publication carries whether an upstream key is configured. Connector
-and upstream key references stay in the endpoint source tables. A heartbeat
-that leaves the relay connected updates only its source row. The display row
-changes when the relay connects, disconnects or is revoked. Probe and model
-edits wake the projection worker. A partial index selects its dirty rows without
-scanning clean endpoint history. The first endpoint list waits for its display
+`vault.endpoints` (STA-248) reads the token owner's live endpoint display rows
+oldest first. The source transaction deletes the published display when an
+endpoint is revoked. **Show revoked** makes one explicit owner-authorized REST
+GET and shows the history count after the answer. The regular list has no
+history GET. REST and the stored rows share the display serializer. The
+publication carries the upstream-key presence flag. Connector and upstream-key
+references stay in the source tables. A heartbeat that leaves the relay
+connected updates only its source row. Connect and lapse transitions write the
+display's liveness fields. Probe and model edits wake the projection worker.
+A partial index lets it find dirty rows among the live displays. The first
+endpoint list waits for its display
 rows to build. A new endpoint still building leaves the ready list and connector
 form mounted. On disconnect, the last answer for the owner stays visible while
 a fresh REST read runs. Zero authorization withdrawal or REST access refusal

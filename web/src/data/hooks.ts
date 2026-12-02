@@ -2517,6 +2517,15 @@ export function useVault(
     return () => { active = false; };
   }, [endpointKey, endpointResetting, endpointBoundary, queryClient]);
 
+  const endpointRefusal = endpoints.error instanceof api.ApiRequestError && refusedAccess(endpoints.error) ? endpoints.error : undefined;
+  const endpointHistoryScope = useMemo(/** History requests belong to the current verified owner and authority. */ () => ({
+    owner: devUserId, authority: endpointRevokedAt ?? endpointRefusal, requests: new Set<AbortController>(),
+  }), [devUserId, endpointRevokedAt, endpointRefusal]);
+  useEffect(/** Cancel only in-flight history requests; StrictMode cleanup leaves later clicks usable. */ () => () => {
+    for (const controller of endpointHistoryScope.requests) controller.abort();
+    endpointHistoryScope.requests.clear();
+  }, [endpointHistoryScope]);
+
   const invalidatePrivateMetadata = useCallback(
     () =>
       Promise.all([
@@ -2577,6 +2586,17 @@ export function useVault(
       "credentials.refreshCatalog": async () => api.refreshCredentialCatalog(),
       // The upstream key in a draft is write-only, so no useMutation here
       // either — see the credential note above.
+      "endpoints.listRevoked": async () => {
+        const controller = new AbortController();
+        endpointHistoryScope.requests.add(controller);
+        try {
+          const rows = await api.fetchEndpoints(controller.signal, true);
+          controller.signal.throwIfAborted();
+          return rows.filter(/** REST authenticates the owner; history contains only revoked rows. */ (row) => !!row.revokedAt);
+        } finally {
+          endpointHistoryScope.requests.delete(controller);
+        }
+      },
       "endpoints.create": async (draft: EndpointDraft) => {
         const created = await api.createEndpoint(draft);
         await invalidatePrivateMetadata();
@@ -2654,7 +2674,7 @@ export function useVault(
         return progress;
       },
     }),
-    [credentialKey, devUserId, invalidatePrivateMetadata, queryClient],
+    [credentialKey, devUserId, endpointHistoryScope, invalidatePrivateMetadata, queryClient],
   );
 
   const credentialData = Array.isArray(replica.metadata) ? replica.metadata : credentials.data;

@@ -20,6 +20,7 @@ export const selfHostedServersManifest = defineModule({
   configSchema: selfHostedServersConfigSchema,
   requires: ["endpoints", "agentRoster"],
   writes: [
+    "endpoints.listRevoked",
     "endpoints.create",
     "endpoints.revoke",
     "endpoints.update",

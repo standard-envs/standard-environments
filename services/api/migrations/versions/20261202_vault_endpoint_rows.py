@@ -107,6 +107,10 @@ def upgrade() -> None:
         LANGUAGE plpgsql AS $$
         DECLARE dirty boolean;
         BEGIN
+            IF NEW.revoked_at IS NOT NULL THEN
+                DELETE FROM vault_endpoint_rows WHERE endpoint_id = NEW.endpoint_id;
+                RETURN NEW;
+            END IF;
             IF TG_OP = 'INSERT' THEN
                 dirty := true;
             ELSE
@@ -184,6 +188,7 @@ def upgrade() -> None:
                 ELSE last_seen_at END,
             gen_random_uuid()
         FROM model_endpoints
+        WHERE revoked_at IS NULL
     """)
 
 

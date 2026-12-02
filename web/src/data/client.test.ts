@@ -3352,9 +3352,17 @@ describe("self-hosted endpoints (ticket 144)", () => {
       },
     ]);
     expect(fetch).toHaveBeenCalledWith(
-      apiUrl("/settings/endpoints?include_revoked=true"),
+      apiUrl("/settings/endpoints?include_revoked=false"),
       expect.objectContaining({ method: "GET" }),
     );
+  });
+
+  it("requests endpoint history only when explicitly included", /** Preserve the existing history route as an opt-in read. */ async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response("[]", { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+    await client.fetchEndpoints(undefined, true);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledWith(apiUrl("/settings/endpoints?include_revoked=true"), expect.objectContaining({ method: "GET" }));
   });
 
   it("degrades a status added server-side instead of failing the list", async () => {

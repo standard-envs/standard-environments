@@ -157,6 +157,8 @@ export interface ActionMap {
   /** Resolves to the connector bundle (shown once); `undefined` when the
    *  host no-oped the write. */
   "endpoints.create": (draft: EndpointDraft) => Promise<EndpointCreated | undefined>;
+  /** Read revoked history only when requested; undefined is a host that omitted the action. */
+  "endpoints.listRevoked": () => Promise<readonly ModelEndpoint[] | undefined>;
   "endpoints.revoke": (endpointId: string) => Promise<void>;
   "endpoints.update": (endpointId: string, patch: EndpointPatch) => Promise<void>;
   "endpoints.refresh": (endpointId: string) => Promise<void>;
@@ -244,6 +246,7 @@ export const ACTION_CAPABILITY: Readonly<
   "credentials.refreshCatalog": "isAdmin",
   // Same reasoning as credentials: an endpoint has no owner but the caller.
   "endpoints.create": null,
+  "endpoints.listRevoked": null,
   "endpoints.revoke": null,
   "endpoints.update": null,
   "endpoints.refresh": null,

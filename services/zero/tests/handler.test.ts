@@ -370,6 +370,7 @@ test('vault queries use the token account and refuse a caller-supplied owner', /
   requireScalar(asts[1], 'id', '=', 'deployment');
   assert.equal(asts[2].table, 'vault_endpoint_rows');
   requireScalar(asts[2], 'user_id', '=', ACCOUNT);
+  requireScalar(asts[2], 'revoked_at', 'IS', null);
   for (const name of ['vault.credentials', 'vault.options', 'vault.endpoints']) {
     assert.equal((await handleRequest(request(name, {userId: 'someone-else'}), unread)).status, 400);
     assert.equal((await handleRequest(request(name, {}, ''))).status, 401);

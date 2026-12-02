@@ -685,7 +685,7 @@ it("waits for credential health repair, falls back at the deadline and accepts r
 });
 
 
-it.each([null, 1_800_000_000_000])("bounds the initial endpoint display wait, including revoked history=%s, and follows live updates", /** Exercise the real endpoint hook without a network cache. */ async (revokedAt) => {
+it("bounds the initial live endpoint display wait and follows live updates", /** Exercise the real endpoint hook without a network cache. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
   /** Expose each endpoint hook answer. */
@@ -698,7 +698,7 @@ it.each([null, 1_800_000_000_000])("bounds the initial endpoint display wait, in
     await waitFor(/** Wait for the endpoint subscription. */ () => expect(sync.listeners).toHaveLength(1));
     expect(sync.queries[0]).toEqual({ vaultEndpoints: {} });
     vi.useFakeTimers();
-    act(/** Initial JSON is built after the source transaction. */ () => sync.listeners[0]([{ endpointId: "one", userId: "alice", revokedAt, display: null }], "complete"));
+    act(/** Initial JSON is built after the source transaction. */ () => sync.listeners[0]([{ endpointId: "one", userId: "alice", revokedAt: null, display: null }], "complete"));
     expect(screen.getByTestId("vault-endpoints")).toHaveTextContent("pending");
     act(/** The shared one-shot deadline selects REST. */ () => vi.advanceTimersByTime(ZERO_WAIT_DEADLINE_MS));
     expect(screen.getByTestId("vault-endpoints")).toHaveTextContent("rest");

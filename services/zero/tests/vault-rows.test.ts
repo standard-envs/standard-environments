@@ -46,13 +46,14 @@ test('vault options select the deployment singleton for either authenticated vie
 });
 
 
-test('vault endpoints include the verified owner’s revoked history in oldest-first order', /** Pin owner isolation and history parity in real ZQL. */ async () => {
+test('vault endpoints require the verified owner and live rows in oldest-first order', /** Pin owner isolation and live-only delivery in real ZQL. */ async () => {
   for (const userId of ['alice', 'bob']) {
     const ast = await queryAST('vault.endpoints', userId);
     assert.equal(ast.table, 'vault_endpoint_rows');
-    assert.deepEqual(ast.where, {
-      type: 'simple', op: '=', left: {type: 'column', name: 'user_id'}, right: {type: 'literal', value: userId},
-    });
+    assert.deepEqual(ast.where, {type: 'and', conditions: [
+      {type: 'simple', op: 'IS', left: {type: 'column', name: 'revoked_at'}, right: {type: 'literal', value: null}},
+      {type: 'simple', op: '=', left: {type: 'column', name: 'user_id'}, right: {type: 'literal', value: userId}},
+    ]});
     assert.deepEqual(ast.orderBy, [['created_at', 'asc'], ['endpoint_id', 'asc']]);
     assert.equal(ast.limit, undefined);
   }

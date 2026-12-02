@@ -40,6 +40,7 @@ import type { SelfHostedServersConfig } from "./manifest";
 type Props = ModuleProps<
   SelfHostedServersConfig,
   "endpoints" | "agentRoster",
+  | "endpoints.listRevoked"
   | "endpoints.create"
   | "endpoints.revoke"
   | "endpoints.update"
@@ -65,13 +66,34 @@ export default function SelfHostedServers({
   actions,
 }: Props) {
   const [adding, setAdding] = useState(false);
-  const [showRevoked, setShowRevoked] = useState(false);
+  const loadHistory = actions["endpoints.listRevoked"];
+  const [history, setHistory] = useState<{ load: typeof loadHistory; rows?: readonly ModelEndpoint[]; error?: string }>();
+  const currentHistory = history?.load === loadHistory ? history : undefined;
+  if (history && !currentHistory) setHistory(undefined);
+  const showRevoked = !!currentHistory && !currentHistory.error;
+  const historyLoading = showRevoked && currentHistory.rows === undefined;
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useState<{ key: string; message: string } | null>(null);
 
   const live = data.endpoints.filter((endpoint) => !endpoint.revokedAt);
-  const revoked = data.endpoints.filter((endpoint) => endpoint.revokedAt);
-  const shown = showRevoked ? data.endpoints : live;
+  const revoked = currentHistory?.rows ?? [];
+  const shown = showRevoked ? [...live, ...revoked].sort(/** Preserve the inventory's oldest-first order across both feeds. */
+    (left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt) || left.id.localeCompare(right.id)) : live;
+  const displayedError = currentHistory?.error ?? error?.message;
+
+  /** Request history only on an explicit show click and reject late results from an old scope. */
+  async function toggleHistory() {
+    if (showRevoked) { setHistory(undefined); return; }
+    setHistory({ load: loadHistory });
+    try {
+      const rows = await loadHistory();
+      setHistory(/** Only this request's owner and authority may receive its rows. */ (current) =>
+        current?.load === loadHistory ? { load: loadHistory, rows: rows ?? [] } : current);
+    } catch (caught) {
+      setHistory(/** Old-owner failures cannot change the current inventory. */ (current) =>
+        current?.load === loadHistory ? { load: loadHistory, error: caught instanceof Error ? caught.message : "History could not be read." } : current);
+    }
+  }
   const provenHarnesses = data.agentRoster
     .filter((agent) => agent.routing.selfHostedSmokeProven)
     .map((agent) => agent.name);
@@ -104,16 +126,15 @@ export default function SelfHostedServers({
         <span className="section-label">Self-hosted servers</span>
         <Chip>{live.length}</Chip>
         <div className="flex-1" />
-        {revoked.length > 0 ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-pressed={showRevoked}
-            onClick={() => setShowRevoked((v) => !v)}
-          >
-            {showRevoked ? "Hide revoked" : `Show revoked (${revoked.length})`}
-          </Button>
-        ) : null}
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-pressed={showRevoked}
+          disabled={historyLoading}
+          onClick={() => void toggleHistory()}
+        >
+          {historyLoading ? "Loading revoked…" : showRevoked ? `Hide revoked (${revoked.length})` : "Show revoked"}
+        </Button>
         {config.allowAdd ? (
           <Button
             variant={adding ? "ghost" : "primary"}
@@ -143,12 +164,12 @@ export default function SelfHostedServers({
         />
       ) : null}
 
-      {error ? (
+      {displayedError ? (
         <p
           role="alert"
           className="mx-3 mt-2.5 whitespace-pre-wrap rounded-[var(--radius)] border border-err bg-err-dim px-3 py-2.5 text-[12.5px] font-medium leading-relaxed text-err"
         >
-          {error.message}
+          {displayedError}
         </p>
       ) : null}
 

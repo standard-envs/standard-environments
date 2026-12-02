@@ -2309,10 +2309,10 @@ async function endpointResponse(response: Response): Promise<unknown> {
 
 export async function fetchEndpoints(
   signal?: AbortSignal,
+  includeRevoked = false,
 ): Promise<readonly ModelEndpoint[]> {
-  // Revoked rows stay in the list; the module decides whether to show them.
   const response = await fetch(
-    `${API_BASE_URL}/settings/endpoints?include_revoked=true`,
+    `${API_BASE_URL}/settings/endpoints?include_revoked=${includeRevoked}`,
     { method: "GET", signal },
   );
   return z

@@ -283,29 +283,42 @@ async def test_rebuild_cas_preserves_newer_changes_and_deletion(
     )
 
 
-async def test_revoked_source_keeps_safe_display_for_owner_history() -> None:
-    """Build the authorized historical row even when it begins as a stub."""
+async def test_revoked_source_race_skips_display_and_continues_live_rebuild() -> None:
+    """Skip a source revoked after the dirty scan and publish the next live row."""
     from unittest.mock import AsyncMock, Mock
     from uuid import uuid4
 
+    from ge_api.services.endpoint_reads import endpoint_read
     from ge_api.services.vault_endpoint_rows import rebuild_endpoint_displays
 
     row = endpoint()
     row.revoked_at = row.created_at
     row.status = EndpointStatus.REVOKED
+    live = endpoint()
+    live.endpoint_id, live.label = UUID(int=2), "Live"
     session = AsyncMock()
-    session.execute.side_effect = [
-        Mock(all=Mock(return_value=[(row.endpoint_id, uuid4())])),
-        Mock(),
-    ]
-    session.scalar.return_value = row
+    session.execute.return_value = Mock(
+        all=Mock(
+            return_value=[
+                (row.endpoint_id, uuid4()),
+                (live.endpoint_id, uuid4()),
+            ]
+        )
+    )
+    session.scalar.side_effect = [row, live]
     await rebuild_endpoint_displays(session)
-    update = session.execute.await_args_list[-1].args[0]
-    params = update.compile().params
-    assert params["display"]["label"] == "Server"
-    assert params["display"]["has_upstream_key"] is True
-    assert "canary" not in str(params["display"])
-    assert params["dirty_version"] is None
+    writes = [
+        call.args[0].compile().params
+        for call in session.execute.await_args_list
+        if call.args[0].is_update
+    ]
+    assert [write["endpoint_id_1"] for write in writes] == [live.endpoint_id]
+    assert writes[0]["display"]["label"] == "Live"
+    assert writes[0]["dirty_version"] is None
+    history = endpoint_read(row)
+    assert history.endpoint_id == row.endpoint_id
+    assert history.status is EndpointStatus.REVOKED
+    assert history.label == "Server"
 
 
 @pytest.fixture
@@ -370,7 +383,9 @@ def test_migration_stubs_and_trigger_dependency_contract(migration_upgrade) -> N
         operations.execute.call_args.args[0]
     )
     assert "gen_random_uuid()" in str(operations.execute.call_args.args[0])
-    assert "FROM model_endpoints" in str(operations.execute.call_args.args[0])
+    assert "FROM model_endpoints WHERE revoked_at IS NULL" in " ".join(
+        str(operations.execute.call_args.args[0]).split()
+    )
 
 
 async def test_event_worker_drains_on_start_reconnect_and_event_without_timer(
@@ -502,6 +517,11 @@ def assert_parent_dirty_wake_sql(sql: str) -> None:
     parent = sql.split("CREATE FUNCTION vault_endpoint_changed()", 1)[1].split(
         "CREATE FUNCTION vault_endpoint_child_changed()", 1
     )[0]
+    assert (
+        "BEGIN IF NEW.revoked_at IS NOT NULL THEN DELETE FROM vault_endpoint_rows "
+        "WHERE endpoint_id = NEW.endpoint_id; RETURN NEW; END IF; IF TG_OP" in parent
+    )
+    assert "DELETE FROM model_endpoints" not in parent
     assert "IF TG_OP = 'INSERT' THEN dirty := true;" in parent
     changed = parent.split("ELSE dirty := ", 1)[1].split("; END IF;", 1)[0]
     for field in (

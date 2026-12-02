@@ -119,7 +119,7 @@ export function useVaultReplica(userId: string, loadOptions: boolean, loadUsage:
     if (!Array.isArray(endpointRows)) return endpointRows === ZERO_PENDING ? ZERO_PENDING : undefined;
     const answers: ModelEndpoint[] = [];
     for (const row of endpointRows) {
-      if (row.userId !== userId) continue;
+      if (row.userId !== userId || row.revokedAt !== null) continue;
       if (!row.display || typeof row.display !== "object" || Array.isArray(row.display)) return undefined;
       const parsed = endpointWireSchema.safeParse({
         ...row.display,

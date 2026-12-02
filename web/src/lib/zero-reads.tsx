@@ -454,8 +454,8 @@ export function useZeroVaultEndpoints(userId: string) {
   const zero = useContext(ZeroReadContext);
   const rows = useZeroRows(userId, openVaultEndpoints, pickVaultEndpoint, !!userId,
     { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "vault.endpoints" });
-  const repairing = Array.isArray(rows) && rows.some(/** Any owner row, including revoked history, can need its initial display build. */
-    (row) => row.userId === userId && row.display === null);
+  const repairing = Array.isArray(rows) && rows.some(/** A live owner row can need its initial display build. */
+    (row) => row.userId === userId && row.revokedAt === null && row.display === null);
   const [answered, setAnswered] = useState<{ zero: Zero<Schema> | undefined; userId: string }>();
   const sameOwner = answered?.zero === zero && answered?.userId === userId;
   // Review, shown invalid: this flag records a prior complete answer. React applies

@@ -314,7 +314,7 @@ it("keeps REST validation failures in the Vault error state after replica fallba
 });
 
 
-it("reads owner endpoint history and applies probe, relay lapse and revoke updates without endpoint GETs", /** Exercise the public Vault hook with an authoritative endpoint feed. */ async () => {
+it("reads owner live endpoints and applies probe, relay lapse and revoke updates without endpoint GETs", /** Exercise the public Vault hook with an authoritative endpoint feed. */ async () => {
   installFakeEventSource();
   zero.credentials.mockReturnValue([]);
   zero.options.mockReturnValue(undefined);
@@ -353,12 +353,9 @@ it("reads owner endpoint history and applies probe, relay lapse and revoke updat
     expect(vault.result.current.resources.endpoints).toMatchObject([{
       probeReason: "probe failed", status: "disconnected", lastSeenAt: "2026-12-02T00:01:00.000Z", models: [],
     }]);
-    const revoked = { ...row, status: "revoked", revokedAt: Date.parse("2026-12-02T00:02:00Z") };
-    zero.endpoints.mockReturnValue([{ ...revoked, userId: "former-owner" }, revoked]);
+    zero.endpoints.mockReturnValue([]);
     vault.rerender();
-    expect(vault.result.current.resources.endpoints).toMatchObject([{
-      id: row.endpointId, status: "revoked", revokedAt: "2026-12-02T00:02:00.000Z",
-    }]);
+    expect(vault.result.current.resources.endpoints).toEqual([]);
     expect(endpoints).not.toHaveBeenCalled();
   } finally {
     vault.unmount();
@@ -514,7 +511,7 @@ it.each([false, true])("replaces a pre-withdrawal endpoint request even with cac
 });
 
 
-it.each(["rest", "authority", "owner"] as const)("keeps Zero's revoked endpoint through disconnect until %s settles", /** A stale REST cache cannot resurrect a revoked endpoint or reset the ready page. */ async (next) => {
+it.each(["rest", "authority", "owner"] as const)("keeps Zero's removed endpoint absent through disconnect until %s settles", /** A stale REST cache cannot resurrect a removed endpoint or reset the ready page. */ async (next) => {
   installFakeEventSource();
   zero.credentials.mockReturnValue([]);
   zero.options.mockReturnValue(undefined);
@@ -537,18 +534,18 @@ it.each(["rest", "authority", "owner"] as const)("keeps Zero's revoked endpoint 
     wrapper: Wrapper, initialProps: { userId: "dev-contributor" },
   });
   try {
-    zero.endpoints.mockReturnValue([{ ...ownerEndpoint, status: "revoked", revokedAt: Date.parse("2026-12-02T00:02:00Z") }]);
+    zero.endpoints.mockReturnValue([]);
     vault.rerender({ userId: "dev-contributor" });
-    expect(vault.result.current.resources.endpoints).toMatchObject([{ status: "revoked" }]);
+    expect(vault.result.current.resources.endpoints).toEqual([]);
     expect(endpoints).not.toHaveBeenCalled();
     zero.endpoints.mockReturnValue(undefined);
     vault.rerender({ userId: "dev-contributor" });
-    expect(vault.result.current.resources.endpoints).toMatchObject([{ status: "revoked" }]);
+    expect(vault.result.current.resources.endpoints).toEqual([]);
     expect(vault.result.current.endpointsLoading).toBe(false);
     await waitFor(/** Disconnect requires one fresh read even if the old REST cache was fresh. */ () => expect(requests).toHaveLength(1));
     if (next === "rest") {
-      await act(/** A fresh REST response replaces the held Zero answer. */ async () => requests[0].resolve([{ ...oldRows[0], label: "FRESH REVOKED ENDPOINT", status: "revoked", revokedAt: "2026-12-02T00:02:00Z" }]));
-      await waitFor(/** Render the completed fallback without a loading transition. */ () => expect(vault.result.current.resources.endpoints).toMatchObject([{ label: "FRESH REVOKED ENDPOINT" }]));
+      await act(/** A fresh REST response replaces the held Zero answer. */ async () => requests[0].resolve([]));
+      await waitFor(/** Render the completed fallback without a loading transition. */ () => expect(vault.result.current.resources.endpoints).toEqual([]));
       expect(vault.result.current.endpointsLoading).toBe(false);
       expect(loading).not.toContain(true);
     } else {
@@ -646,4 +643,60 @@ it.each([false, true])("keeps the latest authorized answer on a network failure;
     vault.unmount();
     client.clear();
   }
+});
+
+
+it("reads revoked endpoint history only through the explicit Vault action", /** A ready live answer never triggers its optional history GET. */ async () => {
+  installFakeEventSource();
+  zero.credentials.mockReturnValue([]);
+  zero.options.mockReturnValue(undefined);
+  zero.endpoints.mockReturnValue([ownerEndpoint]);
+  const active: ModelEndpoint = { id: ownerEndpoint.endpointId, label: "live", access: "relay", hasUpstreamKey: false,
+    anthropicDialect: false, status: "connected", createdAt: "2026-12-02T00:00:00Z", models: [] };
+  const revoked = { ...active, id: "old", label: "revoked", status: "revoked" as const, revokedAt: "2026-12-02T00:02:00Z" };
+  const read = vi.spyOn(api, "fetchEndpoints").mockResolvedValue([active, revoked]);
+  const { Wrapper, client } = liveWrapper();
+  const vault = renderHook(/** Replay root StrictMode effects as the development app does. */ () => useVault("dev-contributor"), {
+    wrapper: Wrapper, reactStrictMode: true,
+  });
+  try {
+    expect(read).not.toHaveBeenCalled();
+    let history: readonly ModelEndpoint[] | undefined;
+    await act(/** The Show revoked control invokes this action. */ async () => { history = await vault.result.current.actions["endpoints.listRevoked"]?.(); });
+    expect(read).toHaveBeenCalledOnce();
+    expect(read).toHaveBeenCalledWith(expect.any(AbortSignal), true);
+    expect(history).toEqual([revoked]);
+    expect(vault.result.current.resources.endpoints).toMatchObject([{ label: "workstation" }]);
+    expect(vault.result.current.endpointsLoading).toBe(false);
+  } finally { vault.unmount(); client.clear(); }
+});
+
+
+it.each(["owner", "authority"] as const)("cancels an explicit history read on %s changes", /** An old optional history request cannot deliver rows after its authorization scope ends. */ async (boundary) => {
+  installFakeEventSource();
+  zero.credentials.mockReturnValue([]);
+  zero.options.mockReturnValue(undefined);
+  zero.endpoints.mockReturnValue([ownerEndpoint]);
+  let finish!: (rows: readonly ModelEndpoint[]) => void;
+  let historySignal: AbortSignal | undefined;
+  const read = vi.spyOn(api, "fetchEndpoints").mockImplementation(/** Only the explicit history request waits. */ (signal, includeRevoked) => {
+    if (!includeRevoked) return Promise.resolve([]);
+    historySignal = signal;
+    return new Promise(/** Permit a late response despite cancellation. */ (resolve) => { finish = resolve; });
+  });
+  const { Wrapper, client } = liveWrapper();
+  const vault = renderHook(/** Read the currently verified owner's Vault actions. */ ({ userId }) => useVault(userId), {
+    wrapper: Wrapper, initialProps: { userId: "dev-contributor" },
+  });
+  try {
+    const previousAction = vault.result.current.actions["endpoints.listRevoked"]!;
+    const history = previousAction();
+    const rejected = expect(history).rejects.toMatchObject({ name: "AbortError" });
+    zero.endpoints.mockReturnValue(boundary === "authority" ? { zeroReadRevokedAt: Date.now() } : ZERO_PENDING);
+    vault.rerender({ userId: boundary === "owner" ? "replacement-owner" : "dev-contributor" });
+    expect(historySignal?.aborted).toBe(true);
+    expect(vault.result.current.actions["endpoints.listRevoked"]).not.toBe(previousAction);
+    await act(/** The obsolete transport completes after the boundary. */ async () => { finish([]); await rejected; });
+    expect(read.mock.calls.filter(/** Count only explicit history GETs. */ (call) => call[1] === true)).toHaveLength(1);
+  } finally { vault.unmount(); client.clear(); }
 });
