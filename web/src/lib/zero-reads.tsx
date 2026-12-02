@@ -487,7 +487,8 @@ type PipelineRunRow = Omit<DatasetPipelineRun, "createdAt" | "startedAt" | "fini
 const pipelineDefinition = (row: PipelineDefinitionRow): DatasetPipelineDefinition => ({ ...row, blockedReasons: [...row.blockedReasons], observedAt: new Date(row.observedAt).toISOString() });
 /** Copy the run's REST-visible fields and timestamps. */
 const pipelineRun = (row: PipelineRunRow): DatasetPipelineRun => ({ ...row, createdAt: new Date(row.createdAt).toISOString(),
-  startedAt: row.startedAt == null ? null : new Date(row.startedAt).toISOString(), finishedAt: row.finishedAt == null ? null : new Date(row.finishedAt).toISOString() });
+  startedAt: row.startedAt === null || row.startedAt === undefined ? null : new Date(row.startedAt).toISOString(),
+  finishedAt: row.finishedAt === null || row.finishedAt === undefined ? null : new Date(row.finishedAt).toISOString() });
 /** Keep the prefix boundary live because Zero has no offset operator. */
 function openPipelinePage<Row, Item, Cursor>(page: PipelinePageRequest, countView: FileView,
   window: (limit: number, start?: Cursor) => FileView, cursor: (row: Row) => Cursor, pick: (row: Row) => Item): FileView {

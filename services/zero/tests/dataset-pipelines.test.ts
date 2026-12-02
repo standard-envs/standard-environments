@@ -21,14 +21,20 @@ function replica() {
     const table = schema.tables[name];
     db.exec(`CREATE TABLE "${name}" (${Object.keys(table.columns).map(/** Quote each client column. */ key => `"${key}"`).join(', ')}, PRIMARY KEY ("${table.primaryKey[0]}"))`);
     for (const n of [4, 2, 3, 1]) {
-      const values = Object.entries(table.columns).map(/** Match each stored column's native type. */ ([key, column]) => {
-        if (key === 'definitionId' || key === 'runId') return id(n);
-        if (key === 'catalogDatasetId') return n === 4 ? 'Beta' : 'Alpha';
-        if (key === 'manifestPath') return n === 3 ? 'b.toml' : 'a.toml';
-        if (key === 'active') return n === 4 ? 0 : 1;
-        if (key === 'createdAt') return n === 4 ? 2000 : 1000;
-        return column.type === 'json' ? '[]' : column.type === 'number' ? 0 : column.type === 'boolean' ? 0 : 'fixture';
-      });
+      const row: Record<string, string | number | null> = name === 'datasetPipelineDefinitions' ? {
+        definitionId: id(n), catalogDatasetId: n === 4 ? 'Beta' : 'Alpha',
+        manifestPath: n === 4 ? 'a.toml' : `${String.fromCharCode(96 + n)}.toml`,
+        sourceId: 'fixture/source', sourceRevision: 'a'.repeat(40), family: 'fixture', readiness: 'runnable', taskCount: 1,
+        adapterName: 'archipelago-to-harbor', adapterVersion: '1', mappingDigest: `sha256:${'a'.repeat(64)}`,
+        catalogDigest: `sha256:${'b'.repeat(64)}`, blockedReasons: '[]', active: n === 4 ? 0 : 1, observedAt: 1000,
+      } : {
+        runId: id(n), definitionId: id(n), workflowId: `dataset-publish-${id(n)}`, status: 'queued', stage: 'queued',
+        requestedBy: 'reader', forceAdd: 0, conversionIdentity: `sha256:${String(n).repeat(64)}`, manifestDigest: null,
+        publicationDatasetId: null, taskTotal: null, failureTotal: null, logicalBytes: null, uniqueBytes: null,
+        dedupRatio: null, walkSeconds: null, uploadSeconds: null, replayVerified: null, errorCode: null, errorDetail: null,
+        createdAt: n === 4 ? 2000 : 1000, startedAt: null, finishedAt: null,
+      };
+      const values = Object.keys(table.columns).map(/** Bind each explicitly populated published column. */ key => row[key]);
       db.prepare(`INSERT INTO "${name}" VALUES (${values.map(/** Bind one value. */ () => '?').join(', ')})`).run(...values);
     }
   }
