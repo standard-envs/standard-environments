@@ -96,7 +96,9 @@ def _check_ignore(root: Path, paths: Sequence[str]) -> set[str] | None:
         ["git", *_GIT_SAFE_CONFIG, "-C", str(root), "check-ignore", "--stdin", "-z"],
         input=payload,
         capture_output=True,
-        text=True,
+        # Git's paths are bytes: UTF-8 keeps a non-UTF-8 locale from failing on them.
+        encoding="utf-8",
+        errors="surrogateescape",
         check=False,
         env=_git_env(),
     )
@@ -953,8 +955,9 @@ class OKFValidator:
         if not clean or clean.startswith("mailto:") or _URI_SCHEME.match(clean):
             return None
         if resource:
-            # Freshness reads a top-level resource from the repository root.
-            candidates = [root / clean.lstrip("/")]
+            # Freshness joins a top-level resource onto the root as given, so a
+            # leading slash makes it absolute; the filter below keeps paths inside root.
+            candidates = [root / clean]
         else:
             candidates = self._reference_candidates(source, clean, root, bundle_root)
         paths = [Path(os.path.normpath(candidate)) for candidate in candidates]
@@ -964,12 +967,16 @@ class OKFValidator:
         if not inside:
             return None
         chosen = next((path for path in inside if path.exists()), inside[0])
-        # Git refuses a path that runs through a symlink, so judge the place it names.
-        real_root = root.resolve()
-        real = chosen.resolve()
-        if real.is_relative_to(real_root):
-            return real.relative_to(real_root).as_posix()
-        return chosen.relative_to(root).as_posix()
+        # Git refuses a path through a symlink, so judge the place it really names.
+        # A loop or a symlink out of the repository is one git cannot judge.
+        try:
+            real_root = root.resolve()
+            real = chosen.resolve()
+        except (OSError, RuntimeError):
+            return None
+        if not real.is_relative_to(real_root):
+            return None
+        return real.relative_to(real_root).as_posix()
 
     def _points_into_gitignored(
         self,
@@ -1003,6 +1010,8 @@ class OKFValidator:
         self, path: Path, bundle_root: Path
     ) -> tuple[str, Path, list[InlineLink]]:
         """Return a reserved file's bundle path, its path and its inline links."""
+        # Invalid review note: both callers pass the same bundle root to this entry
+        # and to link integrity (a file's directory, or the directory itself).
         resolved = path.resolve()
         root = bundle_root.resolve()
         try:
@@ -1137,7 +1146,6 @@ class OKFValidator:
                                 f"(field: '{field_name}')",
                             )
                         )
-                        continue
                     resolved = self._resolve_target_path(
                         doc,
                         target,
@@ -1183,7 +1191,6 @@ class OKFValidator:
                                 line=link.line,
                             )
                         )
-                        continue
                     resolved = self._resolve_target_path(
                         doc,
                         link.target_path,
