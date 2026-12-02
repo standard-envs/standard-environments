@@ -711,6 +711,58 @@ async def test_a_missing_success_result_remembers_spend_across_retries(
         service._ack_terminal.assert_not_awaited()
 
 
+@pytest.mark.parametrize("failure", ["collect", "ingest"])
+async def test_a_failed_terminal_retry_commits_spend_before_cleanup(
+    monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    """Persist both sampled costs when collection or ingest exhausts retries."""
+    job_id = uuid4()
+    judge_id = role_route_id(job_id, JUDGE_ROLE)
+    gateway = Meter({f"token-{job_id}": 0.25, f"token-{judge_id}": 0.07})
+    route = _route(gateway, job_id, judge_token_id=f"token-{judge_id}")
+    service, job, session, handle = _terminal_case(
+        gateway, route, status=RunStatus.SUCCEEDED
+    )
+    job.terminalization_attempts = job.max_attempts - 1
+    job.failure_reason = None
+    job.retry_of_trial_id = None
+    job.source_agent_job_id = None
+    service._retry_after_terminal_error = (
+        JobService._retry_after_terminal_error.__get__(service)
+    )
+    runner = service._runner_for(job)
+    ingest = AsyncMock()
+    failing_call = runner.collect if failure == "collect" else ingest
+    failing_call.side_effect = RuntimeError(f"{failure} failed")
+    monkeypatch.setattr(worker_service, "ingest_job_result", ingest)
+
+    async def cleanup(_: object) -> SimpleNamespace:
+        """Check persistence precedes secret cleanup and terminal acknowledgement."""
+        session.rollback.assert_awaited_once()
+        service._relock_owned.assert_awaited_once_with(
+            session, job_id, job.workflow_run_id
+        )
+        session.execute.assert_awaited_once()
+        session.commit.assert_awaited_once()
+        return SimpleNamespace(complete=True)
+
+    service._discard_run_secrets = AsyncMock(side_effect=cleanup)
+    service._ack_terminal = AsyncMock()
+    service._discard_run_output = AsyncMock()
+
+    outcome = await service._finish_terminal(session, job, handle, handle)
+
+    failing_call.assert_awaited_once()
+    assert outcome.status is RunStatus.FAILED
+    statement = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    assert statement.params["harbor_payload"] == {"_ge_terminal_spend_only": True}
+    assert statement.params["cost_usd"] == 0.25
+    assert statement.params["judge_cost_usd"] == 0.07
+    service._ack_terminal.assert_awaited_once_with(
+        session, job, status=RunStatus.FAILED
+    )
+
+
 @pytest.mark.parametrize("status", [RunStatus.FAILED, RunStatus.CANCELLED])
 async def test_resultless_spend_survives_later_bookkeeping_rollback(
     monkeypatch: pytest.MonkeyPatch, status: RunStatus
