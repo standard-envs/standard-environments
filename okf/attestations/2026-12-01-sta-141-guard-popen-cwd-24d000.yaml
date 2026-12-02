@@ -5,3 +5,17 @@
   status: pass
   method: "Reread the STA-141 credentials-guard paragraph against CredentialGuard.audit's spawn branch in services/api/src/ge_api/testing.py after the cwd change; the rest of the note was not reread."
   details: "The guard paragraph now says a relative program or PATH entry is resolved in the folder the child runs in: the cwd given to subprocess, else the test's own."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/sta-141-guard-popen-cwd"
+  at: "2026-12-02T00:00:42.271209Z"
+  kind: reread
+  status: pass
+  method: "Reread the STA-141 credentials-guard paragraph against CredentialGuard.audit, _same_file and the root conftest.py import after the review fixes; the rest of the note was not reread."
+  details: "The guard paragraph now says the root conftest arms the guard for every suite, that security is refused under a hard link too, and that both checks ignore case as a macOS volume does."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/sta-141-guard-popen-cwd"
+  at: "2026-12-02T00:03:00.278913Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against the root conftest.py change (one more autouse fixture import, credential_guard); the note lists conftest.py as a source but describes none of its fixtures, and its Pants probe ran no pytest."
+  details: "No text change: the note's claims do not depend on which autouse fixtures the root conftest imports."

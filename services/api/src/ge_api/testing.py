@@ -1372,8 +1372,19 @@ def _reset_settings_cache() -> Iterator[None]:
 
 #: `shutil.which` as first imported, so a test that stubs it cannot break the guard.
 _which = shutil.which
+#: `os.stat` as first imported, for the same reason.
+_stat = os.stat
 #: The audit events that start a program, each carrying its path, argv and env.
 _SPAWNS = frozenset({"subprocess.Popen", "os.posix_spawn", "os.exec"})
+
+
+def _same_file(path: str, other: str) -> bool:
+    """Whether *path* names the same file as *other*, through a link, a hard link or
+    another case of its name; a missing path never does."""
+    try:
+        return os.path.samestat(_stat(path), _stat(other))
+    except OSError:
+        return False
 
 
 class RealCredentialRead(AssertionError):
@@ -1405,14 +1416,23 @@ class CredentialGuard:
         if not self.armed:
             return
         if event == "open" and not isinstance(args[0], int):
+            # Review (STA-141), shown invalid: with the working folder deleted, only a
+            # relative path calls `os.getcwd()` here, and its open fails with the same
+            # FileNotFoundError without this hook; a NUL path raises open's own error.
             reached = os.path.abspath(os.fsdecode(args[0]))
+            # Review (STA-141), shown invalid: `realpath` costs about 13 µs, so even a
+            # mock test whose 170 audit events were all opens pays about 2 ms (#3158).
             paths = (reached, os.path.realpath(reached))
-            if not any((path + os.sep).startswith(self.dirs) for path in paths):
+            # Case folded, as a macOS volume opens `~/.claude` for `~/.CLAUDE`.
+            dirs = tuple(folder.casefold() for folder in self.dirs)
+            if not any((path + os.sep).casefold().startswith(dirs) for path in paths):
                 return
         elif event in _SPAWNS and self.security is not None:
             # Review (STA-141), shown invalid: a shell or `os.system` runs `security`
             # in a child process this hook never sees, and refusing every command
             # naming it would also refuse `grep security`; the import passes an argv.
+            # Review (STA-141), shown invalid: an empty argv never reaches this hook, as
+            # `Popen`, `posix_spawn` and `execv` raise first, and `os.*` take a path.
             executable, argv, env = args[:2] + args[-1:]
             whole = isinstance(argv, str | bytes | os.PathLike)
             program = os.fsdecode(executable or (argv if whole else argv[0]))
@@ -1424,9 +1444,9 @@ class CredentialGuard:
                 # Found as the spawn finds it: Popen on the child's PATH or the default
                 # path, posix_spawnp on this process's own PATH.
                 child = env if event == "subprocess.Popen" else None
-                dirs = (os.path.join(base, d) for d in os.get_exec_path(child))
-                found = _which(program, path=os.pathsep.join(dirs))
-            if found is None or os.path.realpath(found) != self.security:
+                search = (os.path.join(base, d) for d in os.get_exec_path(child))
+                found = _which(program, path=os.pathsep.join(search))
+            if found is None or not _same_file(found, self.security):
                 return
             reached = self.security
         else:

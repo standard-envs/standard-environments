@@ -369,13 +369,14 @@ counted those rows too. When no Codex sign-in comes
 back, because the platform file is missing, unreadable or holds none, the import prints a
 line naming that file and, unless a sign-in is already saved, pointing to the platform login
 CONTRIBUTING.md shows. A run that finds nothing names all three files it read.
-Since 2026-12-01 an API or worker test cannot read those files from its own process on
-the machine running it (STA-141). The autouse `credential_guard` fixture in `ge_api.testing` arms one audit hook
-per process. While a test runs, the hook refuses to open anything in the folders holding
+Since 2026-12-01 a test in any suite cannot read those files from its own process on
+the machine running it (STA-141). The autouse `credential_guard` fixture in `ge_api.testing`,
+which the root `conftest.py` imports for every suite, arms one audit hook per process. While a test runs, the hook refuses to open anything in the folders holding
 the three files, by the path a test names or the one it resolves to, so a symlink kept
 anywhere else is refused too, and refuses to start the
-`security` binary that the test process's starting `PATH` resolves to, under any name
-or link it is run by, before anything is read. A relative program or `PATH` entry is
+`security` binary that the test process's starting `PATH` resolves to, under any name,
+link or hard link it is run by, before anything is read. Both checks ignore case, as a
+macOS volume does. A relative program or `PATH` entry is
 resolved in the folder the child runs in: the `cwd` passed to `subprocess`, or else the
 test's own folder. The test then fails even if the
 code under test swallowed the refusal. The hook sees only the test's own Python process:
