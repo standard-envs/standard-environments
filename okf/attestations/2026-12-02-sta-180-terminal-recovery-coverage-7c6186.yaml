@@ -26,3 +26,52 @@
   status: pass
   method: "Read terminal outcome and usage evidence against JobService._finish_terminal, _retry_after_terminal_error and mocked final-commit failures."
   details: "Retain sampled spend when later bookkeeping or the final result commit fails and use an already committed result if its acknowledgement was lost."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/agent1"
+  at: "2026-12-02T23:22:47.948895Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Rebase onto main after #3183 merged moved #3183's dependency stamps for these notes off this diff. Searched each note for partial result, gateway amount/reading/total, sampled cost/spend, terminalization retry, spend-only, retained evidence, result commit, lost acknowledgement, metered, and terminal cost/spend; none restates the run-submission.md or run-outcome-classification.md sentences this PR changes (task-qa and human-review-artifacts 'retained evidence' hits are catalog and review evidence). These notes were not read in full."
+  details: "Dependency-only: run-submission.md gained a partial-result gateway refresh sentence and run-outcome-classification.md widened terminal retry spend retention; no dependent restates either."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/agent1"
+  at: "2026-12-02T23:22:47.948895Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Rebase onto main after #3183 merged moved #3183's dependency stamps for these notes off this diff. Searched each note for partial result, gateway amount/reading/total, sampled cost/spend, terminalization retry, spend-only, retained evidence, result commit, lost acknowledgement, metered, and terminal cost/spend; none restates the run-submission.md or run-outcome-classification.md sentences this PR changes (task-qa and human-review-artifacts 'retained evidence' hits are catalog and review evidence). These notes were not read in full."
+  details: "Dependency-only: run-submission.md gained a partial-result gateway refresh sentence and run-outcome-classification.md widened terminal retry spend retention; no dependent restates either."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/agent1"
+  at: "2026-12-02T23:22:47.948895Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Rebase onto main after #3183 merged moved #3183's dependency stamps for these notes off this diff. Searched each note for partial result, gateway amount/reading/total, sampled cost/spend, terminalization retry, spend-only, retained evidence, result commit, lost acknowledgement, metered, and terminal cost/spend; none restates the run-submission.md or run-outcome-classification.md sentences this PR changes (task-qa and human-review-artifacts 'retained evidence' hits are catalog and review evidence). These notes were not read in full."
+  details: "Dependency-only: run-submission.md gained a partial-result gateway refresh sentence and run-outcome-classification.md widened terminal retry spend retention; no dependent restates either."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/agent1"
+  at: "2026-12-02T23:22:47.948895Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Rebase onto main after #3183 merged moved #3183's dependency stamps for these notes off this diff. Searched each note for partial result, gateway amount/reading/total, sampled cost/spend, terminalization retry, spend-only, retained evidence, result commit, lost acknowledgement, metered, and terminal cost/spend; none restates the run-submission.md or run-outcome-classification.md sentences this PR changes (task-qa and human-review-artifacts 'retained evidence' hits are catalog and review evidence). These notes were not read in full."
+  details: "Dependency-only: run-submission.md gained a partial-result gateway refresh sentence and run-outcome-classification.md widened terminal retry spend retention; no dependent restates either."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/agent1"
+  at: "2026-12-02T23:22:47.948895Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Rebase onto main after #3183 merged moved #3183's dependency stamps for these notes off this diff. Searched each note for partial result, gateway amount/reading/total, sampled cost/spend, terminalization retry, spend-only, retained evidence, result commit, lost acknowledgement, metered, and terminal cost/spend; none restates the run-submission.md or run-outcome-classification.md sentences this PR changes (task-qa and human-review-artifacts 'retained evidence' hits are catalog and review evidence). These notes were not read in full."
+  details: "Dependency-only: run-submission.md gained a partial-result gateway refresh sentence and run-outcome-classification.md widened terminal retry spend retention; no dependent restates either."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/agent1"
+  at: "2026-12-02T23:22:47.948895Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Rebase onto main after #3183 merged moved #3183's dependency stamps for these notes off this diff. Searched each note for partial result, gateway amount/reading/total, sampled cost/spend, terminalization retry, spend-only, retained evidence, result commit, lost acknowledgement, metered, and terminal cost/spend; none restates the run-submission.md or run-outcome-classification.md sentences this PR changes (task-qa and human-review-artifacts 'retained evidence' hits are catalog and review evidence). These notes were not read in full."
+  details: "Dependency-only: run-submission.md gained a partial-result gateway refresh sentence and run-outcome-classification.md widened terminal retry spend retention; no dependent restates either."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/agent1"
+  at: "2026-12-02T23:22:49.648165Z"
+  kind: reread
+  status: pass
+  method: "Read the editor and block-ID rules (lines 24-30), the Run setup metered-spend passage (74-82), the Runs guide passages (134-140) and the import stable-ID rules (296-309) against the runs-trial-states-metered-cost edit in docs_seed/runs.json, which keeps its block id; searched the rest for Runs guide, runs.json, metered and trial states and did not read it otherwise."
+  details: "The Runs guide paragraph gains one sentence on a partial result refreshing measured cost; the note's guide and block-ID rules still hold and need no change."
