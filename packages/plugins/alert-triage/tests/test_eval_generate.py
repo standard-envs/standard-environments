@@ -390,9 +390,18 @@ def test_harbor_waits_once_for_the_opened_file() -> None:
     directory, name = opened.rsplit("/", 1)
     watched = [line for line in block.splitlines() if "inotifywait" in line]
     assert len(watched) == 1
-    assert 'inotifywait -m -e create -e moved_to --format %f "$dir"' in watched[0]
+    assert 'inotifywait -m -e create -e moved_to --format %f "$1"' in watched[0]
     assert name not in watched[0]
-    assert f"dir={directory}\n" in block and f"name={name}\n" in block
+    assert f"sh {directory} {name}\n" in block
+    script = generate.start_sh(bundle)
+
+    def _watch_body(text: str) -> str:
+        """The watch text with the fifo name taken out, so the two call sites can be compared."""
+        start = text.index("inotifywait ")
+        end = text.index('test -f "$1/$2"', start)
+        return text[start:end].replace("trust-watch", "watch").replace("opened-watch", "watch")
+
+    assert _watch_body(script) == _watch_body(block)
     assert f"timeout_sec = {float(bundle['opened_timeout_sec'])}" in block
     assert f"retries = {bundle['healthcheck']['retries']}" in block
     assert bundle["healthcheck"]["retries"] == 1
