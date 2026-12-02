@@ -76,6 +76,8 @@ _REPOSITORY_LOCATION_VARS = frozenset(
 )
 # A checkout's core.fsmonitor command would otherwise run during git calls.
 _GIT_SAFE_CONFIG = ("-c", "core.fsmonitor=false")
+# A reference that starts with a URI scheme names something outside the repository.
+_URI_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
 
 
 def _git_env() -> dict[str, str]:
@@ -754,33 +756,38 @@ class OKFValidator:
             return None
 
         root = self._ensure_repo_root(source_path)
+        container = (
+            bundle_root
+            if self.profile == ValidationProfile.OKF_V02 and bundle_root
+            else root
+        )
+        for candidate in self._reference_candidates(
+            source_path, clean_ref, root, bundle_root
+        ):
+            if candidate.exists() and candidate.is_relative_to(container):
+                return candidate
+        return None
 
+    def _reference_candidates(
+        self,
+        source_path: Path,
+        clean_ref: str,
+        root: Path,
+        bundle_root: Path | None = None,
+    ) -> list[Path]:
+        """Return the candidate paths a reference may name, in resolver order."""
         if self.profile == ValidationProfile.OKF_V02 and bundle_root:
             base = bundle_root if clean_ref.startswith("/") else source_path.parent
-            candidate = Path(os.path.normpath(base / clean_ref.lstrip("/")))
-            if candidate.exists() and candidate.is_relative_to(bundle_root):
-                return candidate
-            return None
-
+            return [Path(os.path.normpath(base / clean_ref.lstrip("/")))]
         # Canonical OKF uses bundle-absolute leading slashes; the GE graph profile
         # retains its established repository-root interpretation.
         if clean_ref.startswith("/"):
-            p = Path(os.path.normpath(root / clean_ref.lstrip("/")))
-            if p.exists() and p.is_relative_to(root):
-                return p
-            return None
-
-        # 1. Check relative to repo root
-        p1 = Path(os.path.normpath(root / clean_ref))
-        if p1.exists() and p1.is_relative_to(root):
-            return p1
-
-        # 2. Check relative to source document directory
-        p2 = Path(os.path.normpath(source_path.parent / clean_ref))
-        if p2.exists() and p2.is_relative_to(root):
-            return p2
-
-        return None
+            return [Path(os.path.normpath(root / clean_ref.lstrip("/")))]
+        # The repository root is tried before the source document's directory.
+        return [
+            Path(os.path.normpath(root / clean_ref)),
+            Path(os.path.normpath(source_path.parent / clean_ref)),
+        ]
 
     def _resolve_target_path(
         self,
@@ -943,18 +950,13 @@ class OKFValidator:
     ) -> str | None:
         """Return the repo-relative path a pointer or link resolves to."""
         clean = target.split("#", 1)[0].strip()
-        if not clean or clean.startswith(("http://", "https://", "mailto:")):
+        if not clean or clean.startswith("mailto:") or _URI_SCHEME.match(clean):
             return None
         if resource:
             # Freshness reads a top-level resource from the repository root.
             candidates = [root / clean.lstrip("/")]
-        elif self.profile == ValidationProfile.OKF_V02 and bundle_root:
-            base = bundle_root if clean.startswith("/") else source.parent
-            candidates = [base / clean.lstrip("/")]
-        elif clean.startswith("/"):
-            candidates = [root / clean.lstrip("/")]
         else:
-            candidates = [root / clean, source.parent / clean]
+            candidates = self._reference_candidates(source, clean, root, bundle_root)
         paths = [Path(os.path.normpath(candidate)) for candidate in candidates]
         # The resolver reads only candidates inside the repository: the first that
         # exists, else the first spelling, which is what a missing link is judged at.
@@ -962,6 +964,11 @@ class OKFValidator:
         if not inside:
             return None
         chosen = next((path for path in inside if path.exists()), inside[0])
+        # Git refuses a path that runs through a symlink, so judge the place it names.
+        real_root = root.resolve()
+        real = chosen.resolve()
+        if real.is_relative_to(real_root):
+            return real.relative_to(real_root).as_posix()
         return chosen.relative_to(root).as_posix()
 
     def _points_into_gitignored(
