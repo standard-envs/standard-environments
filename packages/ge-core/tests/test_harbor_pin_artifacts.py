@@ -703,9 +703,6 @@ async def test_the_pin_streams_a_docker_folder_into_the_host_with_no_archive(
     archive_path = AsyncMock(
         return_value=ExecResult(stdout="", stderr="", return_code=0)
     )
-    # Review finding shown invalid: a Harbor rename of these private hooks fails this
-    # test at the pin move, which is what this file's pins are for (module docstring).
-    environment._run_docker_compose_command = archive_path
     commands: list[list[str]] = []
 
     def invocation(command: list[str]) -> tuple[list[str], dict[str, str], None]:
@@ -713,15 +710,22 @@ async def test_the_pin_streams_a_docker_folder_into_the_host_with_no_archive(
         commands.append(command)
         return command[command.index("tar") :], dict(os.environ), None
 
-    environment._docker_compose_invocation = invocation
     source = tmp_path / "app"
     (source / "node_modules").mkdir(parents=True)
     (source / "node_modules" / "dep.js").write_text("dep")
     (source / "keep.txt").write_text("kept")
 
-    await environment.download_dir_with_exclusions(
-        source_dir=str(source), target_dir=tmp_path / "out", exclude=["./node_modules"]
-    )
+    # `patch.object` raises on a missing attribute, so a Harbor rename of either
+    # private hook fails this test at the pin move.
+    with (
+        patch.object(environment, "_run_docker_compose_command", archive_path),
+        patch.object(environment, "_docker_compose_invocation", invocation),
+    ):
+        await environment.download_dir_with_exclusions(
+            source_dir=str(source),
+            target_dir=tmp_path / "out",
+            exclude=["./node_modules"],
+        )
 
     assert (tmp_path / "out" / "keep.txt").read_text() == "kept"
     assert not (tmp_path / "out" / "node_modules").exists()
@@ -767,3 +771,33 @@ async def test_the_pin_never_copies_a_folder_whole_after_a_full_disk(
     assert {entry.source: entry.status for entry in manifest.entries}[
         "/app"
     ] == "failed"
+
+
+async def test_the_pin_still_copies_a_folder_whole_when_the_pack_fails_otherwise(
+    tmp_path: Path,
+) -> None:
+    """A pack that fails for another cause, such as an image without `tar`, still falls
+    back to a whole copy, so the folder is collected (#115 kept that path)."""
+    from harbor.models.trial.paths import EnvironmentPaths
+    from harbor.trial.artifact_handler import ArtifactHandler
+
+    environment = _unmounted_environment()
+    environment.service_is_dir = AsyncMock(return_value=True)
+    environment.service_download_dir_with_exclusions.side_effect = RuntimeError(
+        "tar: not found"
+    )
+    handler = ArtifactHandler(artifacts=["/app"], logger=logging.getLogger(__name__))
+
+    manifest = await handler.download_artifacts(
+        environment,
+        tmp_path / "artifacts",
+        source_artifacts_dir=EnvironmentPaths().artifacts_dir,
+    )
+
+    whole = [
+        call
+        for call in environment.service_download_dir.await_args_list
+        if call.kwargs.get("source_dir") == "/app"
+    ]
+    assert len(whole) == 1
+    assert {entry.source: entry.status for entry in manifest.entries}["/app"] == "ok"

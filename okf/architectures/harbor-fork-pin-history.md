@@ -892,3 +892,6 @@ did not move, and RewardKit is unchanged.
   `test_the_pin_never_copies_a_folder_whole_after_a_full_disk` (a bare and a chained `ENOSPC`)
   in `packages/ge-core/tests/test_harbor_pin_artifacts.py` fail on `03c7a8d5` and pass on
   `fc9e9889`.
+- `test_the_pin_still_copies_a_folder_whole_when_the_pack_fails_otherwise` in the same file
+  holds the fallback for those other causes. It passes on both pins, and it fails if Harbor
+  records such a folder as `failed` instead of copying it whole.

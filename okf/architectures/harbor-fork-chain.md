@@ -201,6 +201,6 @@ Skill2Env was removed on 2026-11-21 (#2571), including its `skill2env` batch ima
 
 ## Pin move history
 
-Current pin: `fc9e98896a28c02b068eeb7bfdbdb874e13ff6a1` (`2026-12-02`, `harbor-patches#115` / `STA-170` -- a Docker folder download streams `tar` into the host with no archive copy on either disk, and a full disk no longer falls back to a whole copy, verified by `test_the_pin_streams_a_docker_folder_into_the_host_with_no_archive` and `test_the_pin_never_copies_a_folder_whole_after_a_full_disk` in `packages/ge-core/tests/test_harbor_pin_artifacts.py`).
+Current pin: `fc9e98896a28c02b068eeb7bfdbdb874e13ff6a1` (`2026-12-02`, `harbor-patches#115` / `STA-170` -- a Docker folder download streams `tar` into the host with no archive copy on either disk, and a full disk no longer falls back to a whole copy while other pack failures still do, verified by `test_the_pin_streams_a_docker_folder_into_the_host_with_no_archive`, `test_the_pin_never_copies_a_folder_whole_after_a_full_disk` and `test_the_pin_still_copies_a_folder_whole_when_the_pack_fails_otherwise` in `packages/ge-core/tests/test_harbor_pin_artifacts.py`).
 
 Earlier dated pin-move narratives (2026-10-29 through 2026-12-02) live in [Harbor fork pin history](harbor-fork-pin-history.md).
