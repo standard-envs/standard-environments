@@ -133,6 +133,8 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
       <ScoresStatus updating={page.scoresUpdating ?? false} stale={page.scoresStale ?? false} />
       {shown > 0 ? (
         <div>
+          {/* Review finding (no paging past the bound) shown invalid for STA-290: the 1,000-round bound is the snapshot
+              endpoint's and this notice moved here unchanged from the Library card, so paging is its own change. */}
           {shown < page.total ? (
             <p className="mb-2 text-faint">
               Showing the top {shown.toLocaleString()} of {page.total.toLocaleString()} completed rounds inline.
