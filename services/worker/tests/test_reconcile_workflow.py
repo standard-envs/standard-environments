@@ -316,10 +316,10 @@ async def test_folded_local_recovery_runs_even_when_remote_lane_scan_fails() -> 
 
     assert order == [
         "local",
-        "human_reviews",
-        "image_build_progress",
         "gateway_sync_asks",
+        "image_build_progress",
         "remote",
+        "human_reviews",
     ]
     service.prepare_human_reviews.assert_awaited_once_with()
     service.recover_image_build_progress.assert_awaited_once_with()

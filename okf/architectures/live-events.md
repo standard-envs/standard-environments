@@ -1327,11 +1327,12 @@ authorization and durable evidence rules.
   one recurring timer: its tick is 30 s, the dispatcher's nudge period, and it starts the
   registry rows whose periods it crossed as `HousekeepingWorkflow` children without
   awaiting them. The registry has four unconditional rows and six settings-gated rows.
-  `remote-lane-reconcile` is unconditional (folding in `local-recovery`, `human-review-repair`
-  via `prepare_human_reviews`, `image-build-progress` via `recover_image_build_progress`, and
-  `gateway-sync-asks` via `wake_gateway_sync_asks` as isolated steps before remote provider scans;
-  at `reconcile_interval_seconds=0` it still runs those local recovery and repair steps every
-  300 s while skipping remote provider scans). Secret GC and
+  `remote-lane-reconcile` is unconditional (folding in `local-recovery`, `gateway-sync-asks`
+  via `wake_gateway_sync_asks`, `image-build-progress` via `recover_image_build_progress`, remote
+  provider scans, and `human-review-repair` via `prepare_human_reviews` in that order as isolated
+  sequential steps so slow review storage I/O cannot delay revocation wakes, image-build sealing,
+  or remote scans; at `reconcile_interval_seconds=0` it still runs those local recovery and
+  repair steps every 300 s while skipping remote provider scans). Secret GC and
   harness release sync are enabled by default, while usage close, WorkOS identity sync,
   plugin-trigger renewal and review-runner relaunch need their settings. The 10 s
   `batch-status-sweep` row was removed on 2026-11-27. Before this

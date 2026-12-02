@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -196,12 +198,148 @@ async def test_reconcile_steps_isolate_individual_recovery_failures() -> None:
     result = await activities.reconcile_remote_lanes()
 
     assert ran == [
-        "human_reviews",
-        "image_build_progress",
         "gateway_sync_asks",
+        "image_build_progress",
         "remote_lanes",
+        "human_reviews",
     ]
     assert result == 6
+
+
+async def test_nonempty_prepare_reviews_marks_attempted_commits_and_prepares_scopes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nonempty repair batches stamp attempt times, commit once, and prepare scopes."""
+    rg1, t1, rg2, t2 = uuid4(), uuid4(), uuid4(), uuid4()
+    stamped_at = datetime(2026, 12, 2, 5, 0, tzinfo=UTC)
+    executed: list[str] = []
+    session = AsyncMock()
+    row1 = _CandidateRow(rg1, t1, "owner-1", "scope-a", "org-a", "task-a", stamped_at)
+    row2 = _CandidateRow(rg2, t2, "owner-2", "scope-b", "org-b", "task-b", stamped_at)
+    rows = [row1, row2]
+
+    async def execute(statement):
+        """Return candidate rows on SELECT and record the batch UPDATE."""
+        sql = _compile(statement)
+        executed.append(sql)
+        if len(executed) == 1:
+            return SimpleNamespace(all=lambda: rows)
+        return SimpleNamespace()
+
+    session.execute = execute
+
+    @asynccontextmanager
+    async def sessions():
+        """Yield the mocked async session."""
+        yield session
+
+    prepared_scopes: list[tuple[str, tuple[str, str], list[tuple], object]] = []
+
+    async def fake_prepare_scope(
+        _sessions, _prepare, key, family, candidates, passed_stamped_at
+    ) -> int:
+        """Record each scope invocation and its stamped timestamp."""
+        prepared_scopes.append(
+            (
+                key,
+                family,
+                [(c.group_id, c.task_id, c.submitter) for c in candidates],
+                passed_stamped_at,
+            )
+        )
+        return 1
+
+    monkeypatch.setattr(human_reviews, "_prepare_scope", fake_prepare_scope)
+
+    prepared = await human_reviews.prepare_reviews(
+        sessions,  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        deployment="local",
+    )
+
+    assert prepared == 2
+    assert len(executed) == 2
+    assert "UPDATE run_group_tasks" in executed[1]
+    assert "review_last_attempted_at" in executed[1]
+    session.commit.assert_awaited_once_with()
+    assert prepared_scopes == [
+        ("scope-a", ("org-a", "task-a"), [(rg1, t1, "owner-1")], stamped_at),
+        ("scope-b", ("org-b", "task-b"), [(rg2, t2, "owner-2")], stamped_at),
+    ]
+
+
+class _CandidateRow:
+    """Minimal row supporting both tuple unpacking and attribute access."""
+
+    def __init__(self, group_id, task_id, owner, key, org, name, stamped_at) -> None:
+        self.group_id = group_id
+        self.task_id = task_id
+        self._items = (group_id, task_id, owner, key, org, name, stamped_at)
+
+    def __iter__(self):
+        return iter(self._items)
+
+    def __getitem__(self, index: int):
+        return self._items[index]
+
+
+async def test_slow_human_reviews_runs_after_gateway_image_and_remote_steps() -> None:
+    """Review prep runs last, after gateway wake, image builds, and remote lanes."""
+    started: list[str] = []
+    finished: list[str] = []
+    release_reviews = asyncio.Event()
+    reviews_started = asyncio.Event()
+
+    service = AsyncMock()
+    service.mark_revoked_runs.return_value = ([], [])
+    service.mark_exited_supervisors.return_value = []
+    service.held_heads.return_value = []
+
+    async def slow_reviews() -> int:
+        started.append("human_reviews")
+        reviews_started.set()
+        await release_reviews.wait()
+        finished.append("human_reviews")
+        return 0
+
+    def _make_fast(name: str, count: int):
+        async def _step() -> int:
+            started.append(name)
+            await asyncio.sleep(0)
+            finished.append(name)
+            return count
+
+        return _step
+
+    service.wake_gateway_sync_asks.side_effect = _make_fast("gateway_sync_asks", 1)
+    service.recover_image_build_progress.side_effect = _make_fast(
+        "image_build_progress", 2
+    )
+    service.prepare_human_reviews.side_effect = slow_reviews
+    service.reconcile_remote_lanes.side_effect = _make_fast("remote_lanes", 3)
+
+    client = AsyncMock()
+    client.list_workflows = lambda _query: _empty_iter()
+    activities = JobActivities(service, client, TemporalSettings(), host_queue=None)
+
+    task = asyncio.create_task(activities.reconcile_remote_lanes())
+    try:
+        await asyncio.wait_for(reviews_started.wait(), timeout=1.0)
+        assert finished == [
+            "gateway_sync_asks",
+            "image_build_progress",
+            "remote_lanes",
+        ]
+    finally:
+        release_reviews.set()
+    assert await asyncio.wait_for(task, timeout=1.0) == 6
+    assert started == [
+        "gateway_sync_asks",
+        "image_build_progress",
+        "remote_lanes",
+        "human_reviews",
+    ]
 
 
 async def _empty_iter():

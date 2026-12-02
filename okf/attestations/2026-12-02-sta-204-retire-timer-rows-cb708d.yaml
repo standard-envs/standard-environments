@@ -47,3 +47,31 @@
   status: unknown
   method: "Dependency-only: searched for human-review-repair, image-build-progress, gateway-sync-asks, prepare_human_reviews, wake_gateway_sync_asks, recover_image_build_progress, remote-lane-reconcile, HousekeepingWorkflow, and schedules.py (0 matches). Neither note was re-read in full."
   details: "No user-facing docs or capacity-model limits changed when folding the 3 timer rows into remote-lane-reconcile."
+- note: "okf/architectures/live-events.md"
+  by: "gemini/sta-204-retire-timer-rows"
+  at: "2026-12-02T06:11:21.480015Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited reconcile step ordering and concurrent dispatch paragraphs against activities.py:_reconcile_steps,reconcile_remote_lanes; other sections were not re-read."
+  details: "Updated reconcile step concurrency docs after moving wake_gateway_sync_asks before storage-heavy repair steps and dispatching independent steps concurrently after local recovery."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "gemini/sta-204-retire-timer-rows"
+  at: "2026-12-02T06:11:21.480015Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited reconcile step ordering and concurrent dispatch paragraphs against activities.py:_reconcile_steps,reconcile_remote_lanes; other sections were not re-read."
+  details: "Updated reconcile step concurrency docs after moving wake_gateway_sync_asks before storage-heavy repair steps and dispatching independent steps concurrently after local recovery."
+- note: "okf/architectures/live-events.md"
+  by: "gemini/sta-204-retire-timer-rows"
+  at: "2026-12-02T06:16:21.984876Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited reconcile step ordering paragraphs against activities.py:_reconcile_steps and reconcile_remote_lanes; other sections were not re-read."
+  details: "Ordered wake_gateway_sync_asks, recover_image_build_progress, and remote_lanes sequentially ahead of prepare_human_reviews after local_recovery."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "gemini/sta-204-retire-timer-rows"
+  at: "2026-12-02T06:16:21.984876Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited reconcile step ordering paragraphs against activities.py:_reconcile_steps and reconcile_remote_lanes; other sections were not re-read."
+  details: "Ordered wake_gateway_sync_asks, recover_image_build_progress, and remote_lanes sequentially ahead of prepare_human_reviews after local_recovery."

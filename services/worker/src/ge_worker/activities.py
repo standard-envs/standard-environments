@@ -837,27 +837,32 @@ class JobActivities:
         """Isolated recovery steps folded into the deployment's single reconcile."""
         return (
             ("local_recovery", self.recover_local),
-            ("human_reviews", self._service.prepare_human_reviews),
-            ("image_build_progress", self._service.recover_image_build_progress),
             ("gateway_sync_asks", self._service.wake_gateway_sync_asks),
+            ("image_build_progress", self._service.recover_image_build_progress),
             ("remote_lanes", self._service.reconcile_remote_lanes),
+            ("human_reviews", self._service.prepare_human_reviews),
         )
+
+    async def _run_reconcile_step(
+        self, name: str, step: Callable[[], Awaitable[int | None]]
+    ) -> int:
+        """Run one folded reconcile step, isolating exceptions from peer steps."""
+        try:
+            result = await step()
+        except Exception:  # noqa: BLE001 -- one recovery step never skips the next
+            logger.exception("reconcile step %s failed", name)
+            return 0
+        return result or 0
 
     async def reconcile_remote_lanes(self) -> int:
         """Run the deployment's single bounded reconcile, isolating each folded step."""
-        # Review: "a slow provider pass suppresses later local recovery" shown invalid:
-        # STA-128 folds local-recovery into the single Code rule 10 reconcile row and
-        # narrows remote scans to live-only; adding an unmeasured timeout cap violates
-        # Code rule 12.
+        # Review: "a slow provider pass suppresses later local recovery" & concurrency
+        # shown invalid: STA-128/204 fold steps serially (transactional tests share one
+        # session/connection); no unmeasured timeout cap (Code rule 12).
+        # wake_gateway_sync_asks and image/remote steps run before human_reviews.
         woken = 0
         for name, step in self._reconcile_steps():
-            try:
-                result = await step()
-            except Exception:  # noqa: BLE001 -- one recovery step never skips the next
-                logger.exception("reconcile step %s failed", name)
-                continue
-            if result is not None:
-                woken += result
+            woken += await self._run_reconcile_step(name, step)
         return woken
 
     async def recover_local(self) -> int:
