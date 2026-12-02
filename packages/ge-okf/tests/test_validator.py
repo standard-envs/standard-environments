@@ -1475,6 +1475,19 @@ def test_lnk007_flags_an_ignored_symlink_to_a_tracked_file(tmp_path, monkeypatch
     assert len(_lnk007(report)) == 1
 
 
+def test_lnk007_still_checks_the_anchor_of_an_ignored_link(tmp_path, monkeypatch):
+    """An ignored link to an existing file still has its fragment checked."""
+    _ignore_dot_notes(monkeypatch)
+    (tmp_path / ".notes").mkdir()
+    (tmp_path / ".notes" / "target.md").write_text("# Real\n", encoding="utf-8")
+    okf_dir = _concept(tmp_path, "", body="See [t](../.notes/target.md#missing).\n")
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert len(_lnk007(report)) == 1
+    assert any(item.rule_id == "LNK-003" for item in report.errors + report.warnings)
+
+
 def test_lnk007_flags_an_inline_link_through_a_git_ignored_alias(tmp_path, monkeypatch):
     """An inline link through an ignored alias gets LNK-007."""
     (tmp_path / "runs" / "2026").mkdir(parents=True)
