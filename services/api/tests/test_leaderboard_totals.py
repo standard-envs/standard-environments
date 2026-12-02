@@ -132,7 +132,7 @@ async def test_totals_keep_one_attempt_per_root_in_round_order(session):
 
 async def test_a_new_score_changes_the_stored_totals(session, monkeypatch):
     """Each drain rewrites the family's rows: a new attempt adds to them, a removal
-    takes its configuration's row away, and another family's rows stay."""
+    takes its configuration's row away, the last one all of them; others' rows stay."""
     other = ("org", "other")
     evidence = {other: [_attempt(1, 1.0, family=other)], FAMILY: []}
     _scoped(monkeypatch, lambda family: evidence[family])
@@ -148,6 +148,11 @@ async def test_a_new_score_changes_the_stored_totals(session, monkeypatch):
     evidence[FAMILY] = evidence[FAMILY][:2]
     await leaderboard_totals.store_task_totals(session, {FAMILY}, [OWNER])
     assert await _totals(session) == [("d1", 2, 1, [0.0, 1.0])]
+    assert await _totals(session, other) == kept
+    # The family's last trial went, as when the drain skips it: no evidence, no rows.
+    evidence[FAMILY] = []
+    await leaderboard_totals.store_task_totals(session, {FAMILY}, [OWNER])
+    assert await _totals(session) == []
     assert await _totals(session, other) == kept
 
 
