@@ -5024,11 +5024,12 @@ CLI still records them. If any session fails to convert or lacks a count, usage 
 events' (`parse_usage`). Since sessions sit in the agent's HOME, each summed count is floored
 at the stdout's, which the agent cannot reach. Claude stdout usage includes cache reads and writes in `input_tokens`,
 using the same projection as Task QA.
-While a role runs against a `NamedObjectStore`, `_run_role` pumps its stdout and stderr pipes
-event-driven into a private live tree watched by `VmLivePublication` and `LiveRelayPush`
-(`prefix=plugin_live_prefix(analysis_id)`, `create_only=True`), pushing masked append-only batches
-and one-shot `meta.json` under `plugin-runs/<analysis_id>/live/` within a second of output (and
-flushing on timeout or cancel). However the CLI ended (finished, failed, timed out or refused at the check or the report), the
+While a role runs against a `NamedObjectStore`, `ge_core/live/plugin_role.py` (`run_role_process`)
+spawns it on OS stdout/stderr pipes (decoupling `process.wait()` from leaked descendant FDs) and
+pumps raw output to `logs/` while streaming boundary-masked output event-driven into a private live
+tree watched by `VmLivePublication` and `LiveRelayPush` (`prefix=plugin_live_prefix(analysis_id)`,
+`create_only=True`), pushing append-only batches and one-shot `meta.json` under
+`plugin-runs/<analysis_id>/live/` within a second of output (and flushing on timeout or cancel). However the CLI ended (finished, failed, timed out or refused at the check or the report), the
 entrypoint writes `result.json` and only then keeps the run's traces under
 `plugin-runs/<analysis_id>/traces/` (`plugin_exec.store_traces`), whole and uncapped. A
 container killed during that upload still leaves the result the run is filed from:

@@ -44,12 +44,8 @@ from ge_core.layer_manifest import (
     decode_layer_manifest,
     encode_layer_manifest,
 )
-from ge_core.live.vm import VmLivePublication
-from ge_core.live_relay import plugin_live_prefix
-from ge_core.native_projection_registry import (
-    agent_log_name,
-    incremental_projector_for,
-)
+from ge_core.live.plugin_role import run_role_process
+from ge_core.native_projection_registry import incremental_projector_for
 from ge_core.native_trace import event_lines
 from ge_core.native_trace import mask_text as _masked
 from ge_core.pinned_clis import (
@@ -668,16 +664,24 @@ def _unsplit_cut(
     return -1
 
 
-def _mask_stream(source: IO[str], target: IO[str], material: Sequence[str]) -> None:
-    """Copy *source* to *target* masked a line at a time, holding `TRACE_HOLD`: only a
-    longer line is cut, never inside a run value, shape match or keyed value."""
-    carry = ""
-    wait = 0  # a held carry is looked at again at a newline or once it grew by the hold
-    for piece in iter(lambda: source.read(TRACE_CHUNK), ""):
-        text = carry + piece
-        if len(text) < wait and "\n" not in piece:
-            carry = text
-            continue
+class _StreamMaskBuffer:
+    """Hold streaming text until a safe credential-masking cut (newline, closed key
+    block, or an unsplit cut past `TRACE_HOLD`) and emit masked pieces."""
+
+    def __init__(self, mask: Callable[[str, Sequence[str]], str]) -> None:
+        self._mask = mask
+        self._carry = ""
+        # A held carry is looked at again at a newline or once it grew by the hold.
+        self._wait = 0
+
+    def feed(self, piece: str, material: Sequence[str]) -> str:
+        """Accept *piece* and return whatever masked prefix is now safe to emit."""
+        if not piece:
+            return ""
+        text = self._carry + piece
+        if len(text) < self._wait and "\n" not in piece:
+            self._carry = text
+            return ""
         cut = text.rfind("\n")
         begin = text.rfind(_KEY_BEGIN)
         end = text.find(_KEY_END, begin) if begin >= 0 else -1
@@ -688,9 +692,9 @@ def _mask_stream(source: IO[str], target: IO[str], material: Sequence[str]) -> N
         # TRACE_HOLD + TRACE_CHUNK only by a shape match or keyed value still open.
         if cut < 0:
             # A newline that cut nothing does not end a held wait.
-            if len(text) < max(TRACE_HOLD, wait):
-                carry = text  # a shape can span spaces and quotes: mask the line whole
-                continue
+            if len(text) < max(TRACE_HOLD, self._wait):
+                self._carry = text  # a shape can span spaces and quotes: mask whole
+                return ""
             # Hold back a value's length, so one running into the next read stays, and
             # any shape match or keyed value the cut splits, a key block included.
             longest = max((len(value) for value in material), default=1)
@@ -703,17 +707,36 @@ def _mask_stream(source: IO[str], target: IO[str], material: Sequence[str]) -> N
                 # is cut through (principal, 2026-11-21, PR 2519).
                 unsplit = _unsplit_cut(text, cut, material, longest=TRACE_HOLD)
             if unsplit < 0:
-                carry = (
+                self._carry = (
                     text  # one value, shape match or keyed value runs from the start
                 )
-                wait = len(text) + TRACE_HOLD
-                continue
+                self._wait = len(text) + TRACE_HOLD
+                return ""
             cut = unsplit
-        target.write(_masked(text[: cut + 1], material))
-        carry = text[cut + 1 :]
-        wait = 0
-    if carry:
-        target.write(_masked(carry, material))
+        out = self._mask(text[: cut + 1], material)
+        self._carry = text[cut + 1 :]
+        self._wait = 0
+        return out
+
+    def flush(self, material: Sequence[str]) -> str:
+        """Mask and emit any remaining buffered text at end of stream."""
+        if not self._carry:
+            return ""
+        out = self._mask(self._carry, material)
+        self._carry = ""
+        self._wait = 0
+        return out
+
+
+def _mask_stream(source: IO[str], target: IO[str], material: Sequence[str]) -> None:
+    """Copy *source* to *target* masked a line at a time, holding `TRACE_HOLD`: only a
+    longer line is cut, never inside a run value, shape match or keyed value."""
+    buffer = _StreamMaskBuffer(_masked)
+    for piece in iter(lambda: source.read(TRACE_CHUNK), ""):
+        if masked := buffer.feed(piece, material):
+            target.write(masked)
+    if masked := buffer.flush(material):
+        target.write(masked)
 
 
 @dataclass(frozen=True)
@@ -1671,77 +1694,6 @@ def install_session_kit(
         shutil.copyfile(found.folder / spec.claude_settings, settings)
 
 
-def _open_private(path: Path) -> IO[bytes]:
-    """Open *path* for writing with mode 0600, so live tailers always accept it."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    return os.fdopen(fd, "wb")
-
-
-def _prepare_role_live(
-    work: Path, *, role: str, agent: str, model: str
-) -> tuple[Path, Path, Path]:
-    """Create a 0700 live-relay tree holding `<role>` stdout and `<role>-stderr`."""
-    live_root = Path(tempfile.mkdtemp(prefix="ge-plugin-live-", dir=work))
-    try:
-        live_stdout = _prepare_live_channel(live_root, role, agent, model)
-        live_stderr = _prepare_live_channel(
-            live_root, f"{role}-stderr", "stderr", model
-        )
-    except Exception:
-        shutil.rmtree(live_root, ignore_errors=True)
-        raise
-    return live_root, live_stdout, live_stderr
-
-
-def _prepare_live_channel(root: Path, channel: str, agent: str, model: str) -> Path:
-    """Create one live-relay dir and its 0600 `config.json`; return its log path."""
-    trial = root / channel
-    (trial / "agent").mkdir(mode=0o700, parents=True)
-    config = json.dumps({"agent": {"name": agent, "model_name": model}}).encode()
-    with _open_private(trial / "config.json") as stream:
-        stream.write(config)
-    return trial / "agent" / agent_log_name(agent)
-
-
-#: One-shot pipe drain deadline after a role process exits (guards leaked FDs).
-_PIPE_DRAIN_SECONDS = 5.0
-
-
-async def _pump_stream(
-    stream: asyncio.StreamReader | None,
-    target: IO[bytes],
-    changed: asyncio.Event,
-) -> None:
-    """Copy *stream* into *target* as bytes arrive, waking live publication; on write
-    errors keep draining the pipe so the child never deadlocks."""
-    if stream is None:
-        return
-    broken = False
-    while chunk := await stream.read(65536):
-        if broken:
-            continue
-        try:
-            target.write(chunk)
-            target.flush()
-            changed.set()
-        except OSError as exc:
-            broken = True
-            logger.warning("live log write failed: %s", type(exc).__name__)
-
-
-async def _drain_pumps(pumps: Sequence[asyncio.Task[None]]) -> None:
-    """Wait briefly for pipe readers to finish after process exit, then cancel."""
-    if not pumps:
-        return
-    try:
-        await asyncio.wait_for(asyncio.gather(*pumps), timeout=_PIPE_DRAIN_SECONDS)
-    except (TimeoutError, asyncio.CancelledError):
-        for pump in pumps:
-            pump.cancel()
-        await asyncio.gather(*pumps, return_exceptions=True)
-        raise
-
-
 async def _run_role(
     job: _Job,
     role: _Role,
@@ -1832,112 +1784,36 @@ async def _run_role(
         pre_material += credential_material(one.secret, signin=False)
     listing = listing_row(route.cli)
 
-    def _live_scrub(text: str) -> str:
-        """Mask live output with pre-run credentials and any sign-in rotated mid-run."""
-        live_material = pre_material
+    def _current_material() -> tuple[str, ...]:
+        """Pre-run credentials plus any sign-in rotated mid-run."""
         if signin is not None and listing is not None:
             current = rotated_signin(listing, home, signin)
             if current is not None:
-                live_material = pre_material + credential_material(current, signin=True)
-        return native_trace.mask_text(text, live_material)
+                return pre_material + credential_material(current, signin=True)
+        return pre_material
+
+    def _live_scrub(text: str) -> str:
+        """Mask live output with pre-run credentials and any sign-in rotated mid-run."""
+        return native_trace.mask_text(text, _current_material())
 
     # The CLI's output stays outside the mounted HOME, out of the agent's reach.
     stdout_path, stderr_path = logs / "stdout.jsonl", logs / "stderr.txt"
-    live_root: Path | None = None
-    publication: VmLivePublication | None = None
-    live_stop = asyncio.Event()
-    live_changed = asyncio.Event()
-    live_task: asyncio.Task[None] | None = None
-    live_stdout, live_stderr = stdout_path, stderr_path
-    if live is not None:
-        try:
-            live_root, live_stdout, live_stderr = _prepare_role_live(
-                job.work,
-                role=route.role,
-                agent=run.harbor_agent or route.cli,
-                model=route.model,
-            )
-            publication = VmLivePublication(
-                live,
-                job_id=job.order.analysis_id,
-                phase="plugin",
-                output_dir=live_root,
-                harbor_log=None,
-                scrub=_live_scrub,
-                poll_seconds=1.0,
-                prefix=plugin_live_prefix(job.order.analysis_id),
-                create_only=True,
-            )
-        except Exception as exc:
-            logger.warning("live publication setup failed: %s", type(exc).__name__)
-            if live_root is not None:
-                shutil.rmtree(live_root, ignore_errors=True)
-                live_root = None
-            publication = None
-            live_stdout, live_stderr = stdout_path, stderr_path
-    try:
-        with _open_private(live_stdout) as stdout, _open_private(live_stderr) as stderr:
-            pumps: list[asyncio.Task[None]] = []
-            if publication is not None:
-                live_task = asyncio.create_task(
-                    publication.run(live_stop, changed=live_changed)
-                )
-                process = await asyncio.create_subprocess_exec(
-                    *launch,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-                pumps = [
-                    asyncio.create_task(
-                        _pump_stream(process.stdout, stdout, live_changed)
-                    ),
-                    asyncio.create_task(
-                        _pump_stream(process.stderr, stderr, live_changed)
-                    ),
-                ]
-            else:
-                process = await asyncio.create_subprocess_exec(
-                    *launch, stdout=stdout, stderr=stderr
-                )
-            timed_out = False
-            try:
-                exit_code = await asyncio.wait_for(
-                    process.wait(), found.manifest.agent_timeout_sec
-                )
-            except TimeoutError:
-                # Stopped, not returned: a refresh it made still goes back below.
-                # Review (PR 827), edge case: an agent outliving this kill writes only
-                # what it could before; rotated_signin judges the file, no report is
-                # read on this path, and the container exits once the result is out.
-                await _stop(process, launch)
-                exit_code, timed_out = -1, True
-            except asyncio.CancelledError:
-                await _stop(process, launch)
-                for pump in pumps:
-                    pump.cancel()
-                await asyncio.gather(*pumps, return_exceptions=True)
-                raise
-            try:
-                await _drain_pumps(pumps)
-            except TimeoutError:
-                logger.warning("role %s pipe drain timed out", route.role)
-    finally:
-        if publication is not None and live_task is not None:
-            live_stop.set()
-            try:
-                try:
-                    await asyncio.shield(live_task)
-                except asyncio.CancelledError:
-                    await live_task
-                    raise
-            finally:
-                await publication.finish()
-        if live_root is not None:
-            if live_stdout.exists():
-                live_stdout.replace(stdout_path)
-            if live_stderr.exists():
-                live_stderr.replace(stderr_path)
-            shutil.rmtree(live_root, ignore_errors=True)
+    exit_code, timed_out = await run_role_process(
+        launch,
+        stdout_path=stdout_path,
+        stderr_path=stderr_path,
+        timeout=found.manifest.agent_timeout_sec,
+        stop=lambda process: _stop(process, launch),
+        live=live,
+        work=job.work,
+        analysis_id=job.order.analysis_id,
+        role=route.role,
+        agent=run.harbor_agent or route.cli,
+        model=route.model,
+        material=_current_material,
+        scrub=_live_scrub,
+        make_buffer=lambda: _StreamMaskBuffer(native_trace.mask_text),
+    )
     rotated = (
         rotated_signin(listing, home, signin)
         if signin is not None and listing is not None

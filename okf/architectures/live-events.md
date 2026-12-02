@@ -1191,7 +1191,7 @@ authorization and durable evidence rules.
    durable awaiter that releases runner-image waiters.
 7. `packages/ge-core/src/ge_core/live/vm.py` subscribes to native file notifications
    before its initial Harbor snapshot (or waits on a caller-owned `changed` event for
-   plugin runs' async pipe readers in `plugin_exec._run_role`), drains each changed
+   plugin runs' async pipe readers in `ge_core/live/plugin_role.py`), drains each changed
    transcript and takes a final snapshot at completion. Successful publication waits for
    an event; only failure arms retry backoff. Its preview exclusion is local to
    publication, so runner state watches also work under a configured `.ge-live` parent.

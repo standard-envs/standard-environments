@@ -3224,42 +3224,65 @@ async def test_live_relay_streams_role_output_while_running(
 async def test_a_timed_out_role_keeps_its_live_relay_lines(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A role killed at its timeout leaves the lines it printed in the live relay."""
-    from dataclasses import replace
-
-    from ge_core.live import vm
+    """A role killed at its timeout flushes the lines it printed into the live relay."""
+    from ge_core.live import plugin_role, vm
     from ge_core.live_relay import LiveRelayReader, plugin_live_prefix
 
-    monkeypatch.setattr(vm, "_EVENT_BATCH_SECONDS", 0.05)
+    printed = asyncio.Event()
+
+    async def on_ready(
+        _reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        """Mark that the fake CLI has flushed its line before timeout fires."""
+        printed.set()
+        writer.close()
+        await writer.wait_closed()
+
+    server = await asyncio.start_server(on_ready, host="127.0.0.1", port=0)
+    port = server.sockets[0].getsockname()[1]
+
+    async def timeout_after_print(
+        _process: asyncio.subprocess.Process, _timeout: float
+    ) -> int:
+        """Expire deterministically only after the fake CLI has printed and flushed."""
+        await asyncio.wait_for(printed.wait(), timeout=10.0)
+        raise TimeoutError
+
+    monkeypatch.setattr(vm, "_EVENT_BATCH_SECONDS", 60.0)
+    monkeypatch.setattr(plugin_role, "_wait_for_exit", timeout_after_print)
     store = _CreateOnlyBucket(tmp_path / "bucket")
     storage = LocalFileStorage(tmp_path / "cas")
     found, skill = await _staged(storage)
-    short_found = replace(
-        found, manifest=found.manifest.model_copy(update={"agent_timeout_sec": 1})
-    )
-    object.__setattr__(short_found.manifest, "agent_timeout_sec", 0.4)
     line = json.dumps(
         {
             "type": "item.completed",
             "item": {"id": "i1", "type": "agent_message", "text": "before kill"},
         }
     )
-    binary, _ = _fake_codex(
-        tmp_path,
-        then=f"print({line!r}, flush=True)\nimport time; time.sleep(30)\n",
+    script = (
+        f"print({line!r}, flush=True)\n"
+        "import socket, time\n"
+        f"with socket.create_connection(('127.0.0.1', {port})):\n"
+        "    pass\n"
+        "time.sleep(30)\n"
     )
+    binary, _ = _fake_codex(tmp_path, then=script)
     launcher = _fake_sandbox(tmp_path)
     order = _order(skill, CredentialKind.SIGNIN)
-    result = await run_plugin(
-        order,
-        found=short_found,
-        storage=storage,
-        secret=SIGNED_IN,
-        work=tmp_path / "work",
-        binary=binary,
-        launcher=launcher,
-        traces=store,
-    )
+    try:
+        result = await run_plugin(
+            order,
+            found=found,
+            storage=storage,
+            secret=SIGNED_IN,
+            work=tmp_path / "work",
+            binary=binary,
+            launcher=launcher,
+            traces=store,
+        )
+    finally:
+        server.close()
+        await server.wait_closed()
     assert result.exit_code == -1
     reader = LiveRelayReader(store, prefix=plugin_live_prefix(order.analysis_id))
     steps, _ = await reader.steps("default", after_sequence=0, after_step=0)
@@ -3363,13 +3386,13 @@ async def test_live_relay_setup_failure_still_runs_the_role(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A live-publication setup error falls back to direct log files safely."""
-    from ge_core import plugin_exec
+    from ge_core.live import plugin_role
 
     def broken_setup(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
         """Simulate a disk/permission error when preparing live publication."""
         raise OSError("no space left")
 
-    monkeypatch.setattr(plugin_exec, "_prepare_role_live", broken_setup)
+    monkeypatch.setattr(plugin_role, "prepare_role_live", broken_setup)
     store = LocalNamedObjectStore(tmp_path / "bucket")
     result, _, _ = await _run(tmp_path, CredentialKind.SIGNIN, traces=store)
     assert result.exit_code == 0
@@ -3377,8 +3400,12 @@ async def test_live_relay_setup_failure_still_runs_the_role(
 
 
 async def test_pump_stream_write_error_keeps_draining_without_failing() -> None:
-    """If writing a live log fails, `_pump_stream` still drains the pipe to EOF."""
-    from ge_core.plugin_exec import _pump_stream
+    """If writing a live log fails, `pump_stream` still writes raw and drains to EOF."""
+    import io
+
+    from ge_core import native_trace
+    from ge_core.live.plugin_role import pump_stream
+    from ge_core.plugin_exec import _StreamMaskBuffer
 
     reader = asyncio.StreamReader()
     reader.feed_data(b"chunk1\n")
@@ -3395,6 +3422,170 @@ async def test_pump_stream_write_error_keeps_draining_without_failing() -> None:
         def flush(self) -> None:
             """No-op flush."""
 
+    raw = io.BytesIO()
     changed = asyncio.Event()
-    await _pump_stream(reader, _FailingFile(), changed)  # type: ignore[arg-type]
+    await pump_stream(
+        reader,
+        raw,
+        _FailingFile(),  # type: ignore[arg-type]
+        changed,
+        lambda: (),
+        lambda: _StreamMaskBuffer(native_trace.mask_text),
+    )
     assert reader.at_eof()
+    assert raw.getvalue() == b"chunk1\nchunk2\n"
+
+
+async def test_live_relay_does_not_leak_a_credential_split_across_stderr_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A credential split across stderr writes across ticks never lands unmasked."""
+    from ge_core.live import vm
+    from ge_core.live_relay import LiveRelayReader, plugin_live_prefix
+
+    monkeypatch.setattr(vm, "_EVENT_BATCH_SECONDS", 0.05)
+    secret = "sk-split-token-9999"
+    store = _CreateOnlyBucket(tmp_path / "bucket")
+    storage = LocalFileStorage(tmp_path / "cas")
+    found, skill = await _staged(storage)
+    script = (
+        "import time\n"
+        "sys.stderr.write('prefix sk-split-'); sys.stderr.flush()\n"
+        "time.sleep(0.25)\n"
+        "sys.stderr.write('token-9999\\n'); sys.stderr.flush()\n"
+    )
+    binary, _ = _fake_codex(tmp_path, then=script)
+    launcher = _fake_sandbox(tmp_path)
+    order = _order(skill, CredentialKind.API_KEY).model_copy(
+        update={"gateway_base_url": "https://gateway.example"}
+    )
+    result = await run_plugin(
+        order,
+        found=found,
+        storage=storage,
+        secret=secret,
+        work=tmp_path / "work",
+        binary=binary,
+        launcher=launcher,
+        traces=store,
+    )
+    assert result.exit_code == 0
+    reader = LiveRelayReader(store, prefix=plugin_live_prefix(order.analysis_id))
+    steps, _ = await reader.steps("default-stderr", after_sequence=0, after_step=0)
+    joined = json.dumps(steps)
+    assert "sk-split-" not in joined and "token-9999" not in joined
+    assert "prefix [redacted:" in joined
+
+
+async def test_live_relay_exits_promptly_when_a_descendant_keeps_pipes_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A role whose descendant holds stdout/stderr open exits 0 and applies the drain
+    deadline instead of hanging until `agent_timeout_sec`."""
+    import contextlib
+    import signal
+    from dataclasses import replace
+
+    from ge_core.live import plugin_role, vm
+
+    monkeypatch.setattr(vm, "_EVENT_BATCH_SECONDS", 0.05)
+    monkeypatch.setattr(plugin_role, "PIPE_DRAIN_SECONDS", 0.2)
+    pid_file = tmp_path / "child.pid"
+    store = _CreateOnlyBucket(tmp_path / "bucket")
+    storage = LocalFileStorage(tmp_path / "cas")
+    found, skill = await _staged(storage)
+    short_found = replace(
+        found, manifest=found.manifest.model_copy(update={"agent_timeout_sec": 2})
+    )
+    script = (
+        "import subprocess\n"
+        "child = subprocess.Popen(\n"
+        "    [sys.executable, '-c', 'import time; time.sleep(30)']\n"
+        ")\n"
+        f"Path({str(pid_file)!r}).write_text(str(child.pid))\n"
+    )
+    binary, _ = _fake_codex(tmp_path, then=script)
+    launcher = _fake_sandbox(tmp_path)
+    order = _order(skill, CredentialKind.SIGNIN)
+    try:
+        result = await run_plugin(
+            order,
+            found=short_found,
+            storage=storage,
+            secret=SIGNED_IN,
+            work=tmp_path / "work",
+            binary=binary,
+            launcher=launcher,
+            traces=store,
+        )
+        assert result.exit_code == 0
+    finally:
+        if pid_file.exists():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(int(pid_file.read_text()), signal.SIGKILL)
+
+
+async def test_live_relay_cancellation_flushes_output_and_stops_cleanly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cancelling a live-enabled role flushes output and cleans up live scratch."""
+    from ge_core.live import vm
+    from ge_core.live_relay import LiveRelayReader, plugin_live_prefix
+
+    printed = asyncio.Event()
+
+    async def on_ready(
+        _reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        """Signal once the fake CLI has flushed its line before cancellation."""
+        printed.set()
+        writer.close()
+        await writer.wait_closed()
+
+    server = await asyncio.start_server(on_ready, host="127.0.0.1", port=0)
+    port = server.sockets[0].getsockname()[1]
+    monkeypatch.setattr(vm, "_EVENT_BATCH_SECONDS", 60.0)
+    store = _CreateOnlyBucket(tmp_path / "bucket")
+    storage = LocalFileStorage(tmp_path / "cas")
+    found, skill = await _staged(storage)
+    line = json.dumps(
+        {
+            "type": "item.completed",
+            "item": {"id": "i1", "type": "agent_message", "text": "before cancel"},
+        }
+    )
+    script = (
+        f"print({line!r}, flush=True)\n"
+        "import socket, time\n"
+        f"with socket.create_connection(('127.0.0.1', {port})):\n"
+        "    pass\n"
+        "time.sleep(30)\n"
+    )
+    binary, _ = _fake_codex(tmp_path, then=script)
+    launcher = _fake_sandbox(tmp_path)
+    order = _order(skill, CredentialKind.SIGNIN)
+    work = tmp_path / "work"
+    task = asyncio.create_task(
+        run_plugin(
+            order,
+            found=found,
+            storage=storage,
+            secret=SIGNED_IN,
+            work=work,
+            binary=binary,
+            launcher=launcher,
+            traces=store,
+        )
+    )
+    try:
+        await asyncio.wait_for(printed.wait(), timeout=10.0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        server.close()
+        await server.wait_closed()
+    reader = LiveRelayReader(store, prefix=plugin_live_prefix(order.analysis_id))
+    steps, _ = await reader.steps("default", after_sequence=0, after_step=0)
+    assert any("before cancel" in s["message"] for s in steps)
+    assert not list(work.glob("ge-plugin-live-*"))
