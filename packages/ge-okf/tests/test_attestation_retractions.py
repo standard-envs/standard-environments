@@ -7,6 +7,7 @@ from pathlib import Path
 from threading import Event, Thread
 
 import pytest
+from rich.console import Console
 
 import ge_okf.attestations as attestations
 import ge_okf.cli as cli
@@ -18,8 +19,12 @@ from .attestation_test_support import NOTE, RETRACTABLE, _attest, _bundle, _tier
 
 def test_attest_names_a_missing_note_with_bracket_tags_literally(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A note path holding bracket tags is reported as written, not styled."""
+    # The error prints the note and bundle paths; a long temp root would wrap
+    # the sentence at the module console's 80 columns, so widen it for this test.
+    monkeypatch.setattr(cli, "err_console", Console(stderr=True, width=400))
     okf = _bundle(tmp_path)
     missing = tmp_path / "[b]ghost[/b].md"
 
