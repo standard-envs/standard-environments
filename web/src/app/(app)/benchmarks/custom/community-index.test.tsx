@@ -77,6 +77,7 @@ it("shows a Multiple benchmark's card as two chips and a +N that names the rest"
   renderPage();
 
   const card = within(await screen.findByRole("link", { name: /RandomBench/ }));
+  expect(card.getByText("RandomBench")).toHaveAttribute("title", "RandomBench");
   expect(card.getByText("330 tasks")).toBeInTheDocument();
   expect(card.getByText("Multiple")).toBeInTheDocument();
   expect(card.getByText(WIDE_CAPABILITIES[0].label)).toBeInTheDocument();
@@ -148,6 +149,10 @@ it("opens Start A Campaign on its Community side, from the page button or a card
   renderPage();
   await screen.findByText("RandomBench");
   const [pageButton, cardButton] = screen.getAllByRole("button", { name: "Start A Campaign" });
+  // The card's outline holds its button, so a row of cards, with and without one, keeps even outlines.
+  const outline = screen.getByRole("link", { name: /RandomBench/ }).parentElement;
+  expect(outline).toHaveClass("border");
+  expect(outline).toContainElement(cardButton!);
   await user.click(pageButton!);
 
   expect(await screen.findByRole("region", { name: "Start A Campaign" })).toBeInTheDocument();

@@ -204,7 +204,7 @@ function BenchmarkCard({
         className="flex flex-1 flex-col gap-1 p-3 pl-4 hover:bg-elev"
       >
       <div className="flex items-start justify-between gap-2">
-        <h2 className="line-clamp-2 min-w-0 text-[14px] font-semibold tracking-[-0.02em] transition-colors group-hover:text-accent" title={prettyBenchmarkName(benchmark)}>
+        <h2 className="line-clamp-2 min-w-0 break-words text-[14px] font-semibold tracking-[-0.02em] transition-colors group-hover:text-accent" title={prettyBenchmarkName(benchmark)}>
           {prettyBenchmarkName(benchmark)}
         </h2>
         <div className="flex shrink-0 items-center gap-1.5">

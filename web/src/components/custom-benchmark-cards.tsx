@@ -104,12 +104,13 @@ function BenchmarkCard({
   const tags = [...benchmark.domainKeys.slice(0, 1), ...benchmark.capabilityKeys].map((key) => ({ label: label(key), tone: "taxonomy" as const }));
   return (
     <li className="relative flex flex-col gap-1">
+      <div className="flex flex-1 flex-col overflow-hidden rounded-xl border border-border-soft bg-panel transition-all hover:-translate-y-px hover:border-accent/45">
       <Link
         href={`/benchmarks/custom/${benchmark.benchmarkId}`}
-        className="flex flex-1 flex-col gap-1 rounded-xl border border-border-soft bg-panel px-3 py-2.5 pr-10 transition-all hover:-translate-y-px hover:border-accent/45 hover:bg-elev"
+        className="flex flex-1 flex-col gap-1 px-3 py-2.5 pr-10 hover:bg-elev"
       >
         <span className="flex items-center gap-2">
-          <span className="text-[13px] font-medium">{benchmark.name}</span>
+          <span className="min-w-0 line-clamp-2 break-words text-[13px] font-medium" title={benchmark.name}>{benchmark.name}</span>
           <Chip>{benchmark.visibility === "public" ? "community" : "private"}</Chip>
         </span>
         {benchmark.visibility === "public" && benchmark.ownerName ? (
@@ -129,16 +130,18 @@ function BenchmarkCard({
         ) : null}
       </Link>
       {onStartCampaign && opensCampaign(benchmark) ? (
-        <Button
-          type="button"
-          size="sm"
-          className="self-start"
-          disabled={startHeld}
-          onClick={() => onStartCampaign(benchmark.benchmarkId)}
-        >
-          Start A Campaign
-        </Button>
+        <div className="border-t border-border-soft px-3 py-2">
+          <Button
+            type="button"
+            size="sm"
+            disabled={startHeld}
+            onClick={() => onStartCampaign(benchmark.benchmarkId)}
+          >
+            Start A Campaign
+          </Button>
+        </div>
       ) : null}
+      </div>
       {mayShare || mayDelete ? (
         <span className="absolute right-1.5 top-1.5">
           <RowMenu
