@@ -9,10 +9,12 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
+from row_shape_support import unset_required
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobSubmission, Trial, TrialCriterionResult, TrialReward
 from ge_api.services import trial_gradings as gradings
+from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 from ge_core.reward_map import RewardMapRow
@@ -34,17 +36,26 @@ class _Rows(list[Any]):
 
 
 def _trial(**fields: Any) -> Trial:
-    """A transient trial row with the columns this read looks at."""
+    """A transient trial row shaped as ingest writes it."""
     return Trial(
         **{
             "trial_id": uuid4(),
             "job_id": uuid4(),
+            "trial_name": "task__abc",
+            "task_name": "task",
+            "agent_name": "codex",
+            "credential_source": CredentialSource.UNKNOWN,
             "task_id": None,
             "harbor_payload": None,
             "n_output_tokens": None,
             **fields,
         }
     )
+
+
+def test_the_trial_helper_carries_every_column_ingest_writes() -> None:
+    """The fixture sets each required `Trial` column, as ingest does."""
+    assert unset_required(_trial()) == []
 
 
 def _job(job_id: UUID | None, purpose: str, day: int, **fields: Any) -> JobSubmission:
@@ -60,9 +71,8 @@ def _job(job_id: UUID | None, purpose: str, day: int, **fields: Any) -> JobSubmi
     )
 
 
-# The counted-grade and visibility SQL is not asserted: STA-264 rules out SQL text and
-# database rows, so the rows below carry the counted flag and the tests pin how Python
-# orders and projects them.
+# The counted-grade and visibility SQL is not asserted (STA-264); the rows carry the
+# counted flag, and the tests pin how Python orders and projects them.
 def _session(
     rows: list[tuple[Trial, JobSubmission | None, bool | None]],
     *,

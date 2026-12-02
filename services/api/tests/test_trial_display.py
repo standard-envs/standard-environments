@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
+from row_shape_support import unset_required
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -22,6 +23,7 @@ from ge_api.db.tables import (
 from ge_api.services import trial_artifacts
 from ge_api.services import trial_display as display
 from ge_api.services.trace_metrics import source_revision
+from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 from ge_core.scrubber import Scrubber
@@ -73,12 +75,20 @@ def _loaded(
         trial_id=uuid4(),
         job_id=job.job_id,
         trial_name="task__abc",
+        task_name="task",
         agent_name="codex",
+        credential_source=CredentialSource.UNKNOWN,
         artifacts_digest="sha256:aa",
         finished_at=FINISHED if finished else None,
         harbor_payload={"agent_result": {"n_output_tokens": 3}},
     )
     return trial, job
+
+
+def test_the_loaded_trial_carries_every_column_ingest_writes() -> None:
+    """The fixture sets each required `Trial` column, as ingest does."""
+    trial, _ = _loaded()
+    assert unset_required(trial) == []
 
 
 def _row(loaded: Loaded, **fields: Any) -> TrialDisplayProjection:

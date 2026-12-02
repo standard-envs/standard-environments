@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock
@@ -10,6 +12,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
+from row_shape_support import unset_required
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -336,11 +339,23 @@ class _Eligible:
 
 
 def _group(**fields: Any) -> RunGroup:
-    """A run group submitted by `OWNER`."""
+    """A one-task, one-target, one-attempt group of a dataset, submitted by `OWNER`."""
     return RunGroup(
         **{
             "group_id": uuid4(),
+            "dataset_id": uuid4(),
+            "dataset_manifest_digest": "sha256:" + "a" * 64,
             "submitted_by": OWNER.user_id,
+            "idempotency_key": "launch-1",
+            "request_digest": "sha256:" + "b" * 64,
+            "task_set_digest": "sha256:" + "c" * 64,
+            "n_attempts": 1,
+            "selected_task_count": 1,
+            "target_count": 1,
+            "retry_max_retries": 0,
+            "retry_spend_ceiling_usd": Decimal("0"),
+            "planned_trial_count": 1,
+            "environment": "docker",
             "owner_only": False,
             **fields,
         }
@@ -348,16 +363,35 @@ def _group(**fields: Any) -> RunGroup:
 
 
 def _task(version: int, **fields: Any) -> Task:
-    """A task row of the given *version* in one org and name."""
+    """A task row of the given *version* in one org and name, authored by `OWNER`."""
     return Task(
         **{
             "task_id": uuid4(),
             "org": "acme",
             "name": "fix-it",
             "version": version,
+            "digest": f"sha256:{version:064x}",
+            "contributor_id": OWNER.user_id,
+            "title": "Fix it",
             **fields,
         }
     )
+
+
+@pytest.mark.parametrize("row", [_group, lambda: _task(1)], ids=["group", "task"])
+def test_the_rerun_fixtures_carry_every_column_production_writes(
+    row: Callable[[], Any],
+) -> None:
+    """A stored group or task has each required column set, as a launch writes it."""
+    assert unset_required(row()) == []
+
+
+def test_the_group_fixture_names_one_task_source_and_the_exact_trial_count() -> None:
+    """The group meets its `one_task_source` and `planned_trials_exact` checks."""
+    group = _group()
+    assert (group.dataset_id is None) != (group.custom_benchmark_id is None)
+    expected = group.selected_task_count * group.target_count * group.n_attempts
+    assert group.planned_trial_count == expected
 
 
 @pytest.mark.parametrize("missing", ["job_id", "task_id"])
