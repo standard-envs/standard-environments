@@ -27,8 +27,11 @@ test("the privacy policy renders its disclosures at /privacy/", /** Checks polic
     "does not store a copy of the submission",
     "Model calls on the hosted platform run through your subscription",
     "request as your client sent it, including system prompts and tool definitions",
-    "Provider API keys and full SE-key credentials are not written into call records",
-    "the public prefix of an SE key is stored as metadata",
+    "replaces occurrences of the provider API key in the serialized record",
+    "&lt;redacted&gt;",
+    "when the key is a string at least eight characters long",
+    "Shorter or non-string keys are not replaced by this rule",
+    "For SE keys, record metadata stores the public prefix, not the full credential",
     "A failed call can also include an error class and message",
     "records already stored remain",
   ]) {

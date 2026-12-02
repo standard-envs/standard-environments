@@ -40,3 +40,10 @@
   status: pass
   method: "Re-read the /privacy/ paragraph and route sources against landing/src/pages/privacy.astro, the GatewayCallRecord schema, the callback writer in infra/litellm/callbacks/ge_call_records.py and the Worker indexer in services/worker/src/ge_worker/batch_events.py; checked the matching in-app guide in services/api/src/ge_api/docs_seed/settings-api-keys.json; other main-vm claims were not re-read."
   details: "Documents the stored SE-key public prefix and optional indexed metadata, plus the error code, class and message a failed call can include."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/agent6"
+  at: "2026-12-02T12:43:53.596182Z"
+  kind: reread
+  status: pass
+  method: "Re-read the /privacy/ route paragraph against landing/src/pages/privacy.astro and infra/litellm/callbacks/ge_call_records.py, including the eight-character redaction guard; checked stored metadata against the GatewayCallRecord schema and worker indexer and checked the in-app guide; other main-vm claims were not re-read."
+  details: "Documents the provider-key replacement threshold and stored SE-key prefix and optional call-record metadata."

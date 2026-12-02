@@ -40,8 +40,8 @@ test("privacy policy route, contact facts, and navigation are documented", /** C
 
 test("the privacy policy describes metadata stored with gateway call records", /** Checks policy and guide copy against gateway call-record fields. */ () => {
   const privacy = readFileSync(privacyPath, "utf8");
-  assert.match(privacy, /Provider API keys and full SE-key credentials are not written into call records; the public prefix of an SE key is stored as metadata/);
-  assert.match(apiKeysGuide, /Your provider API keys and full SE-key credentials are never written into a record\. The public prefix of an SE key is stored as record metadata/);
+  assert.match(privacy, /The gateway replaces occurrences of the provider API key in the serialized record with <code>&lt;redacted&gt;<\/code> when the key is a string at least eight characters long\. Shorter or non-string keys are not replaced by this rule\. For SE keys, record metadata stores the public prefix, not the full credential\./);
+  assert.match(apiKeysGuide, /The gateway replaces occurrences of the provider API key in the serialized record with the redaction value <redacted> when the key is a string at least eight characters long\. Shorter or non-string keys are not replaced by this rule\. For SE keys, record metadata stores the public prefix, not the full credential\./);
   assert.match(privacy, /status and user ID/);
   assert.match(privacy, /metadata includes key kind/);
   assert.match(privacy, /Other metadata can include fields such as/);
@@ -57,6 +57,7 @@ test("the privacy policy describes metadata stored with gateway call records", /
     gatewayCallback,
     /"error": None\s*if status == "success"\s*else \{\s*"code": error\.get\("error_code"\),\s*"class": error\.get\("error_class"\),\s*"message": error\.get\("error_message"\) or slo\.get\("error_str"\),/s,
   );
+  assert.match(gatewayCallback, /if isinstance\(provider_key, str\) and len\(provider_key\) >= 8:\s*text = text\.replace\(provider_key, "<redacted>"\)/);
   assert.match(gatewayRoutes, /Public prefix of the SE key that made the call/);
   for (const field of [
     "user_id",
