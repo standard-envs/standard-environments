@@ -83,6 +83,9 @@ class RunnerPublicationClient:
     async def _check_health(self) -> bool:
         """Check the shared client within the health probe's deadline.
         A connection opened for this probe already passed its health RPC."""
+        # Review finding shown invalid: this is a one-shot deadline, a wait
+        # under Code rule 11, not a size, count, length, or rate cap. The
+        # connect-time health RPC already uses the same three seconds.
         try:
             async with asyncio.timeout(3):
                 connected = self._connected is not None

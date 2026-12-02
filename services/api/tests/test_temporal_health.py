@@ -259,3 +259,34 @@ async def test_a_connected_client_reports_an_unhealthy_rpc(result) -> None:
     shared = temporal_client.RunnerPublicationClient(TemporalSettings(), client=sdk)
 
     assert await shared.check_health() is False
+
+
+@pytest.mark.asyncio
+async def test_a_failed_connection_is_unhealthy(monkeypatch) -> None:
+    """A frontend that cannot be reached is not healthy."""
+    monkeypatch.setattr(
+        temporal_client,
+        "connect_temporal",
+        AsyncMock(side_effect=ConnectionError("down")),
+    )
+    shared = temporal_client.RunnerPublicationClient(TemporalSettings())
+
+    assert await shared.check_health() is False
+
+
+@pytest.mark.asyncio
+async def test_a_failed_connection_degrades_the_route(monkeypatch) -> None:
+    """The route reports degraded when the shared client cannot connect."""
+    settings = TemporalSettings(endpoint="temporal.test:7233")
+    monkeypatch.setattr(
+        temporal_client,
+        "connect_temporal",
+        AsyncMock(side_effect=ConnectionError("down")),
+    )
+    shared = temporal_control.TemporalDatasetWorkflowClient(settings)
+    monkeypatch.setattr(
+        health, "get_settings", lambda: SimpleNamespace(job_temporal=settings)
+    )
+    monkeypatch.setattr(health, "dataset_workflow_client", lambda _settings: shared)
+
+    assert await health.temporal_health() == {"status": "degraded"}
