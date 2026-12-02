@@ -78,12 +78,12 @@ run "a_failed_or_timed_out_pass_reaches_the_operator" {
   }
 }
 
-run "the_schedule_follows_the_worker_sweep" {
+run "the_schedule_runs_daily" {
   command = plan
 
   assert {
-    condition     = google_cloud_scheduler_job.billing["ge-dev-main"].schedule == "30 */6 * * *"
-    error_message = "A pass runs half an hour after the worker's usage-close sweep."
+    condition     = google_cloud_scheduler_job.billing["ge-dev-main"].schedule == "30 0 * * *"
+    error_message = "The billing pass runs daily at 00:30 UTC."
   }
 }
 

@@ -1,0 +1,519 @@
+"""Unit tests for the Cloud Billing Catalog API adapter (STA-66 PR 2)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Any
+
+import pytest
+
+from ge_core.adapters.price_catalog import (
+    CATALOG_SERVICES,
+    CatalogPrice,
+    PriceCatalog,
+    PriceCatalogError,
+)
+
+
+@dataclass
+class _Response:
+    """Minimal stand-in for `requests.Response`."""
+
+    status_code: int
+    payload: Any
+
+    @property
+    def content(self) -> bytes:
+        """Non-empty bytes whenever a payload is present."""
+        return b"{}" if self.payload is not None else b""
+
+    def json(self) -> Any:
+        """Return the configured JSON payload."""
+        return self.payload
+
+
+class _FakeSession:
+    """Serves canned Catalog API pages and records every request."""
+
+    def __init__(self, pages: dict[tuple[str, str | None], _Response]) -> None:
+        """Map `(url, pageToken)` to responses."""
+        self._pages = pages
+        self.calls: list[tuple[str, str, dict[str, Any], dict[str, Any]]] = []
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, Any] | None = None,
+        timeout: Any = None,
+    ) -> _Response:
+        """Record the GET call and return the matching canned response."""
+        del timeout
+        assert method == "GET", f"expected GET, got {method}"
+        p = dict(params or {})
+        h = dict(headers or {})
+        self.calls.append((method, url, p, h))
+        return self._pages[(url, p.get("pageToken"))]
+
+
+async def test_catalog_expands_multi_region_skus_and_filters_unpriced() -> None:
+    """Multi-region SKUs expand per region, unpriced SKUs drop, pagination continues."""
+    ce_url = (
+        "https://cloudbilling.googleapis.com/v1/services/"
+        f"{CATALOG_SERVICES['Compute Engine']}/skus"
+    )
+    cr_url = (
+        "https://cloudbilling.googleapis.com/v1/services/"
+        f"{CATALOG_SERVICES['Cloud Run']}/skus"
+    )
+    session = _FakeSession(
+        {
+            (ce_url, None): _Response(
+                200,
+                {
+                    "skus": [
+                        {
+                            "skuId": "A88A-5A60-E821",
+                            "description": "Nvidia L4 GPU running in Americas",
+                            "serviceRegions": ["us-central1", "us-east1"],
+                            "pricingInfo": [
+                                {
+                                    "pricingExpression": {
+                                        "usageUnitDescription": "hour",
+                                        "displayQuantity": 1,
+                                        "tieredRates": [
+                                            {
+                                                "startUsageAmount": 0,
+                                                "unitPrice": {
+                                                    "currencyCode": "USD",
+                                                    "units": "0",
+                                                    "nanos": 560040239,
+                                                },
+                                            }
+                                        ],
+                                    }
+                                }
+                            ],
+                        },
+                        {
+                            "skuId": "EGRESS-1",
+                            "description": "Network Internet Egress from Americas",
+                            "serviceRegions": ["us-east1"],
+                            "pricingInfo": [
+                                {
+                                    "pricingExpression": {
+                                        "usageUnitDescription": "gibibyte",
+                                        "displayQuantity": 1,
+                                        "tieredRates": [
+                                            {
+                                                "startUsageAmount": 0,
+                                                "unitPrice": {
+                                                    "currencyCode": "USD",
+                                                    "units": "0",
+                                                    "nanos": 120000000,
+                                                },
+                                            }
+                                        ],
+                                    }
+                                }
+                            ],
+                        },
+                    ],
+                    "nextPageToken": "page-2",
+                },
+            ),
+            (ce_url, "page-2"): _Response(
+                200,
+                {
+                    "skus": [
+                        {
+                            "skuId": "6AE1-525F-8B80",
+                            "description": "Balanced PD Capacity",
+                            "serviceRegions": ["us-east1"],
+                            "pricingInfo": [
+                                {
+                                    "pricingExpression": {
+                                        "usageUnitDescription": "gibibyte month",
+                                        "displayQuantity": 1,
+                                        "tieredRates": [
+                                            {
+                                                "startUsageAmount": 0,
+                                                "unitPrice": {
+                                                    "currencyCode": "USD",
+                                                    "units": "0",
+                                                    "nanos": 100000000,
+                                                },
+                                            }
+                                        ],
+                                    }
+                                }
+                            ],
+                        }
+                    ]
+                },
+            ),
+            (cr_url, None): _Response(
+                200,
+                {
+                    "skus": [
+                        {
+                            "skuId": "05C9-C781-2F53",
+                            "description": "Jobs CPU in us-east1",
+                            "serviceRegions": ["us-east1"],
+                            "pricingInfo": [
+                                {
+                                    "pricingExpression": {
+                                        "usageUnitDescription": "second",
+                                        "displayQuantity": 1,
+                                        "tieredRates": [
+                                            {
+                                                "startUsageAmount": 0,
+                                                "unitPrice": {
+                                                    "currencyCode": "USD",
+                                                    "units": "0",
+                                                    "nanos": 18000,
+                                                },
+                                            }
+                                        ],
+                                    }
+                                }
+                            ],
+                        }
+                    ]
+                },
+            ),
+        }
+    )
+
+    catalog = PriceCatalog(quota_project="ge-proj", session=session)
+    got = await catalog.prices()
+
+    assert CATALOG_SERVICES == {
+        "Compute Engine": "6F81-5844-456A",
+        "Cloud Run": "152E-C115-5142",
+    }
+    assert got == [
+        CatalogPrice(
+            sku="Nvidia L4 GPU running in Americas",
+            sku_id="A88A-5A60-E821",
+            region="us-central1",
+            unit="hour",
+            unit_price=Decimal("0.560040239"),
+        ),
+        CatalogPrice(
+            sku="Nvidia L4 GPU running in Americas",
+            sku_id="A88A-5A60-E821",
+            region="us-east1",
+            unit="hour",
+            unit_price=Decimal("0.560040239"),
+        ),
+        CatalogPrice(
+            sku="Balanced PD Capacity",
+            sku_id="6AE1-525F-8B80",
+            region="us-east1",
+            unit="gibibyte month",
+            unit_price=Decimal("0.1"),
+        ),
+        CatalogPrice(
+            sku="Jobs CPU in us-east1",
+            sku_id="05C9-C781-2F53",
+            region="us-east1",
+            unit="second",
+            unit_price=Decimal("0.000018"),
+        ),
+    ]
+    assert all(h == {"X-Goog-User-Project": "ge-proj"} for _, _, _, h in session.calls)
+
+
+async def test_catalog_raises_on_http_error() -> None:
+    """Non-200 responses raise `PriceCatalogError` with status and message."""
+    url = (
+        "https://cloudbilling.googleapis.com/v1/services/"
+        f"{CATALOG_SERVICES['Cloud Run']}/skus"
+    )
+    session = _FakeSession(
+        {(url, None): _Response(429, {"error": {"message": "rate limited"}})}
+    )
+    catalog = PriceCatalog(
+        services={"Cloud Run": CATALOG_SERVICES["Cloud Run"]}, session=session
+    )
+    with pytest.raises(PriceCatalogError, match="429: rate limited"):
+        await catalog.prices()
+
+
+async def test_catalog_skips_free_tier_and_malformed_numbers() -> None:
+    """A free first tier yields the paid tier; malformed numeric fields are skipped."""
+    url = (
+        "https://cloudbilling.googleapis.com/v1/services/"
+        f"{CATALOG_SERVICES['Cloud Run']}/skus"
+    )
+    session = _FakeSession(
+        {
+            (url, None): _Response(
+                200,
+                {
+                    "skus": [
+                        {
+                            "skuId": "TIERED-1",
+                            "description": "Jobs CPU in us-east1",
+                            "serviceRegions": ["us-east1"],
+                            "pricingInfo": [
+                                {
+                                    "pricingExpression": {
+                                        "usageUnitDescription": "second",
+                                        "displayQuantity": 1,
+                                        "tieredRates": [
+                                            {
+                                                "startUsageAmount": 0,
+                                                "unitPrice": {
+                                                    "currencyCode": "USD",
+                                                    "units": "0",
+                                                    "nanos": 0,
+                                                },
+                                            },
+                                            {
+                                                "startUsageAmount": 180000,
+                                                "unitPrice": {
+                                                    "currencyCode": "USD",
+                                                    "units": "0",
+                                                    "nanos": 18000,
+                                                },
+                                            },
+                                        ],
+                                    }
+                                }
+                            ],
+                        },
+                        {
+                            "skuId": "BAD-1",
+                            "description": "Jobs Memory in us-east1",
+                            "serviceRegions": ["us-east1"],
+                            "pricingInfo": [
+                                {
+                                    "pricingExpression": {
+                                        "usageUnitDescription": "gibibyte second",
+                                        "displayQuantity": 1,
+                                        "tieredRates": [
+                                            {
+                                                "startUsageAmount": 0,
+                                                "unitPrice": {
+                                                    "currencyCode": "USD",
+                                                    "units": "not-a-number",
+                                                    "nanos": 0,
+                                                },
+                                            }
+                                        ],
+                                    }
+                                }
+                            ],
+                        },
+                    ]
+                },
+            )
+        }
+    )
+    catalog = PriceCatalog(
+        services={"Cloud Run": CATALOG_SERVICES["Cloud Run"]}, session=session
+    )
+    got = await catalog.prices()
+    assert got == [
+        CatalogPrice(
+            sku="Jobs CPU in us-east1",
+            sku_id="TIERED-1",
+            region="us-east1",
+            unit="second",
+            unit_price=Decimal("0.000018"),
+        )
+    ]
+
+
+async def test_catalog_ignores_display_quantity_for_unit_price() -> None:
+    """`displayQuantity` is display-only; `unitPrice` already prices one usageUnit."""
+    url = (
+        "https://cloudbilling.googleapis.com/v1/services/"
+        f"{CATALOG_SERVICES['Cloud Run']}/skus"
+    )
+    session = _FakeSession(
+        {
+            (url, None): _Response(
+                200,
+                {
+                    "skus": [
+                        {
+                            "skuId": "DISP-1",
+                            "description": "Jobs CPU in us-east1",
+                            "serviceRegions": ["us-east1"],
+                            "pricingInfo": [
+                                {
+                                    "pricingExpression": {
+                                        "usageUnitDescription": "second",
+                                        "displayQuantity": 1000,
+                                        "tieredRates": [
+                                            {
+                                                "startUsageAmount": 0,
+                                                "unitPrice": {
+                                                    "currencyCode": "USD",
+                                                    "units": "0",
+                                                    "nanos": 18000,
+                                                },
+                                            }
+                                        ],
+                                    }
+                                }
+                            ],
+                        }
+                    ]
+                },
+            )
+        }
+    )
+    catalog = PriceCatalog(
+        services={"Cloud Run": CATALOG_SERVICES["Cloud Run"]}, session=session
+    )
+    assert await catalog.prices() == [
+        CatalogPrice(
+            sku="Jobs CPU in us-east1",
+            sku_id="DISP-1",
+            region="us-east1",
+            unit="second",
+            unit_price=Decimal("0.000018"),
+        )
+    ]
+
+
+async def test_catalog_rejects_non_usd_prices() -> None:
+    """Non-USD Catalog tiers are dropped rather than stored as dollar rates."""
+    url = (
+        "https://cloudbilling.googleapis.com/v1/services/"
+        f"{CATALOG_SERVICES['Cloud Run']}/skus"
+    )
+    session = _FakeSession(
+        {
+            (url, None): _Response(
+                200,
+                {
+                    "skus": [
+                        {
+                            "skuId": "EUR-1",
+                            "description": "Jobs CPU in us-east1",
+                            "serviceRegions": ["us-east1"],
+                            "pricingInfo": [
+                                {
+                                    "pricingExpression": {
+                                        "usageUnitDescription": "second",
+                                        "displayQuantity": 1,
+                                        "tieredRates": [
+                                            {
+                                                "startUsageAmount": 0,
+                                                "unitPrice": {
+                                                    "currencyCode": "EUR",
+                                                    "units": "0",
+                                                    "nanos": 18000,
+                                                },
+                                            }
+                                        ],
+                                    }
+                                }
+                            ],
+                        }
+                    ]
+                },
+            )
+        }
+    )
+    catalog = PriceCatalog(
+        services={"Cloud Run": CATALOG_SERVICES["Cloud Run"]}, session=session
+    )
+    assert await catalog.prices() == []
+
+
+async def test_catalog_picks_latest_pricing_info_and_effective_date() -> None:
+    """Multiple `pricingInfo` entries select the latest `effectiveTime`."""
+    from datetime import date
+
+    url = (
+        "https://cloudbilling.googleapis.com/v1/services/"
+        f"{CATALOG_SERVICES['Cloud Run']}/skus"
+    )
+    session = _FakeSession(
+        {
+            (url, None): _Response(
+                200,
+                {
+                    "skus": [
+                        {
+                            "skuId": "MULTI-1",
+                            "description": "Jobs CPU in us-east1",
+                            "serviceRegions": ["us-east1"],
+                            "pricingInfo": [
+                                {
+                                    # Newer entry first (01:00 UTC Dec 2 -> Dec 1).
+                                    "effectiveTime": "2026-12-02T01:00:00Z",
+                                    "pricingExpression": {
+                                        "usageUnitDescription": "second",
+                                        "tieredRates": [
+                                            {
+                                                "startUsageAmount": 0,
+                                                "unitPrice": {
+                                                    "currencyCode": "USD",
+                                                    "units": "0",
+                                                    "nanos": 25000,
+                                                },
+                                            }
+                                        ],
+                                    },
+                                },
+                                {
+                                    "effectiveTime": "2026-11-01T12:00:00Z",
+                                    "pricingExpression": {
+                                        "usageUnitDescription": "second",
+                                        "tieredRates": [
+                                            {
+                                                "startUsageAmount": 0,
+                                                "unitPrice": {
+                                                    "currencyCode": "USD",
+                                                    "units": "0",
+                                                    "nanos": 10000,
+                                                },
+                                            }
+                                        ],
+                                    },
+                                },
+                            ],
+                        }
+                    ]
+                },
+            )
+        }
+    )
+    catalog = PriceCatalog(
+        services={"Cloud Run": CATALOG_SERVICES["Cloud Run"]}, session=session
+    )
+    assert await catalog.prices() == [
+        CatalogPrice(
+            sku="Jobs CPU in us-east1",
+            sku_id="MULTI-1",
+            region="us-east1",
+            unit="second",
+            unit_price=Decimal("0.000025"),
+            effective_date=date(2026, 12, 1),
+        )
+    ]
+
+
+async def test_catalog_handles_non_mapping_error_json() -> None:
+    """Non-object JSON error bodies raise `PriceCatalogError`, not `AttributeError`."""
+    url = (
+        "https://cloudbilling.googleapis.com/v1/services/"
+        f"{CATALOG_SERVICES['Cloud Run']}/skus"
+    )
+    for body in (["unexpected list"], {"error": "string error"}):
+        session = _FakeSession({(url, None): _Response(503, body)})
+        catalog = PriceCatalog(
+            services={"Cloud Run": CATALOG_SERVICES["Cloud Run"]}, session=session
+        )
+        with pytest.raises(PriceCatalogError, match="Catalog API 503: no message"):
+            await catalog.prices()

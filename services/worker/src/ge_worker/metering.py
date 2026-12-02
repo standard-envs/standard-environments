@@ -106,13 +106,14 @@ async def _launch_rates(
     rows = list(
         await session.scalars(
             sa.select(ComputePrice)
-            .distinct(ComputePrice.sku)
+            .distinct(ComputePrice.sku, ComputePrice.source)
             .where(
                 ComputePrice.region.is_not_distinct_from(shape.region),
                 ComputePrice.effective_from <= on,
             )
             .order_by(
                 ComputePrice.sku,
+                ComputePrice.source,
                 ComputePrice.effective_from.desc(),
                 ComputePrice.recorded_at.desc(),
                 ComputePrice.price_id.desc(),
@@ -122,7 +123,15 @@ async def _launch_rates(
     # Oldest recorded first (tie-broken by price_id): `_price_for` picks the later row.
     rows.sort(key=lambda row: (row.recorded_at, row.price_id))
     prices = [
-        PriceRow(p.price_id, p.sku, p.region, p.unit, p.unit_price, p.effective_from)
+        PriceRow(
+            p.price_id,
+            p.sku,
+            p.region,
+            p.unit,
+            p.unit_price,
+            p.effective_from,
+            p.source,
+        )
         for p in rows
     ]
     cost_rate = rate_micros(shape, prices, on)

@@ -24,7 +24,7 @@ from ge_api.db.tables import ComputeBillLine, ComputeMonthClose, ComputePrice
 from ge_core.adapters.billing_export import ExportLine
 from ge_core.metering.cost_classes import COST_CLASS_VERSION, BillLineFacts, classify
 from ge_core.metering.pricing import learned_price, prices_sku, same_price
-from ge_core.metering.usage import IMPORT_LOCK, next_month
+from ge_core.metering.usage import IMPORT_LOCK, PriceSource, next_month
 
 logger = logging.getLogger(__name__)
 
@@ -190,6 +190,7 @@ async def _refresh_prices(
         latest = await session.scalar(
             sa.select(ComputePrice.unit_price)
             .where(
+                ComputePrice.source == PriceSource.BILL_EXPORT,
                 ComputePrice.sku == sku,
                 ComputePrice.region.is_not_distinct_from(region),
                 ComputePrice.unit == unit,
@@ -204,6 +205,7 @@ async def _refresh_prices(
             continue
         session.add(
             ComputePrice(
+                source=PriceSource.BILL_EXPORT,
                 sku=sku,
                 sku_id=sku_id,
                 region=region,

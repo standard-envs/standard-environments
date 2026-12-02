@@ -26,6 +26,13 @@ class UsageSource(StrEnum):
     BACKFILL = "backfill"
 
 
+class PriceSource(StrEnum):
+    """Whether a `compute_prices` row came from the bill export or the Catalog API."""
+
+    BILL_EXPORT = "bill_export"
+    CATALOG = "catalog"
+
+
 #: The bill's day: the export's `usage_date` is the date in this zone (U5 query).
 BILL_DAY = ZoneInfo("America/Los_Angeles")
 #: The advisory lock a month close and the `ge-billing` job's steps all take, so no

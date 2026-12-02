@@ -277,7 +277,7 @@ run "every_api_is_enabled_through_the_one_registry" {
 
   assert {
     condition = alltrue([
-      for api in ["compute.googleapis.com", "secretmanager.googleapis.com", "monitoring.googleapis.com", "cloudkms.googleapis.com"] :
+      for api in ["cloudbilling.googleapis.com", "compute.googleapis.com", "secretmanager.googleapis.com", "monitoring.googleapis.com", "cloudkms.googleapis.com"] :
       google_project_service.required[api].service == api
     ])
     error_message = "The main VM's and the vault's APIs are rows in local.required_apis, not a second resource for the same service."

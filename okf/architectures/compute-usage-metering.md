@@ -17,6 +17,8 @@ covers:
   - "packages/ge-core/src/ge_core/metering/shapes.py"
   - "packages/ge-core/src/ge_core/metering/usage.py"
   - "packages/ge-core/src/ge_core/adapters/billing_export.py"
+  - "packages/ge-core/src/ge_core/adapters/google_rest.py"
+  - "packages/ge-core/src/ge_core/adapters/price_catalog.py"
   - "services/worker/src/ge_worker/cost_jumps.py"
   - "packages/ge-core/src/ge_core/adapters/cloud_run_jobs.py"
   - "packages/ge-core/tests/fixtures/billing_export/query-first-page.json"
@@ -28,9 +30,11 @@ covers:
   - "packages/ge-core/tests/test_gcp_batch_metering.py"
   - "packages/ge-core/tests/test_metering_pricing.py"
   - "packages/ge-core/tests/test_metering_registries.py"
+  - "packages/ge-core/tests/test_price_catalog.py"
   - "services/api/migrations/versions/20261018_compute_usage_books.py"
   - "services/api/migrations/versions/20261114_compute_usage_stored_reads.py"
   - "services/api/migrations/versions/20261201_compute_usage_launch_rates.py"
+  - "services/api/migrations/versions/20261201_compute_prices_source.py"
   - "services/api/src/ge_api/db/tables/compute_usage.py"
   - "services/api/src/ge_api/routers/compute_usage.py"
   - "services/api/src/ge_api/services/compute_usage.py"
@@ -41,17 +45,22 @@ covers:
   - "services/worker/src/ge_worker/billing_job.py"
   - "services/worker/src/ge_worker/billing_sync.py"
   - "services/worker/src/ge_worker/metering.py"
+  - "services/worker/src/ge_worker/price_catalog.py"
   - "services/worker/src/ge_worker/usage_allocate.py"
   - "services/worker/src/ge_worker/usage_backfill.py"
   - "services/worker/tests/test_billing_job.py"
   - "services/worker/tests/test_billing_sync.py"
   - "services/worker/tests/test_compute_metering_batch.py"
   - "services/worker/tests/test_metering_shadow_charges.py"
+  - "services/worker/tests/test_price_catalog_sync.py"
   - "services/worker/tests/test_usage_allocate.py"
   - "services/worker/tests/test_usage_backfill.py"
   - "infra/control-plane/dev/billing_export.tf"
   - "infra/control-plane/dev/billing_job.tf"
+  - "infra/control-plane/dev/main.tf"
   - "infra/control-plane/dev/tests/billing_export.tftest.hcl"
+  - "infra/control-plane/dev/tests/billing_job.tftest.hcl"
+  - "infra/control-plane/dev/tests/main_vm.tftest.hcl"
   - "web/src/app/(app)/settings/compute-usage.tsx"
   - "web/src/app/(app)/settings/compute-usage.test.tsx"
   - "web/src/data/compute-usage-client.ts"
@@ -92,11 +101,13 @@ references only, so a deleted job, analysis or user keeps its usage (R20):
 - `compute_usage_amounts`: estimate, billed, allocated and adjustment, in whole cents.
 - `compute_bill_lines`: the export summed per import key, in micro-dollars, so a
   month's lines sum to the invoice exactly.
-- `compute_prices`, `compute_markups` (2.0 from 2026-08-01) and `compute_month_closes`.
+- `compute_prices` (tagged by `source`: `bill_export` or `catalog`), `compute_markups` (2.0 from 2026-08-01) and `compute_month_closes`.
 
 An estimate (`pricing.py`) prices each billable part of an attempt's shape (cores,
 RAM, boot disk, GPUs, Cloud Run CPU and memory) at the newest `compute_prices` row in
-effect when it started (`rate_micros`); a part with no row leaves the attempt unpriced, never partly
+effect when it started (`rate_micros`), choosing by `PRICE_SOURCE_PRECEDENCE`
+(`bill_export` before `catalog`, so bill-learned prices stay unchanged until list basis is
+chosen while catalog rows immediately cover SKUs the bill has not seen yet); a part with no row leaves the attempt unpriced, never partly
 priced. `SERVICE_MINIMUM_SECONDS` applies Compute Engine's 60-second minimum to any attempt that ran (`seconds > 0`), while `never_started` (0 s) stays 0 and Cloud Run bills exact seconds (`billable_seconds`, `estimate_from_rate`). `INSTANCE_SKU`, `ACCELERATOR_SKU` and `CLOUD_RUN_SKU` name those SKUs once,
 for the estimate and for deciding which SKUs' prices are worth learning.
 `FAMILY_SKU["a2"]` is `A2`, so an `a2-ultragpu-Ng` attempt prices `A2 Instance Core`, `A2 Instance Ram` and, through `GPU_SKU`, `Nvidia Tesla A100 80GB GPU`, and an `a2-highgpu-Ng` attempt prices the same core and RAM SKUs with `Nvidia Tesla A100 GPU`. `machine_shape` reads both from `gpus._NAMED_SIZES`: 12 vCPUs per GPU, with 170 GiB (`a2-ultragpu`) or 85 GiB (`a2-highgpu`) per GPU. A prefix the bill does not use leaves the attempt unpriced. The 2026-10-18 probe names n1 and g2 only.
@@ -169,13 +180,23 @@ model's rates (GE Analyze's export and Compare runs), anything else is `agent`.
 
 ## The bill
 
-The `ge-billing` Cloud Run job (`ge_worker.billing_job`, `billing_job.tf`) runs every 6
-hours from Cloud Scheduler with its own CPU and connections: it imports the bill, then
-prices the books. It starts half an hour after the worker's `usage-close` sweep, which
-stays on the worker because only the worker reads a lane's phase report. Accounting left
+The `ge-billing` Cloud Run job (`ge_worker.billing_job`, `billing_job.tf`) runs daily at
+00:30 UTC from Cloud Scheduler with its own CPU and connections: it syncs public list prices
+from the Cloud Billing Catalog API (`ge_core.adapters.price_catalog`, `ge_worker.price_catalog`,
+Compute Engine `6F81-5844-456A` and Cloud Run `152E-C115-5142`, using ADC with no API key and
+expanding multi-region SKUs per region), imports the bill, then
+prices the books. A failed Catalog API read is logged and does not stop the bill import or
+allocation. The worker's `usage-close` sweep still runs on its own 6-hour interval because
+only the worker reads a lane's phase report (attempts closed there wait up to a day for the
+next billing pass, while live closes write their estimate at close). Accounting left
 the worker on 2026-10-30, after a pass starved the dispatcher and no job started for 22
 minutes. Since 2026-11-14 a failed or timed-out execution emails the "GE billing pass
 failed" alert in `alerting.tf`; the next pass starts from the import's watermark.
+Catalog sync writes `source='catalog'` rows dated `min(effectiveTime's BILL_DAY date, pass's bill day)`
+(falling back to the pass's bill day when `effectiveTime` is absent) and diffs only
+against earlier `catalog` rows via `same_price()`, while `_refresh_prices` writes and diffs
+only `source='bill_export'` rows, so the two streams never silently overwrite or ping-pong
+each other.
 
 The import writes each window with one bulk insert, and `write_billed` reads every
 waiting line's attempts in one query, so neither costs a round trip per row.

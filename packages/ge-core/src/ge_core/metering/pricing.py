@@ -14,6 +14,8 @@ from decimal import ROUND_HALF_UP, Decimal
 from fractions import Fraction
 from uuid import UUID
 
+from ge_core.metering.usage import PriceSource
+
 #: Machine family -> the name its core and RAM SKUs start with (catalog names in
 #: probe `2026-10-18-gpu-family-skus.txt` for the GPU hosts n1 and g2).
 FAMILY_SKU: dict[str, str] = {
@@ -58,7 +60,7 @@ SERVICE_MINIMUM_SECONDS: dict[str, Decimal] = {
     LANE_SERVICE[CLOUD_RUN_LANE]: Decimal(0),
 }
 MICROS_PER_DOLLAR = Decimal(1_000_000)
-MICROS_PER_CENT = Decimal(10_000)
+MICROS_PER_CENT = 10_000
 #: The parts a bill line charges for; a GPU part names its model (`gpu:<SKU name>`).
 CPU_PART, MEMORY_PART, DISK_PART, OTHER_PART = "cpu", "memory", "disk", "other"
 GPU_PART = "gpu:{model}"
@@ -71,6 +73,12 @@ PRICE_DIGITS = 4
 #: the full import of 2026-10-18: N2 cores alternated $0.03160 and $0.03161 (0.03%)
 #: on one day, so 4 significant figures alone still wrote a row per window.
 PRICE_TOLERANCE = Decimal("0.001")
+#: Price source precedence: bill-learned rows take precedence so existing net-rate
+#: estimates do not shift, while catalog rows immediately price unseen SKUs.
+PRICE_SOURCE_PRECEDENCE: tuple[PriceSource, ...] = (
+    PriceSource.BILL_EXPORT,
+    PriceSource.CATALOG,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +91,7 @@ class PriceRow:
     unit: str
     unit_price: Decimal
     effective_from: date
+    source: PriceSource = PriceSource.BILL_EXPORT
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,7 +143,8 @@ def prices_sku(sku: str) -> bool:
 
 
 def same_price(learned: Decimal, held: Decimal) -> bool:
-    """Whether *learned* is *held* within the export's rounding jitter."""
+    """Whether *learned* matches *held* within `PRICE_TOLERANCE`; shared by
+    bill-export and Catalog refreshes to skip sub-0.1% rounding noise."""
     if held == 0:
         return learned == 0
     return abs(learned - held) / held < PRICE_TOLERANCE
@@ -222,21 +232,23 @@ def _parts(shape: AttemptShape) -> list[_Part] | None:
 def _price_for(
     part: _Part, region: str | None, prices: Sequence[PriceRow], on: date
 ) -> PriceRow | None:
-    """The newest row for *part* in *region* in effect on *on*; *prices* come oldest
-    recorded first, so a second row learned for the same day wins the tie."""
-    found = [
-        row
-        for row in prices
+    """Newest row for *part* in *region* in effect on *on*, preferring sources in
+    `PRICE_SOURCE_PRECEDENCE` order; a later-recorded row wins a same-day tie."""
+    matched = [
+        (idx, row)
+        for idx, row in enumerate(prices)
         if row.region == region
         and row.effective_from <= on
         and (row.sku == part.sku if part.exact else row.sku.startswith(part.sku))
         and (part.sku.startswith(SPOT_PREFIX) or not row.sku.startswith(SPOT_PREFIX))
     ]
-    return max(
-        enumerate(found),
-        key=lambda item: (item[1].effective_from, item[0]),
-        default=(0, None),
-    )[1]
+    for source in PRICE_SOURCE_PRECEDENCE:
+        candidates = [(idx, row) for idx, row in matched if row.source is source]
+        if candidates:
+            return max(candidates, key=lambda item: (item[1].effective_from, item[0]))[
+                1
+            ]
+    return None
 
 
 def _seconds_per(unit: str) -> int | None:
@@ -263,7 +275,7 @@ def has_priced_parts(shape: AttemptShape) -> bool:
 
 
 #: Snaps 28-digit repeating-rate noise (~1e-26) before whole-cent half-up rounding.
-_CENT_SNAP = Decimal("1e-12")
+_CENT_SNAP = Decimal("1e-20")
 
 
 def _rate_with_ids(

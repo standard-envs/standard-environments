@@ -33,6 +33,7 @@ from ge_core.metering.payer import Payer
 from ge_core.metering.pricing import (
     CLOUD_RUN_LANE,
     LANE_SERVICE,
+    MICROS_PER_CENT,
     OTHER_PART,
     AttemptShape,
     PriceRow,
@@ -118,7 +119,9 @@ def split_cents(total: int, weights: Sequence[Decimal]) -> list[int]:
 
 def _cents(micros: int) -> int:
     """Micro-dollars as whole cents, half up."""
-    return int((Decimal(micros) / 10_000).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    return int(
+        (Decimal(micros) / MICROS_PER_CENT).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+    )
 
 
 async def _attempts(
@@ -168,7 +171,13 @@ async def write_estimates(session: AsyncSession) -> int:
     prices = (
         [
             PriceRow(
-                p.price_id, p.sku, p.region, p.unit, p.unit_price, p.effective_from
+                p.price_id,
+                p.sku,
+                p.region,
+                p.unit,
+                p.unit_price,
+                p.effective_from,
+                p.source,
             )
             # Oldest recorded first (tie-broken by price_id): `_price_for` picks later.
             for p in await session.scalars(
