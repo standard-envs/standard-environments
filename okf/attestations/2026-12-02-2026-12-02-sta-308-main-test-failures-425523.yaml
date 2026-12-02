@@ -5,3 +5,10 @@
   status: pass
   method: "Read the CI planner selection section against scripts/ci_test_plan.py, scripts/run_touched_tests.py and the changed selector test; other sections were not reverified."
   details: "Documented exact matrix checks for chosen readers with and without a ge-okf reader."
+- note: "okf/architectures/alert-triage.md"
+  by: "codex/sta-308-main-test-failures"
+  at: "2026-12-02T23:08:21.804909Z"
+  kind: reread
+  status: pass
+  method: "Read the eval world section against fake_error_reporting.py, sidecar.py and the invalid-event-time test; other sections were not reverified."
+  details: "Documented ValueError for missing, non-string and invalid event times at world startup."
