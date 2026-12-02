@@ -1046,7 +1046,7 @@ class OKFValidator:
         hops: list[str] = []
         here = real_root
         # Walk as the OS does: a `..` steps up from where the path really is, so it
-        # runs only after the links before it are followed. Outside the repo, resolve.
+        # runs only after the links before it are followed, inside the repo or out.
 
         # Each pending part carries the links whose expansion produced it.
         todo: list[tuple[str, tuple[str, ...]]] = [
@@ -1058,17 +1058,16 @@ class OKFValidator:
                 here = here.parent
                 continue
             ahead = here / name
-            if not ahead.is_relative_to(real_root):
-                here = Path(os.path.realpath(ahead))
-                continue
             if not ahead.is_symlink():
                 here = ahead
                 continue
-            spelling = ahead.relative_to(real_root).as_posix()
+            inside = ahead.is_relative_to(real_root)
+            # Outside links are keyed by absolute path, so the loop guard covers them.
+            spelling = ahead.relative_to(real_root).as_posix() if inside else str(ahead)
             # A link met inside its own expansion is a loop; a repeat elsewhere is not.
             if spelling in chain:
                 break
-            if spelling not in hops:
+            if inside and spelling not in hops:
                 hops.append(spelling)
             try:
                 pointed = Path(os.readlink(ahead))
