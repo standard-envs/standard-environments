@@ -331,3 +331,129 @@ def test_an_attempt_uses_each_part_it_ran_on() -> None:
         "disk": Decimal(50),
         "gpu:Nvidia L4 GPU": Decimal(1),
     }
+
+
+def test_compute_engine_minimum_bills_60s_and_matches_rate_micros() -> None:
+    """59 s bills 60 s on Compute Engine; 0 s stays 0; Cloud Run bills exact seconds."""
+    from ge_core.metering.pricing import (
+        SERVICE_MINIMUM_SECONDS,
+        billable_seconds,
+        estimate_from_rate,
+        rate_micros,
+    )
+
+    assert SERVICE_MINIMUM_SECONDS["Compute Engine"] == Decimal(60)
+    assert SERVICE_MINIMUM_SECONDS["Cloud Run"] == Decimal(0)
+    assert billable_seconds("gcpbatch", Decimal(59)) == Decimal(60)
+    assert billable_seconds("gcpbatch", Decimal(61)) == Decimal(61)
+    assert billable_seconds("gcpbatch", Decimal(0)) == Decimal(0)
+    assert billable_seconds("cloudrun", Decimal(59)) == Decimal(59)
+    assert billable_seconds("cloudrun", Decimal(0)) == Decimal(0)
+
+    shape = _batch()
+    rate = rate_micros(shape, PRICES, OCT)
+    assert rate is not None
+    expected_rate = (
+        Decimal(4) * Decimal("0.03161") * Decimal(1_000_000) / Decimal(3600)
+        + Decimal(16) * Decimal("0.004237") * Decimal(1_000_000) / Decimal(3600)
+        + Decimal(50) * Decimal("0.09999") * Decimal(1_000_000) / Decimal(730 * 3600)
+    )
+    assert rate == expected_rate
+    # At $36/hr (10,000 µ$/s), 30 s is 30 c without minimum and 60 c with 60 s minimum.
+    gpu_prices = [*PRICES, _row("Nvidia L4 GPU running in Americas", "hour", "36")]
+    gpu_shape = _batch(boot_disk_gib=None, gpu_type="L4", gpu_count=1)
+    gpu_rate = rate_micros(gpu_shape, gpu_prices, OCT)
+    short = estimate(gpu_shape, Decimal(30), gpu_prices, OCT)
+    minute = estimate(gpu_shape, Decimal(60), gpu_prices, OCT)
+    zero = estimate(gpu_shape, Decimal(0), gpu_prices, OCT)
+    assert gpu_rate is not None and short is not None
+    assert minute is not None and zero is not None
+    assert short.cents == minute.cents == 60
+    assert zero.cents == 0
+    assert estimate_from_rate(gpu_shape.lane, gpu_rate, Decimal(30)) == 60
+    assert estimate_from_rate(shape.lane, rate, Decimal(7200)) == 40
+    assert estimate_from_rate(shape.lane, rate, Decimal(0)) == 0
+
+    cloudrun = AttemptShape(
+        lane="cloudrun",
+        machine_type=None,
+        region="us-east1",
+        provisioning_model="STANDARD",
+        vcpus=Decimal(2),
+        memory_mib=8192,
+    )
+    cr_rate = rate_micros(cloudrun, PRICES, OCT)
+    assert cr_rate == Decimal(2) * Decimal(18) + Decimal(8) * Decimal(2)
+    # 52 µ$/s * 600 s = 31,200 µ$ = 3.12 cents -> 3 cents.
+    assert estimate_from_rate(cloudrun.lane, cr_rate, Decimal(600)) == 3
+    # 10,000 µ$/s * 59 s = 59 cents on Cloud Run (no 60 s minimum).
+    assert estimate_from_rate(cloudrun.lane, Decimal(10_000), Decimal(59)) == 59
+
+
+def test_rate_micros_returns_none_when_any_part_is_unpriced() -> None:
+    """Missing family, region or GPU row yields None so attempts stay unpriced."""
+    from ge_core.metering.pricing import rate_micros
+
+    assert rate_micros(_batch(machine_type="z9-standard-4"), PRICES, OCT) is None
+    assert rate_micros(_batch(region="europe-west1"), PRICES, OCT) is None
+    assert rate_micros(_batch(gpu_type="L4", gpu_count=1), PRICES, OCT) is None
+
+
+def test_rate_micros_uses_prices_in_effect_at_launch_date() -> None:
+    """A newer price row does not change an earlier launch's rate."""
+    from ge_core.metering.pricing import rate_micros
+
+    raised = [
+        *PRICES,
+        _row("N2 Instance Core running in Americas", "hour", "1", on=OCT),
+    ]
+    before = rate_micros(_batch(boot_disk_gib=None), raised, date(2026, 9, 1))
+    after = rate_micros(_batch(boot_disk_gib=None), raised, OCT)
+    assert before is not None and after is not None
+    assert after > before
+
+
+def test_half_cent_boundaries_survive_repeating_per_second_rates() -> None:
+    """Repeating per-second rates preserve exact half-up rounding at half-cent edges."""
+    from ge_core.metering.pricing import estimate_from_rate, rate_micros
+
+    spot_g2 = _batch(
+        machine_type="g2-standard-4",
+        provisioning_model="SPOT",
+        boot_disk_gib=None,
+    )
+    # 4 * $0.01/h + 16 * $0.001/h = $0.056/h -> 140/9 µ$/s; 2,250 s = 3.5 c -> 4 c.
+    rows = [
+        _row("Spot Preemptible G2 Instance Core running in Americas", "hour", "0.01"),
+        _row(
+            "Spot Preemptible G2 Instance Ram running in Americas",
+            "gibibyte hour",
+            "0.001",
+        ),
+    ]
+    rate = rate_micros(spot_g2, rows, OCT)
+    found = estimate(spot_g2, Decimal(2250), rows, OCT)
+    assert rate is not None and found is not None
+    assert found.cents == 4
+    assert estimate_from_rate(spot_g2.lane, rate, Decimal(2250)) == 4
+
+    # 4 * $0.001/h + 16 * $0.00025/h = $0.008/h -> 20/9 µ$/s (rounds down at 28 digits).
+    # 2,250 s = 0.5 c exact -> 1 c; 2,249 s = 0.49977... c -> 0 c.
+    down_rows = [
+        _row("Spot Preemptible G2 Instance Core running in Americas", "hour", "0.001"),
+        _row(
+            "Spot Preemptible G2 Instance Ram running in Americas",
+            "gibibyte hour",
+            "0.00025",
+        ),
+    ]
+    down_rate = rate_micros(spot_g2, down_rows, OCT)
+    down_half = estimate(spot_g2, Decimal(2250), down_rows, OCT)
+    down_below = estimate(spot_g2, Decimal(2249), down_rows, OCT)
+    assert down_rate is not None and down_half is not None and down_below is not None
+    assert down_half.cents == 1
+    assert estimate_from_rate(spot_g2.lane, down_rate, Decimal(2250)) == 1
+    assert down_below.cents == 0
+    assert estimate_from_rate(spot_g2.lane, down_rate, Decimal(2249)) == 0
+    # Exact non-repeating half-cent (0.5 c -> 1 c; half-even would yield 0 c).
+    assert estimate_from_rate("cloudrun", Decimal(5_000), Decimal(1)) == 1

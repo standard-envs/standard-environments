@@ -23,7 +23,6 @@ from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import (
     ComputeBillLine,
-    ComputeMonthClose,
     ComputePrice,
     ComputeUsageAmount,
     ComputeUsageAttempt,
@@ -33,15 +32,16 @@ from ge_core.metering.cost_classes import CostClass
 from ge_core.metering.payer import Payer
 from ge_core.metering.pricing import (
     CLOUD_RUN_LANE,
-    DEFAULT_SERVICE,
     LANE_SERVICE,
     OTHER_PART,
     AttemptShape,
     PriceRow,
     estimate,
+    estimate_from_rate,
     is_gpu_part,
     part_of,
     part_uses,
+    service_for,
 )
 from ge_core.metering.usage import (
     BILL_DAY,
@@ -49,7 +49,12 @@ from ge_core.metering.usage import (
     AmountKind,
     account_for,
     month_of,
-    next_month,
+    open_month,
+)
+from ge_worker.metering import (
+    estimate_amount_row,
+    insert_estimate_amounts,
+    load_closed_months,
 )
 
 #: Machine size for the daily split: one GiB counts as this share of a vCPU, from
@@ -77,7 +82,7 @@ class _Attempt:
     @property
     def service(self) -> str:
         """The bill service its machine is billed under."""
-        return LANE_SERVICE.get(self.row.lane, DEFAULT_SERVICE)
+        return service_for(self.row.lane)
 
     def running(self, now: datetime) -> tuple[datetime, datetime] | None:
         """When its machine ran: running to end, or start to now while open."""
@@ -116,11 +121,6 @@ def _cents(micros: int) -> int:
     return int((Decimal(micros) / 10_000).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
-async def _closed_months(session: AsyncSession) -> set[str]:
-    """Months the owner has closed; nothing more is booked into them."""
-    return set(await session.scalars(sa.select(ComputeMonthClose.invoice_month)))
-
-
 async def _attempts(
     session: AsyncSession, where: Iterable[sa.ColumnElement[bool]]
 ) -> list[_Attempt]:
@@ -153,7 +153,7 @@ def _shape(row: ComputeUsageAttempt) -> AttemptShape:
 
 
 async def write_estimates(session: AsyncSession) -> int:
-    """An estimate for each closed attempt that has none and whose shape is priced."""
+    """Backfill estimates for closed attempts without one (pre-rate or priced late)."""
     # Review note: the same rows as `NOT IN`, because `attempt_id` is never NULL.
     estimated = sa.exists().where(
         ComputeUsageAmount.attempt_id == ComputeUsageAttempt.attempt_id,
@@ -165,46 +165,53 @@ async def write_estimates(session: AsyncSession) -> int:
     )
     if not pending:
         return 0
-    prices = [
-        PriceRow(p.price_id, p.sku, p.region, p.unit, p.unit_price, p.effective_from)
-        # Oldest recorded first: `_price_for` gives a same-day tie to the later row.
-        for p in await session.scalars(
-            sa.select(ComputePrice).order_by(ComputePrice.recorded_at)
-        )
-    ]
-    closed = await _closed_months(session)
-    written = 0
+    prices = (
+        [
+            PriceRow(
+                p.price_id, p.sku, p.region, p.unit, p.unit_price, p.effective_from
+            )
+            # Oldest recorded first (tie-broken by price_id): `_price_for` picks later.
+            for p in await session.scalars(
+                sa.select(ComputePrice).order_by(
+                    ComputePrice.recorded_at, ComputePrice.price_id
+                )
+            )
+        ]
+        if any(a.row.cost_micros_per_second is None for a in pending)
+        else []
+    )
+    closed = await load_closed_months(session)
+    amounts: list[dict[str, Any]] = []
     for attempt in pending:
         row = attempt.row
-        found = estimate(
-            _shape(row),
-            attempt.tracked_seconds(),
-            prices,
-            row.started_at.astimezone(BILL_DAY).date(),
-        )
-        if found is None:
-            continue  # unpriced: the accuracy view lists it
-        session.add(
-            ComputeUsageAmount(
-                attempt_id=row.attempt_id,
-                kind=AmountKind.ESTIMATE,
+        if row.cost_micros_per_second is not None:
+            cents = estimate_from_rate(
+                row.lane,
+                Decimal(row.cost_micros_per_second),
+                attempt.tracked_seconds(),
+            )
+            price_ids: list[UUID] | None = None
+        else:
+            found = estimate(
+                _shape(row),
+                attempt.tracked_seconds(),
+                prices,
+                row.started_at.astimezone(BILL_DAY).date(),
+            )
+            if found is None:
+                continue  # unpriced: the accuracy view lists it
+            cents, price_ids = found.cents, list(found.price_ids)
+        amounts.append(
+            estimate_amount_row(
+                row.attempt_id,
                 account=attempt.account,
-                cents=found.cents,
-                booked_month=_open_month(
-                    month_of(row.started_at.astimezone(BILL_DAY)), closed
-                ),
-                price_ids=list(found.price_ids),
+                cents=cents,
+                started_at=row.started_at,
+                closed_months=closed,
+                price_ids=price_ids,
             )
         )
-        written += 1
-    return written
-
-
-def _open_month(month: str, closed: set[str]) -> str:
-    """*month*, or the first open month after it."""
-    while month in closed:
-        month = next_month(month)
-    return month
+    return await insert_estimate_amounts(session, amounts)
 
 
 async def write_billed(session: AsyncSession) -> int:
@@ -424,7 +431,7 @@ async def allocate_day(
     if proposed == await _latest_split(session, service, day):
         return False
     run_id = uuid4()
-    closed = await _closed_months(session)
+    closed = await load_closed_months(session)
     for attempt, part, cents, ratio in shares:
         session.add(
             ComputeUsageAmount(
@@ -432,7 +439,7 @@ async def allocate_day(
                 kind=AmountKind.ALLOCATED,
                 account=attempt.account,
                 cents=cents,
-                booked_month=_open_month(month_of(day), closed),
+                booked_month=open_month(month_of(day), closed),
                 split_ratio=ratio,
                 allocation_run_id=run_id,
                 allocation_service=service,
@@ -489,7 +496,7 @@ async def allocate_usage(
         await _lock_books(session)
         written += await write_billed(session)
     async with sessions() as session:
-        closed = await _closed_months(session)
+        closed = await load_closed_months(session)
         found = await session.execute(
             sa.select(ComputeBillLine.service, ComputeBillLine.usage_date)
             .where(ComputeBillLine.cost_class == CostClass.RUN_COMPUTE)

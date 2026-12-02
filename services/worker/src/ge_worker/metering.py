@@ -7,7 +7,7 @@ adopted Batch job never records an attempt twice. Nothing here refuses a launch.
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Container, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -20,11 +20,15 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import (
+    ComputeMonthClose,
+    ComputePrice,
+    ComputeUsageAmount,
     ComputeUsageAttempt,
     ComputeUsageClose,
     ComputeUsageMeasurement,
     JobSubmission,
 )
+from ge_api.services.compute_usage import current_markup
 from ge_core.adapters.batch_plugin_jobs import JOB_PREFIX as BATCH_JOB_PREFIX
 from ge_core.adapters.cloud_run_jobs import (
     ExecutionState,
@@ -35,10 +39,29 @@ from ge_core.adapters.cloud_run_jobs import (
 from ge_core.bundle import task_reference_digest
 from ge_core.gcp_batch.gpus import GpuUnavailable, gpu_of
 from ge_core.gcp_batch.usage import PhaseUsage
-from ge_core.metering.payer import PAYER_RULE_VERSION, AttemptOutcome, payer_for
-from ge_core.metering.pricing import CLOUD_RUN_LANE
+from ge_core.metering.payer import (
+    PAYER_RULE_VERSION,
+    AttemptOutcome,
+    Payer,
+    payer_for,
+)
+from ge_core.metering.pricing import (
+    CLOUD_RUN_LANE,
+    AttemptShape,
+    PriceRow,
+    estimate_from_rate,
+    has_priced_parts,
+    rate_micros,
+)
 from ge_core.metering.shapes import machine_shape
-from ge_core.metering.usage import UsageSource
+from ge_core.metering.usage import (
+    BILL_DAY,
+    AmountKind,
+    UsageSource,
+    account_for,
+    month_of,
+    open_month,
+)
 from ge_core.ports.runner import LaunchRecord, PhaseEnding, RunStatus
 from ge_core.retry_policy import SystemErrorKind
 
@@ -73,8 +96,144 @@ class Launch:
     approximations: tuple[str, ...] = ()
 
 
+async def _launch_rates(
+    session: AsyncSession, shape: AttemptShape, started_at: datetime
+) -> tuple[Decimal | None, Decimal | None]:
+    """Cost and marked-up charge in micro-dollars per second for *shape* at launch."""
+    if not has_priced_parts(shape):
+        return None, None
+    on = started_at.astimezone(BILL_DAY).date()
+    rows = list(
+        await session.scalars(
+            sa.select(ComputePrice)
+            .distinct(ComputePrice.sku)
+            .where(
+                ComputePrice.region.is_not_distinct_from(shape.region),
+                ComputePrice.effective_from <= on,
+            )
+            .order_by(
+                ComputePrice.sku,
+                ComputePrice.effective_from.desc(),
+                ComputePrice.recorded_at.desc(),
+                ComputePrice.price_id.desc(),
+            )
+        )
+    )
+    # Oldest recorded first (tie-broken by price_id): `_price_for` picks the later row.
+    rows.sort(key=lambda row: (row.recorded_at, row.price_id))
+    prices = [
+        PriceRow(p.price_id, p.sku, p.region, p.unit, p.unit_price, p.effective_from)
+        for p in rows
+    ]
+    cost_rate = rate_micros(shape, prices, on)
+    if cost_rate is None:
+        return None, None
+    markup = await current_markup(session, on)
+    charge_rate = cost_rate * markup.multiplier if markup is not None else None
+    return cost_rate, charge_rate
+
+
+def estimate_amount_row(
+    attempt_id: UUID,
+    *,
+    account: str,
+    cents: int,
+    started_at: datetime,
+    closed_months: Container[str],
+    price_ids: list[UUID] | None = None,
+) -> dict[str, Any]:
+    """One `estimate` row for `compute_usage_amounts`, booked to an open month."""
+    start_month = month_of(started_at.astimezone(BILL_DAY))
+    return {
+        "attempt_id": attempt_id,
+        "kind": AmountKind.ESTIMATE,
+        "account": account,
+        "cents": cents,
+        "booked_month": open_month(start_month, closed_months),
+        "price_ids": price_ids,
+    }
+
+
+async def insert_estimate_amounts(
+    session: AsyncSession, rows: Sequence[Mapping[str, Any]]
+) -> int:
+    """Insert `estimate` rows on the partial unique index; returns count inserted."""
+    if not rows:
+        return 0
+    added = await session.scalars(
+        pg_insert(ComputeUsageAmount)
+        .on_conflict_do_nothing(
+            index_elements=["attempt_id"],
+            index_where=sa.text("kind = 'estimate'"),
+        )
+        .returning(ComputeUsageAmount.amount_id),
+        list(rows),
+        execution_options={"render_nulls": True},
+    )
+    return len(added.all())
+
+
+async def load_closed_months(
+    session: AsyncSession, from_month: str | None = None
+) -> frozenset[str]:
+    """Invoice months already closed, optionally filtered from *from_month* onward."""
+    stmt = sa.select(ComputeMonthClose.invoice_month)
+    if from_month is not None:
+        stmt = stmt.where(ComputeMonthClose.invoice_month >= from_month)
+    return frozenset(await session.scalars(stmt))
+
+
+async def _record_estimate(
+    session: AsyncSession,
+    attempt: ComputeUsageAttempt,
+    payer: Payer,
+    running_at: datetime | None,
+    ended_at: datetime,
+    *,
+    closed_months: Container[str] | None = None,
+) -> None:
+    """Write *attempt*'s pre-markup cost estimate from its fixed launch rate."""
+    if attempt.cost_micros_per_second is None:
+        return
+    seconds = (
+        Decimal(0)
+        if running_at is None
+        else Decimal(str(max((ended_at - running_at).total_seconds(), 0.0)))
+    )
+    cents = estimate_from_rate(
+        attempt.lane, Decimal(attempt.cost_micros_per_second), seconds
+    )
+    start_month = month_of(attempt.started_at.astimezone(BILL_DAY))
+    # Review note (PR 3162): deliberately skips IMPORT_LOCK, which ge-billing holds up
+    # to 5 min and close_month holds across BigQuery; blocking record_close would stall
+    # job terminal acks behind billing. close_month and month_lines never read estimate
+    # rows, and no reader filters kind='estimate' by booked_month.
+    closed = (
+        await load_closed_months(session, start_month)
+        if closed_months is None
+        else closed_months
+    )
+    row = estimate_amount_row(
+        attempt.attempt_id,
+        account=account_for(payer, attempt.user_id or ""),
+        cents=cents,
+        started_at=attempt.started_at,
+        closed_months=closed,
+    )
+    await insert_estimate_amounts(session, [row])
+
+
 async def record_launch(session: AsyncSession, launch: Launch) -> None:
-    """Insert *launch*'s attempt unless its key is already recorded."""
+    """Insert *launch* with its fixed per-second rates unless already recorded."""
+    if (
+        await session.scalar(
+            sa.select(ComputeUsageAttempt.attempt_id).where(
+                ComputeUsageAttempt.attempt_key == launch.attempt_key
+            )
+        )
+        is not None
+    ):
+        return
     vcpus, memory_mib = launch.vcpus, launch.memory_mib
     if vcpus is None and launch.machine_type:
         shape = machine_shape(launch.machine_type)
@@ -89,6 +248,20 @@ async def record_launch(session: AsyncSession, launch: Launch) -> None:
         if gpu is not None:
             gpu_type, gpu_count = gpu.gpu_type, gpu.gpus
     region = launch.region.rsplit("/", 1)[-1] if launch.region else None
+    attempt_shape = AttemptShape(
+        lane=launch.lane,
+        machine_type=launch.machine_type,
+        region=region,
+        provisioning_model=launch.provisioning_model,
+        vcpus=vcpus,
+        memory_mib=memory_mib,
+        boot_disk_gib=launch.boot_disk_gib,
+        gpu_type=gpu_type,
+        gpu_count=gpu_count,
+    )
+    cost_rate, charge_rate = await _launch_rates(
+        session, attempt_shape, launch.started_at
+    )
     await session.execute(
         pg_insert(ComputeUsageAttempt)
         .values(
@@ -109,6 +282,8 @@ async def record_launch(session: AsyncSession, launch: Launch) -> None:
             boot_disk_gib=launch.boot_disk_gib,
             region=region,
             provisioning_model=launch.provisioning_model,
+            cost_micros_per_second=cost_rate,
+            charge_micros_per_second=charge_rate,
             started_at=launch.started_at,
             approximations=list(launch.approximations),
         )
@@ -128,9 +303,10 @@ async def record_close(
     execution_name: str | None = None,
     approximations: tuple[str, ...] = (),
     usage: Mapping[str, Any] | None = None,
+    closed_months: Container[str] | None = None,
 ) -> bool:
-    """Close the attempt named *attempt_key* once, with what its machine used when the
-    lane measured it; False when the attempt was never recorded."""
+    """Close *attempt_key* once and write its estimate from its launch rate;
+    False when the attempt was never recorded."""
     attempt = await session.scalar(
         sa.select(ComputeUsageAttempt).where(
             ComputeUsageAttempt.attempt_key == attempt_key
@@ -143,7 +319,7 @@ async def record_close(
         payer = payer_for(AttemptOutcome.NEVER_STARTED)
     if running_at is not None and running_at > ended_at:
         running_at = ended_at
-    await session.execute(
+    closed_id = await session.scalar(
         pg_insert(ComputeUsageClose)
         .values(
             attempt_id=attempt.attempt_id,
@@ -158,7 +334,19 @@ async def record_close(
             approximations=list(approximations),
         )
         .on_conflict_do_nothing(index_elements=["attempt_id"])
+        .returning(ComputeUsageClose.attempt_id)
     )
+    # Review note (PR 3162): live close estimate writes are covered by mock unit tests
+    # in test_metering_shadow_charges.py; DB-backed tests are barred by Tests rule 9.
+    if closed_id is not None:
+        await _record_estimate(
+            session,
+            attempt,
+            payer,
+            running_at,
+            ended_at,
+            closed_months=closed_months,
+        )
     if usage:
         await _record_measurement(session, attempt, PhaseUsage.model_validate(usage))
     return True
@@ -385,12 +573,21 @@ async def close_job_attempts(
     now: datetime,
     *,
     final: bool = False,
+    closed_months: Container[str] | None = None,
 ) -> None:
     """`_close_job_attempts` in a savepoint; a failure is logged and rolled back to it,
     never raised into the job's terminal ack (the books never fail a job)."""
     try:
         async with session.begin_nested():
-            await _close_job_attempts(session, job, status, metadata, now, final=final)
+            await _close_job_attempts(
+                session,
+                job,
+                status,
+                metadata,
+                now,
+                final=final,
+                closed_months=closed_months,
+            )
     except Exception:  # noqa: BLE001 -- the sweep retries what this pass could not close
         logger.warning("usage close failed for %s", job.job_id, exc_info=True)
 
@@ -403,6 +600,7 @@ async def _close_job_attempts(
     now: datetime,
     *,
     final: bool = False,
+    closed_months: Container[str] | None = None,
 ) -> None:
     """At job terminal, close every attempt of *job* still open (KTD4).
 
@@ -433,6 +631,11 @@ async def _close_job_attempts(
             logger.warning("phase report unavailable for %s; sweep closes", job.job_id)
             return
         report, unavailable = None, ("report_unavailable",)
+    if closed_months is None:
+        priced = [a for a in open_attempts if a.cost_micros_per_second is not None]
+        if priced:
+            earliest = min(month_of(a.started_at.astimezone(BILL_DAY)) for a in priced)
+            closed_months = await load_closed_months(session, earliest)
     phases = _phase_records(report)
     outcome = JOB_OUTCOMES[status]
     for attempt in open_attempts:
@@ -466,6 +669,7 @@ async def _close_job_attempts(
             machine_type=record.get("machine_type") if record else None,
             approximations=approximations,
             usage=record.get("usage") if record else None,
+            closed_months=closed_months,
         )
 
 
@@ -493,6 +697,9 @@ async def close_terminal_attempts(
             .order_by(JobSubmission.job_id)
         )
     ).all()
+    if not jobs:
+        return 0
+    closed_months = await load_closed_months(session)
     for job in jobs:
         await close_job_attempts(
             session,
@@ -501,6 +708,7 @@ async def close_terminal_attempts(
             partial(metadata, job),
             job.finished_at or now,
             final=True,
+            closed_months=closed_months,
         )
     return len(jobs)
 
@@ -634,11 +842,18 @@ async def _close_cloud_run(
                     ),
                 )
             )
-            for key in stranded.all():
-                await record_close(
-                    session, key, running_at=None, ended_at=now(),
-                    outcome=AttemptOutcome.NEVER_STARTED,
-                )  # fmt: skip
+            stranded_keys = stranded.all()
+            if stranded_keys:
+                closed_months = await load_closed_months(session)
+                for key in stranded_keys:
+                    await record_close(
+                        session,
+                        key,
+                        running_at=None,
+                        ended_at=now(),
+                        outcome=AttemptOutcome.NEVER_STARTED,
+                        closed_months=closed_months,
+                    )
         await session.commit()
 
 
@@ -669,6 +884,9 @@ __all__ = [
     "JobUsageMeter",
     "Launch",
     "close_job_attempts",
+    "estimate_amount_row",
+    "insert_estimate_amounts",
+    "load_closed_months",
     "record_close",
     "record_launch",
 ]
