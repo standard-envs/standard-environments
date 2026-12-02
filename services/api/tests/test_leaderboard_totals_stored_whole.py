@@ -21,6 +21,7 @@ from ge_api.services import (
     leaderboard_model_refresh,
     leaderboard_totals,
     live_changes,
+    pass_timing,
 )
 from ge_core.ports.identity import Principal, Role
 
@@ -280,6 +281,26 @@ async def test_a_dataset_rebuild_stores_its_new_creators(monkeypatch, caplog):
         f"analyze board rebuild failed kind=dataset owner={dataset} step=totals "
         "type=RuntimeError error=boom"
     ) in caplog.messages
+
+
+async def test_a_dataset_rebuilds_totals_step_is_timed_as_totals(monkeypatch, caplog):
+    """The second the totals step spends lands in the pass line's `totals_ms`, never
+    in `other_ms`, so a slow creator store shows where it is."""
+    now = [0.0]
+    monkeypatch.setattr(pass_timing, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    sessions, totals = _dataset_rebuild(monkeypatch)
+    totals.side_effect = lambda *args: now.__setitem__(0, now[0] + 1)
+    dataset = uuid4()
+
+    caplog.clear()
+    with pass_timing.timed_pass("dataset", dataset):
+        await analyze_stats.rebuild_dataset(sessions, dataset)
+
+    [line] = [
+        m for m in caplog.messages if m.startswith("analyze rebuild kind=dataset")
+    ]
+    shown = dict(part.split("=") for part in line.split()[2:])
+    assert [shown["totals_ms"], shown["other_ms"]] == ["1000", "0"]
 
 
 def _unstore(monkeypatch, order: list[str]) -> AsyncMock:
