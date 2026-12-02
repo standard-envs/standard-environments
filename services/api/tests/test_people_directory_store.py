@@ -355,6 +355,9 @@ def test_a_user_row_update_does_not_write_has_identity() -> None:
     upgrade = text.split("def upgrade", 1)[1].split("def downgrade", 1)[0]
     assert "UPDATE people_directory_rows" in upgrade
     assert "EXISTS (SELECT 1 FROM identities" in upgrade
+    lock = "LOCK TABLE people_directory_rows IN SHARE ROW EXCLUSIVE MODE"
+    assert lock in upgrade
+    assert upgrade.index(lock) < upgrade.index("UPDATE people_directory_rows")
 
 
 def test_a_seeded_directory_without_a_check_is_not_configured() -> None:

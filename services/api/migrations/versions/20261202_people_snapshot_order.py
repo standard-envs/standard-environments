@@ -78,6 +78,9 @@ def upgrade() -> None:
         "UPDATE people_directory_state SET configured = false "
         "WHERE state_id = 'directory' AND checked_at IS NULL"
     )
+    # The repair's snapshot must start after in-flight identity triggers commit.
+    # A later user-row write does not correct has_identity.
+    op.execute("LOCK TABLE people_directory_rows IN SHARE ROW EXCLUSIVE MODE")
     op.execute(
         "UPDATE people_directory_rows AS row SET has_identity = "
         "EXISTS (SELECT 1 FROM identities AS i WHERE i.user_id = row.user_id)"

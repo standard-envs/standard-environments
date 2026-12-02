@@ -79,3 +79,10 @@
   status: pass
   method: "Read the has_identity sentence against upgrade() in 20261202_people_snapshot_order.py: the upgrade repairs people_directory_rows from identities. The downgrade sentence still matches downgrade(). The rest of the note was not re-read."
   details: "The upgrade repairs has_identity values the old user-row trigger already cleared."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent8"
+  at: "2026-12-02T20:06:55.811645Z"
+  kind: reread
+  status: pass
+  method: "Read the has_identity repair sentence against upgrade() in 20261202_people_snapshot_order.py: the directory table is locked before the EXISTS update. The rest of the note was not re-read."
+  details: "The has_identity repair locks people_directory_rows before it reads identities."
