@@ -1769,14 +1769,14 @@ export async function setGroundTruth(
  * path the browser is on.
  */
 export function credentialFromWire(
-  wire: z.infer<typeof credentialWireSchema>,
+  wire: Omit<z.infer<typeof credentialWireSchema>, "fingerprint"> & { fingerprint?: string },
 ): Credential {
   return {
     id: wire.credential_id,
     provider: wire.provider,
     kind: wire.kind,
     label: wire.label,
-    fingerprint: wire.fingerprint,
+    ...(wire.fingerprint ? { fingerprint: wire.fingerprint } : {}),
     hint: wire.hint,
     credentialSource: wire.credential_source,
     health: wire.health,
@@ -1843,6 +1843,9 @@ const credentialOptionWireSchema = z
     taskSecretEnv: task_secret_env,
   }));
 
+/** The deployment option list shared by REST and Zero. */
+export const credentialOptionsWireSchema = z.array(credentialOptionWireSchema);
+
 export async function fetchCredentialOptions(
   signal?: AbortSignal,
 ): Promise<readonly CredentialOption[]> {
@@ -1857,7 +1860,7 @@ export async function fetchCredentialOptions(
       response.status,
     );
   }
-  return z.array(credentialOptionWireSchema).parse(payload);
+  return credentialOptionsWireSchema.parse(payload);
 }
 
 function refuseShortSecret(secret: string): void {
@@ -2002,37 +2005,44 @@ async function credentialUsageResponse(
       response.status,
     );
   }
-  return z.array(credentialUsageWireSchema).parse(payload).map((wire) => ({
-    credentialId: wire.credential_id,
-    status: wire.status,
-    detail: wire.detail,
-    windows: wire.windows.map((window) => ({
-      label: window.label,
-      usedPercent: window.used_percent,
-      remainingPercent: window.remaining_percent,
-      ...(window.resets_at ? { resetsAt: window.resets_at } : {}),
-    })),
-    ...(wire.balance
-      ? {
-          balance: {
-            amount: wire.balance.amount,
-            currency: wire.balance.currency,
-            label: wire.balance.label,
-          },
-        }
-      : {}),
-    ...(wire.spent
-      ? {
-          spent: {
-            amount: wire.spent.amount,
-            currency: wire.spent.currency,
-            label: wire.spent.label,
-          },
-        }
-      : {}),
-    checkedAt: wire.checked_at,
-  }));
+  return credentialUsageListWireSchema.parse(payload);
 }
+
+/** Validate and map a saved usage feed once on REST and replica reads. */
+export const credentialUsageListWireSchema = z.array(credentialUsageWireSchema).transform(
+  /** Preserve the existing domain shape after the wire list validates. */ (rows): readonly CredentialUsage[] => rows.map(
+    /** Map one saved report without retaining its wire names. */ (wire) => ({
+      credentialId: wire.credential_id,
+      status: wire.status,
+      detail: wire.detail,
+      windows: wire.windows.map(/** Keep each window's percentages and reset time. */ (window) => ({
+        label: window.label,
+        usedPercent: window.used_percent,
+        remainingPercent: window.remaining_percent,
+        ...(window.resets_at ? { resetsAt: window.resets_at } : {}),
+      })),
+      ...(wire.balance
+        ? {
+            balance: {
+              amount: wire.balance.amount,
+              currency: wire.balance.currency,
+              label: wire.balance.label,
+            },
+          }
+        : {}),
+      ...(wire.spent
+        ? {
+            spent: {
+              amount: wire.spent.amount,
+              currency: wire.spent.currency,
+              label: wire.spent.label,
+            },
+          }
+        : {}),
+      checkedAt: wire.checked_at,
+    }),
+  ),
+);
 
 const credentialModelsRefreshWireSchema = z.object({
   requested: z.array(z.object({ harness: z.string(), version: z.string() })),

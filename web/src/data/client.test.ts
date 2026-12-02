@@ -3175,7 +3175,7 @@ describe("credentials", () => {
     ]);
   });
 
-  it("exposes no function that could return a secret", async () => {
+  it("exposes no function that could return a secret", /** Keep the credential API exports explicitly allowlisted. */ async () => {
     const names = Object.keys(await freshClient()).filter((name) =>
       /credential/i.test(name),
     );
@@ -3191,13 +3191,17 @@ describe("credentials", () => {
     // `refreshCredentialCatalog` returns cleared catalog ids, never a secret.
     // `credentialKindWireSchema`/`credentialProviderWireSchema` (round agent credential)
     // validate the closed kind enum and a provider name -- never a secret.
+    // Vault shares the public options and saved-usage schemas.
+    // Their payloads contain display facts and allowance answers.
     expect(names.sort()).toEqual([
       "addCredential",
       "checkCredentialUsage",
       "credentialFromWire",
       "credentialKindWireSchema",
+      "credentialOptionsWireSchema",
       "credentialProviderWireSchema",
       "credentialSourceWireSchema",
+      "credentialUsageListWireSchema",
       "credentialWireSchema",
       "fetchCredentialModels",
       "fetchCredentialOptions",

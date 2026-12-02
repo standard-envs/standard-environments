@@ -1,6 +1,7 @@
 "use client";
 
 import { useZeroTaskDisplay } from "@/lib/zero-reads";
+import { ZERO_PENDING } from "@/lib/zero-connection";
 
 import { useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
 
@@ -64,6 +65,7 @@ import {
 import type { ActionEnvelope, ResourceEnvelope } from "@/modules/types";
 
 import * as api from "./client";
+import { useVaultReplica } from "./vault-zero";
 import { taskPreviewQuery } from "./task-preview-query";
 import { trialDetailQuery } from "./trial-detail-query";
 import { usePreparedDisplay, type TranscriptReadState } from "./prepared-display-hooks";
@@ -2396,6 +2398,7 @@ function restartQueuedListingWaits(
 }
 
 export interface Vault {
+  /** Credentials or a requested options or usage feed is still loading. */
   isLoading: boolean;
   error: Error | null;
   /** The self-hosted server list, reported apart from the credentials so a
@@ -2429,6 +2432,10 @@ export function useVault(
   } = {},
 ): Vault {
   const queryClient = useQueryClient();
+  const replica = useVaultReplica(devUserId, loadCredentialOptions, loadCredentialUsage);
+  const restCredentials = replica.metadata === undefined;
+  const restOptions = loadCredentialOptions && replica.options === undefined;
+  const restUsage = loadCredentialUsage && replica.usage === undefined;
   const credentialKey = useMemo(
     () => queryKeys.credentials(devUserId),
     [devUserId],
@@ -2437,13 +2444,14 @@ export function useVault(
   const credentials = useQuery({
     queryKey: credentialKey,
     queryFn: ({ signal }) => api.fetchCredentials(signal),
+    enabled: restCredentials,
   });
-  useLiveSubjects([liveSubject.credentials(devUserId)], credentialKey);
+  useLiveSubjects([(restCredentials || restUsage) && liveSubject.credentials(devUserId)], credentialKey);
 
   const credentialOptions = useQuery({
     queryKey: queryKeys.credentialOptions(devUserId),
     queryFn: ({ signal }) => api.fetchCredentialOptions(signal),
-    enabled: loadCredentialOptions,
+    enabled: restOptions,
   });
 
   /** The last Check usage answers the server stored. Review: the key sits under the
@@ -2452,7 +2460,7 @@ export function useVault(
   const credentialUsage = useQuery({
     queryKey: usageKey,
     queryFn: ({ signal }) => api.fetchStoredCredentialUsage(signal),
-    enabled: loadCredentialUsage,
+    enabled: restUsage,
   });
 
   /** The roster the self-hosted-servers module requires; opt-in, and never
@@ -2616,18 +2624,21 @@ export function useVault(
     [credentialKey, devUserId, invalidatePrivateMetadata, queryClient],
   );
 
+  const credentialData = Array.isArray(replica.metadata) ? replica.metadata : credentials.data;
+  const optionData = Array.isArray(replica.options) ? replica.options : credentialOptions.data;
+  const usageData = Array.isArray(replica.usage) ? replica.usage : credentialUsage.data;
   const resources: ResourceEnvelope = useMemo(
     () => ({
-      credentials: credentials.data,
-      credentialOptions: credentialOptions.data ?? [],
-      credentialUsage: credentialUsage.data ?? [],
+      credentials: credentialData,
+      credentialOptions: optionData ?? [],
+      credentialUsage: usageData ?? [],
       endpoints: endpoints.data,
       ...(loadAgentRoster ? { agentRoster: roster.data?.verdicts ?? NO_VERDICTS } : {}),
     }),
     [
-      credentialOptions.data,
-      credentialUsage.data,
-      credentials.data,
+      credentialData,
+      optionData,
+      usageData,
       endpoints.data,
       loadAgentRoster,
       roster.data,
@@ -2635,11 +2646,16 @@ export function useVault(
   );
 
   return {
-    isLoading: credentials.isPending && credentials.fetchStatus !== "idle",
-    error: (credentials.error as Error | null) ?? null,
+    isLoading: replica.metadata === ZERO_PENDING
+      || replica.options === ZERO_PENDING
+      || replica.usage === ZERO_PENDING
+      || (restCredentials && credentials.isPending && credentials.fetchStatus !== "idle")
+      || (restOptions && credentialOptions.isPending && credentialOptions.fetchStatus !== "idle")
+      || (restUsage && credentialUsage.isPending && credentialUsage.fetchStatus !== "idle"),
+    error: restCredentials ? credentials.error : null,
     endpointsLoading: endpoints.isPending && endpoints.fetchStatus !== "idle",
     endpointsError: (endpoints.error as Error | null) ?? null,
-    credentialUsageError: (credentialUsage.error as Error | null) ?? null,
+    credentialUsageError: restUsage ? credentialUsage.error : null,
     resources,
     actions,
   };

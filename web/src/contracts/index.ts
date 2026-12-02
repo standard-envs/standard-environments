@@ -95,18 +95,8 @@ export interface CredentialOption {
   readonly taskSecretEnv?: readonly string[];
 }
 
-/**
- * Whether this credential will work right now, and if not, why not.
- *
- * Mirrors `ge_core.models.credential.CredentialHealth`, which is derived on
- * every read and never stored — a token expires by the clock with nothing
- * writing to the row. `unknown` is a real state, deliberately not merged into
- * `valid`: no expiry recorded means we have not checked, not that it is fine.
- *
- * `valid`, `expiring_soon`, and `unknown` are all runnable (`RUNNABLE_HEALTH`).
- * The other three are not, which is why health and `usable` are separate
- * fields rather than one boolean.
- */
+/** REST computes display health on read. Zero reads the stored projection.
+ * Use `usable` for launch eligibility, which can include `expiring_soon` and `unknown`. */
 export type CredentialHealth =
   | "valid"
   | "expiring_soon"
@@ -151,12 +141,12 @@ export interface Credential {
   /** The user's own name for it. Two keys from one provider are otherwise
    *  indistinguishable in a list. */
   readonly label: string;
-  /** Salted digest. Identity, not material. */
-  readonly fingerprint: string;
+  /** Salted digest on the REST metadata response only. */
+  readonly fingerprint?: string;
   /** `sk-ant-…4f2a`, or `auth.json` for a blob with no useful prefix. */
   readonly hint: string;
   readonly credentialSource: CredentialSource;
-  /** The server's six-state read, recomputed on every request. Separate from
+  /** The server's six-state display answer. Separate from
    *  `usable` because `expiring_soon` is runnable *and* worth saying. */
   readonly health: CredentialHealth;
   /** False when revoked, expired, or of a provider/kind pair with no verified

@@ -135,6 +135,9 @@ from ge_api.services.catalog_search import (
     set_catalog_search,
 )
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
+from ge_api.services.credential_vault_options import (
+    persist_deployment_credential_options,
+)
 from ge_api.services.gateway_cleanup import (
     ask_cleanup_beside,
     set_gateway_cleanup_starter,
@@ -308,6 +311,10 @@ async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
     listener = None
     cpu_line = start_cpu_line()
     try:
+        if api_settings.zero_enabled:
+            await persist_deployment_credential_options(
+                app.state.sessionmaker, app.state.services
+            )
         # Cold trace restores must not occupy authoring and execution slots.
         artifact_storage = build_object_storage(core_settings)
         app.state.artifact_storage = artifact_storage

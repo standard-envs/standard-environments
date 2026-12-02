@@ -180,6 +180,14 @@
       ]
     },
     {
+      "table": "credential_vault_options",
+      "columns": [
+        "display_facts",
+        "id",
+        "options"
+      ]
+    },
+    {
       "table": "custom_benchmark_behind_forks",
       "columns": [
         "benchmark_id",
@@ -435,6 +443,27 @@
       "columns": [
         "key",
         "trial_id"
+      ]
+    },
+    {
+      "table": "user_credentials",
+      "columns": [
+        "admin_credential_id",
+        "created_at",
+        "credential_id",
+        "display_health",
+        "display_unusable_reason",
+        "expires_at",
+        "hint",
+        "is_default",
+        "kind",
+        "label",
+        "last_used_at",
+        "provider",
+        "revoked_at",
+        "user_id",
+        "vault_stated_balance",
+        "vault_usage"
       ]
     },
     {

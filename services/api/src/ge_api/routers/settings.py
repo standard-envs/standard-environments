@@ -117,6 +117,10 @@ from ge_api.services.credential_usage import (
     stored_usage_reports,
     usage_http_client,
 )
+from ge_api.services.credential_vault_options import (
+    build_credential_options,
+    credential_gateway_base_url,
+)
 from ge_api.services.credentials import (
     CredentialConflict,
     CredentialForbidden,
@@ -171,9 +175,8 @@ from ge_api.services.se_key_access import grant_se_key
 from ge_api.services.task_qa import artifact_download, conversational_plugin
 from ge_api.services.user_cli_models import listing_groups, request_sign_in_listings
 from ge_core.adapters.factory import Services
-from ge_core.credentials.usage import ADMIN_KEY_PROVIDERS, StatedBalance
+from ge_core.credentials.usage import StatedBalance
 from ge_core.gcp_batch.objects import NamedObjectMissing
-from ge_core.models.compute_providers import COMPUTE_DELIVERY, COMPUTE_PROVIDERS
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialHealth,
@@ -185,12 +188,9 @@ from ge_core.models.credential import (
     subscription_max_concurrency_default,
 )
 from ge_core.models.model_providers import (
-    MODEL_PROVIDERS,
-    DeliveryMode,
     gateway_only_credential_providers,
 )
 from ge_core.models.saved_key_routes import saved_key_route
-from ge_core.models.task_secrets import TASK_SECRET_DELIVERY, TASK_SECRETS
 from ge_core.pinned_clis import pinned_cli
 
 # Shared with the worker and plugin_results (Codex, PR 883, shown invalid): the API
@@ -247,63 +247,9 @@ async def credential_options(
 ) -> list[CredentialOptionRead]:
     """The credential paths this deployment offers, each with the task variables it
     also fills."""
-    by_provider: dict[str, CredentialOptionRead] = {}
-    for provider in MODEL_PROVIDERS.values():
-        if not provider.credential_kinds:
-            continue
-        if (
-            provider.delivery is DeliveryMode.LITELLM_BYOK
-            and not services.settings.cheaperinference_byok_enabled
-        ):
-            continue
-        current = by_provider.get(provider.credential_provider.value)
-        kinds = list(
-            dict.fromkeys(
-                (*((current.kinds) if current else ()), *provider.credential_kinds)
-            )
-        )
-        delivery = provider.delivery.value
-        if current is not None and current.delivery != delivery:
-            delivery = "multiple"
-        by_provider[provider.credential_provider.value] = CredentialOptionRead(
-            provider=provider.credential_provider,
-            label=provider_display_name(provider.credential_provider),
-            kinds=kinds,
-            delivery=delivery,
-        )
-    for compute in COMPUTE_PROVIDERS.values():
-        by_provider[compute.credential_provider.value] = CredentialOptionRead(
-            provider=compute.credential_provider,
-            label=provider_display_name(compute.credential_provider),
-            kinds=list(compute.credential_kinds),
-            delivery=COMPUTE_DELIVERY,
-        )
-    for row in TASK_SECRETS.values():
-        current = by_provider.get(row.credential_provider.value)
-        if current is None:
-            by_provider[row.credential_provider.value] = CredentialOptionRead(
-                provider=row.credential_provider,
-                label=provider_display_name(row.credential_provider),
-                kinds=list(row.kinds),
-                delivery=TASK_SECRET_DELIVERY,
-            )
-        else:
-            current.kinds = list(dict.fromkeys((*current.kinds, *row.kinds)))
-    # Admin keys are offered only where Check usage has a reader for them.
-    for admin_provider in ADMIN_KEY_PROVIDERS:
-        offered = by_provider.get(admin_provider.value)
-        if offered is not None:
-            offered.kinds = list(
-                dict.fromkeys((*offered.kinds, CredentialKind.ADMIN_KEY))
-            )
-    for option in by_provider.values():
-        option.task_secret_env = [
-            name
-            for row in TASK_SECRETS.values()
-            if row.credential_provider is option.provider
-            for name in row.env_names
-        ]
-    return sorted(by_provider.values(), key=lambda option: option.label.lower())
+    return build_credential_options(
+        cheaperinference_byok_enabled=services.settings.cheaperinference_byok_enabled
+    )
 
 
 def _usability(credential: UserCredential) -> tuple[CredentialHealth, str | None]:
@@ -327,17 +273,6 @@ def _usability(credential: UserCredential) -> tuple[CredentialHealth, str | None
 
 #: Stands for the SE key in a saved key's lines; its text is never kept.
 SE_KEY_PLACEHOLDER = "<your SE key>"
-
-
-def _gateway_base_url(services: Services) -> str | None:
-    """The gateway address Settings shows, or None when SE keys reach no model."""
-    if (
-        services.gateway_route_lifecycle is None
-        or not services.settings.cheaperinference_byok_enabled
-    ):
-        return None
-    meter = services.settings.meter
-    return meter.litellm_public_base_url or meter.litellm_runtime_base_url
 
 
 def _gateway_env(
@@ -504,7 +439,7 @@ async def list_user_credentials(
     credentials = await list_credentials(
         session, user_id=principal.user_id, include_revoked=include_revoked
     )
-    base_url = _gateway_base_url(services)
+    base_url = credential_gateway_base_url(services)
     return [_read(credential, gateway_base_url=base_url) for credential in credentials]
 
 
@@ -1068,7 +1003,7 @@ async def create_api_key(
         api_key=created.model_copy(update={"reaches_models": reaches}),
         reaches_models=reaches,
         # Only where a key can reach models; the page reads a URL with none as failed.
-        gateway_base_url=_gateway_base_url(services),
+        gateway_base_url=credential_gateway_base_url(services),
     )
 
 
@@ -1908,7 +1843,7 @@ async def post_plugin_order(
                 services.secrets,
                 principal,
                 name,
-                gateway_base_url=_gateway_base_url(services),
+                gateway_base_url=credential_gateway_base_url(services),
             )
         except PluginRunRefused as exc:
             _order_log.info(

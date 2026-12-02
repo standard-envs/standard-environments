@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import type { Zero } from "@rocicorp/zero";
+import type { Row, Zero } from "@rocicorp/zero";
 
 import { schema, type Schema } from "../../../services/zero/src/schema";
 import type { ZeroRunActiveArgs, ZeroRunListArgs, ZeroRunRow } from "./zero-run-types";
@@ -385,6 +385,33 @@ const pickRepoSource = (row: ZeroRepoSource): ZeroRepoSource => row;
 /** The viewer's connected repositories, newest first with no cap; an empty list is an answer. */
 export function useZeroRepoSources(enabled: boolean): ZeroRepoSource[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   return useZeroRows<ZeroRepoSource>("repoSources", openRepoSources, pickRepoSource, enabled, { emptyIsAnswer: true, read: "repoSources.own" });
+}
+
+export type ZeroVaultCredential = Row<typeof schema.tables.userCredentials>;
+export type ZeroVaultOptions = Row<typeof schema.tables.credentialVaultOptions>;
+
+/** Open the signed-in account's live credential rows. */
+const openVaultCredentials = (zero: Zero<Schema>) =>
+  zero.materialize(queries.vault.credentials({}), { ttl: 60 }) as FileView;
+/** The credential row already holds the fields the vault reads. */
+const pickVaultCredential = (row: ZeroVaultCredential): ZeroVaultCredential => row;
+
+/** A legacy writer can leave health pending until its committed wake is handled. */
+export function useZeroVaultCredentials(userId: string) {
+  const rows = useZeroRows(userId, openVaultCredentials, pickVaultCredential, !!userId,
+    { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "vault.credentials" });
+  const repairing = Array.isArray(rows) && rows.some(/** Wait for any credential whose committed display repair is pending. */ (row) => row.displayHealth === null);
+  const health = useZeroPendingDeadline(repairing ? ZERO_PENDING : undefined,
+    `vault-health:${userId}`, false, "vault.credentials");
+  return repairing ? health : rows;
+}
+
+/** Read the deployment's credential options and display facts through Zero. */
+export function useZeroVaultOptions(enabled: boolean) {
+  const materialize = useCallback(/** There is one option set per deployment. */ (zero: Zero<Schema>) =>
+    zero.materialize(queries.vault.options({}), { ttl: 60 }), []);
+  return useZeroDisplay("vault-options", materialize, enabled, "vault.options") as
+    ZeroVaultOptions | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 }
 
 /** A materialized replica view, as the list reads listen to and release it. */

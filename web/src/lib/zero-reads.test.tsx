@@ -2,13 +2,18 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { ZERO_PENDING } from "./zero-connection";
-import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts,useZeroCampaignCards, useZeroCampaignTasks, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay } from "./zero-reads";
+import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
+import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts,useZeroCampaignCards, useZeroCampaignTasks, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials } from "./zero-reads";
 import { connectTo, openRows, pickRow, resetSync, runRow, sync } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
 vi.mock("../../../services/zero/src/schema", async () => (await import("./zero-reads.test-support")).schemaModule);
-vi.mock("../../../services/zero/src/queries", async () => (await import("./zero-reads.test-support")).queriesModule);
+vi.mock("../../../services/zero/src/queries", /** Name the Vault query alongside the shared mocked query builders. */ async () => {
+  const { queriesModule } = await import("./zero-reads.test-support");
+  return { queries: { ...queriesModule.queries, vault: {
+    credentials: vi.fn(/** Identify the owner credential query. */ (args) => ({ vaultCredentials: args })),
+  } } };
+});
 vi.mock("@rocicorp/zero", async () => (await import("./zero-reads.test-support")).zeroModule);
 
 afterEach(resetSync);
@@ -650,3 +655,30 @@ it("caps a long skew backoff at the longest delay a timer takes, so it never fir
   }
 });
 
+
+it("waits for credential health repair, falls back at the deadline and accepts repaired rows", /** Exercise the real credential hook through committed replica deliveries. */ async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(/** Return a token without scheduling renewal in this test. */ async () => Response.json({ token: "sync-jwt" })));
+  /** Render the hook's pending, REST and ready answers. */
+  function Probe() {
+    const rows = useZeroVaultCredentials("alice");
+    return <span data-testid="vault-health">{rows === ZERO_PENDING ? "pending" : rows === undefined ? "rest" : JSON.stringify(rows)}</span>;
+  }
+  const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  try {
+    await waitFor(/** Wait for the materialized credential subscription. */ () => expect(sync.listeners).toHaveLength(1));
+    expect(sync.queries[0]).toEqual({ vaultCredentials: {} });
+    vi.useFakeTimers();
+    act(/** Deliver a legacy write whose health is awaiting repair. */ () => sync.listeners[0]([{ credentialId: "one", displayHealth: null }], "complete"));
+    expect(screen.getByTestId("vault-health")).toHaveTextContent("pending");
+    act(/** Remain pending until the existing one-shot deadline. */ () => vi.advanceTimersByTime(ZERO_WAIT_DEADLINE_MS - 1));
+    expect(screen.getByTestId("vault-health")).toHaveTextContent("pending");
+    act(/** Let REST answer once the health wait expires. */ () => vi.advanceTimersByTime(1));
+    expect(screen.getByTestId("vault-health")).toHaveTextContent("rest");
+    act(/** Deliver the repair without another fetch or timer. */ () => sync.listeners[0]([{ credentialId: "one", displayHealth: "valid" }], "complete"));
+    expect(screen.getByTestId("vault-health")).toHaveTextContent('"displayHealth":"valid"');
+  } finally {
+    view.unmount();
+    vi.useRealTimers();
+  }
+});
