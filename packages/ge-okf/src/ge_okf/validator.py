@@ -1051,8 +1051,8 @@ class OKFValidator:
         # Walk as the OS does: a `..` steps up from where the path really is, so it
         # runs only after the links before it are followed, inside or outside the repo.
 
-        # One entry per link, keyed by its real parent and name: None while the link
-        # is open, where a repeat is a loop, then the place the walk stands after it.
+        # One entry per link, keyed by its real parent and name: None while it is open,
+        # so a repeat is a loop. Once closed, it holds the place the walk stood after.
         expanded: dict[Path, Path | None] = {}
         # A pending item is a name, or a link whose expansion ends when it is reached.
         todo: list[str | Path] = list(reversed(chosen.relative_to(root).parts))
