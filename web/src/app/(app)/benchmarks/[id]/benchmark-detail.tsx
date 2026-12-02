@@ -43,6 +43,7 @@ import { heldLaunch, type HeldLaunch } from "@/lib/held-launch";
 import { cn } from "@/lib/utils";
 
 import { BenchmarkAnalyze } from "@/components/benchmark-analyze";
+import { BenchmarkLeaderboard } from "@/components/benchmark-leaderboard";
 import { BenchmarkRuns } from "../../runs/benchmark-runs";
 import {
   BenchmarkRunLauncher,
@@ -432,6 +433,7 @@ function BenchmarkDetailForDataset({
         {(
           [
             ["tasks", "Tasks"],
+            ["leaderboard", "Leaderboard"],
             ["runs", "Runs"],
             ["analyze", "Analyze"],
           ] as const
@@ -453,6 +455,7 @@ function BenchmarkDetailForDataset({
         ))}
       </div>
 
+      {view === "leaderboard" ? <BenchmarkLeaderboard datasetId={datasetId} /> : null}
       {view === "analyze" ? <BenchmarkAnalyze source={source} /> : null}
       {view === "runs" ? (
         <BenchmarkRuns key={groupId ?? ""} source={source} initialGroupId={groupId} />

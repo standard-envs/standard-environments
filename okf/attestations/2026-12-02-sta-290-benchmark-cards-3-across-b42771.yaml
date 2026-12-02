@@ -40,3 +40,24 @@
   status: unknown
   method: "Dependency-only: searched each note for custom-benchmark-cards, benchmarks-index, benchmark-card-parts, card, grid, columns, every capability and the two docs_seed guide names. Hits were database columns and the taxonomy pick rule, none about card layout or what a card prints. The notes were not read in full."
   details: "Benchmark card layout and two in-app guide paragraphs changed; no statement in these notes changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T17:41:17.498805Z"
+  kind: reread
+  status: pass
+  method: "Read the four sentences I changed against benchmark-leaderboard.tsx (BenchmarkLeaderboard, leaderboardRetainedCostLabel use), benchmark-detail.tsx (tab row, tasksVisible gating) and benchmark-views.ts (CATALOG_BENCHMARK_VIEWS). The rest of the note was not re-read."
+  details: "Leaderboard moves off the Library card to a Leaderboard tab on the benchmark page (2026-12-02, STA-290): the card paragraph, the Leaderboard tab sentence, the cost-label file name and the task-read gating sentence now say so."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T17:41:19.009977Z"
+  kind: reread
+  status: pass
+  method: "Read the four passages I changed (the Leaderboard tab paragraph, the Runs tab sentence, the table and cost-label sentence, the sources list) against benchmark-leaderboard.tsx and benchmark-detail.tsx. The rest of the note was not re-read."
+  details: "The strict community leaderboard is the benchmark page's Leaderboard tab, no longer a Show leaderboard disclosure on the library card (2026-12-02, STA-290)."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T17:41:20.504951Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for show leaderboard, benchmarks-index, library card, benchmark card, leaderboard tab and benchmark-leaderboard; no hits. The note was not read in full."
+  details: "The Library leaderboard moved from the card to a benchmark page tab; no statement in this note changed."
