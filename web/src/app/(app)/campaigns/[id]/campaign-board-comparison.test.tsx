@@ -11,6 +11,15 @@ import { ApiRequestError } from "@/data/client";
 
 import { CampaignBoard } from "./campaign-board";
 
+/** A ready comparison as the replica delivers it. */
+function replicaStandings(model: string) {
+  return [{ payload: {
+    outside_trials: 0,
+    rows: [{ config_digest: model, harness: "codex", harness_version: "1",
+      model_provider: "openai", model_name: model, reasoning_effort: "high", task_means: { 0: 0.7 } }],
+  } }];
+}
+
 describe("refreshing the comparison", () => {
   /** Refresh remains available while a completed campaign awaits a saved comparison. */
   it("refreshes a finished REST comparison that is still building", async () => {
@@ -124,11 +133,7 @@ describe("refreshing the comparison", () => {
       .mockReturnValueOnce(fresh.promise);
     await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
 
-    zero.comparison = [{ payload: {
-      outside_trials: 0,
-      rows: [{ config_digest: "replica", harness: "codex", harness_version: "1",
-        model_provider: "openai", model_name: "replica", reasoning_effort: "high", task_means: { 0: 0.7 } }],
-    } }];
+    zero.comparison = replicaStandings("replica");
     redraw();
     expect(screen.getByText("openai/replica")).toBeInTheDocument();
 
@@ -147,6 +152,34 @@ describe("refreshing the comparison", () => {
     fresh.resolve({ rows: [run("authorized", 1, 0.7)], outsideTrials: 0 });
     expect(await screen.findByText("openai/replica")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  /** The tab keeps the refusal when the board's ordinary query entries expire. */
+  it("keeps replica standings hidden after reopening with expired queries", async () => {
+    const { client, unmount } = renderBoard(campaign(), [finished(0, 1)], [], {
+      comparisonError: new ApiRequestError("Comparison refused", 403),
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Comparison refused");
+
+    vi.useFakeTimers();
+    try {
+      unmount();
+      await vi.runOnlyPendingTimersAsync();
+    } finally {
+      vi.useRealTimers();
+    }
+
+    zero.comparison = replicaStandings("replica");
+    render(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("region", { name: "Task grid" });
+    expect(screen.queryByText("openai/replica")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent("Comparison refused");
+    expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(2);
+    expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(1);
   });
 
   it.each(["filling", "open"] as const)("retries a failed comparison while %s with live tiles", async (status) => {
@@ -314,11 +347,7 @@ describe("losing access", () => {
     redraw();
     await waitFor(() => expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(2));
 
-    zero.comparison = [{ payload: {
-      outside_trials: 0,
-      rows: [{ config_digest: "replica", harness: "codex", harness_version: "1",
-        model_provider: "openai", model_name: "replica", reasoning_effort: "high", task_means: { 0: 0.7 } }],
-    } }];
+    zero.comparison = replicaStandings("replica");
     redraw();
     expect(screen.queryByText("openai/replica")).toBeNull();
     expect(screen.queryByText("openai/previous")).toBeNull();

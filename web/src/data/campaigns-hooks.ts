@@ -27,9 +27,11 @@ export const campaignKeys = {
   tasks: (userId: string, campaignId: string) => ["campaigns", userId, campaignId, "tasks"] as const,
   /** The run groups a campaign's ladder ranks against. */
   comparison: (userId: string, campaignId: string) => ["campaigns", userId, campaignId, "comparison"] as const,
-  /** A viewer's latest comparison refusal, independent of campaign status. */
-  comparisonRefusal: (userId: string, campaignId: string) => [...campaignKeys.detail(userId, campaignId), "comparison-refusal"] as const,
+  /** A viewer's unresolved comparison refusals for this tab. */
+  comparisonRefusals: (userId: string) => [...campaignKeys.all(userId), "comparison-refusals"] as const,
 };
+
+type ComparisonRefusals = ReadonlyMap<string, ApiRequestError>;
 
 /** One page of campaign cards; the replica keeps the ones on screen moving. */
 export function useCampaigns(userId: string, offset: number) {
@@ -64,8 +66,14 @@ export function useCampaignComparison(
 ) {
   const queryClient = useQueryClient();
   const key = [...campaignKeys.comparison(userId, campaignId), status];
-  const refusalKey = campaignKeys.comparisonRefusal(userId, campaignId);
-  const { data: refusal } = useQuery<ApiRequestError | null>({ queryKey: refusalKey, queryFn: skipToken });
+  const refusalsKey = campaignKeys.comparisonRefusals(userId);
+  // Only unresolved refusals survive ordinary board cache eviction.
+  const { data: refusal } = useQuery<ComparisonRefusals, Error, ApiRequestError | undefined>({
+    queryKey: refusalsKey,
+    queryFn: skipToken,
+    gcTime: Infinity,
+    select: /** Read just this campaign's refusal. */ (refusals) => refusals.get(campaignId),
+  });
   // Status changes refresh a REST fallback without opening a new revocation scope.
   const [confirmation, setConfirmation] = useState<{ userId: string; campaignId: string; revocation: string }>();
   const confirmed = confirmation?.userId === userId && confirmation.campaignId === campaignId && confirmation.revocation === revocation;
@@ -75,17 +83,24 @@ export function useCampaignComparison(
   const comparison = useQuery({
     queryKey: revocation === undefined ? key : [...key, revocation],
     queryFn: /** A refusal survives source changes until a read that started after it succeeds. */ async ({ signal }) => {
-      const refusedBeforeRead = queryClient.getQueryData<ApiRequestError | null>(refusalKey);
+      const refusedBeforeRead = queryClient.getQueryData<ComparisonRefusals>(refusalsKey)?.get(campaignId);
       try {
         const result = await fetchCampaignComparison(campaignId, signal);
-        if (refusedBeforeRead && !signal.aborted && queryClient.getQueryData(refusalKey) === refusedBeforeRead) {
-          queryClient.setQueryData(refusalKey, null);
+        if (refusedBeforeRead && !signal.aborted) {
+          queryClient.setQueryData<ComparisonRefusals>(refusalsKey, /** Clear only the refusal this read began with. */ (current) => {
+            if (current?.get(campaignId) !== refusedBeforeRead) return current;
+            const remaining = new Map(current);
+            remaining.delete(campaignId);
+            return remaining;
+          });
         }
         return result;
       } catch (error) {
         // The comparison route also returns 404 for an unreadable campaign.
         if (!signal.aborted && error instanceof ApiRequestError && [401, 403, 404].includes(error.status)) {
-          queryClient.setQueryData(refusalKey, error);
+          queryClient.setQueryData<ComparisonRefusals>(
+            refusalsKey, /** Keep other campaigns' outstanding refusals. */ (current) => new Map(current).set(campaignId, error),
+          );
         }
         throw error;
       }

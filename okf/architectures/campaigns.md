@@ -215,9 +215,9 @@ If the fresh campaign read fails, the board retries once when Zero clears the re
 After revocation, the board uses the REST comparison until it succeeds, the
 revocation clears, and Zero again supplies the comparison.
 A REST comparison refusal (401, 403, or 404) hides standings even if Zero has
-already supplied a row. A returned row or a campaign status change leaves them
-hidden. Refresh reads the comparison again, and a fresh authorized response
-allows standings to return.
+already supplied a row. The tab keeps the refusal for that viewer and campaign
+through status changes and reopening the board. Refresh reads the comparison
+again, and a fresh authorized response allows standings to return.
 Refresh is available while REST shows Building, after a REST comparison error, and
 when a completed campaign shows a saved REST snapshot. The button appears without
 the pause notice when a comparison fails and live updates continue, or when a

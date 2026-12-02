@@ -5,3 +5,10 @@
   status: pass
   method: "Read the campaign comparison refusal and withdrawal clauses against the board and HTTP regressions."
   details: "Record that a late REST refusal takes precedence over Zero and that every withdrawal requires fresh authorization."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-181-campaign-comparison-revocation"
+  at: "2026-12-02T00:14:09.838130Z"
+  kind: reread
+  status: pass
+  method: "Read the refusal lifetime clause against the tab-scoped cache and expiration regression."
+  details: "An unresolved refusal outlives ordinary board entries and clears on fresh authorization."
