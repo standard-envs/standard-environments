@@ -11,3 +11,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because analyze-board.md changed. Searched campaigns.md for totals, creator, rebuild_dataset, pass_lap and _ms fields: its one analyze-board.md reference is round completion on a Standard saved group, which this change does not touch. The note was not reread."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-255-totals-follow-ups"
+  at: "2026-12-02T15:48:26.833102Z"
+  kind: reread
+  status: unknown
+  method: "Reread the STA-255 paragraph of 'Leaderboard totals' against leaderboard_totals.unstore_new_creator after its count gained FOR SHARE, and against the two-connection Postgres check (an uncommitted delete is waited out and skipped). The rest of the note was not reread."
+  details: "The STA-255 paragraph now says the unstore count reads the creator's custom rows FOR SHARE, so a delete of their last group or setup in flight elsewhere is not counted as a second row.\nRetraction: Retracted: that reread described a FOR SHARE count, replaced by FOR KEY SHARE before any push."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-255-totals-follow-ups"
+  at: "2026-12-02T15:51:16.986986Z"
+  kind: reread
+  status: pass
+  method: "Reread the STA-255 paragraph of 'Leaderboard totals' against leaderboard_totals.unstore_new_creator after its count gained FOR KEY SHARE, against leaderboard_model_refresh's dirty=True setup update, and against a two-connection Postgres check (an uncommitted delete is waited out and skipped; the dirty update does not wait). The rest of the note was not reread."
+  details: "The STA-255 paragraph now says the unstore count reads the creator's custom rows FOR KEY SHARE, so a delete of their last group or setup in flight elsewhere is not counted, and the drain's dirty mark does not wait on it."

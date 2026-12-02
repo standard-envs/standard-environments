@@ -170,15 +170,18 @@ def _sql(statement) -> str:
 def _filters(sql: str, table: str) -> set[str]:
     """The AND-ed conditions of the WHERE that follows *table* in *sql*."""
     held = re.search(
-        rf"FROM {table}\s+WHERE (.+?)(?:\) \+ .*|\) AS anon_\d+)?\s*$", sql, re.M
+        rf"FROM {table}\s+WHERE (.+?)(?: FOR KEY SHARE\) AS anon_\d+)?"
+        rf"(?:\) \+ .*|\) AS anon_\d+)?\s*$",
+        sql,
+        re.M,
     )
     assert held, sql
     return {part.strip() for part in held.group(1).split(" AND ")}
 
 
 async def test_a_creators_first_custom_group_or_setup_unstores_them(monkeypatch):
-    """A creator's only custom group or setup on a dataset deletes their totals under
-    the owner lock, so the rebuild stores them whole; a second one leaves them."""
+    """A creator's only custom group or setup on a dataset, counted FOR KEY SHARE to
+    wait out a delete in flight elsewhere, drops their totals; a second leaves them."""
     dataset = uuid4()
     order: list[str] = []
     lock = AsyncMock(side_effect=lambda *args: order.append("lock"))
@@ -192,6 +195,7 @@ async def test_a_creators_first_custom_group_or_setup_unstores_them(monkeypatch)
 
     counted = _sql(first.scalar.await_args.args[0])
     for table in ("leaderboard_groups", "leaderboard_model_settings"):
+        assert re.search(rf"FROM {table}\s+WHERE .*? FOR KEY SHARE\)", counted), counted
         assert _filters(counted, table) == {
             f"{table}.dataset_id = '{dataset}'",
             f"{table}.kind = 'custom'",

@@ -376,12 +376,19 @@ async def unstore_new_creator(
 ) -> None:
     """Delete *creator*'s totals on the dataset when the custom group or setup just
     flushed is their only one, so the board rebuild stores them whole, old rows gone."""
+    # FOR KEY SHARE waits out another save's uncommitted delete of these rows, so a
+    # creator whose last group goes as their first setup lands counts 1 (#3247 review).
     counts = [
         sa.select(sa.func.count())
-        .where(
-            table.dataset_id == dataset_id,
-            table.kind == "custom",
-            table.created_by == creator,
+        .select_from(
+            sa.select(table.created_by)
+            .where(
+                table.dataset_id == dataset_id,
+                table.kind == "custom",
+                table.created_by == creator,
+            )
+            .with_for_update(read=True, key_share=True)
+            .subquery()
         )
         .scalar_subquery()
         for table in (LeaderboardGroup, LeaderboardModelSettings)
