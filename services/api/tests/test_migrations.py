@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import re
+import runpy
 import threading
 import time
 from argparse import Namespace
@@ -31,6 +32,8 @@ import pytest
 import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
+from alembic.operations import Operations
+from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 
 from ge_api import testing
@@ -7105,3 +7108,50 @@ def test_credential_display_trigger_repairs_legacy_writes(
             assert woke()
         finally:
             writer.execute("DELETE FROM users WHERE user_id = %s", (user_id,))
+
+
+def test_credential_display_upgrade_seeds_existing_rows(migrated_database: str) -> None:
+    """Credentials present before upgrade are due for display repair afterward."""
+    migration = runpy.run_path(
+        str(API_ROOT / "migrations/versions/20261202_credential_display_health.py")
+    )
+    database = sa.make_url(migrated_database).database
+    assert database and database.startswith("ge_test")
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    user_id, credential_id = str(uuid4()), uuid4()
+    try:
+        # This one migration and its fixture rows roll back when the connection closes.
+        with engine.connect() as connection:
+            with Operations.context(MigrationContext.configure(connection)):
+                migration["downgrade"]()
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO users (user_id, role)"
+                        " VALUES (:user, 'contributor')"
+                    ),
+                    {"user": user_id},
+                )
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO user_credentials"
+                        " (credential_id, user_id, provider, kind, label, secret_ref,"
+                        " fingerprint, hint) VALUES"
+                        " (:id, :user, 'openai', 'api_key', 'old', :ref, 'fp', 'hint')"
+                    ),
+                    {
+                        "id": credential_id,
+                        "user": user_id,
+                        "ref": f"synthetic:{credential_id}",
+                    },
+                )
+                migration["upgrade"]()
+            row = connection.execute(
+                sa.text(
+                    "SELECT display_health, display_next_at <= clock_timestamp()"
+                    " FROM user_credentials WHERE credential_id = :id"
+                ),
+                {"id": credential_id},
+            ).one()
+            assert row == (None, True)
+    finally:
+        engine.dispose()

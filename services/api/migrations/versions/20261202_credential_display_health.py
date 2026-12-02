@@ -52,6 +52,7 @@ def upgrade() -> None:
         postgresql_where=sa.text("display_next_at IS NOT NULL"),
     )
     op.execute("""
+        -- Older writes clear stale display and wake the deadline worker at commit.
         CREATE FUNCTION credential_display_changed() RETURNS trigger
         LANGUAGE plpgsql AS $$
         DECLARE
