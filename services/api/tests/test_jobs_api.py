@@ -341,8 +341,6 @@ def test_launch_option_kwargs_admit_generic_options_and_the_effort_alias() -> No
         )
 
 
-
-
 # -- each sign-in's own stored list (plan U7, KTD2) ---------------------------
 # Admission once listed with whichever credential the roster preferred (PRs
 # 262/264/391); each sign-in now has its own list, read at the launch's version.
