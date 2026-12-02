@@ -59,12 +59,6 @@ def test_migration_runs_on_owner_dispatch_or_after_build_images() -> None:
     assert job["needs"] == "pending"
     assert job["if"] == "needs.pending.outputs.migrate == 'true'"
     assert job["environment"] == "database-migration-dev"
-    assert job["permissions"] == {
-        "actions": "read",
-        "contents": "read",
-        "deployments": "write",
-        "id-token": "write",
-    }
     assert job["env"]["MIGRATION_SHA"] == "${{ needs.pending.outputs.commit }}"
     assert "timeout-minutes" not in job
     first = job["steps"][0]

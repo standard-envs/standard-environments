@@ -55,8 +55,8 @@ its `main`-only branch policy, and opens its explicit `task=database-migration` 
 (which has no branch policy, matching `deploy.yml`'s release tasks) pinned to `MIGRATION_SHA` right after
 checking out the migration guard (before the first guard check, so any refusal or failure from the guard
 onward records `failure` and holds releases) and posts its `always()` outcome status; if that final status
-POST fails or the runner is lost, the deployment stays `in_progress` and releases wait until a dispatched
-Migrate succeeds. GitHub Actions also emits a `task=deploy` deployment on `database-migration-dev` stamped
+POST fails or the runner is lost, the deployment stays `in_progress` and releases wait until a later
+Migrate run (the next merge's, or a dispatch while paused or with no merge coming) succeeds. GitHub Actions also emits a `task=deploy` deployment on `database-migration-dev` stamped
 with `GITHUB_SHA` (`main`'s tip), which `pending` and `schema-sha` ignore (`STA-245`). `pending` reads
 those `task=database-migration` deployment records, which only real migrate runs create, and
 diffs that range with `git` (no file cap) up to the commit it migrates: the commit CI
