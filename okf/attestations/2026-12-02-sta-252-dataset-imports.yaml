@@ -1,0 +1,28 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-252"
+  at: "2026-12-02T20:06:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Dataset imports paragraph against the fixed prefix/page handles, named queries, focused tests and the isolated browser check; other sections were not re-read."
+  details: "The list retains one live prefix and one requested page, exact totals and the same disconnect and deadline fallback; STA-299 tracks the measured deep-page cost."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-252"
+  at: "2026-12-02T20:06:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Dataset imports paragraph against the Zero query transform, page handles, focused tests and isolated browser check; other sections were not re-read."
+  details: "Ordering, exact totals, page sizes, audience and REST fallback remain unchanged; no table or migration is added."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-252"
+  at: "2026-12-02T20:06:06Z"
+  kind: reread
+  status: pass
+  method: "Read the dataset publication wake passage against the run-row mapping and live-update test; other sections were not re-read."
+  details: "A published run still delivers its publication dataset id to the existing imports view; notification and fallback wiring do not change."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-252"
+  at: "2026-12-02T20:06:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Dataset imports, pipeline, prefix and page-chain claims; this note describes prepared task, trial and general Zero reads, not the changed Dataset imports pagination. It was not read in full."
+  details: "Only the Dataset imports page composition and its tests change; prepared display reads are unchanged."
