@@ -48,6 +48,7 @@ function renderLeaderboard() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
+  /** Gives the rendered leaderboard the test's query client. */
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
@@ -613,6 +614,7 @@ describe("BenchmarkLeaderboard", () => {
   });
 
   describe("Complete this round", () => {
+    /** The progress of round 1 with 236 of 240 tasks covered and four still missing. */
     const completionProgress = (): datasetApi.DatasetLeaderboardProgress => ({
       configuration: {
         digest: `sha256:${"c".repeat(64)}`,
@@ -645,6 +647,7 @@ describe("BenchmarkLeaderboard", () => {
       missingTaskOffset: 0,
       missingTasks: [],
     });
+    /** Opens the leaderboard with *progress* as its nearest incomplete round. */
     const showRound = async (
       progress: datasetApi.DatasetLeaderboardProgress = completionProgress(),
     ) => {
@@ -1364,6 +1367,7 @@ describe("BenchmarkLeaderboard", () => {
     const UNSTARTED = "7e8f9a0b-1c2d-4e3f-8a5b-6c7d8e9f0a1b";
     const FINISHED_TRIAL = "5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d";
     const JUDGE_CREDENTIAL_ID = "9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
+    /** The completion progress with two tasks still missing from the round. */
     const twoMissing = (): datasetApi.DatasetLeaderboardProgress => ({
       ...completionProgress(),
       missingTaskTotal: 2,
@@ -1662,6 +1666,7 @@ describe("BenchmarkLeaderboard", () => {
       name: "128-jr-1-f7f95d92",
       taskVersion: 1,
     };
+    /** The progress of round *roundNumber* over 480 tasks, listing *missingTasks* from *missingTaskOffset*. */
     const progress = (
       roundNumber: number,
       missingTaskOffset: number,
@@ -1679,6 +1684,7 @@ describe("BenchmarkLeaderboard", () => {
       missingTaskOffset,
       missingTasks,
     });
+    /** A leaderboard page with no rows whose nearest incomplete round is *nearestIncompleteRound*. */
     const page = (nearestIncompleteRound: datasetApi.DatasetLeaderboardProgress) => ({
       total: 0,
       limit: 500,
@@ -1733,6 +1739,7 @@ describe("BenchmarkLeaderboard", () => {
       name: "128-jr-1-f7f95d92",
       taskVersion: 1,
     };
+    /** The progress of round 1 over 480 tasks with *missingTaskTotal* missing, listing *missingTasks* from *missingTaskOffset*. */
     const progress = (
       missingTaskTotal: number,
       missingTaskOffset: number,
@@ -1750,6 +1757,7 @@ describe("BenchmarkLeaderboard", () => {
       missingTaskOffset,
       missingTasks,
     });
+    /** A leaderboard page with no rows whose nearest incomplete round is *nearestIncompleteRound*. */
     const page = (nearestIncompleteRound: datasetApi.DatasetLeaderboardProgress) => ({
       total: 0,
       limit: 500,
