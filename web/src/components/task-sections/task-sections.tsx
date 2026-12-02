@@ -362,13 +362,21 @@ function statusLabel(status: GateCheck["status"]) {
 }
 
 /** The runs of this task across its versions that the viewer may read, with outcome, cost and trace links. */
-export function TaskRunsSection({ task, devUserId }: { task: Task; devUserId: string }) {
+export function TaskRunsSection({ task, devUserId, scrollRoot }: {
+  task: Task;
+  devUserId: string;
+  scrollRoot?: RefObject<HTMLElement | null>;
+}) {
   const runs = useTaskRuns(task, devUserId, true);
-  return <div className={styles.root}><RunsWorkspace runs={runs} devUserId={devUserId} /></div>;
+  return <div className={styles.root}><RunsWorkspace runs={runs} devUserId={devUserId} scrollRoot={scrollRoot} /></div>;
 }
 
 /** The visible runs' header counts and table, or why they are unavailable. */
-function RunsWorkspace({ runs, devUserId }: { runs: ReturnType<typeof useTaskRuns>; devUserId: string }) {
+function RunsWorkspace({ runs, devUserId, scrollRoot }: {
+  runs: ReturnType<typeof useTaskRuns>;
+  devUserId: string;
+  scrollRoot?: RefObject<HTMLElement | null>;
+}) {
   if (runs.error) {
     return (
       <div className={styles.workspace}>
@@ -386,11 +394,15 @@ function RunsWorkspace({ runs, devUserId }: { runs: ReturnType<typeof useTaskRun
   const meanDuration = durations.length ? durations.reduce((sum, value) => sum + value, 0) / durations.length : null;
   const count = runs.data.items.length;
   const detail = count ? `${count} ${count === 1 ? "run" : "runs"} · mean ${meanDuration === null ? "—" : formatDuration(meanDuration)} · ${totalCost}` : undefined;
-  return <><SectionHeader label="Runs" detail={detail} /><div className={styles.workspace}>{count ? <RunsTable runs={runs.data} devUserId={devUserId} /> : <EmptyCopy icon={<Activity />} title="No visible runs" body="Your runs—and everyone’s runs for a public task—will appear here when available." action={<Link href="/runs">Browse all runs <ArrowUpRight size={14} /></Link>} />}</div></>;
+  return <><SectionHeader label="Runs" detail={detail} /><div className={styles.workspace}>{count ? <RunsTable runs={runs.data} devUserId={devUserId} scrollRoot={scrollRoot} /> : <EmptyCopy icon={<Activity />} title="No visible runs" body="Your runs—and everyone’s runs for a public task—will appear here when available." action={<Link href="/runs">Browse all runs <ArrowUpRight size={14} /></Link>} />}</div></>;
 }
 
 /** One row per visible run with its outcome, configuration, error, duration, cost and actions. */
-function RunsTable({ runs, devUserId }: { runs: TaskRuns; devUserId: string }) {
+function RunsTable({ runs, devUserId, scrollRoot }: {
+  runs: TaskRuns;
+  devUserId: string;
+  scrollRoot?: RefObject<HTMLElement | null>;
+}) {
   // Every row's Harbor analysis portals into one panel, so only the last one opened shows.
   const [harborTrial, setHarborTrial] = useState<string | null>(null);
   const [votesShown, setVotesShown] = useState<ReadonlySet<string>>(() => new Set());
@@ -409,7 +421,7 @@ function RunsTable({ runs, devUserId }: { runs: TaskRuns; devUserId: string }) {
         observer.unobserve(entry.target);
       }
       if (near.length) setSeenActions((seen) => new Set([...seen, ...near]));
-    }, { rootMargin: "100px 0px" });
+    }, { root: scrollRoot?.current, rootMargin: "100px 0px" });
     for (const row of body.querySelectorAll("tr[data-pending-run-actions]")) observer.observe(row);
     /** Bring a linked Harbor report's row into view to restore the report. */
     function revealLinkedAnalysis() {
@@ -426,7 +438,7 @@ function RunsTable({ runs, devUserId }: { runs: TaskRuns; devUserId: string }) {
       observer.disconnect();
       window.removeEventListener("popstate", revealLinkedAnalysis);
     };
-  }, [eagerActions, runs.items]);
+  }, [eagerActions, runs.items, scrollRoot]);
   /** Open or close one trial's votes row under its run. */
   const toggleVotes = (trialId: string) => setVotesShown((current) => {
     const next = new Set(current);

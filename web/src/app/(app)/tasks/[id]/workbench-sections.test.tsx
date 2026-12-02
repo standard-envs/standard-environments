@@ -150,8 +150,30 @@ it("reads the bundle manifest and the runs only once their sections come near", 
   await waitFor(() => expect(datasetApi.fetchTaskManifest).toHaveBeenCalledWith(TASK_ID, expect.anything()));
   expect(datasetApi.fetchTaskRuns).not.toHaveBeenCalled();
 
+  vi.mocked(datasetApi.fetchTaskRuns).mockResolvedValue({ items: [{
+    trialId: "run-1",
+    agent: "codex",
+    model: null,
+    taskVersion: 3,
+    reward: null,
+    stepCount: null,
+    toolCallCount: null,
+    durationMs: null,
+    costUsd: null,
+    exceptionType: null,
+    attemptOutcome: null,
+    attemptFailure: null,
+    startedAt: null,
+    finishedAt: null,
+    source: "api",
+    canAnalyze: true,
+    href: "/trials/run-1",
+  }] });
   scrollNear("Runs");
-  await screen.findByText("No visible runs");
+  const row = (await screen.findByRole("link", { name: "Open codex run" })).closest("tr")!;
+  const rowObserver = FakeObserver.instances.find((item) => item.targets.includes(row));
+  expect(rowObserver?.options?.root).toBe(screen.getByTestId("task-definition-scroll"));
+  expect(rowObserver?.options?.rootMargin).toBe("100px 0px");
   expect(datasetApi.fetchTaskRuns).toHaveBeenCalledTimes(1);
   expect(datasetApi.fetchTaskRuns).toHaveBeenCalledWith(
     expect.objectContaining({ id: TASK_ID, org: TASK.org, name: TASK.name }),
