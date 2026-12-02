@@ -3,13 +3,22 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+from sqlalchemy.dialects import postgresql
+
 from ge_api.cli import _ensure_user
+from ge_api.db.tables.identity import User
 from ge_api.profile_schemas import ProfileWrite
 from ge_api.routers.settings import write_gateway_calls
 from ge_api.schemas import GatewayCallsSetting
-from ge_api.services.identity import _create_identity, apply_workos_profile
+from ge_api.services.identity import (
+    _create_identity,
+    _session_revoked,
+    apply_workos_profile,
+)
 from ge_api.services.profile import save_profile
 from ge_api.services.workos_users import WorkOSUser
+from ge_core.ports.identity import Role
 
 LINKEDIN = "https://www.linkedin.com/in/ada"
 
@@ -44,21 +53,30 @@ async def test_save_profile_writes_all_five_saved_fields() -> None:
 
 
 async def test_a_workos_name_fill_writes_the_stored_names_and_link() -> None:
-    """A fill that changed a name writes the names and link `users` now holds."""
+    """Project the stored names and link while preserving the signed email."""
     session = AsyncMock()
-    session.scalar.return_value = False
-    written, stored = MagicMock(), MagicMock()
-    written.scalars.return_value.all.return_value = ["Ada Lovelace"]
-    stored.one.return_value = ("Ada", "Lovelace", LINKEDIN)
-    session.execute.side_effect = [written, stored]
-    workos = WorkOSUser(id="w", email="a@b.c", first_name="Ada", last_name="Lovelace")
+    written = MagicMock()
+    written.one_or_none.return_value = ("Ada", "Lovelace", LINKEDIN, True, False)
+    session.execute.return_value = written
+    signed_email = "signed@example.com"
+    workos = WorkOSUser(
+        id="w", email="fetched@example.com", first_name="Ada", last_name="Lovelace"
+    )
 
     with patch("ge_api.services.identity.write_account_profile", AsyncMock()) as write:
         changed = await apply_workos_profile(
-            session, "user-1", workos, token_email="a@b.c", lookup_email=None
+            session,
+            "user-1",
+            workos,
+            token_email=signed_email,
+            lookup_email=signed_email,
+            session_revoked=_session_revoked("oidc:x", "session-a"),
         )
 
     assert changed
+    session.execute.assert_awaited_once()
+    update = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    assert "email=" not in str(update).partition(" WHERE ")[0]
     write.assert_awaited_once_with(
         session,
         "user-1",
@@ -66,6 +84,45 @@ async def test_a_workos_name_fill_writes_the_stored_names_and_link() -> None:
         last_name="Lovelace",
         linkedin_url=LINKEDIN,
     )
+
+
+@pytest.mark.parametrize(
+    ("lookup_email", "lookup_sql"),
+    [(None, "NULL"), ("lookup@example.com", "'lookup@example.com'")],
+)
+async def test_workos_email_recovery_keeps_an_email_changed_after_lookup(
+    lookup_email: str | None, lookup_sql: str
+) -> None:
+    """Recover email on its own when the stored value still matches the lookup."""
+    session = AsyncMock()
+    result = MagicMock()
+    result.one_or_none.return_value = ("Ada", "Lovelace", LINKEDIN, False, False)
+    session.execute.return_value = result
+    profile = WorkOSUser(id="w", email="workos@example.com")
+
+    assert await apply_workos_profile(
+        session,
+        "user-1",
+        profile,
+        token_email=None,
+        lookup_email=lookup_email,
+        session_revoked=_session_revoked("oidc:x", "session-a"),
+    )
+
+    session.execute.assert_awaited_once()
+    query = session.execute.await_args.args[0].compile(
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+    )
+    sql = " ".join(str(query).split())
+    email_change = (
+        f"users.email IS NOT DISTINCT FROM {lookup_sql} "
+        "AND users.email IS DISTINCT FROM 'workos@example.com'"
+    )
+    assert (
+        f"email=CASE WHEN ({email_change}) THEN 'workos@example.com' "
+        "ELSE users.email END"
+    ) in sql
+    assert f"OR {email_change}) RETURNING" in sql
 
 
 async def test_the_record_switch_writes_its_row_before_the_commit() -> None:
@@ -90,14 +147,20 @@ async def test_the_record_switch_writes_its_row_before_the_commit() -> None:
 async def test_a_new_identity_gets_its_projection_row() -> None:
     """The account a first sign-in creates has its empty projection row."""
     session = MagicMock()
+    session.execute = AsyncMock(return_value=MagicMock())
     session.flush = AsyncMock()
+    stored = User(
+        user_id="user-1", role=Role.CONTRIBUTOR, is_active=True, email="a@b.c"
+    )
+    session.execute.return_value.scalar_one_or_none.return_value = stored
 
     with patch(
         "ge_api.services.identity.ensure_account_profile", AsyncMock()
     ) as ensure:
         user = await _create_identity(session, "oidc:x", "subject", "a@b.c")
 
-    ensure.assert_awaited_once_with(session, user.user_id)
+    assert user is stored
+    ensure.assert_awaited_once_with(session, "user-1")
 
 
 async def test_the_cli_user_gets_its_projection_row() -> None:
