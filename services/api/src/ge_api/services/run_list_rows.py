@@ -41,7 +41,7 @@ from ge_api.services.board_keys import (
     store_covering_board_keys,
     store_job_board_keys,
 )
-from ge_api.services.dataset_reads import run_datasets
+from ge_api.services.dataset_reads import DATASET_KEY_PREFIX, run_datasets
 from ge_api.services.human_review_results import launch_preferences, regrade_sources
 from ge_api.services.run_group_failures import failure_trials
 from ge_api.services.run_group_summaries import without_prose
@@ -615,7 +615,8 @@ def _keys(job_ids: Collection[UUID]) -> sa.CompoundSelect:
         run_datasets(JobSubmission.task_id)
         .with_only_columns(
             JobSubmission.job_id,
-            sa.literal("dataset:") + sa.cast(CanonicalDatasetTask.dataset_id, sa.Text),
+            sa.literal(DATASET_KEY_PREFIX)
+            + sa.cast(CanonicalDatasetTask.dataset_id, sa.Text),
         )
         .where(asked),
         sa.select(
