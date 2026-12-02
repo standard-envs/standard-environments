@@ -1,5 +1,5 @@
 """Read public GCP SKU list prices from the Cloud Billing Catalog REST API using ADC;
-service IDs verified live on 2026-12-01."""
+covers Compute Engine (`6F81-5844-456A`) and Cloud Run (`152E-C115-5142`)."""
 
 from __future__ import annotations
 
