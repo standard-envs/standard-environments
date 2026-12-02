@@ -129,3 +129,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because gcp-control-plane.md, temporal-orchestration.md, or zero-display-sync.md changed. Searched all 4 files for activity_in_flight, activity_launch, maintain_activity, reconcile_steps, useZeroActivity, GET /admin/activity, and audience:owner: zero matches. Not otherwise reread."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-220-activity-counts-zero"
+  at: "2026-12-02T23:01:23.983271Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because user_permissions.py now imports OWNER_AUDIENCE_KEY from ge_api.db.tables.activity (identical runtime value 'audience:owner'). Searched custom-benchmarks.md for OWNER_AUDIENCE_KEY, audience:owner, activity_in_flight, activity_launch: zero matches. Not otherwise reread."

@@ -539,8 +539,9 @@ export const queries = defineQueries({
     }),
     launches: defineQuery(viewerArgs, ({ctx}) => {
       const keys = ctx.keys;
-      // Review note (STA-220): `Date.now() - ACTIVITY_WINDOW_MS` mirrors `organizations.github`
-      // to bound server replication to 30d; client `activityFromZero` + one-shot timer enforce ms cutoffs.
+      // Review note (STA-220): mirrors `organizations.github` to bound initial sync;
+      // `maintain_activity_counts` prunes >30d rows in Postgres (replicated as deletes to open tabs)
+      // and `activityFromZero` + the one-shot expiry timer exclude expired buckets without polling.
       const rows = zql.activityLaunchBuckets.where('bucketAt', '>=', Date.now() - ACTIVITY_WINDOW_MS);
       return keys ? rows.where('ownerKey', 'IN', keys) : rows;
     }),

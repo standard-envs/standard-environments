@@ -10,7 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from ge_api.db.base import Base
 
 #: Zero permission key granted only to the owner role (`people_owner`).
-_OWNER_AUDIENCE_KEY = "audience:owner"
+OWNER_AUDIENCE_KEY = "audience:owner"
 
 
 class ActivityInFlightCount(Base):
@@ -26,8 +26,8 @@ class ActivityInFlightCount(Base):
     owner_key: Mapped[str] = mapped_column(
         sa.Text,
         nullable=False,
-        default=_OWNER_AUDIENCE_KEY,
-        server_default=_OWNER_AUDIENCE_KEY,
+        default=OWNER_AUDIENCE_KEY,
+        server_default=OWNER_AUDIENCE_KEY,
     )
 
 
@@ -47,8 +47,8 @@ class ActivityInFlightDelta(Base):
     owner_key: Mapped[str] = mapped_column(
         sa.Text,
         nullable=False,
-        default=_OWNER_AUDIENCE_KEY,
-        server_default=_OWNER_AUDIENCE_KEY,
+        default=OWNER_AUDIENCE_KEY,
+        server_default=OWNER_AUDIENCE_KEY,
     )
 
 
@@ -69,6 +69,6 @@ class ActivityLaunchBucket(Base):
     owner_key: Mapped[str] = mapped_column(
         sa.Text,
         nullable=False,
-        default=_OWNER_AUDIENCE_KEY,
-        server_default=_OWNER_AUDIENCE_KEY,
+        default=OWNER_AUDIENCE_KEY,
+        server_default=OWNER_AUDIENCE_KEY,
     )

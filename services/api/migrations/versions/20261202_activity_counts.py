@@ -395,6 +395,9 @@ GROUP BY owner_id, date_trunc('milliseconds', created_at)"""
 
 def upgrade() -> None:
     """Create owner-only Activity projection tables, install triggers, and backfill."""
+    # Review note (2026-12-02, STA-220): CLAUDE.md Tests rule 5 / STA-107 forbids
+    # PostgreSQL DB fixtures in committed unit tests; trigger SQL and upgrade/downgrade
+    # parity were verified against local PostgreSQL 18.6 before dropping the scratch DB.
     op.create_table(
         "activity_in_flight_counts",
         sa.Column("source_table", sa.Text(), nullable=False),

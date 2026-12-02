@@ -508,11 +508,11 @@ const openActivityInFlight = (zero: Zero<Schema>) => zero.materialize(queries.ac
 const openActivityInFlightDeltas = (zero: Zero<Schema>) => zero.materialize(queries.activity.inFlightDeltas({}), { ttl: 60 }) as FileView;
 /** Open the owner's 30-day plugin-launch bucket view. */
 const openActivityLaunches = (zero: Zero<Schema>) => zero.materialize(queries.activity.launches({}), { ttl: 60 }) as FileView;
-/** Copy helper returning the stable Activity in-flight count row reference. */
+/** Activity in-flight count row unchanged. */
 const pickActivityInFlight = (row: ZeroActivityInFlightCount): ZeroActivityInFlightCount => row;
-/** Copy helper returning the stable Activity in-flight delta row reference. */
+/** Activity in-flight delta row unchanged. */
 const pickActivityInFlightDelta = (row: ZeroActivityInFlightDelta): ZeroActivityInFlightDelta => row;
-/** Copy helper returning the stable Activity launch bucket row reference. */
+/** Activity launch bucket row unchanged. */
 const pickActivityLaunch = (row: ZeroActivityLaunchBucket): ZeroActivityLaunchBucket => row;
 
 /** Owner-only folded in-flight counts; empty list is a valid answer. */

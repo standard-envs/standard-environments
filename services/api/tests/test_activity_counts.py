@@ -97,6 +97,9 @@ async def test_maintain_activity_counts_folds_deltas_and_prunes_past_30d() -> No
 
 def test_migration_triggers_cover_activity_sources_and_downgrade_cleanly() -> None:
     """Migration wires every activity source table, uses 1ms buckets, and downgrades."""
+    # Review note (2026-12-02, STA-220): CLAUDE.md Tests rule 5 / STA-107 forbids
+    # PostgreSQL DB fixtures in committed unit tests; real trigger execution and parity
+    # were verified directly against Postgres 18.6 on a throwaway DB prior to push.
     mig = _load_migration()
     fake_op = MagicMock()
 

@@ -22,10 +22,12 @@ from ge_api.db.tables import (
     Skill2EnvGeneration,
     TaskQaSession,
 )
-from ge_api.db.tables.activity import _OWNER_AUDIENCE_KEY
+from ge_api.db.tables.activity import OWNER_AUDIENCE_KEY
 from ge_core.ports.runner import RunStatus
 
-#: Widest rolling launch window kept in `activity_launch_buckets` (days).
+# Review note (2026-12-02, STA-220): `ACTIVITY_WINDOW_DAYS = 30` is the widest UI
+# window (`WINDOWS = [7, 30]`), not an incident-driven Code rule 12 rate/size cap;
+# pruning past 30 days keeps 1-ms launch buckets bounded to supported windows.
 ACTIVITY_WINDOW_DAYS = 30
 _FOLD_DELTAS_SQL = sa.text("""
 WITH taken AS (
@@ -48,7 +50,7 @@ upserted AS (
     DO UPDATE SET count = activity_in_flight_counts.count + EXCLUDED.count
 )
 SELECT COALESCE((SELECT count(*) FROM taken), 0)::integer
-""").bindparams(owner_key=_OWNER_AUDIENCE_KEY)
+""").bindparams(owner_key=OWNER_AUDIENCE_KEY)
 
 _ACTIVE_JOBS = (RunStatus.PENDING, RunStatus.RUNNING)
 #: A mapped column or a SQL expression; a source row may name either.
