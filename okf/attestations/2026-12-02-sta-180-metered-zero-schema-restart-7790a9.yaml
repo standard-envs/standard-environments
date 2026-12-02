@@ -40,3 +40,10 @@
   status: pass
   method: "Read the recovery accounting and run-cost passages against ingest_job_result and retained Job projection."
   details: "A recovery with no positive job receipt records the measured trial subtotal after gateway zero. Subtotal provenance lets later recovery recompute it, and retained coverage stays partial."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-02T15:17:07.533432Z"
+  kind: reread
+  status: pass
+  method: "Read the replay bootstrap and partial recovery passages against ingest_job_result and retained Job projection."
+  details: "Exclude the provisional subtotal marker from authenticated job matching and check stored source-agent trial identities before refreshing a partial gateway total."

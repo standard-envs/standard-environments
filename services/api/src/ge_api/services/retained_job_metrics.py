@@ -28,6 +28,8 @@ from ge_core.ports.gateway_route import GatewayUsage
 if TYPE_CHECKING:
     from ge_api.services.results import _TrialCandidate
 
+# The agent VM streams under the source trial's name when ingest stores the grader's.
+AGENT_TRIAL_NAME_KEY = "_ge_agent_trial_name"
 PARTIAL_TRIAL_COST_KEY = "_ge_partial_trial_cost"
 
 
@@ -458,28 +460,34 @@ async def project_retained_job_metrics(
             for candidate in trial_candidates
         )
     ):
-        summaries = (
-            await session.scalars(
-                sa.select(Trial.harbor_payload[RETAINED_METRICS_KEY]).where(
-                    Trial.job_id == job_id
-                )
+        gateway_inputs = (
+            await session.execute(
+                sa.select(
+                    Trial.harbor_payload[RETAINED_METRICS_KEY],
+                    Trial.harbor_payload[AGENT_TRIAL_NAME_KEY].as_string(),
+                ).where(Trial.job_id == job_id)
             )
         ).all()
-        summary = with_recorded_job_cost(
-            combine_trial_summaries(summaries, expected_trials), gateway_cost
-        )
-        values: dict[str, Any] = {
-            "cost_usd": gateway_cost,
-            "cost_measurement_source": CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT,
-        }
-        if summary is not None:
-            values["harbor_payload"] = patched(
-                Job.harbor_payload, {RETAINED_METRICS_KEY: summary}
+        if not any(agent_trial_name for _, agent_trial_name in gateway_inputs):
+            summary = with_recorded_job_cost(
+                combine_trial_summaries(
+                    [summary for summary, _ in gateway_inputs], expected_trials
+                ),
+                gateway_cost,
             )
-        await session.execute(
-            sa.update(Job).where(Job.job_id == job_id).values(**values)
-        )
-    elif reconcile_metered_zero and (reported_cost is None or reported_cost == 0):
+            values: dict[str, Any] = {
+                "cost_usd": gateway_cost,
+                "cost_measurement_source": CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT,
+            }
+            if summary is not None:
+                values["harbor_payload"] = patched(
+                    Job.harbor_payload, {RETAINED_METRICS_KEY: summary}
+                )
+            await session.execute(
+                sa.update(Job).where(Job.job_id == job_id).values(**values)
+            )
+            return
+    if reconcile_metered_zero and (reported_cost is None or reported_cost == 0):
         rows = (
             await session.execute(
                 sa.select(

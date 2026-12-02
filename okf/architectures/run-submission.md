@@ -1627,6 +1627,8 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   When Harbor still reports zero or no cost, a partial recovery records the measured
   trial subtotal and its source for retry accounting. The payload marks that subtotal
   as provisional so a later recovery can replace it as more trial results arrive.
+  An authenticated replay of a pre-anchor job compares the scrubbed Harbor fields
+  after removing the derived subtotal marker and retained metrics.
   A CheaperInference judge's calls therefore count against the ceiling on every lane,
   since the worker's terminal ingest records them; only a shared-key judge on a job with
   no recorded cost source stays out. `judge_cost_usd` also records a
@@ -1747,8 +1749,9 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   amount and source even if a trial write later fails. A larger gateway reading
   can raise that spend.
   A partial result or missing retained summary can refresh an earlier gateway
-  amount when the gateway reports a larger total for metered requests and the
-  result has neither a higher Harbor cost nor a verified agent record.
+  amount when the gateway reports a larger total for metered requests and Harbor
+  has no higher cost. The refresh checks for a separate agent phase in both
+  the current trial records and the stored trial identities before using the key total.
   The Runs cost column reads this job-level total while usage retains partial coverage.
   `GcpBatchRunner.collect` reads `result.json` from the shipped grader manifest
   (`phase_tree`, SN-U11), so any replica collects without a tree on its host.

@@ -191,6 +191,9 @@ from ge_api.services.retained_agent_metadata import (
     collect_retained_agent_metrics as collect_retained_agent_metrics,
 )
 from ge_api.services.retained_job_metrics import (
+    AGENT_TRIAL_NAME_KEY as AGENT_TRIAL_NAME_KEY,
+)
+from ge_api.services.retained_job_metrics import (
     PARTIAL_TRIAL_COST_KEY,
     copied_harness_estimate_cost,
     harbor_inventory_matches,
@@ -347,8 +350,6 @@ _JOB_STAT_COLUMNS = (
 )
 _EVIDENCE_AUTHORITY = "_ge_evidence_authority"
 _GRADER_WINDOW = "_ge_grader_window"
-#: 445: the agent VM streams under ITS trial's name; the ingested row is the grader's.
-AGENT_TRIAL_NAME_KEY = "_ge_agent_trial_name"
 _EVIDENCE_REASON = "_ge_evidence_reason"
 _EVIDENCE_JOB_HMAC = "_ge_evidence_job_hmac_sha256"
 _INVALID_EVIDENCE_REASONS = frozenset(
@@ -974,6 +975,7 @@ async def _receipt_replay_outcome(
         bootstrap_payload.pop(_EVIDENCE_JOB_HMAC, None)
         stored_projection = dict(stored_job_payload)
         stored_projection.pop(RETAINED_METRICS_KEY, None)
+        stored_projection.pop(PARTIAL_TRIAL_COST_KEY, None)
         job_conflict = stored_projection != bootstrap_payload
         if not job_conflict:
             # Pre-anchor rows may gain only the keyed identity. Exact equality of
