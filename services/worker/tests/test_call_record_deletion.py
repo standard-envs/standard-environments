@@ -53,16 +53,30 @@ def test_missing_owner_keeps_request_pending() -> None:
     unknown.delete.assert_not_called()
 
 
-def test_an_unattributed_object_fails_the_pass_after_the_owners_objects_go() -> None:
-    """An object with no owner metadata keeps the request pending, but only after
-    every object the owner is shown to own is deleted."""
-    unknown = blob(None, NOW - timedelta(seconds=1))
+@pytest.mark.parametrize(
+    ("attribute", "value", "problem"),
+    [
+        ("metadata", {}, "no owner metadata"),
+        ("time_created", None, "no creation time"),
+        ("generation", None, "no generation"),
+    ],
+    ids=["owner", "creation-time", "generation"],
+)
+def test_a_refused_object_fails_the_pass_after_the_owners_objects_go(
+    attribute: str, value: object, problem: str
+) -> None:
+    """Each object the pass refuses keeps the request pending, but only after every
+    object the owner is shown to own is deleted."""
+    unknown = blob("a/b", NOW - timedelta(seconds=1))
+    setattr(unknown, attribute, value)
     owned = blob("a/b", NOW - timedelta(seconds=1))
     bucket = Mock()
     bucket.list_blobs.return_value = [unknown, owned]
     removed: list[str] = []
 
-    with pytest.raises(ValueError, match="owner"):
+    with pytest.raises(
+        ValueError, match=f"1 object\\(s\\) refused, first: .* {problem}"
+    ):
         for name in delete_owner_objects(bucket, "a/b", NOW):
             removed.append(name)
     assert removed == [owned.name]
@@ -407,8 +421,8 @@ async def test_post_commit_requeues_a_manual_deletion_after_a_late_notice() -> N
 
 
 def test_expired_notice_can_be_indexed_for_cleanup() -> None:
-    """An expired notice remains discoverable until storage cleanup completes: its
-    creation time is compared only with a deletion request's cutoff, never retention."""
+    """An expired or timeless notice stays indexed until cleanup settles it: a time is
+    compared only with a deletion request's cutoff, and a missing one is not refused."""
     from sqlalchemy.sql import operators, visitors
     from sqlalchemy.sql.elements import BinaryExpression
 
@@ -419,10 +433,7 @@ def test_expired_notice_can_be_indexed_for_cleanup() -> None:
         for node in visitors.iterate(statement.select, {"column_collections": False})
         if isinstance(node, BinaryExpression) and "object_created_at" in str(node.left)
     }
-    assert compared == {
-        (operators.is_, "NULL"),
-        (operators.le, "gateway_call_deletions.cutoff"),
-    }
+    assert compared == {(operators.le, "gateway_call_deletions.cutoff")}
 
 
 def test_nullable_values_are_cast_to_their_database_column_types() -> None:

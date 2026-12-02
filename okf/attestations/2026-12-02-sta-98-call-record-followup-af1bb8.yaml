@@ -19,3 +19,10 @@
   status: pass
   method: "read-against-code"
   details: "Read the record-work and retention sentences against drain_asks_by_subject in services/api/src/ge_api/services/se_key_access.py (each subject settles in its own session; its read ask ids are deleted there only after the settle, failures keep them) and WorkerSettings._retention_requires_a_bucket (retention set with no bucket from bucket_name_for_subscription refuses start); the rest of the note was not re-read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-98-call-record-followup"
+  at: "2026-12-02T07:50:50.674582Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Read the index-insert paragraph against batch_events.call_record_insert (its deletion refusal now compares only object_created_at <= cutoff plus account_deleted, so a NULL time is inserted), queue_tombstoned_records (sa.true() for a NULL-time notice sets the owner's request pending) and settle_deletion (delete_owner_objects deletes by GCS time_created; the names query includes NULL rows and drops those whose object is gone)."

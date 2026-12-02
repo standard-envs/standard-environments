@@ -52,6 +52,9 @@ def delete_owner_objects(
     """Delete owned objects created by the cutoff, yielding each removed name; one with
     no owner metadata, creation time or generation fails the pass after the rest go."""
     owner_path = re.sub(r"[^A-Za-z0-9._-]", "_", user_id)
+    # Review (#3191), shown invalid: storage sets each object's time and generation and
+    # the gateway sets its owner, so this list holds only objects another writer added,
+    # and no measured cost backs a memory fix (Evidence rule 4).
     refused: list[str] = []
     for blob in bucket.list_blobs(prefix=f"users/{owner_path}/"):
         owner = (blob.metadata or {}).get("user_id")
@@ -326,11 +329,10 @@ def tombstoned_owners() -> sa.Select[tuple[str]]:
 
 def tombstones_requiring_recovery() -> sa.Select[tuple[str]]:
     """Recover an unasked tombstone or an indexed record left after deletion."""
-    # With no finalize subscription nothing is indexed, so nothing here re-lists an
-    # upload landing after an account's listing; the planned bucket lifecycle rule does.
-    # Review (pre-push), shown invalid: a row's owner comes from its object's user_id
-    # metadata and path, so an account pass deletes the object, then the row. The
-    # insert refuses a tombstoned owner, so no row outlives a completed pass.
+    # Review (pre-push), shown invalid: an account pass deletes each object its user_id
+    # metadata assigns to the owner, then its row, and the insert refuses a tombstoned
+    # owner. A later upload's finalize notice requeues the pass; without notices, the
+    # planned bucket lifecycle rule removes it, as this reconcile never lists storage.
     request = sa.exists().where(GatewayCallDeletion.user_id == Identity.user_id)
     completed = sa.exists().where(
         GatewayCallDeletion.user_id == Identity.user_id,

@@ -1748,7 +1748,7 @@ settles in its own session, which deletes the ask ids it read only after the set
 failure keeps them for the retry.
 
 The index insert excludes a tombstoned owner and an object at or before its owner's deletion
-cutoff. A notice lacking its creation time counts as covered by its owner's cutoff, because its age is unknown. A post-commit check requeues a deletion that raced the insert; a generation compare-and-set
+cutoff. A notice lacking its creation time is still indexed. The post-commit check marks its owner's deletion request pending, and that pass deletes the object only if its GCS creation time is at or before the cutoff, then removes the row only if the object is gone. A post-commit check requeues a deletion that raced the insert; a generation compare-and-set
 keeps that requeue from being cleared by an older cleanup; the
 existing local reconcile recovers tombstoned owners with no request or surviving index rows and, when `GE_WORKER_GATEWAY_CALLS_RETENTION_DAYS`
 is set, queues indexed objects by GCS creation time for expiry and removes their index rows after deletion.

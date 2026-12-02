@@ -219,7 +219,9 @@ def call_record_notice(message: Received) -> CallRecordNotice | None:
         return None
     size = str(resource.get("size", ""))
     # Redelivery repeats the same payload, so an unusable time is stored empty and the
-    # row's insert queues the backfill that reads it from the object.
+    # row's insert queues the backfill that reads it from the object. Review (#3191),
+    # shown invalid: tests use no database (Tests rule 9); the insert's SQL test covers
+    # the row, and test_a_legacy_insert_mid_backfill_queues_its_own_ask covers its ask.
     created: datetime | None
     try:
         created = datetime.fromisoformat(
@@ -329,11 +331,12 @@ def call_record_insert(rows: list[dict[str, Any]]) -> Any:
         if "object_created_at" in keys
         else sa.null()
     )
+    # A notice with no time is indexed too. The recheck marks the owner's request
+    # pending, and its pass settles the row by the object's own creation time.
     deleted = sa.exists().where(
         GatewayCallDeletion.user_id == source.c.user_id,
         sa.or_(
             GatewayCallDeletion.account_deleted.is_(True),
-            created.is_(None),
             created <= GatewayCallDeletion.cutoff,
         ),
     )
