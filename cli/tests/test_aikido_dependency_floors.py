@@ -92,6 +92,14 @@ def _node_manifest_pins(manifest: Path, package: str) -> list[str]:
         ("motion/pnpm-lock.yaml", "zod", "4.6.6", True),
         ("web/pnpm-lock.yaml", "zod", "4.6.6", True),
         ("services/zero/package-lock.json", "zod", "4.6.6", True),
+        # STA-260: GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f;
+        # 7.1.2 also fixes 7.1.0's %~dp0 bug (Dave approved <14d 2026-12-02).
+        ("motion/pnpm-lock.yaml", "cross-spawn", "7.1.2", False),
+        ("web/pnpm-lock.yaml", "cross-spawn", "7.1.2", False),
+        ("ramp-up/pnpm-lock.yaml", "cross-spawn", "7.1.2", False),
+        ("landing/pnpm-lock.yaml", "cross-spawn", "7.1.2", False),
+        ("services/zero/package-lock.json", "cross-spawn", "7.1.2", False),
+        ("scripts/polling_guard/parser/pnpm-lock.yaml", "cross-spawn", "7.1.2", False),
     ],
 )
 def test_node_security_floor(lock: str, package: str, floor: str, pinned: bool) -> None:

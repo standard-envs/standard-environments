@@ -1,0 +1,77 @@
+- note: "okf/research/aikido-cross-spawn-2026-12-02.md"
+  by: "agy/agent7"
+  at: "2026-12-02T14:31:18.617512Z"
+  kind: reread
+  status: pass
+  method: "Wrote and re-verified the note against GitHub/OSV advisories, npm view cross-spawn time, all six lockfile diffs, floor/policy tests, frozen installs, and consumer checks."
+  details: "Documents STA-260 cross-spawn 7.0.6 -> 7.1.2 across all six Node lockfiles and Dave's 2026-12-02 <14d exception."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "agy/agent7"
+  at: "2026-12-02T14:31:19.931362Z"
+  kind: reread
+  status: pass
+  method: "Read okf/runbooks/aikido-findings.md in full against the STA-260 cross-spawn 7.1.2 fix, six lockfile regenerations, minimumReleaseAgeExclude comments, and test_aikido_dependency_floors.py rows."
+  details: "Confirmed runbook procedure matches the cross-spawn 7.1.2 remediation."
+- note: "okf/runbooks/motion-graphics.md"
+  by: "agy/agent7"
+  at: "2026-12-02T14:31:21.261653Z"
+  kind: reread
+  status: pass
+  method: "Read okf/runbooks/motion-graphics.md in full and updated line 58 against motion/pnpm-workspace.yaml and motion/pnpm-lock.yaml; verified motion typecheck and 4 unit tests pass."
+  details: "Added the STA-260 cross-spawn@7.1.2 minimumReleaseAgeExclude note to line 58."
+- note: "okf/architectures/live-events.md"
+  by: "agy/agent7"
+  at: "2026-12-02T14:31:22.615089Z"
+  kind: reread
+  status: pass
+  method: "Read the scripts/polling_guard/parser covers list and lines 1050-1100 of okf/architectures/live-events.md against scripts/polling_guard/parser/pnpm-lock.yaml and pnpm-workspace.yaml, and ran setup.sh and cli/tests/test_polling_policy.py (26 passed); unrelated browser live-events sections were not re-read."
+  details: "Verified parser lock/workspace cross-spawn 7.1.2 bump preserves setup.sh and pinned dependency checks."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "agy/agent7"
+  at: "2026-12-02T14:31:24.158302Z"
+  kind: reread
+  status: pass
+  method: "Read both research notes in full against web/landing/ramp-up/services/zero diffs and test_aikido_dependency_floors.py; existing Undici and Next.js pins and ramp-up exclusions are untouched."
+  details: "Confirmed historical Undici and Next.js notes remain accurate."
+- note: "okf/research/aikido-next-2026-11-16.md"
+  by: "agy/agent7"
+  at: "2026-12-02T14:31:24.158302Z"
+  kind: reread
+  status: pass
+  method: "Read both research notes in full against web/landing/ramp-up/services/zero diffs and test_aikido_dependency_floors.py; existing Undici and Next.js pins and ramp-up exclusions are untouched."
+  details: "Confirmed historical Undici and Next.js notes remain accurate."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agy/agent7"
+  at: "2026-12-02T14:31:25.611637Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched rg -n 'cross-spawn' okf/ (zero matches outside the new note) and checked lockfile diffs; only transitive cross-spawn moved from 7.0.6 to 7.1.2 while these five notes were not re-read."
+  details: "Transitive cross-spawn 7.0.6 -> 7.1.2 lockfile and workspace exclusion bump."
+- note: "okf/runbooks/main-vm.md"
+  by: "agy/agent7"
+  at: "2026-12-02T14:31:25.611637Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched rg -n 'cross-spawn' okf/ (zero matches outside the new note) and checked lockfile diffs; only transitive cross-spawn moved from 7.0.6 to 7.1.2 while these five notes were not re-read."
+  details: "Transitive cross-spawn 7.0.6 -> 7.1.2 lockfile and workspace exclusion bump."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "agy/agent7"
+  at: "2026-12-02T14:31:25.611637Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched rg -n 'cross-spawn' okf/ (zero matches outside the new note) and checked lockfile diffs; only transitive cross-spawn moved from 7.0.6 to 7.1.2 while these five notes were not re-read."
+  details: "Transitive cross-spawn 7.0.6 -> 7.1.2 lockfile and workspace exclusion bump."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "agy/agent7"
+  at: "2026-12-02T14:31:25.611637Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched rg -n 'cross-spawn' okf/ (zero matches outside the new note) and checked lockfile diffs; only transitive cross-spawn moved from 7.0.6 to 7.1.2 while these five notes were not re-read."
+  details: "Transitive cross-spawn 7.0.6 -> 7.1.2 lockfile and workspace exclusion bump."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "agy/agent7"
+  at: "2026-12-02T14:31:25.611637Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched rg -n 'cross-spawn' okf/ (zero matches outside the new note) and checked lockfile diffs; only transitive cross-spawn moved from 7.0.6 to 7.1.2 while these five notes were not re-read."
+  details: "Transitive cross-spawn 7.0.6 -> 7.1.2 lockfile and workspace exclusion bump."
