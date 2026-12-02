@@ -989,6 +989,10 @@ class OKFValidator:
         else:
             candidates = self._reference_candidates(source, clean, root, bundle_root)
         paths = [Path(os.path.normpath(candidate)) for candidate in candidates]
+        # Review note (ePMr, invalid): a link escaping the bundle into an ignored file
+        # still gets LNK-007, since other checkouts cannot resolve that file. okf-v0.2
+        # also reports LNK-002 on that target (okf-frontmatter-v02.md LNK-007), and the
+        # reserved index/log and attested asset tests pin this behavior.
         # The resolver reads only candidates inside the repository: the first that
         # exists, else the first spelling, which is what a missing link is judged at.
         inside = [path for path in paths if path.is_relative_to(root)]
@@ -1042,9 +1046,13 @@ class OKFValidator:
         here = real_root
         # Walk as the OS does: a `..` steps up from where the path really is, so it
         # runs only after the links before it are followed. Outside the repo, resolve.
-        todo = list(reversed(chosen.relative_to(root).parts))
+
+        # Each pending part carries the links whose expansion produced it.
+        todo: list[tuple[str, tuple[str, ...]]] = [
+            (part, ()) for part in reversed(chosen.relative_to(root).parts)
+        ]
         while todo:
-            name = todo.pop()
+            name, chain = todo.pop()
             if name == "..":
                 here = here.parent
                 continue
@@ -1056,10 +1064,11 @@ class OKFValidator:
                 here = ahead
                 continue
             spelling = ahead.relative_to(real_root).as_posix()
-            # A link met twice is a loop: it was judged the first time.
-            if spelling in hops:
+            # A link met inside its own expansion is a loop; a repeat elsewhere is not.
+            if spelling in chain:
                 break
-            hops.append(spelling)
+            if spelling not in hops:
+                hops.append(spelling)
             try:
                 pointed = Path(os.readlink(ahead))
             except OSError:
@@ -1067,7 +1076,7 @@ class OKFValidator:
             parts = pointed.parts[1:] if pointed.is_absolute() else pointed.parts
             if pointed.is_absolute():
                 here = Path(pointed.anchor)
-            todo.extend(reversed(parts))
+            todo.extend((part, (*chain, spelling)) for part in reversed(parts))
         return hops
 
     def _gitignore_spellings(
