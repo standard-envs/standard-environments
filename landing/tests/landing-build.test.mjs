@@ -880,7 +880,7 @@ test("every built page renders one identical footer of plain links", () => {
   assert.deepEqual(odd, [], `these pages render a footer that differs from ${footers[0].file}`);
   const anchors = [...parseHTML(`<body>${footers[0].html}</body>`).document.querySelectorAll("a")];
   const hrefs = anchors.map(/** Reads one footer link's address. */ (anchor) => anchor.getAttribute("href"));
-  for (const href of ["/about/", "/contact/", "/security-policy/", "/terms/"]) {
+  for (const href of ["/about/", "/contact/", "/security-policy/", "/terms/", "/privacy/"]) {
     assert.ok(hrefs.includes(href), `the footer has no link to ${href}`);
   }
   assert.equal(hrefs.includes("/blog/"), Boolean(readBuilt(site.out, "blog/index.html")), "the footer's Blog link does not match whether the blog was built");

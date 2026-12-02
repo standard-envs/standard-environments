@@ -3,17 +3,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 const privacyPath = new URL("../src/pages/privacy.astro", import.meta.url);
-const footerPages = [
-  ["home", readFileSync(new URL("../src/pages/index.astro", import.meta.url), "utf8")],
-  ["about", readFileSync(new URL("../src/pages/about.astro", import.meta.url), "utf8")],
-  ["contact", readFileSync(new URL("../src/pages/contact.astro", import.meta.url), "utf8")],
-  ["benchmarks", readFileSync(new URL("../src/pages/benchmarks/index.astro", import.meta.url), "utf8")],
-  ["blog", readFileSync(new URL("../src/components/BlogFooter.astro", import.meta.url), "utf8")],
-  ["security", readFileSync(new URL("../src/pages/security-policy.astro", import.meta.url), "utf8")],
-  ["terms", readFileSync(new URL("../src/pages/terms.astro", import.meta.url), "utf8")],
-];
 const terms = readFileSync(new URL("../src/pages/terms.astro", import.meta.url), "utf8");
-const css = readFileSync(new URL("../src/styles/landing.css", import.meta.url), "utf8");
+const siteFooter = readFileSync(new URL("../components/SiteFooter.astro", import.meta.url), "utf8");
+const css = readFileSync(new URL("../styles/landing.css", import.meta.url), "utf8");
 
 test("privacy policy route, contact facts, and navigation are documented", /** Checks the policy route, verified form handling, and button-styled links. */ () => {
   assert.ok(existsSync(privacyPath), "privacy page route is missing");
@@ -37,9 +29,7 @@ test("privacy policy route, contact facts, and navigation are documented", /** C
   assert.match(privacy, /Turning recording off stops new call records after the gateway applies the change; records already stored remain/);
   assert.match(privacy, /Provider API keys and SE keys are not written into call records/);
   assert.match(terms, /<a\b(?=[^>]*href="\/privacy\/")(?=[^>]*class="button")[^>]*>privacy policy<\/a>/);
-  for (const [name, source] of footerPages) {
-    const footer = source.match(/<footer\b[^>]*>[\s\S]*?<\/footer>/)?.[0] ?? "";
-    assert.match(footer, /<a\b(?=[^>]*href="\/privacy\/")(?=[^>]*class="button")[^>]*>Privacy<\/a>/, `${name} footer does not link to Privacy as a button`);
-  }
+  assert.match(siteFooter, /\{ label: "Privacy", href: "\/privacy\/" \}/);
+  assert.match(siteFooter, /<a class="button" href=\{href\}>/);
   assert.match(css, /\.button,\s*\.footer a\s*\{[^}]*padding:\s*8px 14px[^}]*background:\s*var\(--button\)/s);
 });

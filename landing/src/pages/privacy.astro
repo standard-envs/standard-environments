@@ -2,6 +2,7 @@
 import { CONTACT_EMAIL, MAILING_ADDRESS, SITE_NAME } from "../lib/brand";
 /** Privacy policy for the landing contact form and hosted model calls. */
 import Header from "../components/Header.astro";
+import SiteFooter from "../components/SiteFooter.astro";
 import Base from "../layouts/Base.astro";
 import "../styles/blog.css";
 ---
@@ -30,5 +31,5 @@ import "../styles/blog.css";
       <p>Questions about this policy can go to <a class="button" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> or to {MAILING_ADDRESS}.</p>
     </div>
   </main>
-  <footer class="footer"><span>© 2026 {SITE_NAME}</span><p><a class="button" href="/about/">About</a> · <a class="button" href="/contact/">Contact</a> · <a class="button" href="/security-policy/">Security</a> · <a class="button" href="/terms/">Terms</a></p></footer>
+  <SiteFooter />
 </Base>
