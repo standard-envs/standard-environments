@@ -5,6 +5,26 @@ import { GET } from "./route";
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("accepts healthy probes that each finish within the shared deadline", /** Run both dependencies without adding their durations. */ async () => {
+  vi.useFakeTimers();
+  try {
+    vi.stubGlobal("fetch", vi.fn(/** Answer each dependency after its own delay. */ (url: string, init: RequestInit) =>
+      new Promise<Response>(/** Complete or abort the pending response. */ (resolve, reject) => {
+        const timer = setTimeout(/** Deliver a healthy response. */ () => resolve(Response.json({ status: "ok" })), url.endsWith("/health/ready") ? 6_000 : 3_000);
+        init.signal?.addEventListener("abort", /** Abort without leaving a timer. */ () => {
+          clearTimeout(timer);
+          reject(new DOMException("aborted", "AbortError"));
+        }, { once: true });
+      }),
+    ));
+    const pending = GET();
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect((await pending).status).toBe(200);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 /** Stub `fetch` to answer with `response`, or reject when it is an Error. */
 function apiAnswers(response: Response | Error) {
   const fetch = vi.fn(async () => {
@@ -158,7 +178,13 @@ it("gives up on a hung API before the uptime check does, then asks afresh", asyn
 
     expect(response.status).toBe(503);
     void GET();
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "http://localhost:8001/health/ready",
+      "http://localhost:8001/health/temporal",
+      "http://localhost:8001/health/ready",
+      "http://localhost:8001/health/temporal",
+    ]);
     await vi.advanceTimersByTimeAsync(8_000);
   } finally {
     vi.useRealTimers();

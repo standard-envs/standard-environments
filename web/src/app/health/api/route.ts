@@ -11,26 +11,32 @@ let inFlight: Promise<boolean> | null = null;
 // answers 503 and the shared call clears for the next probe.
 const DEADLINE_MS = 8_000;
 
-/** Whether the API and Temporal are ready; the detail goes to the log. */
-async function apiReady(upstream: string): Promise<boolean> {
-  const abort = new AbortController();
-  const deadline = setTimeout(/** Abort a probe that exceeds the deadline. */ () => abort.abort(), DEADLINE_MS);
-  let path = "/health/ready";
+/** Check one dependency, keeping its detail in the web log. */
+async function dependencyReady(upstream: string, path: string, signal: AbortSignal): Promise<boolean> {
   try {
-    for (const probe of ["/health/ready", "/health/temporal"]) {
-      path = probe;
-      const response = await fetch(`${upstream}${path}`, { cache: "no-store", signal: abort.signal });
-      const body = response.ok ? await response.json() : null;
-      // The detail stays in the web log; the public body says only ok or degraded.
-      if (body?.status !== "ok") {
-        console.error("API not ready", path, response.status, body);
-        return false;
-      }
+    const response = await fetch(`${upstream}${path}`, { cache: "no-store", signal });
+    const body = response.ok ? await response.json() : null;
+    if (body?.status !== "ok") {
+      console.error("API not ready", path, response.status, body);
+      return false;
     }
     return true;
   } catch (error) {
     console.error("API not ready", path, error);
     return false;
+  }
+}
+
+/** Whether the API and Temporal are ready; both share one deadline. */
+async function apiReady(upstream: string): Promise<boolean> {
+  const abort = new AbortController();
+  const deadline = setTimeout(/** Abort a probe that exceeds the deadline. */ () => abort.abort(), DEADLINE_MS);
+  try {
+    const results = await Promise.all([
+      dependencyReady(upstream, "/health/ready", abort.signal),
+      dependencyReady(upstream, "/health/temporal", abort.signal),
+    ]);
+    return results.every(Boolean);
   } finally {
     clearTimeout(deadline);
   }
