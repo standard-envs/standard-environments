@@ -37,7 +37,11 @@ from ge_api.services.campaign_cells import (
     recount_campaigns,
 )
 from ge_api.services.campaign_expiry import ABANDONED_AFTER as ABANDONED_AFTER
-from ge_api.services.campaign_expiry import expire_due_campaigns
+from ge_api.services.campaign_expiry import (
+    expire_due_campaigns,
+    pending_claim,
+    pending_start,
+)
 from ge_api.services.campaigns import adopt_scored
 from ge_api.services.dataset_groups import lock_dataset_groups, publish_campaign_group
 from ge_api.services.lock_order import lock_campaigns
@@ -349,6 +353,11 @@ async def has_pending_campaign_work(session: AsyncSession) -> bool:
         RunGroup.comparison_id.is_not(None),
         ~sa.exists().where(ComparisonVerdict.comparison_id == RunGroup.comparison_id),
     )
+    cutoff = sa.func.clock_timestamp() - ABANDONED_AFTER
+    overdue_start = sa.exists().where(pending_start(), Campaign.created_at <= cutoff)
+    overdue_claim = sa.exists().where(
+        pending_claim(), CampaignTask.claimed_at <= cutoff
+    )
     return bool(
         await session.scalar(
             sa.select(
@@ -358,16 +367,16 @@ async def has_pending_campaign_work(session: AsyncSession) -> bool:
                     deleted_carry,
                     lost_carry,
                     missing_verdict,
+                    overdue_start,
+                    overdue_claim,
                 )
             )
         )
     )
 
 
-async def reconcile_campaigns(
-    session: AsyncSession, *, include_expiries: bool = True
-) -> int:
-    """Repair missed campaign cells, optionally expire deadlines, and publish ready
+async def reconcile_campaigns(session: AsyncSession) -> int:
+    """Repair missed campaign cells, expire overdue deadlines, and publish ready
     campaigns; returns how many it published."""
     # Imported here because the projection reaches this module through the boards.
     from ge_api.services.score_projection import project_before_locks
@@ -385,9 +394,8 @@ async def reconcile_campaigns(
         await recount_campaigns(session, restored, settle=False)
     # Commit even without a restore so timed expiry holds none of the restore locks.
     await session.commit()
-    if include_expiries:
-        # Count expiry's carries now and settle after repairing the remaining carries.
-        await expire_due_campaigns(session, now, settle=False)
+    # Count expiry's carries now and settle after repairing the remaining carries.
+    await expire_due_campaigns(session, now, settle=False)
     # Keep the pass's original cutoff, and project before taking the repair locks.
     await project_before_locks(session)
     await hold_campaigns(session)

@@ -1,18 +1,35 @@
-"""Mocked <1s unit tests for STA-206 retiring the campaign-reconcile timer row."""
+"""Unit and PostgreSQL tests for STA-206 retiring the campaign-reconcile timer row."""
 
 from __future__ import annotations
 
 import inspect
 from contextlib import asynccontextmanager
-from types import SimpleNamespace
+from datetime import timedelta
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
+from ge_api.db.tables import (
+    Campaign,
+    CampaignTask,
+    CanonicalDatasetPublication,
+    ComparisonOrigin,
+    ComparisonVerdict,
+    Dataset,
+    Job,
+    JobSubmission,
+    RunGroup,
+    Task,
+    Trial,
+)
 from ge_api.services import campaign_reconcile
+from ge_api.services.campaign_expiry import ABANDONED_AFTER
+from ge_api.services.worker_wakes import worker_wakes
 from ge_core.config import TemporalSettings
+from ge_core.ports.runner import RunStatus
 from ge_worker import main as worker_main
 from ge_worker import service as worker_service
 from ge_worker.activities import JobActivities
@@ -49,7 +66,7 @@ def test_campaign_reconcile_row_retired_across_deployments() -> None:
         review_runners=True,
     )
 
-    assert len(unconditional) == 3
+    assert len(unconditional) == 2
     assert "campaign-reconcile" not in {row.schedule_id for row in full}
     assert "reconcile_campaigns" not in {row.method for row in full}
     remote = next(row for row in full if row.schedule_id == "remote-lane-reconcile")
@@ -89,25 +106,19 @@ async def test_residual_campaign_reconcile_short_circuits_idle_with_single_query
     assert await service.reconcile_campaigns_residual() == 0
     assert len(queries) == 1
     sql = queries[0]
-    assert sql.count("EXISTS (SELECT") >= 5
-    # Verify every residual work class is represented in the OR gate:
-    assert "campaigns.status IN ('filling', 'open')" in sql
-    assert "campaigns.status = 'complete' AND campaigns.published_at IS NULL" in sql
-    assert "campaign_tasks.state IN ('claimed', 'running')" in sql
-    assert "score_refresh_queue.job_id = campaign_tasks.job_id" in sql
-    assert "campaign_tasks.trial_id IS NULL" in sql
-    assert "trial_outcomes" in sql
-    assert "comparison_verdicts.comparison_id = run_groups.comparison_id" in sql
+    assert sql.count("EXISTS (SELECT") >= 7
+    assert "campaigns.status = 'starting'" in sql
+    assert "campaign_tasks.group_id IS NULL" in sql
     assert " OR " in sql
     reconcile_mock.assert_not_awaited()
     comparisons_mock.assert_not_awaited()
     session.commit.assert_not_awaited()
 
 
-async def test_has_pending_campaign_work_builds_five_independent_or_predicates() -> (
+async def test_has_pending_campaign_work_builds_seven_independent_or_predicates() -> (
     None
 ):
-    """`has_pending_campaign_work` builds all 5 OR EXISTS arms covering all statuses."""
+    """`has_pending_campaign_work` builds all 7 OR EXISTS arms covering all statuses."""
     seen: list[object] = []
     session = AsyncMock()
 
@@ -120,10 +131,9 @@ async def test_has_pending_campaign_work_builds_five_independent_or_predicates()
     assert await campaign_reconcile.has_pending_campaign_work(session) is True
     assert len(seen) == 1
     stmt = seen[0]
-    # Top-level expression is SELECT (<arm1> OR <arm2> OR <arm3> OR <arm4> OR <arm5>).
     or_expr = stmt.selected_columns[0]  # type: ignore[attr-defined]
     arms = [_compile(sa_arm) for sa_arm in or_expr.clauses]
-    assert len(arms) == 5
+    assert len(arms) == 7
     # 1. Live filling/open or complete-unpublished campaigns
     assert "campaigns.status IN ('filling', 'open')" in arms[0]
     assert "campaigns.status = 'complete' AND campaigns.published_at IS NULL" in arms[0]
@@ -141,13 +151,18 @@ async def test_has_pending_campaign_work_builds_five_independent_or_predicates()
     # 5. Settled comparisons missing ComparisonVerdict
     assert "run_groups.comparison_id IS NOT NULL" in arms[4]
     assert "comparison_verdicts.comparison_id = run_groups.comparison_id" in arms[4]
+    # 6-7. Overdue starting reservations and unbound claims past ABANDONED_AFTER
+    assert "campaigns.status = 'starting'" in arms[5]
+    assert "campaigns.created_at <=" in arms[5]
+    assert "campaign_tasks.group_id IS NULL" in arms[6]
+    assert "campaign_tasks.claimed_at <=" in arms[6]
 
 
-async def test_residual_campaign_reconcile_skips_expiries_and_runs_when_due(
+async def test_residual_campaign_reconcile_runs_expiries_and_comparisons_when_due(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Non-idle residual passes skip due-claim expiry while startup keeps it."""
-    calls: list[tuple[str, bool | None]] = []
+    """Non-idle residual passes run full repair, expiry fallback, and comparisons."""
+    calls: list[str] = []
     session = AsyncMock()
 
     @asynccontextmanager
@@ -155,14 +170,14 @@ async def test_residual_campaign_reconcile_skips_expiries_and_runs_when_due(
         """Yield the mocked async session."""
         yield session
 
-    async def fake_reconcile(_session, *, include_expiries: bool = True) -> int:
-        """Record whether expiries were enabled on reconcile_campaigns."""
-        calls.append(("reconcile_campaigns", include_expiries))
+    async def fake_reconcile(_session) -> int:
+        """Record campaign reconcile invocation."""
+        calls.append("reconcile_campaigns")
         return 2
 
     async def fake_comparisons(_session) -> int:
         """Record residual comparison measurement execution."""
-        calls.append(("reconcile_comparisons", None))
+        calls.append("reconcile_comparisons")
         return 1
 
     monkeypatch.setattr(
@@ -175,49 +190,7 @@ async def test_residual_campaign_reconcile_skips_expiries_and_runs_when_due(
     service._sessionmaker = sessions  # type: ignore[assignment]
 
     assert await service.reconcile_campaigns_residual() == 2
-    assert calls == [
-        ("reconcile_campaigns", False),
-        ("reconcile_comparisons", None),
-    ]
-
-    expire_mock = AsyncMock()
-    monkeypatch.setattr(campaign_reconcile, "database_now", AsyncMock())
-    monkeypatch.setattr(
-        campaign_reconcile,
-        "hold_campaigns",
-        AsyncMock(),
-    )
-    monkeypatch.setattr(
-        campaign_reconcile, "readopt_open_returned", AsyncMock(return_value=set())
-    )
-    monkeypatch.setattr(campaign_reconcile, "expire_due_campaigns", expire_mock)
-    monkeypatch.setattr(
-        campaign_reconcile, "_repair_cells", AsyncMock(return_value=set())
-    )
-    monkeypatch.setattr(
-        campaign_reconcile, "_free_abandoned", AsyncMock(return_value=set())
-    )
-    monkeypatch.setattr(
-        campaign_reconcile, "_refollow_carried", AsyncMock(return_value=set())
-    )
-    monkeypatch.setattr(
-        campaign_reconcile, "adopt_scored", AsyncMock(return_value=set())
-    )
-    monkeypatch.setattr(campaign_reconcile, "_publish", AsyncMock(return_value=0))
-    import sys
-
-    fake_projection = SimpleNamespace(project_before_locks=AsyncMock())
-    monkeypatch.setitem(
-        sys.modules, "ge_api.services.score_projection", fake_projection
-    )
-    db_session = AsyncMock()
-    db_session.scalars = AsyncMock(return_value=[uuid4()])
-    monkeypatch.setattr(campaign_reconcile, "recount_campaigns", AsyncMock())
-
-    await campaign_reconcile.reconcile_campaigns(db_session, include_expiries=False)
-    expire_mock.assert_not_awaited()
-    await campaign_reconcile.reconcile_campaigns(db_session, include_expiries=True)
-    expire_mock.assert_awaited_once()
+    assert calls == ["reconcile_campaigns", "reconcile_comparisons"]
 
 
 async def test_reconcile_steps_include_campaigns_after_remote_lanes() -> None:
@@ -288,6 +261,250 @@ async def test_reconcile_campaigns_at_start_uses_failure_only_backoff() -> None:
     assert delays == [worker_main._backoff_delay(0), worker_main._backoff_delay(1)]
     assert delays == [5, 10]
     assert service.reconcile_campaigns.await_count == 3
+
+
+async def test_has_pending_campaign_work_and_expiry_fallback_against_postgresql(
+    session, users, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """All 7 gate arms flip on real PostgreSQL rows and overdue starts expire."""
+    now = await session.scalar(sa.select(sa.func.clock_timestamp()))
+    user = "dev-contributor"
+    dataset = Dataset(
+        dataset_id=uuid4(),
+        name="sta206-gate",
+        org="org",
+        version="1.0.0",
+        content_hash="sha256:" + "a" * 64,
+        task_count=3,
+    )
+    session.add(dataset)
+    await session.flush()
+    session.add(
+        CanonicalDatasetPublication(
+            dataset_id=dataset.dataset_id,
+            name="sta206-gate",
+            version="1.0.0",
+            source_revision_kind="opaque",
+            source_revision_value="sta206-rev",
+            manifest_digest="sha256:" + "b" * 64,
+            manifest_format="ge.harbor-dataset-manifest/v1",
+            converter_name="harbor-convert",
+            converter_version="0.4.1",
+            converter_mapping_digest="sha256:" + "c" * 64,
+            harbor_version="1.2.3",
+            source_upstream="urn:sta206:gate",
+            license_expression="UNKNOWN",
+            notices=[],
+            created_by="dev-admin",
+        )
+    )
+    await session.flush()
+
+    setup_fields = {
+        "started_by": user,
+        "setup": {},
+        "harness": "codex",
+        "provider": "openai",
+        "model": "gpt-5.4-mini",
+        "task_total": 3,
+    }
+    settled = Campaign(
+        dataset_id=dataset.dataset_id,
+        status="complete",
+        harness_version="0.155.0",
+        published_at=now,
+        **setup_fields,
+    )
+    ended = Campaign(
+        dataset_id=dataset.dataset_id,
+        status="ended",
+        harness_version="0.156.0",
+        ended_at=now,
+        **setup_fields,
+    )
+    starting = Campaign(
+        dataset_id=dataset.dataset_id,
+        status="starting",
+        harness_version="0.157.0",
+        created_at=now,
+        **setup_fields,
+    )
+    session.add_all([settled, ended, starting])
+    await session.flush()
+
+    # Settled published + ended + non-overdue (<15m) starting reservations stay idle.
+    assert await campaign_reconcile.has_pending_campaign_work(session) is False
+
+    # 1. Live open / complete-unpublished campaigns
+    settled.status = "open"
+    settled.published_at = None
+    await session.flush()
+    assert await campaign_reconcile.has_pending_campaign_work(session) is True
+    settled.status = "complete"
+    await session.flush()
+    assert await campaign_reconcile.has_pending_campaign_work(session) is True
+    settled.published_at = now
+    await session.flush()
+    assert await campaign_reconcile.has_pending_campaign_work(session) is False
+
+    # 2. Stale cell on an ended campaign (terminal job, non-terminal cell)
+    cmp_id = uuid4()
+    group = RunGroup(
+        dataset_id=dataset.dataset_id,
+        dataset_manifest_digest="sha256:" + "b" * 64,
+        submitted_by=user,
+        idempotency_key=f"sta206-{uuid4()}",
+        request_digest="sha256:" + "c" * 64,
+        task_set_digest="sha256:" + "d" * 64,
+        n_attempts=1,
+        selected_task_count=1,
+        target_count=1,
+        retry_max_retries=0,
+        retry_spend_ceiling_usd=0,
+        planned_trial_count=1,
+        environment="local",
+    )
+    session.add(group)
+    await session.flush()
+    job = JobSubmission(submitted_by=user, status=RunStatus.FAILED)
+    session.add(job)
+    await session.flush()
+    stale_tile = CampaignTask(
+        campaign_id=ended.campaign_id,
+        task_id=uuid4(),
+        ordinal=0,
+        task_name="org/task0",
+        state="claimed",
+        contributor_user_id=user,
+        contributor_ref="c1",
+        group_id=group.group_id,
+        job_id=job.job_id,
+        claimed_at=now,
+    )
+    session.add(stale_tile)
+    await session.flush()
+    assert await campaign_reconcile.has_pending_campaign_work(session) is True
+    stale_tile.state = "finished"
+    stale_tile.reward = 0.0
+    await session.flush()
+    assert await campaign_reconcile.has_pending_campaign_work(session) is False
+
+    # 3. Deleted-trial carried tile
+    deleted_carry = CampaignTask(
+        campaign_id=ended.campaign_id,
+        task_id=uuid4(),
+        ordinal=1,
+        task_name="org/task1",
+        state="finished",
+        reward=1.0,
+        contributor_user_id=user,
+        contributor_ref="carried",
+        group_id=None,
+        claimed_at=None,
+        trial_id=None,
+    )
+    session.add(deleted_carry)
+    await session.flush()
+    assert await campaign_reconcile.has_pending_campaign_work(session) is True
+    await session.delete(deleted_carry)
+    await session.flush()
+    assert await campaign_reconcile.has_pending_campaign_work(session) is False
+
+    # 4. Lost carry on an ended campaign (trial no longer counts)
+    task = Task(
+        org="org",
+        name="task2",
+        digest="sha256:" + "e" * 64,
+        contributor_id=user,
+        title="Task 2",
+    )
+    session.add(Job(job_id=job.job_id))
+    session.add(task)
+    await session.flush()
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=job.job_id,
+        task_id=task.task_id,
+        trial_name="trial-2",
+        task_name="org/task2",
+        agent_name="codex",
+        credential_source="platform",
+    )
+    session.add(trial)
+    await session.flush()
+    lost_carry = CampaignTask(
+        campaign_id=ended.campaign_id,
+        task_id=task.task_id,
+        ordinal=2,
+        task_name="org/task2",
+        state="finished",
+        reward=1.0,
+        contributor_user_id=user,
+        contributor_ref="carried",
+        group_id=None,
+        claimed_at=None,
+        trial_id=trial.trial_id,
+    )
+    session.add(lost_carry)
+    await session.flush()
+    assert await campaign_reconcile.has_pending_campaign_work(session) is True
+    await session.delete(lost_carry)
+    await session.flush()
+    assert await campaign_reconcile.has_pending_campaign_work(session) is False
+
+    # 5. Missing comparison verdict
+    session.add(
+        ComparisonOrigin(comparison_id=cmp_id, baseline_group_id=group.group_id)
+    )
+    group.comparison_id = cmp_id
+    await session.flush()
+    assert await campaign_reconcile.has_pending_campaign_work(session) is True
+    session.add(
+        ComparisonVerdict(
+            comparison_id=cmp_id,
+            group_id=group.group_id,
+            measure="pass_rate",
+            baseline_group_id=group.group_id,
+            verdict="no_change",
+            tasks=1,
+        )
+    )
+    await session.flush()
+    assert await campaign_reconcile.has_pending_campaign_work(session) is False
+
+    # 6-7. Unbound claims and starting reservations only trip after ABANDONED_AFTER,
+    # and residual reconcile still expires them even when worker LISTEN is offline.
+    unbound_claim = CampaignTask(
+        campaign_id=ended.campaign_id,
+        task_id=uuid4(),
+        ordinal=3,
+        task_name="org/task3",
+        state="claimed",
+        contributor_user_id=user,
+        contributor_ref="c1",
+        group_id=None,
+        claimed_at=now,
+    )
+    session.add(unbound_claim)
+    await session.flush()
+    assert await campaign_reconcile.has_pending_campaign_work(session) is False
+
+    unbound_claim.claimed_at = now - ABANDONED_AFTER - timedelta(minutes=1)
+    await session.flush()
+    assert await campaign_reconcile.has_pending_campaign_work(session) is True
+    await session.delete(unbound_claim)
+    await session.flush()
+    assert await campaign_reconcile.has_pending_campaign_work(session) is False
+
+    starting.created_at = now - ABANDONED_AFTER - timedelta(minutes=1)
+    await session.flush()
+    assert await campaign_reconcile.has_pending_campaign_work(session) is True
+
+    monkeypatch.setattr(worker_wakes, "_available", False)
+    await campaign_reconcile.reconcile_campaigns(session)
+    session.expire_all()
+    assert await session.get(Campaign, starting.campaign_id) is None
+    assert await campaign_reconcile.has_pending_campaign_work(session) is False
 
 
 async def _empty_iter():

@@ -8699,12 +8699,12 @@ class JobService:
             return published
 
     async def reconcile_campaigns_residual(self) -> int:
-        """Folded `remote-lane-reconcile` step: short-circuits idle on one EXISTS read,
-        else runs residual campaign repair (without expiry) and missing verdicts."""
+        """Short-circuit idle on one EXISTS read, else run campaign repair and
+        comparisons (including overdue expiry fallback)."""
         async with self._sessionmaker() as session:
             if not await has_pending_campaign_work(session):
                 return 0
-            published = await reconcile_campaigns(session, include_expiries=False)
+            published = await reconcile_campaigns(session)
             await reconcile_comparisons(session)
             return published
 

@@ -716,7 +716,9 @@ The retired `gateway-sync-asks`, `image-build-progress`, `campaign-reconcile`, a
 rows now run as isolated sequential steps inside `remote-lane-reconcile` at the reconcile interval
 (300 s default), starting with `wake_gateway_sync_asks`, then `local-recovery`,
 `recover_image_build_progress`, remote provider scans, `reconcile_campaigns_residual` (one
-read-only 5-arm `EXISTS` query when idle, covering live/unpublished campaigns, stale cells, deleted-trial/lost carries, and missing verdicts while skipping `expire_due_campaigns`), and `prepare_human_reviews`,
+read-only 7-arm `EXISTS` query when idle, covering live/unpublished campaigns, stale cells,
+deleted-trial/lost carries, missing verdicts, and overdue starts/claims past 15 minutes as an
+expiry fallback if `campaign_expiries` lost `LISTEN`), and `prepare_human_reviews`,
 while control workers run one full `reconcile_campaigns()` pass asynchronously at startup: `JobService.finish`,
 retry evaluation, and `claim_and_launch` commit primary review preparation and terminal build
 progress sealing on the finish event, leaving only residual recovery for the reconcile step.

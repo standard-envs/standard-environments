@@ -133,22 +133,22 @@
   details: "Retiring campaign-reconcile does not change in-app documentation targets."
 - note: "okf/architectures/campaigns.md"
   by: "gemini/sta-206-retire-campaign-reconcile"
-  at: "2026-12-02T08:37:15.260089Z"
+  at: "2026-12-02T09:15:30.000000Z"
   kind: reread
   status: pass
-  method: "Read edited paragraphs on 5-arm EXISTS gate (live/unpublished, stale cells, deleted-trial carries, lost carries, missing verdicts) and campaign-reconcile retirement against campaign_reconcile.py:has_pending_campaign_work,reconcile_campaigns, schedules.py, main.py, activities.py, service.py; other sections not re-read."
-  details: "Updated gate docs to include stale cells across all statuses and lost_carries() alongside live/unpublished campaigns, deleted-trial carries, and missing verdicts."
+  method: "Read edited paragraphs on 7-arm EXISTS gate (live/unpublished, stale cells, deleted-trial carries, lost carries, missing verdicts, overdue starts and unbound claims) and campaign-reconcile retirement against campaign_reconcile.py, campaign_expiry.py, schedules.py, main.py, activities.py, and service.py; other sections not re-read."
+  details: "Updated gate docs to include overdue starting reservations and unbound claims past 15 minutes and restore expire_due_campaigns as residual fallback when LISTEN is offline."
 - note: "okf/architectures/live-events.md"
   by: "gemini/sta-206-retire-campaign-reconcile"
-  at: "2026-12-02T08:37:15.260089Z"
+  at: "2026-12-02T09:15:30.000000Z"
   kind: reread
   status: pass
-  method: "Read edited paragraphs on 5-arm EXISTS gate (live/unpublished, stale cells, deleted-trial carries, lost carries, missing verdicts) and campaign-reconcile retirement against campaign_reconcile.py:has_pending_campaign_work,reconcile_campaigns, schedules.py, main.py, activities.py, service.py; other sections not re-read."
-  details: "Updated gate docs to include stale cells across all statuses and lost_carries() alongside live/unpublished campaigns, deleted-trial carries, and missing verdicts."
+  method: "Read edited paragraphs on 7-arm EXISTS gate, two unconditional schedule rows, and campaign-reconcile retirement against campaign_reconcile.py, campaign_expiry.py, schedules.py, main.py, activities.py, and service.py; other sections not re-read."
+  details: "Updated unconditional row count after STA-205/STA-206 rebase (two unconditional rows) and updated gate docs for overdue expiry fallback when LISTEN is offline."
 - note: "okf/architectures/temporal-orchestration.md"
   by: "gemini/sta-206-retire-campaign-reconcile"
-  at: "2026-12-02T08:37:15.260089Z"
+  at: "2026-12-02T09:15:30.000000Z"
   kind: reread
   status: pass
-  method: "Read edited paragraphs on 5-arm EXISTS gate (live/unpublished, stale cells, deleted-trial carries, lost carries, missing verdicts) and campaign-reconcile retirement against campaign_reconcile.py:has_pending_campaign_work,reconcile_campaigns, schedules.py, main.py, activities.py, service.py; other sections not re-read."
-  details: "Updated gate docs to include stale cells across all statuses and lost_carries() alongside live/unpublished campaigns, deleted-trial carries, and missing verdicts."
+  method: "Read edited paragraphs on 7-arm EXISTS gate and campaign-reconcile retirement against campaign_reconcile.py, campaign_expiry.py, schedules.py, main.py, activities.py, and service.py; other sections not re-read."
+  details: "Updated gate docs to include overdue starts and unbound claims past 15 minutes as an expiry fallback when campaign_expiries lost LISTEN."
