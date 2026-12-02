@@ -14,6 +14,24 @@ from pydantic import ValidationError
 from ge_core.config import Settings
 
 
+@pytest.fixture(autouse=True)
+def _root_isolation():
+    """Apply the root conftest isolation these settings tests exercise."""
+    configure = runpy.run_path(
+        str(Path(__file__).resolve().parents[3] / "conftest.py")
+    )["_configure_dotenv_isolation"]
+    cleanup = []
+    config = SimpleNamespace(
+        option=SimpleNamespace(markexpr="not live"),
+        stash=pytest.Stash(),
+        add_cleanup=cleanup.append,
+    )
+    configure(config)
+    yield
+    for callback in reversed(cleanup):
+        callback()
+
+
 def test_implicit_operator_dotenv_is_not_loaded(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("GE_DATA_DIR", raising=False)
@@ -190,8 +208,8 @@ def test_selected_live_mode_reads_dotenv_during_collection(tmp_path):
 )
 def test_collection_dotenv_marker_selection(request, marker_expression, allows_dotenv):
     root_conftest = Path(__file__).resolve().parents[3] / "conftest.py"
-    plugin = request.config.pluginmanager.get_plugin(str(root_conftest))
-    assert plugin._selects_live_dotenv(marker_expression) is allows_dotenv
+    selects = runpy.run_path(str(root_conftest))["_selects_live_dotenv"]
+    assert selects(marker_expression) is allows_dotenv
 
 
 def test_a_hermetic_test_reaches_no_docker_daemon():

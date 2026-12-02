@@ -79,8 +79,11 @@ def test_nonlocal_environment_refuses_dev_header_identity(tmp_path: Path) -> Non
         Settings(data_dir=tmp_path, environment_name="production")
 
 
-def test_unset_environment_refuses_dev_header_identity(hermetic: Path) -> None:
+def test_unset_environment_refuses_dev_header_identity(
+    hermetic: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The logging default cannot authorize development header authentication."""
+    monkeypatch.delenv("GE_ENVIRONMENT_NAME", raising=False)
     with pytest.raises(ValueError, match="explicit GE_ENVIRONMENT_NAME=local"):
         Settings(data_dir=hermetic, identity={"backend": "dev_header"})
 
