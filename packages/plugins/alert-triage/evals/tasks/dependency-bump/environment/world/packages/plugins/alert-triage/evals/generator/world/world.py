@@ -315,7 +315,9 @@ def put_on_top(bare: Path, branch: str, patches: list[Path], scratch: Path, name
         """One git command on the bare repository and the scratch index."""
         return subprocess.run(["git", *args], env=env, capture_output=True, text=True)
 
-    base = git("rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}").stdout.strip()
+    if (found := git("rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}")).returncode:
+        raise ValueError(f"{name}: the served repository has no branch {branch} to put its patches on")
+    base = found.stdout.strip()
     date = git("show", "-s", "--format=%cd", "--date=raw", base).stdout.strip()
     git("read-tree", base).check_returncode()
     try:
@@ -347,6 +349,9 @@ def build(case: Path, folder: Path, source: Path) -> World:
     error_events = _recorded(wanted["error_events"])["events"] if "error_events" in wanted else {}
     names = _needed(wanted, "secrets", case)
     policy = _recorded(_needed(wanted, "policy", case))
+    # Review (headless, 2026-12-02), not changed: only "finishes" reaches here, since `test_eval_world.py` holds
+    # each case's codex to finishes or quota and the generator refuses quota by name.
+    reviews = _needed(wanted, "codex", case) == "finishes"
     settings = _toml(PLUGIN / "src" / "config" / "settings.toml")
     target = _toml(PLUGIN / "src" / "graph" / "targets" / f"{settings['target']}.toml")
     senders = _toml(PLUGIN / "src" / "intake" / "senders.toml")["senders"]
@@ -437,7 +442,6 @@ def build(case: Path, folder: Path, source: Path) -> World:
     )
     # The card's sign-in belongs to the target's owner, so the actor may push its fix and open the pull request.
     users = {oauth: {"login": owner, "id": 1, "name": owner}}
-    # Codex reviews each pushed head only in a case whose Codex finishes; the generator refuses the others.
     rest = GithubRest(
         log,
         app_id=APP_ID,
@@ -445,7 +449,7 @@ def build(case: Path, folder: Path, source: Path) -> World:
         installations={INSTALLATION: [repo]},
         users=users,
         git=git,
-        reviews=wanted["codex"] == "finishes",
+        reviews=reviews,
     )
     slack = Slack(log, token=bot, channels=[settings["slack"]["channel"]])
 

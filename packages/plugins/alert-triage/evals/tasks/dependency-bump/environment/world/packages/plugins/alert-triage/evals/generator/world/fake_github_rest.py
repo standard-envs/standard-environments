@@ -51,9 +51,8 @@ class GithubRest:
         git: Git | None = None,
         reviews: bool = False,
     ) -> None:
-        """Hold the App's public key, each installation's repositories and each sign-in's account.
-        With `git`, the git server's reads, it also answers what the `gh` command asks, and with `reviews` Codex
-        reviews each pushed head."""
+        """Hold the App's public key, each installation's repositories and each sign-in's account; with `git`, the
+        git server's reads, it answers what `gh` asks, and with `reviews` Codex reviews each pushed head."""
         self._log = log
         self._app_id = app_id
         self._public_key = public_key

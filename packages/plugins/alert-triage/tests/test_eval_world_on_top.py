@@ -89,6 +89,15 @@ def test_a_patch_that_does_not_apply_fails_the_build_naming_the_case_and_the_pat
     assert not (tmp_path / "on-top.index").exists()
 
 
+def test_a_branch_the_served_repository_lacks_fails_the_build_naming_the_case_and_the_branch(tmp_path: Path) -> None:
+    """With no branch to put the patches on, the build stops naming both, before any git command fails blind."""
+    work, _ = case_commit(tmp_path, shown(RAW["repository"]["commit"]))
+    bare = served(tmp_path, work, "served.git")
+    with pytest.raises(ValueError, match=r"^dependency-bump: the served repository has no branch absent\b"):
+        world.put_on_top(bare, "absent", PATCHES, tmp_path, CASE.name)
+    assert not (tmp_path / "on-top.index").exists()
+
+
 def test_the_served_checker_takes_the_fixers_receipt_where_the_case_commits_refuses_it(tmp_path: Path) -> None:
     """The hook runs the clone's own checker: the one the world serves on top of dependency-bump's commit passes
     the fixer's `agent-review-v1` receipt from `finish review`, and the case commit's own refuses it."""

@@ -328,6 +328,15 @@ def test_a_case_without_a_policy_names_what_it_lacks(tmp_path):
     assert list(folder.iterdir()) == []
 
 
+def test_a_case_without_codex_names_what_it_lacks(tmp_path):
+    """Whether Codex reviews is read before anything is made, so a case without it is refused by name."""
+    folder = tmp_path / "world"
+    folder.mkdir()
+    with pytest.raises(ValueError, match="names no world codex"):
+        world_builder.build(_case(tmp_path, 'codex = "finishes"\n', ""), folder, REPO_ROOT)
+    assert list(folder.iterdir()) == []
+
+
 def _policy(monkeypatch: pytest.MonkeyPatch, roles: list[str]) -> None:
     """Make the case's recorded policy hold only bindings of these roles."""
     recorded = world_builder._recorded

@@ -127,6 +127,18 @@ def test_a_closed_or_draft_pull_request_gets_no_new_review() -> None:
     assert draft.pulls[(REPO, 7)]["comments"] == []
 
 
+def test_a_pull_request_opened_again_under_a_removed_ones_number_gets_its_own_card() -> None:
+    """A create whose answer cannot be given removes its pull request after the card was posted; the next pull
+    request under that number and head gets a card of its own."""
+    table = Table()
+    table.at(0, head=FIRST)
+    table.pulls.pop((REPO, 7))  # as `Gh.graphql` undoes a refused create
+    table.reviewer.review()
+    table.pulls[(REPO, 7)] = new_pull(head="fix", base="main", title="Fix", body="", author="davidbzyk", created=0)
+    again = table.at(5, head=FIRST)
+    assert (again["body"], again["at"]) == (expected(FIRST, "PR opened", (False, 5), (False, 5)), START + 5)
+
+
 @pytest.mark.parametrize(
     ("name", "head", "status"),
     [("done", "", "met"), ("half", "", "missed"), ("running", "", "missed"), ("done", FIRST, "missed")],
