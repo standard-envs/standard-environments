@@ -89,6 +89,10 @@ run "zero_pilot_contract" {
     error_message = "The Zero VM's poller needs the release bucket and a guest attribute to report on."
   }
   assert {
+    condition     = can(regex("^[0-9a-f]{64}$", google_compute_instance.zero["ge-dev-zero"].metadata["ge-startup-hash"]))
+    error_message = "Zero VM metadata must publish a sha256 ge-startup-hash so Deploy reruns startup on change."
+  }
+  assert {
     condition     = google_compute_instance.main_vm["ge-dev-main"].metadata["ge-zero-instance"] == "ge-dev-zero" && google_compute_instance.main_vm["ge-dev-main"].metadata["ge-zero-zone"] == "us-east1-b"
     error_message = "Deploy finds the Zero VM it waits on in the main VM's metadata."
   }

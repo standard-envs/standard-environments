@@ -277,3 +277,67 @@ esac
       rmSync(directory, {recursive: true, force: true});
     }
   });
+
+test('startup installs scripts atomically, restarts active poller synchronously, and stamps ge/startup-hash on success',
+  /** Verify startup.sh atomic writes, active-service restart, and guest-attribute stamp. */
+  () => {
+    const directory = mkdtempSync(join(tmpdir(), 'ge-zero-startup-hash-'));
+    const bin = join(directory, 'bin');
+    const etcDir = join(directory, 'etc-ge-zero');
+    const localBin = join(directory, 'local-bin');
+    const unitDir = join(directory, 'systemd');
+    mkdirSync(bin);
+    mkdirSync(etcDir);
+    mkdirSync(localBin);
+    mkdirSync(unitDir);
+    writeFileSync(join(etcDir, '.env'), 'GE_ZERO_BLUE_IMAGE=img:v1\nGE_ZERO_GREEN_IMAGE=img:v1\n');
+    const source = readFileSync(new URL('../../../infra/zero/startup.sh', import.meta.url), 'utf8');
+    const tail = source
+      .slice(source.indexOf('startup_hash='))
+      .replaceAll('/etc/ge-zero', etcDir)
+      .replaceAll('/usr/local/bin', localBin)
+      .replaceAll('/etc/systemd/system', unitDir);
+    const runner = join(directory, 'tail.sh');
+    writeFileSync(
+      runner,
+      `#!/usr/bin/env bash\nset -euo pipefail\nreadonly md="http://metadata.test"\nmetadata() { curl -fsS -H 'Metadata-Flavor: Google' "$md/instance/attributes/$1"; }\n${tail}`,
+    );
+    const expectedHash = 'f'.repeat(64);
+    writeFileSync(join(bin, 'curl'), `#!/usr/bin/env bash
+set -euo pipefail
+for url in "$@"; do :; done
+case "$url" in
+  */attributes/ge-startup-hash) echo '${expectedHash}' ;;
+  */attributes/ge-zero-compose) echo 'services: {}' ;;
+  */attributes/ge-zero-release) test ! -f "$TEST_STATE/fail-release" || exit 22; echo '#!/usr/bin/env bash' ;;
+  */attributes/ge-zero-start) echo '#!/usr/bin/env bash' ;;
+  */guest-attributes/ge/startup-hash)
+    prev=; for a in "$@"; do [ "$prev" = --data ] && printf '%s' "$a" >"$TEST_STATE/stamped"; prev="$a"; done ;;
+  *) exit 99 ;;
+esac
+`);
+    writeFileSync(join(bin, 'systemctl'), `#!/usr/bin/env bash
+printf '%s\\n' "$*" >>"$TEST_STATE/systemctl-calls"
+if [ "$1" = is-active ] && [ -f "$TEST_STATE/inactive" ]; then exit 3; fi
+exit 0
+`);
+    for (const name of ['curl', 'systemctl']) chmodSync(join(bin, name), 0o700);
+    const env = {...process.env, PATH: `${bin}:${process.env.PATH}`, TEST_STATE: directory};
+    try {
+      const ok = spawnSync('bash', [runner], {encoding: 'utf8', env});
+      assert.equal(ok.status, 0, ok.stderr);
+      assert.equal(readFileSync(join(directory, 'stamped'), 'utf8'), expectedHash);
+      const calls = readFileSync(join(directory, 'systemctl-calls'), 'utf8');
+      assert.match(calls, /^restart ge-zero-release\.service$/m);
+      assert.equal(existsSync(join(localBin, 'ge-zero-release.new')), false);
+      rmSync(join(directory, 'stamped'));
+      writeFileSync(join(directory, 'fail-release'), '');
+      const failed = spawnSync('bash', [runner], {encoding: 'utf8', env});
+      assert.notEqual(failed.status, 0);
+      assert.equal(existsSync(join(directory, 'stamped')), false);
+      assert.equal(existsSync(join(localBin, 'ge-zero-release.new')), false);
+      assert.equal(readFileSync(join(localBin, 'ge-zero-release'), 'utf8').trim(), '#!/usr/bin/env bash');
+    } finally {
+      rmSync(directory, {recursive: true, force: true});
+    }
+  });

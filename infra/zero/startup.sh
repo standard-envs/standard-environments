@@ -2,9 +2,11 @@
 # Install the optional Zero VM; application-owned Cloud SQL IAM runs inside its container.
 set -euo pipefail
 
+readonly md="${GE_METADATA_URL:-http://metadata.google.internal/computeMetadata/v1}"
+
 # Read one non-secret instance attribute from the GCE metadata service.
 metadata() {
-  curl -fsS -H 'Metadata-Flavor: Google' "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1"
+  curl -fsS -H 'Metadata-Flavor: Google' "$md/instance/attributes/$1"
 }
 
 if ! command -v docker >/dev/null; then
@@ -39,17 +41,23 @@ RequiresMountsFor=/var/lib/ge-zero
 MOUNT
 mountpoint -q /var/lib/ge-zero || mount /var/lib/ge-zero
 chown 1000:1000 /var/lib/ge-zero
-metadata ge-zero-compose >/etc/ge-zero/compose.yaml
+# Capture the target hash before reading files so a mid-run metadata update still triggers a rerun.
+startup_hash="$(metadata ge-startup-hash 2>/dev/null || true)"
+trap 'rm -f /etc/ge-zero/compose.yaml.new /usr/local/bin/ge-zero-release.new /usr/local/bin/ge-zero-start.new' EXIT
+metadata ge-zero-compose >/etc/ge-zero/compose.yaml.new
+mv /etc/ge-zero/compose.yaml.new /etc/ge-zero/compose.yaml
 # The metadata image is only the first-boot default; ge-zero-release.sh keeps .env on the active slot's image.
 if [ ! -s /etc/ge-zero/.env ]; then
   default_image="$(metadata ge-zero-image)"
   printf 'GE_ZERO_BLUE_IMAGE=%s\nGE_ZERO_GREEN_IMAGE=%s\n' "$default_image" "$default_image" >/etc/ge-zero/.env
   printf 'blue\n' >/etc/ge-zero/active-slot
 fi
-metadata ge-zero-release >/usr/local/bin/ge-zero-release
-chmod 0700 /usr/local/bin/ge-zero-release
-metadata ge-zero-start >/usr/local/bin/ge-zero-start
-chmod 0700 /usr/local/bin/ge-zero-start
+metadata ge-zero-release >/usr/local/bin/ge-zero-release.new
+chmod 0700 /usr/local/bin/ge-zero-release.new
+mv /usr/local/bin/ge-zero-release.new /usr/local/bin/ge-zero-release
+metadata ge-zero-start >/usr/local/bin/ge-zero-start.new
+chmod 0700 /usr/local/bin/ge-zero-start.new
+mv /usr/local/bin/ge-zero-start.new /usr/local/bin/ge-zero-start
 cat >/etc/systemd/system/ge-zero.service <<'UNIT'
 [Unit]
 Description=GE self-hosted Zero read replica
@@ -82,5 +90,13 @@ WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload
 systemctl enable --now --no-block ge-zero.service ge-zero-release.service
-# enable --now leaves a running poller on its old script; a rerun must pick up the new one.
-systemctl restart --no-block ge-zero-release.service
+# Wait for the poller swap when ge-zero is already active so Deploy sees the new script.
+if systemctl is-active --quiet ge-zero.service; then
+  systemctl restart ge-zero-release.service
+else
+  systemctl restart --no-block ge-zero-release.service
+fi
+if [ -n "$startup_hash" ]; then
+  curl -fsS --max-time 30 -X PUT -H 'Metadata-Flavor: Google' --data "$startup_hash" \
+    "$md/instance/guest-attributes/ge/startup-hash" >/dev/null
+fi
