@@ -365,9 +365,11 @@ async def set_visibility(
     assert_user_settable(visibility)
     if visibility is not TaskVisibility.PRIVATE:
         await _require_security_approval(session, task.task_id)
+    changed = task.visibility != visibility
     task.visibility = visibility
-    # Queue family projection so score-family locks precede publication count locks.
-    session.add(ScoreRefreshQueue(task_org=task.org, task_name=task.name))
+    if changed:
+        # Queue family projection so score-family locks precede publication locks.
+        session.add(ScoreRefreshQueue(task_org=task.org, task_name=task.name))
     await session.flush()
     return task
 

@@ -444,6 +444,16 @@ async def test_visibility_and_review_writers_queue_score_refresh_for_lock_order(
     assert isinstance(queued, ScoreRefreshQueue)
     assert (queued.task_org, queued.task_name) == ("bench", "task-a")
 
+    # No-op visibility patch enqueues nothing.
+    added.clear()
+    await visibility.set_visibility(
+        vis_session,  # type: ignore[arg-type]
+        task,  # type: ignore[arg-type]
+        Principal(user_id="author-1", role=Role.CONTRIBUTOR),
+        TaskVisibility.PRIVATE,
+    )
+    assert added == []
+
     # 2. review.transition queues submission.task_id when moving to/from ACCEPTED.
     task_id = uuid4()
     submission = SimpleNamespace(

@@ -973,4 +973,7 @@ async def test_each_start_pass_backfills_the_totals(monkeypatch):
         yield SimpleNamespace(commit=AsyncMock())
 
     await score_projection._project_queued(sessions)
+    publication_ranking.refresh_all_publication_run_counts.assert_awaited_once_with(
+        sessions
+    )
     leaderboard_totals.backfill_task_totals.assert_awaited_once_with(sessions)
