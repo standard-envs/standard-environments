@@ -46,6 +46,16 @@ it("answers 503 when Temporal is unavailable even if readiness is healthy", /** 
   expect(fetch).toHaveBeenCalledWith("http://localhost:8001/health/temporal", expect.objectContaining({ cache: "no-store" }));
 });
 
+it("answers 503 when readiness is degraded even if Temporal is healthy", /** Keep a readiness outage visible. */ async () => {
+  const fetch = vi.fn(/** Answer independently for each dependency. */ async (url: string) => Response.json({ status: url.endsWith("/health/ready") ? "degraded" : "ok" }));
+  vi.stubGlobal("fetch", fetch);
+
+  const response = await GET();
+  expect(response.status).toBe(503);
+  expect(await response.json()).toEqual({ status: "degraded" });
+  expect(fetch).toHaveBeenCalledWith("http://localhost:8001/health/ready", expect.objectContaining({ cache: "no-store" }));
+});
+
 it.each(["failure", "error"])("answers 503 when the Temporal request has a %s", /** Report a failed Temporal call. */ async (kind) => {
   vi.stubGlobal("fetch", vi.fn(/** Fail only the Temporal request. */ async (url: string) => {
     if (!url.endsWith("/health/temporal")) return Response.json({ status: "ok" });

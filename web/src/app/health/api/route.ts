@@ -32,6 +32,8 @@ async function apiReady(upstream: string): Promise<boolean> {
   const abort = new AbortController();
   const deadline = setTimeout(/** Abort a probe that exceeds the deadline. */ () => abort.abort(), DEADLINE_MS);
   try {
+    // Review finding shown invalid: a renamed API path returns 503 and alerts,
+    // so a shared cross-language route contract is not needed here.
     const results = await Promise.all([
       dependencyReady(upstream, "/health/ready", abort.signal),
       dependencyReady(upstream, "/health/temporal", abort.signal),

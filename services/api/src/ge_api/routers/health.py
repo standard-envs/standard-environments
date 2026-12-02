@@ -1,9 +1,10 @@
 """Liveness, readiness, and "who am I".
 
-Two health endpoints because they answer different questions. `/health` says the
+The health endpoints answer different questions. `/health` says the
 process is up and touches nothing -- a load balancer polling it every second
 must not generate a database query every second. `/health/ready` actually
 exercises Postgres and object storage, which is what a deploy gate needs.
+`/health/temporal` checks the shared Temporal client for the uptime probe.
 
 `/health/whoami` exists because of D2: with a header-trusted identity the single
 most common confusion is acting as the wrong fixture user, and the fix is being
