@@ -640,13 +640,12 @@ async def run_phase(
         )
         harbor_job = job_dir / LOCAL_JOBS_SUBDIR / str(job_id)
         measured.verifier_timeouts = verifier_timeouts(harbor_job)
-        # Review finding shown invalid: counted in every phase like verifier_timeouts
-        # (`verifier_timeouts` has its own callers), so each trial's result.json is
-        # read three times at phase end, once per counter, and the files are small.
         measured.trials, measured.trials_without_agent_output = agent_output_counts(
             harbor_job
         )
-        measured.trials_with_failed_collection = failed_collection_count(harbor_job)
+        if phase is BatchPhase.AGENT:
+            # Only the agent phase's transition reads it; a grader skips the manifests.
+            measured.trials_with_failed_collection = failed_collection_count(harbor_job)
         try:
             await named.write(
                 usage_object(job_id, phase), measured.model_dump_json().encode()

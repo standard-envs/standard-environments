@@ -47,7 +47,8 @@ class PhaseUsage(BaseModel):
     #: recording no agent output, by the rule Regrade applies.
     trials: int | None = None
     trials_without_agent_output: int = 0
-    #: Trials whose artifacts manifest records a failed copy (`collection_failed`).
+    #: Agent-phase trials whose record Harbor's regrade refuses (`collection_failed`):
+    #: a missing or unreadable manifest, or a failed copy; 0 in a grader phase.
     trials_with_failed_collection: int = 0
     disk_used_gib: int | None = None
     disk_total_gib: int | None = None

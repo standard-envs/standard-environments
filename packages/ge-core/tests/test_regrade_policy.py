@@ -57,6 +57,14 @@ def test_a_failed_copy_counts_by_service_as_harbor_judges_it(tmp_path) -> None:
     assert not collection_failed(_manifest(tmp_path / "retried", json.dumps(retried)))
 
 
+def test_a_later_ok_at_another_destination_keeps_a_failed_copy(tmp_path) -> None:
+    """Harbor judges each declared destination by its own latest row, so an `ok` copy
+    of `/app` to a second destination does not clear a failed one at the first."""
+    other = {**_copy_row("ok"), "destination": "artifacts/app-copy"}
+    _manifest(tmp_path / "trial", json.dumps([_copy_row("failed"), other]))
+    assert collection_failed(tmp_path / "trial")
+
+
 def test_a_failed_copy_in_any_step_manifest_is_a_lost_collection(tmp_path) -> None:
     """Harbor writes one manifest per step of a multi-step trial, and a `failed` row
     in any one of them refuses the trial, as one in a single-step trial does."""

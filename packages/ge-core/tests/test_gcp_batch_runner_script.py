@@ -584,6 +584,59 @@ async def test_usage_counts_the_trials_whose_artifact_collection_failed(
     assert (usage.trials, usage.trials_with_failed_collection) == (1, failed)
 
 
+async def test_a_grader_phase_does_not_count_failed_collections(tmp_path: Path) -> None:
+    """Only the agent phase's transition reads the count, so a grader phase never walks
+    its trials' manifests for it, even when one records a failed copy."""
+    harbor = _fake_harbor(tmp_path, manifest_rows=[_manifest_row("failed")])
+    named, trees, task_cas, agent = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    agent_done = await run_phase(
+        job_id=agent.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work-agent",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        collect_image_digests=lambda _dir, _refs: {},
+    )
+    grader = PhaseManifest(
+        job_id=agent.job_id,
+        phase=BatchPhase.GRADER,
+        harbor_job_config={
+            "tasks": list(agent.harbor_job_config["tasks"]),
+            "source_jobs": [
+                {"action": "regrade", "type": "local", "path": SOURCE_PATH_PLACEHOLDER}
+            ],
+        },
+        task_archive_digests=agent.task_archive_digests,
+        task_cas=agent.task_cas,
+        tree_cas=agent.tree_cas,
+        source_output_digest=agent_done.output_digest,
+    )
+    await named.write(
+        manifest_object(grader.job_id, BatchPhase.GRADER),
+        grader.model_dump_json().encode(),
+    )
+    done = await run_phase(
+        job_id=grader.job_id,
+        phase=BatchPhase.GRADER,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work-grader",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        collect_image_digests=lambda _dir, _refs: {},
+        usage=_Sampled(),
+    )
+    assert done.status is RunStatus.SUCCEEDED
+    usage = PhaseUsage.model_validate_json(
+        await named.read(usage_object(grader.job_id, BatchPhase.GRADER))
+    )
+    assert (usage.trials, usage.trials_with_failed_collection) == (1, 0)
+
+
 async def test_grader_without_source_digest_is_a_setup_error(tmp_path: Path) -> None:
     harbor = _fake_harbor(tmp_path)
     named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.GRADER)
