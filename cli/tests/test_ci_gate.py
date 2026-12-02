@@ -488,23 +488,30 @@ def test_contracts_run_the_okf_freshness_comparison_the_paused_lint_job_ran() ->
     )
 
 
-@pytest.mark.parametrize("registered", [False, True], ids=["no-registry", "old-script"])
+# Review (pre-push), shown invalid: each case runs in 0.12-0.37 s (pytest --durations,
+# twice), as `uv run --no-project` starts from cache and the fake terraform only echoes.
+@pytest.mark.parametrize(
+    "extra",
+    [None, {}, {"pyproject.toml": "[project\n"}],
+    ids=["no-registry", "old-script", "unreadable-project"],
+)
 def test_shared_contracts_run_terraform_in_an_older_pushed_tree(
-    tmp_path: Path, registered: bool
+    tmp_path: Path, extra: dict[str, str] | None
 ) -> None:
     """The shared hook runs this recipe in older pushed trees: one with no registry is
-    skipped, and one whose own script predates `tested` is listed by this Makefile's."""
+    skipped, and this Makefile's script lists the rest outside the tree's uv project."""
     calls = tmp_path / "calls"
     fake = tmp_path / "terraform"
     fake.write_text(f'#!/bin/sh\necho "$*" >> "{calls}"\n')
     fake.chmod(0o755)
     tree = tmp_path / "tree"
+    registered = extra is not None
     files = {
         "infra/terraform-roots.toml": '[[roots]]\npath = "infra/app"\njob = "x"\n',
         "infra/app/main.tf": "",
         "infra/app/tests/app.tftest.hcl": "",
         "scripts/terraform_roots.py": "raise SystemExit('no tested command')\n",
-    }
+    } | (extra or {})
     tree.mkdir()
     for path, text in files.items() if registered else ():
         (tree / path).parent.mkdir(parents=True, exist_ok=True)

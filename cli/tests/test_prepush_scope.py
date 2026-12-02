@@ -1907,6 +1907,20 @@ def test_a_file_below_a_folder_a_tested_root_lists_selects_terraform(
     assert ("contracts-terraform" in gate.contract_targets([path])) is selected
 
 
+def test_a_registry_change_selects_terraform_without_reading_a_broken_registry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pushed registry TOML cannot parse still selects the contract, whose `tested`
+    call reports the error, instead of crashing the whole selection."""
+    (tmp_path / "infra").mkdir()
+    (tmp_path / "infra" / "terraform-roots.toml").write_text("[[roots]\n")
+    monkeypatch.chdir(tmp_path)
+
+    assert "contracts-terraform" in gate.contract_targets(
+        ["infra/terraform-roots.toml"]
+    )
+
+
 @pytest.mark.parametrize(
     "makefile,expected",
     [

@@ -139,10 +139,14 @@ def _reading(path: str) -> str:
 
 
 def test_reads_resolves_the_files_each_tested_root_reads(tmp_path: Path) -> None:
-    """A tested root's `${path.module}` reads resolve to repo paths, a call split over
-    lines included; its tests/ folder, an untested root and a module are not read."""
+    """A tested root's `${path.module}` reads resolve, split over lines or inside a
+    string's or heredoc's interpolation; tests/, other roots and modules go unread."""
     split = (
         'locals {\n  y = templatefile(\n    "${path.module}/tpl/cfg.yaml", {}\n  )\n}\n'
+    )
+    quoted = 'locals {\n  z = "${file("${path.module}/../in/string.sh")}"\n}\n'
+    heredoc = (
+        'locals {\n  h = <<EOT\n${templatefile("${path.module}/h.tpl", {})}\nEOT\n}\n'
     )
     repo = _repo(
         tmp_path,
@@ -150,13 +154,47 @@ def test_reads_resolves_the_files_each_tested_root_reads(tmp_path: Path) -> None
             "infra/app/tests/app.tftest.hcl": "",
             "infra/app/reads.tf": _reading("../scripts/start.sh"),
             "infra/app/split.tf": split,
+            "infra/app/quoted.tf": quoted,
+            "infra/app/heredoc.tf": heredoc,
             "infra/app/tests/helper.tf": _reading("fixture.json"),
             "infra/litellm/gcp/reads.tf": _reading("../config.yaml"),
             "infra/modules/db/reads.tf": _reading("schema.sql"),
         },
     )
 
-    assert _roots().reads(repo) == ["infra/app/tpl/cfg.yaml", "infra/scripts/start.sh"]
+    assert _roots().reads(repo) == [
+        "infra/app/h.tpl",
+        "infra/app/tpl/cfg.yaml",
+        "infra/in/string.sh",
+        "infra/scripts/start.sh",
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'variable "key" {\n  description = "Path to the key file (JSON)"\n}\n',
+        "# copy the file (see docs)\nlocals {}\n",
+        "// file(var.x) is unused\nlocals {}\n",
+        "/* fileset(var.x) */\nlocals {}\n",
+        "locals {\n  s = <<-EOT\n    cp file (backup)\n  EOT\n}\n",
+        'locals {\n  e = "$${file(var.x)}"\n}\n',
+    ],
+    ids=[
+        "string",
+        "hash-comment",
+        "slash-comment",
+        "block-comment",
+        "heredoc",
+        "escape",
+    ],
+)
+def test_prose_that_names_a_file_function_is_not_a_read(
+    tmp_path: Path, text: str
+) -> None:
+    """Text Terraform never evaluates, in a string, comment or heredoc, is not a call,
+    so `check` passes a root that only mentions one."""
+    assert _roots().problems(_repo(tmp_path, **{"infra/app/notes.tf": text})) == []
 
 
 def test_a_tree_without_the_registry_reads_nothing(tmp_path: Path) -> None:
@@ -189,8 +227,13 @@ UNFOLLOWED = (
             "infra/modules/db/reads.tf:2 reads a file from a module, which the"
             " pre-push selection does not follow",
         ),
+        (
+            "infra/app/main.tf.json",
+            '{"locals": {"x": "${file(\\"${path.module}/x.sh\\")}"}}\n',
+            UNFOLLOWED.format("infra/app/main.tf.json:1"),
+        ),
     ],
-    ids=["variable", "interpolated", "module"],
+    ids=["variable", "interpolated", "module", "json"],
 )
 def test_a_read_the_selection_cannot_follow_is_refused(
     tmp_path: Path, path: str, text: str, problem: str

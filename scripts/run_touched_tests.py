@@ -608,6 +608,9 @@ def collect_paths(remote_name: str, updates_file: Path, paths_file: Path) -> int
     return status
 
 
+# Review (pre-push), shown invalid: the dependency policy's inputs below and these are
+# two facts sharing some members, as `.tftest.hcl` feeds only this one and `uv.lock`
+# only that one, so a single list would select a contract for files it never reads.
 #: What `terraform test` reads in an infra/ root: code, tests, variables, locks.
 TERRAFORM_INPUTS = (
     ".tf",
@@ -654,12 +657,15 @@ def contract_targets(paths: list[str]) -> list[str]:
         targets.append("contracts-policy")
     if python_config:
         targets.append("contracts-locks")
-    # A file a tested root reads, or one below a folder its fileset() lists.
-    read = terraform_reads(Path.cwd())
+    # Inputs and tooling first, then files tested roots read (or folders their fileset()
+    # lists), so a registry TOML cannot parse selects the contract instead of crashing.
     if any(
         (path.startswith("infra/") and path.endswith(TERRAFORM_INPUTS))
         or path in TERRAFORM_TOOLING
-        or any(Path(path).is_relative_to(file) for file in read)
+        for path in paths
+    ) or any(
+        Path(path).is_relative_to(file)
+        for file in terraform_reads(Path.cwd())
         for path in paths
     ):
         targets.append("contracts-terraform")

@@ -48,7 +48,7 @@ contracts-okf:
 # script lists them, as the shared hook also runs it in older trees, and no registry means none.
 contracts-terraform:
 	test -f infra/terraform-roots.toml || exit 0; \
-	roots="$$(uv run --quiet python "$(dir $(abspath $(lastword $(MAKEFILE_LIST))))scripts/terraform_roots.py" tested --repo .)" || exit 1; \
+	roots="$$(uv run --no-project --quiet python "$(dir $(abspath $(lastword $(MAKEFILE_LIST))))scripts/terraform_roots.py" tested --repo .)" || exit 1; \
 	printf '%s\n' "$$roots" | while IFS= read -r root; do \
 		$(TF_RUN) -chdir="$$root" init -backend=false -input=false </dev/null || exit 1; \
 		$(TF_RUN) -chdir="$$root" test -no-color </dev/null || exit 1; \

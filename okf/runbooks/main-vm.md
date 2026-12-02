@@ -360,8 +360,10 @@ On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `te
   exactly one root, or one outside `infra/litellm/` (`deploy_decide.py`'s `GATEWAY`), since that
   job applies one root and runs only when that tree changes. It fails too on a file read the
   pre-push selection cannot follow, naming its file and line: a `templatefile` or `file*` call
-  in a registered root whose path is not a literal `"${path.module}/<path>"`, or any such call
-  in a module, whose `path.module` is its own folder. The check finds roots and modules from the
+  in a registered root's `.tf` or `.tf.json` files whose path is not a literal
+  `"${path.module}/<path>"` (a `.tf.json` file's escaped quotes never are), or any such call
+  in a module, whose `path.module` is its own folder. A function name in a comment, or in a
+  string's or heredoc's literal text, is not a call. The check finds roots and modules from the
   directory listing alone, never from a `.tf` file's contents or a workflow, so a new root or
   module is added to the registry by hand;
 - skips a merge from before `infra/terraform-roots.toml` existed, since Deploy runs main's

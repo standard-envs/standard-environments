@@ -30,6 +30,8 @@ KEPT = "ABANDON"
 READ_CALL = re.compile(r"\b(?:file\w*|templatefile)\s*\(\s*")
 #: The one path argument the selection resolves: a literal path from `${path.module}`.
 LITERAL = re.compile(r'"\$\{path\.module\}/([^"$%\\]+)"\s*[,)]')
+#: A heredoc's opening `<<MARKER` or `<<-MARKER`, its template body starting next line.
+HEREDOC = re.compile(r"<<-?([A-Za-z_][\w-]*)\r?\n")
 
 
 def _tf_dirs(repo: Path) -> set[str]:
@@ -44,13 +46,56 @@ def _registry(repo: Path) -> dict[str, Any]:
     return tomllib.loads((repo / REGISTRY).read_text())
 
 
+def _code(text: str) -> str:
+    """*text* with its comments and literal string and heredoc text blanked, offsets and
+    newlines kept, so a call is found only where Terraform would evaluate one."""
+    out = list(text)
+    stack: list[str] = []  # each open '"', '<<MARKER', '${' or '{', innermost last
+    i = 0
+    while i < len(text):
+        top = stack[-1] if stack else ""
+        end = i + 1
+        if top.startswith("<<") and text[i - 1] == "\n":
+            marker = re.compile(rf"[ \t]*{re.escape(top[2:])}[ \t]*$", re.M)
+            if close := marker.match(text, i):
+                stack.pop()
+                i = close.end()
+                continue
+        if top == '"' or top.startswith("<<"):
+            if text.startswith(("${", "%{"), i):
+                stack.append("${")
+                end = i + 2
+            elif top == '"' and text[i] == '"':
+                stack.pop()
+            else:
+                escaped = top == '"' and text[i] == "\\"
+                end = i + (3 if text.startswith(("$${", "%%{"), i) else 1 + escaped)
+                out[i:end] = [c if c == "\n" else " " for c in text[i:end]]
+        elif text.startswith(("#", "//", "/*"), i):
+            block = text.startswith("/*", i)
+            end = text.find("*/", i + 2) if block else text.find("\n", i)
+            end = len(text) if end < 0 else end + 2 * block
+            out[i:end] = [c if c == "\n" else " " for c in text[i:end]]
+        elif text[i] == '"':
+            stack.append('"')
+        elif heredoc := HEREDOC.match(text, i):
+            stack.append("<<" + heredoc[1])
+            end = heredoc.end()
+        elif text[i] == "{" and stack:
+            stack.append("{")
+        elif text[i] == "}" and stack:
+            stack.pop()
+        i = end
+    return "".join(out)
+
+
 def _read_calls(folder: Path, repo: Path) -> Iterator[tuple[str, str | None]]:
-    """Each file-reading call in *folder*'s own .tf files, as its `file:line` and the
-    repo path it reads, or None when its argument is not a literal path."""
+    """Each file-reading call Terraform evaluates in *folder*'s own .tf and .tf.json
+    files, as its `file:line` and the repo path it reads, or None when not literal."""
     base = folder.relative_to(repo).as_posix()
-    for tf in sorted(folder.glob("*.tf")):
+    for tf in sorted([*folder.glob("*.tf"), *folder.glob("*.tf.json")]):
         text = tf.read_text()
-        for call in READ_CALL.finditer(text):
+        for call in READ_CALL.finditer(_code(text)):
             line = text.count("\n", 0, call.start()) + 1
             literal = LITERAL.match(text, call.end())
             read = posixpath.normpath(f"{base}/{literal[1]}") if literal else None
