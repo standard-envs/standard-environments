@@ -614,6 +614,7 @@ describe("RunsSurface table", () => {
     ).not.toBeInTheDocument();
   });
 
+  /** An agent-stage failure keeps its own label apart from a grader trace. */
   it("labels a failed trial's stored files for an agent-stage failure (STA-67)", async () => {
     vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
       pageOf([

@@ -994,7 +994,7 @@ is gone adds no rows, because the routes answer 404 for it and no retry could br
 
 `RunGroupRead.root_error_trial_id` names the indexed trial whose evidence supplied the failed
 execution's `last_error`, and `root_error_task_id` the task that execution ran.
-`run_groups._failure_trials` links each failed child's trial by matching its stored attempt
+`run_group_failures.failure_trials` links each failed child's trial by matching its stored attempt
 message or exception detail to `last_error`, from one read of the attempts' text: the only
 trial when a job has one, none when several attempts disagree (never another attempt's log).
 The child read carries the stage and reason stored on the same job row as `last_error`

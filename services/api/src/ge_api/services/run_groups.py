@@ -9,13 +9,12 @@ import hashlib
 import json
 import re
 import unicodedata
-from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import PurePosixPath
-from typing import Any, NamedTuple, TypeIs, cast
+from typing import Any, TypeIs, cast
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -117,6 +116,11 @@ from ge_api.services.jobs import DraftRunSubject, judge_selectors_for_jobs
 from ge_api.services.retained_metrics import (
     combine_trial_summaries,
     retained_metrics_read,
+)
+from ge_api.services.run_group_failures import (
+    ChildJobState,
+    failed_execution,
+    failure_trials,
 )
 from ge_api.services.run_group_settlement import unsettled
 from ge_api.services.run_group_visibility import (
@@ -355,67 +359,6 @@ class RetainedJobProjection:
     harbor_evals: object
     retained_metrics: dict[str, Any] | None = None
     source_agent_job_id: UUID | None = None
-
-
-def _failed_execution(
-    states: Sequence[ChildJobState], jobs: Sequence[UUID]
-) -> tuple[ChildJobState, UUID] | None:
-    """The failed execution and its job at one index: error text first, then a
-    stored stage or reason; None if neither, and a cancelled sibling loses."""
-    failed = [i for i, state in enumerate(states) if state.status is RunStatus.FAILED]
-    index = next((i for i in failed if states[i].last_error is not None), None)
-    if index is None:
-        index = next(
-            (
-                i
-                for i in failed
-                if states[i].failure_stage is not None
-                or states[i].failure_reason is not None
-            ),
-            None,
-        )
-    return (states[index], jobs[index]) if index is not None else None
-
-
-async def _failure_trials(
-    session: AsyncSession, failures: Mapping[UUID, str]
-) -> dict[UUID, UUID]:
-    """Each failed job's evidence trial, from one read of the attempts' stored text."""
-    if not failures:
-        return {}
-    rows: dict[UUID, list[FailureTrialEvidence]] = defaultdict(list)
-    for job_id, trial_id, attempt_message, exception_type, exception_message in (
-        await session.execute(
-            sa.select(
-                Trial.job_id,
-                Trial.trial_id,
-                *failure_evidence_columns(),
-            )
-            .where(Trial.job_id.in_(list(failures)))
-            .order_by(Trial.job_id, Trial.started_at, Trial.trial_id)
-        )
-    ).tuples():
-        if job_id is not None:
-            rows[job_id].append(
-                FailureTrialEvidence(
-                    trial_id, attempt_message, exception_type, exception_message
-                )
-            )
-    return {
-        job_id: matched
-        for job_id, error in failures.items()
-        if (matched := _matching_failure_trial(rows.get(job_id, []), error)) is not None
-    }
-
-
-class ChildJobState(NamedTuple):
-    """One current execution of a child: its status, error and that error's trace."""
-
-    status: RunStatus
-    terminal_status: RunStatus | None
-    last_error: str | None
-    failure_stage: SandboxPhase | None
-    failure_reason: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2736,7 +2679,7 @@ async def _calculated_reads(
         )
         # The error, its own stage and reason, and the job they came from: one row.
         failed = (
-            _failed_execution(statuses, current) if child_status in _TERMINAL else None
+            failed_execution(statuses, current) if child_status in _TERMINAL else None
         )
         failed_state = failed[0] if failed is not None else None
         error_job_id = failed[1] if failed is not None else None
@@ -2862,7 +2805,7 @@ async def _calculated_reads(
         )
     # One indexed IN over the error jobs of the children this read already loaded;
     # a list row keeps its stored summary and reaches this only when one is missing.
-    failure_trials = await _failure_trials(
+    failure_trial_ids = await failure_trials(
         session,
         {
             item.error_job_id: item.read.error
@@ -2883,7 +2826,7 @@ async def _calculated_reads(
                             (group_id, item.read.task_id), []
                         ),
                         "failure_trial_id": (
-                            failure_trials.get(item.error_job_id)
+                            failure_trial_ids.get(item.error_job_id)
                             if item.error_job_id is not None
                             else None
                         ),
@@ -2910,7 +2853,7 @@ async def _calculated_reads(
         for group in groups
     }
     root_error_trials = {
-        group_id: failure_trials.get(child.error_job_id)
+        group_id: failure_trial_ids.get(child.error_job_id)
         for group_id, child in root_failures.items()
         if child is not None and child.error_job_id is not None
     }

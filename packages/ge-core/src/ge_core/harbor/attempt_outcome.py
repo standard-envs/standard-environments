@@ -696,6 +696,8 @@ def classify_grader_refusal(
         for leaf in leaves:
             reason = leaf.get(UNSCORED_KEY)
             if isinstance(reason, str) and reason.strip():
+                # No step prefix: a reward key may be a root dimension with `/` or a
+                # step with `:` and spaces, so free-form keys cannot name a step.
                 message = bounded_message(" ".join(reason.split()))
                 return AttemptFailure("verifier", VERIFIER_NOT_SCORED, message, True)
     return None

@@ -47,6 +47,16 @@ const REFERENCE_FAILURE_MARKS: readonly string[] = [
 export const REFERENCE_FAILURE_MEANING =
   "The task's own reference solution fails this check in this environment, so the grader cannot score any attempt: this is a task defect, not the agent's result. Fix the task's tests or environment, then grade the attempt again.";
 
+/** A grader's own refusal or error marker, wherever a prefix put it. */
+const GRADER_MARKER =
+  /\[[^\]\n]+\]\s+(?:NOT SCORED|HARD FAIL)\b|HARD FAIL\b/i;
+/** Quoted spans, dropped before the reference phrase is read on that line. */
+const QUOTED_SPAN =
+  /(?<!\w)'[^'\n]*'(?!\w)|"[^"\n]*"|‘[^’\n]*’|“[^”\n]*”|`[^`\n]*`/g;
+/** A refusal that explicitly says the reference failure was not confirmed. */
+const NEGATED_REFERENCE =
+  /\b(?:could not|cannot|can't|not)\s+(?:confirm|verify|establish)\b|\bno evidence\b|\bdid not fail\b/i;
+
 
 /** The reference-failure meaning when a grading phase reports *message*; null otherwise.
  * Review (2026-12-01), shown out of scope: the server stores no reference-failure
@@ -62,8 +72,24 @@ export function referenceFailureMeaning(
   // does the grader's own text say the task's reference failed.
   if (phase !== "grader" && phase !== "verifier") return null;
   if (reason !== "verifier_not_scored" || !message) return null;
-  const lowered = message.toLowerCase();
-  return REFERENCE_FAILURE_MARKS.some((mark) => lowered.includes(mark))
+  const graderLines = message
+    .split(/\r?\n/)
+    /** Drop quoted spans before a marker can match inside one. */
+    .map((line) => line.replace(QUOTED_SPAN, " ").trim())
+    /** The grader marker on this line, or null. */
+    .map((line) => GRADER_MARKER.exec(line))
+    /** Keep only lines the grader itself marked. */
+    .filter((marker): marker is RegExpExecArray => marker !== null)
+    /** The grader's text from its marker on. */
+    .map((marker) => marker.input.slice(marker.index).toLowerCase());
+  return graderLines.some((line) =>
+    REFERENCE_FAILURE_MARKS.some((mark) => {
+      const at = line.indexOf(mark);
+      const clause =
+        line.slice(0, at).split(/[;:]|because|\.(?:\s|$)/).pop() ?? "";
+      return at >= 0 && !NEGATED_REFERENCE.test(clause);
+    }),
+  )
     ? REFERENCE_FAILURE_MEANING
     : null;
 }

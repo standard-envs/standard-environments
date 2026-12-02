@@ -6,7 +6,7 @@ import {
   failureReasonSentence,
   referenceFailureMeaning,
 } from "@/data/failure-reasons";
-import { fetchTrialFileDownload } from "@/data/trial-stream";
+import { fetchTrialFileDownload, fetchTrialFiles } from "@/data/trial-stream";
 import { cn } from "@/lib/utils";
 
 /**
@@ -46,7 +46,7 @@ export function FailureTrace({
     .join(" · ");
   return (
     <div className={cn("grid gap-1", className)}>
-      <span className="section-label block">{heading}</span>
+      <span className="section-label block text-err">{heading}</span>
       {meaning ? (
         <p className="text-[11.5px] leading-relaxed text-muted">{meaning}</p>
       ) : null}
@@ -55,23 +55,51 @@ export function FailureTrace({
           {message}
         </pre>
       ) : null}
-      {stage === "grader" &&
-      reason === "verifier_not_scored" &&
-      trialId &&
-      canReadRunFolder ? (
+      {stage === "grader" && trialId && canReadRunFolder ? (
         <div>
           <Download
             label="Download verifier log"
             fetchFile={async () => {
+              /** Read the failed trial's verifier log, discovering a step folder. */
               // The run folder is job-relative: the trial's own directory prefixes it.
-              // A step-scoped failure keeps its log under `steps/<step>/verifier/`.
               const trial = await fetchApiTrial(trialId, devUserId);
               if (!trial.trial_name) throw new Error("no trial folder");
-              const step = /^step ([^:]+):/.exec(message ?? "")?.[1];
-              const path = step
-                ? `${trial.trial_name}/steps/${step}/verifier/test-stdout.txt`
-                : `${trial.trial_name}/verifier/test-stdout.txt`;
-              return fetchTrialFileDownload(trialId, path);
+              const root = `${trial.trial_name}/verifier/test-stdout.txt`;
+              try {
+                return await fetchTrialFileDownload(trialId, root);
+              } catch (error) {
+                const steps = await fetchTrialFiles(
+                  trialId,
+                  `${trial.trial_name}/steps`,
+                );
+                const stepsListed = await Promise.all(
+                  steps.directories.map(async (step) => ({
+                    step,
+                    listing: await fetchTrialFiles(trialId, step),
+                  })),
+                );
+                const verifierDirs = stepsListed.flatMap(({ listing }) =>
+                  listing.directories.filter((dir) => dir.endsWith("/verifier")),
+                );
+                const verifierListed = await Promise.all(
+                  verifierDirs.map(async (dir) => ({
+                    dir,
+                    listing: await fetchTrialFiles(trialId, dir),
+                  })),
+                );
+                const withStdout = verifierListed.filter(({ listing }) =>
+                  listing.files.some((file) =>
+                    file.path.endsWith("/test-stdout.txt"),
+                  ),
+                );
+                // One step's log is evidence; two cannot be attributed to this
+                // failure, so report the failed download rather than the wrong log.
+                if (withStdout.length !== 1) throw error;
+                return fetchTrialFileDownload(
+                  trialId,
+                  `${withStdout[0].dir}/test-stdout.txt`,
+                );
+              }
             }}
           />
         </div>

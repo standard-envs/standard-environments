@@ -133,6 +133,18 @@ describe("runQueryString", () => {
 });
 
 describe("fetchRuns", () => {
+  /** A matched failure trial id survives the wire-to-camel mapping. */
+  it("maps a matched failure trial id", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      page([runWire({ failure_trial_id: TRIAL_ID })]),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await fetchRuns({ status: "failed" });
+
+    expect(result?.items[0]?.failureTrialId).toBe(TRIAL_ID);
+  });
+
   it("maps the wire row to camel case", async () => {
     const fetchMock = vi.fn().mockResolvedValue(page([runWire()]));
     vi.stubGlobal("fetch", fetchMock);
@@ -162,7 +174,16 @@ describe("fetchRuns", () => {
       lastError: null,
       failureStage: null,
       failureReason: null,
+      failureTrialId: undefined,
       failureRetryable: null,
+      canRetryAgent: undefined,
+      continuation: undefined,
+      modelLoadSettings: undefined,
+      modelParallelSlots: undefined,
+      modelQuantization: undefined,
+      modelReasoning: undefined,
+      modelSampling: undefined,
+      skillOverlay: undefined,
       retryOfJobId: null,
       retryOfTrialId: null,
       replacedByJobId: null,

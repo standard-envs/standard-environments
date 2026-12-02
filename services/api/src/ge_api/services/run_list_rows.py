@@ -43,6 +43,7 @@ from ge_api.services.board_keys import (
 )
 from ge_api.services.dataset_reads import run_datasets
 from ge_api.services.human_review_results import launch_preferences, regrade_sources
+from ge_api.services.run_group_failures import failure_trials
 from ge_api.services.run_group_summaries import without_prose
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.run_visibility import (
@@ -871,6 +872,15 @@ async def calculate_runs(
     for fact in trials:
         if fact.job_id is not None:
             job_trials.setdefault(fact.job_id, []).append(fact.trial_id)
+    failure_matches = await failure_trials(
+        session,
+        {
+            row.job.job_id: row.job.last_error
+            for row in rows
+            if row.job.last_error is not None
+            and len(job_trials.get(row.job.job_id, ())) > 1
+        },
+    )
     reaches = {
         job_id: {k for k in keys[job_id] if k.startswith(_REACH)} | shares(job_id)
         for job_id in listed
@@ -963,6 +973,8 @@ async def calculate_runs(
                         redirect.model_dump(mode="json") if redirect else None
                     )
         read = run_public_read(row).model_dump(mode="json")
+        matched = failure_matches.get(row.job.job_id)
+        read["failure_trial_id"] = str(matched) if matched is not None else None
         # Review finding (outcomes in `row` grow every Runs page sync) shown invalid: a
         # production run held at most 5 trials on 2026-11-30 (p99 3), so a row grows by
         # about a kilobyte at most; the zero-display-sync note records the count.
