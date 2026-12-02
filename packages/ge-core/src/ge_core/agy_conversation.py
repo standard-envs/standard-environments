@@ -256,8 +256,12 @@ class AgyConversation:
                 }
             )
         )
-        for path in (runtime / "conversations").glob("*.db"):
-            with path.open("rb") as checkpoint:
+        conversations = runtime / "conversations"
+        for path in conversations.glob("*.db"):
+            checkpoint = open_plain_file(conversations, path)
+            if checkpoint is None:
+                continue
+            with checkpoint:
                 native = checkpoint.read(16) == b"SQLite format 3\x00"
             if not native:
                 restore_database(path)

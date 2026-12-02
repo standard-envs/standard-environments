@@ -4,6 +4,7 @@ the image runs this as a script (`install`, `check`) before ge-core is installed
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import os
@@ -755,6 +756,20 @@ def plain_file(root: Path, path: Path) -> bool:
 
 #: Captured once at import time so tests wrapping `os.open` still see dir_fd support.
 _SUPPORTS_DIR_FD = os.open in os.supports_dir_fd
+#: Errnos meaning absent, symlink, or non-regular (operational errors propagate).
+_NON_PLAIN_ERRNOS = frozenset(
+    code
+    for name in (
+        "ENOENT",
+        "ELOOP",
+        "ENOTDIR",
+        "EISDIR",
+        "ENXIO",
+        "EMLINK",
+        "EOPNOTSUPP",
+    )
+    if (code := getattr(errno, name, None)) is not None
+)
 
 
 def open_plain_file(root: Path, path: Path) -> IO[bytes] | None:
@@ -792,8 +807,10 @@ def open_plain_file(root: Path, path: Path) -> IO[bytes] | None:
         stream = os.fdopen(leaf_fd, "rb")
         leaf_fd = -1
         return stream
-    except OSError:
-        return None
+    except OSError as exc:
+        if exc.errno in _NON_PLAIN_ERRNOS:
+            return None
+        raise
     finally:
         if leaf_fd >= 0:
             os.close(leaf_fd)
@@ -805,11 +822,11 @@ def read_plain_bytes(
     root: Path, path: Path, *, max_bytes: int | None = None
 ) -> bytes | None:
     """Read regular *path* under *root* through one `open_plain_file` descriptor;
-    None when absent, a link, non-regular, or larger than *max_bytes*."""
-    stream = open_plain_file(root, path)
-    if stream is None:
-        return None
+    None when absent, a link, non-regular, unreadable, or larger than *max_bytes*."""
     try:
+        stream = open_plain_file(root, path)
+        if stream is None:
+            return None
         with stream:
             if max_bytes is not None:
                 if os.fstat(stream.fileno()).st_size > max_bytes:

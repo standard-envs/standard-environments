@@ -585,12 +585,15 @@ def _trace_files(
         )
     files: list[tuple[str, Path, tuple[int, int]]] = []
     for root, name, path in candidates:
-        stream = open_plain_file(root, path)
-        if stream is None:
+        try:
+            stream = open_plain_file(root, path)
+            if stream is None:
+                continue
+            with stream:
+                info = os.fstat(stream.fileno())
+        except OSError:
             continue
-        with stream:
-            info = os.fstat(stream.fileno())
-            files.append((name, path, (info.st_dev, info.st_ino)))
+        files.append((name, path, (info.st_dev, info.st_ino)))
     return files
 
 
@@ -794,10 +797,10 @@ def _link_siblings(trace: Path, run: PluginRun, logs: Path) -> None:
     """
     for name in run.harbor_siblings:
         sibling = trace.parent / name
-        stream = open_plain_file(trace.parent, sibling)
-        if stream is None:
-            continue
         try:
+            stream = open_plain_file(trace.parent, sibling)
+            if stream is None:
+                continue
             with stream:
                 data = atif_bytes_from_stream(stream)
         except (AtifLimitExceeded, ValueError, OSError) as exc:

@@ -3764,3 +3764,31 @@ def test_report_prompt_and_trace_readers_refuse_fifos_and_linked_parents(
 
     traces = _trace_files(home, logs, ("linked/*",))
     assert [name for name, _, _ in traces] == ["cli/stdout.log"]
+
+
+def test_report_files_propagates_operational_open_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Operational open errors like EACCES/EMFILE fail report publication instead of
+    silently omitting a recorded file."""
+    import errno
+    from types import SimpleNamespace
+
+    from ge_core.plugin_exec import _report_files
+
+    found = SimpleNamespace(records=lambda rel: rel == "SUMMARY.md")
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "SUMMARY.md").write_text("clean report\n", encoding="utf-8")
+    real_open = os.open
+
+    def fail_emfile(path, flags, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        """Simulate an operational EMFILE failure when opening the recorded report."""
+        if str(path) == "SUMMARY.md" and "dir_fd" in kwargs:
+            raise OSError(errno.EMFILE, "too many open files")
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", fail_emfile)
+    with pytest.raises(OSError) as exc_info:
+        _report_files(found, out)  # type: ignore[arg-type]
+    assert exc_info.value.errno == errno.EMFILE
