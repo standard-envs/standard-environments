@@ -1078,7 +1078,6 @@ async def skip_unscored(
             await _dequeue(session, ids)
             # A skipped parent can hold only a returned fork's runs, so it marks too.
             await mark_round_registry(session, skipped)
-            await refresh_publication_run_counts(session, families=skipped)
             # Review (#1830, pass these rows' jobs) does not hold: `unscored_families`
             # takes only families whose rows are all job-less task changes and that hold
             # no trial or job, so no account's run is behind this family-wide mark.
@@ -1086,6 +1085,8 @@ async def skip_unscored(
                 request_rebuilds(session, owners, cause="score_data")
             # A family whose last trial went keeps no totals; a fork's parent refills.
             await store_task_totals(session, owners, skipped)
+            # Recount after owner locks are taken inside `mark_family_boards`.
+            await refresh_publication_run_counts(session, families=skipped)
             # As the drain does, the skipped task changes follow their carried tiles.
             await follow_queued_jobs(session, (), families=skipped)
     except LockOrderError:
@@ -1533,7 +1534,6 @@ async def _mark_skipped(
         """Dequeue the rows, then mark the datasets and boards of their families."""
         await _dequeue(session, ids)
         await mark_round_registry(session, set(skipped))
-        await refresh_publication_run_counts(session, families=set(skipped))
         # Review (#1830, pass these rows' jobs) does not hold: `unscored_families` takes
         # only families whose rows are all job-less task changes and that hold no trial
         # or job, so no account's run is behind this family-wide mark.
@@ -1541,6 +1541,8 @@ async def _mark_skipped(
             request_rebuilds(session, owners, cause="score_data")
         # A family whose last trial went keeps no totals; a fork's parent refills.
         await store_task_totals(session, owners, set(skipped))
+        # Recount after owner locks are taken inside `mark_family_boards`.
+        await refresh_publication_run_counts(session, families=set(skipped))
 
     error = await _isolated(session, work)
     if error is not None:
@@ -1863,8 +1865,8 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
 
     async with sessions() as session:
         await mark_every_round_registry(session)
-        await refresh_all_publication_run_counts(session)
         await session.commit()
+    await refresh_all_publication_run_counts(sessions)
     # Boards stored before pages, pages stored before attempt times or roundless usage,
     # and setups saved before they were stored are each marked once, no score change.
     from ge_api.services.analyze_stats import (

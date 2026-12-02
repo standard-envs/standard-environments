@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
@@ -159,7 +159,19 @@ async def refresh_publication_run_counts(
             .join(fork, fork.task_id == TaskRunReturn.fork_task_id)
             .where(in_arrays((fork.org, fork.name), orgs, names))
         )
-        found = await session.scalars(sa.union(direct, via_fork))
+        via_returned_child = (
+            sa.select(CanonicalDatasetTask.dataset_id)
+            .join(fork, fork.task_id == CanonicalDatasetTask.task_id)
+            .join(TaskRunReturn, TaskRunReturn.fork_task_id == fork.task_id)
+            .where(
+                in_arrays(
+                    (TaskRunReturn.parent_org, TaskRunReturn.parent_name),
+                    orgs,
+                    names,
+                )
+            )
+        )
+        found = await session.scalars(sa.union(direct, via_fork, via_returned_child))
         target_ids.update(found.all())
     if not target_ids:
         return 0
@@ -182,15 +194,48 @@ async def refresh_publication_run_counts(
     return await _write_locked_counts(session, locked)
 
 
-async def refresh_all_publication_run_counts(session: AsyncSession) -> int:
-    """Reconcile every publication's stored counts once at process startup."""
-    locked = list(
-        (
-            await session.scalars(
-                sa.select(CanonicalDatasetPublication.dataset_id)
-                .order_by(CanonicalDatasetPublication.dataset_id.asc())
-                .with_for_update()
+async def refresh_all_publication_run_counts(
+    sessions: async_sessionmaker[AsyncSession],
+) -> int:
+    """Reconcile drifted publication counts once at startup, one publication per tx."""
+    async with sessions() as session:
+        # Coalesce simultaneous worker restarts so only one worker scans at boot.
+        acquired = await session.scalar(
+            sa.select(
+                sa.func.pg_try_advisory_xact_lock(
+                    sa.func.hashtext("ge.publication_ranking.startup")
+                )
             )
-        ).all()
-    )
-    return await _write_locked_counts(session, locked)
+        )
+        if not acquired:
+            return 0
+        counts = publication_shared_counts_select().subquery("recounted_publications")
+        pub = CanonicalDatasetPublication
+        drifted = list(
+            (
+                await session.scalars(
+                    sa.select(pub.dataset_id)
+                    .outerjoin(counts, counts.c.dataset_id == pub.dataset_id)
+                    .where(
+                        sa.or_(
+                            pub.signed_in_scored_run_count.is_distinct_from(
+                                sa.func.coalesce(counts.c.signed_in_count, 0)
+                            ),
+                            pub.public_scored_run_count.is_distinct_from(
+                                sa.func.coalesce(counts.c.public_count, 0)
+                            ),
+                        )
+                    )
+                    .order_by(pub.dataset_id.asc())
+                )
+            ).all()
+        )
+    # Reconcile one publication per transaction so startup never holds multi-row locks.
+    updated = 0
+    for dataset_id in drifted:
+        async with sessions() as session:
+            updated += await refresh_publication_run_counts(
+                session, dataset_ids=[dataset_id]
+            )
+            await session.commit()
+    return updated

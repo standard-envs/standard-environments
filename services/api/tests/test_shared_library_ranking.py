@@ -119,8 +119,11 @@ def test_shared_recount_sql_scopes_to_targets_and_computes_both_audiences() -> N
     )
     sql = _compile(stmt)
 
-    # Scopes to target datasets and joins matched tasks directly to JobSubmission.
+    # Scopes to target datasets, enforces pinned_version_of, and joins JobSubmission.
     assert "canonical_dataset_tasks.dataset_id = ANY" in sql
+    assert ".org = ran.org" in sql
+    assert ".name = ran.name" in sql
+    assert ".version >= ran.version" in sql
     assert (
         "JOIN job_submissions ON job_submissions.task_id = ranked_target_tasks.task_id"
         in sql
@@ -272,10 +275,12 @@ async def test_refresh_publication_run_counts_locks_only_affected_rows_in_order(
     )
     assert updated == 2
 
-    # 1. Family lookup binds arrays (never expanded tuple IN) across members and forks.
+    # 1. Family lookup binds arrays across direct, fork-parent, and pinned-fork arms.
     resolve_sql = _compile(session.scalars.await_args_list[0].args[0])
     assert CanonicalDatasetTask.__tablename__ in resolve_sql
     assert TaskRunReturn.__tablename__ in resolve_sql
+    assert "task_run_returns.parent_org" in resolve_sql
+    assert "task_run_returns.parent_name" in resolve_sql
     assert "unnest(" in resolve_sql
 
     # 2. FOR UPDATE locks ONLY the affected publication rows in deterministic order.
@@ -313,25 +318,72 @@ async def test_refresh_publication_run_counts_noops_when_no_publications_match()
 
 
 @pytest.mark.asyncio
-async def test_refresh_all_publication_run_counts_reconciles_every_publication() -> (
-    None
-):
-    """Startup reconciliation locks all publications in order and updates diffs."""
+async def test_refresh_all_publication_run_counts_reconciles_drifted_per_tx(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Startup pass coalesces with advisory lock, scans lock-free, fixes one per tx."""
+    from contextlib import asynccontextmanager
+
     d1, d2 = sorted((uuid4(), uuid4()))
-    session = Mock()
-    session.scalars = AsyncMock(return_value=_Rows([d1, d2]))
-    session.execute = AsyncMock(
-        side_effect=[_Rows([(d1, 4, 2)]), _Rows([], rowcount=1)]
+    scan_session = Mock()
+    scan_session.scalar = AsyncMock(return_value=True)
+    scan_session.scalars = AsyncMock(return_value=_Rows([d1, d2]))
+
+    tx_sessions: list[Mock] = []
+    calls: list[list[UUID]] = []
+
+    async def fake_refresh(_session, *, dataset_ids=()):
+        """Record per-publication refresh calls in separate transactions."""
+        calls.append(list(dataset_ids))
+        return 1
+
+    monkeypatch.setattr(
+        publication_ranking, "refresh_publication_run_counts", fake_refresh
     )
 
-    assert await publication_ranking.refresh_all_publication_run_counts(session) == 1
-    lock_sql = _compile(session.scalars.await_args.args[0])
-    assert "ORDER BY canonical_dataset_publications.dataset_id" in lock_sql
-    assert "FOR UPDATE" in lock_sql
-    compiled_update = (
-        session.execute.await_args_list[1].args[0].compile(dialect=postgresql.dialect())
+    session_iter = iter([scan_session])
+
+    @asynccontextmanager
+    async def sessions():
+        """Yield the scan session first, then one fresh session per drifted dataset."""
+        try:
+            yield next(session_iter)
+        except StopIteration:
+            s = Mock()
+            s.commit = AsyncMock()
+            tx_sessions.append(s)
+            yield s
+
+    updated = await publication_ranking.refresh_all_publication_run_counts(
+        sessions  # type: ignore[arg-type]
     )
-    assert list(compiled_update.params.values()) == [d1, 4, 2, d2, 0, 0]
+    assert updated == 2
+    assert calls == [[d1], [d2]]
+    assert len(tx_sessions) == 2
+    assert all(s.commit.await_count == 1 for s in tx_sessions)
+    advisory_sql = _compile(scan_session.scalar.await_args.args[0])
+    assert "pg_try_advisory_xact_lock" in advisory_sql
+    drift_sql = _compile(scan_session.scalars.await_args.args[0])
+    assert "FOR UPDATE" not in drift_sql
+    assert "IS DISTINCT FROM" in drift_sql
+
+    # When another worker already holds the startup advisory lock, skip immediately.
+    busy_session = Mock()
+    busy_session.scalar = AsyncMock(return_value=False)
+    busy_session.scalars = AsyncMock()
+
+    @asynccontextmanager
+    async def busy_sessions():
+        """Yield a session that fails to acquire the non-blocking advisory lock."""
+        yield busy_session
+
+    assert (
+        await publication_ranking.refresh_all_publication_run_counts(
+            busy_sessions  # type: ignore[arg-type]
+        )
+        == 0
+    )
+    busy_session.scalars.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -596,6 +648,7 @@ def test_publication_triggers_and_backfill_sql_match_contract() -> None:
     assert "FILTER (WHERE is_public)::bigint AS public_count" in shared_mig
     assert "coalesce(c.signed_in_count, 0)" in shared_mig
     assert "coalesce(c.public_count, 0)" in shared_mig
+    assert "await lock_families(" in publish_src
     assert (
         "refresh_publication_run_counts(session, dataset_ids=[dataset.dataset_id])"
         in publish_src
