@@ -162,6 +162,22 @@ def test_a_fold_returns_every_live_evidence_column_a_reader_reads():
     assert "task_key" not in folded.c
 
 
+def test_a_root_is_kept_once_per_slot_family():
+    """A returned fork's trial fills its own and its parent's slot (`run_family`), so a
+    whole read keeps its root in each family, as a family-narrowed rewrite does."""
+    sql = str(
+        leaderboard_totals.totals_select(_evidence(_rows()), STORED).compile(
+            dialect=postgresql.dialect()
+        )
+    )
+    kept = re.search(
+        r"totals_root_ranked_samples AS\s*\(.*?PARTITION BY (.*?) ORDER", sql, re.S
+    )
+
+    assert kept is not None
+    assert "task_key" in kept.group(1)
+
+
 async def test_a_deleted_benchmark_takes_its_totals_in_its_own_commit(monkeypatch):
     """With no foreign key on totals, the benchmark's commit removes its rows, and its
     owner lock then waits out a drain that wrote some unseen, whose rows go after."""

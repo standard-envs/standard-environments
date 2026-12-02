@@ -143,12 +143,9 @@ def totals_select(evidence: sa.CTE, owner: Owner) -> sa.Select[Any]:
         sa.literal(0).label("match_order"),
     ).cte("totals_samples")
     keys = ("round_pool", "config_digest", "task_key")
-    # Review finding (#3118, partition by task_key too) does not hold: a root is one run
-    # and its regrades, all of one task, so it sits in one slot family; `score_samples`
-    # partitions the same way, and the totals keep what it keeps.
-    kept = kept_samples(
-        samples, samples.c.round_pool, samples.c.config_digest, name="totals_root"
-    )
+    # A returned fork's trial fills its own and its parent's slot (`run_family`), so a
+    # root is kept per family, as a family-narrowed rewrite keeps it.
+    kept = kept_samples(samples, *(samples.c[key] for key in keys), name="totals_root")
     counted = (
         sa.select(
             *(kept.c[key] for key in keys),

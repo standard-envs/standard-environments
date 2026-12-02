@@ -912,8 +912,10 @@ the owner's scope), round pool, configuration digest and task family (`task_key`
 `root_agent_job_ids`, `root_finished_at`), the slot task (`task_ids`), the task that ran and
 its family, version and digest (`ran_task_ids`, `task_orgs`, `family_names`,
 `executed_versions`, `task_digests`, `task_names`), `job_ids` and `judges`. An attempt is
-kept as the leaderboards keep it: the earliest of each run root by `(sample_rank,
-match_order)` (`leaderboard_scoring.kept_samples`, which `score_samples` uses too).
+kept as `leaderboard_scoring.kept_samples` keeps it, the earliest of each run root by
+`(sample_rank, match_order)`, but in each slot family: a returned fork's trial fills its own
+and its parent's slot (`run_visibility.run_family`), and a whole-owner read keeps what a
+family-narrowed rewrite keeps.
 
 `leaderboard_totals.stored_evidence` folds rows back into the attempts they hold, renumbered
 in sample order (trial id breaks a tie, which the live order leaves open), with every
