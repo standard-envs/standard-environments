@@ -11,6 +11,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -364,6 +365,30 @@ def test_a_read_through_a_symlink_is_refused(
         f"infra/app/reads.tf:2 reads infra/app/{read} through a symlink, which the"
         " pre-push selection does not follow"
     ]
+
+
+@pytest.mark.parametrize(
+    ("link", "target", "yields"),
+    [("infra/app/conf/a.sh", "shared/a.sh", 1), ("infra/app/conf", "shared", 0)],
+    ids=["link-inside", "linked-read"],
+)
+def test_the_link_check_stops_at_the_first_link(
+    tmp_path: Path, link: str, target: str, yields: int
+) -> None:
+    """The check stops at the first link it meets: a linked read never starts the walk
+    of its target, and a link inside a folder ends the walk there."""
+    _write(tmp_path, {"shared/a.sh": ""})
+    (tmp_path / link).parent.mkdir(parents=True, exist_ok=True)
+    os.symlink(tmp_path / target, tmp_path / link)
+
+    def walk(self: Path, pattern: str) -> Iterator[Path]:
+        """Yield the link *yields* times, then fail: walking further is the bug."""
+        for _ in range(yields):
+            yield tmp_path / link
+        raise AssertionError(f"walked {self} past the first link")
+
+    with patch.object(Path, "rglob", walk):
+        assert _roots()._through_link(tmp_path, "infra/app/conf")
 
 
 def test_a_read_inside_a_template_is_refused(tmp_path: Path) -> None:

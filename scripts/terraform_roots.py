@@ -10,6 +10,7 @@ import re
 import sys
 import tomllib
 from collections.abc import Iterator
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -156,12 +157,9 @@ def _evaluated(path: Path, text: str) -> Iterator[tuple[int, str, bool]]:
 def _through_link(repo: Path, read: str) -> bool:
     """Whether *read*, a file below it or a folder on its path is a symlink. The
     selection matches changed paths at or below *read*, so it misses the target's."""
-    parts = Path(read).parents
+    on_path = (repo / read, *(repo / part for part in Path(read).parents[:-1]))
     below = (repo / read).rglob("*") if (repo / read).is_dir() else ()
-    return any(
-        path.is_symlink()
-        for path in (repo / read, *(repo / part for part in parts[:-1]), *below)
-    )
+    return any(path.is_symlink() for path in chain(on_path, below))
 
 
 def _template_reads(repo: Path, template: str) -> Iterator[tuple[str, None]]:
