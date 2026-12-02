@@ -12,7 +12,7 @@ const replica = vi.hoisted(() => ({
   state: undefined as ZeroPeopleState[] | undefined,
 }));
 
-vi.mock("@/lib/zero-reads", async (importOriginal) => ({
+vi.mock("@/lib/zero-reads", /** Keep the real pickers and replace the three People views. */ async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
   useZeroPeopleAccounts: () => replica.accounts,
   useZeroPeopleInvitations: () => replica.invitations,
@@ -21,7 +21,7 @@ vi.mock("@/lib/zero-reads", async (importOriginal) => ({
 
 import { clearPendingWrites, pendingWrites } from "@/lib/pending-writes";
 
-import { INVITE_WRITES, useChangeInvitation, useInvitations, usePeople, useSetPersonRole } from "./people-hooks";
+import { INVITE_WRITES, PEOPLE_WRITES, useChangeInvitation, useInvitations, usePeople, useSendInvitation, useSetPersonRole } from "./people-hooks";
 
 const NOW = Date.parse("2026-12-02T00:00:00Z");
 
@@ -48,16 +48,28 @@ function wrapper({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }
 
-beforeEach(() => {
+beforeEach(/** Clear the replica before one People hook test. */ () => {
   replica.accounts = undefined;
   replica.invitations = undefined;
   replica.state = undefined;
   vi.unstubAllGlobals();
 });
 
-afterEach(() => {
+afterEach(/** Drop pending writes and restore real timers. */ () => {
   clearPendingWrites();
   vi.useRealTimers();
+});
+
+it("treats a completed empty invitation list as the owner's answer", () => {
+  replica.accounts = [ACCOUNT];
+  replica.invitations = [];
+  replica.state = [state(Date.now())];
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  const { result } = renderHook(() => useInvitations(), { wrapper });
+  expect(result.current.data).toEqual([]);
+  expect(result.current.isSuccess).toBe(true);
+  expect(fetchMock).not.toHaveBeenCalled();
 });
 
 it("shows the owner's accounts, invitations and deletion sync without a REST read", () => {
@@ -157,6 +169,172 @@ it("drops a revoked invitation from the held replica", async () => {
   replica.invitations = [];
   rerender();
   await waitFor(() => expect(pendingWrites(INVITE_WRITES)).toEqual([]));
+});
+
+it("marks a configured deletion sync that has never run as stale", () => {
+  replica.accounts = [ACCOUNT];
+  replica.state = [{ ...state(NOW), checkedAt: null, invitationsAt: null }];
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  const { result } = renderHook(() => usePeople(), { wrapper });
+  expect(result.current.data?.deletionSync?.checkedAt).toBeNull();
+  expect(result.current.data?.deletionSync?.stale).toBe(true);
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it("reads invitations from REST when the directory is not configured", async () => {
+  replica.accounts = [ACCOUNT];
+  replica.invitations = [INVITE];
+  replica.state = [{ ...state(NOW), configured: false }];
+  const fetchMock = vi.fn(async () => Response.json([]));
+  vi.stubGlobal("fetch", fetchMock);
+  const { result } = renderHook(() => useInvitations(), { wrapper });
+  await waitFor(() => expect(result.current.data).toEqual([]));
+  expect(fetchMock).toHaveBeenCalled();
+});
+
+it("drops the role overlay once the replica shows the stored role", async () => {
+  replica.accounts = [{ ...ACCOUNT, userId: "user_dev", role: "contributor" }];
+  replica.state = [state(Date.now())];
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+    expect(init?.method).toBe("PUT");
+    return Response.json({
+      user_id: "user_dev", display_name: "Owner", email: "owner@example.com",
+      github_username: null, linkedin_url: null, website_url: null,
+      role: "dev", is_active: true, created_at: new Date(NOW).toISOString(), has_identity: true,
+    });
+  }));
+  const { result, rerender } = renderHook(() => ({ people: usePeople(), role: useSetPersonRole() }), { wrapper });
+  await act(async () => {
+    await result.current.role.mutateAsync({ userId: "user_dev", role: "dev" });
+  });
+  expect(result.current.people.data?.people[0]?.role).toBe("dev");
+  replica.accounts = [{ ...ACCOUNT, userId: "user_dev", role: "dev" }];
+  rerender();
+  await waitFor(() => expect(pendingWrites(PEOPLE_WRITES)).toEqual([]));
+  expect(result.current.people.data?.people[0]?.role).toBe("dev");
+});
+
+it("shows a sent invitation until the replica lists it", async () => {
+  replica.accounts = [ACCOUNT];
+  replica.invitations = [];
+  replica.state = [state(Date.now())];
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+    expect(init?.method).toBe("POST");
+    return Response.json({
+      id: "invitation_sent", email: "new@example.com", state: "pending",
+      expires_at: new Date(NOW).toISOString(), created_at: new Date(NOW).toISOString(),
+    });
+  }));
+  const { result, rerender } = renderHook(
+    () => ({ invitations: useInvitations(), send: useSendInvitation() }),
+    { wrapper },
+  );
+  expect(result.current.invitations.data).toEqual([]);
+  await act(async () => {
+    await result.current.send.mutateAsync("new@example.com");
+  });
+  expect(result.current.invitations.data?.[0]?.email).toBe("new@example.com");
+  replica.invitations = [{ ...INVITE, invitationId: "invitation_sent", email: "new@example.com" }];
+  rerender();
+  await waitFor(() => expect(pendingWrites(INVITE_WRITES)).toEqual([]));
+});
+
+it("shows a resent invitation until the replica stores its expiry", async () => {
+  const later = new Date(NOW + 86_400_000).toISOString();
+  replica.accounts = [ACCOUNT];
+  replica.invitations = [INVITE];
+  replica.state = [state(Date.now())];
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+    expect(init?.method).toBe("POST");
+    return Response.json({
+      id: INVITE.invitationId, email: INVITE.email, state: "pending",
+      expires_at: later, created_at: new Date(NOW).toISOString(),
+    });
+  }));
+  const { result, rerender } = renderHook(
+    () => ({ invitations: useInvitations(), change: useChangeInvitation() }),
+    { wrapper },
+  );
+  await act(async () => {
+    await result.current.change.mutateAsync({ id: INVITE.invitationId, action: "resend" });
+  });
+  expect(result.current.invitations.data?.[0]?.expiresAt).toBe(later);
+  replica.invitations = [{ ...INVITE, expiresAt: Date.parse(later) }];
+  rerender();
+  await waitFor(() => expect(pendingWrites(INVITE_WRITES)).toEqual([]));
+});
+
+it("leaves an expired resend when a later replica expiry is the answer", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+  const sent = new Date(NOW + 86_400_000).toISOString();
+  const later = new Date(NOW + 2 * 86_400_000).toISOString();
+  replica.accounts = [ACCOUNT];
+  replica.invitations = [INVITE];
+  replica.state = [state(NOW)];
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      return Response.json({
+        id: INVITE.invitationId, email: INVITE.email, state: "pending",
+        expires_at: sent, created_at: new Date(NOW).toISOString(),
+      });
+    }
+    return Response.json([{
+      id: INVITE.invitationId, email: INVITE.email, state: "pending",
+      expires_at: new Date(NOW).toISOString(), created_at: new Date(NOW).toISOString(),
+    }]);
+  }));
+  const { result, rerender } = renderHook(
+    () => ({ invitations: useInvitations(), change: useChangeInvitation() }),
+    { wrapper },
+  );
+  await act(async () => {
+    await result.current.change.mutateAsync({ id: INVITE.invitationId, action: "resend" });
+  });
+  expect(result.current.invitations.data?.[0]?.expiresAt).toBe(sent);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10_000);
+  });
+  replica.invitations = [{ ...INVITE, expiresAt: Date.parse(later) }];
+  rerender();
+  expect(result.current.invitations.data?.[0]?.expiresAt).toBe(later);
+});
+
+it("leaves an expired role write when a later replica role is the answer", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+  replica.accounts = [{ ...ACCOUNT, userId: "user_dev", role: "contributor" }];
+  replica.state = [state(NOW)];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "PUT") {
+      return Response.json({
+        user_id: "user_dev", display_name: "Owner", email: "owner@example.com",
+        github_username: null, linkedin_url: null, website_url: null,
+        role: "dev", is_active: true, created_at: new Date(NOW).toISOString(), has_identity: true,
+      });
+    }
+    return Response.json({
+      people: [{
+        user_id: "user_dev", display_name: "Owner", email: "owner@example.com",
+        github_username: null, linkedin_url: null, website_url: null,
+        role: "contributor", is_active: true, created_at: new Date(NOW).toISOString(), has_identity: true,
+      }],
+      deletion_sync: { checked_at: new Date(NOW).toISOString(), interval_seconds: 10, stale: false },
+    });
+  }));
+  const { result, rerender } = renderHook(() => ({ people: usePeople(), role: useSetPersonRole() }), { wrapper });
+  await act(async () => {
+    await result.current.role.mutateAsync({ userId: "user_dev", role: "dev" });
+  });
+  expect(result.current.people.data?.people[0]?.role).toBe("dev");
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10_000);
+  });
+  expect(result.current.people.data?.people[0]?.role).toBe("contributor");
+  replica.accounts = [{ ...ACCOUNT, userId: "user_dev", role: "admin" }];
+  rerender();
+  expect(result.current.people.data?.people[0]?.role).toBe("admin");
 });
 
 it("reads REST when the replica has no answer", async () => {

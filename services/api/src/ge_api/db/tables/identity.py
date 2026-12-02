@@ -173,6 +173,8 @@ class PeopleDirectoryState(Base):
     configured: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
     invitations_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     invitation_epoch: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0)
+    snapshot_issued: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0)
+    snapshot_stored: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0)
     owner_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
 
 

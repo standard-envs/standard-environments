@@ -1,0 +1,60 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent8"
+  at: "2026-12-02T13:22:38.931662Z"
+  kind: reread
+  status: pass
+  method: "Read the People snapshot sentence against begin_invitation_snapshot and store_directory_state: a later token is kept and checked_at does not move backward. The rest of each note was not re-read."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "agent8"
+  at: "2026-12-02T13:22:38.931662Z"
+  kind: reread
+  status: pass
+  method: "Read the People snapshot sentence against begin_invitation_snapshot and store_directory_state: a later token is kept and checked_at does not move backward. The rest of each note was not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "agent8"
+  at: "2026-12-02T13:22:40.411048Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for people_directory, snapshot_issued, has_identity and the People invitation list. No claim names the snapshot token, the checked_at order, or the user-row has_identity write. Not re-read otherwise."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent8"
+  at: "2026-12-02T13:22:40.411048Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for people_directory, snapshot_issued, has_identity and the People invitation list. No claim names the snapshot token, the checked_at order, or the user-row has_identity write. Not re-read otherwise."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "agent8"
+  at: "2026-12-02T13:22:40.411048Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for people_directory, snapshot_issued, has_identity and the People invitation list. No claim names the snapshot token, the checked_at order, or the user-row has_identity write. Not re-read otherwise."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent8"
+  at: "2026-12-02T13:22:40.411048Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for people_directory, snapshot_issued, has_identity and the People invitation list. No claim names the snapshot token, the checked_at order, or the user-row has_identity write. Not re-read otherwise."
+- note: "okf/architectures/live-events.md"
+  by: "agent8"
+  at: "2026-12-02T13:22:40.411048Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for people_directory, snapshot_issued, has_identity and the People invitation list. No claim names the snapshot token, the checked_at order, or the user-row has_identity write. Not re-read otherwise."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent8"
+  at: "2026-12-02T13:23:28.007784Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for people_directory, invitation, and has_identity. The People sentence names the three tables and audience:owner. It does not name snapshot tokens, checked_at order, or the user-row has_identity write. Not re-read otherwise."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent8"
+  at: "2026-12-02T14:46:25.984053Z"
+  kind: reread
+  status: pass
+  method: "Read the new STA-256 sentences against useInvitations and 20261202_people_snapshot_order.py: an unconfigured directory stays on REST, and a seed with checked_at null is stored unconfigured. The snapshot-token and checked_at sentences still match begin_invitation_snapshot and store_directory_state. The rest of each note was not re-read."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "agent8"
+  at: "2026-12-02T14:46:25.984053Z"
+  kind: reread
+  status: pass
+  method: "Read the new STA-256 sentences against useInvitations and 20261202_people_snapshot_order.py: an unconfigured directory stays on REST, and a seed with checked_at null is stored unconfigured. The snapshot-token and checked_at sentences still match begin_invitation_snapshot and store_directory_state. The rest of each note was not re-read."
