@@ -235,6 +235,20 @@ it("names a reference failure only when a grading phase's line does", () => {
     ).toBe(REFERENCE_FAILURE_MEANING);
     expect(
       referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed in the environment, but it passes now",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBeNull();
+    expect(
+      referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed in this environment",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBe(REFERENCE_FAILURE_MEANING);
+    expect(
+      referenceFailureMeaning(
         "[grade] HARD FAIL: the reference solution failed in this environment, but it passes now",
         "verifier",
         "verifier_not_scored",

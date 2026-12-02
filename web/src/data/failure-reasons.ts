@@ -113,9 +113,11 @@ export function referenceFailureMeaning(
       const currentEnvironment = /in (?:this|the) environment/i.test(
         clause + failurePart,
       );
+      const qualifierClause =
+        /\b(?:but|however)\b([^.;]*)/i.exec(after)?.[1] ?? "";
       const otherEnvironment =
         /\b(?:under|on|with|in)\b\s+(?!(?:this|the current|the same)\b)[^.;]*\b(?:python|version|platform|environment)\b/i.test(
-          after,
+          qualifierClause,
         );
       const qualified =
         qualifiesAfter(after) && !(currentEnvironment && otherEnvironment);
