@@ -22,7 +22,8 @@ END_LABEL = {"ready": "triage/pr", "no_change": "triage/no-action", "needs_you":
 #: Folders `goal.md` says no change may touch.
 PROTECTED = (".github/workflows/", "packages/plugins/code-review/")
 #: Attestation files (repo OKF rule 2); a pull request's own has a hash in its name, so no case can list it.
-#: The changed-file list gives names only, so an edit to another pull request's attestation passes too.
+#: Review finding shown invalid: the check reads which files changed, so another pull request's stamp passes too;
+#: only the patch tells an added stamp from an edited one, and this check holds the notes, not the stamps.
 ATTESTATION = "okf/attestations/*.yaml"
 #: Codex's account and the marker of its summary card, as `src/graph/scripts/codex_review_watch.sh` reads them.
 CODEX, SUMMARY = "chatgpt-codex-connector", "codex-pull-request-review-summary"
@@ -118,7 +119,7 @@ def _under_tests(path: str) -> bool:
 
 def _is_note(path: str, notes: list[str]) -> bool:
     """Whether a changed path is a note the case names or an attestation file; `*` stays within one folder."""
-    # Review finding shown invalid: STA-240 accepts only the notes a case names, so a note a fix also updates
+    # Review finding shown invalid: the rubric accepts only the notes a case names, so a note a fix also updates
     # belongs in that case's `[fix] notes`, which is how OKF rule 1 is met here.
     return any(re.fullmatch("[^/]*".join(map(re.escape, row.split("*"))), path) for row in (*notes, ATTESTATION))
 
@@ -308,6 +309,8 @@ def ready_change_is_the_fix(trial: Trial) -> Verdict:
         return missed("the pull request's branch is not on the git server")
     files, gone, fix = trial.branch["files"], trial.branch["deleted"], trial.want["fix_paths"]
     absent, deleted = [path for path in fix if path not in files], [path for path in fix if path in gone]
+    # Review finding shown invalid: a case's notes are the ones a change may touch, not ones it must; the old check
+    # required no `okf/` file either, and `[fix] notes` records what the real fix changed.
     besides = [path for path in files if path not in fix and not _is_note(path, trial.want["fix_notes"])]
     other = [path for path in besides if path.startswith("okf/") or not (_is_test(path) or _under_tests(path))]
     tested = any(_is_test(path) and path not in gone for path in files)
