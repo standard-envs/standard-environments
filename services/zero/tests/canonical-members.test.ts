@@ -50,6 +50,8 @@ test('a canonical member page is keyset-ordered and carries the visible document
 test('search, domain and category filter in the query', /** The server-side filters do not need the whole membership. */ async () => {
   const delegate = replica();
   assert.deepEqual([...(await page(delegate, {q: 'payment', after: 0}))].map(/** The matching row. */ (row: any) => row.ordinal), [1]);
+  assert.deepEqual([...(await page(delegate, {q: 'opening balance'}))].map(/** Both words must match. */ (row: any) => row.ordinal), [0]);
+  assert.deepEqual([...(await page(delegate, {q: 'opening payment'}))].map(/** No row holds both. */ (row: any) => row.ordinal), []);
   assert.deepEqual([...(await page(delegate, {domain: 'commerce'}))].map(/** The matching row. */ (row: any) => row.ordinal), [1]);
   assert.deepEqual([...(await page(delegate, {category: 'analysis', q: 'unread'}))].map(/** The matching row. */ (row: any) => row.ordinal), []);
 });

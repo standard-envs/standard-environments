@@ -61,3 +61,10 @@
   status: unknown
   method: "Dependency-only: searched the new datasets tasks/counts route and the regenerated inventory; this note was not read."
   details: "STA-210 adds GET /datasets/{dataset_id}/tasks/counts for one batched page count read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "pi/agent10-sta-210"
+  at: "2026-12-02T23:02:14.378107Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the new Benchmarks guide block and the docs seed; the authoring rules were not re-read."
+  details: "STA-210 adds a Tasks tab live-read paragraph."

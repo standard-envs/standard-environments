@@ -254,7 +254,7 @@ async def membership_counts(
     principal: Principal | None,
     dataset_id: UUID,
     task_ids: Sequence[UUID],
-) -> dict[UUID, tuple[int, int]]:
+) -> dict[UUID, tuple[int, int, Task]]:
     """The viewer-scoped run and graded-trial counts for named members, one
     statement."""
     if not task_ids:
@@ -280,7 +280,8 @@ async def membership_counts(
     ).all()
     counts = await graded_counts(session, principal, (task for _, task in rows))
     return {
-        task_id: counts.get((task.org, task.name), (0, 0)) for task_id, task in rows
+        task_id: (*counts.get((task.org, task.name), (0, 0)), task)
+        for task_id, task in rows
     }
 
 

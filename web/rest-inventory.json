@@ -147,7 +147,7 @@
     {"method":"GET","path":"/datasets/{dataset_id}/leaderboard/groups/{group_id}/leaderboard","tag":"datasets","summary":"Read Leaderboard Group Page","kind":"api-read","files":[]},
     {"method":"GET","path":"/datasets/{dataset_id}/leaderboard/snapshot","tag":"datasets","summary":"One bounded snapshot of completed community rounds","kind":"page-read","files":["src/data/dataset-client.ts"]},
     {"method":"GET","path":"/datasets/{dataset_id}/tasks","tag":"datasets","summary":"A publication's membership, in corpus order","kind":"page-read","files":["src/data/dataset-client.ts"]},
-    {"method":"GET","path":"/datasets/{dataset_id}/tasks/counts","tag":"datasets","summary":"Viewer-scoped counts for named members","kind":"page-read","files":["src/data/dataset-client.ts"]},
+    {"method":"POST","path":"/datasets/{dataset_id}/tasks/counts","tag":"datasets","summary":"Viewer-scoped counts for named members","kind":"write","files":["src/data/dataset-client.ts"]},
     {"method":"GET","path":"/datasets/{owner_id}/leaderboard/model-groups","tag":"leaderboard-model-groups","summary":"Dataset Page","kind":"page-read","files":["src/data/leaderboard-group-owners.ts"]},
     {"method":"GET","path":"/datasets/{owner_id}/leaderboard/model-groups/completion","tag":"leaderboard-model-groups","summary":"Dataset Round Completion","kind":"page-read","files":["src/data/dataset-client.ts"]},
     {"method":"GET","path":"/datasets/{owner_id}/leaderboard/model-groups/default","tag":"leaderboard-model-groups","summary":"Dataset Default","kind":"api-read","files":[]},

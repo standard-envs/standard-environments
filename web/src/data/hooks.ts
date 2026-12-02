@@ -842,7 +842,7 @@ export function useCanonicalTaskPage(
       error: null, isPending: false, isPlaceholderData: false, next: zero.next,
     };
   }
-  return { ...rest, next: null };
+  return { ...rest, next: undefined };
 }
 
 export function useCorpusTasks(
@@ -934,13 +934,17 @@ export function useBenchmarkTaxonomyFacets(
  *  own runs finish, which is when a grading lands. */
 /** One page's per-task counts; one batched REST read, never one per task. */
 export function useBenchmarkTaskPageCounts(
+  devUserId: string,
   datasetId: string,
   taskIds: readonly string[],
   enabled: boolean,
+  live = false,
 ) {
   const ids = [...taskIds].sort();
+  const queryKey = ["benchmark-task-counts", datasetId, ...ids] as const;
+  useLiveSubjects([enabled && live && liveSubject.userRuns(devUserId)], queryKey);
   return useQuery({
-    queryKey: ["benchmark-task-counts", datasetId, ...ids],
+    queryKey,
     queryFn: ({ signal }) => datasetApi.fetchBenchmarkTaskCounts(datasetId, ids, signal),
     select: (rows) => new Map(rows.map((row) => [row.taskId, row] as const)),
     enabled: enabled && ids.length > 0,

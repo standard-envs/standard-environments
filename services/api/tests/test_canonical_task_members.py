@@ -38,7 +38,7 @@ def test_the_member_projection_pins_the_task_fields_and_maintains_them() -> None
     executed = "\n".join(call.args[0] for call in op.execute.call_args_list)
     assert "INSERT INTO canonical_dataset_task_members" in executed
     assert "task_taxonomy_assignments" in executed
-    assert "search_text" in executed and "array_to_string(t.tags" in executed
+    assert "search_text" in executed and "concat_ws(' ', t.name, t.title)" in executed
     assert "CREATE TRIGGER canonical_member_after_task" in executed
     assert "CREATE TRIGGER canonical_member_after_taxonomy" in executed
     assert "CREATE TRIGGER canonical_member_after_membership" in executed
@@ -62,7 +62,7 @@ async def test_membership_counts_are_one_batched_read(monkeypatch) -> None:
 
     counts = await dataset_reads.membership_counts(session, None, DATASET, [TASK])
 
-    assert counts == {TASK: (4, 2)}
+    assert counts[TASK][:2] == (4, 2)
     statement = session.execute.await_args.args[0]
     compiled = statement.compile()
     assert compiled.params["dataset_id_1"] == DATASET

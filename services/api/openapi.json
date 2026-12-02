@@ -10337,8 +10337,18 @@
         "type": "object"
       },
       "DatasetTaskCountRead": {
-        "description": "One member's viewer-scoped run and graded-trial counts.",
+        "description": "One member's viewer-scoped counts and per-page facts.",
         "properties": {
+          "fork_origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ForkOriginRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "graded_trial_count": {
             "title": "Graded Trial Count",
             "type": "integer"
@@ -10346,6 +10356,27 @@
           "run_count": {
             "title": "Run Count",
             "type": "integer"
+          },
+          "run_readiness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunReadinessRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_benchmark": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Benchmark"
           },
           "task_id": {
             "format": "uuid",
@@ -10359,6 +10390,22 @@
           "graded_trial_count"
         ],
         "title": "DatasetTaskCountRead",
+        "type": "object"
+      },
+      "DatasetTaskCountsRequest": {
+        "description": "The member ids one Tasks page is showing, at most a page of 500.",
+        "properties": {
+          "task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 500,
+            "title": "Task Ids",
+            "type": "array"
+          }
+        },
+        "title": "DatasetTaskCountsRequest",
         "type": "object"
       },
       "DatasetTaskRead": {
@@ -43792,7 +43839,7 @@
       }
     },
     "/datasets/{dataset_id}/tasks/counts": {
-      "get": {
+      "post": {
         "description": "One batched read for a Tasks page's per-task counts, never one per task.",
         "operationId": "listDatasetTaskCounts",
         "parameters": [
@@ -43805,28 +43852,18 @@
               "title": "Dataset Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "task_ids",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "items": {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Task Ids"
-            }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatasetTaskCountsRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {

@@ -1389,6 +1389,9 @@ export interface BenchmarkTaskCount {
   readonly taskId: string;
   readonly runCount: number;
   readonly gradedTrialCount: number;
+  readonly runReadiness?: RunReadiness;
+  readonly sourceBenchmark?: string | null;
+  readonly forkOrigin?: ForkOrigin | null;
 }
 
 /** One batched counts read for the task ids a page is showing. */
@@ -1397,14 +1400,28 @@ export async function fetchBenchmarkTaskCounts(
   taskIds: readonly string[],
   signal?: AbortSignal,
 ): Promise<readonly BenchmarkTaskCount[]> {
-  const params = new URLSearchParams();
-  for (const taskId of taskIds) params.append("task_ids", taskId);
+  const response = await benchmarkFetch(`${API_BASE_URL}/datasets/${encodeURIComponent(datasetId)}/tasks/counts`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ task_ids: [...taskIds] }), signal,
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new DatasetRequestError(errorDetail(payload, response.status), response.status);
+  }
   const wire = z.array(z.object({
     task_id: z.string().uuid(), run_count: z.number().int().nonnegative(),
     graded_trial_count: z.number().int().nonnegative(),
-  })).parse(await datasetJson(`/datasets/${encodeURIComponent(datasetId)}/tasks/counts?${params.toString()}`, signal));
-  return wire.map(/** The page's counts in the app's names. */ (row) => ({
+    run_readiness: z.object({
+      runnable: z.boolean(), admission: z.string(), reason: z.string().nullable(),
+    }).nullable().optional(),
+    source_benchmark: z.string().nullable().optional(),
+    fork_origin: z.unknown().optional(),
+  })).parse(payload);
+  return wire.map(/** The page's counts and facts in the app's names. */ (row) => ({
     taskId: row.task_id, runCount: row.run_count, gradedTrialCount: row.graded_trial_count,
+    runReadiness: row.run_readiness ?? undefined,
+    sourceBenchmark: row.source_benchmark ?? null,
+    forkOrigin: row.fork_origin ? forkOriginFromWire(row.fork_origin as Parameters<typeof forkOriginFromWire>[0]) : null,
   }));
 }
 

@@ -143,7 +143,9 @@ const canonicalTaskArgs = z.object({
 const canonicalTaskRows = (args: z.output<typeof canonicalTaskArgs>, keys: string[] | undefined) => {
   let rows = zql.canonicalDatasetTaskMembers.where('datasetId', args.datasetId);
   if (args.after !== undefined) rows = rows.where('ordinal', '>', args.after);
-  if (args.q) rows = rows.where('searchText', 'ILIKE', `%${args.q.replace(/[\\%_]/g, '\\$&')}%`);
+  if (args.q) for (const word of args.q.split(/\s+/).filter(/** A non-empty search word. */ (word) => word.length > 0)) {
+    rows = rows.where('searchText', 'ILIKE', `%${word.replace(/[\\%_]/g, '\\$&')}%`);
+  }
   if (args.domain) rows = rows.where('domain', args.domain);
   if (args.category) rows = rows.where('category', args.category);
   return keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows;

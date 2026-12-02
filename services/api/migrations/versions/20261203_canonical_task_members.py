@@ -34,7 +34,7 @@ SELECT m.dataset_id, m.ordinal, m.task_id, m.task_digest, t.org, t.name, t.title
         ORDER BY a.taxonomy_version DESC LIMIT 1),
     t.visibility::text, t.provenance::text, t.state::text, t.version, t.digest,
     t.forked_from_digest, t.created_at,
-    lower(concat_ws(' ', t.org, t.name, t.title, array_to_string(t.tags, ' ')))
+    lower(concat_ws(' ', t.name, t.title))
 FROM canonical_dataset_tasks m
 JOIN tasks t ON t.task_id = m.task_id AND t.digest = m.task_digest
 WHERE {where}

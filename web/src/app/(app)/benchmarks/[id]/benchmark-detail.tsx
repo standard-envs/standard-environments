@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 
 import { ForkDialog, type ForkCandidate } from "@/components/fork-dialog";
 import {
@@ -181,20 +181,32 @@ function BenchmarkDetailForDataset({
 
   /** One batched counts read for this page; the Runs tab uses the server join. */
   const scoped = datasetId !== DERIVED_CORPUS_ID;
-  const page = tasks.data;
-  const pageTaskIdsAll = page?.items.map((task) => task.id) ?? [];
-  const pageCounts = useBenchmarkTaskPageCounts(datasetId, pageTaskIdsAll, scoped && tasksVisible);
+  const pageData = tasks.data;
+  const pageTaskIdsAll = pageData?.items.map((task) => task.id) ?? [];
+  const pageCounts = useBenchmarkTaskPageCounts(identity.userId, datasetId, pageTaskIdsAll, scoped && tasksVisible, view === "tasks");
   // The route is new: an older API still answers the batched membership walk, kept only as a fallback.
   const legacyCounts = useBenchmarkTaskNames(datasetId, identity.userId,
     scoped && tasksVisible && pageCounts.isError, { live: view === "tasks" });
-  const counts = pageCounts.data ?? (legacyCounts.data === undefined ? undefined : new Map(
-    (page?.items ?? []).flatMap((task) => {
+  const legacyPageCounts = useMemo(() => legacyCounts.data === undefined ? undefined : new Map(
+    (pageData?.items ?? []).flatMap((task) => {
       const graded = legacyCounts.data?.gradedTrialCounts?.get(qualifiedTaskName(task));
       return graded === undefined ? [] : [[task.id, {
         taskId: task.id, runCount: legacyCounts.data?.runCounts.get(qualifiedTaskName(task)) ?? 0,
-        gradedTrialCount: graded,
+        gradedTrialCount: graded, runReadiness: undefined, sourceBenchmark: null, forkOrigin: null,
       }] as const];
-    })));
+    })), [legacyCounts.data, pageData]);
+  const counts = pageCounts.data ?? legacyPageCounts;
+  const page = useMemo(() => pageData && counts
+    ? { ...pageData, items: pageData.items.map((task) => {
+        const fact = counts.get(task.id);
+        return fact ? {
+          ...task,
+          ...(fact.runReadiness !== undefined ? { runReadiness: fact.runReadiness } : {}),
+          ...(fact.sourceBenchmark ? { sourceBenchmark: fact.sourceBenchmark } : {}),
+          ...(fact.forkOrigin ? { forkOrigin: fact.forkOrigin } : {}),
+        } : task;
+      }) }
+    : pageData, [pageData, counts]);
   useMarkContent(view === "tasks" && queryView(tasks) === "content");
   const people = usePersonNames((page?.items ?? []).map((task) => task.org));
   // Blocked ids across every page visited; the latest read of a page replaces what it said before.
@@ -667,8 +679,11 @@ function BenchmarkDetailForDataset({
               Previous page
             </Button>
             <Button
-              disabled={!page || page.offset + shown >= page.total}
-              onClick={() => setOffset(offset + pageSize)}
+              disabled={!page || (tasks.next === null ? true : page.offset + shown >= page.total)}
+              onClick={() => {
+                if (tasks.next != null) cursors.current[offset + pageSize] = tasks.next;
+                setOffset(offset + pageSize);
+              }}
             >
               Next page
             </Button>

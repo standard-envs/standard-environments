@@ -47,6 +47,7 @@ from ge_api.schemas import (
     DatasetRead,
     DatasetRoundKey,
     DatasetTaskCountRead,
+    DatasetTaskCountsRequest,
     DatasetTaskRead,
     Page,
     RoundCompletionRead,
@@ -541,7 +542,7 @@ async def get_round_completion(
     return completion_read(await admitted_round_read(principal, plan))
 
 
-@router.get(
+@router.post(
     "/{dataset_id}/tasks/counts",
     response_model=list[DatasetTaskCountRead],
     summary="Viewer-scoped counts for named members",
@@ -550,19 +551,29 @@ async def list_dataset_task_counts(
     principal: CurrentUser,
     session: DbSession,
     dataset_id: UUID,
-    task_ids: Annotated[list[UUID] | None, Query()] = None,
+    body: DatasetTaskCountsRequest,
 ) -> list[DatasetTaskCountRead]:
     """One batched read for a Tasks page's per-task counts, never one per task."""
     if not await publication_exists(session, dataset_id):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no dataset {dataset_id}"
         )
-    counts = await membership_counts(session, principal, dataset_id, task_ids or [])
+    facts = await membership_counts(session, principal, dataset_id, body.task_ids)
+    reads = await task_reads(
+        session, (task for _, _, task in facts.values()), principal=principal
+    )
     return [
         DatasetTaskCountRead(
-            task_id=task_id, run_count=run_count, graded_trial_count=graded
+            task_id=task_id,
+            run_count=run_count,
+            graded_trial_count=graded,
+            run_readiness=read.run_readiness,
+            source_benchmark=read.source_benchmark,
+            fork_origin=read.fork_origin,
         )
-        for task_id, (run_count, graded) in counts.items()
+        for (task_id, (run_count, graded, _)), read in zip(
+            facts.items(), reads, strict=True
+        )
     ]
 
 
