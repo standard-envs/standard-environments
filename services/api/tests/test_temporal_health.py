@@ -245,3 +245,17 @@ async def test_a_cold_probe_does_not_race_a_second_health_rpc(monkeypatch) -> No
 
     assert await shared.check_health() is True
     assert calls == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("result", [False, ConnectionError("down"), TimeoutError()])
+async def test_a_connected_client_reports_an_unhealthy_rpc(result) -> None:
+    """An already connected frontend that fails its RPC is not healthy."""
+    check = AsyncMock(
+        side_effect=result if isinstance(result, Exception) else None,
+        return_value=False,
+    )
+    sdk = SimpleNamespace(service_client=SimpleNamespace(check_health=check))
+    shared = temporal_client.RunnerPublicationClient(TemporalSettings(), client=sdk)
+
+    assert await shared.check_health() is False
