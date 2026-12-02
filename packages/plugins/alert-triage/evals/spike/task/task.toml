@@ -1,0 +1,32 @@
+schema_version = "1.4"
+# STA-192 spike. Two steps in one container, both run by the one custom agent `step_router`.
+multi_step_reward_strategy = "mean"
+
+[task]
+name = "alert-triage-spike/two-step"
+version = "0.1.0"
+description = "Triage, then an executor that runs only when triage left executor-prompt.md."
+
+[agent]
+timeout_sec = 1800.0
+
+[verifier]
+timeout_sec = 120.0
+environment_mode = "shared"
+
+[environment]
+build_timeout_sec = 600.0
+workdir = "/workspace"
+cpus = 1
+memory_mb = 2048
+storage_mb = 4096
+
+[[steps]]
+name = "triage"
+[steps.agent]
+timeout_sec = 900.0
+
+[[steps]]
+name = "executor"
+[steps.agent]
+timeout_sec = 900.0

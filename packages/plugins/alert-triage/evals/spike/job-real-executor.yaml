@@ -1,0 +1,17 @@
+# STA-192 spike: a stub triage hands off a prompt, then the real Claude Code child runs the executor step with no credential.
+jobs_dir: .review/spike-jobs
+agents:
+  - name: step_router:StepRouterAgent
+    override_setup_timeout_sec: 1200
+    kwargs:
+      children:
+        triage:
+          import_path: stub_children:StubChild
+          kwargs: {label: triage, hands_off: "# Executor prompt\nBump lodash.\n"}
+        executor:
+          name: claude-code
+          model_name: anthropic/claude-sonnet-5-5
+          kwargs: {config: packages/plugins/alert-triage/src/config/executor-settings.json}
+          instruction_file: /workspace/handoff/executor-prompt.md
+tasks:
+  - path: packages/plugins/alert-triage/evals/spike/task

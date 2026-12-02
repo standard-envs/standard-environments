@@ -1,0 +1,21 @@
+# STA-192 spike: both real children in one container, no credential anywhere. Run from the repo root.
+jobs_dir: .review/spike-jobs
+agents:
+  - name: step_router:StepRouterAgent
+    override_setup_timeout_sec: 1200
+    kwargs:
+      children:
+        triage:
+          name: langgraph
+          model_name: anthropic:claude-sonnet-5-5
+          # The plugin's langgraph.json lists no dependencies; these are ge-core's `langgraph-runner` extra.
+          kwargs:
+            project_path: .review/spike-project
+            dependency_overrides: [deepagents==0.7.30, fastmcp==4.1.3, langchain-anthropic==1.7.6, langchain-openai==1.7.2]
+        executor:
+          name: claude-code
+          model_name: anthropic/claude-sonnet-5-5
+          kwargs: {config: packages/plugins/alert-triage/src/config/executor-settings.json}
+          instruction_file: /workspace/handoff/executor-prompt.md
+tasks:
+  - path: packages/plugins/alert-triage/evals/spike/task
