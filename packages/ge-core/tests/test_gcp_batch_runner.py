@@ -1209,9 +1209,8 @@ async def test_an_agent_phase_with_no_agent_output_settles_without_a_grader(
 async def test_an_agent_phase_whose_collection_failed_ends_as_a_platform_failure(
     tmp_path: Path, usage: PhaseUsage
 ) -> None:
-    """When every trial either lost its artifact copy (a full boot disk, 3a9217b9) or
-    recorded no agent output, the job fails at the agent phase, places no grader, and
-    its agent tree is the result ingest reads, so each trial keeps its page."""
+    """Every trial lost its copy (full disk, 3a9217b9) or had no output: the job fails
+    at the agent phase with no grader, and ingest reads its agent tree for each page."""
     h = Harness(tmp_path)
     spec = h.spec()
     handle = await h.launch(spec)
