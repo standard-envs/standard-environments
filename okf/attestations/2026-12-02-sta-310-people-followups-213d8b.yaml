@@ -10,3 +10,9 @@
   kind: reread
   status: pass
   method: "Read the People snapshot sentences against store_directory_state: an unversioned read does not replace a stored list, an older non-null checked_at is kept, and a missing cursor clears it. The rest of each note was not re-read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent8"
+  at: "2026-12-02T23:30:07.964155Z"
+  kind: reread
+  status: pass
+  method: "Read the People list-freshness sentence against schedules.identity_sync_every, sync_workos_identities and reconcile_workos_identities.py: the sweep stores the snapshot only when it calls WorkOS, and a page read still replaces until then. The rest of the note was not re-read."
