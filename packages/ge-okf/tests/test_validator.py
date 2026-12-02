@@ -1475,6 +1475,60 @@ def test_lnk007_flags_an_ignored_symlink_to_a_tracked_file(tmp_path, monkeypatch
     assert len(_lnk007(report)) == 1
 
 
+def _ignoring(monkeypatch, *names: str) -> None:
+    """Treat exactly the named repo paths as git-ignored, without running git."""
+    monkeypatch.setattr(
+        validator_module,
+        "_git_ignored_paths",
+        lambda root, paths: {path for path in paths if path in names},
+    )
+
+
+def test_lnk007_flags_an_ignored_symlink_in_the_middle_of_a_link_chain(
+    tmp_path, monkeypatch
+):
+    """A tracked link through an ignored alias to a tracked file gets LNK-007."""
+    (tmp_path / "tracked.txt").write_text("x")
+    (tmp_path / "ignored-alias").symlink_to("tracked.txt")
+    (tmp_path / "latest").symlink_to("ignored-alias")
+    _ignoring(monkeypatch, "ignored-alias")
+    okf_dir = _concept(tmp_path, 'resource: "latest"\n')
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert len(_lnk007(report)) == 1
+
+
+def test_lnk007_judges_every_hop_of_a_symlink_loop_once(tmp_path, monkeypatch):
+    """A loop of links ends the walk, and an ignored hop in it still gets LNK-007."""
+    (tmp_path / "a").symlink_to("b")
+    (tmp_path / "b").symlink_to("a")
+    _ignoring(monkeypatch, "b")
+    okf_dir = _concept(tmp_path, 'resource: "a"\n')
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert len(_lnk007(report)) == 1
+
+
+def test_lnk007_follows_an_absolute_target_spelled_through_an_alias_of_the_root(
+    tmp_path, monkeypatch
+):
+    """An absolute link target through an alias of the repo is judged in the repo."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (tmp_path / "alias-of-repo").symlink_to(repo)
+    (repo / "tracked.txt").write_text("x")
+    (repo / "ignored-alias").symlink_to("tracked.txt")
+    (repo / "latest").symlink_to(tmp_path / "alias-of-repo" / "ignored-alias")
+    _ignoring(monkeypatch, "ignored-alias")
+    okf_dir = _concept(repo, 'resource: "latest"\n')
+
+    report = validate_directory(okf_dir, repo_root=repo)
+
+    assert len(_lnk007(report)) == 1
+
+
 def test_lnk007_still_checks_the_anchor_of_an_ignored_link(tmp_path, monkeypatch):
     """An ignored link to an existing file still has its fragment checked."""
     _ignore_dot_notes(monkeypatch)
