@@ -24,13 +24,24 @@ type SummarySettlement = {
 };
 
 type SummaryScopeState = {
-  inFlightOrder: number;
+  readonly inFlightOrders: Set<number>;
   settled: SummarySettlement | null;
   readonly listeners: Set<() => void>;
 };
 
 let nextSummaryFallbackOrder = 0;
 const summaryScopeStates = new WeakMap<QueryClient, Map<string, SummaryScopeState>>();
+
+/** No-op unsubscribe returned when a summary hook is disabled. */
+function noopUnsubscribe(): void {}
+
+/** Look up shared fallback settlement state without allocating a new scope entry. */
+function peekSummaryScopeState(
+  queryClient: QueryClient,
+  scopeKey: string,
+): SummaryScopeState | undefined {
+  return summaryScopeStates.get(queryClient)?.get(scopeKey);
+}
 
 /** Return or create shared fallback settlement state for one QueryClient and summary scope. */
 function summaryScopeState(queryClient: QueryClient, scopeKey: string): SummaryScopeState {
@@ -41,32 +52,54 @@ function summaryScopeState(queryClient: QueryClient, scopeKey: string): SummaryS
   }
   let state = scopes.get(scopeKey);
   if (state === undefined) {
-    state = { inFlightOrder: 0, settled: null, listeners: new Set() };
+    state = { inFlightOrders: new Set(), settled: null, listeners: new Set() };
     scopes.set(scopeKey, state);
   }
   return state;
 }
 
-/** Record a settled summary fetch and notify every observer sharing this QueryClient scope. */
+/** Remove an idle scope entry once no observers remain and no REST fetch is in flight. */
+function pruneSummaryScopeState(queryClient: QueryClient, scopeKey: string): void {
+  const scopes = summaryScopeStates.get(queryClient);
+  const state = scopes?.get(scopeKey);
+  if (state === undefined || state.listeners.size > 0 || state.inFlightOrders.size > 0) return;
+  scopes?.delete(scopeKey);
+  if (scopes !== undefined && scopes.size === 0) summaryScopeStates.delete(queryClient);
+}
+
+/** Check whether any tracked REST fetch for this scope started after `boundaryOrder`. */
+function hasInFlightAfter(state: SummaryScopeState | undefined, boundaryOrder: number): boolean {
+  if (state === undefined) return false;
+  for (const order of state.inFlightOrders) {
+    if (order > boundaryOrder) return true;
+  }
+  return false;
+}
+
+/** Record a monotonically newer settled summary fetch and notify every observer in this scope. */
 function recordSummarySettlement(
   queryClient: QueryClient,
   scopeKey: string,
   settled: SummarySettlement,
 ): void {
-  const state = summaryScopeState(queryClient, scopeKey);
+  const state = peekSummaryScopeState(queryClient, scopeKey);
+  if (state === undefined) return;
+  if (state.settled !== null && settled.order <= state.settled.order) return;
   state.settled = settled;
   for (const listener of state.listeners) listener();
 }
 
 /** Track an active summary REST request across every observer sharing this QueryClient scope. */
 function markSummaryInFlight(queryClient: QueryClient, scopeKey: string, order: number): void {
-  summaryScopeState(queryClient, scopeKey).inFlightOrder = order;
+  summaryScopeState(queryClient, scopeKey).inFlightOrders.add(order);
 }
 
-/** Clear an active summary REST request if no newer fetch superseded it. */
+/** Clear a finished summary REST request and evict the scope entry if no observers remain. */
 function clearSummaryInFlight(queryClient: QueryClient, scopeKey: string, order: number): void {
-  const state = summaryScopeState(queryClient, scopeKey);
-  if (state.inFlightOrder === order) state.inFlightOrder = 0;
+  const state = peekSummaryScopeState(queryClient, scopeKey);
+  if (state === undefined) return;
+  state.inFlightOrders.delete(order);
+  pruneSummaryScopeState(queryClient, scopeKey);
 }
 
 /** Return the server-side snapshot for shared summary settlement state. */
@@ -102,22 +135,24 @@ export function useBehindForksSummary(devUserId: string, benchmarkId: string, en
     boundaryOrder: zeroRevokedAt > 0 ? ++nextSummaryFallbackOrder : 0,
   }));
   const subscribeSettled = useCallback(
-    /** Subscribe this observer to shared settlement updates for the current scope. */
+    /** Subscribe this observer to shared settlement updates while enabled. */
     (listener: () => void) => {
+      if (!enabled) return noopUnsubscribe;
       const state = summaryScopeState(queryClient, scopeKey);
       state.listeners.add(listener);
       return (
-        /** Unsubscribe this observer from shared settlement updates. */ () => {
+        /** Unsubscribe this observer and prune idle scope state when empty. */ () => {
           state.listeners.delete(listener);
+          pruneSummaryScopeState(queryClient, scopeKey);
         }
       );
     },
-    [queryClient, scopeKey],
+    [enabled, queryClient, scopeKey],
   );
   const readSettled = useCallback(
-    /** Read the latest shared settlement for the current scope. */
-    () => summaryScopeState(queryClient, scopeKey).settled,
-    [queryClient, scopeKey],
+    /** Read the latest shared settlement for the current scope without allocating. */
+    () => (enabled ? (peekSummaryScopeState(queryClient, scopeKey)?.settled ?? null) : null),
+    [enabled, queryClient, scopeKey],
   );
   const settled = useSyncExternalStore(subscribeSettled, readSettled, serverSummarySettlement);
   let activeFallback = fallbackState;
@@ -171,9 +206,13 @@ export function useBehindForksSummary(devUserId: string, benchmarkId: string, en
   useEffect(
     /** Force a fresh REST read past staleTime whenever Zero exits or revokes. */
     () => {
+      if (!enabled) {
+        refetchedBoundaryRef.current = 0;
+        return;
+      }
       if (!restEnabled || boundaryOrder === 0 || boundaryOrder <= refetchedBoundaryRef.current) return;
-      const scope = summaryScopeState(queryClient, scopeKey);
-      if (scope.inFlightOrder > boundaryOrder || settledOrder > boundaryOrder) {
+      const scope = peekSummaryScopeState(queryClient, scopeKey);
+      if (hasInFlightAfter(scope, boundaryOrder) || settledOrder > boundaryOrder) {
         refetchedBoundaryRef.current = boundaryOrder;
         return;
       }
@@ -188,10 +227,10 @@ export function useBehindForksSummary(devUserId: string, benchmarkId: string, en
           () => {
             if (!active) return;
             triggered = true;
-            const current = summaryScopeState(queryClient, scopeKey);
+            const current = peekSummaryScopeState(queryClient, scopeKey);
             if (
-              current.inFlightOrder > boundaryOrder ||
-              (current.settled !== null && current.settled.order > boundaryOrder)
+              hasInFlightAfter(current, boundaryOrder) ||
+              (current !== undefined && current.settled !== null && current.settled.order > boundaryOrder)
             ) {
               return;
             }
@@ -207,7 +246,7 @@ export function useBehindForksSummary(devUserId: string, benchmarkId: string, en
         }
       );
     },
-    [benchmarkId, boundaryOrder, devUserId, queryClient, refetch, restEnabled, scopeKey, settledOrder],
+    [benchmarkId, boundaryOrder, devUserId, enabled, queryClient, refetch, restEnabled, scopeKey, settledOrder],
   );
   if (zeroBehind !== undefined) {
     return {
@@ -215,7 +254,10 @@ export function useBehindForksSummary(devUserId: string, benchmarkId: string, en
       data: zeroBehind,
       isPending: false as const,
       isLoading: false as const,
+      isSuccess: true as const,
       isError: false as const,
+      isLoadingError: false as const,
+      isRefetchError: false as const,
       error: null,
       status: "success" as const,
     };
@@ -229,6 +271,12 @@ export function useBehindForksSummary(devUserId: string, benchmarkId: string, en
       data: undefined,
       isPending: true as const,
       isLoading: true as const,
+      isSuccess: false as const,
+      isError: false as const,
+      isLoadingError: false as const,
+      isRefetchError: false as const,
+      error: null,
+      status: "pending" as const,
     };
   }
   return staleAfterZero ? { ...query, data: undefined } : query;
