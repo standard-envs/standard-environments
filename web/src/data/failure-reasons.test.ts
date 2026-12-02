@@ -151,6 +151,20 @@ it("names a reference failure only when a grading phase's line does", () => {
     ).toBeNull();
     expect(
       referenceFailureMeaning(
+        "Failure: NOT SCORED: the reference solution failed",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBe(REFERENCE_FAILURE_MEANING);
+    expect(
+      referenceFailureMeaning(
+        "ERROR: HARD FAIL: the reference solution failed",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBeNull();
+    expect(
+      referenceFailureMeaning(
         "step tests:unit: RewardFileNotFoundError: HARD FAIL: the reference solution failed",
         "verifier",
         "verifier_not_scored",
