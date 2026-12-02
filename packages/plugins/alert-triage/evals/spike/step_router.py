@@ -13,7 +13,7 @@ from harbor.agents.factory import AgentFactory
 from harbor.models.trial.config import AgentConfig
 
 #: Each step's `setup.sh` writes its own name here; Harbor passes `run()` no step name.
-MARKER = "/tmp/ge-step"
+MARKER = "/workspace/.ge-step"
 
 
 class StepRouterAgent(BaseAgent):
