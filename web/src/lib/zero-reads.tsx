@@ -496,52 +496,67 @@ const pipelineRun = (row: PipelineRunRow): DatasetPipelineRun => ({ ...row, crea
 /** Keep the prefix boundary live because Zero has no offset operator. */
 function openPipelinePage<Row, Item, Cursor>(page: PipelinePageRequest, countView: FileView,
   window: (limit: number, start?: Cursor) => FileView, cursor: (row: Row) => Cursor, pick: (row: Row) => Item): FileView {
-  const windows: { view: FileView; stop?: () => void; boundary?: string; complete: boolean }[] = [];
+  type Held = { view: FileView; stop?: () => void; complete: boolean };
+  let prefix: Held | undefined;
+  let currentPage: Held | undefined;
   let destroyed = false;
   let stopCount: (() => void) | undefined;
+  /** Release a view and its listener. */
+  const release = (held?: Held) => { held?.stop?.(); held?.view.destroy(); };
+  /** Discard the page before releasing it so late events cannot publish. */
+  const closePage = () => { const previous = currentPage; currentPage = undefined; release(previous); };
+  /** Release both windows and the scalar count listener. */
+  const close = () => { stopCount?.(); stopCount = undefined; closePage(); const previous = prefix; prefix = undefined; release(previous); };
   return {
     /** Publish only once both the exact count and requested window are server-complete. */
     addListener(listener) {
       let total: number | undefined;
       let items: Item[] | undefined;
+      let boundary: string | undefined;
       /** Share the page after every count or row event. */
       const emit = () => {
         if (destroyed) return;
-        const ready = total !== undefined && items !== undefined && windows.every(/** Require every live boundary. */ held => held.complete);
+        const ready = total !== undefined && items !== undefined && (!prefix || prefix.complete) && (!currentPage || currentPage.complete);
         listener(ready ? [{ ...page, total, items }] : [], ready ? "complete" : "unknown");
       };
-      /** Remove downstream windows whose boundary is no longer current. */
-      const truncate = (depth: number) => { for (const held of windows.splice(depth)) { held.stop?.(); held.view.destroy(); } };
-      /** Follow a window and rebuild its successors when its last sort key changes. */
-      const follow = (position: number, depth: number, start?: Cursor) => {
-        // Review (split the prefix into bounded windows): all earlier rows must stay live for exact offsets, so splitting retains the same
-        // prefix and enough windows exceed the transform request limit; STA-219 accepted growth with offset (PR #3225).
-        const limit = position < page.offset ? page.offset - position : page.limit;
-        const held = { view: window(limit, start), complete: false, stop: undefined as (() => void) | undefined, boundary: undefined as string | undefined };
-        windows[depth] = held;
-        held.stop = held.view.addListener(/** Apply one bounded window event. */ (value, resultType) => {
-          if (destroyed || windows[depth] !== held) return;
+      /** Open the requested page after the live prefix's last sort key. */
+      const openPage = (start?: Cursor) => {
+        const held: Held = { view: window(page.limit, start), complete: false };
+        currentPage = held;
+        held.stop = held.view.addListener(/** Publish the current page once it is complete. */ (value, resultType) => {
+          if (destroyed || currentPage !== held) return;
           held.complete = resultType === "complete";
-          if (!held.complete) { emit(); return; }
-          const rows = [...(value as Iterable<Row>)];
-          if (position === page.offset) { items = rows.map(pick); emit(); return; }
-          const last = rows.at(-1);
-          const next = last === undefined || rows.length < limit ? undefined : cursor(last);
-          const boundary = JSON.stringify(next) ?? "end";
-          if (held.boundary === boundary) { emit(); return; }
-          held.boundary = boundary;
-          items = next === undefined ? [] : undefined;
-          truncate(depth + 1);
+          if (held.complete) items = [...(value as Iterable<Row>)].map(pick);
           emit();
-          if (next !== undefined) follow(position + limit, depth + 1, next);
         });
       };
       stopCount = countView.addListener(/** Apply the scalar count event. */ (value, resultType) => { total = resultType === "complete" && typeof value === "number" ? value : undefined; emit(); });
-      follow(0, 0);
-      return /** Unsubscribe the composed page. */ () => { stopCount?.(); truncate(0); };
+      if (page.offset === 0) openPage();
+      else {
+        // Splitting into bounded windows keeps the same live prefix and can exceed the transform query limit;
+        // the prefix grows with the offset, and a different paging design is tracked in STA-299.
+        const held: Held = { view: window(page.offset), complete: false };
+        prefix = held;
+        held.stop = held.view.addListener(/** Replace the page when its preceding boundary changes. */ (value, resultType) => {
+          if (destroyed || prefix !== held) return;
+          held.complete = resultType === "complete";
+          if (!held.complete) { emit(); return; }
+          const rows = [...(value as Iterable<Row>)];
+          const last = rows.at(-1);
+          const next = last === undefined || rows.length < page.offset ? undefined : cursor(last);
+          const nextBoundary = JSON.stringify(next) ?? "end";
+          if (boundary === nextBoundary) { emit(); return; }
+          boundary = nextBoundary;
+          items = next === undefined ? [] : undefined;
+          closePage();
+          emit();
+          if (next !== undefined) openPage(next);
+        });
+      }
+      return /** Unsubscribe the composed page. */ () => close();
     },
-    /** Release every page subscription and the scalar count. */
-    destroy() { destroyed = true; stopCount?.(); for (const held of windows.splice(0)) { held.stop?.(); held.view.destroy(); } countView.destroy(); },
+    /** Release both windows and the scalar count. */
+    destroy() { destroyed = true; close(); countView.destroy(); },
   };
 }
 /** Open the active catalog's bounded live page chain and exact count. */
@@ -562,7 +577,9 @@ function useZeroPipelinePage<Item>(page: PipelinePageRequest, enabled: boolean, 
   const key = JSON.stringify(page);
   const { answer } = useZeroRowsAnswer(key, open, pickPipelinePage<Item>, enabled,
     { emptyIsAnswer: true, fallbackOnDisconnect: true, read });
-  const result = Array.isArray(answer) ? answer[0] ?? ZERO_PENDING : answer === ZERO_PENDING ? answer : undefined;
+  let result: DatasetPipelinePage<Item> | typeof ZERO_PENDING | undefined;
+  if (Array.isArray(answer)) result = answer[0] ?? ZERO_PENDING;
+  else if (answer === ZERO_PENDING) result = answer;
   return useZeroPendingDeadline(result, useDeadlineKey(key), false, read);
 }
 /** One complete live catalog page, with an exact active-definition total. */
