@@ -33,3 +33,52 @@
   status: pass
   method: "Read the edited gateway metering, resultless terminalization, retry ceiling, attribution and Run setup passages against _terminal_usage, _finish_terminal, record_job_spend_without_result and the mocked terminal tests. Other sections were outside this read."
   details: "Parallel key usage after route lookup and monotonic persistence of available spend on terminal failures or cancellation without a Harbor result."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "codex/agent4"
+  at: "2026-12-02T03:09:09.761410Z"
+  kind: reread
+  status: pass
+  method: "Read the rollbacks, FakeRunner handle and capacity-lock instructions against test_durability.py and the modified terminal-ingest test. Unrelated setup history was outside this read."
+  details: "The terminal-ingest test now stubs the combined gateway read; the poll ordering and runner fixtures documented here keep their existing semantics."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-12-02T03:09:11.527280Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for judge spend fields, retry ceilings, metering, receipts, missing Harbor results and terminal ingest. Checked the matching campaign, Temporal and worker clauses. Other passages were outside this read."
+  details: "The updated upstream notes describe overlap and separate spend on terminal jobs with no result. The dependent notes name neither behavior."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/agent4"
+  at: "2026-12-02T03:09:11.527280Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for judge spend fields, retry ceilings, metering, receipts, missing Harbor results and terminal ingest. Checked the matching campaign, Temporal and worker clauses. Other passages were outside this read."
+  details: "The updated upstream notes describe overlap and separate spend on terminal jobs with no result. The dependent notes name neither behavior."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/agent4"
+  at: "2026-12-02T03:09:11.527280Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for judge spend fields, retry ceilings, metering, receipts, missing Harbor results and terminal ingest. Checked the matching campaign, Temporal and worker clauses. Other passages were outside this read."
+  details: "The updated upstream notes describe overlap and separate spend on terminal jobs with no result. The dependent notes name neither behavior."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/agent4"
+  at: "2026-12-02T03:09:11.527280Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for judge spend fields, retry ceilings, metering, receipts, missing Harbor results and terminal ingest. Checked the matching campaign, Temporal and worker clauses. Other passages were outside this read."
+  details: "The updated upstream notes describe overlap and separate spend on terminal jobs with no result. The dependent notes name neither behavior."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent4"
+  at: "2026-12-02T03:09:11.527280Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for judge spend fields, retry ceilings, metering, receipts, missing Harbor results and terminal ingest. Checked the matching campaign, Temporal and worker clauses. Other passages were outside this read."
+  details: "The updated upstream notes describe overlap and separate spend on terminal jobs with no result. The dependent notes name neither behavior."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "codex/agent4"
+  at: "2026-12-02T03:09:11.527280Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for judge spend fields, retry ceilings, metering, receipts, missing Harbor results and terminal ingest. Checked the matching campaign, Temporal and worker clauses. Other passages were outside this read."
+  details: "The updated upstream notes describe overlap and separate spend on terminal jobs with no result. The dependent notes name neither behavior."
