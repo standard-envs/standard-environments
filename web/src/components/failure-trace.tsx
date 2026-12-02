@@ -9,8 +9,8 @@ import {
 import { fetchTrialFileDownload, fetchTrialFiles } from "@/data/trial-stream";
 import { cn } from "@/lib/utils";
 
-//: 2026-12-01, STA-67: a 1,025-step trial issues 2,050 listings; four bounds
-//: the fan-out without serializing them all.
+//: A 1,025-step trial issues 2,050 listings; four workers bound the fan-out
+//: without serializing every step.
 const STEP_LISTING_BATCH = 4;
 
 /**
@@ -74,49 +74,47 @@ export function FailureTrace({
               } catch (error) {
                 // Only a missing root log falls back; a 5xx or network error must
                 // not substitute a differently scoped step log.
-                if (
-                  !(error instanceof Error) ||
-                  !/HTTP 404\b/.test(error.message)
-                ) {
-                  throw error;
-                }
-                // Serial and stopped at the second match: a step count is task
-                // content, so one click must not fan out an unbounded listing.
+                const status =
+                  error instanceof Error
+                    ? (error as Error & { status?: number }).status
+                    : undefined;
+                if (status !== 404) throw error;
+                // A fixed worker pool, stopped at the second match: a step count
+                // is task content, so one click must not fan out unbounded work.
                 const steps = await fetchTrialFiles(
                   trialId,
                   `${trial.trial_name}/steps`,
                 );
+                const queue = [...steps.directories];
                 const withStdout: string[] = [];
-                // Batches of four bound both request fan-out and latency; stop
-                // after two stdout logs, since neither can be attributed alone.
-                for (let start = 0; start < steps.directories.length; start += STEP_LISTING_BATCH) {
-                  const stepListings = await Promise.all(
-                    steps.directories
-                      .slice(start, start + STEP_LISTING_BATCH)
-                      .map(async (step) => ({
-                        listing: await fetchTrialFiles(trialId, step),
-                      })),
-                  );
-                  const verifierDirs = stepListings.flatMap(({ listing }) =>
-                    listing.directories.filter((dir) => dir.endsWith("/verifier")),
-                  );
-                  const verifierListings = await Promise.all(
-                    verifierDirs.map(async (dir) => ({
-                      dir,
-                      listing: await fetchTrialFiles(trialId, dir),
-                    })),
-                  );
-                  withStdout.push(
-                    ...verifierListings
-                      .filter(({ listing }) =>
-                        listing.files.some((file) =>
+                let stop = false;
+                /** Take the next step until the queue empties or two matches stop it. */
+                const worker = async () => {
+                  while (!stop) {
+                    const step = queue.shift();
+                    if (step === undefined) return;
+                    const listing = await fetchTrialFiles(trialId, step);
+                    for (const dir of listing.directories) {
+                      if (stop) return;
+                      if (!dir.endsWith("/verifier")) continue;
+                      const verifier = await fetchTrialFiles(trialId, dir);
+                      if (
+                        verifier.files.some((file) =>
                           file.path.endsWith("/test-stdout.txt"),
-                        ),
-                      )
-                      .map(({ dir }) => dir),
-                  );
-                  if (withStdout.length > 1) throw error;
-                }
+                        )
+                      ) {
+                        withStdout.push(dir);
+                        if (withStdout.length > 1) {
+                          stop = true;
+                          throw error;
+                        }
+                      }
+                    }
+                  }
+                };
+                await Promise.all(
+                  Array.from({ length: STEP_LISTING_BATCH }, worker),
+                );
                 if (withStdout.length !== 1) throw error;
                 return fetchTrialFileDownload(
                   trialId,

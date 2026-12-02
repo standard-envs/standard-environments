@@ -14,6 +14,7 @@ from ge_api.db.tables import Trial
 from ge_api.services.failure_evidence import (
     FailureTrialEvidence,
     failure_evidence_columns,
+    matching_failure_trial,
 )
 from ge_api.services.sandbox_stage import SandboxPhase
 from ge_core.harbor.attempt_outcome import exception_detail
@@ -58,9 +59,10 @@ def _first_matching_trial(
 
 
 async def failure_trials(
-    session: AsyncSession, failures: Mapping[UUID, str]
+    session: AsyncSession, failures: Mapping[UUID, str], *, first: bool = False
 ) -> dict[UUID, UUID]:
-    """Each failed job's evidence trial, from one read of the attempts' text."""
+    """Each failed job's evidence trial; *first* keeps run groups' repeated-text rule,
+    while runs require the unique match."""
     if not failures:
         return {}
     rows: dict[UUID, list[FailureTrialEvidence]] = defaultdict(list)
@@ -81,10 +83,11 @@ async def failure_trials(
                     trial_id, attempt_message, exception_type, exception_message
                 )
             )
+    resolve = _first_matching_trial if first else matching_failure_trial
     return {
         job_id: matched
         for job_id, error in failures.items()
-        if (matched := _first_matching_trial(rows.get(job_id, []), error)) is not None
+        if (matched := resolve(rows.get(job_id, []), error)) is not None
     }
 
 

@@ -49,7 +49,7 @@ export const REFERENCE_FAILURE_MEANING =
 
 /** A grader's refusal line, after the server's exception-type wrapper. */
 const GRADER_MARKER =
-  /^(?:[A-Z][\w.]*(?:Error|Exception): )?(?:\[[^\]\n]+\]\s+)?(?:NOT SCORED|HARD FAIL)\b/i;
+  /^(?:step \S+: )?(?:[A-Z][\w.]*(?:Error|Exception): )?(?:\[[^\]\n]+\]\s+)?(?:NOT SCORED|HARD FAIL)\b/i;
 /** Quoted spans, dropped before the reference phrase is read on that line. */
 const QUOTED_SPAN =
   /(?<!\w)'[^'\n]*'(?!\w)|"[^"\n]*"|‘[^’\n]*’|“[^”\n]*”|`[^`\n]*`/g;

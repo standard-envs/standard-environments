@@ -67,7 +67,7 @@ it("does not fall back to a step log after a server error", async () => {
     trial_name: TRIAL_FOLDER,
   } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
   vi.mocked(trialStream.fetchTrialFileDownload).mockRejectedValue(
-    new Error("Download failed with HTTP 500"),
+    Object.assign(new Error("server"), { status: 500 }),
   );
   render(
     <FailureTrace
@@ -102,7 +102,7 @@ it("finds a verifier log after the first listing batch", async () => {
     /** Serve only the fifth step's log; the root call fails. */
     async (_trialId, path) => {
       if (path.endsWith("/five/verifier/test-stdout.txt")) return file;
-      throw new Error("Download failed with HTTP 404");
+      throw Object.assign(new Error("missing"), { status: 404 });
     },
   );
   vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
@@ -168,12 +168,12 @@ it("finds a verifier log after the first listing batch", async () => {
 /** The traversal stops after two stdout logs, before later task-controlled steps. */
 it("stops listing steps after the second verifier log", async () => {
   const requested: string[] = [];
-  const steps = ["one", "two", "three", "four", "five"];
+  const steps = Array.from({ length: 100 }, (_, index) => `step-${index}`);
   vi.mocked(client.fetchApiTrial).mockResolvedValue({
     trial_name: TRIAL_FOLDER,
   } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
   vi.mocked(trialStream.fetchTrialFileDownload).mockRejectedValue(
-    new Error("Download failed with HTTP 404"),
+    Object.assign(new Error("missing"), { status: 404 }),
   );
   vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
     /** Record every listing and give the first two steps a stdout file. */
@@ -187,7 +187,7 @@ it("stops listing steps after the second verifier log", async () => {
         };
       }
       if (directory.endsWith("/verifier")) {
-        const hasStdout = /\/(one|two)\/verifier$/.test(directory);
+        const hasStdout = /\/step-(0|1)\/verifier$/.test(directory);
         return {
           files: hasStdout
             ? [
@@ -228,7 +228,10 @@ it("stops listing steps after the second verifier log", async () => {
   );
 
   expect(await screen.findByText("Download failed")).toBeVisible();
-  expect(requested.some((directory) => directory.endsWith("/five"))).toBe(false);
+  const stepListings = requested.filter((directory) =>
+    directory.includes("/steps/step-"),
+  );
+  expect(stepListings.length).toBeLessThan(10);
 });
 
 /** Two step logs cannot be attributed to one failure; the download fails instead. */
@@ -237,7 +240,7 @@ it("refuses to pick between two step verifier logs", async () => {
     trial_name: TRIAL_FOLDER,
   } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
   vi.mocked(trialStream.fetchTrialFileDownload).mockRejectedValue(
-    new Error("Download failed with HTTP 404"),
+    Object.assign(new Error("missing"), { status: 404 }),
   );
   vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
     /** Serve the step folder; its listing names the verifier log file. */
@@ -295,7 +298,7 @@ it("finds a failed step's verifier log from the folder listing", async () => {
     /** Serve only the step log; the root call fails. */
     async (_trialId, path) => {
       if (path.includes("/steps/tests:unit/verifier/test-stdout.txt")) return file;
-      throw new Error("Download failed with HTTP 404");
+      throw Object.assign(new Error("missing"), { status: 404 });
     },
   );
   vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
