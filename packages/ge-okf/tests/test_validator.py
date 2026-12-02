@@ -1907,3 +1907,85 @@ def test_gitignore_spelling_skips_a_symlink_out_of_the_repo(tmp_path):
     )
 
     assert spelling is None
+
+
+def test_lnk007_preserves_symlink_semantics_for_resource_parent_traversal(
+    tmp_path, monkeypatch
+):
+    """Top-level resource `jump/../out.csv` resolves through `jump` like freshness."""
+    (tmp_path / "real" / "deep").mkdir(parents=True)
+    (tmp_path / "real" / "out.csv").write_text("x\n", encoding="utf-8")
+    (tmp_path / "out.csv").write_text("y\n", encoding="utf-8")
+    (tmp_path / "jump").symlink_to(Path("real/deep"), target_is_directory=True)
+    okf_dir = _concept(tmp_path, "resource: jump/../out.csv\n")
+
+    monkeypatch.setattr(
+        validator_module,
+        "_git_ignored_paths",
+        lambda root, paths: {p for p in paths if p == "real/out.csv"},
+    )
+    assert len(_lnk007(validate_directory(okf_dir, repo_root=tmp_path))) == 1
+
+    monkeypatch.setattr(
+        validator_module,
+        "_git_ignored_paths",
+        lambda root, paths: {p for p in paths if p == "jump"},
+    )
+    assert len(_lnk007(validate_directory(okf_dir, repo_root=tmp_path))) == 1
+
+    monkeypatch.setattr(
+        validator_module,
+        "_git_ignored_paths",
+        lambda root, paths: {p for p in paths if p == "out.csv"},
+    )
+    assert _lnk007(validate_directory(okf_dir, repo_root=tmp_path)) == []
+
+
+def test_lnk007_keeps_literal_hash_in_top_level_resource_filename(
+    tmp_path, monkeypatch
+):
+    """Freshness treats top-level resource as a filesystem path, keeping `#` literal."""
+    (tmp_path / "report#1.csv").write_text("x\n", encoding="utf-8")
+    okf_dir = _concept(tmp_path, "resource: report#1.csv\n")
+
+    monkeypatch.setattr(
+        validator_module,
+        "_git_ignored_paths",
+        lambda root, paths: {p for p in paths if p == "report#1.csv"},
+    )
+    assert len(_lnk007(validate_directory(okf_dir, repo_root=tmp_path))) == 1
+
+    monkeypatch.setattr(
+        validator_module,
+        "_git_ignored_paths",
+        lambda root, paths: {p for p in paths if p == "report"},
+    )
+    assert _lnk007(validate_directory(okf_dir, repo_root=tmp_path)) == []
+
+
+def test_lnk007_handles_oserror_for_overlong_paths_without_aborting_report(
+    tmp_path, monkeypatch
+):
+    """Overlong filenames (ENAMETOOLONG) must not crash candidate selection or walk."""
+    _ignore_dot_notes(monkeypatch)
+    long_name = "a" * 256
+    okf_dir = _concept(tmp_path, f"resource: {long_name}\n")
+    (okf_dir / "other.md").write_text(
+        textwrap.dedent("""
+        ---
+        type: concept
+        title: "Other"
+        resource: ".notes/secret.md"
+        ---
+        # Other
+        """).strip(),
+        encoding="utf-8",
+    )
+
+    validator = OKFValidator(repo_root=tmp_path)
+    # Candidate selection for link references also tolerates ENAMETOOLONG.
+    validator._gitignore_spellings(okf_dir / "concept.md", long_name, tmp_path)
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert len(_lnk007(report)) == 1
+    assert _lnk007(report)[0].file_path.endswith("other.md")

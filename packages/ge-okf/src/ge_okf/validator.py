@@ -969,6 +969,14 @@ class OKFValidator:
             )
         return rel_fields
 
+    @staticmethod
+    def _path_exists(path: Path) -> bool:
+        """Return whether a path exists, treating OS path errors as absent."""
+        try:
+            return path.exists()
+        except (OSError, ValueError):
+            return False
+
     def _judged_candidate(
         self,
         source: Path,
@@ -979,15 +987,15 @@ class OKFValidator:
         resource: bool = False,
     ) -> Path | None:
         """Return the in-repository path the resolver reads for a pointer or link."""
-        clean = target.split("#", 1)[0].strip()
+        clean = target.strip() if resource else target.split("#", 1)[0].strip()
         if not clean or clean.startswith("mailto:") or _URI_SCHEME.match(clean):
             return None
         if resource:
-            # Freshness joins a top-level resource onto the root as given, so a
-            # leading slash makes it absolute; the filter below keeps paths inside root.
-            candidates = [root / clean]
-        else:
-            candidates = self._reference_candidates(source, clean, root, bundle_root)
+            # Freshness joins a top-level resource onto the root as given, without
+            # collapsing `..` before symlink resolution (freshness.py).
+            candidate = root / clean
+            return candidate if candidate.is_relative_to(root) else None
+        candidates = self._reference_candidates(source, clean, root, bundle_root)
         paths = [Path(os.path.normpath(candidate)) for candidate in candidates]
         # Review note (ePMr, invalid): a link escaping the bundle into an ignored file
         # still gets LNK-007, since other checkouts cannot resolve that file. okf-v0.2
@@ -999,7 +1007,7 @@ class OKFValidator:
         inside = [path for path in paths if path.is_relative_to(root)]
         if not inside:
             return None
-        return next((path for path in inside if path.exists()), inside[0])
+        return next((path for path in inside if self._path_exists(path)), inside[0])
 
     def _gitignore_spelling(
         self,
@@ -1065,7 +1073,11 @@ class OKFValidator:
                 here = here.parent
                 continue
             ahead = here / item
-            if not ahead.is_symlink():
+            try:
+                is_link = ahead.is_symlink()
+            except (OSError, ValueError):
+                break
+            if not is_link:
                 here = ahead
                 continue
             if ahead in expanded:
