@@ -194,48 +194,75 @@ async def refresh_publication_run_counts(
     return await _write_locked_counts(session, locked)
 
 
+async def returned_fork_families(
+    session: AsyncSession,
+    parent_families: Iterable[tuple[str, str]],
+) -> set[tuple[str, str]]:
+    """Return fork (org, name) families that contribute runs to *parent_families*."""
+    ordered = sorted(set(parent_families))
+    if not ordered:
+        return set()
+    orgs = text_array(org for org, _ in ordered)
+    names = text_array(name for _, name in ordered)
+    rows = await session.execute(
+        sa.select(Task.org, Task.name)
+        .join(TaskRunReturn, TaskRunReturn.fork_task_id == Task.task_id)
+        .where(
+            in_arrays(
+                (TaskRunReturn.parent_org, TaskRunReturn.parent_name), orgs, names
+            )
+        )
+        .distinct()
+    )
+    return {(org, name) for org, name in rows.all()}
+
+
 async def refresh_all_publication_run_counts(
     sessions: async_sessionmaker[AsyncSession],
 ) -> int:
     """Reconcile drifted publication counts once at startup, one publication per tx."""
-    async with sessions() as session:
-        # Coalesce simultaneous worker restarts so only one worker scans at boot.
-        acquired = await session.scalar(
-            sa.select(
-                sa.func.pg_try_advisory_xact_lock(
-                    sa.func.hashtext("ge.publication_ranking.startup")
-                )
-            )
+    lock_key = sa.func.hashtext("ge.publication_ranking.startup")
+    async with sessions() as scan_session:
+        # Hold a session advisory lock through repairs so booting workers run once.
+        acquired = await scan_session.scalar(
+            sa.select(sa.func.pg_try_advisory_lock(lock_key))
         )
         if not acquired:
             return 0
-        counts = publication_shared_counts_select().subquery("recounted_publications")
-        pub = CanonicalDatasetPublication
-        drifted = list(
-            (
-                await session.scalars(
-                    sa.select(pub.dataset_id)
-                    .outerjoin(counts, counts.c.dataset_id == pub.dataset_id)
-                    .where(
-                        sa.or_(
-                            pub.signed_in_scored_run_count.is_distinct_from(
-                                sa.func.coalesce(counts.c.signed_in_count, 0)
-                            ),
-                            pub.public_scored_run_count.is_distinct_from(
-                                sa.func.coalesce(counts.c.public_count, 0)
-                            ),
-                        )
-                    )
-                    .order_by(pub.dataset_id.asc())
-                )
-            ).all()
-        )
-    # Reconcile one publication per transaction so startup never holds multi-row locks.
-    updated = 0
-    for dataset_id in drifted:
-        async with sessions() as session:
-            updated += await refresh_publication_run_counts(
-                session, dataset_ids=[dataset_id]
+        try:
+            counts = publication_shared_counts_select().subquery(
+                "recounted_publications"
             )
-            await session.commit()
-    return updated
+            pub = CanonicalDatasetPublication
+            drifted = list(
+                (
+                    await scan_session.scalars(
+                        sa.select(pub.dataset_id)
+                        .outerjoin(counts, counts.c.dataset_id == pub.dataset_id)
+                        .where(
+                            sa.or_(
+                                pub.signed_in_scored_run_count.is_distinct_from(
+                                    sa.func.coalesce(counts.c.signed_in_count, 0)
+                                ),
+                                pub.public_scored_run_count.is_distinct_from(
+                                    sa.func.coalesce(counts.c.public_count, 0)
+                                ),
+                            )
+                        )
+                        .order_by(pub.dataset_id.asc())
+                    )
+                ).all()
+            )
+            # End the read transaction before opening per-publication write txs.
+            await scan_session.rollback()
+            updated = 0
+            for dataset_id in drifted:
+                async with sessions() as session:
+                    updated += await refresh_publication_run_counts(
+                        session, dataset_ids=[dataset_id]
+                    )
+                    await session.commit()
+            return updated
+        finally:
+            await scan_session.execute(sa.select(sa.func.pg_advisory_unlock(lock_key)))
+            await scan_session.rollback()

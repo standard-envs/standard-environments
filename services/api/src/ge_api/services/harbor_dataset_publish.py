@@ -1385,13 +1385,14 @@ class PostgresDatasetPublisher:
             )
         await session.flush()
         await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
-        # Reused task rows with no trial queue nothing, so lock their families before
-        # projecting and seeding initial counts to serialize against concurrent runs.
+        # Lock member and contributing returned-fork families before projecting and
+        # seeding initial counts to serialize against concurrent run completions.
         from ge_api.services.lock_order import lock_families
+        from ge_api.services.publication_ranking import returned_fork_families
 
-        await lock_families(
-            session, [(result.task.org, result.task.name) for result in results]
-        )
+        member_families = {(result.task.org, result.task.name) for result in results}
+        fork_families = await returned_fork_families(session, member_families)
+        await lock_families(session, member_families | fork_families)
         mark_dataset_round_registry(session, dataset.dataset_id)
         # The task inserts queued their family; it is projected before any mark.
         await project_then_mark(

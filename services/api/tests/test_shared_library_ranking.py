@@ -329,6 +329,8 @@ async def test_refresh_all_publication_run_counts_reconciles_drifted_per_tx(
     scan_session = Mock()
     scan_session.scalar = AsyncMock(return_value=True)
     scan_session.scalars = AsyncMock(return_value=_Rows([d1, d2]))
+    scan_session.execute = AsyncMock()
+    scan_session.rollback = AsyncMock()
 
     tx_sessions: list[Mock] = []
     calls: list[list[UUID]] = []
@@ -363,10 +365,23 @@ async def test_refresh_all_publication_run_counts_reconciles_drifted_per_tx(
     assert len(tx_sessions) == 2
     assert all(s.commit.await_count == 1 for s in tx_sessions)
     advisory_sql = _compile(scan_session.scalar.await_args.args[0])
-    assert "pg_try_advisory_xact_lock" in advisory_sql
+    assert "pg_try_advisory_lock" in advisory_sql
+    unlock_sql = _compile(scan_session.execute.await_args.args[0])
+    assert "pg_advisory_unlock" in unlock_sql
+    assert scan_session.rollback.await_count == 2
     drift_sql = _compile(scan_session.scalars.await_args.args[0])
     assert "FOR UPDATE" not in drift_sql
     assert "IS DISTINCT FROM" in drift_sql
+
+    # returned_fork_families binds parent families as arrays on task_run_returns.
+    fork_session = Mock()
+    fork_session.execute = AsyncMock(return_value=_Rows([("u-org", "fork-a")]))
+    assert await publication_ranking.returned_fork_families(
+        fork_session, [("bench", "task-a")]
+    ) == {("u-org", "fork-a")}
+    fork_sql = _compile(fork_session.execute.await_args.args[0])
+    assert "task_run_returns.parent_org" in fork_sql
+    assert "unnest(" in fork_sql
 
     # When another worker already holds the startup advisory lock, skip immediately.
     busy_session = Mock()
