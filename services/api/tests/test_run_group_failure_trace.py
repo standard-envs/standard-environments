@@ -335,3 +335,12 @@ async def test_group_reads_keep_the_first_repeated_match() -> None:
         first=True,  # type: ignore[arg-type]
     )
     assert matched == {job: first}
+
+
+async def test_default_run_matching_refuses_duplicate_matches() -> None:
+    """Runs use the unique match by default; two identical trials link none."""
+    job, first, second = uuid4(), uuid4(), uuid4()
+    session = _ScriptedSession(
+        [(job, first, "boom", None, None), (job, second, "boom", None, None)]
+    )
+    assert await failure_trials(session, {job: "boom"}) == {}  # type: ignore[arg-type]

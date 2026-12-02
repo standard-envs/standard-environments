@@ -64,7 +64,7 @@ function qualifiesAfter(after: string): boolean {
       /\b(?:it|the reference(?: solution)?)\b/gi,
     )) {
       const tail = clause.slice(subject.index + subject[0].length);
-      if (/(?:does not|doesn't|no longer|never)\s+fail/i.test(tail)) return true;
+      if (/(?:does not|doesn't|did not|didn't|no longer|never)\s+fail\b/i.test(tail)) return true;
       const verb = /\b(?:passes|succeeds|works)\b/i.exec(tail);
       if (!verb) continue;
       const before = tail.slice(0, verb.index);
@@ -114,7 +114,7 @@ export function referenceFailureMeaning(
         clause + failurePart,
       );
       const otherEnvironment =
-        /\b(?:under|on|with)\b[^.;]*\b(?:python|version|platform|environment)\b/i.test(
+        /\b(?:under|on|with|in)\b[^.;]*\b(?:python|version|platform)\b/i.test(
           after,
         );
       const qualified =
