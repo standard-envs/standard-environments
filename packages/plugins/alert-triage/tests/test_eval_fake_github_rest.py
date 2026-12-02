@@ -411,3 +411,29 @@ def test_issue_search_answers_from_pulls_in_the_recorded_shape(wired):
         Call("GET", "api.github.com", "/search/issues", {"authorization": f"Bearer {no_perm}"}, b"", "q=90000259")
     )
     assert [no_auth.status, denied.status] == [401, 403]
+
+
+def test_issue_search_scope_quoted_values_and_unsupported_qualifiers(wired):
+    """Free text searches title/body/comments (not head), qualifier values unquote, and unknown qualifiers 422."""
+    token = wired.app().token(REPO, READ)
+    headers = {"authorization": f"Bearer {token}"}
+    wired.fake.open_pull(REPO, 12, head="bot/aikido-90000259", title="Upgrade cross-spawn", body="", author="octo")
+
+    by_head_only = wired.fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", "q=90000259"))
+    assert by_head_only.status == 200 and by_head_only.body["items"] == []
+
+    by_head_qual = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", headers, b"", 'q=head:"bot/aikido-90000259"')
+    )
+    assert by_head_qual.status == 200 and [row["number"] for row in by_head_qual.body["items"]] == [12]
+
+    wired.fake.add_comment(REPO, 12, author="octo", body="Addresses aikido:90000259")
+    by_comment = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", headers, b"", f'q=aikido:90000259+repo:"{REPO}"')
+    )
+    assert by_comment.status == 200 and [row["number"] for row in by_comment.body["items"]] == [12]
+
+    unsupported = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", headers, b"", "q=cross-spawn+label:security")
+    )
+    assert unsupported.status == 422

@@ -329,13 +329,63 @@ class GithubRest:
             allowed = set(token["repositories"])
         else:
             login = str(user["login"])
+        try:
+            parsed = _parse_query(q)
+        except ValueError as error:
+            return entry, Answer(422, {**INVALID, "message": str(error)})
         items = [
             _search_item(repo, number, row)
             for (repo, number), row in sorted(self._pulls.items())
-            if (repo.split("/")[0] == login if login is not None else repo in allowed) and _matches_query(repo, row, q)
+            if (repo.split("/")[0] == login if login is not None else repo in allowed)
+            and _matches_parsed(repo, row, parsed)
         ]
         body = {"total_count": len(items), "incomplete_results": False, "items": items, "search_type": "lexical"}
         return entry, Answer(200, body)
+
+
+#: GitHub issue-search qualifiers this fake does not model; refused with 422 instead of silently widening results.
+UNSUPPORTED_QUALIFIERS = frozenset(
+    {
+        "archived",
+        "assignee",
+        "closed",
+        "commenter",
+        "comments",
+        "created",
+        "in",
+        "interactions",
+        "involves",
+        "label",
+        "language",
+        "linked",
+        "locked",
+        "mentions",
+        "merged",
+        "milestone",
+        "no",
+        "org",
+        "project",
+        "reactions",
+        "review",
+        "review-requested",
+        "reviewed-by",
+        "status",
+        "team",
+        "team-review-requested",
+        "updated",
+        "user",
+    }
+)
+#: Supported filter qualifiers and ordering no-ops in `/search/issues`.
+SUPPORTED_QUALIFIERS = frozenset({"repo", "is", "type", "state", "draft", "author", "head", "base"})
+ORDER_QUALIFIERS = frozenset({"sort", "order"})
+
+
+def _unquote(text: str) -> str:
+    """Strip one pair of matching outer single or double quotes from `text`."""
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"'):
+        return text[1:-1]
+    return text
 
 
 def _tokenize_query(query: str) -> list[tuple[str, bool]]:
@@ -348,13 +398,13 @@ def _tokenize_query(query: str) -> list[tuple[str, bool]]:
         raw = query.split()
     tokens: list[tuple[str, bool]] = []
     for part in raw:
-        quoted = len(part) >= 2 and part[0] == part[-1] and part[0] in ("'", '"')
-        tokens.append((part[1:-1] if quoted else part, quoted))
+        unquoted = _unquote(part)
+        tokens.append((unquoted, unquoted != part))
     return tokens
 
 
-def _match_qualifier(key: str, val: str, row: Mapping[str, Any]) -> bool | None:
-    """Evaluate one non-`repo` GitHub PR search qualifier, or None when unknown."""
+def _match_qualifier(key: str, val: str, row: Mapping[str, Any]) -> bool:
+    """Evaluate one supported non-`repo` GitHub PR search qualifier; unknown values raise ValueError."""
     low_val = val.lower()
     if (key, low_val) in {("is", "pr"), ("type", "pr")}:
         return True
@@ -368,38 +418,67 @@ def _match_qualifier(key: str, val: str, row: Mapping[str, Any]) -> bool | None:
         return bool(row["merged"])
     if (key, low_val) == ("is", "unmerged"):
         return not row["merged"]
-    if (key, low_val) == ("is", "draft"):
+    if (key, low_val) in {("is", "draft"), ("draft", "true")}:
         return bool(row["draft"])
+    if (key, low_val) == ("draft", "false"):
+        return not row["draft"]
     if key == "author":
         return str(row["author"]).lower() == low_val
     if key == "head":
         return row["head"] == val
     if key == "base":
         return row["base"] == val
-    return None
+    raise ValueError(f"unsupported search qualifier {key}:{val}")
 
 
-def _matches_query(repo: str, row: Mapping[str, Any], query: str) -> bool:
-    """Whether pull request `row` in `repo` matches GitHub search query `query`."""
-    haystack = f"{row['title']}\n{row['body']}\n{row['head']}".lower()
+def _parse_query(query: str) -> tuple[set[str], set[str], list[tuple[str, str, bool]], list[str]]:
+    """Parse `/search/issues` `q` into `(repos, excluded_repos, qualifiers, terms)`, refusing unsupported qualifiers."""
     repos: set[str] = set()
     excluded_repos: set[str] = set()
+    qualifiers: list[tuple[str, str, bool]] = []
+    terms: list[str] = []
     for token, quoted in _tokenize_query(query):
         if not quoted and ":" in token:
             negated = token.startswith("-")
             body = token[1:] if negated else token
-            key, _, val = body.partition(":")
-            low_key = key.lower()
+            key, _, raw_val = body.partition(":")
+            low_key, val = key.lower(), _unquote(raw_val)
+            if low_key in ORDER_QUALIFIERS:
+                continue
+            if low_key in UNSUPPORTED_QUALIFIERS:
+                raise ValueError(f"unsupported search qualifier {low_key!r}")
             if low_key == "repo":
                 (excluded_repos if negated else repos).add(val.lower())
                 continue
-            matched = _match_qualifier(low_key, val, row)
-            if matched is not None and (matched if negated else not matched):
-                return False
-        elif token.lower() not in haystack:
-            return False
+            if low_key in SUPPORTED_QUALIFIERS:
+                # Validate fixed-enum qualifier values up front even when `self._pulls` is empty.
+                if low_key in {"is", "type", "state", "draft"}:
+                    _match_qualifier(low_key, val, {"state": "open", "merged": False, "draft": False, "author": ""})
+                qualifiers.append((low_key, val, negated))
+                continue
+        terms.append(token.lower())
+    return repos, excluded_repos, qualifiers, terms
+
+
+def _matches_parsed(
+    repo: str,
+    row: Mapping[str, Any],
+    parsed: tuple[set[str], set[str], list[tuple[str, str, bool]], list[str]],
+) -> bool:
+    """Whether pull request `row` in `repo` matches a parsed `/search/issues` query."""
+    repos, excluded_repos, qualifiers, terms = parsed
     low_repo = repo.lower()
-    return (not repos or low_repo in repos) and low_repo not in excluded_repos
+    if (repos and low_repo not in repos) or low_repo in excluded_repos:
+        return False
+    for key, val, negated in qualifiers:
+        matched = _match_qualifier(key, val, row)
+        if matched if negated else not matched:
+            return False
+    if not terms:
+        return True
+    comments = "\n".join(str(comment["body"]) for comment in row["comments"])
+    haystack = f"{row['title']}\n{row['body']}\n{comments}".lower()
+    return all(term in haystack for term in terms)
 
 
 def _search_item(repo: str, number: int, row: Mapping[str, Any]) -> dict[str, Any]:
