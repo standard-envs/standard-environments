@@ -401,7 +401,9 @@ def test_harbor_waits_once_for_the_opened_file() -> None:
         end = text.index('test -f "$1/$2"', start)
         return text[start:end].replace("trust-watch", "watch").replace("opened-watch", "watch")
 
-    assert _watch_body(script) == _watch_body(block)
+    body = _watch_body(script)
+    assert body == _watch_body(block)
+    assert 'if [ ! -f "$1/$2" ]' in body
     assert f"timeout_sec = {float(bundle['opened_timeout_sec'])}" in block
     assert f"retries = {bundle['healthcheck']['retries']}" in block
     assert bundle["healthcheck"]["retries"] == 1
