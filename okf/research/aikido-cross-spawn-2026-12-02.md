@@ -66,7 +66,7 @@ Each lockfile diff updates only `cross-spawn` from `7.0.6` to `7.1.2`.
 
 | Version | npm publish timestamp | Age on 2026-12-02 |
 | --- | --- | --- |
-| `7.1.0` | `2026-11-28T18:50:48.179Z` | ~3.5 days |
+| `7.1.0` | `2026-11-28T18:48:48.179Z` | ~3.5 days |
 | `7.1.1` | `2026-11-28T23:09:49.985Z` | ~3.3 days |
 | `7.1.2` | `2026-11-29T03:57:00.653Z` | ~3.1 days |
 
