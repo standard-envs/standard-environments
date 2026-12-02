@@ -1615,8 +1615,10 @@ class JobService:
         row = job.gateway_route
         key = None if row is None else self._judge_key_route(row)
         if key is None and job.credential_for(CredentialRole.JUDGE) is not None:
-            # An own-key judge route is frozen only from the JUDGE binding, which
-            # outlives it (the route's credential FK restricts deletes).
+            # Review finding shown invalid: only the launch's freeze_judge_route keys a
+            # route (job_id, "judge"), from the JUDGE binding, which outlives it (the
+            # route's credential FK restricts deletes); plugin runs key theirs by
+            # analysis id. So a job without that binding has no such route.
             own = await session.get(PluginRunGatewayRoute, (job.job_id, JUDGE_ROLE))
             key = None if own is None else plugin_gateway_route(own)
         return await self._key_usage(job, key)

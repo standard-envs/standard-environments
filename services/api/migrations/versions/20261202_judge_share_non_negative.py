@@ -16,7 +16,9 @@ NAME = "ck_job_submissions_judge_estimated_usd_non_negative"
 
 
 def upgrade() -> None:
-    """Add the CHECK unvalidated, then validate it once the add's lock is released."""
+    """Add the CHECK unvalidated, then validate it once the add's lock is released; a
+    rerun after a failed VALIDATE first drops the unvalidated CHECK it left."""
+    op.execute(f"ALTER TABLE job_submissions DROP CONSTRAINT IF EXISTS {NAME}")
     op.create_check_constraint(
         op.f(NAME),
         "job_submissions",

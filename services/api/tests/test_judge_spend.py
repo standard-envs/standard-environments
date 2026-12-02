@@ -3,7 +3,11 @@ and counted in the automatic retry's spend. Mocked, no database."""
 
 from __future__ import annotations
 
+import importlib.util
+from collections.abc import Iterator
+from contextlib import contextmanager
 from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock
@@ -281,20 +285,60 @@ async def test_the_share_floor_needs_a_minted_judge_key() -> None:
     assert str(judge_key.element) == "job_gateway_routes.judge_token_id IS NOT NULL"
 
 
-def test_a_job_submissions_judge_share_is_checked_nonnegative_like_its_estimate() -> (
-    None
-):
-    """STA-180 #4: the judge share the ceiling reads has a nonnegative CHECK like the
-    estimate's."""
+def test_a_job_submissions_judge_share_is_checked_nonnegative_like_its_estimate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """STA-180 #4: the migration adds the model's nonnegative CHECK on the judge share,
+    and a rerun after a failed VALIDATE first drops the unvalidated one it left."""
     checks = {
         constraint.name: str(constraint.sqltext)
         for constraint in cast(sa.Table, JobSubmission.__table__).constraints
         if isinstance(constraint, sa.CheckConstraint)
     }
-
-    assert checks["ck_job_submissions_judge_estimated_usd_non_negative"] == (
-        "judge_estimated_usd IS NULL OR judge_estimated_usd >= 0"
+    name = "ck_job_submissions_judge_estimated_usd_non_negative"
+    assert checks[name] == "judge_estimated_usd IS NULL OR judge_estimated_usd >= 0"
+    spec = importlib.util.spec_from_file_location("judge_share_check", _MIGRATION)
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    calls: list[tuple[Any, ...]] = []
+    op = SimpleNamespace(
+        f=lambda text: text,
+        execute=lambda sql: calls.append(("execute", str(sql))),
+        create_check_constraint=lambda *args, **kwargs: calls.append(
+            ("check", *args, kwargs)
+        ),
+        get_context=lambda: SimpleNamespace(autocommit_block=lambda: _commit(calls)),
     )
+    monkeypatch.setattr(migration, "op", op)
+
+    migration.upgrade()
+
+    assert calls == [
+        ("execute", f"ALTER TABLE job_submissions DROP CONSTRAINT IF EXISTS {name}"),
+        (
+            "check",
+            name,
+            "job_submissions",
+            checks[name],
+            {"postgresql_not_valid": True},
+        ),
+        ("commit",),
+        ("execute", f"ALTER TABLE job_submissions VALIDATE CONSTRAINT {name}"),
+    ]
+
+
+_MIGRATION = (
+    Path(__file__).resolve().parents[1]
+    / "migrations/versions/20261202_judge_share_non_negative.py"
+)
+
+
+@contextmanager
+def _commit(calls: list[tuple[Any, ...]]) -> Iterator[None]:
+    """An autocommit block that records where the add's transaction commits."""
+    calls.append(("commit",))
+    yield
 
 
 def _frozen_source(**columns: Any) -> JobSubmission:

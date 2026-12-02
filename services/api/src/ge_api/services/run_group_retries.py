@@ -2430,6 +2430,9 @@ def _judge_above_share(
         return Decimal(0)
     if not _billed_gateway_judge(selector):
         return Decimal(0)
+    # Review finding shown invalid: an unmeasured retry counts its whole estimate, which
+    # covers a judge reading below it; adding that reading would count an unknown
+    # in-budget share twice, so max(estimate, judge) is the bound (STA-180 D2).
     held = estimate if share is None else share
     return max(Decimal(str(judge)) - Decimal(str(held)), Decimal(0))
 
