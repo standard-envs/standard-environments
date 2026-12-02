@@ -208,6 +208,15 @@ async def lifecycle(monkeypatch, tmp_path):
     monkeypatch.setattr(
         "ge_api.services.display_preparation.run_display_preparation", state.consumer
     )
+
+    async def wait_for_shutdown(_factory, stop):
+        """Keep credential deadlines away from the fake sessionmaker."""
+        await stop.wait()
+
+    monkeypatch.setattr(
+        "ge_api.services.credential_display_deadlines.credential_display_deadlines",
+        wait_for_shutdown,
+    )
     monkeypatch.setattr(
         "ge_api.services.trace_metrics_refresh.refresh_stale_metrics",
         state.trace_refresh,
@@ -1116,13 +1125,14 @@ async def test_run_list_rows_consumer_exit_stops_worker(lifecycle, monkeypatch):
     [
         "ge_api.services.campaign_follow_asks.campaign_follows",
         "ge_api.services.campaign_expiry.campaign_expiries",
+        "ge_api.services.credential_display_deadlines.credential_display_deadlines",
     ],
-    ids=["follow", "expiry"],
+    ids=["follow", "expiry", "credential-display"],
 )
-async def test_campaign_consumers_are_served_by_the_control_worker(
+async def test_deadline_and_follow_consumers_are_served_by_the_control_worker(
     lifecycle, monkeypatch, scope, starts, consumer_path
 ):
-    """Only a control worker serves campaign follow asks and expiry deadlines."""
+    """Only a control worker serves follow asks and stored deadlines."""
     lifecycle.settings.serves = [scope]
     started = asyncio.Event()
     startup_complete = asyncio.Event()
@@ -1292,12 +1302,16 @@ async def test_comparison_ask_consumer_exit_stops_worker(lifecycle, monkeypatch)
     [
         ("ge_api.services.campaign_follow_asks.campaign_follows", "campaign follow"),
         ("ge_api.services.campaign_expiry.campaign_expiries", "campaign expiry"),
+        (
+            "ge_api.services.credential_display_deadlines.credential_display_deadlines",
+            "credential display deadlines",
+        ),
     ],
 )
-async def test_campaign_consumer_exit_stops_worker(
+async def test_deadline_or_follow_consumer_exit_stops_worker(
     lifecycle, monkeypatch, consumer_path, name
 ):
-    """A dead campaign consumer fails the control worker."""
+    """A dead deadline or follow consumer fails the control worker."""
     monkeypatch.setattr(consumer_path, AsyncMock())
     with pytest.raises(WorkerFailFast, match=f"{name} consumer stopped"):
         await asyncio.wait_for(main.run(), 2)

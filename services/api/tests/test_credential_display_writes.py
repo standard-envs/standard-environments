@@ -1,0 +1,237 @@
+"""Credential display fields are written with their owning metadata changes."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock, MagicMock
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
+
+from ge_api.db.tables import UserCredential
+from ge_api.services.credentials import CredentialUnusable, preflight_probe
+from ge_core.credentials.live_probe import ProbeResult, ProbeVerdict
+from ge_core.models.credential import CredentialKind, CredentialProvider
+
+NOW = datetime(2026, 12, 2, 12, tzinfo=UTC)
+
+
+def credential_row() -> UserCredential:
+    """Return a detached, runnable credential with an existing display projection."""
+    return UserCredential(
+        credential_id=uuid4(),
+        user_id="owner",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        label="OpenAI key",
+        secret_ref="secret:synthetic",
+        expires_at=NOW + timedelta(days=3),
+        revoked_at=None,
+        display_health="valid",
+        display_unusable_reason=None,
+        display_next_at=NOW + timedelta(days=2),
+        display_generation=uuid4(),
+    )
+
+
+class ReturningResult:
+    """Expose the row returned by a mocked SQLAlchemy update."""
+
+    def __init__(self, row: dict[str, object] | None) -> None:
+        """Store the mocked RETURNING row."""
+        self.row = row
+
+    def mappings(self) -> ReturningResult:
+        """Match SQLAlchemy's result mapping interface."""
+        return self
+
+    def one_or_none(self) -> dict[str, object] | None:
+        """Return a row only when the conditional update won."""
+        return self.row
+
+
+def mocked_connection(
+    rows: list[dict[str, object] | None], events: list[object]
+) -> AsyncMock:
+    """Build a context-managed connection that records updates and commit order."""
+    connection = AsyncMock(spec=AsyncConnection)
+    connection.__aenter__.return_value = connection
+
+    async def execute(statement: object) -> ReturningResult:
+        """Record each statement and return its scripted result."""
+        events.append(statement)
+        return ReturningResult(rows.pop(0))
+
+    async def commit() -> None:
+        """Record the independent transaction commit."""
+        events.append("commit")
+
+    connection.execute.side_effect = execute
+    connection.commit.side_effect = commit
+    return connection
+
+
+def mock_preflight_dependencies(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the refusal test on the mocked database path without side effects."""
+    from ge_api.services import credentials as service
+
+    monkeypatch.setattr(service, "_mark_chats_on", AsyncMock(return_value=False))
+    monkeypatch.setattr(service, "_cut_runs", AsyncMock(return_value=False))
+    monkeypatch.setattr(service, "wake_dispatcher", MagicMock())
+    monkeypatch.setattr(service, "start_gateway_cleanup", MagicMock())
+
+
+@pytest.mark.anyio
+async def test_probe_refusal_commits_revoked_display_on_independent_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The refusal commits revoked health and reason before the request rolls back."""
+    from ge_api.services import credentials as service
+
+    row = credential_row()
+    original_generation = row.display_generation
+    events: list[object] = []
+    returned = {
+        "provider": row.provider,
+        "kind": row.kind,
+        "label": row.label,
+        "expires_at": row.expires_at,
+        "revoked_at": NOW,
+    }
+    connection = mocked_connection([None, returned, None], events)
+    engine = MagicMock(spec=AsyncEngine)
+    engine.connect.return_value = connection
+    session = AsyncMock(spec=AsyncSession)
+    session.bind = engine
+    session.get.return_value = row
+    store = AsyncMock()
+    store.get.return_value = "synthetic-secret"
+    monkeypatch.setattr(
+        service,
+        "probe_credential",
+        AsyncMock(return_value=ProbeResult(ProbeVerdict.REJECTED, "401")),
+    )
+    mock_preflight_dependencies(monkeypatch)
+
+    with pytest.raises(CredentialUnusable, match="was rejected"):
+        await preflight_probe(
+            session,
+            store,
+            user_id="owner",
+            credential_ids=[row.credential_id],
+            now=NOW,
+            http=AsyncMock(),
+        )
+
+    statements = events[:-1]
+    assert len(statements) == 3
+    display_write = statements[2]
+    assert isinstance(display_write, sa.Update)
+    params = display_write.compile().params
+    assert params["display_health"] == "revoked"
+    assert params["display_unusable_reason"] == (
+        f"credential 'OpenAI key' was revoked at {NOW.isoformat()}"
+    )
+    assert params["display_next_at"] is None
+    assert isinstance(params["display_generation"], UUID)
+    assert events[-2] is display_write
+    assert events[-1] == "commit"
+    connection.commit.assert_awaited_once()
+    connection.rollback.assert_not_awaited()
+    assert row.revoked_at == NOW
+    assert row.display_health == "revoked"
+    assert row.display_unusable_reason == params["display_unusable_reason"]
+    assert row.display_next_at is None
+    assert row.display_generation != original_generation
+    session.flush.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_probe_refusal_does_not_write_stale_display_after_concurrent_revoke(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A conditional update loser leaves the stale identity-map projection untouched."""
+    from ge_api.services import credentials as service
+
+    row = credential_row()
+    original_generation = row.display_generation
+    events: list[object] = []
+    connection = mocked_connection([None, None], events)
+    engine = MagicMock(spec=AsyncEngine)
+    engine.connect.return_value = connection
+    session = AsyncMock(spec=AsyncSession)
+    session.bind = engine
+    session.get.return_value = row
+    store = AsyncMock()
+    store.get.return_value = "synthetic-secret"
+    monkeypatch.setattr(
+        service,
+        "probe_credential",
+        AsyncMock(return_value=ProbeResult(ProbeVerdict.REJECTED, "401")),
+    )
+    mock_preflight_dependencies(monkeypatch)
+
+    with pytest.raises(CredentialUnusable, match="was rejected"):
+        await preflight_probe(
+            session,
+            store,
+            user_id="owner",
+            credential_ids=[row.credential_id],
+            now=NOW,
+            http=AsyncMock(),
+        )
+
+    statements = events[:-1]
+    assert len(statements) == 2
+    assert isinstance(statements[1], sa.Update)
+    assert "revoked_at IS NULL" in str(statements[1])
+    assert events[-1] == "commit"
+    connection.commit.assert_awaited_once()
+    assert row.revoked_at is None
+    assert row.display_health == "valid"
+    assert row.display_unusable_reason is None
+    assert row.display_next_at == NOW + timedelta(days=2)
+    assert row.display_generation == original_generation
+    session.flush.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_rename_recomputes_health_and_next_transition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A label edit refreshes stored display fields using the service's write seam."""
+    from ge_api.services import credentials as service
+
+    class FrozenDateTime(datetime):
+        """Return the test clock to the credential writer."""
+
+        @classmethod
+        def now(cls, tz: object = None) -> datetime:
+            """Keep deadline calculation deterministic."""
+            return NOW if tz is not None else NOW.replace(tzinfo=None)
+
+    row = credential_row()
+    original_generation = row.display_generation
+    session = AsyncMock(spec=AsyncSession)
+    session.get.return_value = row
+    monkeypatch.setattr(service, "datetime", FrozenDateTime)
+    monkeypatch.setattr(service, "lock_secret_registry", AsyncMock())
+    monkeypatch.setattr(service, "_reject_taken_name", AsyncMock())
+
+    renamed = await service.rename_credential(
+        session,
+        credential_id=row.credential_id,
+        user_id="owner",
+        label="Renamed OpenAI key",
+    )
+
+    assert renamed is row
+    assert row.label == "Renamed OpenAI key"
+    assert row.display_health == "valid"
+    assert row.display_unusable_reason is None
+    assert row.display_next_at == NOW + timedelta(days=2)
+    assert row.display_generation != original_generation
+    session.refresh.assert_awaited_once_with(row, with_for_update=True)
+    session.flush.assert_awaited_once()

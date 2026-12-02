@@ -1,0 +1,166 @@
+"""Credential health transitions driven by stored deadlines."""
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
+
+import pytest
+
+from ge_api.db.tables import UserCredential
+from ge_api.services import credential_display_deadlines as displays
+from ge_api.services.worker_wakes import WorkerWakes
+from ge_core.models.credential import CredentialKind, CredentialProvider
+
+EXPIRY = datetime(2026, 12, 4, tzinfo=UTC)
+WARNING = EXPIRY - timedelta(days=1)
+
+
+def dated_key() -> UserCredential:
+    """Build a detached row with a persisted warning deadline."""
+    return UserCredential(
+        credential_id=uuid4(),
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        label="dated key",
+        expires_at=EXPIRY,
+        display_health="valid",
+        display_next_at=WARNING,
+        display_generation=uuid4(),
+    )
+
+
+@pytest.mark.anyio
+async def test_dated_key_warns_then_expires_without_a_read() -> None:
+    credential = dated_key()
+    session = AsyncMock()
+    session.scalars.return_value = [credential.credential_id]
+    session.scalar.return_value = credential
+
+    await displays.advance_credential_displays(session, now=WARNING)
+    assert credential.display_health == "expiring_soon"
+    assert credential.display_unusable_reason is None
+    assert credential.display_next_at == EXPIRY
+    assert session.commit.await_count == 1
+
+    await displays.advance_credential_displays(session, now=EXPIRY)
+    assert credential.display_health == "expired"
+    assert "'dated key' expired at 2026-12-04T00:00:00+00:00" in (
+        credential.display_unusable_reason or ""
+    )
+    assert credential.display_next_at is None
+    assert session.commit.await_count == 2
+
+
+@pytest.mark.parametrize(
+    ("provider", "kind", "expected_health"),
+    [
+        (CredentialProvider.OPENAI, CredentialKind.API_KEY, "expired"),
+        (CredentialProvider.OPENAI, CredentialKind.OAUTH_SUBSCRIPTION, "expiring_soon"),
+        (CredentialProvider.GOOGLE, CredentialKind.OAUTH_SUBSCRIPTION, "expired"),
+    ],
+)
+@pytest.mark.anyio
+async def test_recovery_uses_current_health_after_both_deadlines(
+    provider: CredentialProvider, kind: CredentialKind, expected_health: str
+) -> None:
+    credential = dated_key()
+    credential.provider, credential.kind = provider, kind
+    # A migration or an older writer queues a row with no stored display.
+    credential.display_health = None
+    session = AsyncMock()
+    session.scalars.return_value = [credential.credential_id]
+    session.scalar.return_value = credential
+
+    await displays.advance_credential_displays(
+        session, now=EXPIRY + timedelta(seconds=1)
+    )
+
+    assert credential.display_health == expected_health
+    assert credential.display_next_at is None
+    assert (credential.display_unusable_reason is not None) == (
+        expected_health == "expired"
+    )
+    session.commit.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_revoked_key_repairs_its_reason_without_scheduling_expiry() -> None:
+    credential = dated_key()
+    credential.revoked_at = WARNING
+    session = AsyncMock()
+    session.scalars.return_value = [credential.credential_id]
+    session.scalar.return_value = credential
+
+    await displays.advance_credential_displays(session, now=WARNING)
+
+    assert credential.display_health == "revoked"
+    assert credential.display_unusable_reason == (
+        "credential 'dated key' was revoked at 2026-12-03T00:00:00+00:00"
+    )
+    assert credential.display_next_at is None
+    session.commit.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_moved_deadline_is_rechecked_under_the_row_lock() -> None:
+    session = AsyncMock()
+    session.scalars.return_value = [uuid4()]
+    # The replacement moved the deadline after the first query found the ID.
+    session.scalar.return_value = None
+
+    await displays.advance_credential_displays(session, now=WARNING)
+
+    statement = session.scalar.await_args.args[0]
+    assert "user_credentials.display_next_at <=" in str(statement)
+    assert "FOR UPDATE" in str(statement)
+    session.commit.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_worker_reopens_storage_on_notice_and_waits_without_idle_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    credential = dated_key()
+    session = AsyncMock()
+    # Each new pass uses the next committed snapshot. Only the second pass
+    # sees a due row and reads it again under the lock.
+    session.execute.side_effect = [
+        Mock(scalar_one=Mock(return_value=moment))
+        for moment in (WARNING - timedelta(seconds=60), WARNING, WARNING)
+    ]
+    session.scalars.side_effect = [[], [credential.credential_id], []]
+    session.scalar.side_effect = [60, credential, 86400, None]
+    session.__aenter__.return_value = session
+    stop = asyncio.Event()
+    wakes = WorkerWakes()
+    scheduled: list[float | None] = []
+
+    async def wait(changed: asyncio.Event, _stop: asyncio.Event, delay: float | None):
+        scheduled.append(delay)
+        if len(scheduled) == 1:
+            # Start with a disconnected listener. Wait for a real resubscription.
+            assert session.scalar.await_count == 0
+            wakes.resync()
+            assert changed.is_set()
+        elif len(scheduled) == 2:
+            assert delay == 60
+        elif len(scheduled) == 3:
+            # A credential edit changes the persisted earliest deadline.
+            assert credential.display_health == "expiring_soon"
+            wakes.receive(None, 0, "ge_live_changes", "queue:credential-display")
+            assert changed.is_set()
+        else:
+            assert delay is None
+            stop.set()
+
+    monkeypatch.setattr(displays, "worker_wakes", wakes)
+    monkeypatch.setattr(displays, "wait_for_change", wait)
+
+    await displays.credential_display_deadlines(lambda: session, stop)
+
+    assert scheduled == [None, 60.0, 86400.0, None]
+    statement = session.scalar.await_args.args[0]
+    assert "clock_timestamp()" in str(statement)
+    assert "ORDER BY user_credentials.display_next_at" in str(statement)
+    assert session.__aenter__.await_count == 3

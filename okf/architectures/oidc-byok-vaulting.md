@@ -226,6 +226,20 @@ action buttons keep visible border and fill styling. Both vault
 forms cap the label at the server's 120 characters, and the PATCH contract
 publishes `label` and `secret` as optional strings, not nullable ones.
 
+**Credential display health (STA-215).** Registration, rename, secret replacement,
+refresh, explicit revoke and the independent probe-refusal commit store display
+health, the reason when a credential cannot run, and its next actual state change.
+The control worker waits for the earliest indexed deadline or a committed change
+and repairs due rows on startup and reconnect. An older writer can change the
+credential's health inputs without updating the display generation. In that case
+the database clears the stale answer, sets its deadline to now and notifies the
+worker at commit. The worker locks each due row and checks its latest metadata
+before writing. A valid dated credential starts warning 24 hours before expiry.
+An expired refreshable sign-in still shows expiring soon and remains eligible
+for launch-time refresh. Revoked credentials stay revoked. Deadline writes use
+only metadata. Settings REST, launch and retry still evaluate health from current
+metadata.
+
 **Saved key names (2026-11-09).** A saved key's `label` is its address on the gateway
 (`/k/<name>`, `platform-gateway.md`), so `POST` and `PATCH` refuse anything but lowercase letters,
 digits and underscores (422), and a name another of that person's live rows holds (409, partial

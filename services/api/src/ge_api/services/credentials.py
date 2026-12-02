@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from itertools import count
 from typing import Any, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 from weakref import WeakSet
 
 import httpx
@@ -96,6 +96,7 @@ from ge_core.harbor.provider_support import credentialless_harnesses
 from ge_core.models.compute_providers import compute_credential_kinds
 from ge_core.models.credential import (
     ADMIN_KEY_REASON,
+    EXPIRY_WARNING_WINDOW,
     RUNNABLE_HEALTH,
     SIGN_IN_EXPIRY,
     CredentialHealth,
@@ -162,6 +163,7 @@ __all__ = [
     "runnable_credentials_for_agent",
     "select_credentials_for_job",
     "credential_health",
+    "store_credential_display",
     "unusable_reason",
     "CredentialForbidden",
     "CredentialNotFound",
@@ -488,6 +490,28 @@ def credential_health(
     )
 
 
+def store_credential_display(
+    credential: UserCredential, *, now: datetime | None = None
+) -> None:
+    """Store current display health and the next boundary that changes that health."""
+    moment = now or datetime.now(UTC)
+    health = credential_health(credential, now=moment)
+    credential.display_health = health.value
+    credential.display_unusable_reason = (
+        None if health in RUNNABLE_HEALTH else unusable_reason(credential, health)
+    )
+    credential.display_next_at = None
+    if credential.expires_at is not None and credential.expires_at > moment:
+        boundaries = [credential.expires_at]
+        if credential.expires_at - moment > EXPIRY_WARNING_WINDOW:
+            boundaries.insert(0, credential.expires_at - EXPIRY_WARNING_WINDOW)
+        for boundary in boundaries:
+            if credential_health(credential, now=boundary) != health:
+                credential.display_next_at = boundary
+                break
+    credential.display_generation = uuid4()
+
+
 def _starts_machines(credential: UserCredential) -> bool:
     """Whether this row is a compute credential, which no agent or judge role
     may be given: `env_for` has no path for it."""
@@ -639,6 +663,7 @@ async def _publish_credential_refresh(
     credential.expires_at = staged.refreshed.expires_at or _row_expiry(
         credential.provider, credential.kind, staged.refreshed.blob
     )
+    store_credential_display(credential)
     # The login's gateway entries name a replaced token; the cleanup pass drops them.
     request_gateway_cleanup(session)
     await session.flush()
@@ -995,8 +1020,21 @@ async def preflight_probe(
             if result.verdict is ProbeVerdict.REJECTED:
                 # Independent write first: the in-session flush would hold the
                 # row lock the independent connection has to wait on.
-                await _persist_revocation(session, credential_id, moment)
-                credential.revoked_at = moment
+                independent, persisted = await _persist_revocation(
+                    session, credential_id, moment
+                )
+                if not independent:
+                    credential.revoked_at = moment
+                    store_credential_display(credential, now=moment)
+                elif persisted is not None:
+                    for name in (
+                        "revoked_at",
+                        "display_health",
+                        "display_unusable_reason",
+                        "display_next_at",
+                        "display_generation",
+                    ):
+                        set_committed_value(credential, name, getattr(persisted, name))
                 await session.flush()
                 raise CredentialUnusable(
                     f"credential {credential.label!r} was rejected by "
@@ -1079,9 +1117,9 @@ async def _cut_runs(engine: AsyncEngine, credential_id: UUID, moment: datetime) 
 
 async def _persist_revocation(
     session: AsyncSession, credential_id: UUID, moment: datetime
-) -> None:
-    """Commit the revocation and chat marks on their own connection, which the refusal's
-    rollback keeps, then cancel its runs; a test's own transaction holds all."""
+) -> tuple[bool, UserCredential | None]:
+    """Return independent commit status and its newly revoked projection; refusal's
+    rollback keeps that commit, while tests leave writes in their own transaction."""
     bind = session.bind
     if not isinstance(bind, AsyncEngine):
         await mark_access_looks(
@@ -1091,18 +1129,40 @@ async def _persist_revocation(
         )
         await session.execute(_credential_analysis_cancellation(credential_id, moment))
         wake_dispatcher_on_commit(session.sync_session)
-        return
+        return False, None
     async with bind.connect() as connection:
         try:
             await connection.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
-            await connection.execute(
+            result = await connection.execute(
                 sa.update(UserCredential)
                 .where(
                     UserCredential.credential_id == credential_id,
                     UserCredential.revoked_at.is_(None),
                 )
                 .values(revoked_at=moment)
+                .returning(
+                    UserCredential.provider,
+                    UserCredential.kind,
+                    UserCredential.label,
+                    UserCredential.expires_at,
+                    UserCredential.revoked_at,
+                )
             )
+            metadata = result.mappings().one_or_none()
+            persisted = None
+            if metadata is not None:
+                persisted = UserCredential(**metadata)
+                store_credential_display(persisted, now=moment)
+                await connection.execute(
+                    sa.update(UserCredential)
+                    .where(UserCredential.credential_id == credential_id)
+                    .values(
+                        display_health=persisted.display_health,
+                        display_unusable_reason=persisted.display_unusable_reason,
+                        display_next_at=persisted.display_next_at,
+                        display_generation=persisted.display_generation,
+                    )
+                )
             await _mark_chats_on(connection, credential_id)
             await connection.commit()
         except sa.exc.DBAPIError as exc:
@@ -1112,7 +1172,7 @@ async def _persist_revocation(
                 credential_id,
                 type(exc).__name__,
             )
-            return
+            return False, None
     # Review finding shown invalid: no admission lock, so a revoke commits without
     # waiting for a submission. A run queued after `_cut_runs` reads starts nothing:
     # its launch reads this committed revocation and refuses, as
@@ -1120,6 +1180,7 @@ async def _persist_revocation(
     if not await _cut_runs(bind, credential_id, moment):
         wake_dispatcher()
     start_gateway_cleanup()
+    return True, persisted
 
 
 class CredentialPreflight:
@@ -1716,8 +1777,9 @@ async def register_credential(
         stated_balance=None if stated is None else stated.amount,
         stated_balance_on=None if stated is None else stated.on,
     )
-    session.add(credential)
     try:
+        store_credential_display(credential)
+        session.add(credential)
         await session.flush()
     except BaseException:
         # The loser of a concurrent registration leaves a file no row names, and nothing
@@ -1808,12 +1870,13 @@ async def rename_credential(
     # Take registration's lock, so a name another save or rename takes has committed
     # before this check reads the live names.
     await lock_secret_registry(session)
-    await session.refresh(credential)
+    await session.refresh(credential, with_for_update=True)
     if credential.revoked_at is None:
         await _reject_taken_name(
             session, user_id=user_id, label=label, excluding=credential_id
         )
     credential.label = label
+    store_credential_display(credential)
     await session.flush()
     return credential
 
@@ -1892,6 +1955,7 @@ async def replace_credential_secret(
     # The login's gateway entries now name a replaced key; the cleanup pass drops them.
     request_gateway_cleanup(session)
     try:
+        store_credential_display(credential)
         await session.flush()
     except BaseException:
         # Same guard as `register_credential`: no material without its row.
@@ -2070,6 +2134,7 @@ async def revoke_credential(
     credential.is_default = False
     revoked_at = moment
     credential.revoked_at = revoked_at
+    store_credential_display(credential, now=moment)
     for job in active_jobs:
         job.cancel_requested_at = job.cancel_requested_at or revoked_at
     # A Task QA chat spending it stops at its next look, which no status change sets.

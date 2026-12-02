@@ -306,11 +306,9 @@ EXPIRY_WARNING_WINDOW = timedelta(hours=24)
 class CredentialHealth(StrEnum):
     """Whether this credential will work right now, and if not, why not.
 
-    **Derived on every read, never stored.** Two of these values change with
-    nothing writing to the row -- a token expires by the clock, and an
-    `unsupported` pair becomes usable the day somebody verifies that provider's
-    terms and adds a mapping. A stored boolean would be stale in both
-    directions, and stale in the dangerous direction half the time.
+    Launch and retry evaluate this rule against current credential metadata
+    and the clock. The vault can project the same answer for display, along
+    with the next time the display should change.
 
     `unknown` is a real state and is deliberately not merged into `valid`. What
     we store is an OAuth token with an expiry the *provider* controls; when we
