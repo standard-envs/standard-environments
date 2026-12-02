@@ -184,7 +184,6 @@ async def _wait_role(
     process: asyncio.subprocess.Process,
     timeout: float,
     stop: Callable[[asyncio.subprocess.Process], Awaitable[None]],
-    pumps: Sequence[asyncio.Task[None]],
 ) -> tuple[int, bool]:
     """Wait for *process* up to *timeout*, stopping it on timeout or cancellation."""
     try:
@@ -198,10 +197,6 @@ async def _wait_role(
         return -1, True
     except BaseException:
         await stop(process)
-        try:
-            await drain_pumps(pumps)
-        except TimeoutError:
-            logger.warning("role pipe drain timed out during cancellation")
         raise
 
 
@@ -307,9 +302,16 @@ async def run_role_process(
                             )
                         ),
                     ]
-                    exit_code, timed_out = await _wait_role(
-                        process, timeout, stop, pumps
-                    )
+                    try:
+                        exit_code, timed_out = await _wait_role(process, timeout, stop)
+                    except BaseException:
+                        try:
+                            await drain_pumps(pumps)
+                        except TimeoutError:
+                            logger.warning(
+                                "role %s pipe drain timed out during cancellation", role
+                            )
+                        raise
                     try:
                         await drain_pumps(pumps)
                     except TimeoutError:
@@ -318,7 +320,7 @@ async def run_role_process(
                 process = await asyncio.create_subprocess_exec(
                     *launch, stdout=stdout, stderr=stderr
                 )
-                exit_code, timed_out = await _wait_role(process, timeout, stop, ())
+                exit_code, timed_out = await _wait_role(process, timeout, stop)
     finally:
         if publication is not None and live_task is not None:
             live_stop.set()

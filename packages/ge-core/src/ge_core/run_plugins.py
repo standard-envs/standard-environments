@@ -231,9 +231,9 @@ class RoleSpec(_Strict):
     traces: tuple[str, ...] = ()
 
     @model_validator(mode="after")
-    def prompt_inside_report(self) -> RoleSpec:
-        """The prompt file is read from the previous role's report folder, so it is a
-        normalized path inside it."""
+    def normalized_role_paths(self) -> RoleSpec:
+        """Role-relative paths (`prompt_file`, `claude_settings`, and `traces` globs)
+        must be normalized relative paths."""
         if self.prompt_file is not None and not is_normalized_relative(
             self.prompt_file
         ):

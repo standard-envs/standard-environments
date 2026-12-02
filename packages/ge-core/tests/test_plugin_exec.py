@@ -3341,7 +3341,7 @@ async def test_role_manifest_traces_join_kept_traces_masked(tmp_path: Path) -> N
 async def test_live_relay_masks_a_sign_in_rotated_mid_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A sign-in refreshed mid-run is masked in live batches written after rotation."""
+    """Initial and rotated sign-in tokens are both masked in live batches."""
     from ge_core.live import vm
     from ge_core.live_relay import LiveRelayReader, plugin_live_prefix
 
@@ -3349,19 +3349,33 @@ async def test_live_relay_masks_a_sign_in_rotated_mid_run(
     store = _CreateOnlyBucket(tmp_path / "bucket")
     storage = LocalFileStorage(tmp_path / "cas")
     found, skill = await _staged(storage)
-    event = json.dumps(
+    initial_event = json.dumps(
+        {
+            "type": "item.completed",
+            "item": {
+                "id": "i0",
+                "type": "agent_message",
+                "text": "initial at-old and rt-old",
+            },
+        }
+    )
+    rotated_event = json.dumps(
         {
             "type": "item.completed",
             "item": {
                 "id": "i1",
                 "type": "agent_message",
-                "text": "leaked at-new and rt-new",
+                "text": "rotated at-new and rt-new",
             },
         }
     )
-    binary, _ = _fake_codex(
-        tmp_path, rotate=True, then=f"print({event!r}, flush=True)\n"
+    script = (
+        f"print({initial_event!r}, flush=True)\n"
+        "import time; time.sleep(0.1)\n"
+        f"auth.write_text({REFRESHED!r})\n"
+        f"print({rotated_event!r}, flush=True)\n"
     )
+    binary, _ = _fake_codex(tmp_path, rotate=False, then=script)
     launcher = _fake_sandbox(tmp_path)
     order = _order(skill, CredentialKind.SIGNIN)
     result = await run_plugin(
@@ -3378,7 +3392,8 @@ async def test_live_relay_masks_a_sign_in_rotated_mid_run(
     reader = LiveRelayReader(store, prefix=plugin_live_prefix(order.analysis_id))
     steps, _ = await reader.steps("default", after_sequence=0, after_step=0)
     joined = json.dumps(steps)
-    assert "leaked" in joined
+    assert "initial" in joined and "rotated" in joined
+    assert "at-old" not in joined and "rt-old" not in joined
     assert "at-new" not in joined and "rt-new" not in joined
 
 
@@ -3588,4 +3603,72 @@ async def test_live_relay_cancellation_flushes_output_and_stops_cleanly(
     reader = LiveRelayReader(store, prefix=plugin_live_prefix(order.analysis_id))
     steps, _ = await reader.steps("default", after_sequence=0, after_step=0)
     assert any("before cancel" in s["message"] for s in steps)
+    assert not list(work.glob("ge-plugin-live-*"))
+
+
+async def test_live_relay_cancel_during_timeout_stop_cleans_up_pumps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cancelling while `stop` runs after a timeout still joins/cancels pipe pumps."""
+    from ge_core import native_trace
+    from ge_core.live import plugin_role, vm
+    from ge_core.plugin_exec import _StreamMaskBuffer
+
+    monkeypatch.setattr(vm, "_EVENT_BATCH_SECONDS", 60.0)
+    monkeypatch.setattr(plugin_role, "PIPE_DRAIN_SECONDS", 0.2)
+    stop_entered = asyncio.Event()
+    pumps_seen: list[asyncio.Task[None]] = []
+    real_pump = plugin_role.pump_stream
+
+    async def tracked_pump(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        """Record the pump task so the test can verify it finishes before return."""
+        current = asyncio.current_task()
+        assert current is not None
+        pumps_seen.append(current)
+        await real_pump(*args, **kwargs)
+
+    async def immediate_timeout(
+        _process: asyncio.subprocess.Process, _timeout: float
+    ) -> int:
+        """Force the timeout cleanup path immediately."""
+        raise TimeoutError
+
+    async def slow_stop(process: asyncio.subprocess.Process) -> None:
+        """Signal entry, then wait so the test cancels inside timeout cleanup."""
+        stop_entered.set()
+        try:
+            await asyncio.sleep(30)
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
+
+    monkeypatch.setattr(plugin_role, "pump_stream", tracked_pump)
+    monkeypatch.setattr(plugin_role, "_wait_for_exit", immediate_timeout)
+    work = tmp_path / "work"
+    work.mkdir()
+    store = _CreateOnlyBucket(tmp_path / "bucket")
+    task = asyncio.create_task(
+        plugin_role.run_role_process(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            stdout_path=tmp_path / "stdout.jsonl",
+            stderr_path=tmp_path / "stderr.txt",
+            timeout=1.0,
+            stop=slow_stop,
+            live=store,
+            work=work,
+            analysis_id=uuid4(),
+            role="default",
+            agent="codex",
+            model="gpt-6-luna",
+            material=lambda: (),
+            scrub=lambda text: text,
+            make_buffer=lambda: _StreamMaskBuffer(native_trace.mask_text),
+        )
+    )
+    await asyncio.wait_for(stop_entered.wait(), timeout=10.0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert len(pumps_seen) == 2 and all(pump.done() for pump in pumps_seen)
     assert not list(work.glob("ge-plugin-live-*"))
