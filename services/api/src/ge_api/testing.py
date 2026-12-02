@@ -1372,8 +1372,21 @@ def _reset_settings_cache() -> Iterator[None]:
 
 #: `shutil.which` as first imported, so a test that stubs it cannot break the guard.
 _which = shutil.which
+#: `os.stat` as first imported, for the same reason.
+_stat = os.stat
 #: The audit events that start a program, each carrying its path, argv and env.
 _SPAWNS = frozenset({"subprocess.Popen", "os.posix_spawn", "os.exec"})
+#: The audit events that move or hard-link a file, `rename`'s for `replace` too.
+_MOVES = frozenset({"os.rename", "os.link"})
+
+
+def _same_file(path: str, other: str) -> bool:
+    """Whether *path* names the same file as *other*, through a link, a hard link or
+    another case of its name; a missing path never does."""
+    try:
+        return os.path.samestat(_stat(path), _stat(other))
+    except OSError:
+        return False
 
 
 class RealCredentialRead(AssertionError):
@@ -1391,6 +1404,8 @@ class CredentialGuard:
     dirs: tuple[str, ...]
     #: The resolved `security` the import runs to read the login keychain, if any.
     security: str | None
+    #: The credentials files themselves, refused under any other hard-linked name.
+    files: tuple[str, ...] = ()
     armed: bool = False
     refused: list[str] = field(default_factory=list)
 
@@ -1399,32 +1414,96 @@ class CredentialGuard:
         refused, self.refused = self.refused, []
         return refused
 
+    def _in_a_folder(self, path: str) -> bool:
+        """Whether *path* is in one of `dirs`, by its own name or by another case of it
+        that the volume opens as the same folder, as macOS opens `~/.CLAUDE`."""
+        named = path + os.sep
+        if named.startswith(self.dirs):
+            return True
+        folded = named.casefold()
+        for folder in self.dirs:
+            if folded.startswith(folder.casefold()):
+                depth = folder.count(os.sep)
+                if _same_file(os.sep.join(named.split(os.sep)[:depth]), folder):
+                    return True
+        return False
+
+    def _links_a_file(self, path: str) -> bool:
+        """Whether *path* is another hard link to one of `files`; only a file with more
+        than one link is compared, so an ordinary open costs a single `stat`."""
+        try:
+            linked = _stat(path).st_nlink > 1
+        except OSError:
+            return False
+        return linked and any(_same_file(path, file) for file in self.files)
+
     def audit(self, event: str, args: tuple[Any, ...]) -> None:
-        """Audit hook: while armed, refuse opening a file whose path names or resolves
-        under `dirs`, or starting the `security` named by `self.security`."""
+        """Audit hook: while armed, refuse opening, moving or hard-linking a file in
+        `dirs`, by its path or its resolved one, or starting `self.security`."""
         if not self.armed:
             return
         if event == "open" and not isinstance(args[0], int):
-            reached = os.path.abspath(os.fsdecode(args[0]))
-            paths = (reached, os.path.realpath(reached))
-            if not any((path + os.sep).startswith(self.dirs) for path in paths):
+            # Review (STA-141), shown invalid: with the working folder deleted, only a
+            # relative path calls `os.getcwd()` here, and its open fails with the same
+            # FileNotFoundError without this hook; a NUL path raises open's own error.
+            named = os.fsdecode(args[0])
+            reached = os.path.abspath(named)
+            # Review (STA-141), shown invalid: `realpath` costs about 13 µs, so even a
+            # mock test whose 170 audit events were all opens pays about 2 ms (#3158).
+            # `realpath` gets the path as opened, since `abspath` drops a `link/..` that
+            # the kernel resolves from the link's target, not the link's own folder.
+            paths = (reached, os.path.realpath(named))
+            under = any(self._in_a_folder(path) for path in paths)
+            if not under and not self._links_a_file(named):
                 return
         elif event in _SPAWNS and self.security is not None:
             # Review (STA-141), shown invalid: a shell or `os.system` runs `security`
             # in a child process this hook never sees, and refusing every command
             # naming it would also refuse `grep security`; the import passes an argv.
+            # Review (STA-141), shown invalid: an empty argv never reaches this hook, as
+            # `Popen`, `posix_spawn` and `execv` raise first, and `os.*` take a path.
             executable, argv, env = args[:2] + args[-1:]
             whole = isinstance(argv, str | bytes | os.PathLike)
             program = os.fsdecode(executable or (argv if whole else argv[0]))
-            found: str | None = program
-            if os.sep not in program:
-                # Found as the spawn finds it: Popen on the child's PATH or the default
-                # path, posix_spawnp on this process's own PATH.
-                child = env if event == "subprocess.Popen" else None
-                found = _which(program, path=os.pathsep.join(os.get_exec_path(child)))
-            if found is None or os.path.realpath(found) != self.security:
+            popen = event == "subprocess.Popen"
+            # A relative path resolves where the child runs: Popen's `cwd`, else here.
+            base = os.curdir if not popen or args[2] is None else os.fsdecode(args[2])
+            bare = os.sep not in program
+            # `execv` and `posix_spawn` also run a bare name from the working folder;
+            # Popen never does, and `execvp` raises one event per full path it tries.
+            found: list[str | None] = (
+                [] if bare and popen else [os.path.join(base, program)]
+            )
+            if bare and event != "os.exec":
+                # Review (STA-141), shown invalid: `posix_spawn` and `posix_spawnp`
+                # raise one event, so both lookups run; skipping PATH lets
+                # `posix_spawnp` run the real `security`, while this only refuses a
+                # stand-in run by bare name from the test's folder, with nothing read.
+                # Popen searches the child's PATH, or the default path without one;
+                # posix_spawnp, under posix_spawn's event, searches this process's PATH.
+                child = env if popen else None
+                search = (os.path.join(base, d) for d in os.get_exec_path(child))
+                found.append(_which(program, path=os.pathsep.join(search)))
+            if not any(path and _same_file(path, self.security) for path in found):
                 return
             reached = self.security
+        elif event in _MOVES:
+            # A file moved or linked out would open under a path no check above matches,
+            # and one moved in would replace a real login, so the move is refused.
+            # Review (STA-141), shown invalid: a move's `dir_fd` is not resolved, as
+            # the `open` event carries none, so a test passing one could read the file
+            # without moving it; the guard catches accidental reaches through the
+            # import's paths, which never pass a `dir_fd`.
+            moved = [os.fsdecode(path) for path in args[:2]]
+            hits = [
+                path
+                for path in moved
+                if self._in_a_folder(os.path.abspath(path))
+                or self._in_a_folder(os.path.realpath(path))
+            ]
+            if not hits:
+                return
+            reached = os.path.abspath(hits[0])
         else:
             return
         self.refused.append(reached)
@@ -1434,7 +1513,7 @@ class CredentialGuard:
 def _credential_guard() -> CredentialGuard:
     """The guard over the folders (as named and resolved) and keychain the credentials
     import reads, built at import, before any test patches the import's paths."""
-    from ge_api.services import credential_import as reads
+    from ge_api.services import credential_files as reads
 
     # Review (STA-141), shown invalid: whole folders are guarded on purpose, as no test
     # should read a real home's Claude or Codex files; they come from the import's own
@@ -1446,9 +1525,13 @@ def _credential_guard() -> CredentialGuard:
     return CredentialGuard(
         dirs=tuple(f"{folder}{os.sep}" for folder in folders),
         security=None if security is None else os.path.realpath(security),
+        files=tuple(str(path) for path in files),
     )
 
 
+# Review (STA-141), shown invalid: every suite is meant to carry the guard, and the root
+# conftest imported this module for every suite before it; the hook stays disarmed
+# outside the fixture, and building it here reads the paths before a test patches them.
 #: One audit hook per process; the fixture below only arms it and reads its refusals.
 CREDENTIAL_GUARD = _credential_guard()
 sys.addaudithook(CREDENTIAL_GUARD.audit)

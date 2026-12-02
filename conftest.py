@@ -19,7 +19,8 @@ import signal
 import pytest
 from _pytest.mark.expression import IDENT_PREFIX, Scanner, expression
 
-from ge_api.testing import (  # noqa: F401 -- the autouse fixture runs for every suite
+from ge_api.testing import (  # noqa: F401 -- the autouse fixtures run for every suite
+    credential_guard,
     forget_fastapi_callables,
 )
 from ge_core.harbor.provider_liveness import (

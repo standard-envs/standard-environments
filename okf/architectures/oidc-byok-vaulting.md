@@ -341,7 +341,8 @@ requirement. Since 2026-11-26 the web catalog's Codex sign-in hint names
 `~/.codex-platform/auth.json` from a separate codex login, as the Grok hint names a separate
 grok login. Before, it named `~/.codex/auth.json`, the file the user's own CLI refreshes.
 Since 2026-11-27 `ge-ingest credentials import` reads `~/.codex-platform/auth.json` too
-(`CODEX_AUTH_FILE` in `credential_import.py`), where it read `~/.codex/auth.json` before.
+(`CODEX_AUTH_FILE`, defined since 2026-12-01 in `credential_files.py` beside the importer's
+other two paths), where it read `~/.codex/auth.json` before.
 When the platform file has no `OPENAI_API_KEY`, it takes one from `~/.codex/auth.json`
 (`CODEX_KEY_FILE`), since no refresh revokes a key, but never that file's sign-in, and it
 reads that file only then. It reads each file as UTF-8 whatever the host locale. Since
@@ -369,13 +370,28 @@ counted those rows too. When no Codex sign-in comes
 back, because the platform file is missing, unreadable or holds none, the import prints a
 line naming that file and, unless a sign-in is already saved, pointing to the platform login
 CONTRIBUTING.md shows. A run that finds nothing names all three files it read.
-Since 2026-12-01 an API or worker test cannot read those files from its own process on
-the machine running it (STA-141). The autouse `credential_guard` fixture in `ge_api.testing` arms one audit hook
-per process. While a test runs, the hook refuses to open anything in the folders holding
+Since 2026-12-01 a test in any suite cannot read those files from its own process on
+the machine running it (STA-141). The autouse `credential_guard` fixture in `ge_api.testing`,
+which the root `conftest.py` imports for every suite, arms one audit hook per process.
+The hook takes the three paths from `credential_files.py`, which loads no database code,
+so building it in every suite adds no SQLAlchemy session listeners. While a test runs, the hook refuses to open anything in the folders holding
 the three files, by the path a test names or the one it resolves to, so a symlink kept
-anywhere else is refused too, and refuses to start the
-`security` binary that the test process's starting `PATH` resolves to, under any name
-or link it is run by, before anything is read. The test then fails even if the
+anywhere else is refused too. It also refuses any other hard link to one of the three
+files, wherever that link is kept, checking the path as the kernel will open it, so a
+`link/..` route to the hard link is refused as well. Moving or hard-linking a file out
+of those folders, or into them (`os.rename`, `os.replace`, `os.link`), is refused too,
+so a moved credentials file cannot be opened elsewhere. A path relative to a `dir_fd`
+is out of its reach, since Python's `open` audit event does not carry the `dir_fd`; the
+guard is there for tests that reach real credentials by accident, through the import's
+own paths, which never pass one. It refuses to start the
+`security` binary that the test process's starting `PATH` resolves to, under any name,
+link or hard link it is run by, before anything is read. Both checks match a name in
+another case only when the volume opens it as the same folder or file, as a macOS
+volume does; a case-sensitive volume keeps `~/.CLAUDE` apart and it is not refused.
+Since `posix_spawn` and `posix_spawnp` raise one audit event, a bare `security` under
+it is looked up both in the working folder and on `PATH`. A relative program or `PATH` entry is
+resolved in the folder the child runs in: the `cwd` passed to `subprocess`, or else the
+test's own folder. The test then fails even if the
 code under test swallowed the refusal. The hook sees only the test's own Python process:
 a child process the test starts, such as `cat` or a shell, opens files it never sees.
 Before, a test that patched the keychain but not the file read the real
