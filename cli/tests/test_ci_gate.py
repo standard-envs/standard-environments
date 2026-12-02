@@ -528,10 +528,10 @@ TERRAFORM_STEPS = ["init -backend=false -input=false", "test -no-color"]
 
 
 def _run_contracts_terraform(
-    tmp_path: Path, roots: list[str], fails: str = ""
+    tmp_path: Path, roots: list[str], fails: str = "", tests: bool = True
 ) -> tuple[int, list[str]]:
-    """Run contracts-terraform on a tree registering *roots*, each with tests, under a
-    stand-in Terraform that exits 1 on a call whose arguments contain *fails*."""
+    """Run contracts-terraform on a tree registering *roots* (tests/ unless *tests* is
+    False) under a stand-in Terraform that exits 1 on a call containing *fails*."""
     calls = tmp_path / "calls"
     fake = tmp_path / "terraform"
     fake.write_text(
@@ -545,7 +545,7 @@ def _run_contracts_terraform(
         "".join(f'[[roots]]\npath = "{root}"\njob = "x"\n\n' for root in roots)
     )
     for root in roots:
-        (tree / root / "tests").mkdir(parents=True)
+        (tree / root / ("tests" if tests else "")).mkdir(parents=True, exist_ok=True)
         (tree / root / "main.tf").write_text("")
 
     result = subprocess.run(
@@ -582,3 +582,11 @@ def test_a_failed_terraform_step_fails_the_contract_before_a_later_root(
     assert code != 0
     assert ran[-1] == f"-chdir=infra/a {step}"
     assert not any("infra/b" in call for call in ran)
+
+
+def test_a_registry_with_no_tested_root_fails_the_contract_without_terraform(
+    tmp_path: Path,
+) -> None:
+    """A registry whose roots have no tests/ folder fails the target, so the contract
+    cannot pass by running Terraform on no root at all."""
+    assert _run_contracts_terraform(tmp_path, ["infra/app"], tests=False) == (2, [])
