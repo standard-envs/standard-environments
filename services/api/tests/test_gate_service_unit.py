@@ -827,7 +827,7 @@ async def test_prepare_gate_run_remote_task_and_local_draft(
         storage=_storage(),
         bundle_root=tmp_path,
     )
-    assert target.parent == tmp_path
+    assert target == tmp_path / ARCHIVE_DIGEST.replace(":", "-")
 
     draft = _draft()
     rev = _revision(draft.draft_id)
@@ -888,7 +888,9 @@ async def test_enqueue_gate_run_idempotent_refuses_invalid_inputs() -> None:
 
     session_empty = _session()
     session_empty.execute.return_value = _ExecuteResult(rows=[])
-    with pytest.raises(gate_svc.GateRunRefused):
+    with pytest.raises(
+        gate_svc.GateRunRefused, match="not a supported non-secret job selector"
+    ):
         await gate_svc.enqueue_gate_run_idempotent(
             session_empty, subj, meter=meter, env={"BAD_VAR": "1"}
         )
@@ -1029,7 +1031,7 @@ async def test_enqueue_gate_run_idempotent_replays_active_and_predecessor() -> N
         ({"max_attempts": 1}, "max_attempts"),
         (
             {"predecessor_job_id": uuid4(), "rung": GateRung.ORACLE},
-            "predecessor_job_id",
+            "rung, predecessor_job_id",
         ),
         ({"judge_credential_id": uuid4()}, "credential_ids"),
         ({"env": {"REWARDKIT_JUDGE": "codex"}}, "env"),
@@ -1080,7 +1082,9 @@ async def test_enqueue_gate_run_idempotent_refuses_every_intent_mismatch(
         "estimated_usd": 1.0,
         **override,
     }
-    with pytest.raises(gate_svc.GateRunRefused, match=expected_diff):
+    with pytest.raises(
+        gate_svc.GateRunRefused, match=rf"incompatible intent: {expected_diff}$"
+    ):
         await gate_svc.enqueue_gate_run_idempotent(session, subj, **kwargs)  # type: ignore[arg-type]
 
 
