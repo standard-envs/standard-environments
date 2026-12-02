@@ -942,7 +942,7 @@ class OKFValidator:
             )
         return rel_fields
 
-    def _gitignore_spelling(
+    def _judged_candidate(
         self,
         source: Path,
         target: str,
@@ -950,8 +950,8 @@ class OKFValidator:
         bundle_root: Path | None = None,
         *,
         resource: bool = False,
-    ) -> str | None:
-        """Return the repo-relative path a pointer or link resolves to."""
+    ) -> Path | None:
+        """Return the in-repository path the resolver reads for a pointer or link."""
         clean = target.split("#", 1)[0].strip()
         if not clean or clean.startswith("mailto:") or _URI_SCHEME.match(clean):
             return None
@@ -967,7 +967,23 @@ class OKFValidator:
         inside = [path for path in paths if path.is_relative_to(root)]
         if not inside:
             return None
-        chosen = next((path for path in inside if path.exists()), inside[0])
+        return next((path for path in inside if path.exists()), inside[0])
+
+    def _gitignore_spelling(
+        self,
+        source: Path,
+        target: str,
+        root: Path,
+        bundle_root: Path | None = None,
+        *,
+        resource: bool = False,
+    ) -> str | None:
+        """Return the repo-relative path a pointer or link resolves to."""
+        chosen = self._judged_candidate(
+            source, target, root, bundle_root, resource=resource
+        )
+        if chosen is None:
+            return None
         # Git refuses a path through a symlink, so judge the place it really names.
         # A loop or a symlink out of the repository is one git cannot judge.
         try:
@@ -978,6 +994,48 @@ class OKFValidator:
         if not real.is_relative_to(real_root):
             return None
         return real.relative_to(real_root).as_posix()
+
+    def _literal_symlink_spelling(
+        self,
+        source: Path,
+        target: str,
+        root: Path,
+        bundle_root: Path | None = None,
+        *,
+        resource: bool = False,
+    ) -> str | None:
+        """Return the first in-repository symlink the pointer's path runs through."""
+        chosen = self._judged_candidate(
+            source, target, root, bundle_root, resource=resource
+        )
+        if chosen is None:
+            return None
+        parts = chosen.relative_to(root).parts
+        for depth in range(1, len(parts) + 1):
+            prefix = root.joinpath(*parts[:depth])
+            if prefix.is_symlink():
+                return prefix.relative_to(root).as_posix()
+        return None
+
+    def _gitignore_spellings(
+        self,
+        source: Path,
+        target: str,
+        root: Path,
+        bundle_root: Path | None = None,
+        *,
+        resource: bool = False,
+    ) -> list[str]:
+        """Return every repo-relative path git must judge for a pointer or link."""
+        spellings = [
+            self._literal_symlink_spelling(
+                source, target, root, bundle_root, resource=resource
+            ),
+            self._gitignore_spelling(
+                source, target, root, bundle_root, resource=resource
+            ),
+        ]
+        return [spelling for spelling in spellings if spelling is not None]
 
     def _points_into_gitignored(
         self,
@@ -990,10 +1048,10 @@ class OKFValidator:
         resource: bool = False,
     ) -> bool:
         """Return whether a pointer or link names a path git ignores."""
-        spelling = self._gitignore_spelling(
+        spellings = self._gitignore_spellings(
             source, target, root, bundle_root, resource=resource
         )
-        return spelling is not None and spelling in ignored
+        return any(spelling in ignored for spelling in spellings)
 
     def _lnk007_error(
         self, rel_path: str, message: str, line: int | None = None
@@ -1064,11 +1122,9 @@ class OKFValidator:
             for link in links:
                 if link.is_external or not link.target_path:
                     continue
-                spelling = self._gitignore_spelling(
-                    path, link.target_path, root, bundle_root
+                candidates.update(
+                    self._gitignore_spellings(path, link.target_path, root, bundle_root)
                 )
-                if spelling:
-                    candidates.add(spelling)
         for doc in documents.values():
             targets = [
                 target
@@ -1081,15 +1137,15 @@ class OKFValidator:
                 if link.target_path and not link.is_external
             )
             for target in targets:
-                spelling = self._gitignore_spelling(doc.path, target, root, bundle_root)
-                if spelling:
-                    candidates.add(spelling)
-            if doc.frontmatter.resource:
-                spelling = self._gitignore_spelling(
-                    doc.path, doc.frontmatter.resource, root, resource=True
+                candidates.update(
+                    self._gitignore_spellings(doc.path, target, root, bundle_root)
                 )
-                if spelling:
-                    candidates.add(spelling)
+            if doc.frontmatter.resource:
+                candidates.update(
+                    self._gitignore_spellings(
+                        doc.path, doc.frontmatter.resource, root, resource=True
+                    )
+                )
         return _git_ignored_paths(root, candidates)
 
     def validate_link_integrity(

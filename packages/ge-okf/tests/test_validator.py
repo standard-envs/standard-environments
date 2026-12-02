@@ -1432,6 +1432,39 @@ def test_lnk007_judges_a_local_path_whose_first_segment_has_a_colon(
     assert len(_lnk007(report)) == 1
 
 
+def test_lnk007_flags_a_pointer_through_a_git_ignored_symlink(tmp_path, monkeypatch):
+    """A pointer through an ignored alias is flagged, since other checkouts lack it."""
+    (tmp_path / "runs" / "2026").mkdir(parents=True)
+    (tmp_path / "runs" / "2026" / "out.csv").write_text("x")
+    (tmp_path / "latest").symlink_to("runs/2026")
+    monkeypatch.setattr(
+        validator_module,
+        "_git_ignored_paths",
+        lambda root, paths: {path for path in paths if path == "latest"},
+    )
+    okf_dir = _concept(tmp_path, 'resource: "latest/out.csv"\n')
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert len(_lnk007(report)) == 1
+
+
+def test_lnk007_flags_an_ignored_symlink_to_a_tracked_file(tmp_path, monkeypatch):
+    """An ignored symlink is judged at its own spelling, not only its tracked target."""
+    (tmp_path / "tracked.txt").write_text("x")
+    (tmp_path / "ignored-link").symlink_to("tracked.txt")
+    monkeypatch.setattr(
+        validator_module,
+        "_git_ignored_paths",
+        lambda root, paths: {path for path in paths if path == "ignored-link"},
+    )
+    okf_dir = _concept(tmp_path, 'resource: "ignored-link"\n')
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert len(_lnk007(report)) == 1
+
+
 def test_lnk007_judges_a_link_through_a_symlink_at_its_real_location(
     tmp_path, monkeypatch
 ):
