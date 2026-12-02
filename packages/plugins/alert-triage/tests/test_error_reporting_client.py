@@ -1,6 +1,7 @@
 """Error Reporting v1beta1 reader: one group's stats and events, over mocked answers."""
 
 import json
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -182,3 +183,25 @@ def test_a_group_answer_keeps_the_tracking_issues():
         group = client.group("abc123")
     assert group.tracking_issues == ({"url": "https://issue.test/1"},)
     assert json.loads(json.dumps(group.tracking_issues)) == body["trackingIssues"]
+
+
+@pytest.mark.parametrize(
+    ("stamp", "instant"),
+    [
+        ("2026-11-05T19:00:00z", datetime(2026, 11, 5, 19, 0, 0, tzinfo=UTC)),
+        ("2026-11-05t19:00:00z", datetime(2026, 11, 5, 19, 0, 0, tzinfo=UTC)),
+        ("2026-11-05T19:00:00.5z", datetime(2026, 11, 5, 19, 0, 0, 500000, tzinfo=UTC)),
+    ],
+)
+def test_group_stats_reads_a_lowercase_rfc3339_time(stamp, instant):
+    """RFC 3339 allows a lowercase t or z; the reader parses it as the same instant."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Answer one group whose first and last seen times use the lowercase form."""
+        row = GROUP_STATS["errorGroupStats"][0] | {"firstSeenTime": stamp, "lastSeenTime": stamp}
+        return httpx.Response(200, json={"errorGroupStats": [row]})
+
+    with _client(handler) as client:
+        (row,) = client.group_stats()
+    assert row.first_seen == instant
+    assert row.last_seen == instant
