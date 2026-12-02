@@ -240,3 +240,32 @@ test('waitStdoutHook rejects on timeout when child stalls without emitting marke
     });
     await assert.rejects(() => waitStdoutHook(proc, 'NEVER_EMITTED', 50), /timed out.*NEVER_EMITTED/i);
   });
+
+test('stale-standby cleanup still runs on the next poll after pending-retire clears in the same process',
+  /** Verify pending-retire guard runs before setting stale_marker_checked so later ticks clean leftovers. */
+  t => {
+    const zero = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    mkdirSync(join(zero.directory, 'data', 'green'), {recursive: true});
+    writeFileSync(join(zero.directory, 'containers', 'zero-green'), `${NEW}\n`);
+    writeFileSync(join(zero.directory, 'nft-port'), '14848\n');
+    writeFileSync(join(zero.directory, 'nft-rule'), 'table inet ge_zero_redirect {\n  chain prerouting { tcp dport 4848 redirect to :14848 }\n}\n');
+    writeFileSync(join(zero.config, 'pending-retire'), 'green|blue|old|\n');
+    writeFileSync(join(zero.directory, 'ge-zero-stale-standby'), 'green\n');
+    const res = spawnSync('bash', ['-c', 'set +e; apply_once_src="$(sed \'/^case /,$d\' "$SCRIPT_PATH")"; eval "$apply_once_src"; apply_once; apply_once'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${zero.bin}:${process.env.PATH}`,
+        GE_ZERO_CONFIG_DIR: zero.config,
+        GE_ZERO_DATA_DIR: zero.dataDir,
+        GE_NFT_BIN: join(zero.bin, 'nft'),
+        SCRIPT_PATH: script,
+        TEST_STATE: zero.directory,
+      },
+    });
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+    assert.equal(zero.dataExists('green'), false);
+    assert.equal(existsSync(join(zero.directory, 'ge-zero-stale-standby')), false);
+  });
