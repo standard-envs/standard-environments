@@ -109,14 +109,16 @@ def test_cli_graph_errors_print_markup_in_the_values_literally(tmp_path: Path):
     absent = runner.invoke(app, ["graph", str(tmp_path / "[bold]gone[/bold]")])
 
     assert "'[b]x[/b]'" in unknown.output
-    assert "[bold]gone[/bold]" in absent.output
+    # Rich folds a long path at 80 columns, so compare without whitespace.
+    assert "[bold]gone[/bold]" in "".join(absent.output.split())
 
 
 def test_cli_report_error_prints_markup_in_the_path_literally(tmp_path: Path):
     """A report path holding bracket tags prints as written."""
     result = runner.invoke(app, ["report", str(tmp_path / "[i]gone[/i]")])
 
-    assert "[i]gone[/i]" in result.output
+    # Rich folds a long path at 80 columns, so compare without whitespace.
+    assert "[i]gone[/i]" in "".join(result.output.split())
 
 
 def test_cli_impact_prints_markup_in_the_base_and_findings_literally(
