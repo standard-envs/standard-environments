@@ -598,6 +598,35 @@ async def test_a_terminal_job_missing_its_result_keeps_agent_and_judge_spend(
             assert monotonic in sql
 
 
+@pytest.mark.parametrize("status", [RunStatus.FAILED, RunStatus.CANCELLED])
+@pytest.mark.parametrize(
+    "usage", [None, GatewayUsage(0, 0, 0, 0.0)], ids=["missing", "zero-requests"]
+)
+async def test_a_terminal_job_missing_result_and_usage_writes_no_spend_row(
+    monkeypatch: pytest.MonkeyPatch, status: RunStatus, usage: GatewayUsage | None
+) -> None:
+    """Without a metered request, a missing result leaves no Job row."""
+    job_id = uuid4()
+    judge_id = role_route_id(job_id, JUDGE_ROLE)
+    gateway = Meter({})
+    read_usage = AsyncMock(return_value=usage)
+    monkeypatch.setattr(gateway, "usage", read_usage)
+    route = _route(gateway, job_id, judge_token_id=f"token-{judge_id}")
+    service, job, session, handle = _terminal_case(
+        gateway, route, status=status, missing_result=True
+    )
+    ingest = AsyncMock()
+    monkeypatch.setattr(worker_service, "ingest_job_result", ingest)
+    monkeypatch.setattr(worker_service, "record_job_serving_providers", AsyncMock())
+
+    assert await service._finish_terminal(session, job, handle, handle) is handle
+
+    assert read_usage.await_count == 2
+    ingest.assert_not_awaited()
+    session.execute.assert_not_awaited()
+    session.commit.assert_awaited_once()
+
+
 async def test_terminal_ingest_overlaps_the_agent_and_judge_reads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

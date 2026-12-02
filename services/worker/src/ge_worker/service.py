@@ -5023,9 +5023,8 @@ class JobService:
         if job.terminalization_attempts >= job.max_attempts:
             return await self._finalize_terminalization_failure(session, job)
 
-        # The Job row and all trial/reward/cost rows committed atomically before
-        # cleanup began. A restart or bounded cleanup retry must not re-read
-        # private state that cleanup may already have partially destroyed.
+        # The Job row records a committed result or terminal spend before cleanup.
+        # A cleanup retry must not re-read private state cleanup may have removed.
         if await session.get(Job, job.job_id, populate_existing=True) is not None:
             return await self._cleanup_and_ack_terminal(
                 session, job, current, ingested=None
