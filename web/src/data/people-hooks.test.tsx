@@ -145,7 +145,7 @@ it("drops a revoked invitation from the held replica", async () => {
       expires_at: new Date(NOW).toISOString(), created_at: new Date(NOW).toISOString(),
     });
   }));
-  const { result } = renderHook(
+  const { result, rerender } = renderHook(
     () => ({ invitations: useInvitations(), change: useChangeInvitation() }),
     { wrapper },
   );
@@ -155,7 +155,7 @@ it("drops a revoked invitation from the held replica", async () => {
   });
   expect(result.current.invitations.data).toEqual([]);
   replica.invitations = [];
-  result.rerender();
+  rerender();
   await waitFor(() => expect(pendingWrites(INVITE_WRITES)).toEqual([]));
 });
 
