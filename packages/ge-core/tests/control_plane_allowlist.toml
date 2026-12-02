@@ -27,6 +27,13 @@ host = "EH"
 reason = "the in-app plugin entrypoint runs in the ge-plugin-run Cloud Run job, never on the control plane; its HOME and logs under /work go when the run ends"
 
 [[allow]]
+module = "packages/ge-core/src/ge_core/live/plugin_role.py"
+function = "prepare_role_live"
+names = ["tempfile"]
+host = "EH"
+reason = "a 0700 live-relay tree under job.work on the ge-plugin-run execution host, never on the control plane, removed by run_role_process's finally"
+
+[[allow]]
 module = "packages/ge-core/src/ge_core/adapters/local_storage.py"
 names = ["tempfile"]
 host = "EH"

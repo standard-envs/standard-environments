@@ -9,7 +9,6 @@ import json
 import logging
 import os
 import shutil
-import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,6 +48,8 @@ def prepare_role_live(
     work: Path, *, role: str, agent: str, model: str
 ) -> tuple[Path, Path, Path]:
     """Create a 0700 live-relay tree holding `<role>` stdout and `<role>.stderr`."""
+    import tempfile
+
     live_root = Path(tempfile.mkdtemp(prefix="ge-plugin-live-", dir=work))
     try:
         live_stdout = _prepare_live_channel(live_root, role, agent, model)
