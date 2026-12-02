@@ -334,6 +334,7 @@ async def test_refresh_all_publication_run_counts_reconciles_drifted_per_tx(
     lock_conn.commit = AsyncMock()
 
     tx_sessions: list[Mock] = []
+    bound_conns: list[object] = []
     calls: list[list[UUID]] = []
 
     async def fake_refresh(_session, *, dataset_ids=()):
@@ -356,8 +357,9 @@ async def test_refresh_all_publication_run_counts_reconciles_drifted_per_tx(
         kw = {"bind": SimpleNamespace(connect=connect)}
 
         @asynccontextmanager
-        async def __call__(self):
-            """Yield a fresh write session."""
+        async def __call__(self, *, bind=None):
+            """Yield a fresh write session bound to the pinned connection."""
+            bound_conns.append(bind)
             s = Mock()
             s.commit = AsyncMock()
             tx_sessions.append(s)
@@ -368,6 +370,7 @@ async def test_refresh_all_publication_run_counts_reconciles_drifted_per_tx(
     )
     assert updated == 2
     assert calls == [[d1], [d2]]
+    assert bound_conns == [lock_conn, lock_conn]
     assert len(tx_sessions) == 2
     assert all(s.commit.await_count == 1 for s in tx_sessions)
     advisory_sql = _compile(lock_conn.scalar.await_args.args[0])

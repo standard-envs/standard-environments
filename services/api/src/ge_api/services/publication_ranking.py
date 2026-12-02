@@ -258,7 +258,7 @@ async def refresh_all_publication_run_counts(
             await conn.rollback()
             updated = 0
             for dataset_id in drifted:
-                async with sessions() as session:
+                async with sessions(bind=conn) as session:
                     updated += await refresh_publication_run_counts(
                         session, dataset_ids=[dataset_id]
                     )
