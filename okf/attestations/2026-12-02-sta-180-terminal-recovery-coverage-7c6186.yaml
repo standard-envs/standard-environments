@@ -1,0 +1,28 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-02T12:32:22.725215Z"
+  kind: reread
+  status: pass
+  method: "Read the recovery and retry accounting sections against the incomplete-result branch of project_retained_job_metrics."
+  details: "Recovered results can retain a larger known gateway amount before a complete trial aggregate exists."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/agent4"
+  at: "2026-12-02T12:32:23.889006Z"
+  kind: reread
+  status: pass
+  method: "Read terminal outcome and usage evidence against JobService._finish_terminal and its retry path."
+  details: "Sampled costs survive a rollback when later terminal bookkeeping fails."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-02T12:45:47.611770Z"
+  kind: reread
+  status: pass
+  method: "Read result recovery, stored run rows and retry accounting against project_retained_job_metrics, runs.run_public_read and retainedCostLabel."
+  details: "Preserve a newer metered job amount and its recorded job scope separately from partial trial coverage."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/agent4"
+  at: "2026-12-02T12:55:23.869327Z"
+  kind: reread
+  status: pass
+  method: "Read terminal outcome and usage evidence against JobService._finish_terminal, _retry_after_terminal_error and mocked final-commit failures."
+  details: "Retain sampled spend when later bookkeeping or the final result commit fails and use an already committed result if its acknowledgement was lost."

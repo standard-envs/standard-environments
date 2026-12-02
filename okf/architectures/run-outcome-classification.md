@@ -610,9 +610,11 @@ Rules that keep it honest:
   Those costs commit before the remaining terminal bookkeeping.
   If collection fails before ingest and no request was metered, the worker keeps
   the current terminal transaction so its cancellation history can commit.
-  Terminalization retries also retain available readings when result collection,
-  ingest or pre-commit bookkeeping fails. The spend-only row creates no trial or
-  reward evidence and leaves result collection open.
+  Terminalization retries retain available readings when result collection, ingest
+  or later bookkeeping fails, including retained-evidence recording, failure
+  classification and the result commit. If a commit loses its acknowledgement,
+  the worker relocks and checks for the stored result before retrying. The spend-only
+  row creates no trial or reward evidence and leaves result collection open.
 - **A recorded cost is a model call.** A provider bills only a call it answered, so
   `classify_agent_phase` names no agent failure when an agent record holds a positive,
   finite `cost_usd`, as its total or under one model in `model_usage`, whatever its
