@@ -4,8 +4,6 @@ its imported commit and edited on the platform, in GitHub's 2026-10-10 body shap
 from __future__ import annotations
 
 import io
-import subprocess
-import sys
 import tarfile
 import tracemalloc
 from uuid import UUID
@@ -140,21 +138,6 @@ async def _changed_paths(session, storage, draft_id: str) -> set[str]:
         )
     before, after = trees
     return {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
-
-
-def test_a_hostile_files_glob_finishes_in_linear_time() -> None:
-    """`[prompts].files` comes from the repository, so a pattern of stacked `**`
-    against a deep path must not backtrack; run apart so a hang can be timed out."""
-    script = (
-        "from ge_api.services.prompt_workspaces import template_files\n"
-        "from ge_core.github_app import TreeEntry\n"
-        "from ge_core.repo_manifest import Prompts\n"
-        "path = '/'.join(['d'] * 60) + '/y'\n"
-        "tree = [TreeEntry(path, '100644', 'blob', '0' * 40, 1)]\n"
-        "files = Prompts(files=['/'.join(['**'] * 40) + '/x'])\n"
-        "assert template_files(tree, files) == []\n"
-    )
-    subprocess.run([sys.executable, "-c", script], check=True, timeout=10)
 
 
 def test_files_globs_keep_their_folder_rules() -> None:

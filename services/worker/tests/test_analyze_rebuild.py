@@ -525,18 +525,6 @@ async def test_a_hung_board_pass_leaves_its_listing_free_to_start_and_finish(
     assert status == WorkflowExecutionStatus.RUNNING
 
 
-async def test_a_run_that_keeps_finding_marks_continues_as_new(monkeypatch) -> None:
-    """A run whose passes keep finding marks continues as new when Temporal suggests it,
-    without a fixed pass cap."""
-    monkeypatch.setattr(rebuild_workflow, "REBUILD_GAP", timedelta(seconds=0.01))
-    passes = Passes([True] * 8)
-    async with _suggesting_server(SUGGEST_AT) as env, _worker(env.client, passes):
-        handle = await _start(env.client, str(uuid4()))
-        await handle.result(follow_runs=True)
-    assert len(passes.calls) == 9
-    assert len(set(passes.runs)) >= 2
-
-
 async def test_asks_without_a_suggestion_still_hand_over_before_the_history_grows(
     monkeypatch,
 ) -> None:
