@@ -47,3 +47,63 @@
   status: pass
   method: "Reread the record-work paragraph and the batch worker grant against settle_record_work and bucket_for_subscription in services/worker/src/ge_worker/call_record_deletion.py and handle_record_work in services/worker/src/ge_worker/main.py at this commit: each ask opens its client, dispatches by kind and closes the client in a finally. Did not reread other sections."
   details: "Each record-work ask now closes the Storage client it opened, on success or failure; the note says so beside the batch worker's grant."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-98-gateway-record-deletion"
+  at: "2026-12-02T15:46:39.193896Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for call record, gateway_call_records, gateway-calls, record_gateway_calls and gateway_call: the only hit, run-submission.md's per-call record containers in trajectory masking, is not about gateway call records. No note was re-read against the change."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-98-gateway-record-deletion"
+  at: "2026-12-02T15:46:39.193896Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for call record, gateway_call_records, gateway-calls, record_gateway_calls and gateway_call: the only hit, run-submission.md's per-call record containers in trajectory masking, is not about gateway call records. No note was re-read against the change."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-98-gateway-record-deletion"
+  at: "2026-12-02T15:46:39.193896Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for call record, gateway_call_records, gateway-calls, record_gateway_calls and gateway_call: the only hit, run-submission.md's per-call record containers in trajectory masking, is not about gateway call records. No note was re-read against the change."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-98-gateway-record-deletion"
+  at: "2026-12-02T15:46:39.193896Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for call record, gateway_call_records, gateway-calls, record_gateway_calls and gateway_call: the only hit, run-submission.md's per-call record containers in trajectory masking, is not about gateway call records. No note was re-read against the change."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-98-gateway-record-deletion"
+  at: "2026-12-02T15:46:39.193896Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for call record, gateway_call_records, gateway-calls, record_gateway_calls and gateway_call: the only hit, run-submission.md's per-call record containers in trajectory masking, is not about gateway call records. No note was re-read against the change."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-98-gateway-record-deletion"
+  at: "2026-12-02T15:46:39.193896Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for call record, gateway_call_records, gateway-calls, record_gateway_calls and gateway_call: the only hit, run-submission.md's per-call record containers in trajectory masking, is not about gateway call records. No note was re-read against the change."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-98-gateway-record-deletion"
+  at: "2026-12-02T15:46:39.193896Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for call record, gateway_call_records, gateway-calls, record_gateway_calls and gateway_call: the only hit, run-submission.md's per-call record containers in trajectory masking, is not about gateway call records. No note was re-read against the change."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-98-gateway-record-deletion"
+  at: "2026-12-02T15:46:39.193896Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for call record, gateway_call_records, gateway-calls, record_gateway_calls and gateway_call: the only hit, run-submission.md's per-call record containers in trajectory masking, is not about gateway call records. No note was re-read against the change."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-98-gateway-record-deletion"
+  at: "2026-12-02T15:46:39.193896Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for call record, gateway_call_records, gateway-calls, record_gateway_calls and gateway_call: the only hit, run-submission.md's per-call record containers in trajectory masking, is not about gateway call records. No note was re-read against the change."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-98-gateway-record-deletion"
+  at: "2026-12-02T15:46:39.193896Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for call record, gateway_call_records, gateway-calls, record_gateway_calls and gateway_call: the only hit, run-submission.md's per-call record containers in trajectory masking, is not about gateway call records. No note was re-read against the change."
