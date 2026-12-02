@@ -90,13 +90,6 @@ def housekeeping(
     reconcile = timedelta(seconds=max(reconcile_seconds, 60))
     rows = [
         Sweep(
-            "campaign-reconcile",
-            timedelta(minutes=5),
-            "reconcile_campaigns",
-            Kind.OWN_EVENT | Kind.KNOWN_TIME,
-            "Repairs cells a commit missed, and ends claims and starts that expire.",
-        ),
-        Sweep(
             "orphan-reconcile",
             timedelta(minutes=5),
             "reconcile_orphans",
@@ -111,7 +104,8 @@ def housekeeping(
             "reconcile_remote_lanes",
             Kind.OWN_EVENT | Kind.OUTSIDE_SYSTEM,
             "Re-sends revoke and delete wakes, wakes syncs, seals missed reviews and "
-            "builds, wakes local exits and held heads, and catches lost end events.",
+            "builds, wakes local exits and held heads, repairs missed campaign cells "
+            "and comparisons, and catches lost end events.",
         ),
     ]
     if settings.plugin_trigger_project:

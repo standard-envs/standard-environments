@@ -16,6 +16,7 @@ from ge_api.db.clock import database_now
 from ge_api.db.tables import (
     Campaign,
     CampaignTask,
+    ComparisonVerdict,
     JobSubmission,
     RunGroup,
     ScoreRefreshQueue,
@@ -316,9 +317,35 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
     return published
 
 
-async def reconcile_campaigns(session: AsyncSession) -> int:
-    """The `campaign-reconcile` pass; logs how many campaigns each job touched, and
-    returns how many it published."""
+async def has_pending_campaign_work(session: AsyncSession) -> bool:
+    """Cheap single-query gate before residual campaign/comparison safety repair."""
+    live_or_unpublished = sa.exists().where(
+        sa.or_(
+            Campaign.status.in_(("filling", "open")),
+            sa.and_(Campaign.status == "complete", Campaign.published_at.is_(None)),
+        )
+    )
+    deleted_carry = sa.exists().where(
+        CampaignTask.group_id.is_(None),
+        carried_tile(),
+        CampaignTask.trial_id.is_(None),
+    )
+    missing_verdict = sa.exists().where(
+        RunGroup.comparison_id.is_not(None),
+        ~sa.exists().where(ComparisonVerdict.comparison_id == RunGroup.comparison_id),
+    )
+    return bool(
+        await session.scalar(
+            sa.select(sa.or_(live_or_unpublished, deleted_carry, missing_verdict))
+        )
+    )
+
+
+async def reconcile_campaigns(
+    session: AsyncSession, *, include_expiries: bool = True
+) -> int:
+    """Repair missed campaign cells, optionally expire deadlines, and publish ready
+    campaigns; returns how many it published."""
     # Imported here because the projection reaches this module through the boards.
     from ge_api.services.score_projection import project_before_locks
 
@@ -335,11 +362,15 @@ async def reconcile_campaigns(session: AsyncSession) -> int:
         await recount_campaigns(session, restored, settle=False)
     # Commit even without a restore so timed expiry holds none of the restore locks.
     await session.commit()
-    # Count expiry's carries now and settle after repairing the remaining carries.
-    await expire_due_campaigns(session, now, settle=False)
-    # Keep the pass's original cutoff, and project before taking the repair locks.
-    await project_before_locks(session)
-    await hold_campaigns(session)
+    if include_expiries:
+        # Count expiry's carries now and settle after repairing the remaining carries.
+        await expire_due_campaigns(session, now, settle=False)
+        # Keep the pass's original cutoff, and project before taking the repair locks.
+        await project_before_locks(session)
+        await hold_campaigns(session)
+    else:
+        await project_before_locks(session)
+        await hold_campaigns(session)
     repaired = await _repair_cells(session)
     freed = await _free_abandoned(session, now)
     refollowed = await _refollow_carried(session, now)

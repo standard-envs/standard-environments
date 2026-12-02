@@ -210,6 +210,7 @@ def test_every_default_row_runs_at_least_as_often_as_before() -> None:
     assert "prepare_human_reviews" not in ticks
     assert "recover_image_build_progress" not in ticks
     assert "wake_gateway_sync_asks" not in ticks
+    assert "reconcile_campaigns" not in ticks
     assert "refresh_credentials" not in ticks
     assert ticks["sync_harness_releases"] == 120
     assert ticks["close_usage_attempts"] == 720
@@ -302,6 +303,10 @@ async def test_folded_local_recovery_runs_even_when_remote_lane_scan_fails() -> 
         order.append("gateway_sync_asks") or 0
     )
 
+    service.reconcile_campaigns_residual.side_effect = lambda: (
+        order.append("campaigns") or 0
+    )
+
     def fail_remote() -> None:
         """Record remote step order before failing."""
         order.append("remote")
@@ -319,11 +324,13 @@ async def test_folded_local_recovery_runs_even_when_remote_lane_scan_fails() -> 
         "local",
         "image_build_progress",
         "remote",
+        "campaigns",
         "human_reviews",
     ]
     service.prepare_human_reviews.assert_awaited_once_with()
     service.recover_image_build_progress.assert_awaited_once_with()
     service.wake_gateway_sync_asks.assert_awaited_once_with()
+    service.reconcile_campaigns_residual.assert_awaited_once_with()
     service.reconcile_remote_lanes.assert_awaited_once_with()
 
 

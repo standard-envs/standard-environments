@@ -602,7 +602,6 @@ async def test_a_raising_housekeeping_run_still_logs_its_line_and_still_raises(
 #: to the registry fails the test below until someone lists it here on purpose.
 OWN_EVENT_ROWS = frozenset(
     {
-        "campaign-reconcile",
         "remote-lane-reconcile",
         "usage-close",
     }
@@ -717,9 +716,10 @@ def test_live_events_note_matches_the_reconcile_registry_and_revocation_paths() 
     ).read_text()
     note = " ".join(note.split())
 
-    assert len(unconditional) == 3 and gated == 6
+    assert len(unconditional) == 2 and gated == 6
     assert "relay-lapses" not in {row.schedule_id for row in _every_row()}
-    assert "three unconditional rows and six settings-gated rows" in note
+    assert "campaign-reconcile" not in {row.schedule_id for row in _every_row()}
+    assert "two unconditional rows and six settings-gated rows" in note
     assert "a settings revoke canceled queued plugin rows" in note
     assert "now it asks after commit even with no chat mark" in note
     assert (

@@ -798,6 +798,7 @@ async def test_reconcile_isolates_local_recovery_and_remote_lane_failures(
         prepare_human_reviews=AsyncMock(return_value=0),
         recover_image_build_progress=AsyncMock(return_value=0),
         wake_gateway_sync_asks=AsyncMock(return_value=0),
+        reconcile_campaigns_residual=AsyncMock(return_value=0),
         reconcile_remote_lanes=remote,
     )
     activities = JobActivities(
