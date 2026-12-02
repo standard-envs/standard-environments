@@ -78,7 +78,9 @@ made them. A committed write updates both rows
 in one transaction, while the browser holds that write's answer over a replica that has
 not shown the commit until its one-shot deadline. An unmatched write then reads REST until
 the replica shows that commit or a later answer for the same row supersedes it; a matched
-write clears its override. The key
+write clears its override. An open Keys list removes each key at its `expires_at` with
+one one-shot wait at the nearest future deadline, re-armed when the rows change
+(2026-12-02, STA-214). The key
 and repository tables publish named columns only, the key row's salt and hash never
 among them, and the repository link follows its source through `repoBenchmarks`; a link
 whose benchmark is archived is not read, as REST's live-benchmark join drops it, and the

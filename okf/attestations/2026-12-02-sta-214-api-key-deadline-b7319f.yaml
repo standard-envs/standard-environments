@@ -1,0 +1,19 @@
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "pi/agent10-sta-214"
+  at: "2026-12-02T05:17:23.070303Z"
+  kind: reread
+  status: pass
+  method: "Re-read the expiry and listing sentences (lines 93-103) against the new client deadline; the rest of the ADR was not re-read."
+  details: "STA-214: an open Keys list removes a key at its expires_at through one one-shot wait; the 90-day default, the year maximum and the live-keys-only statement are unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "pi/agent10-sta-214"
+  at: "2026-12-02T05:17:26.129898Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff; it changes only the Keys list expiry wait, which this note does not describe, so the note was not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "pi/agent10-sta-214"
+  at: "2026-12-02T05:17:29.146797Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff; it changes only the Keys list expiry wait, which this note does not describe, so the note was not re-read."

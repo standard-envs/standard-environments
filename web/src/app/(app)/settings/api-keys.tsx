@@ -12,6 +12,9 @@ import { formatViewerDate } from "@/lib/utils";
 
 import { settingsSectionHref } from "./settings-sections";
 
+/** setTimeout's longest delay, about 24.8 days; a further deadline re-arms there. */
+const LONGEST_TIMEOUT_MS = 2_147_483_647;
+
 /** The user's own keys for the `ge` CLI: create one (secret shown once), list, revoke. */
 export function ApiKeys() {
   const { identity } = useIdentity();
@@ -33,13 +36,17 @@ export function ApiKeys() {
   const parsedDays = Number(days);
   const validDays = days.trim() !== "" && Number.isInteger(parsedDays) && parsedDays >= 1 && parsedDays <= 365;
   const [now, setNow] = useState(() => Date.now());
-  // A key that expires while the page is open leaves the active list within half a minute.
+  // One wait at the nearest key expiry, re-armed when the rows change (Code rule 11).
   useEffect(() => {
-    // A local clock that reads nothing from the server, so it is not a poll (Code rule 10).
-    // eslint-disable-next-line no-restricted-syntax
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
+    const deadlines = (keys.data ?? [])
+      .flatMap(/** A live key's expiry time, if it has one. */ (key) =>
+        key.revokedAt === null && key.expiresAt !== null ? [Date.parse(key.expiresAt)] : [])
+      .filter(/** A deadline already reached needs no wait. */ (at) => at > now);
+    if (deadlines.length === 0) return;
+    const next = Math.min(...deadlines);
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(next - now, LONGEST_TIMEOUT_MS));
+    return () => clearTimeout(timer);
+  }, [keys.data, now]);
   // A revoked or expired key no longer counts as live.
   const live = (keys.data ?? []).filter(
     (key) => key.revokedAt === null && (key.expiresAt === null || Date.parse(key.expiresAt) > now),
