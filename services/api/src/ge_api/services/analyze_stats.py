@@ -3366,19 +3366,32 @@ async def lock_family_owners(session: AsyncSession, families: Iterable[Family]) 
         held |= found
 
 
+async def returned_parents(
+    session: AsyncSession, families: Iterable[Family]
+) -> dict[Family, set[Family]]:
+    """Each returned fork among *families*, mapped to the families it counts under."""
+    changed = set(families)
+    if not changed:
+        return {}
+    pairs = await session.execute(
+        sa.select(
+            TaskRunReturn.parent_org, TaskRunReturn.parent_name, Task.org, Task.name
+        )
+        .join(Task, Task.task_id == TaskRunReturn.fork_task_id)
+        .where(sa.tuple_(Task.org, Task.name).in_(sorted(changed)))
+    )
+    parents: dict[Family, set[Family]] = {}
+    for parent_org, parent_name, org, name in pairs:
+        parents.setdefault((org, name), set()).add((parent_org, parent_name))
+    return parents
+
+
 async def with_returned_parents(
     session: AsyncSession, families: Iterable[Family]
 ) -> set[Family]:
     """*families* plus the family each returned fork among them counts under."""
     changed = set(families)
-    if not changed:
-        return changed
-    parents = await session.execute(
-        sa.select(TaskRunReturn.parent_org, TaskRunReturn.parent_name)
-        .join(Task, Task.task_id == TaskRunReturn.fork_task_id)
-        .where(sa.tuple_(Task.org, Task.name).in_(sorted(changed)))
-    )
-    return changed | {(org, name) for org, name in parents}
+    return changed.union(*(await returned_parents(session, changed)).values())
 
 
 async def _rounds_owners(
@@ -3448,10 +3461,9 @@ async def mark_family_boards(
     changes: Sequence[tuple[str, str, Iterable[str]]] = (),
     jobs: Iterable[UUID] | None = None,
     held_only: bool = False,
-    families_of: dict[tuple[str, UUID], set[Family]] | None = None,
-) -> list[tuple[str, UUID]]:
-    """Mark the boards of these families or a returned fork's parent (a score mark with
-    *changes*) that may count *jobs*, only held ones if *held_only*; returns owners."""
+) -> dict[tuple[str, UUID], set[Family]]:
+    """Mark boards (a score mark with *changes*) of these families or returned forks'
+    parents that may count *jobs*, only held if *held_only*; returns owner families."""
     with drain_board_lap("holdings"):
         changed = await with_returned_parents(session, families)
     # A board cannot count a run its builder may not read, and a mark replicates to
@@ -3465,7 +3477,8 @@ async def mark_family_boards(
         )
     # Review (#1830, batch these per-owner reads) applied: a family held by 30
     # benchmarks ran 544 statements a drain (2026-11-23), so each read covers them all.
-    owners: list[tuple[str, UUID]] = []
+    # Each marked owner maps to its families from this locked read, for its totals.
+    owners: dict[tuple[str, UUID], set[Family]] = {}
     with drain_board_lap("holdings"):
         holdings = [
             (kind, await kind.holdings(session, changed, None)) for kind in BOARD_OWNERS
@@ -3534,10 +3547,7 @@ async def mark_family_boards(
         with drain_board_lap("mark_select"):
             rounds = await _rounds_owners(session, idle, held_only)
         found = [o for o in holders if boards.get(o) or o in models or o in rounds]
-        owners += [(kind.kind, o) for o in found]
-        # Each returned owner's families from this locked read, for per-owner totals.
-        if families_of is not None:
-            families_of.update(((kind.kind, o), holders[o]) for o in found)
+        owners.update(((kind.kind, o), holders[o]) for o in found)
     return owners
 
 

@@ -1,7 +1,7 @@
 """Leaderboard totals per (owner, pool, configuration, task), rewritten in the score
 drain's commit for each owner whose boards hold the scored family (STA-125)."""
 
-from collections.abc import Iterable
+from collections.abc import Collection, Mapping
 from dataclasses import replace
 from typing import Any
 from uuid import UUID
@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import text_array
 from ge_api.db.tables import CustomBenchmark, LeaderboardTaskTotals, Task
-from ge_api.services.analyze_stats import Family, with_returned_parents
+from ge_api.services.analyze_stats import Family, returned_parents
 from ge_api.services.dataset_leaderboard import RoundScope, community_scope
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import group_evidence, private_group_scope
@@ -101,21 +101,22 @@ async def owner_scope(
 
 
 async def store_task_totals(
-    session: AsyncSession,
-    families: Iterable[Family],
-    owners: Iterable[tuple[str, UUID]],
+    session: AsyncSession, held: Mapping[tuple[str, UUID], Collection[Family]]
 ) -> None:
-    """Rewrite each owner's totals of *families* and of the parents their returned forks
-    fill, so a regrade, a removal and a fork's round land as a full read counts."""
-    holders = sorted(set(owners))
-    if not holders:
+    """Rewrite each owner's totals of its *held* families and their returned forks'
+    parents, so a regrade, a removal and a fork's round land as a full read counts."""
+    if not held:
         return
-    filled = sorted(await with_returned_parents(session, set(families)))
+    parents = await returned_parents(
+        session, {f for fams in held.values() for f in fams}
+    )
     # Review finding (PR 3077, bound this per-owner loop) stands as decided: the drain
     # already locks, reads and asks a rebuild of each owner here (`mark_family_boards`);
     # this adds one delete and one family-narrowed insert each, `totals_ms` times it,
     # and a work budget is a cap Code rule 12 allows only after a recorded incident.
-    for kind, owner_id in holders:
+    for kind, owner_id in sorted(held):
+        families = held[kind, owner_id]
+        filled = sorted({*families, *(p for f in families for p in parents.get(f, ()))})
         await session.execute(
             sa.delete(LeaderboardTaskTotals).where(
                 LeaderboardTaskTotals.owner_kind == kind,

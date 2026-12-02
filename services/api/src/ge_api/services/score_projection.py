@@ -1080,12 +1080,10 @@ async def skip_unscored(
             # Review (#1830, pass these rows' jobs) does not hold: `unscored_families`
             # takes only families whose rows are all job-less task changes and that hold
             # no trial or job, so no account's run is behind this family-wide mark.
-            held: dict[tuple[str, UUID], set[tuple[str, str]]] = {}
-            if owners := await mark_family_boards(session, skipped, families_of=held):
+            if owners := await mark_family_boards(session, skipped):
                 request_rebuilds(session, owners, cause="score_data")
             # A family whose last trial went keeps no totals; a fork's parent refills.
-            for owner, families in held.items():
-                await store_task_totals(session, families, [owner])
+            await store_task_totals(session, owners)
             # As the drain does, the skipped task changes follow their carried tiles.
             await follow_queued_jobs(session, (), families=skipped)
     except LockOrderError:
@@ -1454,8 +1452,8 @@ async def _project_and_mark(
     # queue without its datasets marked for the round registry's next sweep.
     await mark_round_registry(session, {(org, name)})
     _note_projection(session.sync_session, tally.line)
-    owners: list[tuple[str, UUID]] = []
-    held: list[tuple[str, UUID]] = []
+    owners: Collection[tuple[str, UUID]] = []
+    held: Collection[tuple[str, UUID]] = []
     causes: dict[tuple[str, UUID], set[str]] = {}
     # Review (a run end that skips the drain strands a held mark) does not hold: a
     # status change drains, a retry decision asks, a cancel asks at its commit, a
@@ -1498,7 +1496,9 @@ async def _project_and_mark(
                 )
     # Totals move with every score, held mid-run or not, in the projection's commit.
     with _lap(tally.laps, "totals"):
-        await store_task_totals(session, {(org, name)}, [*held, *owners])
+        await store_task_totals(
+            session, {owner: {(org, name)} for owner in [*held, *owners]}
+        )
     # Review (PR 1381), kept: a start that fails after this commit loses the ask until
     # the next event. Production logged none in the 30 days to 2026-11-01, and holding
     # the row until Temporal answers needs a second commit.
@@ -1528,12 +1528,10 @@ async def _mark_skipped(
         # Review (#1830, pass these rows' jobs) does not hold: `unscored_families` takes
         # only families whose rows are all job-less task changes and that hold no trial
         # or job, so no account's run is behind this family-wide mark.
-        held: dict[tuple[str, UUID], set[tuple[str, str]]] = {}
-        if owners := await mark_family_boards(session, set(skipped), families_of=held):
+        if owners := await mark_family_boards(session, set(skipped)):
             request_rebuilds(session, owners, cause="score_data")
         # A family whose last trial went keeps no totals; a fork's parent refills.
-        for owner, families in held.items():
-            await store_task_totals(session, families, [owner])
+        await store_task_totals(session, owners)
 
     error = await _isolated(session, work)
     if error is not None:
