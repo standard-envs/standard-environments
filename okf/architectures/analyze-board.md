@@ -972,9 +972,11 @@ Zero does not publish the table.
 
 Each process's start pass (`score_projection._project_queued`, after its other backfills)
 runs `leaderboard_totals.backfill_task_totals`: every owner holding a row in any of its kind's
-board tables that has no totals row is stored whole, and each creator on those datasets has
-the private families it has no rows for stored (`_unstored_private`), each in its own commit under the owner lock the drain takes (`lock_order.lock_owners`), re-checked
-under that lock. Two starts or a start and a drain therefore store an owner once, and a crash
+board tables that has no totals row is stored whole, and each creator on those datasets whose
+rows are not their private families is synced to them (`_private_gaps`, `_store_gap`): the
+private families with no rows are stored and the rows of families not private deleted. Each
+owner is done in its own commit under the owner lock the drain takes
+(`lock_order.lock_owners`), its gap re-read under that lock. Two starts or a start and a drain therefore store an owner once, and a crash
 leaves the rest for the next start. Every published dataset has a rounds header row by then
 (`backfill_dataset_headers` runs first). A benchmark with no board row yet is skipped, and is
 stored whole once a drain's `mark_family_boards` returns it (a setup or a `/rounds` change).
@@ -983,7 +985,11 @@ A failure is logged per owner and the pass goes on; it logs
 `project_queued` arms its one retry, which stores only the owners still without rows. The
 migration to these columns empties the table, which nothing read, so the first start pass
 after it refills every owner. STA-254's migration (`20261202_leaderboard_totals_sparse_creators`)
-deletes every creator row, so the next start pass stores only their private families.
+deletes every creator row, so the next start pass stores only their private families. A pod
+still on the older code between the migration and the deploy may store a creator whole again;
+the next start pass or dataset rebuild drops those rows. The lists these reads and deletes
+take (creators, families, owners, (dataset, family) pairs) each bind one array per column
+(`db.base.in_arrays`), so a pass over many stays under asyncpg's 32767-parameter limit.
 
 Since STA-255 (2026-12-02) a creator is stored when they become one, and since STA-254 only
 their private families. A custom group
@@ -1000,10 +1006,10 @@ each one's rebuild stores the rows again. The store runs after the commit, as th
 board rebuild's first step, before the rounds header and the group boards, so the boards that
 pass builds read the new rows (`analyze_stats._rebuild_creator_totals`, the pass's `totals`
 lap): `store_new_creators` reads the dataset's creators' private families and their stored
-keys once each, then stores each creator's families with no rows through the backfill's loop
-(its own commit, the owner lock, a re-check of the keys under it), so a family a drain stored
-first is not stored again, a creator with no private trial stores nothing, and the dataset's
-community pool is left to the drain. A failed creator fails the pass after the rest, logged as
+keys once each, then syncs each creator whose rows differ through the backfill's loop (its own
+commit, the owner lock, the gap re-read under it), so a family a drain stored first is not
+stored again, a creator with no private trial stores nothing, and the dataset's community
+pool is left to the drain. With no change, the step is those two reads. A failed creator fails the pass after the rest, logged as
 step `totals`, and the workflow reruns it; a crash is recovered by the next start pass.
 Between the save and that step a new creator's private families have no rows, so a reader
 shows them the community numbers there until the step commits. A creator whose last group or setup goes

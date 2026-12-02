@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB, aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
-from ge_api.db.base import text_array
+from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
     CLI_TASK_RUN,
     Analysis,
@@ -354,7 +354,11 @@ def creator_private_families(
     pinned = sa.orm.aliased(Task, name="pinned_task")
     launched = group_job_membership(
         group_ids=sa.select(RunGroup.group_id).where(
-            sa.tuple_(RunGroup.dataset_id, RunGroup.submitted_by).in_(sorted(creators))
+            in_arrays(
+                (RunGroup.dataset_id, RunGroup.submitted_by),
+                uuid_array(dataset_id for dataset_id, _ in sorted(creators)),
+                text_array(creator for _, creator in sorted(creators)),
+            )
         )
     )
     trials = (
@@ -375,7 +379,11 @@ def creator_private_families(
     )
     if families is not None:
         statement = statement.where(
-            sa.tuple_(pinned.org, pinned.name).in_(sorted(families))
+            in_arrays(
+                (pinned.org, pinned.name),
+                text_array(org for org, _ in sorted(families)),
+                text_array(name for _, name in sorted(families)),
+            )
         )
     return statement.distinct()
 

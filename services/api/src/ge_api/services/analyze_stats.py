@@ -3002,8 +3002,10 @@ async def rebuild_dataset(
 
         return Computed(partial(_lock_dataset, dataset_id=dataset_id), store, fresh)
 
-    # The totals run first, so this pass's boards read a new creator's rows; then the
-    # header, as a benchmark's setups do, so a hung group step cannot delay its rows.
+    # Review finding (STA-254 pre-push, totals first delay the header for no reader)
+    # does not hold: STA-155's boards read these rows, so they commit first, and the
+    # step is two reads unless a creator's private families changed; the header still
+    # precedes the boards, so a hung group step cannot delay its rows.
     with pass_lap("totals"):
         totals = await _rebuild_creator_totals(sessions, dataset_id)
     rounds = await _rebuild_rounds_header(sessions, dataset_id)

@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from run_group_summary_support import _migration
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.dialects.postgresql import asyncpg
 
 from ge_api.services import leaderboard_totals
 from ge_api.services.dataset_leaderboard import creator_private_families
@@ -37,13 +38,15 @@ def test_a_creators_private_families_are_their_own_eligible_hidden_trials():
     sql = _sql(creator_private_families([(dataset, "u1")], {FAMILY}))
     for fragment in (
         "SELECT DISTINCT run_groups.dataset_id, run_groups.submitted_by",
-        f"(run_groups.dataset_id, run_groups.submitted_by) IN (('{dataset}', 'u1'))",
+        "(run_groups.dataset_id, run_groups.submitted_by) IN (SELECT "
+        f"unnest(ARRAY['{dataset}']) AS unnest_1, unnest(ARRAY['u1'])",
         "ON group_job_membership.job_id = trial_outcomes.root_agent_job_id",
         "ON canonical_dataset_tasks.dataset_id = run_groups.dataset_id",
         "WHERE trial_outcomes.eligible AND job_submissions.purged_at IS NULL",
         "NOT (EXISTS (SELECT * \nFROM tasks \nWHERE tasks.task_id = trials.task_id AND "
         "trials.owner_only IS false",
-        "(pinned_task.org, pinned_task.name) IN (('org', 'a'))",
+        "(pinned_task.org, pinned_task.name) IN (SELECT unnest(ARRAY['org']) AS "
+        "unnest_3, unnest(ARRAY['a'])",
     ):
         assert fragment in sql, fragment
     whole = _sql(creator_private_families([(dataset, "u1")], None))
@@ -85,7 +88,8 @@ async def test_stored_families_lists_each_owners_family_keys():
     assert sql.startswith("SELECT DISTINCT leaderboard_task_totals.owner_kind")
     assert (
         "(leaderboard_task_totals.owner_kind, leaderboard_task_totals.owner_id, "
-        f"leaderboard_task_totals.creator) IN (('dataset', '{dataset}', 'u1'))"
+        "leaderboard_task_totals.creator) IN (SELECT unnest(ARRAY['dataset']) AS "
+        f"unnest_1, unnest(ARRAY['{dataset}']) AS unnest_2, unnest(ARRAY['u1'])"
     ) in sql
     session = SimpleNamespace(execute=AsyncMock())
     assert await leaderboard_totals.stored_families(session, []) == {}
@@ -115,9 +119,49 @@ async def test_a_drain_drops_creator_rows_only_in_each_datasets_asked_families(
     assert "leaderboard_task_totals.creator != ''" in sql
     assert (
         "(leaderboard_task_totals.owner_id, leaderboard_task_totals.task_key) IN "
-        f"(('{first}', 'org/a'), ('{second}', 'org/sibling'))"
+        f"(SELECT unnest(ARRAY['{first}', '{second}']) AS unnest_1, "
+        "unnest(ARRAY['org/a', 'org/sibling'])"
     ) in sql
     assert [call.args[1:] for call in stored.await_args_list] == [(mine, {FAMILY})]
+
+
+def _binds(statement) -> int:
+    """How many parameters asyncpg binds for *statement*, its IN lists expanded."""
+    compiled = statement.compile(
+        dialect=asyncpg.dialect(), compile_kwargs={"render_postcompile": True}
+    )
+    return len(compiled.params)
+
+
+async def _statements(call, *args) -> list:
+    """The statements *call* sends over a session that finds nothing."""
+    session = SimpleNamespace(execute=AsyncMock(return_value=[]))
+    await call(session, *args)
+    return [each.args[0] for each in session.execute.await_args_list]
+
+
+async def test_a_lists_size_never_changes_how_many_parameters_it_binds(monkeypatch):
+    """Creators, families, owners and (dataset, family) pairs each bind one array per
+    column, so a pass over many stays under asyncpg's 32767-parameter limit."""
+    monkeypatch.setattr(
+        leaderboard_totals, "private_families", AsyncMock(return_value={})
+    )
+
+    async def counts(n: int) -> list[int]:
+        """The bind counts of each statement over *n* entries."""
+        ids = [uuid4() for _ in range(n)]
+        owners = [("dataset", dataset, f"u{i}") for i, dataset in enumerate(ids)]
+        families = {("org", f"f{i}") for i in range(n)}
+        private = creator_private_families([o[1:] for o in owners], families)
+        stored = await _statements(leaderboard_totals.stored_families, owners)
+        dropped = await _statements(
+            leaderboard_totals._store_creators,
+            owners,
+            {dataset: families for dataset in ids},
+        )
+        return [_binds(statement) for statement in (private, *stored, *dropped)]
+
+    assert await counts(1) == await counts(40)
 
 
 async def test_the_migration_drops_every_creator_row_and_keeps_the_communitys(

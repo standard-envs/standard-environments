@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
-from ge_api.db.base import text_array
+from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
     CustomBenchmark,
     LeaderboardGroup,
@@ -323,12 +323,20 @@ async def stored_families(
         LeaderboardTaskTotals.owner_id,
         LeaderboardTaskTotals.creator,
     )
-    if not owners:
+    wanted = sorted(set(owners))
+    if not wanted:
         return {}
     found: dict[Owner, set[str]] = {}
     for kind, owner_id, creator, task_key in await session.execute(
         sa.select(*key, LeaderboardTaskTotals.task_key)
-        .where(sa.tuple_(*key).in_(sorted(set(owners))))
+        .where(
+            in_arrays(
+                key,
+                text_array(kind for kind, _, _ in wanted),
+                uuid_array(owner_id for _, owner_id, _ in wanted),
+                text_array(creator for _, _, creator in wanted),
+            )
+        )
         .distinct()
     ):
         found.setdefault((kind, owner_id, creator), set()).add(task_key)
@@ -418,21 +426,26 @@ async def _store_creators(
 ) -> None:
     """Rewrite each creator's *asked* families holding their private trial and drop the
     creator rows of the rest: a creator keeps rows only where their pool differs."""
+    # Review finding (STA-254 pre-push, a creator who left keeps stale rows) does not
+    # hold: no reader names a creator `with_creators` no longer lists, and their return
+    # deletes their rows (`unstore_new_creator`) before the rebuild stores them again.
     if not creators:
         return
     every = {family for families in asked.values() for family in families}
     private = await private_families(session, creators, every)
-    pairs = {
-        (owner_id, family_key(*f)) for owner_id, fams in asked.items() for f in fams
-    }
+    pairs = sorted(
+        {(owner_id, family_key(*f)) for owner_id, fams in asked.items() for f in fams}
+    )
     if pairs:
         await session.execute(
             sa.delete(LeaderboardTaskTotals).where(
                 LeaderboardTaskTotals.owner_kind == "dataset",
                 LeaderboardTaskTotals.creator != "",
-                sa.tuple_(
-                    LeaderboardTaskTotals.owner_id, LeaderboardTaskTotals.task_key
-                ).in_(sorted(pairs)),
+                in_arrays(
+                    (LeaderboardTaskTotals.owner_id, LeaderboardTaskTotals.task_key),
+                    uuid_array(owner_id for owner_id, _ in pairs),
+                    text_array(key for _, key in pairs),
+                ),
             )
         )
     for owner, families in sorted(private.items()):
@@ -481,42 +494,65 @@ async def unstore_new_creator(
     )
 
 
-async def _unstored_private(
+async def _private_gaps(
     session: AsyncSession, creators: Collection[Owner]
-) -> list[tuple[Owner, set[Family]]]:
-    """Each of *creators* with the families holding their private trial that have no
-    totals rows, the only rows a creator keeps (`_store_creators`)."""
+) -> dict[Owner, tuple[set[Family], set[str]]]:
+    """Each of *creators* whose rows are not their private families: those with no rows,
+    and the stored keys of families not private, the only rows a creator keeps."""
+    # Review finding (STA-254 pre-push, a private family storing no rows is re-stored
+    # each rebuild) stands as decided: only a private trial whose lineage root is out of
+    # the creator's scope stores none, costing a lock and narrowed read; telling it from
+    # unstored needs a marker column, as the #3118 note at `store_task_totals` says.
     private = await private_families(session, creators)
-    stored = await stored_families(session, list(private))
-    pending = (
-        (owner, {f for f in fams if family_key(*f) not in stored.get(owner, ())})
-        for owner, fams in sorted(private.items())
-    )
-    return [(owner, families) for owner, families in pending if families]
+    stored = await stored_families(session, creators)
+    gaps: dict[Owner, tuple[set[Family], set[str]]] = {}
+    for owner in sorted(set(creators)):
+        mine, held = private.get(owner, set()), stored.get(owner, set())
+        missing = {family for family in mine if family_key(*family) not in held}
+        stale = held - {family_key(*family) for family in mine}
+        if missing or stale:
+            gaps[owner] = (missing, stale)
+    return gaps
+
+
+async def _store_gap(session: AsyncSession, owner: Owner) -> bool:
+    """Under the caller's owner lock, store *owner* whole if rowless, or sync a creator
+    to their private families; returns whether anything was written."""
+    if not owner[2]:
+        if await stored_owners(session, [owner]):
+            return False
+        await store_owner_totals(session, owner, None)
+        return True
+    gap = (await _private_gaps(session, [owner])).get(owner)
+    if gap is None:
+        return False
+    missing, stale = gap
+    if stale:
+        await session.execute(
+            sa.delete(LeaderboardTaskTotals).where(
+                LeaderboardTaskTotals.owner_kind == owner[0],
+                LeaderboardTaskTotals.owner_id == owner[1],
+                LeaderboardTaskTotals.creator == owner[2],
+                LeaderboardTaskTotals.task_key == sa.any_(text_array(sorted(stale))),
+            )
+        )
+    if missing:
+        await store_owner_totals(session, owner, missing)
+    return True
 
 
 async def _store_whole(
-    sessions: async_sessionmaker[AsyncSession],
-    pending: Iterable[tuple[Owner, Collection[Family] | None]],
-    caller: str,
+    sessions: async_sessionmaker[AsyncSession], pending: Iterable[Owner], caller: str
 ) -> tuple[int, Exception | None]:
-    """Store each of *pending* whole, or its families, still rowless under its owner
-    lock, each in its own commit; returns the stored count and first failure."""
+    """Store each of *pending* still rowless, or still off its private families, under
+    its owner lock, each in its own commit; returns the count and the first failure."""
     done = 0
     failed: Exception | None = None
-    for owner, families in pending:
+    for owner in pending:
         try:
             async with sessions() as session, session.begin():
                 await lock_owners(session, [owner[1]])
-                left: set[Family] | None = None
-                if families is None:
-                    left = set() if await stored_owners(session, [owner]) else None
-                else:
-                    held = (await stored_families(session, [owner])).get(owner, set())
-                    left = {f for f in families if family_key(*f) not in held}
-                if left is None or left:
-                    await store_owner_totals(session, owner, left)
-                    done += 1
+                done += await _store_gap(session, owner)
         except Exception as exc:
             failed = failed or exc
             logger.warning(
@@ -540,7 +576,7 @@ async def store_new_creators(
     # batched read of the dataset's private families and one of its stored keys.
     async with sessions() as session:
         creators = await with_creators(session, [], [dataset_id])
-        pending = await _unstored_private(session, creators)
+        pending = list(await _private_gaps(session, creators))
     _, failed = await _store_whole(sessions, pending, "rebuild")
     if failed is not None:
         raise failed
@@ -565,12 +601,8 @@ async def backfill_task_totals(sessions: async_sessionmaker[AsyncSession]) -> in
         owners = await with_creators(session, held)
         own = [owner for owner in owners if not owner[2]]
         stored = await stored_owners(session, own)
-        pending: list[tuple[Owner, Collection[Family] | None]] = [
-            (owner, None) for owner in own if owner not in stored
-        ]
-        pending += await _unstored_private(
-            session, [owner for owner in owners if owner[2]]
-        )
+        pending = [owner for owner in own if owner not in stored]
+        pending += await _private_gaps(session, [owner for owner in owners if owner[2]])
     done, failed = await _store_whole(sessions, pending, "backfill")
     logger.info(
         "leaderboard totals backfill owners=%d stored=%d ms=%d",

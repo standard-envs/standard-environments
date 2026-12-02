@@ -23,3 +23,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because dataset_leaderboard.py changed, which only gains creator_private_families. Searched it for dataset_leaderboard and analyze-board: lines 98, 140 and 830-834 name _progress_configuration, contributor_label and the Analyze route, none changed. The rest was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-254-community-totals-once"
+  at: "2026-12-02T17:17:48.024657Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Leaderboard totals start-pass and STA-255/254 creator paragraphs after the pre-push review fixes against leaderboard_totals._private_gaps, _store_gap, _store_whole, _store_creators, stored_families and dataset_leaderboard.creator_private_families; the rest of the note was not re-read."
+  details: "Review fixes: the whole store now syncs each creator to their private families (stores missing ones, deletes rows of families not private, re-read under the lock), clearing whole pools an older pod stores after the migration; the scaled lists bind one array per column through in_arrays."
