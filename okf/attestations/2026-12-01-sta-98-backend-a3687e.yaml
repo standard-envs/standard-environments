@@ -1,0 +1,77 @@
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/sta-98-gateway-record-deletion"
+  at: "2026-12-01T07:27:25.764784Z"
+  kind: reread
+  status: unknown
+  method: "Read the changed gateway deletion API and index paths; searched each named note for gateway call-record deletion, gateway_call_records, /settings/gateway-calls and record_gateway_calls. No matching claim in these notes changes; other sections were not reread."
+  details: "Retraction: PR 3097 review: this record's own method says the other sections were not reread, so it was a dependency-only check stamped as a reread; a dependency-only record replaces it."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/sta-98-gateway-record-deletion"
+  at: "2026-12-01T07:27:25.764784Z"
+  kind: reread
+  status: unknown
+  method: "Read the changed gateway deletion API and index paths; searched each named note for gateway call-record deletion, gateway_call_records, /settings/gateway-calls and record_gateway_calls. No matching claim in these notes changes; other sections were not reread."
+  details: "Retraction: PR 3097 review: this record's own method says the other sections were not reread, so it was a dependency-only check stamped as a reread; a dependency-only record replaces it."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-98-gateway-record-deletion"
+  at: "2026-12-01T07:27:25.764784Z"
+  kind: reread
+  status: unknown
+  method: "Read the changed gateway deletion API and index paths; searched each named note for gateway call-record deletion, gateway_call_records, /settings/gateway-calls and record_gateway_calls. No matching claim in these notes changes; other sections were not reread."
+  details: "Retraction: PR 3097 review: this record's own method says the other sections were not reread, so it was a dependency-only check stamped as a reread; a dependency-only record replaces it."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-98-gateway-record-deletion"
+  at: "2026-12-01T07:27:25.764784Z"
+  kind: reread
+  status: unknown
+  method: "Read the changed gateway deletion API and index paths; searched each named note for gateway call-record deletion, gateway_call_records, /settings/gateway-calls and record_gateway_calls. No matching claim in these notes changes; other sections were not reread."
+  details: "Retraction: PR 3097 review: this record's own method says the other sections were not reread, so it was a dependency-only check stamped as a reread; a dependency-only record replaces it."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-98-gateway-record-deletion"
+  at: "2026-12-01T07:27:25.764784Z"
+  kind: reread
+  status: unknown
+  method: "Read the changed gateway deletion API and index paths; searched each named note for gateway call-record deletion, gateway_call_records, /settings/gateway-calls and record_gateway_calls. No matching claim in these notes changes; other sections were not reread."
+  details: "Retraction: PR 3097 review: this record's own method says the other sections were not reread, so it was a dependency-only check stamped as a reread; a dependency-only record replaces it."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-98-gateway-record-deletion"
+  at: "2026-12-01T07:27:25.764784Z"
+  kind: reread
+  status: unknown
+  method: "Read the changed gateway deletion API and index paths; searched each named note for gateway call-record deletion, gateway_call_records, /settings/gateway-calls and record_gateway_calls. No matching claim in these notes changes; other sections were not reread."
+  details: "Retraction: PR 3097 review: this record's own method says the other sections were not reread, so it was a dependency-only check stamped as a reread; a dependency-only record replaces it."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-98-gateway-record-deletion"
+  at: "2026-12-01T07:27:25.764784Z"
+  kind: reread
+  status: unknown
+  method: "Read the changed gateway deletion API and index paths; searched each named note for gateway call-record deletion, gateway_call_records, /settings/gateway-calls and record_gateway_calls. No matching claim in these notes changes; other sections were not reread."
+  details: "Retraction: PR 3097 review: this record's own method says the other sections were not reread, so it was a dependency-only check stamped as a reread; a dependency-only record replaces it."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-98-gateway-record-deletion"
+  at: "2026-12-01T07:27:25.764784Z"
+  kind: reread
+  status: unknown
+  method: "Read the changed gateway deletion API and index paths; searched each named note for gateway call-record deletion, gateway_call_records, /settings/gateway-calls and record_gateway_calls. No matching claim in these notes changes; other sections were not reread."
+  details: "Retraction: PR 3097 review: this record's own method says the other sections were not reread, so it was a dependency-only check stamped as a reread; a dependency-only record replaces it."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-98-gateway-record-deletion"
+  at: "2026-12-01T07:27:25.764784Z"
+  kind: reread
+  status: unknown
+  method: "Read the changed gateway deletion API and index paths; searched each named note for gateway call-record deletion, gateway_call_records, /settings/gateway-calls and record_gateway_calls. No matching claim in these notes changes; other sections were not reread."
+  details: "Retraction: PR 3097 review: this record's own method says the other sections were not reread, so it was a dependency-only check stamped as a reread; a dependency-only record replaces it."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-98-gateway-record-deletion"
+  at: "2026-12-01T07:27:25.764784Z"
+  kind: reread
+  status: unknown
+  method: "Read the changed gateway deletion API and index paths; searched each named note for gateway call-record deletion, gateway_call_records, /settings/gateway-calls and record_gateway_calls. No matching claim in these notes changes; other sections were not reread."
+  details: "Retraction: PR 3097 review: this record's own method says the other sections were not reread, so it was a dependency-only check stamped as a reread; a dependency-only record replaces it."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/sta-98-gateway-record-deletion"
+  at: "2026-12-01T09:12:17.459483Z"
+  kind: reread
+  status: pass
+  method: "Read the call-record deletion and retention section against notice insertion, expiry queuing and event acknowledgement in batch_events.py."
+  details: "Corrected the description of first notices older than the retention cutoff."

@@ -24,6 +24,7 @@ from ge_api.db.tables import (
     User,
     UserCredential,
 )
+from ge_api.db.tables.gateway_routes import GatewayCallWork
 from ge_api.db.tables.identity import ApiKey
 from ge_api.services.credentials import credential_health
 from ge_api.services.identity import can_sign_in
@@ -467,7 +468,11 @@ async def wake_for_waiting_syncs(sessions: async_sessionmaker[AsyncSession]) -> 
     """The reconcile's gateway-sync wake step: send its own notice when any ask waits,
     so asks a failing pass left drain within one reconcile period."""
     async with sessions() as session, session.begin():
-        if not await session.scalar(sa.select(sa.exists().select_from(GatewaySyncAsk))):
+        waiting = sa.or_(
+            sa.exists().select_from(GatewaySyncAsk),
+            sa.exists().select_from(GatewayCallWork),
+        )
+        if not await session.scalar(sa.select(waiting)):
             return False
         await session.execute(
             sa.select(sa.func.pg_notify(QUEUE_CHANNEL, SYNC_RECONCILE_SUBJECT))
@@ -499,7 +504,10 @@ async def run_gateway_sync(
             if worker_wakes.available:
                 try:
                     worked, failed = await drain_sync_asks(
-                        sessions, lifecycle, store, byok_enabled=byok_enabled
+                        sessions,
+                        lifecycle,
+                        store,
+                        byok_enabled=byok_enabled,
                     )
                     if failed:
                         rest, backoff = backoff, backoff * 2

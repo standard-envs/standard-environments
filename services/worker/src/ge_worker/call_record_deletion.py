@@ -1,0 +1,391 @@
+"""Delete call records without trusting their sanitized owner prefix."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import suppress
+from datetime import UTC, datetime, timedelta
+from typing import Any, cast
+
+import sqlalchemy as sa
+from google.api_core.exceptions import NotFound
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.engine import CursorResult
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ge_api.db.tables.gateway_routes import (
+    GatewayCallDeletion,
+    GatewayCallRecord,
+    GatewayCallWork,
+)
+from ge_api.db.tables.identity import Identity, IdentityDeletion
+from ge_api.services.se_key_access import (
+    FIRST_BACKOFF_SECONDS,
+    SYNC_RECONCILE_SUBJECT,
+    SYNC_SUBJECT,
+)
+from ge_api.services.worker_wakes import wait_for_change, worker_wakes
+from ge_core.scrubber import scrub
+
+logger = logging.getLogger(__name__)
+
+
+def bucket_name_for_subscription(
+    subscription: str | None, explicit_bucket: str | None = None
+) -> str | None:
+    """The bucket and its subscription share the gateway Terraform project."""
+    if explicit_bucket:
+        return explicit_bucket
+    parts = (subscription or "").split("/")
+    if len(parts) != 4 or parts[0] != "projects" or parts[2] != "subscriptions":
+        return None
+    return f"{parts[1]}-gateway-calls" if parts[1] and parts[3] else None
+
+
+def delete_owner_objects(
+    bucket: Any, user_id: str, cutoff: datetime | None
+) -> Iterator[str]:
+    """Delete owned objects created by the cutoff, yielding each removed name."""
+    owner_path = re.sub(r"[^A-Za-z0-9._-]", "_", user_id)
+    for blob in bucket.list_blobs(prefix=f"users/{owner_path}/"):
+        owner = (blob.metadata or {}).get("user_id")
+        if not owner:
+            raise ValueError(f"object {blob.name} has no owner metadata")
+        if owner != user_id:
+            continue
+        if cutoff is not None:
+            if blob.time_created is None:
+                raise ValueError(f"object {blob.name} has no creation time")
+            if blob.time_created > cutoff:
+                continue
+        if blob.generation is None:
+            raise ValueError(f"object {blob.name} has no generation")
+        with suppress(NotFound):
+            blob.delete(if_generation_match=blob.generation)
+        yield str(blob.name)
+
+
+def _missing_indexed_objects(bucket: Any, names: list[str]) -> list[str]:
+    """Find indexed names whose object is gone, including partial prior attempts."""
+    return [name for name in names if exact_object(bucket, name) is None]
+
+
+def exact_object(bucket: Any, name: str) -> Any:
+    """List metadata and accept only the exact name, not a longer prefix match."""
+    return next(
+        (blob for blob in bucket.list_blobs(prefix=name) if blob.name == name), None
+    )
+
+
+def _delete_objects(bucket: Any, user_id: str, cutoff: datetime | None) -> None:
+    """Consume the listing without retaining deleted object names in memory."""
+    for _ in delete_owner_objects(bucket, user_id, cutoff):
+        pass
+
+
+def missing_rows_delete(user_id: str, names: list[str]) -> Any:
+    """Drop absent index rows using one array parameter for any history size."""
+    return sa.delete(GatewayCallRecord).where(
+        GatewayCallRecord.user_id == user_id,
+        GatewayCallRecord.object_name == sa.any_(sa.literal(names, sa.ARRAY(sa.Text))),
+    )
+
+
+async def settle_deletion(session: AsyncSession, user_id: str, bucket: Any) -> None:
+    """Remove objects, then index rows whose object is gone, and settle only the
+    request observed, queueing a newer one that arrived mid-pass."""
+    request = await session.get(GatewayCallDeletion, user_id)
+    if request is None or not request.pending:
+        return
+    if bucket is None:
+        raise RuntimeError("call-record bucket is not configured")
+    cutoff = request.cutoff
+    account_deleted = request.account_deleted
+    generation = request.generation
+    await session.commit()
+    scope = None if account_deleted else cutoff
+    await asyncio.to_thread(_delete_objects, bucket, user_id, scope)
+    created = GatewayCallRecord.object_created_at
+    names = list(
+        await session.scalars(
+            sa.select(GatewayCallRecord.object_name).where(
+                GatewayCallRecord.user_id == user_id,
+                sa.true() if scope is None else created.is_(None) | (created <= scope),
+            )
+        )
+    )
+    await session.commit()
+    missing = await asyncio.to_thread(_missing_indexed_objects, bucket, names)
+    if missing:
+        # An index row whose object is gone is stale under any request, so a newer
+        # request arriving mid-pass does not undo this pass's cleanup.
+        await session.execute(missing_rows_delete(user_id, missing))
+        await session.commit()
+    result = await session.execute(
+        sa.update(GatewayCallDeletion)
+        .where(
+            GatewayCallDeletion.user_id == user_id,
+            GatewayCallDeletion.cutoff == cutoff,
+            GatewayCallDeletion.account_deleted == account_deleted,
+            GatewayCallDeletion.generation == generation,
+            GatewayCallDeletion.pending.is_(True),
+        )
+        .values(pending=False)
+    )
+    if cast(CursorResult[Any], result).rowcount != 1:
+        # The drain deletes the ask this pass read, so the newer request gets its own
+        # rather than a failure retry that would repeat this whole pass.
+        await session.execute(
+            insert(GatewayCallWork).values(kind="delete", subject=user_id)
+        )
+
+
+async def settle_record_work(
+    session: AsyncSession, kind: str, subject: str, bucket: Any, days: int | None
+) -> None:
+    """Settle one recorded ask by its kind, then close the bucket's client: a dropped
+    client sits in reference cycles and keeps its sockets until a full collection."""
+    try:
+        if kind == "delete":
+            await settle_deletion(session, subject, bucket)
+        elif kind == "backfill":
+            await backfill_creation_times(session, bucket)
+        elif kind == "expiry":
+            cutoff = (
+                datetime.now(UTC) - timedelta(days=days) if days is not None else None
+            )
+            await settle_expiry(session, subject, bucket, cutoff)
+        else:
+            raise ValueError(f"unknown call-record work kind {kind!r}")
+    finally:
+        bucket.client.close()
+
+
+async def bucket_for_subscription(
+    subscription: str | None, settings: Any, explicit_bucket: str | None = None
+) -> Any:
+    """Open the gateway bucket as the configured batch worker, when named."""
+    name = bucket_name_for_subscription(subscription, explicit_bucket)
+    if name is None:
+        return None
+    from google.cloud import storage
+
+    from ge_core.adapters.factory import gcp_worker_credentials
+
+    credentials = await gcp_worker_credentials(settings)
+    return storage.Client(
+        project=name.removesuffix("-gateway-calls"), credentials=credentials
+    ).bucket(name)
+
+
+def expiry_asks(cutoff: datetime, *, names: list[str] | None = None) -> Any:
+    """Queue expired index rows with no outstanding expiry ask."""
+    # Review (2026-12-01): a cap has no measured incident; this single DB statement
+    # holds no rows in the worker and does not scan the bucket (Code rule 12).
+    asked = sa.exists().where(
+        GatewayCallWork.kind == "expiry",
+        GatewayCallWork.subject == GatewayCallRecord.object_name,
+    )
+    due = sa.select(sa.literal("expiry"), GatewayCallRecord.object_name).where(
+        GatewayCallRecord.object_created_at < cutoff, ~asked
+    )
+    if names is not None:
+        due = due.where(
+            GatewayCallRecord.object_name
+            == sa.any_(sa.literal(names, sa.ARRAY(sa.Text)))
+        )
+    return insert(GatewayCallWork).from_select(["kind", "subject"], due)
+
+
+async def backfill_creation_times(session: AsyncSession, bucket: Any) -> None:
+    """Fill legacy NULL times from GCS, retaining failures for the existing retry."""
+    rows = (
+        await session.execute(
+            sa.select(GatewayCallRecord.object_name, GatewayCallRecord.user_id).where(
+                GatewayCallRecord.object_created_at.is_(None)
+            )
+        )
+    ).all()
+    await session.commit()
+    failed = False
+    for name, owner in rows:
+        try:
+            blob = await asyncio.to_thread(exact_object, bucket, name)
+            predicate = sa.and_(
+                GatewayCallRecord.object_name == name,
+                GatewayCallRecord.object_created_at.is_(None),
+            )
+            if blob is None:
+                await session.execute(sa.delete(GatewayCallRecord).where(predicate))
+            elif (blob.metadata or {}).get("user_id") != owner:
+                raise ValueError("object owner does not match its index row")
+            elif blob.time_created is None or blob.time_created.tzinfo is None:
+                raise ValueError("object has no valid creation time")
+            else:
+                await session.execute(
+                    sa.update(GatewayCallRecord)
+                    .where(predicate)
+                    .values(object_created_at=blob.time_created)
+                )
+            await session.commit()
+        except Exception:  # noqa: BLE001 -- preserve failed names for the queue retry
+            await session.rollback()
+            failed = True
+    if failed:
+        raise RuntimeError("call-record metadata backfill is still pending")
+
+
+async def settle_expiry(
+    session: AsyncSession, name: str, bucket: Any, cutoff: datetime | None
+) -> None:
+    """Delete an expired named object and only its matching index row."""
+    record = await session.get(GatewayCallRecord, name)
+    if (
+        record is None
+        or cutoff is None
+        or record.object_created_at is None
+        or record.object_created_at >= cutoff
+    ):
+        return
+    created, owner = record.object_created_at, record.user_id
+    await session.commit()
+    blob = await asyncio.to_thread(exact_object, bucket, name)
+    if blob is not None:
+        if (
+            blob.time_created != created
+            or (blob.metadata or {}).get("user_id") != owner
+        ):
+            raise RuntimeError("call-record object changed since indexing")
+        if blob.generation is None:
+            raise RuntimeError("call-record object has no generation")
+        with suppress(NotFound):
+            await asyncio.to_thread(blob.delete, if_generation_match=blob.generation)
+    await session.execute(
+        sa.delete(GatewayCallRecord).where(
+            GatewayCallRecord.object_name == name,
+            GatewayCallRecord.object_created_at == created,
+        )
+    )
+
+
+async def queue_tombstone_owners(session: AsyncSession, owners: list[str]) -> None:
+    """Make each tombstoned owner's durable deletion pending and wake its worker."""
+    if not owners:
+        return
+    now = datetime.now(UTC)
+    stmt = insert(GatewayCallDeletion).values(
+        [{"user_id": owner, "cutoff": now, "account_deleted": True} for owner in owners]
+    )
+    await session.execute(
+        stmt.on_conflict_do_update(
+            index_elements=[GatewayCallDeletion.user_id],
+            set_={
+                "cutoff": sa.func.greatest(GatewayCallDeletion.cutoff, now),
+                "account_deleted": True,
+                "pending": True,
+            },
+        )
+    )
+
+
+def tombstoned_owners() -> sa.Select[tuple[str]]:
+    """Owners whose identity has a durable provider deletion."""
+    return (
+        sa.select(Identity.user_id)
+        .join(
+            IdentityDeletion,
+            sa.and_(
+                Identity.provider == IdentityDeletion.provider,
+                Identity.subject == IdentityDeletion.subject,
+            ),
+        )
+        .distinct()
+    )
+
+
+def tombstones_requiring_recovery() -> sa.Select[tuple[str]]:
+    """Recover an unasked tombstone or an indexed record left after deletion."""
+    request = sa.exists().where(GatewayCallDeletion.user_id == Identity.user_id)
+    completed = sa.exists().where(
+        GatewayCallDeletion.user_id == Identity.user_id,
+        GatewayCallDeletion.pending.is_(False),
+    )
+    indexed = sa.exists().where(GatewayCallRecord.user_id == Identity.user_id)
+    return tombstoned_owners().where(sa.or_(~request, sa.and_(completed, indexed)))
+
+
+async def reconcile_tombstones(session: AsyncSession) -> int:
+    """Recover missed tombstone asks and surviving rows on the existing pass."""
+    owners = list(await session.scalars(tombstones_requiring_recovery()))
+    await queue_tombstone_owners(session, owners)
+    return len(owners)
+
+
+async def drain_record_work(
+    sessions: async_sessionmaker[AsyncSession],
+    handle: Callable[[AsyncSession, str, str], Awaitable[None]],
+) -> tuple[bool, bool]:
+    """Process each recorded ask separately, retaining failures for the retry."""
+    async with sessions() as session:
+        asks = (
+            await session.execute(
+                sa.select(
+                    GatewayCallWork.kind,
+                    GatewayCallWork.subject,
+                    sa.func.array_agg(GatewayCallWork.work_id),
+                ).group_by(GatewayCallWork.kind, GatewayCallWork.subject)
+            )
+        ).all()
+    failed = False
+    for kind, subject, ids in asks:
+        try:
+            async with sessions() as session:
+                await handle(session, kind, subject)
+                await session.execute(
+                    sa.delete(GatewayCallWork).where(
+                        GatewayCallWork.work_id
+                        == sa.any_(sa.literal(ids, sa.ARRAY(sa.BigInteger)))
+                    )
+                )
+                await session.commit()
+        except Exception as exc:  # noqa: BLE001 -- leave this ask for its failure retry
+            logger.warning(
+                "gateway call-record work still pending: %s", scrub(str(exc))
+            )
+            failed = True
+    return bool(asks), failed
+
+
+async def run_record_work(
+    sessions: async_sessionmaker[AsyncSession],
+    stop: asyncio.Event,
+    handle: Callable[[AsyncSession, str, str], Awaitable[None]],
+) -> None:
+    """Wait for the existing gateway wake, separately from key revocation."""
+    backoff = FIRST_BACKOFF_SECONDS
+    with (
+        worker_wakes.subscription([SYNC_SUBJECT, SYNC_RECONCILE_SUBJECT]) as changed,
+        worker_wakes.subscription([SYNC_RECONCILE_SUBJECT]) as reconciled,
+    ):
+        while not stop.is_set():
+            changed.clear()
+            reconciled.clear()
+            delay = None
+            if worker_wakes.available:
+                try:
+                    worked, failed = await drain_record_work(sessions, handle)
+                    if failed:
+                        delay, backoff = backoff, backoff * 2
+                    else:
+                        backoff = FIRST_BACKOFF_SECONDS
+                        if worked:
+                            continue
+                except Exception as exc:  # noqa: BLE001 -- retry a failed read
+                    logger.warning(
+                        "gateway call-record queue failed: %s", scrub(str(exc))
+                    )
+                    delay, backoff = backoff, backoff * 2
+            await wait_for_change(changed if delay is None else reconciled, stop, delay)

@@ -371,6 +371,21 @@ resource "google_storage_bucket_iam_member" "worker_plugin_run_cleanup" {
   }
 }
 
+# The worker deletes gateway call records (infra/litellm/gcp/call_records.tf) on request or
+# expiry. The grant is here because Deploy's gateway job applies only its Cloud Run services.
+resource "google_project_iam_custom_role" "call_record_deletion" {
+  project     = var.project_id
+  role_id     = "geGatewayCallRecordDeletion"
+  title       = "GE gateway call record deletion"
+  permissions = ["storage.objects.list", "storage.objects.delete"]
+}
+
+resource "google_storage_bucket_iam_member" "worker_deletes_call_records" {
+  bucket = "${var.project_id}-gateway-calls"
+  role   = google_project_iam_custom_role.call_record_deletion.id
+  member = "serviceAccount:${google_service_account.worker.email}"
+}
+
 # ------------------------------------------------------------ boot images --
 # Batch jobs use an inline instance policy (machine type, spot, boot image are
 # per job); Terraform only resolves the image families the runtime names.

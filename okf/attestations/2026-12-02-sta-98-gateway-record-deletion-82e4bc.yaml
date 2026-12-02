@@ -1,0 +1,109 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "sta-98-gateway-record-deletion"
+  at: "2026-12-02T02:04:18.417856Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Rewrote the call-record grant sentence after moving the custom role and bucket grant from infra/litellm/gcp/call_records.tf to infra/gcpbatch/main.tf; read it against both files, infra/terraform-roots.toml (gcpbatch job=terraform, litellm/gcp job=gateway) and deploy.yml's gateway job, which plans with -target for the two Cloud Run services only. Added the PR's three new code files and infra/gcpbatch/main.tf to the resource list."
+- note: "okf/runbooks/worker-loop.md"
+  by: "sta-98-gateway-record-deletion"
+  at: "2026-12-02T02:07:09.499883Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Corrected the call-record consumer sentence: tombstoned owners and records through a deletion cutoff are excluded, while a notice past the retention cutoff is indexed and queues expiry in the same transaction. Read against store_call_records and call_record_insert in services/worker/src/ge_worker/batch_events.py; matches platform-gateway.md's Call records section."
+- note: "okf/architectures/platform-gateway.md"
+  by: "sta-98-gateway-record-deletion"
+  at: "2026-12-02T02:34:57.904250Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Reread the call-record deletion paragraph against the migration's gateway_call_deletion_ask and gateway_call_record_missing_time triggers: each now inserts its work row only WHERE NOT EXISTS a row of the same kind and subject; settle_deletion's generation compare-and-set still retries a request changed mid-cleanup. Did not re-read sections outside call-record deletion."
+- note: "okf/architectures/platform-gateway.md"
+  by: "sta-98-gateway-record-deletion"
+  at: "2026-12-02T02:45:23.429189Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Reread the call-record queue sentences against the migration: gateway_call_deletion_ask inserts its delete row only WHERE NOT EXISTS one for that user (every UPDATE bumps generation, so settle_deletion's fence keeps a row a mid-cleanup request changed); gateway_call_record_missing_time inserts one backfill row per legacy insert, since backfill_creation_times reads NULL rows once and drain_record_work deletes only the ids it read. Did not re-read sections outside call-record deletion."
+- note: "okf/architectures/network-topology.md"
+  by: "sta-98-gateway-record-deletion"
+  at: "2026-12-02T03:29:54.765488Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Read the networks, reach table and firewall sections against this PR's infra/gcpbatch/main.tf hunk: it adds only the custom role geGatewayCallRecordDeletion (objects.list, objects.delete) and its grant on the <project>-gateway-calls bucket to the Batch worker service account; no network, subnet, firewall or address changes, and the note's line that GCS decides access by the caller's service account still holds. The other sources (control-plane dev files, cloud-sql module) were not re-read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-98-gateway-record-deletion"
+  at: "2026-12-02T14:02:09.895770Z"
+  kind: reread
+  status: pass
+  method: "Reread the call-record deletion paragraph against settle_deletion and drain_record_work in services/worker/src/ge_worker/call_record_deletion.py at this commit: the cutoff-scoped absence check, the commit before the generation compare-and-set, and the queued ask for a newer request, which the drain commits with the ask ids it read. Did not reread other sections."
+  details: "Folded the settle_deletion progress fix from #3191 (c574db47b8): the paragraph now says the absence check reads only rows the cutoff covers, commits before the compare-and-set, and queues a newer request instead of failing."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-98-gateway-record-deletion"
+  at: "2026-12-02T14:20:28.465582Z"
+  kind: reread
+  status: pass
+  method: "Reread the record-work paragraph and the batch worker grant against settle_record_work and bucket_for_subscription in services/worker/src/ge_worker/call_record_deletion.py and handle_record_work in services/worker/src/ge_worker/main.py at this commit: each ask opens its client, dispatches by kind and closes the client in a finally. Did not reread other sections."
+  details: "Each record-work ask now closes the Storage client it opened, on success or failure; the note says so beside the batch worker's grant."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-98-gateway-record-deletion"
+  at: "2026-12-02T15:46:39.193896Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for call record, gateway_call_records, gateway-calls, record_gateway_calls and gateway_call: the only hit, run-submission.md's per-call record containers in trajectory masking, is not about gateway call records. No note was re-read against the change."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-98-gateway-record-deletion"
+  at: "2026-12-02T15:46:39.193896Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for call record, gateway_call_records, gateway-calls, record_gateway_calls and gateway_call: the only hit, run-submission.md's per-call record containers in trajectory masking, is not about gateway call records. No note was re-read against the change."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-98-gateway-record-deletion"
+  at: "2026-12-02T15:46:39.193896Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for call record, gateway_call_records, gateway-calls, record_gateway_calls and gateway_call: the only hit, run-submission.md's per-call record containers in trajectory masking, is not about gateway call records. No note was re-read against the change."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-98-gateway-record-deletion"
+  at: "2026-12-02T15:46:39.193896Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for call record, gateway_call_records, gateway-calls, record_gateway_calls and gateway_call: the only hit, run-submission.md's per-call record containers in trajectory masking, is not about gateway call records. No note was re-read against the change."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-98-gateway-record-deletion"
+  at: "2026-12-02T15:46:39.193896Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for call record, gateway_call_records, gateway-calls, record_gateway_calls and gateway_call: the only hit, run-submission.md's per-call record containers in trajectory masking, is not about gateway call records. No note was re-read against the change."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-98-gateway-record-deletion"
+  at: "2026-12-02T15:46:39.193896Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for call record, gateway_call_records, gateway-calls, record_gateway_calls and gateway_call: the only hit, run-submission.md's per-call record containers in trajectory masking, is not about gateway call records. No note was re-read against the change."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-98-gateway-record-deletion"
+  at: "2026-12-02T15:46:39.193896Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for call record, gateway_call_records, gateway-calls, record_gateway_calls and gateway_call: the only hit, run-submission.md's per-call record containers in trajectory masking, is not about gateway call records. No note was re-read against the change."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-98-gateway-record-deletion"
+  at: "2026-12-02T15:46:39.193896Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for call record, gateway_call_records, gateway-calls, record_gateway_calls and gateway_call: the only hit, run-submission.md's per-call record containers in trajectory masking, is not about gateway call records. No note was re-read against the change."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-98-gateway-record-deletion"
+  at: "2026-12-02T15:46:39.193896Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for call record, gateway_call_records, gateway-calls, record_gateway_calls and gateway_call: the only hit, run-submission.md's per-call record containers in trajectory masking, is not about gateway call records. No note was re-read against the change."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-98-gateway-record-deletion"
+  at: "2026-12-02T15:46:39.193896Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for call record, gateway_call_records, gateway-calls, record_gateway_calls and gateway_call: the only hit, run-submission.md's per-call record containers in trajectory masking, is not about gateway call records. No note was re-read against the change."

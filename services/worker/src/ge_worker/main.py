@@ -616,6 +616,26 @@ async def serve(settings: WorkerSettings) -> None:
     from ge_api.services.se_key_access import run_gateway_sync
     from ge_api.services.trace_metrics_refresh import refresh_stale_metrics
     from ge_api.services.trial_records import refresh_stale_records
+    from ge_worker.call_record_deletion import (
+        bucket_for_subscription,
+        run_record_work,
+        settle_record_work,
+    )
+
+    async def handle_record_work(
+        session: AsyncSession, kind: str, subject: str
+    ) -> None:
+        """Settle record work as the configured worker without blocking key sync."""
+        bucket = await bucket_for_subscription(
+            settings.gateway_calls_subscription,
+            services.settings,
+            settings.gateway_calls_bucket,
+        )
+        if bucket is None:
+            raise RuntimeError("call-record bucket is not configured")
+        await settle_record_work(
+            session, kind, subject, bucket, settings.gateway_calls_retention_days
+        )
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -716,6 +736,13 @@ async def serve(settings: WorkerSettings) -> None:
                     )
                 )
                 if "control" in queues and services.gateway_route_lifecycle is not None
+                else None
+            )
+            record_work = (
+                asyncio.create_task(
+                    run_record_work(sessionmaker, stop, handle_record_work)
+                )
+                if "control" in queues
                 else None
             )
             listings = (
@@ -873,6 +900,7 @@ async def serve(settings: WorkerSettings) -> None:
                     ("compute usage", usage),
                     ("run list rows", run_rows),
                     ("gateway sync", gateway_sync),
+                    ("gateway call records", record_work),
                 )
                 if task is not None
             }

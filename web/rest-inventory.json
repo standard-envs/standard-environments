@@ -329,6 +329,8 @@
     {"method":"PUT","path":"/settings/follow-origin","tag":"settings","summary":"Set or clear your account-wide follow-origin mode","kind":"write","files":["src/data/api-keys-client.ts"]},
     {"method":"GET","path":"/settings/gateway-calls","tag":"settings","summary":"Whether your gateway calls are kept as records","kind":"page-read","files":["src/data/api-keys-client.ts"]},
     {"method":"PUT","path":"/settings/gateway-calls","tag":"settings","summary":"Keep, or stop keeping, a record of your gateway calls","kind":"write","files":["src/data/api-keys-client.ts"]},
+    {"method":"GET","path":"/settings/gateway-calls/deletion","tag":"settings","summary":"Status of your gateway call-record deletion","kind":"page-read","files":["src/data/api-keys-client.ts"]},
+    {"method":"POST","path":"/settings/gateway-calls/deletion","tag":"settings","summary":"Delete your saved gateway call records","kind":"write","files":["src/data/api-keys-client.ts"]},
     {"method":"GET","path":"/settings/harbor-checks","tag":"harbor-checks","summary":"Who may press Harbor checks, and the CLI, model and key it runs on","kind":"page-read","files":["src/data/api-keys-client.ts","src/data/plugin-settings-client.ts"]},
     {"method":"PUT","path":"/settings/harbor-checks","tag":"harbor-checks","summary":"Save the CLI, model and key the caller's Harbor checks run on","kind":"write","files":["src/data/api-keys-client.ts","src/data/plugin-settings-client.ts"]},
     {"method":"PUT","path":"/settings/harbor-checks/admin","tag":"harbor-checks","summary":"Set who may press Harbor checks and the pick admins' presses run on","kind":"write","files":["src/data/api-keys-client.ts","src/data/plugin-settings-client.ts"]},

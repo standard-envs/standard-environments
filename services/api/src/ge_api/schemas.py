@@ -2297,6 +2297,13 @@ class GatewayCallsSetting(BaseModel):
     record: bool
 
 
+class GatewayCallDeletionStatus(BaseModel):
+    """Whether the caller asked to delete records and that work still waits."""
+
+    requested: bool
+    pending: bool
+
+
 FollowOriginMode = Literal["manual", "auto"]
 
 

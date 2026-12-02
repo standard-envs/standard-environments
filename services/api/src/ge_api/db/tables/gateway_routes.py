@@ -336,7 +336,8 @@ class GatewaySyncAsk(Base):
     __tablename__ = "gateway_sync_asks"
     __table_args__ = (
         sa.CheckConstraint(
-            "kind IN ('saved_key', 'se_key', 'record_switch')", name="kind"
+            "kind IN ('saved_key', 'se_key', 'record_switch')",
+            name="kind",
         ),
         sa.Index("ix_gateway_sync_asks_kind_subject", "kind", "subject"),
     )
@@ -439,6 +440,7 @@ class GatewayCallRecord(Base):
     __tablename__ = "gateway_call_records"
     __table_args__ = (
         sa.Index("ix_gateway_call_records_user_started", "user_id", "started_at"),
+        sa.Index("ix_gateway_call_records_object_created_at", "object_created_at"),
         sa.Index("ix_gateway_call_records_user_session", "user_id", "session"),
         sa.Index(
             "ix_gateway_call_records_user_se_key_started",
@@ -480,4 +482,37 @@ class GatewayCallRecord(Base):
     cache_write_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     cost_usd: Mapped[Decimal | None] = mapped_column(sa.Numeric)
     size_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
+    object_created_at: Mapped[datetime | None] = mapped_column(Timestamp)
     created_at: Mapped[datetime] = created_at()
+
+
+class GatewayCallDeletion(Base):
+    """The latest requested cutoff and whether its storage cleanup still waits."""
+
+    __tablename__ = "gateway_call_deletions"
+
+    user_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    cutoff: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), nullable=False)
+    account_deleted: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
+    pending: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.true()
+    )
+    generation: Mapped[int] = mapped_column(
+        sa.BigInteger, nullable=False, server_default="0"
+    )
+
+
+class GatewayCallWork(Base):
+    """Call-record asks kept out of the old gateway-sync queue."""
+
+    __tablename__ = "gateway_call_work"
+    __table_args__ = (
+        sa.CheckConstraint("kind IN ('delete', 'backfill', 'expiry')", name="kind"),
+        sa.Index("ix_gateway_call_work_kind_subject", "kind", "subject"),
+    )
+
+    work_id: Mapped[int] = mapped_column(sa.BigInteger, sa.Identity(), primary_key=True)
+    kind: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    subject: Mapped[str] = mapped_column(sa.Text, nullable=False)
