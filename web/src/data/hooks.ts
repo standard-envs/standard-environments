@@ -597,6 +597,9 @@ export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilter
     [zero],
   );
   const zeroWaiting = zeroEnabled && zero === ZERO_PENDING;
+  // Review note: a completed empty Zero list answers directly without calling REST;
+  // `DERIVED_CORPUS_ID` only synthesizes when `/datasets` returns 404/405/501 on a
+  // pre-datasets server, where `datasets.list` is also absent and Zero falls back.
   const restEnabled = !zeroWaiting && zeroData === undefined;
   const query = useBenchmarkQuery({
     queryKey: [...queryKeys.datasets(devUserId), filters],

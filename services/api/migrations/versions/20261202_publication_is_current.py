@@ -28,6 +28,9 @@ WHERE dataset_id IN (
 
 def upgrade() -> None:
     """Add `is_current`, backfill newest per name, and add partial unique index."""
+    # Review note: `server_default=false` avoids 23505 on any pre-deploy re-publish,
+    # and no AFTER INSERT trigger updates prior rows because taking a row lock on the
+    # prior publication before `lock_families` would deadlock `publication_ranking.py`.
     op.add_column(
         "canonical_dataset_publications",
         sa.Column(

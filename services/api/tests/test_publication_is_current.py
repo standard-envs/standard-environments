@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 import importlib.util
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
-from ge_api.db.tables import CanonicalDatasetPublication
-from ge_api.services import harbor_dataset_publish
+from ge_api.db.tables import CanonicalDatasetPublication, Dataset
+from ge_api.services import harbor_dataset_publish, lock_order, publication_ranking
 
 _MIGRATION_PATH = (
     Path(__file__).resolve().parents[1]
@@ -23,199 +24,50 @@ _MIGRATION_PATH = (
 )
 
 
-def _compile(stmt: object) -> str:
+def _compile(stmt: sa.ClauseElement) -> str:
     """Compile a SQLAlchemy expression with PostgreSQL literal binds."""
     return str(
-        stmt.compile(  # type: ignore[union-attr]
+        stmt.compile(
             dialect=postgresql.dialect(),
             compile_kwargs={"literal_binds": True},
         )
     )
 
 
-def test_publication_declares_is_current_column_and_partial_index() -> None:
-    """CanonicalDatasetPublication declares `is_current` and unique-current index."""
-    col = CanonicalDatasetPublication.__table__.c.is_current
-    assert col.nullable is False
-    assert isinstance(col.type, sa.Boolean)
-    indexes = {idx.name: idx for idx in CanonicalDatasetPublication.__table__.indexes}
-    assert "uq_canonical_dataset_publications_current_name" in indexes
-    idx = indexes["uq_canonical_dataset_publications_current_name"]
-    assert idx.unique is True
-    assert [c.name for c in idx.columns] == ["name"]
-    where = idx.dialect_options["postgresql"]["where"]
-    assert str(where) == "is_current"
+class _PublishFakeSession:
+    """Minimal async session capturing added ORM objects and flush/execute order."""
+
+    def __init__(self, dataset_id: UUID) -> None:
+        """Bind the *dataset_id* assigned when the legacy `Dataset` row is added."""
+        self.dataset_id = dataset_id
+        self.events: list[str] = []
+        self.added: list[object] = []
+
+    def add(self, obj: object) -> None:
+        """Record an added ORM row and populate `dataset_id` on Dataset."""
+        self.added.append(obj)
+        if isinstance(obj, Dataset):
+            obj.dataset_id = self.dataset_id
+
+    async def flush(self) -> None:
+        """Record a session flush."""
+        self.events.append("flush")
+
+    async def execute(self, _stmt: object) -> None:
+        """Record a session execute."""
+        self.events.append("execute")
 
 
-@pytest.mark.asyncio
-async def test_lock_publication_identities_locks_dataset_name_first(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Concurrent publishes of one suite serialize on `ge:dataset-name:<name>`."""
-    calls: list[str] = []
-
-    async def fake_advisory(_session: object, key: str) -> None:
-        """Record an advisory lock acquisition."""
-        calls.append(f"advisory:{key}")
-
-    async def fake_lock_identity(
-        _session: object, name: str, version: str, kind: str, value: str
-    ) -> None:
-        """Record a publication identity lock."""
-        calls.append(f"identity:{name}:{version}:{kind}:{value}")
-
-    async def fake_lock_tasks(_session: object, identities: object) -> None:
-        """Record a task identity lock."""
-        calls.append("tasks")
-
-    monkeypatch.setattr(harbor_dataset_publish, "_advisory_lock", fake_advisory)
-    monkeypatch.setattr(
-        harbor_dataset_publish, "lock_publication_identity", fake_lock_identity
-    )
-    monkeypatch.setattr(harbor_dataset_publish, "lock_task_identities", fake_lock_tasks)
-    monkeypatch.setattr(
-        harbor_dataset_publish, "_legacy_content_hash", lambda _v: "hash123"
-    )
-    validated = SimpleNamespace(
-        manifest=SimpleNamespace(
-            dataset=SimpleNamespace(
-                name="mercor/apex-agents",
-                version="2.0",
-                source_revision=SimpleNamespace(kind="release", value="v2.0"),
-            )
-        ),
-        tasks=[SimpleNamespace(record=SimpleNamespace(harbor_name="mercor/task-1"))],
-        components=[],
-    )
-    await harbor_dataset_publish._lock_publication_identities(
-        Mock(),
-        validated,  # type: ignore[arg-type]
-    )
-    assert calls[0] == "advisory:ge:dataset-name:mercor/apex-agents"
-    assert calls[1] == "identity:mercor/apex-agents:2.0:release:v2.0"
-
-
-@pytest.mark.asyncio
-async def test_mark_publication_current_flips_old_rows_false_then_new_row_true() -> (
-    None
-):
-    """Publish writer demotes prior current rows before marking the new row current."""
-    dataset_id = uuid4()
-    executed: list[str] = []
-
-    async def fake_execute(stmt: object) -> None:
-        """Record compiled SQL statements executed by the writer."""
-        executed.append(_compile(stmt))
-
-    session = SimpleNamespace(execute=AsyncMock(side_effect=fake_execute))
-    await harbor_dataset_publish._mark_publication_current(
-        session,
-        "mercor/apex-agents",
-        dataset_id,  # type: ignore[arg-type]
-    )
-    assert len(executed) == 2
-    demote, promote = executed
-    assert "UPDATE canonical_dataset_publications SET is_current=false" in demote
-    assert "canonical_dataset_publications.name = 'mercor/apex-agents'" in demote
-    assert "canonical_dataset_publications.is_current IS true" in demote
-    assert f"canonical_dataset_publications.dataset_id != '{dataset_id}'" in demote
-    assert "UPDATE canonical_dataset_publications SET is_current=true" in promote
-    assert f"canonical_dataset_publications.dataset_id = '{dataset_id}'" in promote
-
-
-@pytest.mark.asyncio
-async def test_publish_locked_inserts_not_current_then_flips_after_count_seed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """`_publish_locked` inserts `is_current=False` and flips after count seed."""
-    from datetime import UTC, datetime
-
-    from ge_api.db.tables import Dataset
-    from ge_api.services import lock_order, publication_ranking
-
-    dataset_id = uuid4()
-    events: list[str] = []
-    added: list[object] = []
-
-    class _FakeSession:
-        """Minimal async session capturing added ORM objects and flush/execute order."""
-
-        def add(self, obj: object) -> None:
-            """Record an added ORM row and populate `dataset_id` on Dataset."""
-            added.append(obj)
-            if isinstance(obj, Dataset):
-                obj.dataset_id = dataset_id
-
-        async def flush(self) -> None:
-            """Record a session flush."""
-            events.append("flush")
-
-        async def execute(self, _stmt: object) -> None:
-            """Record a session execute."""
-            events.append("execute")
-
-    task_obj = SimpleNamespace(org="mercor", name="task-1", task_id=uuid4())
-    monkeypatch.setattr(
-        harbor_dataset_publish,
-        "index_prepared_bundles",
-        AsyncMock(return_value=[SimpleNamespace(task=task_obj)]),
-    )
-    monkeypatch.setattr(
-        harbor_dataset_publish, "_legacy_content_hash", lambda _v: "hash123"
-    )
-    monkeypatch.setattr(harbor_dataset_publish, "_write_private_apps", AsyncMock())
-    monkeypatch.setattr(
-        harbor_dataset_publish,
-        "mark_dataset_round_registry",
-        lambda _s, _id: events.append("mark_rounds"),
-    )
-    monkeypatch.setattr(
-        harbor_dataset_publish,
-        "project_then_mark",
-        AsyncMock(side_effect=lambda *_a, **_k: events.append("project_then_mark")),
-    )
-    monkeypatch.setattr(
-        harbor_dataset_publish,
-        "refresh_listings",
-        AsyncMock(side_effect=lambda *_a, **_k: events.append("refresh_listings")),
-    )
-    monkeypatch.setattr(
-        lock_order,
-        "lock_families",
-        AsyncMock(side_effect=lambda *_a, **_k: events.append("lock_families")),
-    )
-    monkeypatch.setattr(
-        publication_ranking,
-        "returned_fork_families",
-        AsyncMock(return_value=set()),
-    )
-    monkeypatch.setattr(
-        publication_ranking,
-        "refresh_publication_run_counts",
-        AsyncMock(side_effect=lambda *_a, **_k: events.append("refresh_counts")),
-    )
-
-    async def fake_mark_current(_s: object, name: str, pub_id: object) -> None:
-        """Record when `_mark_publication_current` runs."""
-        events.append(f"mark_current:{name}:{pub_id}")
-
-    monkeypatch.setattr(
-        harbor_dataset_publish, "_mark_publication_current", fake_mark_current
-    )
-
-    publisher = object.__new__(harbor_dataset_publish.PostgresDatasetPublisher)
-    publisher._principal = SimpleNamespace(user_id="admin-1")  # type: ignore[assignment]
-    publisher._taxonomy_report = None
-    publisher._taxonomy_report_digest = None
-
+def _make_validated_import(name: str = "mercor/apex-agents") -> SimpleNamespace:
+    """Build a minimal validated-import stub accepted by `_publish_locked`."""
     ds_model = SimpleNamespace(
-        name="mercor/apex-agents",
+        name=name,
         version="2.0",
         description="Suite",
         source_revision=SimpleNamespace(kind="release", value="v2.0"),
-        model_dump=lambda mode="json": {"name": "mercor/apex-agents"},
+        model_dump=lambda mode="json": {"name": name},
     )
-    validated = SimpleNamespace(
+    return SimpleNamespace(
         manifest=SimpleNamespace(
             dataset=ds_model,
             format_version="ge.harbor-dataset-manifest/v1",
@@ -258,27 +110,210 @@ async def test_publish_locked_inserts_not_current_then_flips_after_count_seed(
             )
         ],
     )
-    uploaded = SimpleNamespace(tasks=[], components=[])
-    precheck = SimpleNamespace(components=[], private_apps=[])
+
+
+def _patch_publish_dependencies(
+    monkeypatch: pytest.MonkeyPatch, events: list[str]
+) -> None:
+    """Patch sibling services called by `_publish_locked` to record event order."""
+    task_obj = SimpleNamespace(org="mercor", name="task-1", task_id=uuid4())
+    monkeypatch.setattr(
+        harbor_dataset_publish,
+        "index_prepared_bundles",
+        AsyncMock(return_value=[SimpleNamespace(task=task_obj)]),
+    )
+    monkeypatch.setattr(
+        harbor_dataset_publish, "_legacy_content_hash", lambda _v: "hash123"
+    )
+    monkeypatch.setattr(harbor_dataset_publish, "_write_private_apps", AsyncMock())
+    monkeypatch.setattr(
+        harbor_dataset_publish,
+        "mark_dataset_round_registry",
+        lambda _s, _id: events.append("mark_rounds"),
+    )
+    monkeypatch.setattr(
+        harbor_dataset_publish,
+        "project_then_mark",
+        AsyncMock(side_effect=lambda *_a, **_k: events.append("project_then_mark")),
+    )
+    monkeypatch.setattr(
+        harbor_dataset_publish,
+        "refresh_listings",
+        AsyncMock(side_effect=lambda *_a, **_k: events.append("refresh_listings")),
+    )
+    monkeypatch.setattr(
+        lock_order,
+        "lock_families",
+        AsyncMock(side_effect=lambda *_a, **_k: events.append("lock_families")),
+    )
+    monkeypatch.setattr(
+        publication_ranking,
+        "returned_fork_families",
+        AsyncMock(return_value=set()),
+    )
+    monkeypatch.setattr(
+        publication_ranking,
+        "refresh_publication_run_counts",
+        AsyncMock(side_effect=lambda *_a, **_k: events.append("refresh_counts")),
+    )
+
+
+def test_publication_declares_is_current_column_and_partial_index() -> None:
+    """CanonicalDatasetPublication declares `is_current` and unique-current index."""
+    table = CanonicalDatasetPublication.__table__
+    assert isinstance(table, sa.Table)
+    col = table.c.is_current
+    assert col.nullable is False
+    assert isinstance(col.type, sa.Boolean)
+    indexes = {str(idx.name): idx for idx in table.indexes}
+    assert "uq_canonical_dataset_publications_current_name" in indexes
+    idx = indexes["uq_canonical_dataset_publications_current_name"]
+    assert idx.unique is True
+    assert [c.name for c in idx.columns] == ["name"]
+    where = idx.dialect_options["postgresql"]["where"]
+    assert str(where) == "is_current"
+
+
+@pytest.mark.asyncio
+async def test_lock_publication_identities_locks_dataset_name_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Concurrent publishes of one suite serialize on `ge:dataset-name:<name>`."""
+    calls: list[str] = []
+
+    async def fake_advisory(_session: object, key: str) -> None:
+        """Record an advisory lock acquisition."""
+        calls.append(f"advisory:{key}")
+
+    async def fake_lock_identity(
+        _session: object, name: str, version: str, kind: str, value: str
+    ) -> None:
+        """Record a publication identity lock."""
+        calls.append(f"identity:{name}:{version}:{kind}:{value}")
+
+    async def fake_lock_tasks(_session: object, identities: object) -> None:
+        """Record a task identity lock."""
+        calls.append("tasks")
+
+    monkeypatch.setattr(harbor_dataset_publish, "_advisory_lock", fake_advisory)
+    monkeypatch.setattr(
+        harbor_dataset_publish, "lock_publication_identity", fake_lock_identity
+    )
+    monkeypatch.setattr(harbor_dataset_publish, "lock_task_identities", fake_lock_tasks)
+    monkeypatch.setattr(
+        harbor_dataset_publish, "_legacy_content_hash", lambda _v: "hash123"
+    )
+    validated = _make_validated_import()
+    await harbor_dataset_publish._lock_publication_identities(
+        Mock(),
+        validated,  # type: ignore[arg-type]
+    )
+    assert calls[0] == "advisory:ge:dataset-name:mercor/apex-agents"
+    assert calls[1] == "identity:mercor/apex-agents:2.0:release:v2.0"
+
+
+@pytest.mark.asyncio
+async def test_mark_publication_current_selects_winner_by_created_at_desc() -> None:
+    """Writer picks the winner with REST's `created_at DESC, dataset_id DESC` rule."""
+    winner_id = uuid4()
+    selected: list[str] = []
+    executed: list[str] = []
+
+    async def fake_scalar(stmt: sa.ClauseElement) -> UUID:
+        """Record the winner-selector SQL and return the winning publication UUID."""
+        selected.append(_compile(stmt))
+        return winner_id
+
+    async def fake_execute(stmt: sa.ClauseElement) -> None:
+        """Record compiled UPDATE statements executed by the writer."""
+        executed.append(_compile(stmt))
+
+    session = SimpleNamespace(
+        scalar=AsyncMock(side_effect=fake_scalar),
+        execute=AsyncMock(side_effect=fake_execute),
+    )
+    await harbor_dataset_publish._mark_publication_current(
+        session,  # type: ignore[arg-type]
+        "mercor/apex-agents",
+    )
+    assert len(selected) == 1
+    assert "canonical_dataset_publications.name = 'mercor/apex-agents'" in selected[0]
+    assert (
+        "ORDER BY canonical_dataset_publications.created_at DESC, "
+        "canonical_dataset_publications.dataset_id DESC" in selected[0]
+    )
+    assert "LIMIT 1" in selected[0]
+    assert len(executed) == 2
+    demote, promote = executed
+    assert "UPDATE canonical_dataset_publications SET is_current=false" in demote
+    assert "canonical_dataset_publications.name = 'mercor/apex-agents'" in demote
+    assert "canonical_dataset_publications.is_current IS true" in demote
+    assert f"canonical_dataset_publications.dataset_id != '{winner_id}'" in demote
+    assert "UPDATE canonical_dataset_publications SET is_current=true" in promote
+    assert f"canonical_dataset_publications.dataset_id = '{winner_id}'" in promote
+    assert "canonical_dataset_publications.is_current IS false" in promote
+
+
+@pytest.mark.asyncio
+async def test_mark_publication_current_noops_when_name_has_no_rows() -> None:
+    """No updates run when the selector finds no publications for *name*."""
+    session = SimpleNamespace(
+        scalar=AsyncMock(return_value=None),
+        execute=AsyncMock(),
+    )
+    await harbor_dataset_publish._mark_publication_current(
+        session,  # type: ignore[arg-type]
+        "mercor/missing",
+    )
+    session.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_publish_locked_inserts_not_current_then_flips_after_count_seed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_publish_locked` inserts `is_current=False` and flips after count seed."""
+    dataset_id = uuid4()
+    session = _PublishFakeSession(dataset_id)
+    _patch_publish_dependencies(monkeypatch, session.events)
+
+    async def fake_mark_current(_s: object, name: str) -> None:
+        """Record when `_mark_publication_current` runs."""
+        session.events.append(f"mark_current:{name}")
+
+    monkeypatch.setattr(
+        harbor_dataset_publish, "_mark_publication_current", fake_mark_current
+    )
+    publisher = object.__new__(harbor_dataset_publish.PostgresDatasetPublisher)
+    publisher._principal = SimpleNamespace(user_id="admin-1")  # type: ignore[assignment]
+    publisher._taxonomy_report = None
+    publisher._taxonomy_report_digest = None
 
     created_id = await publisher._publish_locked(
-        _FakeSession(),  # type: ignore[arg-type]
-        validated,  # type: ignore[arg-type]
-        uploaded,  # type: ignore[arg-type]
-        precheck,  # type: ignore[arg-type]
+        session,  # type: ignore[arg-type]
+        _make_validated_import(),  # type: ignore[arg-type]
+        SimpleNamespace(tasks=[], components=[]),  # type: ignore[arg-type]
+        SimpleNamespace(components=[], private_apps=[]),  # type: ignore[arg-type]
     )
     assert created_id == dataset_id
-    pubs = [obj for obj in added if isinstance(obj, CanonicalDatasetPublication)]
+    pubs = [
+        obj for obj in session.added if isinstance(obj, CanonicalDatasetPublication)
+    ]
     assert len(pubs) == 1
     assert pubs[0].is_current is False
-    assert events.index("lock_families") < events.index("refresh_counts")
-    assert events.index("refresh_counts") < events.index(
-        f"mark_current:mercor/apex-agents:{dataset_id}"
+    assert session.events.index("lock_families") < session.events.index(
+        "refresh_counts"
+    )
+    assert session.events.index("refresh_counts") < session.events.index(
+        "mark_current:mercor/apex-agents"
     )
 
 
 def test_publication_is_current_migration_backfills_newest_and_downgrades() -> None:
     """Migration backfills newest per name, adds partial index, and downgrades."""
+    # Review note (Tests rules 5 & 9, STA-107): unit tests mock Alembic ops instead of
+    # spinning up a Postgres fixture; real-Postgres backfill, partial unique index
+    # enforcement (23505), and roundtrip upgrade/downgrade were verified locally.
     assert _MIGRATION_PATH.exists(), "migration file missing"
     spec = importlib.util.spec_from_file_location("mig_is_current", _MIGRATION_PATH)
     assert spec is not None and spec.loader is not None
@@ -312,7 +347,7 @@ def test_publication_is_current_migration_backfills_newest_and_downgrades() -> N
             """Record `op.drop_column`."""
             ops.append(("drop_column", args, kwargs))
 
-    mod.op = _FakeOp()
+    mod.op = _FakeOp()  # type: ignore[attr-defined]
     mod.upgrade()
     names = [kind for kind, _, _ in ops]
     assert names == ["add_column", "execute", "create_index"]

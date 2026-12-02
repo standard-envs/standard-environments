@@ -350,22 +350,34 @@ async def _lock_publication_identities(
         await _advisory_lock(session, f"ge:component:{entry.record.identity}")
 
 
-async def _mark_publication_current(
-    session: AsyncSession, name: str, dataset_id: UUID
-) -> None:
-    """Clear prior current rows for *name* and mark *dataset_id* current."""
+async def _mark_publication_current(session: AsyncSession, name: str) -> None:
+    """Align `is_current` for *name* with `created_at DESC, dataset_id DESC`."""
+    winner_id = await session.scalar(
+        sa.select(CanonicalDatasetPublication.dataset_id)
+        .where(CanonicalDatasetPublication.name == name)
+        .order_by(
+            CanonicalDatasetPublication.created_at.desc(),
+            CanonicalDatasetPublication.dataset_id.desc(),
+        )
+        .limit(1)
+    )
+    if winner_id is None:
+        return
     await session.execute(
         sa.update(CanonicalDatasetPublication)
         .where(
             CanonicalDatasetPublication.name == name,
             CanonicalDatasetPublication.is_current.is_(True),
-            CanonicalDatasetPublication.dataset_id != dataset_id,
+            CanonicalDatasetPublication.dataset_id != winner_id,
         )
         .values(is_current=False)
     )
     await session.execute(
         sa.update(CanonicalDatasetPublication)
-        .where(CanonicalDatasetPublication.dataset_id == dataset_id)
+        .where(
+            CanonicalDatasetPublication.dataset_id == winner_id,
+            CanonicalDatasetPublication.is_current.is_(False),
+        )
         .values(is_current=True)
     )
 
@@ -1425,9 +1437,7 @@ class PostgresDatasetPublisher:
         from ge_api.services.publication_ranking import refresh_publication_run_counts
 
         await refresh_publication_run_counts(session, dataset_ids=[dataset.dataset_id])
-        await _mark_publication_current(
-            session, manifest.dataset.name, dataset.dataset_id
-        )
+        await _mark_publication_current(session, manifest.dataset.name)
         return dataset.dataset_id
 
     async def _update_license_locked(

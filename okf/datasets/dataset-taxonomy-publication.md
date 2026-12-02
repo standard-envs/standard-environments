@@ -1037,8 +1037,9 @@ and search index notifications intact without rescanning membership or rebuildin
 search on count updates. Ordering digests and filtered totals retain their existing
 meaning. `canonical_dataset_publications` also stores `is_current` (enforced by the
 partial unique index `uq_canonical_dataset_publications_current_name` on `name` where
-`is_current` is true and flipped in `harbor_dataset_publish` under the
-`ge:dataset-name:<name>` advisory lock after family locks and count seeding). Signed-in
+`is_current` is true and aligned in `harbor_dataset_publish` under the
+`ge:dataset-name:<name>` advisory lock after family locks and count seeding using the
+`created_at DESC, dataset_id DESC` rule). Signed-in
 unfiltered Benchmark Library cards (`useDatasets`) and canonical detail headers
 (`useDataset`) read `datasets.list` (`is_current = true`) and `datasets.get` over Zero
 with REST fallback, while filtered Library queries and signed-out visitors read REST

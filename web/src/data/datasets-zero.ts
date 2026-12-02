@@ -10,22 +10,31 @@ function isoFromZero(value: number | null | undefined): string | null | undefine
   return Number.isFinite(date.valueOf()) ? date.toISOString() : undefined;
 }
 
-/** Order current publications identically to `list_publications`: count DESC, date DESC NULLS LAST, name ASC. */
+/** True when an optional epoch-ms timestamp is present. */
+function hasTimestamp(value: number | null | undefined): value is number {
+  return value !== null && value !== undefined;
+}
+
+/** Order publications by count DESC, date DESC NULLS LAST, and code-point name/id ASC. */
 function comparePublications(left: ZeroDatasetPublication, right: ZeroDatasetPublication): number {
   const byCount = right.signedInScoredRunCount - left.signedInScoredRunCount;
   if (byCount !== 0) return byCount;
   const leftDate = left.sourcePublishedAt;
   const rightDate = right.sourcePublishedAt;
-  if (leftDate != null && rightDate != null) {
+  if (hasTimestamp(leftDate) && hasTimestamp(rightDate)) {
     if (rightDate !== leftDate) return rightDate - leftDate;
-  } else if (leftDate != null) {
+  } else if (hasTimestamp(leftDate)) {
     return -1;
-  } else if (rightDate != null) {
+  } else if (hasTimestamp(rightDate)) {
     return 1;
   }
+  // Code-point tie-break matches Zero's `.orderBy('name', 'asc')` deterministically;
+  // mixed-case or non-ASCII names can differ from PostgreSQL's locale collation on REST.
   if (left.name < right.name) return -1;
   if (left.name > right.name) return 1;
-  return left.datasetId < right.datasetId ? -1 : left.datasetId > right.datasetId ? 1 : 0;
+  if (left.datasetId < right.datasetId) return -1;
+  if (left.datasetId > right.datasetId) return 1;
+  return 0;
 }
 
 /** Map one replicated canonical publication row to `DatasetSummary`; undefined if incomplete. */
