@@ -19,3 +19,10 @@
   status: pass
   method: "Read the whole note against the root conftest.py change (one more autouse fixture import, credential_guard); the note lists conftest.py as a source but describes none of its fixtures, and its Pants probe ran no pytest."
   details: "No text change: the note's claims do not depend on which autouse fixtures the root conftest imports."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/sta-141-guard-popen-cwd"
+  at: "2026-12-02T00:11:40.434153Z"
+  kind: reread
+  status: pass
+  method: "Reread the importer-path line (CODEX_AUTH_FILE) and the STA-141 guard paragraph against credential_files.py, credential_import.py's re-exports, CredentialGuard.audit and _credential_guard after the #3158 round-6 fixes; the rest of the note was not reread."
+  details: "CODEX_AUTH_FILE now lives in credential_files.py with the importer's other two paths; the guard reads them from there, so it loads no database code in any suite."

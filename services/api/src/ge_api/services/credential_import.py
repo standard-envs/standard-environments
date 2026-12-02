@@ -54,6 +54,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import wake_dispatcher_on_commit
 from ge_api.db.tables import UserCredential
+from ge_api.services.credential_files import (
+    CLAUDE_CREDENTIALS_FILE as CLAUDE_CREDENTIALS_FILE,
+)
+from ge_api.services.credential_files import CODEX_AUTH_FILE as CODEX_AUTH_FILE
+from ge_api.services.credential_files import CODEX_KEY_FILE as CODEX_KEY_FILE
 from ge_api.services.credentials import CredentialConflict, register_credential
 from ge_api.services.task_qa_expiry import mark_expiring_sessions
 from ge_core.credentials.oauth_refresh import codex_auth_expiry
@@ -82,13 +87,6 @@ __all__ = [
 CLAUDE_KEYCHAIN_SERVICE = "Claude Code-credentials"
 #: `security`'s exit status when the keychain has no such entry (errSecItemNotFound).
 SECURITY_ITEM_NOT_FOUND = 44
-#: Where the same bundle lives when there is no keychain.
-CLAUDE_CREDENTIALS_FILE = Path.home() / ".claude" / ".credentials.json"
-#: The platform's own Codex login (ADR-0008); the laptop CLI's next refresh of
-#: `~/.codex` would revoke an imported copy of that one.
-CODEX_AUTH_FILE = Path.home() / ".codex-platform" / "auth.json"
-#: The laptop CLI's own file, read for an API key only, which no refresh revokes.
-CODEX_KEY_FILE = Path.home() / ".codex" / "auth.json"
 
 #: Provider key variables worth sweeping up under `--include-env` (R27: users
 #: supply provider keys for LiteLLM alongside their OAuth credentials).

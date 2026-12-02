@@ -3,17 +3,19 @@ after a failing credentials-import test printed a real Claude token (STA-141).""
 
 from __future__ import annotations
 
+import builtins
 import contextlib
 import json
 import os
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from ge_api import testing
-from ge_api.services import credential_import
+from ge_api.services import credential_files, credential_import
 from ge_api.testing import CredentialGuard, RealCredentialRead
 
 #: A synthetic Claude Code sign-in with the real file's shape.
@@ -111,7 +113,7 @@ def test_a_resolved_or_relative_path_into_a_symlinked_folder_is_refused(
     link.parent.mkdir()
     link.symlink_to(real)
     monkeypatch.setattr(
-        credential_import, "CLAUDE_CREDENTIALS_FILE", link / ".credentials.json"
+        credential_files, "CLAUDE_CREDENTIALS_FILE", link / ".credentials.json"
     )
     monkeypatch.setattr(credential_guard, "dirs", testing._credential_guard().dirs)
 
@@ -146,6 +148,25 @@ def test_a_symlink_kept_outside_the_guarded_folders_is_refused(
 
     linked = [elsewhere / "sign-in.json", elsewhere / "folder" / ".credentials.json"]
     assert credential_guard.take() == [str(path) for path in linked]
+
+
+def test_a_path_up_from_a_link_into_a_guarded_folder_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credential_guard: CredentialGuard
+) -> None:
+    """The kernel resolves `link/..` from the link's target, so the guard resolves the
+    path as opened, before `abspath` drops the `..`."""
+    guarded = tmp_path / "home" / ".claude"
+    guarded.mkdir(parents=True)
+    (guarded / ".credentials.json").write_text(SIGN_IN)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "link").symlink_to(guarded)
+    monkeypatch.setattr(credential_guard, "dirs", (f"{guarded}{os.sep}",))
+
+    with pytest.raises(RealCredentialRead):
+        Path(f"{elsewhere / 'link'}/../.claude/.credentials.json").read_text()
+
+    assert credential_guard.take() == [str(elsewhere / ".claude" / ".credentials.json")]
 
 
 def test_a_guarded_folder_named_in_another_case_is_refused(
@@ -214,6 +235,46 @@ def _real_and_shadow(folder: Path) -> tuple[Path, Path]:
     (folder / "shadow").mkdir()
     _stand_in_security(folder / "shadow")
     return _stand_in_security(folder / "real"), folder / "shadow"
+
+
+@pytest.mark.parametrize("event", ["os.exec", "os.posix_spawn"])
+def test_a_bare_name_run_directly_from_the_working_folder_is_refused(
+    event: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    credential_guard: CredentialGuard,
+) -> None:
+    """`execv` and `posix_spawn` run a bare `security` from the working folder, not from
+    `PATH`, so the guard looks there too."""
+    security, shadow = _real_and_shadow(tmp_path)
+    monkeypatch.setattr(credential_guard, "security", os.path.realpath(security))
+    monkeypatch.setenv("PATH", str(shadow))
+    monkeypatch.chdir(security.parent)
+
+    with pytest.raises(RealCredentialRead):
+        credential_guard.audit(event, ("security", ["security"], {}))
+
+    assert credential_guard.take() == [os.path.realpath(security)]
+
+
+def test_building_the_guard_leaves_the_importer_and_its_database_layer_unloaded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every suite builds the guard, so it reads the import's paths without importing
+    `credential_import`, whose database layer listens on every SQLAlchemy Session."""
+    asked: list[str] = []
+    real_import = builtins.__import__
+
+    def recording_import(name: str, *args: Any, **kwargs: Any) -> Any:
+        """Record each module named, with what is taken from it, then import it."""
+        fromlist = kwargs.get("fromlist", args[2] if len(args) > 2 else ()) or ()
+        asked.extend([name, *(f"{name}.{item}" for item in fromlist)])
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", recording_import)
+    testing._credential_guard()
+
+    assert "ge_api.services.credential_import" not in asked
 
 
 def test_an_empty_child_environment_finds_security_on_the_default_path(

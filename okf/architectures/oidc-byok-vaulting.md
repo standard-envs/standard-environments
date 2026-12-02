@@ -341,7 +341,8 @@ requirement. Since 2026-11-26 the web catalog's Codex sign-in hint names
 `~/.codex-platform/auth.json` from a separate codex login, as the Grok hint names a separate
 grok login. Before, it named `~/.codex/auth.json`, the file the user's own CLI refreshes.
 Since 2026-11-27 `ge-ingest credentials import` reads `~/.codex-platform/auth.json` too
-(`CODEX_AUTH_FILE` in `credential_import.py`), where it read `~/.codex/auth.json` before.
+(`CODEX_AUTH_FILE`, defined since 2026-12-01 in `credential_files.py` beside the importer's
+other two paths), where it read `~/.codex/auth.json` before.
 When the platform file has no `OPENAI_API_KEY`, it takes one from `~/.codex/auth.json`
 (`CODEX_KEY_FILE`), since no refresh revokes a key, but never that file's sign-in, and it
 reads that file only then. It reads each file as UTF-8 whatever the host locale. Since
@@ -371,7 +372,9 @@ line naming that file and, unless a sign-in is already saved, pointing to the pl
 CONTRIBUTING.md shows. A run that finds nothing names all three files it read.
 Since 2026-12-01 a test in any suite cannot read those files from its own process on
 the machine running it (STA-141). The autouse `credential_guard` fixture in `ge_api.testing`,
-which the root `conftest.py` imports for every suite, arms one audit hook per process. While a test runs, the hook refuses to open anything in the folders holding
+which the root `conftest.py` imports for every suite, arms one audit hook per process.
+The hook takes the three paths from `credential_files.py`, which loads no database code,
+so building it in every suite adds no SQLAlchemy session listeners. While a test runs, the hook refuses to open anything in the folders holding
 the three files, by the path a test names or the one it resolves to, so a symlink kept
 anywhere else is refused too, and refuses to start the
 `security` binary that the test process's starting `PATH` resolves to, under any name,

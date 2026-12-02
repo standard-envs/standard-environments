@@ -1419,10 +1419,13 @@ class CredentialGuard:
             # Review (STA-141), shown invalid: with the working folder deleted, only a
             # relative path calls `os.getcwd()` here, and its open fails with the same
             # FileNotFoundError without this hook; a NUL path raises open's own error.
-            reached = os.path.abspath(os.fsdecode(args[0]))
+            named = os.fsdecode(args[0])
+            reached = os.path.abspath(named)
             # Review (STA-141), shown invalid: `realpath` costs about 13 µs, so even a
             # mock test whose 170 audit events were all opens pays about 2 ms (#3158).
-            paths = (reached, os.path.realpath(reached))
+            # `realpath` gets the path as opened, since `abspath` drops a `link/..` that
+            # the kernel resolves from the link's target, not the link's own folder.
+            paths = (reached, os.path.realpath(named))
             # Case folded, as a macOS volume opens `~/.claude` for `~/.CLAUDE`.
             dirs = tuple(folder.casefold() for folder in self.dirs)
             if not any((path + os.sep).casefold().startswith(dirs) for path in paths):
@@ -1436,17 +1439,22 @@ class CredentialGuard:
             executable, argv, env = args[:2] + args[-1:]
             whole = isinstance(argv, str | bytes | os.PathLike)
             program = os.fsdecode(executable or (argv if whole else argv[0]))
+            popen = event == "subprocess.Popen"
             # A relative path resolves where the child runs: Popen's `cwd`, else here.
-            cwd = args[2] if event == "subprocess.Popen" else None
-            base = os.curdir if cwd is None else os.fsdecode(cwd)
-            found: str | None = os.path.join(base, program)
-            if os.sep not in program:
-                # Found as the spawn finds it: Popen on the child's PATH or the default
-                # path, posix_spawnp on this process's own PATH.
-                child = env if event == "subprocess.Popen" else None
+            base = os.curdir if not popen or args[2] is None else os.fsdecode(args[2])
+            bare = os.sep not in program
+            # `execv` and `posix_spawn` also run a bare name from the working folder;
+            # Popen never does, and `execvp` raises one event per full path it tries.
+            found: list[str | None] = (
+                [] if bare and popen else [os.path.join(base, program)]
+            )
+            if bare and event != "os.exec":
+                # Popen searches the child's PATH, or the default path without one;
+                # posix_spawnp, under posix_spawn's event, searches this process's PATH.
+                child = env if popen else None
                 search = (os.path.join(base, d) for d in os.get_exec_path(child))
-                found = _which(program, path=os.pathsep.join(search))
-            if found is None or not _same_file(found, self.security):
+                found.append(_which(program, path=os.pathsep.join(search)))
+            if not any(path and _same_file(path, self.security) for path in found):
                 return
             reached = self.security
         else:
@@ -1458,7 +1466,7 @@ class CredentialGuard:
 def _credential_guard() -> CredentialGuard:
     """The guard over the folders (as named and resolved) and keychain the credentials
     import reads, built at import, before any test patches the import's paths."""
-    from ge_api.services import credential_import as reads
+    from ge_api.services import credential_files as reads
 
     # Review (STA-141), shown invalid: whole folders are guarded on purpose, as no test
     # should read a real home's Claude or Codex files; they come from the import's own
@@ -1473,6 +1481,9 @@ def _credential_guard() -> CredentialGuard:
     )
 
 
+# Review (STA-141), shown invalid: every suite is meant to carry the guard, and the root
+# conftest imported this module for every suite before it; the hook stays disarmed
+# outside the fixture, and building it here reads the paths before a test patches them.
 #: One audit hook per process; the fixture below only arms it and reads its refusals.
 CREDENTIAL_GUARD = _credential_guard()
 sys.addaudithook(CREDENTIAL_GUARD.audit)
