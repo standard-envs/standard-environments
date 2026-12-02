@@ -58,14 +58,14 @@ async def _drain_deletions(hint: _Hint) -> int:
 
 
 async def _drain_revocations(hint: _Hint) -> int:
-    """Acknowledge an app-scoped revocation once the Events API row is durable."""
+    """Acknowledge a potentially relevant revocation once its feed row is durable."""
     try:
         event = SessionRevokedEvent.model_validate_json(hint.body)
     except ValidationError:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, "invalid session event"
         ) from None
-    if event.matches_application(hint.client_id):
+    if event.may_match_application(hint.client_id):
         # Revocation inserts are idempotent and cursor updates compare the old cursor.
         # Concurrent hints may overlap without sharing the deletion lock.
         await hint.lifecycle.drain_revocations(hint.feed.fetch_revocations)

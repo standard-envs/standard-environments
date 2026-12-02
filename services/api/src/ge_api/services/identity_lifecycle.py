@@ -71,12 +71,11 @@ class SessionRevokedEvent(BaseModel):
     data: RevokedSession
     context: WorkOSApplication | None = None
 
-    def matches_application(self, client_id: str | None) -> bool:
-        """Accept only a revocation explicitly attributed to this application."""
-        return (
-            client_id is not None
-            and self.context is not None
-            and self.context.client_id == client_id
+    def may_match_application(self, client_id: str | None) -> bool:
+        """Accept unattributed revocations or those for the configured application."""
+        event_client = self.context.client_id if self.context is not None else None
+        return client_id is not None and (
+            event_client is None or event_client == client_id
         )
 
 
@@ -209,7 +208,7 @@ class IdentityLifecycle:
             if not rows:
                 return read
             session_ids = sorted(
-                {row.data.id for row in rows if row.matches_application(client_id)}
+                {row.data.id for row in rows if row.may_match_application(client_id)}
             )
             latest = rows[-1].id
             async with self._sessions() as session, session.begin():

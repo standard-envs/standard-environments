@@ -62,7 +62,7 @@ def test_revocation_event_accepts_provider_identifiers_without_local_length_caps
     event = SessionRevokedEvent.model_validate(revocation(sid, event_id, client_id))
     assert event.id == event_id
     assert event.data.id == sid
-    assert event.matches_application(client_id)
+    assert event.may_match_application(client_id)
 
 
 async def test_revocation_query_rides_with_the_existing_principal_lookup():
@@ -238,8 +238,78 @@ async def test_scheduled_sync_applies_the_revocation_feed_and_reports_its_count(
     assert list(insert.compile().params.values()) == [PROVIDER, "session_a"]
 
 
+@pytest.mark.parametrize(
+    ("event_client", "request_sid", "blocked"),
+    [
+        (None, "session_a", True),
+        (None, "session_b", False),
+        ("client_other", "session_a", False),
+    ],
+)
+async def test_feed_revocation_affects_only_the_matching_session(
+    event_client, request_sid, blocked, monkeypatch
+):
+    """An unattributed revocation blocks its exact session, not another client."""
+    sessions, session = mock_database()
+    stored = set()
+    event = revocation(client_id=event_client)
+    if event_client is None:
+        del event["context"]
+
+    async def execute(statement):
+        """Persist inserted session IDs and answer identity checks from that store."""
+        query = statement.compile(dialect=postgresql.dialect())
+        if statement.is_insert:
+            if statement.table.name == SessionRevocation.__tablename__:
+                stored.update(
+                    value
+                    for key, value in query.params.items()
+                    if key.startswith("session_id")
+                )
+            return MagicMock()
+        assert "session_revocations.session_id" in str(query)
+        assert request_sid in query.params.values()
+        return MagicMock(one=lambda: ("ge-alice", request_sid in stored))
+
+    session.execute.side_effect = execute
+    user = SimpleNamespace(user_id="ge-alice", email=None)
+    principal = object()
+    monkeypatch.setattr(identity_service, "lock_user_identities", AsyncMock())
+    monkeypatch.setattr(
+        identity_service,
+        "_account_with_principal",
+        AsyncMock(return_value=(user, principal)),
+    )
+    await IdentityLifecycle(sessions, PROVIDER).drain_revocations(
+        AsyncMock(return_value=[SessionRevokedEvent.model_validate(event)])
+    )
+    result = await DatabasePrincipalRepository(sessions).resolve(
+        PROVIDER, "user_alice", session_id=request_sid
+    )
+    assert result is (None if blocked else principal)
+
+
+async def test_unattributed_webhook_requires_the_revocation_to_be_durable():
+    """An unattributed hint retries when its session is not in the feed yet."""
+    payload = revocation()
+    del payload["context"]
+    body = json.dumps(payload).encode()
+    lifecycle = SimpleNamespace(
+        drain_revocations=AsyncMock(), session_is_revoked=AsyncMock(return_value=False)
+    )
+    hint = SimpleNamespace(
+        body=body,
+        client_id="client_test",
+        lifecycle=lifecycle,
+        feed=SimpleNamespace(fetch_revocations=AsyncMock()),
+    )
+    from ge_api.routers.workos_webhook import _drain_revocations
+
+    assert await _drain_revocations(hint) == 503
+
+
 async def test_feed_uses_client_scoped_idempotent_inserts_and_its_own_cursor():
-    """Unscoped or foreign events never write a revocation or stop cursor progress."""
+    """Store unattributed sessions, skip foreign clients, and advance the cursor."""
 
     def respond(request):
         """Check the authenticated feed request and serve a mixed event page."""
@@ -281,7 +351,14 @@ async def test_feed_uses_client_scoped_idempotent_inserts_and_its_own_cursor():
         for call in session.execute.await_args_list
     )
     assert str(insert).startswith("INSERT INTO session_revocations")
-    assert list(insert.params.values()) == [PROVIDER, "session_a"]
+    assert list(insert.params.values()) == [
+        PROVIDER,
+        "session_a",
+        PROVIDER,
+        "session_null",
+        PROVIDER,
+        "session_unscoped",
+    ]
     assert str(insert).endswith("ON CONFLICT DO NOTHING")
     assert "event_last" in advance.params.values()
     assert "event_previous" in advance.params.values()
@@ -415,7 +492,8 @@ async def test_full_revocation_page_at_the_current_cursor_stops_the_drain(monkey
         ("client_test", True, False, None, 503),
         ("client_test", False, False, None, 401),
         ("client_other", True, False, None, 200),
-        (None, True, False, None, 200),
+        (None, True, False, None, 503),
+        (None, True, True, None, 200),
         ("client_test", True, False, "event", 400),
         ("client_test", True, False, "session", 400),
     ],
@@ -428,7 +506,7 @@ async def test_webhook_acks_matching_revocation_only_after_it_is_durable(
     expected,
     monkeypatch,
 ):
-    """Only a signed delivery for this client can trigger the revocation feed."""
+    """Signed matching or unattributed deliveries require durable revocations."""
     payload = revocation(client_id=client_id)
     if malformed == "event":
         del payload["id"]
@@ -458,7 +536,7 @@ async def test_webhook_acks_matching_revocation_only_after_it_is_durable(
         response = await workos_webhook(request, api, services)
     assert response.status_code == expected
     assert not hasattr(request.app.state, "workos_webhook_lock")
-    if expected == 503 or (expected == 200 and client_id == "client_test"):
+    if expected == 503 or (expected == 200 and client_id in ("client_test", None)):
         fetch.assert_awaited_once_with(None)
         session.get.assert_awaited_with(SessionRevocation, (PROVIDER, "session_a"))
     else:

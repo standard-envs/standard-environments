@@ -1,0 +1,6 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-196-workos-session-attribution"
+  at: "2026-12-02T11:03:42.428150Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for session revocation, session.revoked, and WorkOS webhook; TM-32 and the webhook summary do not specify application attribution. The rest of the note was not re-read."
