@@ -1058,6 +1058,7 @@ async def skip_unscored(
     from ge_api.services.analyze_stats import mark_family_boards
     from ge_api.services.campaign_cells import follow_queued_jobs
     from ge_api.services.completed_rounds import mark_round_registry
+    from ge_api.services.leaderboard_totals import store_task_totals
 
     try:
         async with session.begin_nested():
@@ -1079,8 +1080,12 @@ async def skip_unscored(
             # Review (#1830, pass these rows' jobs) does not hold: `unscored_families`
             # takes only families whose rows are all job-less task changes and that hold
             # no trial or job, so no account's run is behind this family-wide mark.
-            if owners := await mark_family_boards(session, skipped):
+            held: dict[tuple[str, UUID], set[tuple[str, str]]] = {}
+            if owners := await mark_family_boards(session, skipped, families_of=held):
                 request_rebuilds(session, owners, cause="score_data")
+            # A family whose last trial went keeps no totals; a fork's parent refills.
+            for owner, families in held.items():
+                await store_task_totals(session, families, [owner])
             # As the drain does, the skipped task changes follow their carried tiles.
             await follow_queued_jobs(session, (), families=skipped)
     except LockOrderError:
@@ -1493,7 +1498,7 @@ async def _project_and_mark(
                 )
     # Totals move with every score, held mid-run or not, in the projection's commit.
     with _lap(tally.laps, "totals"):
-        await store_task_totals(session, (org, name), [*held, *owners])
+        await store_task_totals(session, {(org, name)}, [*held, *owners])
     # Review (PR 1381), kept: a start that fails after this commit loses the ask until
     # the next event. Production logged none in the 30 days to 2026-11-01, and holding
     # the row until Temporal answers needs a second commit.
@@ -1512,6 +1517,7 @@ async def _mark_skipped(
     from ge_api.services.analyze_rebuild import request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
     from ge_api.services.completed_rounds import mark_round_registry
+    from ge_api.services.leaderboard_totals import store_task_totals
 
     ids = [queue_id for found in skipped.values() for queue_id in found]
 
@@ -1522,8 +1528,12 @@ async def _mark_skipped(
         # Review (#1830, pass these rows' jobs) does not hold: `unscored_families` takes
         # only families whose rows are all job-less task changes and that hold no trial
         # or job, so no account's run is behind this family-wide mark.
-        if owners := await mark_family_boards(session, set(skipped)):
+        held: dict[tuple[str, UUID], set[tuple[str, str]]] = {}
+        if owners := await mark_family_boards(session, set(skipped), families_of=held):
             request_rebuilds(session, owners, cause="score_data")
+        # A family whose last trial went keeps no totals; a fork's parent refills.
+        for owner, families in held.items():
+            await store_task_totals(session, families, [owner])
 
     error = await _isolated(session, work)
     if error is not None:

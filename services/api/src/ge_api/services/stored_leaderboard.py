@@ -300,11 +300,12 @@ async def _build_pending(
     session: AsyncSession,
     table: Any,
     rows: Sequence[sa.ColumnElement[bool]],
+    owed: bool = False,
 ) -> bool:
     """Whether a build will store this page: a board of *rows* is marked (a save's
-    placeholder is), asked by the mark's write or its run's end; else none is coming."""
+    placeholder is), asked by the mark's write or its run's end; with *owed*, now."""
     boards = list(await session.scalars(sa.select(table.board_id).where(*rows)))
-    return bool(boards) and bool(await marks_of(session, boards))
+    return bool(boards) and bool(await marks_of(session, boards, owed=owed))
 
 
 async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPage)](
@@ -458,29 +459,39 @@ async def stored_leaderboard_page(
             AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
             AnalyzeGroupStats.group_id == group_id,
         )
+        # Read before the marks and the re-read: a build commits the default page with
+        # its partitions, so a 404 below matches one moment of the store.
+        default = (
+            await _flagged_row(
+                session,
+                AnalyzeGroupStats,
+                (*rows, AnalyzeGroupStats.is_default.is_(True)),
+            )
+            if partition_id
+            else None
+        )
+        # Review finding (STA-148 pre-push, a placeholder default counts as built) does
+        # not hold: a row with no `task_ids` (a heal placeholder, a blanked row) reads
+        # as None, so a found default is a stored page listing every partition its build
+        # stored, and a held mark's run adds none a reader can name before it ends.
+        built = default is not None
         # Review finding (PR 1597, live for a narrower viewer) does not hold: with no
         # page there is no coverage to judge, Building is for every viewer (U10), and
         # the build's `leaderboard:` wake re-reads into `answer_from_store`, which sends
         # a viewer narrower than the stored page to live.
-        if await _build_pending(session, AnalyzeGroupStats, rows):
+        if await _build_pending(session, AnalyzeGroupStats, rows, owed=built):
             return building("missing")
-        # A build that stored the page between the two reads has cleared its mark.
+        # Review finding (#3168, a run ending between these reads 404s) does not hold: a
+        # build storing the page between them cleared its mark and is served here, else
+        # the partition was missing while no build was owed; a third read only moves
+        # that moment, since the run can end after any recheck.
         found = await _flagged_row(session, AnalyzeGroupStats, selection)
         if found is None:
             # The owner's build cannot store what only the viewer's own runs add.
             if not await viewer_sees_no_extra_run(session, principal, benchmark):
                 reads_live(owner, "viewer")
                 return None
-            # With no partition named, the default row was just read and is absent.
-            default = (
-                await _flagged_row(
-                    session,
-                    AnalyzeGroupStats,
-                    (*rows, AnalyzeGroupStats.is_default.is_(True)),
-                )
-                if partition_id
-                else None
-            )
+            # With no partition named, the default row is the one just read, absent.
             # A heal placeholder (20261126) looks like a blanked row, so the live read
             # answers both, as on main: the group's page or its unavailable 404.
             if default is None or (coverage := coverage_of(default[0])) is None:

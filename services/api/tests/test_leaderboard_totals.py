@@ -1,9 +1,11 @@
 """The score drain keeps leaderboard totals per owner, pool, configuration and task
 (STA-125)."""
 
+import contextlib
 import logging
 import re
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
@@ -16,6 +18,8 @@ from ge_api.db.tables import LeaderboardTaskTotals
 from ge_api.services import (
     analyze_rebuild,
     analyze_stats,
+    benchmark_deletion,
+    campaign_cells,
     completed_rounds,
     leaderboard_totals,
     score_projection,
@@ -27,8 +31,11 @@ from ge_core.ports.identity import Principal, Role
 BENCHMARK = uuid4()
 OWNER = ("benchmark", BENCHMARK)
 FAMILY = ("org", "task")
+#: A second family of the same owner.
+SIBLING = ("org", "sibling")
+#: A benchmark that holds only SIBLING, beside OWNER holding only FAMILY.
+SIBLING_OWNER = ("benchmark", uuid4())
 POOL = str(uuid4())
-JUDGE = {"model_name": "judge"}
 
 
 def _evidence(*rows: tuple) -> sa.CTE:
@@ -51,7 +58,8 @@ def _evidence(*rows: tuple) -> sa.CTE:
 
 
 def _attempt(rank: int, reward: float, root=None, digest="d1", family=FAMILY):
-    """One eligible attempt of *family*; its own root unless *root* names one."""
+    """One eligible attempt of *family*, judged by its own judge; its own root unless
+    *root* names one."""
     trial = uuid4()
     return (
         *family,
@@ -62,12 +70,12 @@ def _attempt(rank: int, reward: float, root=None, digest="d1", family=FAMILY):
         rank,
         reward,
         reward == 1,
-        JUDGE,
+        {"model_name": f"judge-{trial}"},
     )
 
 
-async def _totals(session) -> list[tuple]:
-    """The stored totals rows as (digest, attempts, successes, rewards)."""
+async def _totals(session, family=FAMILY) -> list[tuple]:
+    """*family*'s stored totals rows as (digest, attempts, successes, rewards)."""
     return [
         tuple(row)
         for row in await session.execute(
@@ -76,24 +84,37 @@ async def _totals(session) -> list[tuple]:
                 LeaderboardTaskTotals.attempts,
                 LeaderboardTaskTotals.successes,
                 LeaderboardTaskTotals.rewards,
-            ).order_by(LeaderboardTaskTotals.config_digest)
+            )
+            .where(
+                LeaderboardTaskTotals.task_key == leaderboard_totals.family_key(*family)
+            )
+            .order_by(LeaderboardTaskTotals.config_digest)
         )
     ]
 
 
+def _scoped(monkeypatch, attempts) -> None:
+    """Every owner has a scope, and a family's evidence there is `attempts(family)`."""
+    monkeypatch.setattr(
+        leaderboard_totals, "owner_scope", AsyncMock(return_value="scope")
+    )
+    monkeypatch.setattr(leaderboard_totals, "family_slots", lambda scope, f: f)
+    monkeypatch.setattr(
+        leaderboard_totals, "group_evidence", lambda f: _evidence(*attempts(f))
+    )
+
+
 async def test_totals_keep_one_attempt_per_root_in_round_order(session):
-    """A retry of a run root is not counted again, and rewards come in round order."""
-    first, retry = _attempt(2, 0.0), None
+    """A retry of a run root is not counted again, and rewards, trials, roots and
+    judges come in round order."""
+    first, last = _attempt(2, 0.0), _attempt(5, 1.0)
     retry = _attempt(3, 1.0, root=first[4])
+    # A replacement whose root trial is not eligible itself: its root is not its own.
+    replaced = _attempt(4, 0.5, root=uuid4())
     rows = (
         await session.execute(
             leaderboard_totals.totals_select(
-                _evidence(
-                    _attempt(5, 1.0),
-                    first,
-                    retry,
-                    _attempt(1, 0.5, digest="d2"),
-                ),
+                _evidence(last, first, retry, replaced, _attempt(1, 0.5, digest="d2")),
                 OWNER,
                 FAMILY,
             )
@@ -103,43 +124,46 @@ async def test_totals_keep_one_attempt_per_root_in_round_order(session):
     assert set(by_digest) == {"d1", "d2"}
     d1 = by_digest["d1"]
     assert (d1[0], d1[1], d1[2], d1[4]) == ("benchmark", BENCHMARK, POOL, "org/task")
-    assert (d1[5], d1[6], d1[7]) == (2, 1, [0.0, 1.0])
-    assert d1[8][0] == first[5] and retry[5] not in d1[8]
-    assert d1[10] == [JUDGE, JUDGE]
+    kept = (first, replaced, last)
+    assert (d1[5], d1[6], d1[7]) == (3, 1, [0.0, 0.5, 1.0])
+    assert d1[8] == [attempt[5] for attempt in kept] and retry[5] not in d1[8]
+    assert d1[9] == [attempt[4] for attempt in kept]
+    assert d1[10] == [attempt[9] for attempt in kept]
     assert (by_digest["d2"][5], by_digest["d2"][7]) == (1, [0.5])
 
 
 async def test_a_new_score_changes_the_stored_totals(session, monkeypatch):
     """Each drain rewrites the family's rows: a new attempt adds to them, a removal
-    takes its configuration's row away."""
-    evidence = [_attempt(1, 0.0)]
-    monkeypatch.setattr(
-        leaderboard_totals,
-        "owner_evidence",
-        AsyncMock(side_effect=lambda *args: _evidence(*evidence)),
-    )
-    await leaderboard_totals.store_task_totals(session, FAMILY, [OWNER])
+    takes its configuration's row away, the last one all of them; others' rows stay."""
+    other = ("org", "other")
+    evidence = {other: [_attempt(1, 1.0, family=other)], FAMILY: []}
+    _scoped(monkeypatch, lambda family: evidence[family])
+    await leaderboard_totals.store_task_totals(session, {other}, [OWNER])
+    kept = [("d1", 1, 1, [1.0])]
+    evidence[FAMILY] = [_attempt(1, 0.0)]
+    await leaderboard_totals.store_task_totals(session, {FAMILY}, [OWNER])
     assert await _totals(session) == [("d1", 1, 0, [0.0])]
-    evidence += [_attempt(2, 1.0), _attempt(3, 1.0, digest="d2")]
-    await leaderboard_totals.store_task_totals(session, FAMILY, [OWNER, OWNER])
+    evidence[FAMILY] += [_attempt(2, 1.0), _attempt(3, 1.0, digest="d2")]
+    await leaderboard_totals.store_task_totals(session, {FAMILY}, [OWNER, OWNER])
     assert await _totals(session) == [("d1", 2, 1, [0.0, 1.0]), ("d2", 1, 1, [1.0])]
-    evidence[:] = evidence[:2]
-    await leaderboard_totals.store_task_totals(session, FAMILY, [OWNER])
+    assert await _totals(session, other) == kept
+    evidence[FAMILY] = evidence[FAMILY][:2]
+    await leaderboard_totals.store_task_totals(session, {FAMILY}, [OWNER])
     assert await _totals(session) == [("d1", 2, 1, [0.0, 1.0])]
+    assert await _totals(session, other) == kept
+    # The family's last trial went, as when the drain skips it: no evidence, no rows.
+    evidence[FAMILY] = []
+    await leaderboard_totals.store_task_totals(session, {FAMILY}, [OWNER])
+    assert await _totals(session) == []
+    assert await _totals(session, other) == kept
 
 
 async def test_a_gone_owner_keeps_no_totals(session, monkeypatch):
     """A benchmark deleted or orphaned since its trials scored drops its rows."""
-    monkeypatch.setattr(
-        leaderboard_totals,
-        "owner_evidence",
-        AsyncMock(return_value=_evidence(_attempt(1, 1.0))),
-    )
-    await leaderboard_totals.store_task_totals(session, FAMILY, [OWNER])
-    monkeypatch.setattr(
-        leaderboard_totals, "owner_evidence", AsyncMock(return_value=None)
-    )
-    await leaderboard_totals.store_task_totals(session, FAMILY, [OWNER])
+    _scoped(monkeypatch, lambda family: [_attempt(1, 1.0)])
+    await leaderboard_totals.store_task_totals(session, {FAMILY}, [OWNER])
+    monkeypatch.setattr(leaderboard_totals, "owner_scope", AsyncMock(return_value=None))
+    await leaderboard_totals.store_task_totals(session, {FAMILY}, [OWNER])
     assert await _totals(session) == []
 
 
@@ -148,20 +172,95 @@ async def test_a_returned_forks_score_rewrites_its_parents_totals(session, monke
     parent's rows: a fork attempt that displaces the parent's in a round lands there."""
     fork = ("org", "task-fork")
     evidence = {FAMILY: [_attempt(1, 0.0)], fork: []}
-    monkeypatch.setattr(
-        leaderboard_totals,
-        "owner_evidence",
-        AsyncMock(side_effect=lambda s, k, o, family: _evidence(*evidence[family])),
-    )
-    await leaderboard_totals.store_task_totals(session, FAMILY, [OWNER])
+    _scoped(monkeypatch, lambda family: evidence[family])
+    await leaderboard_totals.store_task_totals(session, {FAMILY}, [OWNER])
     evidence[FAMILY] = [_attempt(1, 1.0)]
     monkeypatch.setattr(
         leaderboard_totals,
         "with_returned_parents",
         AsyncMock(return_value={fork, FAMILY}),
     )
-    await leaderboard_totals.store_task_totals(session, fork, [OWNER])
+    await leaderboard_totals.store_task_totals(session, {fork}, [OWNER])
     assert await _totals(session) == [("d1", 1, 1, [1.0])]
+
+
+async def test_a_deleted_benchmark_takes_its_totals_in_its_own_commit(monkeypatch):
+    """With no foreign key on totals, the benchmark's commit removes its rows, and its
+    owner lock then waits out a drain that wrote some unseen, whose rows go after."""
+    benchmark = SimpleNamespace(
+        benchmark_id=BENCHMARK,
+        owner_id="owner",
+        deletion_started_at=None,
+        archived_at=None,
+    )
+    steps: list[tuple[str, Any]] = []
+    for name, value in (
+        ("lock_job_identities", None),
+        ("preview_job_ids", []),
+        ("_deletable", (benchmark, None)),
+        ("_submitters", set()),
+        ("drop_benchmark_board_keys", None),
+        ("close_listing", None),
+        ("delete_owned_runs", {"deleted_job_ids": [], "failed_job_ids": []}),
+        ("store_benchmark_board_keys", None),
+        ("_open_jobs", []),
+    ):
+        monkeypatch.setattr(benchmark_deletion, name, AsyncMock(return_value=value))
+    monkeypatch.setattr(benchmark_deletion, "is_published", lambda b: False)
+
+    async def execute(statement):
+        """Record a statement; a delete's RETURNING reads no rows."""
+        steps.append(("execute", statement))
+        return []
+
+    async def delete(row):
+        """Record the benchmark row's delete."""
+        steps.append(("delete", row))
+
+    async def commit():
+        """Record a commit."""
+        steps.append(("commit", None))
+
+    async def locked(session, owners):
+        """Record the owner locks a transaction takes."""
+        steps.append(("lock", list(owners)))
+
+    monkeypatch.setattr(benchmark_deletion, "lock_owners", locked, raising=False)
+
+    session = SimpleNamespace(
+        scalar=AsyncMock(return_value="owner"),
+        scalars=AsyncMock(return_value=[]),
+        execute=execute,
+        delete=delete,
+        commit=commit,
+    )
+    result = await benchmark_deletion.delete_benchmark(
+        session,
+        Principal(user_id="owner", role=Role.CONTRIBUTOR),
+        BENCHMARK,
+        "token",
+        live_relay_store=object(),
+        data_root=None,
+    )
+    assert result.outcome == "deleted"
+    gone = steps.index(("delete", benchmark))
+    previous = max(i for i, (kind, _) in enumerate(steps[:gone]) if kind == "commit")
+
+    def totals(window):
+        """The params of each totals delete among *window*'s steps."""
+        return [
+            statement.compile().params
+            for kind, statement in window
+            if kind == "execute"
+            and getattr(getattr(statement, "table", None), "name", None)
+            == LeaderboardTaskTotals.__tablename__
+        ]
+
+    owned = [{"owner_kind_1": "benchmark", "owner_id_1": BENCHMARK}]
+    assert totals(steps[previous + 1 : gone]) == owned
+    after = steps[gone + 1 :]
+    assert [kind for kind, _ in after] == ["commit", "lock", "execute", "commit"]
+    assert after[1] == ("lock", [BENCHMARK]) and totals(after) == owned
 
 
 def _numbering(scope) -> str:
@@ -234,7 +333,9 @@ async def test_a_held_mid_run_score_writes_totals(monkeypatch):
     """A score held while its run goes still moves its owners' totals."""
     stored = _drain(monkeypatch, [[OWNER]])
     await _project(_plan(holds=True, going=True))
-    stored.assert_awaited_once_with(SimpleNamespace(sync_session=None), FAMILY, [OWNER])
+    stored.assert_awaited_once_with(
+        SimpleNamespace(sync_session=None), {FAMILY}, [OWNER]
+    )
 
 
 async def test_a_family_change_writes_totals_for_every_marked_owner(monkeypatch):
@@ -242,7 +343,118 @@ async def test_a_family_change_writes_totals_for_every_marked_owner(monkeypatch)
     dataset = ("dataset", uuid4())
     stored = _drain(monkeypatch, [[OWNER], [dataset]])
     await _project(_plan(holds=True, marks_family=True))
-    assert stored.await_args.args[1:] == (FAMILY, [OWNER, dataset])
+    assert stored.await_args.args[1:] == ({FAMILY}, [OWNER, dataset])
+
+
+async def test_a_closed_runs_marked_owners_get_their_totals(monkeypatch):
+    """A run that closes with no held score marks its family's boards, and every owner
+    that marking names gets its totals rewritten."""
+    dataset = ("dataset", uuid4())
+    stored = _drain(monkeypatch, [[OWNER, dataset]])
+    await _project(_plan(closed={uuid4()}, marks={FAMILY}))
+    stored.assert_awaited_once()
+    assert stored.await_args_list[0].args[1:] == ({FAMILY}, [OWNER, dataset])
+
+
+def _skipping(monkeypatch) -> AsyncMock:
+    """Stub every step of a skip but the totals call, which it returns; marking the
+    skipped families' boards names OWNER, holding FAMILY, and SIBLING_OWNER, SIBLING."""
+    monkeypatch.setattr(score_projection, "_dequeue", AsyncMock())
+    monkeypatch.setattr(completed_rounds, "mark_round_registry", AsyncMock())
+
+    async def marked(session, families, families_of=None, **options):
+        """Return the two owners, and their held families when asked for them."""
+        held = {OWNER: {FAMILY}, SIBLING_OWNER: {SIBLING}}
+        if families_of is not None:
+            families_of.update(held)
+        return list(held)
+
+    monkeypatch.setattr(analyze_stats, "mark_family_boards", marked)
+    monkeypatch.setattr(analyze_rebuild, "request_rebuilds", Mock())
+    monkeypatch.setattr(campaign_cells, "follow_queued_jobs", AsyncMock())
+    stored = AsyncMock()
+    monkeypatch.setattr(leaderboard_totals, "store_task_totals", stored)
+    return stored
+
+
+async def test_marking_names_each_returned_owners_own_families(monkeypatch):
+    """`families_of` gets each owner the mark returns, with only the families it holds,
+    so a skip rewrites no owner's totals for another owner's families."""
+    marked_owner, unmarked = uuid4(), uuid4()
+
+    async def holdings(session, families, board_owner_id=None):
+        """Each owner holds one of the two families."""
+        return {marked_owner: {FAMILY}, unmarked: {SIBLING}}
+
+    async def affected(session, holders, families):
+        """Only the first owner has a board the change makes stale."""
+        return {marked_owner: [uuid4()]}
+
+    kind = analyze_stats.BoardOwner(
+        "third", holdings, affected, None, (), "owner_id", "owner_id"
+    )
+    monkeypatch.setattr(analyze_stats, "BOARD_OWNERS", (kind,))
+    monkeypatch.setattr(
+        analyze_stats, "with_returned_parents", AsyncMock(side_effect=lambda s, f: f)
+    )
+    monkeypatch.setattr(analyze_stats, "lock_owners", AsyncMock())
+    monkeypatch.setattr(
+        analyze_stats, "mark_model_settings_of", AsyncMock(return_value=set())
+    )
+    monkeypatch.setattr(analyze_stats, "mark_boards", AsyncMock())
+    monkeypatch.setattr(analyze_stats, "_rounds_owners", AsyncMock(return_value=set()))
+    held: dict = {}
+    owners = await analyze_stats.mark_family_boards(
+        SimpleNamespace(), {FAMILY, SIBLING}, families_of=held
+    )
+    assert owners == [("third", marked_owner)]
+    assert held == {("third", marked_owner): {FAMILY}}
+
+
+def _rewrites(stored: AsyncMock) -> set[tuple]:
+    """Each (owner, its families) pair the totals calls rewrote, one owner a call."""
+    pairs = set()
+    for args in stored.await_args_list:
+        _, families, owners = args.args
+        assert len(owners) == 1
+        pairs.add((owners[0], tuple(sorted(families))))
+    return pairs
+
+
+async def test_the_families_the_drain_skips_rewrite_their_owners_totals(monkeypatch):
+    """A family whose last trial was removed has nothing to score, so the drain skips
+    it; each owner's totals call rewrites only the skipped families it holds."""
+    stored = _skipping(monkeypatch)
+
+    async def isolated(session, work):
+        """Run *work* at once, as a savepoint that does not fail."""
+        await work()
+
+    monkeypatch.setattr(score_projection, "_isolated", isolated)
+    session = SimpleNamespace()
+    skipped = {FAMILY: [1], SIBLING: [2]}
+    assert await score_projection._mark_skipped(session, skipped) == 0
+    assert _rewrites(stored) == {(OWNER, (FAMILY,)), (SIBLING_OWNER, (SIBLING,))}
+
+
+async def test_the_families_the_start_pass_skips_rewrite_their_owners_totals(
+    monkeypatch,
+):
+    """The start pass's own skip dequeues such families too, and rewrites each owner's
+    totals over only the families it holds, as the drain's skip does."""
+    stored = _skipping(monkeypatch)
+    monkeypatch.setattr(
+        score_projection,
+        "_unlocked_unscored",
+        AsyncMock(return_value={FAMILY, SIBLING}),
+    )
+    session = SimpleNamespace(begin_nested=contextlib.nullcontext)
+    queued = [
+        SimpleNamespace(queue_id=i, task_org=org, task_name=name)
+        for i, (org, name) in enumerate((FAMILY, SIBLING))
+    ]
+    assert await score_projection.skip_unscored(session, queued) == []
+    assert _rewrites(stored) == {(OWNER, (FAMILY,)), (SIBLING_OWNER, (SIBLING,))}
 
 
 async def test_the_drain_laps_its_totals_apart_from_its_marks(monkeypatch):
@@ -281,7 +493,7 @@ def test_the_drain_line_logs_each_steps_lap_in_its_own_field(caplog):
 
 @pytest.fixture
 def scopes(monkeypatch):
-    """Record the scope `owner_evidence` builds; narrowing and evidence pass through."""
+    """Record the scope `owner_scope` builds; narrowing and evidence pass through."""
     built: list[tuple] = []
     monkeypatch.setattr(
         leaderboard_totals,
@@ -299,10 +511,10 @@ def scopes(monkeypatch):
 
 
 async def test_a_dataset_totals_its_community_pool(scopes):
-    """A dataset's totals read its community pool, narrowed to the family, as nobody."""
+    """A dataset's totals read its community pool, as nobody."""
     dataset, session = uuid4(), SimpleNamespace(get=AsyncMock())
-    found = await leaderboard_totals.owner_evidence(session, "dataset", dataset, FAMILY)
-    assert (found, scopes) == (("community", FAMILY), [("community", dataset)])
+    found = await leaderboard_totals.owner_scope(session, "dataset", dataset)
+    assert (found, scopes) == ("community", [("community", dataset)])
     session.get.assert_not_called()
 
 
@@ -316,15 +528,15 @@ async def test_a_benchmark_totals_what_its_owner_sees(scopes, monkeypatch):
     )
     benchmark = SimpleNamespace(benchmark_id=BENCHMARK, owner_id=owner_id)
     session = SimpleNamespace(get=AsyncMock(return_value=benchmark))
-    found = await leaderboard_totals.owner_evidence(session, *OWNER, FAMILY)
-    assert found == ("private", FAMILY)
+    found = await leaderboard_totals.owner_scope(session, *OWNER)
+    assert found == "private"
     assert scopes == [("private", BENCHMARK, owner_id, principal)]
     read.assert_awaited_once_with(session, owner_id)
 
 
 @pytest.mark.parametrize("gone", ["benchmark", "owner"])
 async def test_a_gone_benchmark_or_owner_reads_no_evidence(scopes, monkeypatch, gone):
-    """A deleted benchmark, or one whose owner left, has no evidence to total."""
+    """A deleted benchmark, or one whose owner left, has no scope to total."""
     benchmark = SimpleNamespace(benchmark_id=BENCHMARK, owner_id=uuid4())
     monkeypatch.setattr(
         leaderboard_totals.DatabasePrincipalRepository,
@@ -334,5 +546,48 @@ async def test_a_gone_benchmark_or_owner_reads_no_evidence(scopes, monkeypatch, 
     session = SimpleNamespace(
         get=AsyncMock(return_value=None if gone == "benchmark" else benchmark)
     )
-    assert await leaderboard_totals.owner_evidence(session, *OWNER, FAMILY) is None
+    assert await leaderboard_totals.owner_scope(session, *OWNER) is None
     assert scopes == []
+
+
+async def test_an_owner_is_read_once_for_every_family_it_rewrites(scopes, monkeypatch):
+    """A returned fork's score rewrites the fork and its parent: the benchmark and its
+    owner are read once, and one delete clears both families before an insert each."""
+    read = AsyncMock(return_value=Principal(user_id="owner", role=Role.CONTRIBUTOR))
+    monkeypatch.setattr(
+        leaderboard_totals.DatabasePrincipalRepository, "read_principal", read
+    )
+    fork = ("org", "task-fork")
+    monkeypatch.setattr(
+        leaderboard_totals,
+        "with_returned_parents",
+        AsyncMock(return_value={fork, FAMILY}),
+    )
+    monkeypatch.setattr(
+        leaderboard_totals, "totals_select", lambda *args: sa.select(sa.literal(1))
+    )
+    benchmark = SimpleNamespace(benchmark_id=BENCHMARK, owner_id=uuid4())
+    session = SimpleNamespace(
+        get=AsyncMock(return_value=benchmark), execute=AsyncMock()
+    )
+    await leaderboard_totals.store_task_totals(session, {fork}, [OWNER])
+    read.assert_awaited_once()
+    session.get.assert_awaited_once()
+    assert session.execute.await_count == 3
+    cleared = (
+        session.execute.await_args_list[0].args[0].compile(dialect=postgresql.dialect())
+    )
+    # A skip batch's keys go as one array bind, never one bind per family key.
+    keys = [value for value in cleared.params.values() if isinstance(value, list)]
+    assert [sorted(k) for k in keys] == [["org/task", "org/task-fork"]]
+    assert not any(b.expanding for b in cleared.binds.values())
+
+
+async def test_no_owner_reads_no_returned_parents(monkeypatch):
+    """A family no board holds writes nothing and reads no returned parents."""
+    parents = AsyncMock(return_value={FAMILY})
+    monkeypatch.setattr(leaderboard_totals, "with_returned_parents", parents)
+    session = SimpleNamespace(execute=AsyncMock())
+    await leaderboard_totals.store_task_totals(session, {FAMILY}, [])
+    parents.assert_not_awaited()
+    session.execute.assert_not_awaited()

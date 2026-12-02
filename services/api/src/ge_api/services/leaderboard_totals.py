@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import text_array
 from ge_api.db.tables import CustomBenchmark, LeaderboardTaskTotals, Task
 from ge_api.services.analyze_stats import Family, with_returned_parents
 from ge_api.services.dataset_leaderboard import RoundScope, community_scope
@@ -81,13 +82,13 @@ def totals_select(
     ).group_by(kept.c.round_pool, kept.c.config_digest)
 
 
-async def owner_evidence(
-    session: AsyncSession, kind: str, owner_id: UUID, family: Family
-) -> sa.CTE | None:
-    """The eligible attempts in *family*'s slots an owner's builder reads: a benchmark's
-    as its owner, a dataset's community pool; None once the benchmark or owner left."""
+async def owner_scope(
+    session: AsyncSession, kind: str, owner_id: UUID
+) -> RoundScope | None:
+    """The rounds an owner's builder reads: a benchmark's as its owner, a dataset's
+    community pool; None once the benchmark or its owner left."""
     if kind == "dataset":
-        return group_evidence(family_slots(community_scope(owner_id), family))
+        return community_scope(owner_id)
     benchmark = await session.get(CustomBenchmark, owner_id)
     if benchmark is None:
         return None
@@ -96,32 +97,42 @@ async def owner_evidence(
     )
     if owner is None:
         return None
-    scope = private_group_scope(benchmark.benchmark_id, benchmark.owner_id, owner)
-    return group_evidence(family_slots(scope, family))
+    return private_group_scope(benchmark.benchmark_id, benchmark.owner_id, owner)
 
 
 async def store_task_totals(
-    session: AsyncSession, family: Family, owners: Iterable[tuple[str, UUID]]
+    session: AsyncSession,
+    families: Iterable[Family],
+    owners: Iterable[tuple[str, UUID]],
 ) -> None:
-    """Rewrite each owner's totals of *family* and of the parent each returned fork of
-    it fills, so a regrade, a removal and a fork's round land as a full read counts."""
-    filled = sorted(await with_returned_parents(session, {family}))
+    """Rewrite each owner's totals of *families* and of the parents their returned forks
+    fill, so a regrade, a removal and a fork's round land as a full read counts."""
+    holders = sorted(set(owners))
+    if not holders:
+        return
+    filled = sorted(await with_returned_parents(session, set(families)))
     # Review finding (PR 3077, bound this per-owner loop) stands as decided: the drain
     # already locks, reads and asks a rebuild of each owner here (`mark_family_boards`);
     # this adds one delete and one family-narrowed insert each, `totals_ms` times it,
     # and a work budget is a cap Code rule 12 allows only after a recorded incident.
-    for kind, owner_id in sorted(set(owners)):
-        for slot_family in filled:
-            await session.execute(
-                sa.delete(LeaderboardTaskTotals).where(
-                    LeaderboardTaskTotals.owner_kind == kind,
-                    LeaderboardTaskTotals.owner_id == owner_id,
-                    LeaderboardTaskTotals.task_key == family_key(*slot_family),
-                )
+    for kind, owner_id in holders:
+        await session.execute(
+            sa.delete(LeaderboardTaskTotals).where(
+                LeaderboardTaskTotals.owner_kind == kind,
+                LeaderboardTaskTotals.owner_id == owner_id,
+                LeaderboardTaskTotals.task_key
+                == sa.any_(text_array(family_key(*f) for f in filled)),
             )
-            evidence = await owner_evidence(session, kind, owner_id, slot_family)
-            if evidence is not None:
-                totals = totals_select(evidence, (kind, owner_id), slot_family)
-                await session.execute(
-                    sa.insert(LeaderboardTaskTotals).from_select(TOTALS_COLUMNS, totals)
-                )
+        )
+        # Review finding (#3077, a member edit leaves these stale) does not hold: the
+        # scope reads the benchmark's run groups, never its member list, and `_holdings`
+        # names a benchmark by its run groups too, so the drain keeps every family.
+        scope = await owner_scope(session, kind, owner_id)
+        if scope is None:
+            continue
+        for slot_family in filled:
+            evidence = group_evidence(family_slots(scope, slot_family))
+            totals = totals_select(evidence, (kind, owner_id), slot_family)
+            await session.execute(
+                sa.insert(LeaderboardTaskTotals).from_select(TOTALS_COLUMNS, totals)
+            )

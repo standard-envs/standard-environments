@@ -17,6 +17,7 @@ from ge_api.db.tables import (
     AnalysisSource,
     CustomBenchmark,
     JobSubmission,
+    LeaderboardTaskTotals,
     RunGroup,
     RunGroupAttemptExecution,
     RunGroupJob,
@@ -35,6 +36,7 @@ from ge_api.services.custom_benchmarks import (
     close_listing,
     publication_changed,
 )
+from ge_api.services.lock_order import lock_owners
 from ge_api.services.owned_run_deletion import (
     TERMINAL_STATUSES,
     delete_owned_runs,
@@ -252,6 +254,14 @@ async def preview_benchmark_deletion(
     )
 
 
+def _drop_totals(benchmark_id: UUID) -> sa.Delete:
+    """The delete of a benchmark's leaderboard totals."""
+    return sa.delete(LeaderboardTaskTotals).where(
+        LeaderboardTaskTotals.owner_kind == "benchmark",
+        LeaderboardTaskTotals.owner_id == benchmark_id,
+    )
+
+
 async def delete_benchmark(
     session: AsyncSession,
     principal: Principal,
@@ -361,8 +371,16 @@ async def delete_benchmark(
         await session.execute(
             sa.delete(RunGroup).where(RunGroup.custom_benchmark_id == benchmark_id)
         )
+        # An owner may be a benchmark or a dataset, so totals keep no foreign key.
+        await session.execute(_drop_totals(benchmark_id))
         await session.delete(benchmark)
     await session.commit()
+    if not remaining:
+        # A drain holding the owner lock may have written totals this delete missed;
+        # past its lock they show, and a later drain's insert finds no run groups.
+        await lock_owners(session, [benchmark_id])
+        await session.execute(_drop_totals(benchmark_id))
+        await session.commit()
     return BenchmarkDeletionResult(
         deleted,
         failed,

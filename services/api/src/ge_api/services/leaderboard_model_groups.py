@@ -745,18 +745,19 @@ async def model_group_page(
             # needs a hand edit: no app path sets `is_active` or lifts a tombstone, and
             # production has no inactive owner (2026-11-02). A later data or definition
             # change marks the setup and rebuilds it.
-            if not built:
-                # A built setup with no page waits for its next mark, as Standard's.
-                asked = context.row.dirty or context.row.computed_at is None
+            if not built and (context.row.dirty or context.row.computed_at is None):
                 return building_page(
                     LeaderboardModelPage,
                     (kind, context.owner.owner_id),
-                    "missing" if asked else "unstored",
+                    "missing",
                     benchmark_id=context.owner.owner_id,
                     ignore_task_versions=True,
                     limit=limit,
                     offset=offset,
                 )
+            if not built:
+                # No build is coming, so the live read answers, as a saved group's does.
+                reads_live((kind, context.owner.owner_id), "unstored")
         elif context.row is None:
             # No saved setup: its default groups are stored nowhere (STA-136).
             kind = "benchmark" if context.owner.benchmark is not None else "dataset"
