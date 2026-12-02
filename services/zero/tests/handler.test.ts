@@ -449,7 +449,7 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'leaderboards.modelPage', args: {settingsId: taskId}}, {name: 'leaderboards.datasetModelPage', args: {settingsId: taskId}},
     {name: 'leaderboards.evidence', args: {page: {benchmarkId, groupId: null, partitionId: null}, pageId, boardId: taskId, part: JSON.stringify(['pageEvidence', pageId, 'row'])}},
     {name: 'campaigns.get', args: {campaignId: taskId}}, {name: 'campaigns.viewport', args: {campaignIds: [taskId, deniedId]}},
-    {name: 'campaigns.tasks', args: {campaignId: taskId}}, {name: 'campaigns.comparison', args: {campaignId: taskId}},
+    {name: 'campaigns.tasks', args: {campaignId: taskId}}, {name: 'campaigns.comparison', args: {campaignId: taskId}}, {name: 'campaigns.list', args: {}},
     {name: 'people.names', args: {userIds: [ACCOUNT]}},
     {name: 'organizations.named', args: {}}, {name: 'organizations.github', args: {}}, {name: 'githubOrganizations.own', args: {}},
     {name: 'customBenchmarks.get', args: {benchmarkId}}, {name: 'customBenchmarks.community', args: {}}];

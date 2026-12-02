@@ -8,13 +8,14 @@ import { LivePaused } from "@/components/campaign-board/live-paused";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { CAMPAIGN_PAGE_SIZE, type Campaign } from "@/data/campaigns-client";
-import { useCampaigns } from "@/data/campaigns-hooks";
+import { campaignFromZero, orderCampaigns, useCampaigns } from "@/data/campaigns-hooks";
 import { sourceHref } from "@/data/run-groups-client";
 import { campaignBenchmarkName, campaignLeaderboardHref, campaignSource } from "@/lib/campaign-target";
 import { useIdentity } from "@/lib/identity";
 import { queryView, useMarkContent } from "@/lib/page-reads";
+import { ZERO_PENDING } from "@/lib/zero-connection";
 import { formatViewerTimestamp } from "@/lib/utils";
-import { useZeroCampaignCards, useZeroReadClient } from "@/lib/zero-reads";
+import { useZeroCampaignCards, useZeroCampaignList, useZeroReadClient } from "@/lib/zero-reads";
 
 const START_HREF = "/benchmarks?campaign=start";
 
@@ -142,27 +143,39 @@ function CampaignSection({ title, campaigns }: { title: string; campaigns: reado
   );
 }
 
-/** The Campaigns tab: REST finds the campaigns, and the replica keeps those on screen moving. */
+/** The Campaigns tab: the keyed replica list comes first, and REST answers when it cannot. */
 export function CampaignsIndex() {
   const { identity } = useIdentity();
   const [offset, setOffset] = useState(0);
-  const campaigns = useCampaigns(identity.userId, offset);
+  // The keyed replica list answers first; REST remains the logged fallback.
+  const zero = useZeroCampaignList(!!identity.userId);
+  const fromZero = Array.isArray(zero);
+  const zeroPending = zero === ZERO_PENDING;
+  const campaigns = useCampaigns(identity.userId, offset, !fromZero && !zeroPending);
   const rows = campaigns.data?.items;
-  useMarkContent(queryView(campaigns) === "content");
-  const ids = useMemo(() => rows?.map((row) => row.campaignId) ?? [], [rows]);
+  useMarkContent(fromZero || queryView(campaigns) === "content");
+  const ids = useMemo(/** The REST ids the viewport overlay asks for. */ () => (fromZero ? [] : rows?.map((row) => row.campaignId) ?? []), [fromZero, rows]);
   const replica = useZeroReadClient();
-  const liveRows = useZeroCampaignCards(ids, ids.length > 0);
-  // Review finding shown invalid: a card whose benchmark goes private while this tab is open
-  // keeps its last row until the next read. Nothing new reaches it, and the board refuses it.
-  // A card that finishes likewise stays on its page until then, which only matters past a
-  // full page of campaigns; production holds none yet.
-  const shown = useMemo(() => {
-    const live = new Map(Array.isArray(liveRows) ? liveRows.map((row) => [row.campaignId, row]) : []);
-    // Newest added first, as the list read sorts, so a card that changes section lands in place.
-    return rows?.map((row) => ({ ...row, ...live.get(row.campaignId) })).sort((a, b) => b.createdAt - a.createdAt);
-  }, [rows, liveRows]);
-  const total = campaigns.data?.total ?? 0;
-  const paused = ids.length > 0 && (!replica || (liveRows !== undefined && !Array.isArray(liveRows)));
+  const liveRows = useZeroCampaignCards(ids, !fromZero && ids.length > 0);
+  const zeroRows = useMemo(/** The replica rows in REST's section and tie order. */ () => (fromZero ? orderCampaigns(zero.map(campaignFromZero)) : undefined), [fromZero, zero]);
+  const total = zeroRows?.length ?? campaigns.data?.total ?? 0;
+  const knownTotal = zeroRows?.length ?? campaigns.data?.total;
+  // A page that shrank under the cursor returns to its last full page, never an empty page with a range.
+  const pageOffset = knownTotal === undefined
+    ? offset
+    : Math.min(offset, Math.max(0, Math.floor((knownTotal - 1) / CAMPAIGN_PAGE_SIZE) * CAMPAIGN_PAGE_SIZE));
+  // Keep the cursor on the clamped page, so a later REST fallback reads it; the guard stops a render loop.
+  if (pageOffset !== offset) setOffset(pageOffset);
+  // A campaign leaves when its key is removed, and a finished one moves section in place.
+  const shown = useMemo(/** The current page: the replica slice, or the REST page with its overlay. */ () => {
+    if (zeroRows) return zeroRows.slice(pageOffset, pageOffset + CAMPAIGN_PAGE_SIZE);
+    const live = new Map(Array.isArray(liveRows) ? liveRows.map(/** One live overlay row, by id. */ (row) => [row.campaignId, row]) : []);
+    const fallback = rows?.map(/** The REST row with its live overlay. */ (row) => ({ ...row, ...live.get(row.campaignId) }));
+    // REST already broke sub-millisecond ties; only section and time are re-applied here.
+    return fallback ? orderCampaigns(fallback, { tieById: false }) : undefined;
+  }, [zeroRows, pageOffset, rows, liveRows]);
+  const restError = fromZero ? null : campaigns.error;
+  const paused = !fromZero && ids.length > 0 && (!replica || (liveRows !== undefined && !Array.isArray(liveRows)));
 
   return (
     <div className="h-full overflow-y-auto">
@@ -173,8 +186,8 @@ export function CampaignsIndex() {
       />
       <div className="mx-auto max-w-6xl p-5">
         {paused ? <LivePaused onRefresh={() => void campaigns.refetch()} refreshing={campaigns.isFetching} /> : null}
-        {campaigns.error ? (
-          <p role="alert" className="mt-5 font-mono text-[11.5px] text-err">{campaigns.error.message}</p>
+        {restError ? (
+          <p role="alert" className="mt-5 font-mono text-[11.5px] text-err">{restError.message}</p>
         ) : !shown ? (
           <p className="mt-5 font-mono text-[11.5px] text-faint">loading…</p>
         ) : shown.length === 0 ? (
@@ -188,13 +201,13 @@ export function CampaignsIndex() {
             <CampaignSection title="History" campaigns={shown.filter((row) => row.status !== "filling" && row.status !== "open")} />
           </>
         )}
-        {offset > 0 || total > CAMPAIGN_PAGE_SIZE ? (
+        {pageOffset > 0 || total > CAMPAIGN_PAGE_SIZE ? (
           <div className="mt-5 flex items-center gap-2 font-mono text-[11px] text-faint">
-            {total > 0 ? <span>{offset + 1}–{Math.min(offset + CAMPAIGN_PAGE_SIZE, total)} of {total}</span> : null}
-            <Button type="button" variant="ghost" size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - CAMPAIGN_PAGE_SIZE))}>
+            {total > 0 ? <span>{pageOffset + 1}–{Math.min(pageOffset + CAMPAIGN_PAGE_SIZE, total)} of {total}</span> : null}
+            <Button type="button" variant="ghost" size="sm" disabled={pageOffset === 0} onClick={/** Step back one page from the clamped cursor. */ () => setOffset(Math.max(0, pageOffset - CAMPAIGN_PAGE_SIZE))}>
               Previous
             </Button>
-            <Button type="button" variant="ghost" size="sm" disabled={offset + CAMPAIGN_PAGE_SIZE >= total} onClick={() => setOffset(offset + CAMPAIGN_PAGE_SIZE)}>
+            <Button type="button" variant="ghost" size="sm" disabled={pageOffset + CAMPAIGN_PAGE_SIZE >= total} onClick={/** Step forward one page from the clamped cursor. */ () => setOffset(pageOffset + CAMPAIGN_PAGE_SIZE)}>
               Next
             </Button>
           </div>

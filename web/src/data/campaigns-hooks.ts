@@ -13,6 +13,7 @@ import {
   type Campaign,
 } from "./campaigns-client";
 import { ApiRequestError } from "./client";
+import type { ZeroCampaignListRow } from "@/lib/zero-reads";
 
 export const campaignKeys = {
   /** Everything this viewer has read about campaigns. */
@@ -34,11 +35,38 @@ export const campaignKeys = {
 type ComparisonRefusals = ReadonlyMap<string, ApiRequestError>;
 
 /** One page of campaign cards; the replica keeps the ones on screen moving. */
-export function useCampaigns(userId: string, offset: number) {
+export function useCampaigns(userId: string, offset: number, enabled = true) {
   return useQuery({
     queryKey: campaignKeys.list(userId, offset),
     queryFn: ({ signal }) => fetchCampaigns(offset, signal),
+    enabled,
   });
+}
+
+/** One replica campaign as the list's `Campaign`, with the REST list's fields it does not carry. */
+export function campaignFromZero(row: ZeroCampaignListRow): Campaign {
+  const { dataset, benchmark: custom, ...campaign } = row;
+  return {
+    ...campaign,
+    benchmark: dataset?.name ?? custom?.name ?? "",
+    benchmarkOrg: dataset?.org ?? null,
+    setup: null,
+    viewerRef: null,
+    viewerGroupIds: [],
+    viewerCanEnd: false,
+  };
+}
+
+/** REST's list order: filling, then running, then history, each newest first; ties by id unless told otherwise. */
+export function orderCampaigns(rows: readonly Campaign[], { tieById = true }: { tieById?: boolean } = {}): Campaign[] {
+  const section = /** Filling first, running second, history last. */ (status: string) => {
+    if (status === "filling") return 0;
+    if (status === "open") return 1;
+    return 2;
+  };
+  return [...rows].sort(/** REST's section, then time, then id. */ (left, right) => section(left.status) - section(right.status)
+    || right.createdAt - left.createdAt
+    || (tieById ? (left.campaignId < right.campaignId ? -1 : left.campaignId > right.campaignId ? 1 : 0) : 0));
 }
 
 /** One campaign with this viewer's own fields, which the replica never carries. */

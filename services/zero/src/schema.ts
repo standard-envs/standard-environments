@@ -143,6 +143,10 @@ const campaigns = table('campaigns').columns({
   completedAt: number().from('completed_at').optional(), endedAt: number().from('ended_at').optional(),
   publishedAt: number().from('published_at').optional(), updatedAt: number().from('updated_at'),
 }).primaryKey('campaignId');
+// One canonical dataset a campaign runs on; only the name and org its card prints.
+const datasets = table('datasets').from('datasets').columns({
+  datasetId: string().from('dataset_id'), name: string(), org: string(),
+}).primaryKey('datasetId');
 const campaignTasks = table('campaignTasks').from('campaign_tasks').columns({
   campaignId: string().from('campaign_id'), taskId: string().from('task_id'), ordinal: number(),
   taskName: string().from('task_name'), state: string(), contributorRef: string().from('contributor_ref').optional(),
@@ -228,8 +232,10 @@ const modelLeaderboardPageRelations = relationships(modelLeaderboardPages, /** A
 const datasetModelLeaderboardPageRelations = relationships(datasetModelLeaderboardPages, /** A dataset model setup page's keys. */ ({many}) => ({
   keys: many({sourceField: ['boardId', 'pageId'], destField: ['boardId', 'pageId'], destSchema: analyzePageKeys}),
 }));
-const campaignRelations = relationships(campaigns, /** A campaign's keys: the `campaignKeys` rows that share its id. */ ({many}) => ({
+const campaignRelations = relationships(campaigns, /** A campaign's keys, dataset and custom benchmark for its card. */ ({many, one}) => ({
   keys: many({sourceField: ['campaignId'], destField: ['campaignId'], destSchema: campaignKeys}),
+  dataset: one({sourceField: ['datasetId'], destField: ['datasetId'], destSchema: datasets}),
+  benchmark: one({sourceField: ['customBenchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarks}),
 }));
 const campaignComparisonRelations = relationships(campaignComparisons, /** A comparison is read through its campaign's keys. */ ({many}) => ({
   keys: many({sourceField: ['campaignId'], destField: ['campaignId'], destSchema: campaignKeys}),
@@ -278,7 +284,7 @@ const customBenchmarkRelations = relationships(customBenchmarks, /** A custom be
   behindForks: one({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarkBehindForks}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, accountProfile, apiKeys, repoSources, orgs, orgMembers, githubInstallationGrants, repoBenchmarks, customBenchmarks, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, accountProfile, apiKeys, repoSources, orgs, orgMembers, githubInstallationGrants, datasets, repoBenchmarks, customBenchmarks, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
   relationships: [taskDisplayRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, repoBenchmarkRelations, customBenchmarkRelations]});
 export type Schema = typeof schema;
 /** `keys` is the viewer's stored permission list (`users.permissions`); a client evaluating a query has none. */

@@ -233,6 +233,14 @@
       ]
     },
     {
+      "table": "datasets",
+      "columns": [
+        "dataset_id",
+        "name",
+        "org"
+      ]
+    },
+    {
       "table": "github_installation_grants",
       "columns": [
         "account_login",

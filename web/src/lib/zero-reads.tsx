@@ -518,6 +518,11 @@ export function useZeroBoardParts(boardId: string | undefined, enabled: boolean)
 
 /** One replicated campaign row: the board's header and counts. */
 export type ZeroCampaign = { campaignId: string; datasetId: string | null; customBenchmarkId: string | null; status: string; harness: string; harnessVersion: string; provider: string; model: string; reasoningEffort: string | null; taskTotal: number; finishedCount: number; runningCount: number; claimedCount: number; contributorCount: number; scoreSoFar: number | null; publishError: string | null; createdAt: number; firedAt: number | null; completedAt: number | null; endedAt: number | null; publishedAt: number | null; updatedAt: number };
+/** One campaign as the list query returns it, with the benchmark its card names. */
+export type ZeroCampaignListRow = ZeroCampaign & {
+  dataset?: { datasetId: string; name: string; org: string } | null;
+  benchmark?: { benchmarkId: string; name: string } | null;
+};
 /** One replicated tile of a campaign's board. */
 export type ZeroCampaignTask = CampaignTask;
 
@@ -525,6 +530,15 @@ export type ZeroCampaignTask = CampaignTask;
 export function useZeroCampaign(campaignId: string | undefined, enabled: boolean): ZeroCampaign | { zeroReadRevokedAt: number } | undefined {
   const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.campaigns.get({ campaignId: campaignId as string }), { ttl: 60 }), [campaignId]);
   return settled(useZeroDisplay(campaignId, materialize, enabled)) as ZeroCampaign | { zeroReadRevokedAt: number } | undefined;
+}
+
+/** Every campaign the viewer's keys open, with the benchmark its card names; an empty list is an answer. */
+const openCampaignList = (zero: Zero<Schema>) => zero.materialize(queries.campaigns.list({}), { ttl: 60 }) as FileView;
+/** A list row unchanged; the page maps it to its `Campaign` shape. */
+const pickCampaignList = (row: ZeroCampaignListRow) => row;
+/** Every readable campaign, newest first; an empty list is an answer. */
+export function useZeroCampaignList(enabled: boolean): ZeroCampaignListRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRows<ZeroCampaignListRow>("campaigns-list", openCampaignList, pickCampaignList, enabled, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "campaigns.list" });
 }
 
 /** The replica view of the cards on screen, keyed by their joined ids. */

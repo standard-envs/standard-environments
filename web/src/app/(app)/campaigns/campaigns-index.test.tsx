@@ -3,8 +3,10 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ZERO_PENDING } from "@/lib/zero-connection";
 
 import * as campaignsApi from "@/data/campaigns-client";
+import { campaignKeys } from "@/data/campaigns-hooks";
 import type { Campaign } from "@/data/campaigns-client";
 import * as identityStore from "@/lib/identity-store";
 import { loads, visitFresh } from "@/test/beacons";
@@ -18,9 +20,11 @@ import CampaignsPage from "./page";
 const zero = vi.hoisted(() => ({
   client: {} as object | undefined,
   cards: undefined as unknown,
+  list: undefined as unknown,
   asked: [] as unknown[],
 }));
 vi.mock("@/lib/zero-reads", () => ({
+  useZeroCampaignList: /** The list this case holds, undefined for the REST path. */ () => zero.list,
   useZeroReadClient: () => zero.client,
   useZeroCampaignCards: (ids: readonly string[]) => {
     zero.asked.push(ids);
@@ -78,6 +82,7 @@ beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   zero.client = {};
   zero.cards = undefined;
+  zero.list = undefined;
   zero.asked.length = 0;
 });
 afterEach(() => vi.restoreAllMocks());
@@ -225,6 +230,60 @@ describe("Campaigns tab", () => {
 
     await screen.findByRole("alert");
     expect(screen.getByRole("button", { name: "Previous" })).toBeEnabled();
+  });
+
+  it("clamps a REST page that shrank under the cursor", /** A later REST page cannot strand the reader past the total. */ async () => {
+    const first = Array.from({ length: 101 }, /** One campaign for the first page. */ (_unused, index) => campaign({
+      campaignId: `11111111-1111-4111-8111-${String(index).padStart(12, "0")}`,
+      benchmark: `org/campaign-${index}`, benchmarkOrg: "org", status: "open", createdAt: 1_000 - index,
+    }));
+    const read = vi.spyOn(campaignsApi, "fetchCampaigns")
+      .mockResolvedValueOnce({ items: first, total: 201 })
+      .mockImplementation(/** The page at the requested cursor. */ async (offset: number) => (offset === 0 ? { items: first.slice(0, 100), total: 100 } : { items: [], total: 100 }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const Wrapper = /** The test's query provider. */ ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const user = userEvent.setup();
+    render(<CampaignsPage />, { wrapper: Wrapper });
+
+    expect(await screen.findByText("1–100 of 201")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Next" }));
+
+    await waitFor(/** The clamped page is read, not the empty cursor. */ () => expect(read).toHaveBeenCalledWith(0, expect.anything()));
+    expect(await screen.findByRole("link", { name: "Campaign 0" })).toBeInTheDocument();
+    expect(screen.queryByText("101–100 of 100")).not.toBeInTheDocument();
+  });
+
+  it("keeps cached REST rows while the replica is still starting", /** Pending Zero starts no new discovery read. */ async () => {
+    zero.list = ZERO_PENDING;
+    const cached = campaign({ benchmark: "org/cached", benchmarkOrg: "org" });
+    const read = vi.spyOn(campaignsApi, "fetchCampaigns");
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    client.setQueryData(campaignKeys.list(identityStore.PRESETS.contributor.userId, 0), { items: [cached], total: 1 });
+    const Wrapper = /** The test's query provider. */ ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    render(<CampaignsPage />, { wrapper: Wrapper });
+
+    expect(await screen.findByRole("link", { name: "Cached" })).toBeInTheDocument();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("keeps REST's sub-millisecond order for equal wire times", /** The server's order wins when the client times tie. */ async () => {
+    const rows = [
+      campaign({ campaignId: "zzzzzzzz-zzzz-4zzz-8zzz-zzzzzzzzzzzz", benchmark: "org/zed", benchmarkOrg: "org", status: "open", createdAt: 100 }),
+      campaign({ campaignId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", benchmark: "org/alpha", benchmarkOrg: "org", status: "open", createdAt: 100 }),
+    ];
+    vi.spyOn(campaignsApi, "fetchCampaigns").mockResolvedValue({ items: rows, total: rows.length });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const Wrapper = /** The test's query provider. */ ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    render(<CampaignsPage />, { wrapper: Wrapper });
+
+    const running = await screen.findByRole("region", { name: "Running" });
+    expect(within(running).getAllByRole("link").map(/** Each card's name. */ (link) => link.textContent)).toEqual(["Zed", "Alpha"]);
   });
 
   it("points an empty list at Start A Campaign", async () => {

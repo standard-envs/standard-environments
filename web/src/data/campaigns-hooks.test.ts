@@ -1,0 +1,32 @@
+import { expect, it } from "vitest";
+
+import type { ZeroCampaignListRow } from "@/lib/zero-reads";
+
+import type { Campaign } from "./campaigns-client";
+import { campaignFromZero, orderCampaigns } from "./campaigns-hooks";
+
+/** One replica campaign row with the fields the list uses. */
+function zeroRow(overrides: Partial<ZeroCampaignListRow> = {}): ZeroCampaignListRow {
+  return {
+    campaignId: "11111111-1111-4111-8111-111111111111", datasetId: null, customBenchmarkId: null,
+    status: "open", harness: "codex", harnessVersion: "1", provider: "openai", model: "m",
+    reasoningEffort: null, taskTotal: 10, finishedCount: 1, runningCount: 0, claimedCount: 0,
+    contributorCount: 1, scoreSoFar: null, publishError: null, createdAt: 1, firedAt: null,
+    completedAt: null, endedAt: null, publishedAt: null, updatedAt: 1,
+    dataset: null, benchmark: null, ...overrides,
+  };
+}
+
+it("maps a replica row to the list's Campaign, naming the dataset or custom benchmark", /** The card fields REST joins. */ () => {
+  const fromDataset = campaignFromZero(zeroRow({ dataset: { datasetId: "d1", name: "org/one", org: "org" } }));
+  expect(fromDataset).toMatchObject({ benchmark: "org/one", benchmarkOrg: "org", setup: null, viewerCanEnd: false });
+  const fromCustom = campaignFromZero(zeroRow({ benchmark: { benchmarkId: "b1", name: "custom/one" } }));
+  expect(fromCustom).toMatchObject({ benchmark: "custom/one", benchmarkOrg: null });
+});
+
+it("orders like REST: filling, running, history, newest first, then id", /** Section rank, createdAt desc and the id tie-break. */ () => {
+  const row = /** One ordered campaign row. */ (id: string, status: string, createdAt: number): Campaign => campaignFromZero(zeroRow({ campaignId: id, status, createdAt }));
+  const rows = [row("c", "complete", 300), row("b", "filling", 100), row("d", "open", 150), row("a", "filling", 100)];
+
+  expect(orderCampaigns(rows).map(/** The campaign id. */ (campaign) => campaign.campaignId)).toEqual(["a", "b", "d", "c"]);
+});

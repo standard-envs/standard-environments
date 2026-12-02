@@ -119,3 +119,8 @@ test('org tables publish their display columns, and grants only non-secret colum
   assert.deepEqual(columns('org_members'), ['org', 'role', 'user_id']);
   assert.deepEqual(columns('github_installation_grants'), ['account_login', 'account_type', 'installation_id', 'user_id', 'verified_at']);
 });
+
+test('campaign datasets publish their id, name and org only', /** Pin the campaign card's dataset fields. */ () => {
+  const columns = /** One table's published columns. */ (name: string) => committed.tables.find(/** The table of that name. */ (entry: {table: string}) => entry.table === name)?.columns;
+  assert.deepEqual(columns('datasets'), ['dataset_id', 'name', 'org']);
+});
