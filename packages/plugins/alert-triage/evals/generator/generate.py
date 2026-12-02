@@ -104,13 +104,14 @@ def _policy_of(message: Any) -> str | None:
 def mail_refusal(plugin_: Plugin, case: dict[str, Any]) -> str | None:
     """Why the case's recorded or template mail does not carry its sender's `MAIL_FIELDS`, read as intake reads it."""
     alert = case["alert"]
+    senders = _intake(plugin_, "senders")
+    sender_rows = _intake(plugin_, "sources").stored_rows({})
     raw = json.loads((PLUGIN / alert["email"]).read_text(encoding="utf-8"))
     try:
-        raw = world.render_mail(raw, alert)
+        raw = world.render_mail(raw, alert, sender_rows)
     except ValueError as error:
         return f"{alert['email']}: {error}"
-    senders = _intake(plugin_, "senders")
-    rows = senders.senders_from_rows(_intake(plugin_, "sources").stored_rows({}))
+    rows = senders.senders_from_rows(sender_rows)
     answer = httpx.MockTransport(lambda request: httpx.Response(200, json=raw))
     with _intake(plugin_, "gmail").GmailClient(token=lambda: "", transport=answer) as gmail:
         message = gmail.message(raw["id"])

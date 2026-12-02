@@ -75,24 +75,34 @@ class MailField:
 
 
 #: Shared per-source alert fields read by both `render_mail` and `generate.mail_refusal`.
+#: The `ref` slot compiles each sender's `ref_pattern` from `src/intake/senders.toml` at runtime.
 MAIL_FIELDS: dict[str, tuple[MailField, ...]] = {
     "aikido": (
-        MailField("ref", False, (re.compile(r"(app\.aikido\.dev/issues/)(\d+)"),), escape_html=False),
+        MailField("ref", False, (), escape_html=False),
         MailField(
             "package",
             False,
             (
-                re.compile(r"(detected in )([^\s<]+)( that affects)"),
-                re.compile(r"(detected in </span><span[^>]*>)([^<]+)(</span><span> that affects)"),
+                re.compile(r"detected in ([^\s<]+) that affects"),
+                re.compile(r"detected in </span><span[^>]*>([^<]+)</span><span> that affects"),
             ),
         ),
     ),
     "gcp": (
-        MailField("ref", False, (re.compile(r"(monitoring/alerting/alerts/)([\w.]+)"),), escape_html=False),
-        MailField("policy", False, (re.compile(r"(<p><strong>Policy</strong><br>\s*<a[^>]*>\s*)([^<]+)(</a></p>)"),)),
-        MailField("logger", True, (re.compile(r"(<span>logger : )([^<]+)(</span>)"),)),
+        MailField("ref", False, (), escape_html=False),
+        MailField("policy", False, (re.compile(r"<p><strong>Policy</strong><br>\s*<a[^>]*>\s*([^<]+)</a></p>"),)),
+        MailField("logger", True, (re.compile(r"<span>logger : ([^<]+)</span>"),)),
     ),
 }
+
+
+def _ref_pattern(source: str, senders: list[dict[str, Any]] | None = None) -> re.Pattern[str]:
+    """Compile `source`'s `ref_pattern` from `src/intake/senders.toml` so template rewriting never duplicates it."""
+    rows = senders if senders is not None else _toml(PLUGIN / "src" / "intake" / "senders.toml")["senders"]
+    pattern = next((row.get("ref_pattern") for row in rows if row.get("source") == source), None)
+    if not pattern:
+        raise ValueError(f"senders.toml defines no ref_pattern for source {source!r}")
+    return re.compile(str(pattern))
 
 
 def _decode_body(data: str) -> str:
@@ -115,17 +125,22 @@ def _body_parts(payload: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _replace_slot(pattern: re.Pattern[str], text: str, replacement: str) -> tuple[str, int]:
-    """Replace capture group 2 in every match of `pattern` with `replacement`, returning `(text, count)`."""
+    """Replace capture group 1 in every match of `pattern` with `replacement`, returning `(text, count)`."""
 
     def _sub(match: re.Match[str]) -> str:
-        """Keep prefix group 1 and optional suffix group 3 around `replacement`."""
-        suffix = match.group(3) if match.lastindex and match.lastindex >= 3 else ""
-        return match.group(1) + replacement + suffix
+        """Splice `replacement` in place of `match.span(1)` inside `match.group(0)`."""
+        start, end = match.span(1)
+        offset = match.start()
+        return match.group(0)[: start - offset] + replacement + match.group(0)[end - offset :]
 
     return pattern.subn(_sub, text)
 
 
-def render_mail(mail: Mapping[str, Any], alert: Mapping[str, Any]) -> dict[str, Any]:
+def render_mail(
+    mail: Mapping[str, Any],
+    alert: Mapping[str, Any],
+    senders: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Return `mail` with `MAIL_FIELDS[source]` rewritten when `alert.template` is true, else a copy unchanged."""
     rendered = copy.deepcopy(dict(mail))
     if not alert.get("template"):
@@ -142,16 +157,17 @@ def render_mail(mail: Mapping[str, Any], alert: Mapping[str, Any]) -> dict[str, 
             if field.optional:
                 continue
             raise ValueError(f"case alert is missing required {field.key} for {source}")
+        patterns = (_ref_pattern(source, senders),) if field.key == "ref" else field.patterns
         value = str(alert[field.key])
         hits = 0
         for index, (part, is_html, text) in enumerate(texts):
             replacement = html.escape(value) if is_html and field.escape_html else value
-            for pattern in field.patterns:
+            for pattern in patterns:
                 text, count = _replace_slot(pattern, text, replacement)
                 hits += count
             texts[index] = (part, is_html, text)
         if isinstance(snippet, str):
-            for pattern in field.patterns:
+            for pattern in patterns:
                 snippet, count = _replace_slot(pattern, snippet, value)
                 hits += count
         if hits == 0:
@@ -299,10 +315,10 @@ def build(case: Path, folder: Path, source: Path) -> World:
     error_events = _recorded(wanted["error_events"])["events"] if "error_events" in wanted else {}
     names = _needed(wanted, "secrets", case)
     policy = _recorded(_needed(wanted, "policy", case))
-    mail = render_mail(_recorded(alert["email"]), alert)
     settings = _toml(PLUGIN / "src" / "config" / "settings.toml")
     target = _toml(PLUGIN / "src" / "graph" / "targets" / f"{settings['target']}.toml")
     senders = _toml(PLUGIN / "src" / "intake" / "senders.toml")["senders"]
+    mail = render_mail(_recorded(alert["email"]), alert, senders)
     project = _project(policy, alerts, case)
     headers = {header["name"].lower(): header["value"] for header in mail["payload"]["headers"]}
     mailbox, sender = parseaddr(headers.get("delivered-to", ""))[1], parseaddr(headers.get("from", ""))[1]
