@@ -148,13 +148,13 @@ describe("dataset pipeline hooks", () => {
     const definitions = vi.spyOn(api, "fetchDatasetPipelineDefinitions").mockResolvedValue({ items: [DEFINITION], total: 1, ...PAGE });
     vi.spyOn(api, "fetchDatasetPipelineRuns").mockResolvedValue(runPage("running"));
     const { Wrapper } = liveWrapper();
-    renderHook(() => {
+    renderHook(/** Subscribe to both pipeline pages. */ () => {
       useDatasetPipelineDefinitions("dev-admin", PAGE, true);
       useDatasetPipelineRuns("dev-admin", PAGE, true);
     }, { wrapper: Wrapper });
-    await act(async () => vi.advanceTimersByTimeAsync(1));
+    await act(/** Flush the initial reads. */ async () => vi.advanceTimersByTimeAsync(1));
     expect(definitions).toHaveBeenCalledTimes(1);
-    await act(async () => { emitChange(["pipelines"]); await vi.advanceTimersByTimeAsync(1); });
+    await act(/** Deliver the run change. */ async () => { emitChange(["pipelines"]); await vi.advanceTimersByTimeAsync(1); });
     expect(definitions).toHaveBeenCalledTimes(1);
   });
 

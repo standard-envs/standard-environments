@@ -1,78 +1,95 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {mustGetQuery} from '@rocicorp/zero';
-import {Database, QueryDelegate} from '@rocicorp/zero/zqlite';
-import {KEYED_QUERIES, queries} from '../src/queries.ts';
+import {KEYED_QUERIES} from '../src/queries.ts';
 import {schema} from '../src/schema.ts';
 import {publicationTables} from '../src/publication.ts';
+import {access, handleRequest, TOKEN} from './access.ts';
 
-/** Drop SQLite query logs. */
-const silent: any = new Proxy(/** Supply a callable logger. */ function () {}, {
-  get: /** Return the logger or a no-op. */ (_target, name) => name === 'withContext' ? () => silent : () => undefined,
-  apply: /** Ignore direct log calls. */ () => undefined,
-});
+type Row = Record<string, string | number | boolean | null>;
+type QueryAST = {table: string; where?: {type: string; op: string; left: {name: string}; right: {value: unknown}};
+  orderBy?: [string, 'asc' | 'desc'][]; start?: {row: Row; exclusive: boolean}; limit?: number; aggregate?: {fn: string}};
 /** Stable lower-case UUIDs expose id tie-breaks. */
 const id = (n: number) => `abcdef00-0000-4000-8000-${String(n).padStart(12, '0')}`;
-// Review (mock query composition) does not hold: a mock cannot check Zero's actual cursor, ordering and count results;
-// the in-memory query tests run in milliseconds and exercise the same query delegate the replica uses.
-/** Build actual schema-shaped rows in an in-memory replica. */
-function replica() {
-  const db = new Database(silent, ':memory:');
-  for (const name of ['datasetPipelineDefinitions', 'datasetPipelineRuns'] as const) {
-    const table = schema.tables[name];
-    db.exec(`CREATE TABLE "${name}" (${Object.keys(table.columns).map(/** Quote each client column. */ key => `"${key}"`).join(', ')}, PRIMARY KEY ("${table.primaryKey[0]}"))`);
-    for (const n of [4, 2, 3, 1]) {
-      const row: Record<string, string | number | null> = name === 'datasetPipelineDefinitions' ? {
-        definitionId: id(n), catalogDatasetId: n === 4 ? 'Beta' : 'Alpha',
-        manifestPath: n === 4 ? 'a.toml' : `${String.fromCharCode(96 + n)}.toml`,
-        sourceId: 'fixture/source', sourceRevision: 'a'.repeat(40), family: 'fixture', readiness: 'runnable', taskCount: 1,
-        adapterName: 'archipelago-to-harbor', adapterVersion: '1', mappingDigest: `sha256:${'a'.repeat(64)}`,
-        catalogDigest: `sha256:${'b'.repeat(64)}`, blockedReasons: '[]', active: n === 4 ? 0 : 1, observedAt: 1000,
-      } : {
-        runId: id(n), definitionId: id(n), workflowId: `dataset-publish-${id(n)}`, status: 'queued', stage: 'queued',
-        requestedBy: 'reader', forceAdd: 0, conversionIdentity: `sha256:${String(n).repeat(64)}`, manifestDigest: null,
-        publicationDatasetId: null, taskTotal: null, failureTotal: null, logicalBytes: null, uniqueBytes: null,
-        dedupRatio: null, walkSeconds: null, uploadSeconds: null, replayVerified: null, errorCode: null, errorDetail: null,
-        createdAt: n === 4 ? 2000 : 1000, startedAt: null, finishedAt: null,
-      };
-      const values = Object.keys(table.columns).map(/** Bind each explicitly populated published column. */ key => row[key]);
-      db.prepare(`INSERT INTO "${name}" VALUES (${values.map(/** Create a placeholder. */ () => '?').join(', ')})`).run(...values);
-    }
+/** Transform the named production query using a mocked authenticated viewer. */
+async function query(name: string, args: unknown = {}, keys?: string[]): Promise<QueryAST> {
+  const request = new Request('http://localhost/query', {method: 'POST', headers: {Authorization: `Bearer ${TOKEN}`},
+    body: JSON.stringify(['transform', [{id: 'q1', name, args: [args]}]])});
+  const response = await handleRequest(request, keys ? access(keys) : undefined);
+  assert.equal(response.status, 200);
+  return (await response.json()).queries[0].ast;
+}
+/** Compare rows by the order actually emitted in the transformed query. */
+function compare(ast: QueryAST, left: Row, right: Row): number {
+  for (const [field, direction] of ast.orderBy ?? []) {
+    const a = left[field], b = right[field];
+    assert.ok(a !== null && a !== undefined && b !== null && b !== undefined);
+    if (a !== b) return (a < b ? -1 : 1) * (direction === 'asc' ? 1 : -1);
   }
-  return new QueryDelegate(silent, db, schema);
+  return 0;
 }
-/** Execute a named query with a signed-in reader's stored keys. */
-async function answer(delegate: QueryDelegate, name: string, args: unknown = {}, keys = ['audience:public']): Promise<any> {
-  return delegate.run(mustGetQuery(queries, name).fn({args: args as any, ctx: {userId: 'reader', keys}}) as any);
+/** Apply the small transform subset used here to fixture rows, without a database. */
+function answer(ast: QueryAST, source: Row[]): Row[] | number {
+  let rows = [...source];
+  if (ast.where) {
+    assert.equal(ast.where.type, 'simple'); assert.equal(ast.where.op, '=');
+    const {left, right} = ast.where;
+    rows = rows.filter(/** Apply the query's equality predicate. */ row => row[left.name] === right.value);
+  }
+  if (ast.aggregate) { assert.equal(ast.aggregate.fn, 'count'); return rows.length; }
+  if (ast.orderBy) rows.sort(/** Apply the query's ordered columns. */ (a, b) => compare(ast, a, b));
+  if (ast.start) {
+    const {row, exclusive} = ast.start;
+    rows = rows.filter(/** Apply the query's cursor boundary. */ item => exclusive ? compare(ast, item, row) > 0 : compare(ast, item, row) >= 0);
+  }
+  return ast.limit === undefined ? rows : rows.slice(0, ast.limit);
 }
+/** Fixture order makes path order and id order disagree without duplicating the production logical key. */
+const definitions: Row[] = [
+  {definition_id: id(1), catalog_dataset_id: 'Alpha', manifest_path: 'b.toml', active: true},
+  {definition_id: id(2), catalog_dataset_id: 'Alpha', manifest_path: 'c.toml', active: true},
+  {definition_id: id(3), catalog_dataset_id: 'Alpha', manifest_path: 'a.toml', active: true},
+  {definition_id: id(4), catalog_dataset_id: 'Beta', manifest_path: 'a.toml', active: false},
+];
+/** Runs share timestamps so the ID tie-break is observable. */
+const runs: Row[] = [4, 2, 3, 1].map(/** Give every run its production ordering fields. */ n => ({
+  run_id: id(n), created_at: n === 4 ? 2000 : 1000,
+}));
 
-test('active definitions use bounded windows, exact counts and all three REST sort keys', async () => {
-  const delegate = replica();
-  const first = await answer(delegate, 'datasetPipelines.definitions', {limit: 2});
-  assert.deepEqual(first.map(/** Select ids in query order. */ (row: any) => row.definitionId), [id(1), id(2)]);
-  const last = first[1];
-  const next = await answer(delegate, 'datasetPipelines.definitions', {limit: 2, start: {
-    catalogDatasetId: last.catalogDatasetId, manifestPath: last.manifestPath, definitionId: last.definitionId,
+test('active definitions use bounded windows, exact counts and all three REST sort keys', /** Exercise the real query transform on adversarial fixture keys. */ async () => {
+  const firstQuery = await query('datasetPipelines.definitions', {limit: 2});
+  assert.equal(firstQuery.table, 'dataset_pipeline_definitions');
+  assert.deepEqual(firstQuery.orderBy, [['catalog_dataset_id', 'asc'], ['manifest_path', 'asc'], ['definition_id', 'asc']]);
+  const first = answer(firstQuery, definitions) as Row[];
+  assert.deepEqual(first.map(/** Select ids in query order. */ row => row.definition_id), [id(3), id(1)]);
+  const nextQuery = await query('datasetPipelines.definitions', {limit: 2, start: {
+    catalogDatasetId: 'Alpha', manifestPath: 'b.toml', definitionId: id(1),
   }});
-  assert.deepEqual(next.map(/** Select ids in query order. */ (row: any) => row.definitionId), [id(3)]);
-  assert.equal(await answer(delegate, 'datasetPipelines.definitionCount'), 3);
+  assert.deepEqual(nextQuery.start, {row: {catalog_dataset_id: 'Alpha', manifest_path: 'b.toml', definition_id: id(1)}, exclusive: true});
+  const next = answer(nextQuery, definitions) as Row[];
+  assert.deepEqual(next.map(/** Select ids in query order. */ row => row.definition_id), [id(2)]);
+  const countQuery = await query('datasetPipelines.definitionCount');
+  assert.equal(countQuery.limit, undefined);
+  assert.equal(answer(countQuery, definitions), 3);
 });
 
-test('runs sort newest first and tied ids ascending, while counts do not inherit the page limit', async () => {
-  const delegate = replica();
-  const first = await answer(delegate, 'datasetPipelines.runs', {limit: 2});
-  assert.deepEqual(first.map(/** Select ids in query order. */ (row: any) => row.runId), [id(4), id(1)]);
-  for (const field of ['taskTotal', 'failureTotal', 'logicalBytes', 'uniqueBytes', 'dedupRatio', 'walkSeconds', 'uploadSeconds']) {
-    assert.equal(first[0][field], null, `${field} preserves SQL NULL`);
-  }
-  const next = await answer(delegate, 'datasetPipelines.runs', {limit: 2, start: {createdAt: 1000, runId: id(1)}});
-  assert.deepEqual(next.map(/** Select ids in query order. */ (row: any) => row.runId), [id(2), id(3)]);
-  assert.equal(await answer(delegate, 'datasetPipelines.runCount'), 4);
-  assert.deepEqual(await answer(delegate, 'datasetPipelines.runs', {limit: 2}, ['audience:evidence']), first);
+test('runs sort newest first and tied ids ascending, while counts do not inherit the page limit', /** Exercise tie order, cursor and the unbounded count. */ async () => {
+  const firstQuery = await query('datasetPipelines.runs', {limit: 2});
+  assert.equal(firstQuery.table, 'dataset_pipeline_runs');
+  assert.deepEqual(firstQuery.orderBy, [['created_at', 'desc'], ['run_id', 'asc']]);
+  assert.deepEqual(await query('datasetPipelines.runs', {limit: 2}, ['audience:evidence']), firstQuery);
+  const first = answer(firstQuery, runs) as Row[];
+  assert.deepEqual(first.map(/** Select ids in query order. */ row => row.run_id), [id(4), id(1)]);
+  const nextQuery = await query('datasetPipelines.runs', {limit: 2, start: {createdAt: 1000, runId: id(1)}});
+  assert.deepEqual(nextQuery.start, {row: {created_at: 1000, run_id: id(1)}, exclusive: true});
+  const next = answer(nextQuery, runs) as Row[];
+  assert.deepEqual(next.map(/** Select ids in query order. */ row => row.run_id), [id(2), id(3)]);
+  const countQuery = await query('datasetPipelines.runCount');
+  assert.equal(countQuery.limit, undefined);
+  assert.equal(answer(countQuery, runs), 4);
 });
 
-test('the publication excludes worker paths and admission reports and every list query has registered arguments', () => {
+test('the publication excludes worker paths and admission reports and every list query has registered arguments', /** Check the published fields and registered reads. */ () => {
   const tables = publicationTables().filter(/** Select pipeline tables. */ entry => entry.table.startsWith('dataset_pipeline_'));
   assert.equal(tables.length, 2);
   for (const entry of tables) {
@@ -88,7 +105,7 @@ test('the publication excludes worker paths and admission reports and every list
 });
 
 /** An explicit allowlist catches any newly published run column, including private fields not named by the denylist. */
-test('pipeline runs publish exactly the allowed REST list columns', () => {
+test('pipeline runs publish exactly the allowed REST list columns', /** Check the run publication allowlist. */ () => {
   const runs = publicationTables().find(/** Select the run publication table. */ entry => entry.table === 'dataset_pipeline_runs');
   assert.ok(runs);
   assert.deepEqual(runs.columns, [

@@ -14,11 +14,11 @@ const sync = vi.hoisted(/** Keep the real hook's materialized views under test c
 vi.mock("@/lib/identity", /** Supply a signed-in account for the production provider. */ () => ({
   useIdentity: /** Return the current viewer. */ () => ({ identity: { userId: "alice" } }),
 }));
-vi.mock("@rocicorp/zero", async (importOriginal) => ({
+vi.mock("@rocicorp/zero", /** Replace the replica client for this test. */ async (importOriginal) => ({
   ...(await importOriginal<typeof import("@rocicorp/zero")>()),
-  Zero: class {
+  Zero: /** A connected replica whose views answer on demand. */ class {
     connection = { state: { current: { name: "connected" },
-      subscribe: /** Keep the fake replica connected throughout the stalled read. */ () => () => undefined,
+      subscribe: /** Keep the fake replica connected throughout the stalled read. */ () => /** There is no connection listener to release. */ () => undefined,
     } };
     /** Capture production named queries without delivering a server answer yet. */
     materialize(query: unknown) {
@@ -28,7 +28,7 @@ vi.mock("@rocicorp/zero", async (importOriginal) => ({
       return {
         addListener: /** Attach the production hook's listener to this view. */ (listener: Listener) => {
           view.listener = listener;
-          return () => { view.listener = undefined; };
+          return /** Detach the listener. */ () => { view.listener = undefined; };
         },
         destroy: /** Release the fake view. */ () => { view.listener = undefined; },
       };
@@ -47,7 +47,7 @@ afterEach(/** Release mounted hooks and timer/global state between tests. */ () 
   sync.views.length = 0;
 });
 
-it("hands a connected stalled Zero page to REST at the deadline and resumes live data", async () => {
+it("hands a connected stalled Zero page to REST at the deadline and resumes live data", /** Check the deadline and live recovery. */ async () => {
   vi.useFakeTimers();
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   const definitionId = "00000000-0000-4000-8000-000000000001";
@@ -68,8 +68,8 @@ it("hands a connected stalled Zero page to REST at the deadline and resumes live
   function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}><ZeroReadProvider>{children}</ZeroReadProvider></QueryClientProvider>;
   }
-  const hook = renderHook(() => useDatasetPipelineDefinitions("alice", { limit: 50, offset: 0 }, true), { wrapper: Wrapper });
-  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  const hook = renderHook(/** Read the catalog through the real hook. */ () => useDatasetPipelineDefinitions("alice", { limit: 50, offset: 0 }, true), { wrapper: Wrapper });
+  await act(/** Advance the test clock. */ async () => { await vi.advanceTimersByTimeAsync(0); });
   expect(sync.views.map(/** Identify the actual named queries. */ view => view.name)).toEqual([
     "datasetPipelines.definitionCount", "datasetPipelines.definitions",
   ]);
@@ -77,10 +77,10 @@ it("hands a connected stalled Zero page to REST at the deadline and resumes live
   expect(hook.result.current.data).toBeUndefined();
   expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(fetchMock).toHaveBeenCalledWith("/api/ge/sync/token", expect.objectContaining({ method: "POST" }));
-  await act(async () => { await vi.advanceTimersByTimeAsync(ZERO_WAIT_DEADLINE_MS - 1); });
+  await act(/** Advance the test clock. */ async () => { await vi.advanceTimersByTimeAsync(ZERO_WAIT_DEADLINE_MS - 1); });
   expect(fetchMock).toHaveBeenCalledTimes(1);
-  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  await act(/** Advance the test clock. */ async () => { await vi.advanceTimersByTimeAsync(1); });
+  await act(/** Advance the test clock. */ async () => { await vi.advanceTimersByTimeAsync(0); });
   expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(fetchMock).toHaveBeenCalledWith("/api/ge/dataset-pipelines?limit=50&offset=0", expect.objectContaining({ method: "GET" }));
   expect(hook.result.current.data).toMatchObject({ total: 1, limit: 50, offset: 0, items: [{ catalogDatasetId: "REST catalog" }] });
@@ -90,13 +90,13 @@ it("hands a connected stalled Zero page to REST at the deadline and resumes live
     adapterVersion: "1", mappingDigest: `sha256:${"a".repeat(64)}`, catalogDigest: `sha256:${"b".repeat(64)}`,
     blockedReasons: [], active: true, observedAt: Date.parse("2026-12-02T00:00:00Z"),
   };
-  act(() => {
+  act(/** Deliver replica results. */ () => {
     sync.views[0].listener?.(1, "complete");
     sync.views[1].listener?.([liveDefinition], "complete");
   });
   expect(hook.result.current.data).toMatchObject({ items: [{ catalogDatasetId: "Live catalog", taskCount: 2 }] });
   expect(hook.result.current.isLoading).toBe(false);
-  act(() => sync.views[1].listener?.([{ ...liveDefinition, taskCount: 3 }], "complete"));
+  act(/** Deliver replica results. */ () => sync.views[1].listener?.([{ ...liveDefinition, taskCount: 3 }], "complete"));
   expect(hook.result.current.data).toMatchObject({ items: [{ catalogDatasetId: "Live catalog", taskCount: 3 }] });
   expect(fetchMock).toHaveBeenCalledTimes(2);
   hook.unmount();
