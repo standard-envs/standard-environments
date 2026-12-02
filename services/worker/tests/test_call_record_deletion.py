@@ -269,9 +269,9 @@ async def test_a_notice_with_no_usable_creation_time_is_stored_and_acked() -> No
     }
 
 
-async def test_a_parser_error_nacks_the_whole_batch() -> None:
-    """A parser that raises nacks every message in the batch, as a failed commit does,
-    so the batch is redelivered at once rather than after its ack deadline."""
+async def test_a_message_its_parser_rejects_is_acked_with_the_rest() -> None:
+    """Every redelivery fails to parse the same way, so the bad message is acked as
+    unparseable and the batch's other messages still commit."""
     from unittest.mock import AsyncMock
 
     from ge_worker.batch_events import EventConsumer, Received, Route
@@ -280,19 +280,24 @@ async def test_a_parser_error_nacks_the_whole_batch() -> None:
         """Raise on the malformed message, as int() does on a Unicode digit."""
         if message.ack_id == "bad":
             raise ValueError("invalid literal for int()")
-        return None
+        return "row"
 
     batch = [Received(ack_id, {}, b"") for ack_id in ("good", "bad")]
+    session = Mock()
+    session.commit = AsyncMock()
+    session.__aenter__ = AsyncMock(return_value=session)
+    session.__aexit__ = AsyncMock(return_value=None)
+    store = AsyncMock()
     subscription = Mock()
     subscription.ack = AsyncMock()
     subscription.nack = AsyncMock()
-    consumer = EventConsumer(Mock(), "test", AsyncMock(), [])
+    consumer = EventConsumer(lambda: session, "test", AsyncMock(), [])
 
-    with pytest.raises(ValueError, match="invalid literal"):
-        await consumer.handle(Route("jobs", parse, ()), subscription, batch)
+    await consumer.handle(Route("jobs", parse, (), store=store), subscription, batch)
 
-    subscription.nack.assert_awaited_once_with(["good", "bad"])
-    subscription.ack.assert_not_awaited()
+    store.assert_awaited_once_with(session, {"row"})
+    subscription.ack.assert_awaited_once_with(["good", "bad"])
+    subscription.nack.assert_not_awaited()
 
 
 async def test_request_deletion_is_durable_and_cannot_hide_an_account_tombstone() -> (
