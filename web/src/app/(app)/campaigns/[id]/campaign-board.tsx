@@ -209,11 +209,18 @@ export function CampaignBoard({
   const connected = useZeroConnected();
   const storedTiles = useCampaignTasks(identity.userId, campaignId, !live && liveTiles !== ZERO_PENDING);
   const liveFields = liveCampaign && "status" in liveCampaign ? liveCampaign : undefined;
-  const base = zeroDetail
-    ? campaignFromZeroDetail(zeroDetail, identity)
-    : stored.data && liveFields
-      ? { ...stored.data, ...withoutRelations(liveFields) }
-      : stored.data;
+  const zeroBase = zeroDetail ? campaignFromZeroDetail(zeroDetail, identity) : undefined;
+  let base = stored.data;
+  if (zeroBase) {
+    base = {
+      ...zeroBase,
+      viewerRef: stored.data?.viewerRef ?? zeroBase.viewerRef,
+      viewerGroupIds: stored.data?.viewerGroupIds ?? zeroBase.viewerGroupIds,
+      viewerCanEnd: stored.data?.viewerCanEnd ?? zeroBase.viewerCanEnd,
+    };
+  } else if (stored.data && liveFields) {
+    base = { ...stored.data, ...withoutRelations(liveFields) };
+  }
   const liveStatus = liveFields?.status;
   const storedStatus = stored.data?.status;
   // Who may end it differs once it fires; only the REST fallback needs the stored read refreshed.
@@ -247,7 +254,9 @@ export function CampaignBoard({
   const joining = moving || started !== null;
 
   // A board with no tiles has nothing true to say, so a failed read replaces it whole.
-  const failure = (zeroDetail && !needsViewerFacts ? null : stored.error) ?? (tilesLoaded ? null : storedTiles.error);
+  // Missing viewer facts are optional once the replica delivered the campaign; a
+  // withdrawal (no replica detail) still surfaces the REST refusal.
+  const failure = (zeroDetail === undefined ? stored.error : null) ?? (tilesLoaded ? null : storedTiles.error);
   useMarkContent(!failure && !!base && !reauthorizing && tilesLoaded);
   if (failure) {
     return <p role="alert" className="p-5 font-mono text-[11.5px] text-err">{failure.message}</p>;
