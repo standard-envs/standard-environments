@@ -623,6 +623,50 @@ describe("TaskRunsSection", () => {
     expect(within(farRow).queryByRole("button", { name: "SE analyze" })).toBeNull();
   });
 
+  it("reveals the offscreen row and opens the Harbor report linked in the URL", async () => {
+    const linked = analyzable(USER).items[0];
+    const analysisId = "40d7460c-4d0f-48e1-b2d8-a9ea175f9a2e";
+    const initialUrl = window.location.href;
+    const scrollIntoView = vi.fn();
+    let notify!: (entries: Pick<IntersectionObserverEntry, "target" | "isIntersecting">[]) => void;
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(callback: typeof notify) { notify = callback; }
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    });
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [runs().items[0], linked] });
+    vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
+    vi.spyOn(trialStream, "fetchTrialAnalysis").mockResolvedValue(null);
+    const attempt = vi.spyOn(trialStream, "fetchTrialAnalysisAttempt").mockResolvedValue({
+      jobId: analysisId, sourceTrialId: linked.trialId, status: "succeeded",
+      agent: "codex", model: "gpt-5.4-mini", reportAvailable: true, report: null, error: null,
+    });
+    const report = vi.spyOn(trialStream, "fetchTrialAnalysisReport").mockResolvedValue("## Saved Harbor report");
+    stubLaunchOptions();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    window.history.replaceState(null, "", `?analysisTrial=${linked.trialId}&analysis=${analysisId}`);
+
+    try {
+      show(<TaskRunsSection task={task()} devUserId={USER} />);
+
+      const row = (await screen.findByRole("link", { name: "Open codex run" })).closest("tr")!;
+      expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: "nearest" });
+      expect(scrollIntoView.mock.contexts[0]).toBe(row);
+      expect(report).not.toHaveBeenCalled();
+
+      act(() => notify([{ target: row, isIntersecting: true }]));
+
+      const panel = await screen.findByRole("region", { name: "Harbor analysis" });
+      expect(await within(panel).findByRole("heading", { name: "Saved Harbor report" })).toBeVisible();
+      expect(attempt).toHaveBeenCalledWith(linked.trialId, analysisId);
+      expect(report).toHaveBeenCalledWith(linked.trialId, analysisId);
+    } finally {
+      window.history.replaceState(null, "", initialUrl);
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
+  });
+
   it("offers SE analyze on the run's job to the person who launched it", async () => {
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(analyzable(USER));
     const fetched = vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);

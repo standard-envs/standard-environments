@@ -80,6 +80,20 @@ vi.mock("./real", () => ({
       costUsd: 0.2,
       exceptionType: null,
     },
+    {
+      id: "stub-fork-run",
+      taskId: "4e94a292-581a-4e20-bfda-cbbaeac7a54d",
+      taskDigest: null,
+      agent: "claude-code",
+      model: "claude-sonnet-5",
+      reward: 1,
+      stepCount: 12,
+      toolCallCount: 6,
+      startedAt: "2026-07-02T12:00:00Z",
+      finishedAt: "2026-07-02T12:01:00Z",
+      costUsd: 0.2,
+      exceptionType: null,
+    },
   ],
 }));
 
@@ -1716,6 +1730,30 @@ describe("fetchTaskRuns", () => {
     expect(
       runs.items.find((run) => run.trialId === "8e2a4cb3-9d5f-4f30-9b4c-5e6d7f8091a2")?.taskVersion,
     ).toBe(2);
+  });
+
+  it("joins corpus runs by a returned fork's ID or digest even when the versions read omits it", async () => {
+    stubTrialRead(vi.fn().mockResolvedValue(trialsPage([{
+      trial_id: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+      task_id: "4e94a292-581a-4e20-bfda-cbbaeac7a54d",
+      task_name: "contributor/apex-fork",
+      task_digest: `sha256:${"c".repeat(64)}`,
+      task_version: 7,
+      agent_name: "codex",
+      model_name: null,
+      exception_type: null,
+      started_at: "2026-10-01T12:00:00Z",
+      finished_at: "2026-10-01T12:01:00Z",
+      cost_usd: 0.2,
+    }])), [taskWire({ version: 2 })]);
+
+    const runs = await fetchTaskRuns(TASK_RUN_FAMILY);
+
+    expect(runs.items.filter((run) => run.source === "corpus").map((run) => [run.trialId, run.taskVersion])).toEqual([
+      [CORPUS_TRIAL_ID, 2],
+      ["stub-fork-run", 7],
+      ["8e2a4cb3-9d5f-4f30-9b4c-5e6d7f8091a2", 7],
+    ]);
   });
 
   it("labels a readable corpus-only older version and excludes a hidden version", async () => {

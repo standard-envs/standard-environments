@@ -1794,21 +1794,30 @@ function taskRunFromTrial(trial: z.infer<typeof trialWireSchema>): TaskRun {
   };
 }
 
-/** Joins bundled trials to readable versions, including versions with no API trials. */
-function taskCorpusRuns(versions: readonly z.infer<typeof taskReadWireSchema>[]): TaskRun[] {
-  const labels = new Map<string, number>();
+/** Joins bundled runs to readable family versions and forks returned by the trial read. */
+function taskCorpusRuns(
+  versions: readonly z.infer<typeof taskReadWireSchema>[],
+  trials: readonly z.infer<typeof trialWireSchema>[],
+): TaskRun[] {
+  const labels = new Map<string, number | null>();
   for (const version of versions) {
     labels.set(version.task_id, version.version);
     labels.set(version.digest, version.version);
   }
+  for (const trial of trials) {
+    for (const key of [trial.task_id, trial.task_digest]) {
+      if (key !== null && !labels.has(key)) labels.set(key, trial.task_version);
+    }
+  }
   return listCorpusTrials().flatMap((entry): TaskRun[] => {
-    const taskVersion = labels.get(entry.taskId ?? "") ?? labels.get(entry.taskDigest ?? "");
-    if (taskVersion === undefined) return [];
+    const byId = labels.get(entry.taskId ?? "");
+    const byDigest = labels.get(entry.taskDigest ?? "");
+    if (byId === undefined && byDigest === undefined) return [];
     return [{
       trialId: entry.id,
       agent: entry.agent,
       model: entry.model,
-      taskVersion,
+      taskVersion: byId ?? byDigest ?? null,
       reward: entry.reward,
       stepCount: entry.stepCount,
       toolCallCount: entry.toolCallCount,
@@ -1874,7 +1883,7 @@ export async function fetchTaskRuns(
     attempt.abort();
     throw error;
   });
-  const corpus = taskCorpusRuns(versions);
+  const corpus = taskCorpusRuns(versions, trials);
   const corpusIds = new Set(corpus.map((run) => run.trialId));
   const api = trials.filter((trial) => !corpusIds.has(trial.trial_id)).map(taskRunFromTrial);
   return { items: [...corpus, ...api].sort(newestFirst) };
