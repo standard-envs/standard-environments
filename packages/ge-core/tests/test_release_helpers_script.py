@@ -1022,9 +1022,8 @@ def test_a_network_blip_on_a_lookup_is_retried_not_failed(
     )
 
 
-# A `gh` for the digest of a failed release: Deployment 3 failed at $FAILED and recorded
-# $RECORDED (empty: a 404), its first single read failing on a network error. Deployment
-# 4 is a later success at $LATER that names a billing job under head-r.
+# A `gh` for a failed release's digest: Deployment 3 fails at $FAILED, blips once, then
+# gives $RECORDED or a 404; Deployment 4 succeeded later at $LATER with a billing job.
 CANNED_HEAD_GH = """#!/usr/bin/env bash
 case "$*" in
   *deployments/3/statuses*) echo failure ;;
