@@ -14,9 +14,8 @@ from ge_api.services.score_state import scores_state
 
 def _session(*rows: tuple[object, bool, bool]) -> AsyncSession:
     """A session whose one read returns *rows*: (task_id, queued, failed) per task."""
-    # Review (PR 3270), shown invalid: the `task_id = ANY(...)` filter is SQL, and
-    # STA-264 asserts no SQL text, so only a database could pin it; the rows are the
-    # requested tasks', as the query returns them.
+    # The `task_id = ANY(...)` filter is SQL and no test here uses a database, so the
+    # rows are the requested tasks', as the query returns them.
     return cast(AsyncSession, SimpleNamespace(execute=AsyncMock(return_value=rows)))
 
 

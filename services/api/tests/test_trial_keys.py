@@ -37,8 +37,8 @@ def rule(monkeypatch: pytest.MonkeyPatch) -> _Rule:
     return recorder
 
 
-# The delete and insert statements are not asserted: STA-264 rules out SQL text and
-# database rows, so these tests pin which jobs the key rule is asked about.
+# The delete and insert statements are not asserted: they are SQL, and no test here
+# uses a database, so these tests pin which jobs the key rule is asked about.
 def _session(*reads: list[UUID]) -> AsyncSession:
     """A session whose successive `scalars` reads answer *reads*, then fail."""
     return cast(

@@ -488,7 +488,7 @@ def _criterion(trial: Trial, criterion_id: str) -> TrialCriterionResult:
 
 
 # The queues follow the order `load_trial_detail` reads in. Keying each read on its SQL
-# would assert statement text, which STA-264 rules out, so a reordered read fails here.
+# would assert statement text, which no test here does, so a reordered read fails here.
 def _detail_session(
     trial: Trial,
     *,
