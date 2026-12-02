@@ -33,6 +33,8 @@ OWNER = ("benchmark", BENCHMARK)
 FAMILY = ("org", "task")
 #: A second family of the same owner.
 SIBLING = ("org", "sibling")
+#: A benchmark that holds only SIBLING, beside OWNER holding only FAMILY.
+SIBLING_OWNER = ("benchmark", uuid4())
 POOL = str(uuid4())
 
 
@@ -356,12 +358,18 @@ async def test_a_closed_runs_marked_owners_get_their_totals(monkeypatch):
 
 def _skipping(monkeypatch) -> AsyncMock:
     """Stub every step of a skip but the totals call, which it returns; marking the
-    skipped families' boards names OWNER."""
+    skipped families' boards names OWNER, holding FAMILY, and SIBLING_OWNER, SIBLING."""
     monkeypatch.setattr(score_projection, "_dequeue", AsyncMock())
     monkeypatch.setattr(completed_rounds, "mark_round_registry", AsyncMock())
-    monkeypatch.setattr(
-        analyze_stats, "mark_family_boards", AsyncMock(return_value=[OWNER])
-    )
+
+    async def marked(session, families, families_of=None, **options):
+        """Return the two owners, and their held families when asked for them."""
+        held = {OWNER: {FAMILY}, SIBLING_OWNER: {SIBLING}}
+        if families_of is not None:
+            families_of.update(held)
+        return list(held)
+
+    monkeypatch.setattr(analyze_stats, "mark_family_boards", marked)
     monkeypatch.setattr(analyze_rebuild, "request_rebuilds", Mock())
     monkeypatch.setattr(campaign_cells, "follow_queued_jobs", AsyncMock())
     stored = AsyncMock()
@@ -369,9 +377,53 @@ def _skipping(monkeypatch) -> AsyncMock:
     return stored
 
 
+async def test_marking_names_each_returned_owners_own_families(monkeypatch):
+    """`families_of` gets each owner the mark returns, with only the families it holds,
+    so a skip rewrites no owner's totals for another owner's families."""
+    marked_owner, unmarked = uuid4(), uuid4()
+
+    async def holdings(session, families, board_owner_id=None):
+        """Each owner holds one of the two families."""
+        return {marked_owner: {FAMILY}, unmarked: {SIBLING}}
+
+    async def affected(session, holders, families):
+        """Only the first owner has a board the change makes stale."""
+        return {marked_owner: [uuid4()]}
+
+    kind = analyze_stats.BoardOwner(
+        "third", holdings, affected, None, (), "owner_id", "owner_id"
+    )
+    monkeypatch.setattr(analyze_stats, "BOARD_OWNERS", (kind,))
+    monkeypatch.setattr(
+        analyze_stats, "with_returned_parents", AsyncMock(side_effect=lambda s, f: f)
+    )
+    monkeypatch.setattr(analyze_stats, "lock_owners", AsyncMock())
+    monkeypatch.setattr(
+        analyze_stats, "mark_model_settings_of", AsyncMock(return_value=set())
+    )
+    monkeypatch.setattr(analyze_stats, "mark_boards", AsyncMock())
+    monkeypatch.setattr(analyze_stats, "_rounds_owners", AsyncMock(return_value=set()))
+    held: dict = {}
+    owners = await analyze_stats.mark_family_boards(
+        SimpleNamespace(), {FAMILY, SIBLING}, families_of=held
+    )
+    assert owners == [("third", marked_owner)]
+    assert held == {("third", marked_owner): {FAMILY}}
+
+
+def _rewrites(stored: AsyncMock) -> set[tuple]:
+    """Each (owner, its families) pair the totals calls rewrote, one owner a call."""
+    pairs = set()
+    for args in stored.await_args_list:
+        _, families, owners = args.args
+        assert len(owners) == 1
+        pairs.add((owners[0], tuple(sorted(families))))
+    return pairs
+
+
 async def test_the_families_the_drain_skips_rewrite_their_owners_totals(monkeypatch):
     """A family whose last trial was removed has nothing to score, so the drain skips
-    it; one totals call rewrites every skipped family, reading each owner once."""
+    it; each owner's totals call rewrites only the skipped families it holds."""
     stored = _skipping(monkeypatch)
 
     async def isolated(session, work):
@@ -382,14 +434,14 @@ async def test_the_families_the_drain_skips_rewrite_their_owners_totals(monkeypa
     session = SimpleNamespace()
     skipped = {FAMILY: [1], SIBLING: [2]}
     assert await score_projection._mark_skipped(session, skipped) == 0
-    stored.assert_awaited_once_with(session, {FAMILY, SIBLING}, [OWNER])
+    assert _rewrites(stored) == {(OWNER, (FAMILY,)), (SIBLING_OWNER, (SIBLING,))}
 
 
 async def test_the_families_the_start_pass_skips_rewrite_their_owners_totals(
     monkeypatch,
 ):
-    """The start pass's own skip dequeues such families too, and rewrites their owners'
-    totals in one call, as the drain's skip does."""
+    """The start pass's own skip dequeues such families too, and rewrites each owner's
+    totals over only the families it holds, as the drain's skip does."""
     stored = _skipping(monkeypatch)
     monkeypatch.setattr(
         score_projection,
@@ -402,7 +454,7 @@ async def test_the_families_the_start_pass_skips_rewrite_their_owners_totals(
         for i, (org, name) in enumerate((FAMILY, SIBLING))
     ]
     assert await score_projection.skip_unscored(session, queued) == []
-    stored.assert_awaited_once_with(session, {FAMILY, SIBLING}, [OWNER])
+    assert _rewrites(stored) == {(OWNER, (FAMILY,)), (SIBLING_OWNER, (SIBLING,))}
 
 
 async def test_the_drain_laps_its_totals_apart_from_its_marks(monkeypatch):

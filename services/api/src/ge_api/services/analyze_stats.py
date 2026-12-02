@@ -3448,6 +3448,7 @@ async def mark_family_boards(
     changes: Sequence[tuple[str, str, Iterable[str]]] = (),
     jobs: Iterable[UUID] | None = None,
     held_only: bool = False,
+    families_of: dict[tuple[str, UUID], set[Family]] | None = None,
 ) -> list[tuple[str, UUID]]:
     """Mark the boards of these families or a returned fork's parent (a score mark with
     *changes*) that may count *jobs*, only held ones if *held_only*; returns owners."""
@@ -3532,11 +3533,11 @@ async def mark_family_boards(
         }
         with drain_board_lap("mark_select"):
             rounds = await _rounds_owners(session, idle, held_only)
-        owners += [
-            (kind.kind, o)
-            for o in holders
-            if boards.get(o) or o in models or o in rounds
-        ]
+        found = [o for o in holders if boards.get(o) or o in models or o in rounds]
+        owners += [(kind.kind, o) for o in found]
+        # Each returned owner's families from this locked read, for per-owner totals.
+        if families_of is not None:
+            families_of.update(((kind.kind, o), holders[o]) for o in found)
     return owners
 
 

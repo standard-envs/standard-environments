@@ -482,8 +482,9 @@ async def stored_leaderboard_page(
         if await _build_pending(session, AnalyzeGroupStats, rows, owed=built):
             return building("missing")
         # Review finding (#3168, a run ending between these reads 404s) does not hold: a
-        # build that stores the page between them has cleared its mark and is served
-        # here; otherwise the partition was missing while no build was owed.
+        # build storing the page between them cleared its mark and is served here, else
+        # the partition was missing while no build was owed; a third read only moves
+        # that moment, since the run can end after any recheck.
         found = await _flagged_row(session, AnalyzeGroupStats, selection)
         if found is None:
             # The owner's build cannot store what only the viewer's own runs add.

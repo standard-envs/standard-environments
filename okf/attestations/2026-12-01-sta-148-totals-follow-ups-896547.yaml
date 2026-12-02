@@ -32,3 +32,10 @@
   status: pass
   method: "Read the totals paragraph's hard-delete sentences against benchmark_deletion.delete_benchmark (_drop_totals in the benchmark's commit, then lock_owners and _drop_totals again after it) and against the drain's lock order (mark_family_boards takes owner locks before store_task_totals). Did not re-read the rest of the note this round."
   details: "#3168 round 2: a benchmark's hard delete takes the owner lock after its commit and removes its totals again, so a drain that held the lock across the delete leaves no rows."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent1/sta-148-totals-follow-ups"
+  at: "2026-12-02T02:05:22.461638Z"
+  kind: reread
+  status: pass
+  method: "Read the totals paragraph's skip-path sentence against score_projection.skip_unscored and _mark_skipped (one store_task_totals call per owner in families_of) and analyze_stats.mark_family_boards (families_of filled from the locked holdings read for each returned owner). Did not re-read the rest of the note this round."
+  details: "#3168 round 4: the skip paths rewrite each returned owner's totals over only the skipped families it holds, not every family for every owner."

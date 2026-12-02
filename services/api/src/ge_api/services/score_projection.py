@@ -1080,10 +1080,12 @@ async def skip_unscored(
             # Review (#1830, pass these rows' jobs) does not hold: `unscored_families`
             # takes only families whose rows are all job-less task changes and that hold
             # no trial or job, so no account's run is behind this family-wide mark.
-            if owners := await mark_family_boards(session, skipped):
+            held: dict[tuple[str, UUID], set[tuple[str, str]]] = {}
+            if owners := await mark_family_boards(session, skipped, families_of=held):
                 request_rebuilds(session, owners, cause="score_data")
             # A family whose last trial went keeps no totals; a fork's parent refills.
-            await store_task_totals(session, skipped, owners)
+            for owner, families in held.items():
+                await store_task_totals(session, families, [owner])
             # As the drain does, the skipped task changes follow their carried tiles.
             await follow_queued_jobs(session, (), families=skipped)
     except LockOrderError:
@@ -1526,10 +1528,12 @@ async def _mark_skipped(
         # Review (#1830, pass these rows' jobs) does not hold: `unscored_families` takes
         # only families whose rows are all job-less task changes and that hold no trial
         # or job, so no account's run is behind this family-wide mark.
-        if owners := await mark_family_boards(session, set(skipped)):
+        held: dict[tuple[str, UUID], set[tuple[str, str]]] = {}
+        if owners := await mark_family_boards(session, set(skipped), families_of=held):
             request_rebuilds(session, owners, cause="score_data")
         # A family whose last trial went keeps no totals; a fork's parent refills.
-        await store_task_totals(session, set(skipped), owners)
+        for owner, families in held.items():
+            await store_task_totals(session, families, [owner])
 
     error = await _isolated(session, work)
     if error is not None:

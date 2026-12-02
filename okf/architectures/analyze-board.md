@@ -917,8 +917,10 @@ delete before inserting each family again. Rows are keyed by the slot's
 family, as the boards count a fork's round in its parent's slot. The drain line times this
 step as `totals_ms`, which `marks_ms` leaves out. A
 benchmark or owner gone since leaves no rows. Since STA-148 (2026-12-01) the drain's skip paths
-(`score_projection.skip_unscored`, `_mark_skipped`) rewrite the same rows in one call for all
-the families they skip, so a family whose last trial went keeps none, and a benchmark's hard delete
+(`score_projection.skip_unscored`, `_mark_skipped`) rewrite the same rows, one call per owner
+the board mark returns, over only the skipped families that owner holds (`mark_family_boards`
+fills `families_of` from its locked holdings read), so a family whose last trial went keeps
+none, and a benchmark's hard delete
 (`benchmark_deletion.delete_benchmark`) removes its rows in the commit that removes the
 benchmark, since the table keeps no foreign key to either owner kind. It then takes the
 benchmark's owner lock and removes them again: a drain that held that lock across the delete
