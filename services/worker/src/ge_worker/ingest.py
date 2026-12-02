@@ -22,6 +22,7 @@ from ge_api.services.results import (
     ingest_job_result,
     ingest_trial_result,
     read_trial_results,
+    record_job_spend_without_result,
 )
 
 __all__ = [
@@ -29,4 +30,5 @@ __all__ = [
     "ingest_job_result",
     "ingest_trial_result",
     "read_trial_results",
+    "record_job_spend_without_result",
 ]

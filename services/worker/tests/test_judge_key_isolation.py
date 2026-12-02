@@ -3,14 +3,16 @@ the verifier gets a judge-only key of its own. Mocked, no database."""
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
 
 import pytest
 from gateway_route_stubs import GatewayRouteLifecycleStubs
+from sqlalchemy.dialects import postgresql
 
 import ge_worker.service as worker_service
 from ge_api.db.tables import JobGatewayRoute, PluginRunGatewayRoute
@@ -113,17 +115,15 @@ def _route(
 
 
 def _job(
-    route: JobGatewayRoute, judge_credential: UUID | None = None
+    route: JobGatewayRoute, *, judge_binding: UUID | None = None
 ) -> SimpleNamespace:
-    """The job row fields the gateway paths read, with its JUDGE binding if any."""
+    """The job row fields the gateway paths read."""
     return SimpleNamespace(
         job_id=route.job_id,
         submitted_by="dev-contributor",
         environment="docker",
         gateway_route=route,
-        credential_for=lambda role: (
-            judge_credential if role is CredentialRole.JUDGE else None
-        ),
+        credential_for=Mock(return_value=judge_binding),
     )
 
 
@@ -443,10 +443,14 @@ async def test_ingest_reads_the_judge_spend_on_the_judge_only_key() -> None:
     route = _route(gateway, job_id, judge_token_id=f"token-{judge_id}")
     session = _judge_lookup()
 
-    usage = await _service(gateway)._judge_usage(session, _job(route))
+    agent, usage = await _service(gateway)._terminal_usage(session, _job(route))
 
+    assert agent is not None and agent.spend_usd == 1.5
     assert usage is not None and usage.spend_usd == 0.25
-    assert [r.key_alias for r in gateway.read] == [f"ge-job-{judge_id}"]
+    assert {r.key_alias for r in gateway.read} == {
+        f"ge-job-{job_id}",
+        f"ge-job-{judge_id}",
+    }
     session.get.assert_not_awaited()
 
 
@@ -465,96 +469,177 @@ async def test_ingest_reads_an_own_key_judges_spend_on_its_route_key() -> None:
         token_id="token-own",
     )
     session = _judge_lookup(own)
+    job = _job(_route(gateway, job_id, judge_key=False), judge_binding=uuid4())
 
-    usage = await _service(gateway)._judge_usage(
-        session, _job(_route(gateway, job_id, judge_key=False), uuid4())
-    )
+    agent, usage = await _service(gateway)._terminal_usage(session, job)
 
+    assert agent is not None and agent.spend_usd == 1.5
     assert usage is not None and usage.spend_usd == 0.4
-    assert [r.key_alias for r in gateway.read] == [f"ge-job-{own_id}"]
+    assert {r.key_alias for r in gateway.read} == {
+        f"ge-job-{job_id}",
+        f"ge-job-{own_id}",
+    }
+    job.credential_for.assert_called_once_with(CredentialRole.JUDGE)
     session.get.assert_awaited_once_with(PluginRunGatewayRoute, (job_id, JUDGE_ROLE))
 
 
-async def test_a_failed_judge_spend_read_gives_no_reading() -> None:
-    """Usage is evidence, so a spend log that refuses gives None instead of raising."""
-    job_id = uuid4()
-    judge_id = role_route_id(job_id, JUDGE_ROLE)
-    gateway = Meter({}, fails=True)
-    route = _route(gateway, job_id, judge_token_id=f"token-{judge_id}")
+def _terminal_case(
+    gateway: Meter,
+    route: JobGatewayRoute,
+    *,
+    status: RunStatus,
+    missing_result: bool = False,
+) -> tuple[Any, SimpleNamespace, SimpleNamespace, RunHandle]:
+    """Stub terminal dependencies while running the real ingest and commit flow."""
+    job = _launchable(_job(route))
+    job.terminalization_attempts = 0
+    job.max_attempts = 3
+    job.output_dir = None
+    service = _service(gateway)
+    service._services.storage = None
+    service._services.settings.bundle_root = None
+    service._model_catalogs = None
+    service._credential_provenance = AsyncMock(return_value=(None, str, None))
+    service._live_preview_scrubber = AsyncMock(return_value=str)
+    collect = AsyncMock(
+        return_value={}, side_effect=FileNotFoundError if missing_result else None
+    )
+    service._runner_for = Mock(return_value=SimpleNamespace(collect=collect))
+    handle = RunHandle(job_id=job.job_id, status=status)
+    service._promote_graded_agent_errors = AsyncMock(return_value=handle)
+    service._reconcile_model_usage = AsyncMock()
+    service._demote_failed_attempts = AsyncMock(return_value=handle)
+    service._reconcile_terminal_previews = AsyncMock()
+    service._record_provider_metadata = AsyncMock()
+    service._record_retained_evidence_digests = AsyncMock()
+    service._record_terminal_failure = AsyncMock(return_value=handle)
+    service._cleanup_and_ack_terminal = AsyncMock(return_value=handle)
+    service._retry_after_terminal_error = AsyncMock(
+        side_effect=AssertionError("metering failure aborted ingest")
+    )
+    session = SimpleNamespace(
+        get=AsyncMock(return_value=None),
+        scalars=AsyncMock(return_value=[]),
+        execute=AsyncMock(),
+        commit=AsyncMock(),
+    )
+    return service, job, session, handle
 
-    usage = await _service(gateway)._judge_usage(_judge_lookup(), _job(route))
 
-    assert usage is None
-    assert [r.key_alias for r in gateway.read] == [f"ge-job-{judge_id}"]
-
-
-class _IngestReached(Exception):
-    """Stops terminal finish once it hands the run to ingest."""
-
-
-async def test_a_failed_judge_spend_read_still_lets_terminal_ingest_run(
+async def test_a_failed_judge_spend_read_still_lets_ingest_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Terminal ingest keeps the agent's reading when the judge read fails."""
+    """Terminal ingest keeps the agent's usage when the judge spend read fails."""
     job_id = uuid4()
     judge_id = role_route_id(job_id, JUDGE_ROLE)
     gateway = Meter({f"token-{job_id}": 0.25})
     route = _route(gateway, job_id, judge_token_id=f"token-{judge_id}")
-    job = _job(route)
-    job.kind = worker_service.HARBOR_RUN_KIND
-    job.terminalization_attempts, job.max_attempts = 0, 3
-    job.output_dir = job.litellm_key = job.task_id = None
-    service = _service(gateway)
-    service._services.storage = object()
-    service._services.settings.bundle_root = "bundles"
-    service._model_catalogs = None
-    service._credential_provenance = AsyncMock(return_value=(None, None, None))
-    service._live_preview_scrubber = AsyncMock(return_value=None)
-    runner = SimpleNamespace(collect=AsyncMock(return_value={}))
-    service._runner_for = lambda _job: runner
-    service._retry_after_terminal_error = AsyncMock(return_value="retried")
-    ingest = AsyncMock(side_effect=_IngestReached)
-    monkeypatch.setattr(worker_service, "ingest_job_result", ingest)
-    session = SimpleNamespace(
-        get=AsyncMock(return_value=None), scalars=AsyncMock(return_value=[])
+    service, job, session, handle = _terminal_case(
+        gateway, route, status=RunStatus.SUCCEEDED
     )
-    handle = RunHandle(job_id=job_id, status=RunStatus.SUCCEEDED)
+    ingest = AsyncMock()
+    monkeypatch.setattr(worker_service, "ingest_job_result", ingest)
+    monkeypatch.setattr(worker_service, "record_job_serving_providers", AsyncMock())
 
-    assert await service._finish_terminal(session, job, handle, handle) == "retried"
+    assert await service._finish_terminal(session, job, handle, handle) is handle
 
     ingest.assert_awaited_once()
     assert ingest.await_args is not None
     assert ingest.await_args.kwargs["gateway_usage"].spend_usd == 0.25
     assert ingest.await_args.kwargs["judge_usage"] is None
-    assert f"ge-job-{judge_id}" in [r.key_alias for r in gateway.read]
+    assert {r.key_alias for r in gateway.read} == {
+        f"ge-job-{job_id}",
+        f"ge-job-{judge_id}",
+    }
+
+
+@pytest.mark.parametrize("status", [RunStatus.FAILED, RunStatus.CANCELLED])
+async def test_a_terminal_job_missing_its_result_keeps_agent_and_judge_spend(
+    monkeypatch: pytest.MonkeyPatch, status: RunStatus
+) -> None:
+    """A missing aggregate still records both metered costs, with a monotonic upsert."""
+    job_id = uuid4()
+    judge_id = role_route_id(job_id, JUDGE_ROLE)
+    gateway = Meter({f"token-{job_id}": 0.25, f"token-{judge_id}": 0.07})
+    route = _route(gateway, job_id, judge_token_id=f"token-{judge_id}")
+    service, job, session, handle = _terminal_case(
+        gateway, route, status=status, missing_result=True
+    )
+    ingest = AsyncMock()
+    monkeypatch.setattr(worker_service, "ingest_job_result", ingest)
+    monkeypatch.setattr(worker_service, "record_job_serving_providers", AsyncMock())
+
+    assert await service._finish_terminal(session, job, handle, handle) is handle
+
+    ingest.assert_not_awaited()
+    session.execute.assert_awaited_once()
+    session.commit.assert_awaited_once()
+    statement = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    assert statement.params["job_id"] == job_id
+    assert statement.params["cost_usd"] == 0.25
+    assert statement.params["judge_cost_usd"] == 0.07
+    sql = str(statement)
+    assert "ON CONFLICT (job_id) DO UPDATE" in sql
+    assert "greatest(jobs.cost_usd, excluded.cost_usd)" in sql
+    assert "greatest(jobs.judge_cost_usd, excluded.judge_cost_usd)" in sql
+
+
+async def test_terminal_ingest_overlaps_the_agent_and_judge_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both gateway reads start together and arrive at ingest in their own slots."""
+    active = peak = 0
+
+    class ConcurrentMeter(Meter):
+        """Yield once on each read so a concurrently started partner is observable."""
+
+        async def usage(self, route: GatewayRoute) -> GatewayUsage | None:
+            """Count overlapping gateway reads while preserving their values."""
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            try:
+                await asyncio.sleep(0)
+                return await super().usage(route)
+            finally:
+                active -= 1
+
+    job_id = uuid4()
+    judge_id = role_route_id(job_id, JUDGE_ROLE)
+    gateway = ConcurrentMeter({f"token-{job_id}": 0.25, f"token-{judge_id}": 0.07})
+    route = _route(gateway, job_id, judge_token_id=f"token-{judge_id}")
+    service, job, session, handle = _terminal_case(
+        gateway, route, status=RunStatus.SUCCEEDED
+    )
+    ingest = AsyncMock()
+    monkeypatch.setattr(worker_service, "ingest_job_result", ingest)
+    monkeypatch.setattr(worker_service, "record_job_serving_providers", AsyncMock())
+
+    assert await service._finish_terminal(session, job, handle, handle) is handle
+
+    assert peak == 2
+    assert ingest.await_args.kwargs["gateway_usage"].spend_usd == 0.25
+    assert ingest.await_args.kwargs["judge_usage"].spend_usd == 0.07
 
 
 async def test_a_job_with_no_minted_judge_key_reads_no_judge_spend() -> None:
     """A shared-key route, or one an older worker launched, has no judge key to read."""
-    gateway = Meter({})
-    shared = _route(gateway, uuid4(), judge_key=False)
-    older_worker = _route(gateway, uuid4())
+    shared_id, older_id = uuid4(), uuid4()
+    gateway = Meter({f"token-{shared_id}": 0.25, f"token-{older_id}": 0.45})
+    shared = _route(gateway, shared_id, judge_key=False)
+    older_worker = _route(gateway, older_id)
 
-    assert await _service(gateway)._judge_usage(_judge_lookup(), _job(shared)) is None
-    assert (
-        await _service(gateway)._judge_usage(_judge_lookup(), _job(older_worker))
-        is None
-    )
-    assert gateway.read == []
-
-
-async def test_a_job_with_no_judge_binding_never_reads_an_own_key_judge_route() -> None:
-    """STA-180 #2: an own-key judge route is frozen only from the job's JUDGE binding,
-    so a job without one skips the route lookup."""
-    gateway = Meter({})
     session = _judge_lookup()
-
-    usage = await _service(gateway)._judge_usage(
-        session, _job(_route(gateway, uuid4(), judge_key=False))
-    )
-
-    assert usage is None
+    service = _service(gateway)
+    for route, expected in [(shared, 0.25), (older_worker, 0.45)]:
+        agent, judge = await service._terminal_usage(session, _job(route))
+        assert agent is not None and agent.spend_usd == expected
+        assert judge is None
     session.get.assert_not_awaited()
+    assert {r.key_alias for r in gateway.read} == {
+        f"ge-job-{shared_id}",
+        f"ge-job-{older_id}",
+    }
 
 
 async def test_a_partial_release_is_finished_by_the_next_release() -> None:

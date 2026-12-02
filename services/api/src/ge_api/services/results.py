@@ -3448,6 +3448,32 @@ def _judge_cost_values(
     return {"judge_cost_usd": max(usage.spend_usd, previous or 0.0)}
 
 
+async def record_job_spend_without_result(
+    session: AsyncSession,
+    job_id: UUID,
+    gateway_usage: GatewayUsage | None,
+    judge_usage: GatewayUsage | None,
+) -> None:
+    """Retain each metered cost for a terminal job whose result is missing."""
+    costs = _judge_cost_values(judge_usage)
+    if gateway_usage is not None and gateway_usage.requests > 0:
+        costs["cost_usd"] = gateway_usage.spend_usd
+    if not costs:
+        return
+    statement = pg_insert(Job).values(job_id=job_id, **costs)
+    await session.execute(
+        statement.on_conflict_do_update(
+            index_elements=[Job.job_id],
+            set_={
+                column: sa.func.greatest(
+                    Job.__table__.c[column], statement.excluded[column]
+                )
+                for column in costs
+            },
+        )
+    )
+
+
 def _gateway_metered_cost(
     usage: GatewayUsage | None, n_trials: int
 ) -> tuple[float | None, CostMeasurementSource | None]:

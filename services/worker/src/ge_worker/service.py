@@ -393,7 +393,11 @@ from ge_worker.image_build import (
     process_image_build,
     recover_terminal_image_build_progress,
 )
-from ge_worker.ingest import IngestSummary, ingest_job_result
+from ge_worker.ingest import (
+    IngestSummary,
+    ingest_job_result,
+    record_job_spend_without_result,
+)
 from ge_worker.judge_inspection import task_default_judge_for
 from ge_worker.local_supervisors import (
     adopt_and_mark_exited_supervisors,
@@ -1603,28 +1607,23 @@ class JobService:
             .execution_options(synchronize_session=False)
         )
 
-    async def _gateway_usage(self, job: JobSubmission) -> GatewayUsage | None:
-        """What the gateway logged for this job's key; None never blocks ingest."""
-        row = job.gateway_route
-        return await self._key_usage(
-            job, None if row is None else self._gateway_route(row)
-        )
-
-    async def _judge_usage(
+    async def _terminal_usage(
         self, session: AsyncSession, job: JobSubmission
-    ) -> GatewayUsage | None:
-        """What the gateway logged for the job's STA-101 judge-only key or its own-key
-        judge's route key; ingest keeps it out of the agent's cost (TM-26)."""
+    ) -> tuple[GatewayUsage | None, GatewayUsage | None]:
+        """Resolve both keys, then read their separate spend logs concurrently."""
         row = job.gateway_route
-        key = None if row is None else self._judge_key_route(row)
-        if key is None and job.credential_for(CredentialRole.JUDGE) is not None:
-            # Review finding shown invalid: only the launch's freeze_judge_route keys a
-            # route (job_id, "judge"), from the JUDGE binding, which outlives it (the
-            # route's credential FK restricts deletes); plugin runs key theirs by
-            # analysis id. So a job without that binding has no such route.
+        agent_key = None if row is None else self._gateway_route(row)
+        judge_key = None if row is None else self._judge_key_route(row)
+        if judge_key is None and job.credential_for(CredentialRole.JUDGE) is not None:
+            # Review finding shown invalid: only freeze_judge_route keys a route
+            # (job_id, "judge"), from the JUDGE binding. Its FK restricts deletes.
+            # Plugin routes key theirs by analysis id.
             own = await session.get(PluginRunGatewayRoute, (job.job_id, JUDGE_ROLE))
-            key = None if own is None else plugin_gateway_route(own)
-        return await self._key_usage(job, key)
+            judge_key = None if own is None else plugin_gateway_route(own)
+        agent_usage, judge_usage = await asyncio.gather(
+            self._key_usage(job, agent_key), self._key_usage(job, judge_key)
+        )
+        return agent_usage, judge_usage
 
     async def _key_usage(
         self, job: JobSubmission, key: GatewayRoute | None
@@ -5066,16 +5065,12 @@ class JobService:
             )
 
         gateway_usage: GatewayUsage | None = None
+        judge_usage: GatewayUsage | None = None
         output_dir: str | ManifestPath | None = None
         try:
             runner = self._runner_for(job)
-            # This read is one shot. Spend rows land from an async callback,
-            # and retrying a short read would poll with no completion signal.
-            gateway_usage = await self._gateway_usage(job)
-            # Review finding shown invalid: only the gateway read (`_key_usage`) may
-            # fail quietly; a failed route-row read aborts this transaction, so the
-            # ingest reads below would fail on it either way.
-            judge_usage = await self._judge_usage(session, job)
+            # Each key is read once. The spend log has no completion event for a retry.
+            gateway_usage, judge_usage = await self._terminal_usage(session, job)
             result = await runner.collect(handle)
             # SN-U11: a remote lane's output is read from its shipped manifests.
             output_dir = job.output_dir
@@ -5137,6 +5132,9 @@ class JobService:
                 await self._commit_serving_providers(job.job_id, gateway_usage)
                 error = f"harbor reported success but wrote no result: {exc}"
                 return await self._retry_after_terminal_error(session, job, error)
+            await record_job_spend_without_result(
+                session, job.job_id, gateway_usage, judge_usage
+            )
             await record_job_serving_providers(session, job.job_id, gateway_usage)
         except Exception as exc:  # noqa: BLE001
             if not is_schema_programming_error(exc):

@@ -351,13 +351,16 @@ agent key drops its token (`_forget_agent_token_without_judge_key`), so the rela
 both again under that lock. It saves the token in `judge_token_id` and passes the key to
 the verifier as `judge_gateway_runtime`. Ingest reads that key's logged spend, or an own-key
 judge's route key's (below), and stores it in `jobs.judge_cost_usd`, never in the agent's
-`cost_usd` (`_judge_usage`, `_judge_cost_values`). The worker looks up an own-key judge
-route only when the job has a JUDGE binding and no gateway judge key. A failed read
+`cost_usd` (`_terminal_usage`, `_judge_cost_values`). The worker looks up an own-key judge
+route only when the job has a JUDGE binding and no gateway judge key. Route lookup
+completes before the agent and judge reads overlap. A failed read
 leaves the cost unset on first ingest and keeps the stored value on re-ingest.
 Ingest proceeds in both cases. A re-ingest that reads less also keeps the stored value,
 as `cost_usd` does. A matching
 receipt's replay keeps the agent's costs but still takes a larger judge reading
-(`_receipt_replay_outcome`). The automatic retry's spend
+(`_receipt_replay_outcome`). If a failed or cancelled job has no Harbor result,
+terminalization still saves each available metered cost. A retry of that write keeps
+the higher value for each key. The automatic retry's spend
 ceiling counts it only for a judge the platform pays for. While the judge has this key, a
 job with an agent `cost_usd` counts at least the judge share the launch budgeted
 (`job_submissions.judge_estimated_usd`, `run-submission.md`). A retry with no agent

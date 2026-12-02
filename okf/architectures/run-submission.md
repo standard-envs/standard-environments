@@ -1609,6 +1609,9 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   `judge_cost_usd`, since that estimate holds a share of unknown size. Other
   submit paths store no share, but the sum reads only jobs with a run-group execution
   row, which only `submit_task_job` and the three retry builders write.
+  A failed or cancelled job without a Harbor result can still contribute metered
+  gateway spend. Terminalization saves agent and judge costs separately and keeps
+  the higher value for each key if the job already has a spend row.
   A CheaperInference judge's calls therefore count against the ceiling on every lane,
   since the worker's terminal ingest records them; only a shared-key judge on a job with
   no recorded cost source stays out. `judge_cost_usd` also records a
