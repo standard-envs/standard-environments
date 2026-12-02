@@ -12,7 +12,7 @@ vi.mock("@/lib/zero-reads", () => ({
   useZeroReadClient: () => fakes.zero,
   zeroReadQueries: {leaderboards: {evidence: (args: unknown) => args}},
 }));
-vi.mock("@/data/custom-benchmarks-client", async (importOriginal) => ({...await importOriginal<typeof import("@/data/custom-benchmarks-client")>(), fetchCustomBenchmarkJson: fakes.read}));
+vi.mock("@/data/custom-benchmarks-client", /** Keep the module's other exports; only the fetch fake is replaced. */ async (importOriginal) => ({...await importOriginal<typeof import("@/data/custom-benchmarks-client")>(), fetchCustomBenchmarkJson: fakes.read}));
 afterEach(() => {cleanup(); fakes.zero = undefined; fakes.read.mockReset();});
 
 /** Open Details once and wait for the browser's toggle event. */
