@@ -390,10 +390,21 @@ def test_too_many_match_cells_are_refused() -> None:
     agents = [{"name": "codex", "model_name": "gpt-6-luna"} for _ in range(1000)]
     width = MAX_AGGREGATION_CELLS // 1000 + 1
     rows = [_row(job_config={"agents": agents}, trial_id=uuid4()) for _ in range(width)]
-    # groupby keeps one batch only when the run and job stay the same.
-    for row in rows:
-        row["run_id"] = rows[0]["run_id"]
-        row["job_id"] = rows[0]["job_id"]
+    # One job has one task. groupby keeps one batch when the run and job match.
+    for row in rows[1:]:
+        for key in (
+            "run_id",
+            "created_at",
+            "job_id",
+            "status",
+            "task_id",
+            "task_org",
+            "task_name",
+            "task_version",
+            "job_task_digest",
+            "job_config",
+        ):
+            row[key] = rows[0][key]
     with pytest.raises(LeaderboardCapacityExceeded):
         _execution_choices(_as_rows(rows))
 

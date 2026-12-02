@@ -984,6 +984,20 @@ async def test_an_aggregate_that_disagrees_with_the_criteria_is_refused() -> Non
         )
 
 
+async def test_a_not_applicable_criterion_still_passes() -> None:
+    """not_applicable scores as a pass, so the check still passes."""
+    quality = _check(wrapper_digest=DIGEST)
+    trial = _trial(quality)
+    criteria = _criteria(trial.trial_id)
+    criteria[0].raw = "not_applicable"
+    found, passed = await _quality_evidence(
+        _session(batches=[[trial], _rewards(trial.trial_id, 1.0), criteria]),
+        quality,
+    )
+    assert found.trial_id == trial.trial_id
+    assert passed is True
+
+
 async def test_all_passing_criteria_are_a_pass() -> None:
     """A complete scored pass returns that trial and a passing check."""
     quality = _check(wrapper_digest=DIGEST)
