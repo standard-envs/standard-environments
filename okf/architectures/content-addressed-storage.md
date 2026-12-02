@@ -31,8 +31,7 @@ depends_on:
   - "okf/adrs/adr-0002-content-addressed-task-store.md"
 implements:
   - "okf/adrs/adr-0002-content-addressed-task-store.md"
-supersedes:
-  - "okf/adrs/adr-0002-content-addressed-task-store.md"
+supersedes: []
 ---
 
 # Content-Addressed Storage Architecture

@@ -28,8 +28,7 @@ related:
   - "okf/runbooks/worker-loop.md"
 depends_on: []
 implements: []
-supersedes:
-  - "okf/research/sandbox-providers-and-byok.md"
+supersedes: []
 ---
 
 # ADR-0005: Temporal Workflow Engine for Long-Running Operations

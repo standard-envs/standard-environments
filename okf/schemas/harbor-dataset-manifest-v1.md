@@ -29,8 +29,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
   - "okf/adrs/adr-0002-content-addressed-task-store.md"
-supersedes:
-  - "okf/adrs/adr-0002-content-addressed-task-store.md"
+supersedes: []
 covers:
   - "services/api/src/ge_api/services/harbor_dataset_import_sparse.py"
   # Deleted with docs/ (2026-10-03); kept so a change at this path still maps here.
