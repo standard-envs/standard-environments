@@ -187,6 +187,9 @@ def _evaluated(path: Path, text: str) -> Iterator[tuple[int, str, bool]]:
             source = json.loads(string)
         except ValueError:
             continue
+        # Keys are scanned too. A review asked to skip them, but Terraform evaluates an
+        # expression object's keys as templates: a local keyed `${file("x")}` makes
+        # `terraform plan` read x (the refused-read test's `json-key` case).
         within = keys
         if is_key and keys and keys[-1] is not None:
             keys[-1] = source
