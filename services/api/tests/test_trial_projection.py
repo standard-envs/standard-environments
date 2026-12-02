@@ -1,0 +1,655 @@
+"""What a viewer reads of a trial: the owner's view, the public view, the detail."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any, cast
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import (
+    JobSubmission,
+    RunGroup,
+    Task,
+    Trial,
+    TrialCriterionResult,
+    TrialReward,
+)
+from ge_api.schemas import HumanPreferenceRead, TrialLatestVersionRerunRead
+from ge_api.services import trial_projection as projection
+from ge_api.services.evaluation_config import UnrecordedReason
+from ge_api.services.trace_metrics import EXTRACTOR_VERSION, source_revision
+from ge_core.harbor.attempt_outcome import (
+    AGENT_ENVIRONMENT_ERROR,
+    ATTEMPT_FAILURE_KEY,
+    ATTEMPT_OUTCOME_KEY,
+    NO_ANSWER,
+    REFUSAL,
+    SCORE_REASON_KEY,
+    AttemptFailure,
+)
+from ge_core.models.market import CredentialSource
+from ge_core.models.trial import RewardStatus
+from ge_core.ports.identity import Principal, Role
+
+OWNER = Principal(user_id="owner", role=Role.CONTRIBUTOR)
+STRANGER = Principal(user_id="stranger", role=Role.CONTRIBUTOR)
+ADMIN = Principal(user_id="admin", role=Role.ADMIN)
+FINISHED = datetime(2026, 12, 1, tzinfo=UTC)
+FAILURE = AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, "sandbox exited", False)
+
+
+class _Result(list[Any]):
+    """An `execute` result: iterable, with `.one_or_none()` as SQLAlchemy has."""
+
+    def one_or_none(self) -> Any:
+        """The one row, or None."""
+        return self[0] if self else None
+
+
+def _trial(**fields: Any) -> Trial:
+    """A transient trial row shaped as ingest writes it, owned by `OWNER`."""
+    return Trial(
+        **{
+            "trial_id": uuid4(),
+            "job_id": uuid4(),
+            "trial_name": "task__abc",
+            "trial_uri": "file:///Users/op/jobs/task__abc",
+            "task_id": None,
+            "task_name": "task",
+            "agent_name": "codex",
+            "model_name": "gpt-6",
+            "credential_source": CredentialSource.UNKNOWN,
+            "submitted_by": OWNER.user_id,
+            "owner_only": False,
+            "finished_at": FINISHED,
+            "harbor_payload": {"agent_result": {"n_output_tokens": 3}},
+            "evaluation_config_digest": None,
+            "evaluation_config_unrecorded": UnrecordedReason.NO_MODEL_INFO,
+            **fields,
+        }
+    )
+
+
+def _session(
+    *,
+    scalar: tuple[Any, ...] = (),
+    scalars: tuple[Any, ...] = (),
+    execute: tuple[Any, ...] = (),
+    get: tuple[Any, ...] = (),
+) -> Any:
+    """A session answering each kind of read from its own queue, in order."""
+    return cast(
+        AsyncSession,
+        SimpleNamespace(
+            scalar=AsyncMock(side_effect=list(scalar)),
+            scalars=AsyncMock(side_effect=list(scalars)),
+            execute=AsyncMock(side_effect=list(execute)),
+            get=AsyncMock(side_effect=list(get)),
+        ),
+    )
+
+
+def test_the_owner_reads_their_trial_with_its_path_and_submitter() -> None:
+    """The submitter sees every field, and the read is not marked redacted."""
+    read = projection.trial_read(_trial(), OWNER, scored=False)
+    assert (read.trial_uri, read.submitted_by, read.redacted) == (
+        "file:///Users/op/jobs/task__abc",
+        "owner",
+        False,
+    )
+
+
+def test_a_stranger_reads_the_trial_without_its_path_or_its_submitter() -> None:
+    """The public read keeps results and drops the operator's path and who ran it."""
+    read = projection.trial_read(_trial(), STRANGER, scored=False)
+    assert (read.trial_uri, read.submitted_by, read.redacted) == (None, None, True)
+    assert (read.trial_name, read.agent_name, read.model_name) == (
+        "task__abc",
+        "codex",
+        "gpt-6",
+    )
+
+
+def test_an_admin_reads_a_shared_trial_in_full_but_not_an_owner_only_one() -> None:
+    """Admin access covers shared trials and excludes a private skill's evidence."""
+    assert projection.trial_read(_trial(), ADMIN, scored=False).redacted is False
+    assert (
+        projection.trial_read(_trial(owner_only=True), ADMIN, scored=False).redacted
+        is True
+    )
+
+
+def test_a_failed_attempt_keeps_its_code_for_all_its_message_for_the_owner() -> None:
+    """A stranger sees the failure's phase and code, never its message."""
+    payload = {ATTEMPT_OUTCOME_KEY: "failed", ATTEMPT_FAILURE_KEY: FAILURE.projection()}
+    owner = projection.trial_read(_trial(harbor_payload=payload), OWNER, scored=False)
+    stranger = projection.trial_read(
+        _trial(harbor_payload=payload), STRANGER, scored=False
+    )
+    assert owner.attempt_failure is not None
+    assert owner.attempt_failure.message == "sandbox exited"
+    assert stranger.attempt_failure is not None
+    assert (stranger.attempt_failure.phase, stranger.attempt_failure.code) == (
+        "agent",
+        AGENT_ENVIRONMENT_ERROR,
+    )
+    assert stranger.attempt_failure.message is None
+    assert (owner.attempt_outcome, stranger.attempt_outcome) == ("failed", "failed")
+
+
+@pytest.mark.parametrize("failure", [None, "boom", {"phase": "nowhere", "code": 7}])
+def test_a_failed_attempt_with_no_usable_failure_record_still_reads_failed(
+    failure: object,
+) -> None:
+    """A missing or malformed failure record leaves the outcome failed and no detail."""
+    payload = {ATTEMPT_OUTCOME_KEY: "failed", ATTEMPT_FAILURE_KEY: failure}
+    for viewer in (OWNER, STRANGER):
+        read = projection.trial_read(
+            _trial(harbor_payload=payload), viewer, scored=False
+        )
+        assert (read.attempt_outcome, read.attempt_failure) == ("failed", None)
+
+
+def test_a_trial_that_did_not_fail_carries_no_failure_whatever_its_payload_holds() -> (
+    None
+):
+    """Only an outcome of failed reads the failure record."""
+    payload = {ATTEMPT_OUTCOME_KEY: "ok", ATTEMPT_FAILURE_KEY: FAILURE.projection()}
+    read = projection.trial_read(_trial(harbor_payload=payload), OWNER, scored=False)
+    assert (read.attempt_outcome, read.attempt_failure) == (None, None)
+
+
+def test_a_no_answer_counts_toward_the_score_only_after_the_agent_worked() -> None:
+    """A no-answer is labelled, and counts only when output tokens were produced."""
+    payload = {SCORE_REASON_KEY: NO_ANSWER}
+    worked = projection.trial_read(
+        _trial(harbor_payload=payload, n_output_tokens=9), OWNER, scored=False
+    )
+    idle = projection.trial_read(
+        _trial(harbor_payload=payload, n_output_tokens=0), OWNER, scored=False
+    )
+    assert (worked.score_reason, worked.no_answer_counts) == ("no_answer", True)
+    assert (idle.score_reason, idle.no_answer_counts) == ("no_answer", False)
+
+
+def test_a_refusal_is_labelled_and_never_counts_as_a_no_answer() -> None:
+    """A refused attempt reads as a refusal with no no-answer count."""
+    read = projection.trial_read(
+        _trial(harbor_payload={SCORE_REASON_KEY: REFUSAL}, n_output_tokens=9),
+        OWNER,
+        scored=False,
+    )
+    assert (read.score_reason, read.no_answer_counts) == ("refusal", False)
+
+
+def test_a_scored_trial_off_the_leaderboards_says_why_and_others_say_nothing() -> None:
+    """Only a counted trial with no recorded evaluation config names its reason."""
+    named = projection.trial_read(_trial(), OWNER, scored=True)
+    recorded = projection.trial_read(
+        _trial(evaluation_config_digest="sha256:aa"), OWNER, scored=True
+    )
+    unscored = projection.trial_read(_trial(), OWNER, scored=False)
+    assert named.leaderboard_unrecorded is not None
+    assert named.leaderboard_unrecorded.reason == "no_model_info"
+    assert named.leaderboard_unrecorded.text == "Harbor recorded no model information."
+    assert recorded.leaderboard_unrecorded is None
+    assert unscored.leaderboard_unrecorded is None
+
+
+def _effort_payload(kwargs: object, **extra: Any) -> dict[str, Any]:
+    """A Harbor payload of a codex run launched with *kwargs*, plus *extra* keys."""
+    return {
+        "agent_info": {"name": "codex"},
+        "config": {"agent": {"kwargs": kwargs}},
+        **extra,
+    }
+
+
+@pytest.mark.parametrize(
+    ("logged", "shown"),
+    [
+        (["high"], "high"),
+        (["low", "high"], "Mixed (high, low)"),
+        ([], "default effort"),
+        (None, "default effort"),
+        ("high", "default effort"),
+    ],
+)
+def test_a_run_that_left_its_effort_to_the_provider_shows_the_levels_its_logs_state(
+    logged: object, shown: str
+) -> None:
+    """A provider-default request shows what the retained logs ran at, never a guess."""
+    extra = {} if logged is None else {"_ge_reasoning_efforts": logged}
+    read = projection.trial_read(
+        _trial(harbor_payload=_effort_payload(None, **extra)), OWNER, scored=False
+    )
+    assert (read.reasoning_effort, read.effective_reasoning_effort) == (
+        "provider_default",
+        shown,
+    )
+
+
+def test_an_explicit_effort_is_shown_as_requested_whatever_the_logs_say() -> None:
+    """A named effort is the effective one; retained log levels do not override it."""
+    payload = _effort_payload(
+        {"reasoning_effort": "high"}, _ge_reasoning_efforts=["low"]
+    )
+    read = projection.trial_read(_trial(harbor_payload=payload), OWNER, scored=False)
+    assert (read.reasoning_effort, read.effective_reasoning_effort) == ("high", "high")
+
+
+def test_a_payload_that_names_no_agent_shows_no_effort() -> None:
+    """Without `agent_info` there is no harness to read an effort for."""
+    read = projection.trial_read(_trial(harbor_payload={}), OWNER, scored=False)
+    assert (read.reasoning_effort, read.effective_reasoning_effort) == (None, None)
+
+
+async def test_no_trial_ids_are_looked_up_when_none_are_asked_about() -> None:
+    """An empty list of trials reads nothing and counts nothing."""
+    session = _session()
+    assert await projection.leaderboard_counted_trial_ids(session, []) == set()
+    session.scalars.assert_not_awaited()
+
+
+async def test_a_trial_the_viewer_cannot_see_is_a_404_naming_it() -> None:
+    """A missing and an unauthorized trial answer alike; a visible one is returned."""
+    trial = _trial()
+    with pytest.raises(HTTPException) as refused:
+        await projection.visible_trial(_session(scalar=(None,)), OWNER, trial.trial_id)
+    assert (refused.value.status_code, refused.value.detail) == (
+        404,
+        f"no trial {trial.trial_id}",
+    )
+    found = await projection.visible_trial(
+        _session(scalar=(trial,)), OWNER, trial.trial_id
+    )
+    assert found is trial
+
+
+def _reasoning(trial: Trial, job: JobSubmission, **fields: Any) -> Any:
+    """The metric projection row of *trial*, as the reasoning read selects it."""
+    return SimpleNamespace(
+        **{
+            "source_revision": source_revision(trial, job),
+            "extractor_version": EXTRACTOR_VERSION,
+            "reasoning": {"covered": 3, "eligible": 3, "value": 120},
+            **fields,
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({}, 120),
+        ({"extractor_version": EXTRACTOR_VERSION - 1}, None),
+        ({"source_revision": "old"}, None),
+        ({"reasoning": {"covered": 2, "eligible": 3, "value": 120}}, None),
+        ({"reasoning": {"covered": 3, "eligible": 3, "value": -4}}, None),
+        ({"reasoning": {"covered": 3, "eligible": 3, "value": 1.5}}, None),
+        ({"reasoning": {"covered": 3, "eligible": 3}}, None),
+        ({"reasoning": None}, None),
+    ],
+)
+async def test_reasoning_tokens_are_shown_only_for_a_current_fully_read_projection(
+    fields: dict[str, Any], expected: int | None
+) -> None:
+    """A stale, partial or malformed projection shows no count; a whole one does."""
+    trial = _trial()
+    job = JobSubmission(job_id=trial.job_id, output_dir="gs://out/job")
+    session = _session(execute=(_Result([_reasoning(trial, job, **fields)]),))
+    assert await projection._current_reasoning_tokens(session, trial, job) == expected
+
+
+async def test_a_trial_with_no_metric_projection_shows_no_reasoning_tokens() -> None:
+    """No saved projection row means no count."""
+    trial = _trial()
+    job = JobSubmission(job_id=trial.job_id)
+    assert (
+        await projection._current_reasoning_tokens(
+            _session(execute=(_Result([]),)), trial, job
+        )
+        is None
+    )
+
+
+class _Eligible:
+    """Stands in for the newer-version read and notes who asked."""
+
+    def __init__(self, task_ids: list[UUID]) -> None:
+        """Answer *task_ids* every time."""
+        self.task_ids = task_ids
+        self.asked: list[tuple[RunGroup, Principal]] = []
+
+    async def __call__(
+        self, session: object, group: RunGroup, principal: Principal
+    ) -> list[UUID]:
+        """Note the group and viewer, and answer the newer task ids."""
+        self.asked.append((group, principal))
+        return self.task_ids
+
+
+def _group(**fields: Any) -> RunGroup:
+    """A run group submitted by `OWNER`."""
+    return RunGroup(
+        **{
+            "group_id": uuid4(),
+            "submitted_by": OWNER.user_id,
+            "owner_only": False,
+            **fields,
+        }
+    )
+
+
+def _task(version: int, **fields: Any) -> Task:
+    """A task row of the given *version* in one org and name."""
+    return Task(
+        **{
+            "task_id": uuid4(),
+            "org": "acme",
+            "name": "fix-it",
+            "version": version,
+            **fields,
+        }
+    )
+
+
+@pytest.mark.parametrize("missing", ["job_id", "task_id"])
+async def test_a_trial_with_no_job_or_no_task_is_offered_no_rerun(missing: str) -> None:
+    """Without a job or a task there is no group to rerun, and nothing is read."""
+    root = _trial(**{"task_id": uuid4(), missing: None})
+    session = _session()
+    assert await projection._latest_version_rerun(session, OWNER, root) is None
+    session.scalar.assert_not_awaited()
+
+
+async def test_a_trial_that_ran_in_no_group_is_offered_no_rerun() -> None:
+    """With no attempt execution naming a group, the group is never read."""
+    root = _trial(task_id=uuid4())
+    session = _session(scalar=(None,))
+    assert await projection._latest_version_rerun(session, OWNER, root) is None
+    session.get.assert_not_awaited()
+
+
+@pytest.mark.parametrize("case", ["no group", "no task", "not the viewer's group"])
+async def test_a_rerun_is_offered_only_for_a_group_and_task_the_viewer_may_use(
+    case: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A missing group or task, or another person's group, is offered nothing."""
+    root = _trial(task_id=uuid4())
+    eligible = _Eligible([uuid4()])
+    monkeypatch.setattr(projection, "newer_version_task_ids", eligible)
+    group = None if case == "no group" else _group()
+    task = None if case == "no task" else _task(1)
+    viewer = STRANGER if case == "not the viewer's group" else OWNER
+    session = _session(scalar=(uuid4(),), get=(group, task))
+    assert await projection._latest_version_rerun(session, viewer, root) is None
+    assert eligible.asked == []
+
+
+async def test_no_newer_version_means_no_rerun_offer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no newer task version eligible, nothing is offered or searched."""
+    root = _trial(task_id=uuid4())
+    monkeypatch.setattr(projection, "newer_version_task_ids", _Eligible([]))
+    session = _session(scalar=(uuid4(),), get=(_group(), _task(1)))
+    assert await projection._latest_version_rerun(session, OWNER, root) is None
+    assert session.scalar.await_count == 1
+
+
+async def test_an_eligible_id_that_is_not_a_newer_version_of_this_task_is_not_offered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When no eligible task is a newer version of this one, nothing is offered."""
+    root = _trial(task_id=uuid4())
+    monkeypatch.setattr(projection, "newer_version_task_ids", _Eligible([uuid4()]))
+    session = _session(scalar=(uuid4(), None), get=(_group(), _task(1)))
+    assert await projection._latest_version_rerun(session, OWNER, root) is None
+
+
+async def test_a_newer_version_in_the_trials_own_group_is_offered_as_a_rerun(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The offer names the group and the newer task, with that task's version."""
+    root = _trial(task_id=uuid4())
+    group, newer = _group(), _task(3)
+    eligible = _Eligible([newer.task_id])
+    monkeypatch.setattr(projection, "newer_version_task_ids", eligible)
+    session = _session(scalar=(group.group_id, newer), get=(group, _task(1)))
+    offer = await projection._latest_version_rerun(session, OWNER, root)
+    assert offer == TrialLatestVersionRerunRead(
+        group_id=group.group_id, task_id=newer.task_id, version=3
+    )
+    assert eligible.asked == [(group, OWNER)]
+
+
+def _reward(trial: Trial, dimension: str, value: float) -> TrialReward:
+    """A scored reward row of *trial*."""
+    return TrialReward(
+        trial_id=trial.trial_id,
+        dimension=dimension,
+        value=value,
+        status=RewardStatus.SCORED,
+        error=None,
+        attempts=None,
+        kind=None,
+    )
+
+
+def _criterion(trial: Trial, criterion_id: str) -> TrialCriterionResult:
+    """A scored criterion row of *trial*."""
+    return TrialCriterionResult(
+        trial_id=trial.trial_id,
+        dimension="reward",
+        criterion_id=criterion_id,
+        status=RewardStatus.SCORED,
+    )
+
+
+def _detail_session(
+    trial: Trial,
+    *,
+    job: JobSubmission | None,
+    counted: bool = False,
+    rewards: tuple[TrialReward, ...] = (),
+    criteria: tuple[TrialCriterionResult, ...] = (),
+    solved: bool | None = None,
+    judge_env: tuple[tuple[UUID | None, str, str], ...] = (),
+    reasoning: Any = None,
+) -> Any:
+    """A detail-read session with no grading actions, answering reads in call order."""
+    execute = (
+        (_Result(judge_env), _Result([reasoning] if reasoning else []))
+        if job is not None
+        else (_Result(judge_env),)
+        if trial.job_id is not None
+        else ()
+    )
+    return _session(
+        scalar=(trial, solved),
+        scalars=(list(rewards), [trial.trial_id] if counted else [], list(criteria)),
+        execute=execute,
+        get=(job,) if trial.job_id is not None else (),
+    )
+
+
+async def _detail(session: Any, trial: Trial, viewer: Principal, **options: Any) -> Any:
+    """The detail of *trial* for *viewer*: no grading actions, an empty batch."""
+    return await projection.load_trial_detail(
+        session,
+        viewer,
+        cast(Any, None),
+        trial.trial_id,
+        **{"grading_actions": False, "preferences": {}, **options},
+    )
+
+
+class _Preference:
+    """Stands in for the per-trial preference read and notes what it was asked."""
+
+    def __init__(self, answer: HumanPreferenceRead) -> None:
+        """Answer *answer* every time."""
+        self.answer = answer
+        self.asked: list[tuple[Principal | None, UUID, UUID | None]] = []
+
+    async def __call__(
+        self,
+        session: object,
+        principal: Principal | None,
+        trial_id: UUID,
+        job_id: UUID | None,
+    ) -> HumanPreferenceRead:
+        """Note who asked about which trial and job, and answer."""
+        self.asked.append((principal, trial_id, job_id))
+        return self.answer
+
+
+async def test_a_preference_in_the_callers_batch_is_shown_without_a_read_of_its_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A batched page hands over each trial's preference, so none is read again."""
+    trial = _trial()
+    batched = HumanPreferenceRead(machine_result_role="task_score", decided_count=4)
+    read = _Preference(HumanPreferenceRead(machine_result_role="execution_integrity"))
+    monkeypatch.setattr(projection, "trial_preference", read)
+    job = JobSubmission(job_id=trial.job_id)
+    detail = await _detail(
+        _detail_session(trial, job=job),
+        trial,
+        OWNER,
+        preferences={trial.trial_id: batched},
+    )
+    assert detail.human_preference == batched
+    assert read.asked == []
+
+
+async def test_with_no_batch_the_trials_own_preference_is_read_for_its_job(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A single trial page reads its preference for the viewer, trial and job."""
+    trial = _trial()
+    own = HumanPreferenceRead(machine_result_role="task_score", preferred_count=2)
+    read = _Preference(own)
+    monkeypatch.setattr(projection, "trial_preference", read)
+    job = JobSubmission(job_id=trial.job_id)
+    detail = await _detail(
+        _detail_session(trial, job=job), trial, OWNER, preferences=None
+    )
+    assert detail.human_preference == own
+    assert read.asked == [(OWNER, trial.trial_id, trial.job_id)]
+
+
+async def test_the_owners_detail_has_scores_criteria_judge_payload_analysis() -> None:
+    """The submitter's detail lists rewards, criteria, grade, judge and payload."""
+    trial = _trial()
+    job = JobSubmission(job_id=trial.job_id, output_dir="gs://out/job", purged_at=None)
+    session = _detail_session(
+        trial,
+        job=job,
+        counted=True,
+        rewards=(_reward(trial, "accuracy", 0.4), _reward(trial, "reward", 0.9)),
+        criteria=(_criterion(trial, "a"), _criterion(trial, "b")),
+        solved=True,
+        judge_env=((trial.job_id, "REWARDKIT_JUDGE", "codex"),),
+        reasoning=_reasoning(trial, job),
+    )
+    detail = await _detail(session, trial, OWNER)
+    assert [(r.dimension, r.value) for r in detail.rewards] == [
+        ("accuracy", 0.4),
+        ("reward", 0.9),
+    ]
+    assert [c.criterion_id for c in detail.criterion_results] == ["a", "b"]
+    assert (detail.reward_dimension, detail.reward, detail.solved) == (
+        "reward",
+        0.9,
+        True,
+    )
+    assert detail.judge is not None and detail.judge.backend == "codex"
+    assert detail.n_reasoning_tokens == 120
+    assert (detail.can_analyze, detail.agent_phase_folder) == (True, False)
+    assert detail.harbor_payload == trial.harbor_payload
+    assert detail.leaderboard_unrecorded is not None
+    assert detail.leaderboard_unrecorded.reason == "no_model_info"
+
+
+async def test_a_strangers_detail_is_redacted_with_no_payload_and_no_analysis() -> None:
+    """The public detail keeps the scores, not the payload or the right to analyze."""
+    trial = _trial()
+    job = JobSubmission(job_id=trial.job_id, output_dir="gs://out/job", purged_at=None)
+    session = _detail_session(
+        trial,
+        job=job,
+        rewards=(_reward(trial, "reward", 0.9),),
+        reasoning=_reasoning(trial, job),
+    )
+    detail = await _detail(session, trial, STRANGER)
+    assert (detail.redacted, detail.trial_uri) == (True, None)
+    assert (detail.can_analyze, detail.agent_phase_folder, detail.harbor_payload) == (
+        False,
+        False,
+        {},
+    )
+    assert (detail.reward, detail.n_reasoning_tokens) == (0.9, 120)
+    assert detail.leaderboard_unrecorded is None
+
+
+@pytest.mark.parametrize(
+    ("job_fields", "finished_at", "can_analyze", "payload_shown"),
+    [
+        ({"purged_at": FINISHED}, FINISHED, False, False),
+        ({"output_dir": None}, FINISHED, False, True),
+        ({}, None, False, True),
+    ],
+)
+async def test_a_purged_run_hides_the_payload_and_analysis_needs_a_live_run(
+    job_fields: dict[str, Any],
+    finished_at: datetime | None,
+    can_analyze: bool,
+    payload_shown: bool,
+) -> None:
+    """A purge hides the payload; no output folder or finish time hides the analysis."""
+    trial = _trial(finished_at=finished_at)
+    job = JobSubmission(
+        **{
+            "job_id": trial.job_id,
+            "output_dir": "gs://out/job",
+            "purged_at": None,
+            **job_fields,
+        }
+    )
+    detail = await _detail(_detail_session(trial, job=job), trial, OWNER)
+    assert detail.can_analyze is can_analyze
+    assert (detail.harbor_payload == trial.harbor_payload) is payload_shown
+
+
+async def test_a_trial_with_no_job_has_no_judge_reasoning_tokens_or_analysis() -> None:
+    """With no job row there is no judge, no projection and nothing to analyze."""
+    trial = _trial(job_id=None)
+    detail = await _detail(_detail_session(trial, job=None), trial, OWNER)
+    assert (detail.judge, detail.n_reasoning_tokens, detail.can_analyze) == (
+        None,
+        None,
+        False,
+    )
+    assert detail.harbor_payload == trial.harbor_payload
+
+
+async def test_a_trial_whose_job_row_is_gone_has_no_analysis_but_keeps_its_judge() -> (
+    None
+):
+    """A job row that cannot be loaded gives no projection or analysis, no error."""
+    trial = _trial()
+    session = _detail_session(
+        trial, job=None, judge_env=((trial.job_id, "REWARDKIT_JUDGE", "claude"),)
+    )
+    detail = await _detail(session, trial, OWNER)
+    assert (detail.n_reasoning_tokens, detail.can_analyze) == (None, False)
+    assert detail.judge is not None and detail.judge.backend == "claude"
+    assert detail.harbor_payload == trial.harbor_payload
