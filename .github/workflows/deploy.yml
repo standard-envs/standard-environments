@@ -196,7 +196,10 @@ jobs:
               payload: $payload[0], description: "main VM release"}' > "$RUNNER_TEMP/deployment.json"
           id="$(gh api "repos/${GITHUB_REPOSITORY}/deployments" --input "$RUNNER_TEMP/deployment.json" --jq .id)"
           echo "DEPLOYMENT_ID=$id" >> "$GITHUB_ENV"
-          gh api "repos/${GITHUB_REPOSITORY}/deployments/$id/statuses" -f state=in_progress >/dev/null
+          # Review note (STA-198), finding shown invalid: a status POST rerun after GitHub took
+          # it adds an identical row. last-release.sh reads only the newest status, and no
+          # workflow in this repo listens to deployment_status.
+          scripts/retry_network.sh gh api "repos/${GITHUB_REPOSITORY}/deployments/$id/statuses" -f state=in_progress >/dev/null
 
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         if: env.SUPERSEDED != 'true'
@@ -380,7 +383,7 @@ jobs:
           : > "$pulls_file"
           while read -r sha; do
             [ -n "$sha" ] || continue
-            if ! pulls="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/commits/${sha}/pulls" | jq -c '.[] | select(.merged_at != null) | {number: .number, author: .user.login, body: .body}')"; then
+            if ! pulls="$(scripts/retry_network.sh gh api --paginate "repos/${GITHUB_REPOSITORY}/commits/${sha}/pulls" | jq -c '.[] | select(.merged_at != null) | {number: .number, author: .user.login, body: .body}')"; then
               echo "::warning title=Error group not resolved::the pull request lookup for $sha failed"
               exit 0
             fi
@@ -391,7 +394,7 @@ jobs:
               : > "$edits_file"
               cursor=""
               while :; do
-                if ! page="$(gh api graphql \
+                if ! page="$(scripts/retry_network.sh gh api graphql \
                   -f query='query($owner: String!, $name: String!, $number: Int!, $after: String) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { userContentEdits(first: 100, after: $after) { nodes { editor { login } } pageInfo { hasNextPage endCursor } } } } }' \
                   -f owner="${GITHUB_REPOSITORY%/*}" -f name="${GITHUB_REPOSITORY#*/}" -F number="$number" -f after="$cursor" \
                   --jq '{editors: [.data.repository.pullRequest.userContentEdits.nodes[].editor.login], more: .data.repository.pullRequest.userContentEdits.pageInfo.hasNextPage, cursor: .data.repository.pullRequest.userContentEdits.pageInfo.endCursor}')"; then
@@ -528,7 +531,7 @@ jobs:
         env:
           OUTCOME: ${{ job.status == 'success' && 'success' || 'failure' }}
         run: |
-          gh api "repos/${GITHUB_REPOSITORY}/deployments/${DEPLOYMENT_ID}/statuses" \
+          scripts/retry_network.sh gh api "repos/${GITHUB_REPOSITORY}/deployments/${DEPLOYMENT_ID}/statuses" \
             -f state="$OUTCOME" \
             -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
 
@@ -625,7 +628,7 @@ jobs:
               required_contexts: [], description: "LiteLLM gateway apply"}' \
             | gh api "repos/${GITHUB_REPOSITORY}/deployments" --input - --jq .id)"
           echo "DEPLOYMENT_ID=$id" >> "$GITHUB_ENV"
-          gh api "repos/${GITHUB_REPOSITORY}/deployments/$id/statuses" -f state=in_progress >/dev/null
+          scripts/retry_network.sh gh api "repos/${GITHUB_REPOSITORY}/deployments/$id/statuses" -f state=in_progress >/dev/null
 
       # Beast's own login (the project owner's, as Build images uses); no step here sets another.
       - name: Plan the gateway services and the files they mount
@@ -638,7 +641,7 @@ jobs:
           export GOOGLE_OAUTH_ACCESS_TOKEN TF_DATA_DIR="$RUNNER_TEMP/gateway-terraform"
           project="$(awk -F'"' '/^project_id *=/ {print $2}' "$TF_ROOT"/*.auto.tfvars)"
           test -n "$project"
-          terraform -chdir="$TF_ROOT" init -input=false -backend-config="bucket=${project}-tfstate"
+          scripts/retry_network.sh --stream terraform -chdir="$TF_ROOT" init -input=false -backend-config="bucket=${project}-tfstate"
           # The provider keys (variables.tf) stay what the state holds, so the plan keeps them.
           . scripts/gateway_provider_keys.sh
           targets=()
@@ -647,7 +650,7 @@ jobs:
             targets+=("-target=$service")
             guarded+=(--service "$service")
           done
-          terraform -chdir="$TF_ROOT" plan -input=false -no-color "${targets[@]}" \
+          scripts/retry_network.sh --stream terraform -chdir="$TF_ROOT" plan -input=false -no-color "${targets[@]}" \
             -out="$RUNNER_TEMP/gateway.tfplan"
           # The plan's JSON holds secret values in clear, so it goes only to the two checks.
           terraform -chdir="$TF_ROOT" show -json "$RUNNER_TEMP/gateway.tfplan" \
@@ -684,7 +687,7 @@ jobs:
           OUTCOME: ${{ job.status == 'success' && 'success' || 'failure' }}
         run: |
           rm -f "$RUNNER_TEMP/gateway.tfplan"
-          gh api "repos/${GITHUB_REPOSITORY}/deployments/${DEPLOYMENT_ID}/statuses" \
+          scripts/retry_network.sh gh api "repos/${GITHUB_REPOSITORY}/deployments/${DEPLOYMENT_ID}/statuses" \
             -f state="$OUTCOME" \
             -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
 

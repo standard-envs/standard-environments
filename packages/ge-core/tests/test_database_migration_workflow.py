@@ -118,7 +118,11 @@ def test_the_guard_runs_from_the_workflows_commit_not_the_one_it_judges() -> Non
     (step,) = [s for s in steps if s.get("name") == trusted]
     assert step["with"]["ref"] == "${{ github.workflow_sha }}"
     assert step["with"]["path"] == ".migration-guard"
-    assert step["with"]["sparse-checkout"] == "infra/main-vm/require-migration-head.sh"
+    # The guard calls the retry helper, which a one-file checkout would leave behind.
+    assert step["with"]["sparse-checkout"].split() == [
+        "infra/main-vm/require-migration-head.sh",
+        "scripts/retry_network.sh",
+    ]
     assert names.index(trusted) < names.index(
         "Require main's migrations and successful CI before setup"
     )
@@ -226,6 +230,9 @@ def _decide(
     script = repo / "infra" / "main-vm" / "last-release.sh"
     script.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(LAST_RELEASE, script)
+    helper = repo / "scripts" / "retry_network.sh"
+    helper.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ROOT / "scripts" / "retry_network.sh", helper)
     listed = [{"id": len(runs) - i, "sha": sha} for i, (sha, _) in enumerate(runs)]
     (api / f"{REPO.replace('/', '_')}_deployments.json").write_text(json.dumps(listed))
     for deployment, (_, state) in zip(listed, runs, strict=True):

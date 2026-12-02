@@ -1,0 +1,63 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-198-release-network-retry"
+  at: "2026-12-02T05:01:31.519182Z"
+  kind: reread
+  status: pass
+  method: "Read the new main-vm.md paragraph and the approved-database-migrations.md guard sentence against scripts/retry_network.sh (signatures, pauses 2, 4 and 8 s, warning text), deploy.yml, migrate-database.yml (guard sparse-checkout), terraform_apply_root.sh, gateway_provider_keys.sh and build_hosted_image.py; test_retry_network.py and test_terraform_roots.py pass. The rest of both notes was not re-read."
+  details: "Release network retry (STA-198, 2026-12-02): main-vm.md gains a paragraph on what the retry covers and leaves out, and lists scripts/retry_network.sh as a source; approved-database-migrations.md says the guard checkout carries the helper."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/sta-198-release-network-retry"
+  at: "2026-12-02T05:01:31.519182Z"
+  kind: reread
+  status: pass
+  method: "Read the new main-vm.md paragraph and the approved-database-migrations.md guard sentence against scripts/retry_network.sh (signatures, pauses 2, 4 and 8 s, warning text), deploy.yml, migrate-database.yml (guard sparse-checkout), terraform_apply_root.sh, gateway_provider_keys.sh and build_hosted_image.py; test_retry_network.py and test_terraform_roots.py pass. The rest of both notes was not re-read."
+  details: "Release network retry (STA-198, 2026-12-02): main-vm.md gains a paragraph on what the retry covers and leaves out, and lists scripts/retry_network.sh as a source; approved-database-migrations.md says the guard checkout carries the helper."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "claude/sta-198-release-network-retry"
+  at: "2026-12-02T05:01:33.076202Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for retry_network, network blip, transient, unreachable, name resolution, gh api, terraform init and plan, buildx build and rerun; no passage describes how a release step handles a network failure (live-events.md's rerun_of hits concern run groups). Not re-read otherwise."
+  details: "Named only because deploy.yml, migrate-database.yml or build_hosted_image.py changed; no text change (STA-198)."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-198-release-network-retry"
+  at: "2026-12-02T05:01:33.076202Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for retry_network, network blip, transient, unreachable, name resolution, gh api, terraform init and plan, buildx build and rerun; no passage describes how a release step handles a network failure (live-events.md's rerun_of hits concern run groups). Not re-read otherwise."
+  details: "Named only because deploy.yml, migrate-database.yml or build_hosted_image.py changed; no text change (STA-198)."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-198-release-network-retry"
+  at: "2026-12-02T05:01:33.076202Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for retry_network, network blip, transient, unreachable, name resolution, gh api, terraform init and plan, buildx build and rerun; no passage describes how a release step handles a network failure (live-events.md's rerun_of hits concern run groups). Not re-read otherwise."
+  details: "Named only because deploy.yml, migrate-database.yml or build_hosted_image.py changed; no text change (STA-198)."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/sta-198-release-network-retry"
+  at: "2026-12-02T05:01:33.076202Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for retry_network, network blip, transient, unreachable, name resolution, gh api, terraform init and plan, buildx build and rerun; no passage describes how a release step handles a network failure (live-events.md's rerun_of hits concern run groups). Not re-read otherwise."
+  details: "Named only because deploy.yml, migrate-database.yml or build_hosted_image.py changed; no text change (STA-198)."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/sta-198-release-network-retry"
+  at: "2026-12-02T05:01:33.076202Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for retry_network, network blip, transient, unreachable, name resolution, gh api, terraform init and plan, buildx build and rerun; no passage describes how a release step handles a network failure (live-events.md's rerun_of hits concern run groups). Not re-read otherwise."
+  details: "Named only because deploy.yml, migrate-database.yml or build_hosted_image.py changed; no text change (STA-198)."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "claude/sta-198-release-network-retry"
+  at: "2026-12-02T05:01:33.076202Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for retry_network, network blip, transient, unreachable, name resolution, gh api, terraform init and plan, buildx build and rerun; no passage describes how a release step handles a network failure (live-events.md's rerun_of hits concern run groups). Not re-read otherwise."
+  details: "Named only because deploy.yml, migrate-database.yml or build_hosted_image.py changed; no text change (STA-198)."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-198-release-network-retry"
+  at: "2026-12-02T05:21:54.755024Z"
+  kind: reread
+  status: pass
+  method: "Re-read the rewritten retry paragraph against scripts/retry_network.sh, deploy_decide.py (_gh, the cancel POST's 409 branch), hosted_build_record.py, release_healer.py and its timer (OnUnitActiveSec=5min), build_hosted_image.py (terminal skip), terraform_apply_root.sh and deploy.yml; test_retry_network.py, test_release_admission.py and test_build_hosted_image_script.py pass. The rest of the note was not re-read."
+  details: "Review round on STA-198 (2026-12-02): the paragraph now names Build images' admission calls as retried, the two gh callers left bare with reasons, the terminal-build skip, and the partial-apply reason for leaving apply bare."

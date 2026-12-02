@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -169,6 +170,47 @@ def test_a_push_prints_the_digest_reference_buildx_reported(
     assert capsys.readouterr().out.splitlines()[-1] == (
         f"pushed r.example/p/ge/web@sha256:{'a' * 64}"
     )
+
+
+@pytest.mark.parametrize("terminal", [False, True])
+def test_the_buildx_build_runs_through_the_network_retry_helper(
+    monkeypatch, terminal: bool
+) -> None:
+    """Build images 46801298160 died on a DNS blip, so the build streams through the
+    helper; a terminal run calls buildx directly to keep its own progress."""
+    mod = _load()
+
+    class Stderr(io.StringIO):
+        """A stderr that is, or is not, a terminal."""
+
+        def isatty(self) -> bool:
+            """Whether this run is at a terminal."""
+            return terminal
+
+    monkeypatch.setattr(mod.sys, "stderr", Stderr())
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
+    monkeypatch.setitem(
+        mod.IMAGES,
+        "web",
+        mod.HostedImage("web", mod.IMAGES["web"].dockerfile, lambda _context: None),
+    )
+    commands: list[list[str]] = []
+
+    def build(command: list[str]) -> int:
+        """Record the command and write the digest file buildx would."""
+        commands.append(command)
+        Path(command[command.index("--metadata-file") + 1]).write_text(
+            json.dumps({"containerimage.digest": "sha256:" + "a" * 64})
+        )
+        return 0
+
+    monkeypatch.setattr(mod.subprocess, "call", build)
+
+    mod.main(["web", "--registry", "r.example/p/ge", "--image-version", "v1"])
+
+    helper = [] if terminal else [str(mod.RETRY_NETWORK), "--stream"]
+    assert commands[0][: len(helper) + 3] == [*helper, "docker", "buildx", "build"]
+    assert mod.RETRY_NETWORK.is_file()
 
 
 def test_the_control_plane_image_installs_the_anthropic_usage_sdk() -> None:

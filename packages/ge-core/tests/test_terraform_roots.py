@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 import pytest
 import yaml
+from retry_stub_support import link_instant_sleep
 from test_release_helpers_script import _api, _github, _last
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -498,12 +499,19 @@ def test_check_exits_red_with_an_annotation(tmp_path: Path) -> None:
 
 
 def _fake_terraform(
-    tmp_path: Path, plans: list[int], apply_code: int, show: dict[str, Any] | None
+    tmp_path: Path,
+    plans: list[int],
+    apply_code: int,
+    show: dict[str, Any] | None,
+    blips: dict[str, int] | None = None,
 ) -> Path:
-    """A `terraform` that logs each call, answers successive plans with *plans* and
-    `show -json` of the saved plan with *show*, or fails it when *show* is None."""
+    """A `terraform` that logs each call, plans per *plans*, shows *show* (a failure
+    when None), and fails the first *blips*[sub] calls of a subcommand as a blip."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
+    link_instant_sleep(bin_dir)
+    for sub, left in (blips or {}).items():
+        (tmp_path / f"blip-{sub}").write_text(f"{left}\n")
     plan_codes = tmp_path / "plans"
     plan_codes.write_text("".join(f"{code}\n" for code in plans))
     (tmp_path / "show.json").write_text(json.dumps(show))
@@ -512,6 +520,16 @@ def _fake_terraform(
     script.write_text(
         "#!/usr/bin/env bash\n"
         f'echo "$*" >> "{tmp_path}/calls"\n'
+        "for sub in init plan apply; do\n"
+        f'  f="{tmp_path}/blip-$sub"\n'
+        '  if [[ "$*" == *" $sub "* && -s "$f" ]] && read -r left < "$f"'
+        ' && [ "$left" -gt 0 ]; then\n'
+        '    echo $((left - 1)) > "$f"\n'
+        '    echo "dial tcp [2001:4860:4860::8888]:443: connect:'
+        ' network is unreachable" >&2\n'
+        "    exit 1\n"
+        "  fi\n"
+        "done\n"
         'case "$*" in\n'
         f'  *" show -json "*) {shown} ;;\n'
         '  *" plan "*)\n'
@@ -543,11 +561,12 @@ def _apply(
     gcloud: int = 0,
     *flags: str,
     show: dict[str, Any] | None = NO_CHANGES,
+    blips: dict[str, int] | None = None,
 ):
     """Run the apply script on a root in *tmp_path* with a fake terraform and gcloud,
     passing *flags* before the root."""
     _write(tmp_path, {"infra/app/x.auto.tfvars": 'project_id = "proj-1"\n'})
-    bin_dir = _fake_terraform(tmp_path, plans, apply_code, show)
+    bin_dir = _fake_terraform(tmp_path, plans, apply_code, show, blips)
     _fake_gcloud(bin_dir, tmp_path, gcloud)
     env = {
         **os.environ,
@@ -680,6 +699,55 @@ def test_a_failed_plan_turns_the_step_red(tmp_path: Path) -> None:
     assert done.returncode == 1
     assert calls == ["mint", "init", "plan"]
     assert "::error title=Terraform not applied::infra/app" in done.stdout
+
+
+@pytest.mark.parametrize(
+    ("blips", "expected"),
+    [
+        ({"init": 2}, ["mint", "init", "init", "init", "plan", "show"]),
+        ({"plan": 2}, ["mint", "init", "plan", "plan", "plan", "show"]),
+    ],
+)
+def test_a_network_blip_in_init_or_the_first_plan_is_retried(
+    tmp_path: Path, blips: dict[str, int], expected: list[str]
+) -> None:
+    """Deploy 46799254696 attempt 1 died on `network is unreachable` in a read-only
+    stage; two blips there now clear and the root is planned as usual."""
+    done, calls = _apply(tmp_path, [0], blips=blips)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert calls == expected
+    assert done.stderr.count("::warning title=Network retry::terraform") == 2
+
+
+def test_a_network_blip_in_the_fresh_plan_is_retried(tmp_path: Path) -> None:
+    """The re-plan that proves a root converged reads only, so a blip there retries."""
+    done, calls = _apply(tmp_path, [0], 0, 0, "--check", blips={"plan": 1})
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert calls == ["mint", "init", "mint", "plan", "plan"]
+
+
+def test_a_blip_that_never_clears_fails_the_root_after_the_last_retry(
+    tmp_path: Path,
+) -> None:
+    """Four tries of init (the first and three retries), then the step turns red."""
+    done, calls = _apply(tmp_path, [0], blips={"init": 99})
+
+    assert done.returncode == 1
+    assert calls == ["mint", "init", "init", "init", "init"]
+    assert "::error title=Terraform not applied::infra/app: init failed" in done.stdout
+
+
+def test_a_network_blip_during_the_apply_is_not_retried(tmp_path: Path) -> None:
+    """A drop mid-apply can leave a held state lock or a partial apply, so a blind
+    second apply would hide it; the step fails as it did before."""
+    done, calls = _apply(tmp_path, [2], blips={"apply": 1})
+
+    assert done.returncode == 1
+    assert calls == ["mint", "init", "plan", "show", "mint", "apply"]
+    assert "::error title=Terraform not applied::infra/app: apply failed" in done.stdout
+    assert "Network retry" not in done.stderr
 
 
 # -- deploy.yml's terraform job ------------------------------------------------

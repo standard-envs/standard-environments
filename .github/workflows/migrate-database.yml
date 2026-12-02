@@ -54,7 +54,7 @@ jobs:
           newest=""
           # Only the migrate job deploys to this environment, newest first, so
           # no-op runs cost no requests and the scan stays within the rate limit.
-          for deployment in $(gh api --paginate "repos/${GITHUB_REPOSITORY}/deployments?environment=database-migration-dev&per_page=100" \
+          for deployment in $(scripts/retry_network.sh gh api --paginate "repos/${GITHUB_REPOSITORY}/deployments?environment=database-migration-dev&per_page=100" \
               --jq '.[] | "\(.id):\(.sha)"'); do
             # last-release.sh reads a retired run's `inactive` as the `success` it replaced.
             state="$(infra/main-vm/last-release.sh state "${deployment%%:*}")"
@@ -130,7 +130,9 @@ jobs:
         with:
           ref: ${{ github.workflow_sha }}
           path: .migration-guard
-          sparse-checkout: infra/main-vm/require-migration-head.sh
+          sparse-checkout: |
+            infra/main-vm/require-migration-head.sh
+            scripts/retry_network.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false
 

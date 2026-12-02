@@ -12,6 +12,9 @@ from pathlib import Path
 from time import sleep
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+# Reruns a gh call a network blip failed (STA-198); it sits beside this script.
+RETRY_NETWORK = Path(__file__).with_name("retry_network.sh")
+RETRY_NOTICE = "::warning title=Network retry::"
 #: Paths whose change ships in the images or beast's worktree. infra/main-vm is
 #: not here: the VM reads it at boot, so it rolls out through Terraform.
 DEPLOYABLE = (
@@ -146,21 +149,23 @@ def _build_notice(message: str, summary: Path) -> None:
         print(f"- {message}", file=output)
 
 
+def _gh(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    """Run `gh` through the retry helper, replaying its retry notices on stderr."""
+    done = subprocess.run(
+        [str(RETRY_NETWORK), "gh", *args], check=False, capture_output=True, text=True
+    )
+    for line in done.stderr.splitlines():
+        if line.startswith(RETRY_NOTICE):
+            print(line, file=sys.stderr)
+    if check:
+        done.check_returncode()
+    return done
+
+
 def _build_job_waiting(run_endpoint: str) -> bool:
     """Whether the latest attempt's Beast job is queued or has no job record yet."""
     pages = json.loads(
-        subprocess.run(
-            [
-                "gh",
-                "api",
-                f"{run_endpoint}/jobs?filter=latest",
-                "--paginate",
-                "--slurp",
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout
+        _gh("api", f"{run_endpoint}/jobs?filter=latest", "--paginate", "--slurp").stdout
     )
     return all(
         job["name"] != "build" or job["status"] == "queued"
@@ -170,12 +175,8 @@ def _build_job_waiting(run_endpoint: str) -> bool:
 
 
 def _request_build_cancel(run_endpoint: str) -> subprocess.CompletedProcess[str]:
-    """Request ordinary GitHub workflow cancellation."""
-    return subprocess.run(
-        ["gh", "api", "--method", "POST", f"{run_endpoint}/cancel"],
-        capture_output=True,
-        text=True,
-    )
+    """Request ordinary GitHub workflow cancellation; a repeat's 409 is not an error."""
+    return _gh("api", "--method", "POST", f"{run_endpoint}/cancel", check=False)
 
 
 def _cancel_older_builds(
@@ -188,14 +189,7 @@ def _cancel_older_builds(
             f"repos/{repository}/actions/workflows/build-images.yml/runs"
             f"?branch=main&event=workflow_run&status={status}&per_page=100"
         )
-        pages = json.loads(
-            subprocess.run(
-                ["gh", "api", endpoint, "--paginate", "--slurp"],
-                check=True,
-                capture_output=True,
-                text=True,
-            ).stdout
-        )
+        pages = json.loads(_gh("api", endpoint, "--paginate", "--slurp").stdout)
         for page in pages:
             for run in page["workflow_runs"]:
                 run_id = run["id"]
@@ -244,11 +238,8 @@ def build_admission(
     """Admit the commit currently on main and optionally supersede older builds."""
     if not re.fullmatch(r"[0-9a-f]{40}", head):
         raise ValueError(f"Build names no full commit SHA: {head!r}")
-    tip = subprocess.run(
-        ["gh", "api", f"repos/{repository}/git/ref/heads/main", "--jq", ".object.sha"],
-        check=True,
-        capture_output=True,
-        text=True,
+    tip = _gh(
+        "api", f"repos/{repository}/git/ref/heads/main", "--jq", ".object.sha"
     ).stdout.strip()
     if not re.fullmatch(r"[0-9a-f]{40}", tip):
         raise ValueError(f"main has no full commit SHA: {tip!r}")

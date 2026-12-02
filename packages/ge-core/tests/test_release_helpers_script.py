@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from retry_stub_support import write_stub_dir
 
 ROOT = Path(__file__).resolve().parents[3]
 LAST_RELEASE = ROOT / "infra" / "main-vm" / "last-release.sh"
@@ -979,3 +980,112 @@ def test_a_failed_listing_aborts_instead_of_reading_as_nothing_open(
     assert reached.is_file(), done.stdout + done.stderr
     assert done.returncode != 0, done.stdout + done.stderr
     assert "inherit_errexit" not in done.stdout + done.stderr
+
+
+# Review note (STA-198), finding shown invalid: no rule caps a test file's length
+# (test_gcp_batch_runner.py runs 9,765 lines), and the cases below exercise
+# last-release.sh, so they stay with its other tests.
+# A `gh` that answers the `sha` lookup from canned text, failing its first call once.
+CANNED_GH = """#!/usr/bin/env bash
+if [[ ! -f "$STATE/blipped" ]]; then
+  touch "$STATE/blipped"; echo "error connecting to api.github.com" >&2; exit 1
+fi
+case "$*" in *statuses*) echo success ;; *) echo "2:$NEW" ;; esac
+"""
+
+
+@pytest.fixture(scope="module")
+def lookup_gh_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The `sha` lookup's canned `gh`, written once for the module."""
+    return write_stub_dir(tmp_path_factory.mktemp("lookup"), "gh", CANNED_GH)
+
+
+def test_a_network_blip_on_a_lookup_is_retried_not_failed(
+    tmp_path: Path, lookup_gh_dir: Path
+) -> None:
+    """Deploy 46799254696 attempt 2 died on one `error connecting to api.github.com`
+    in the skip check's lookup; the lookup now reads again and answers."""
+    env = {
+        **os.environ,
+        "PATH": f"{lookup_gh_dir}:{os.environ['PATH']}",
+        "GITHUB_REPOSITORY": "davidbzyk/general-environments",
+        "STATE": str(tmp_path),
+        "NEW": NEW,
+    }
+
+    done = _last(env, "sha")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == NEW
+    assert "::warning title=Network retry::gh failed on 'error connecting to'" in (
+        done.stderr
+    )
+
+
+# A `gh` for a failed release's digest: Deployment 3 fails at $FAILED, blips once, then
+# gives $RECORDED or a 404; Deployment 4 succeeded later at $LATER with a billing job.
+CANNED_HEAD_GH = """#!/usr/bin/env bash
+case "$*" in
+  *deployments/3/statuses*) echo failure ;;
+  *deployments/4/statuses*) echo success ;;
+  *deployments/3*)
+    if [[ ! -f "$STATE/blipped" ]]; then
+      touch "$STATE/blipped"; echo "error connecting to api.github.com" >&2; exit 1
+    fi
+    [[ -n "$RECORDED" ]] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    echo "$RECORDED" ;;
+  *join*) printf 'head-r\\tbilling\\n' ;;
+  *deployments/4*) echo '{"billing_job": "billing"}' ;;
+  *) printf '4:%s\\n3:%s\\n' "$LATER" "$FAILED" ;;
+esac
+"""
+
+
+@pytest.fixture(scope="module")
+def head_gh_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The `commit_head` test's canned `gh`, written once for the module."""
+    return write_stub_dir(tmp_path_factory.mktemp("head"), "gh", CANNED_HEAD_GH)
+
+
+RETRY_NOTICE = "::warning title=Network retry::gh failed on 'error connecting to'"
+
+
+def _digest(
+    tmp_path: Path, head_gh_dir: Path, recorded: str
+) -> subprocess.CompletedProcess[str]:
+    """Run `billing-digest` for a failed release whose head read blips once."""
+    env = {
+        **os.environ,
+        "PATH": f"{head_gh_dir}:{os.environ['PATH']}",
+        "GITHUB_REPOSITORY": "davidbzyk/general-environments",
+        "STATE": str(tmp_path),
+        "RECORDED": recorded,
+        "FAILED": FAILED,
+        "LATER": "4" * 40,
+    }
+    return _last(env, "billing-digest", FAILED)
+
+
+def test_a_head_read_that_recovers_from_a_blip_finds_the_later_digest(
+    tmp_path: Path, head_gh_dir: Path
+) -> None:
+    """The retried read yields head-r, not its retry notice, so the later success of
+    that head supplies the digest, and the notice still reaches the log."""
+    done = _digest(tmp_path, head_gh_dir, "head-r")
+
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {"billing_job": "billing"}
+    assert RETRY_NOTICE in done.stderr
+
+
+def test_a_404_head_read_after_a_blip_is_no_release_not_a_lookup_error(
+    tmp_path: Path, head_gh_dir: Path
+) -> None:
+    """A 404 on the retried read means no head was recorded: the command says no
+    release exists, not that the read failed, and the notice still reaches the log."""
+    done = _digest(tmp_path, head_gh_dir, "")
+
+    assert done.returncode == 1
+    assert done.stdout == ""
+    assert "last-release: no successful production release for" in done.stderr
+    assert RETRY_NOTICE in done.stderr

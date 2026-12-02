@@ -4,6 +4,8 @@
 # Usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha | gateway-sha | gateway-failed | terraform-sha | state <id>
 set -euo pipefail
 
+# Every read goes through the helper, which retries a transient network failure (STA-198).
+retry_network="$(dirname "${BASH_SOURCE[0]}")/../../scripts/retry_network.sh"
 mode="${1:?usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha | gateway-sha | gateway-failed | terraform-sha | state <id>}"
 want="${2:-}"
 repo="${GITHUB_REPOSITORY:?set GITHUB_REPOSITORY (owner/name)}"
@@ -14,7 +16,7 @@ repo="${GITHUB_REPOSITORY:?set GITHUB_REPOSITORY (owner/name)}"
 # production and database-migration-dev sat directly on a `success`, none on a failure.
 state_of() {
   local state
-  state="$(gh api "repos/${repo}/deployments/$1/statuses?per_page=1" \
+  state="$("$retry_network" gh api "repos/${repo}/deployments/$1/statuses?per_page=1" \
     --jq '.[0].state // empty')" || return 1
   [[ "${state}" == inactive ]] && state=success
   echo "${state}"
@@ -26,7 +28,7 @@ state_of() {
 # the longest such run on record is 2 releases and 5 migration runs (2026-11-10).
 newest_success() {
   local listed deployment state
-  listed="$(gh api --paginate "repos/${repo}/deployments?environment=$1&per_page=100$2" \
+  listed="$("$retry_network" gh api --paginate "repos/${repo}/deployments?environment=$1&per_page=100$2" \
     --jq '.[] | "\(.id):\(.sha)"')" || return 1
   for deployment in ${listed}; do
     [[ -z "${3:-}" || "${deployment#*:}" == "$3" ]] || continue
@@ -41,21 +43,31 @@ newest_success() {
 # The alembic head $1's own release recorded, successful or not. A 404 is empty
 # (nothing recorded); any other read error returns 1.
 commit_head() {
-  local listed deployment head captured
-  listed="$(gh api --paginate \
+  local listed deployment head err
+  listed="$("$retry_network" gh api --paginate \
     "repos/${repo}/deployments?environment=production&task=main-vm-release&per_page=100" \
     --jq '.[] | "\(.id):\(.sha)"')" || return 1
   for deployment in ${listed}; do
     [[ "${deployment#*:}" == "$1" ]] || continue
-    if captured="$(gh api "repos/${repo}/deployments/${deployment%%:*}" \
-      --jq '.payload.alembic_head // empty' 2>&1)"; then
-      head="${captured}"
-    elif [[ "${captured}" == *'HTTP 404'* ]]; then
+    # stderr goes to a file, not into `head`, so a retry notice never reads as a value;
+    # its ::warning lines are replayed below on every path that does not fail.
+    err="$(mktemp)"
+    if head="$("$retry_network" gh api "repos/${repo}/deployments/${deployment%%:*}" \
+      --jq '.payload.alembic_head // empty' 2>"${err}")"; then
+      :
+    elif grep -q 'HTTP 404' "${err}"; then
       head=""
     else
-      printf '%s\n' "${captured}" >&2
+      # Review note (STA-198), finding shown invalid: any other failure, exhausted retries
+      # included, ends here with its error and status 1. A 500 on this read is tested in
+      # test_release_helpers_script.py and exhausted retries in test_retry_network.py; the
+      # branch is the same for both, so no test joins them.
+      cat "${err}" >&2
+      rm -f "${err}"
       return 1
     fi
+    grep '^::warning' "${err}" >&2 || true
+    rm -f "${err}"
     if [[ -n "${head}" ]]; then
       echo "${head}"
       return 0
@@ -65,14 +77,14 @@ commit_head() {
 
 # Tab-separated alembic head and billing_job of Deployment $1. Either field may be empty.
 release_fields() {
-  gh api "repos/${repo}/deployments/$1" \
+  "$retry_network" gh api "repos/${repo}/deployments/$1" \
     --jq '[.payload.alembic_head // "", .payload.billing_job // ""] | join("\t")'
 }
 
 # `<id>:<sha>` of the newest successful release that recorded alembic head $1 and names billing_job.
 success_with_billing() {
   local listed deployment state fields head job
-  listed="$(gh api --paginate \
+  listed="$("$retry_network" gh api --paginate \
     "repos/${repo}/deployments?environment=production&task=main-vm-release&per_page=100" \
     --jq '.[] | "\(.id):\(.sha)"')" || return 1
   for deployment in ${listed}; do
@@ -92,7 +104,7 @@ success_with_billing() {
 
 if [[ "${mode}" == newest-state || "${mode}" == newest-sha ]]; then
   # The newest deploy.yml attempt, successful or not; empty with none on record.
-  newest="$(gh api "repos/${repo}/deployments?environment=production&task=main-vm-release&per_page=1" \
+  newest="$("$retry_network" gh api "repos/${repo}/deployments?environment=production&task=main-vm-release&per_page=1" \
     --jq '.[0] // empty | "\(.id):\(.sha)"')"
   [[ -z "${newest}" ]] && exit 0
   [[ "${mode}" == newest-sha ]] && { echo "${newest#*:}"; exit 0; }
@@ -112,7 +124,7 @@ if [[ "${mode}" == schema-sha ]]; then
   # The migrate job's newest Deployment (Actions makes them); its commit's scripts name the head.
   # A failed run may have committed its upgrade first, so the head is then unknown.
   runbook=okf/runbooks/approved-database-migrations.md
-  newest="$(gh api "repos/${repo}/deployments?environment=database-migration-dev&per_page=1" \
+  newest="$("$retry_network" gh api "repos/${repo}/deployments?environment=database-migration-dev&per_page=1" \
     --jq '.[0] // empty | "\(.id):\(.sha)"')"
   [[ -n "${newest}" ]] || { echo "last-release: no applied migration on record" >&2; exit 1; }
   state="$(state_of "${newest%%:*}")"
@@ -127,7 +139,7 @@ fi
 
 if [[ "${mode}" == gateway-failed ]]; then
   # The newest gateway apply's commit when that attempt did not succeed, so Deploy retries it.
-  newest="$(gh api "repos/${repo}/deployments?environment=production&task=gateway-release&per_page=1" \
+  newest="$("$retry_network" gh api "repos/${repo}/deployments?environment=production&task=gateway-release&per_page=1" \
     --jq '.[0] // empty | "\(.id):\(.sha)"')"
   [[ -z "${newest}" ]] && exit 0
   state="$(state_of "${newest%%:*}")"
@@ -138,7 +150,7 @@ fi
 if [[ "${mode}" == terraform-sha ]]; then
   # Deploy's terraform job records each apply as task terraform-release; the newest attempt,
   # successful or not, since a failed one may have applied part of a newer commit.
-  gh api "repos/${repo}/deployments?environment=production&task=terraform-release&per_page=1" \
+  "$retry_network" gh api "repos/${repo}/deployments?environment=production&task=terraform-release&per_page=1" \
     --jq '.[0].sha // empty'
   exit 0
 fi
@@ -189,5 +201,5 @@ fi
 if [[ "${mode}" == sha ]]; then
   echo "${release#*:}"
 else
-  gh api "repos/${repo}/deployments/${release%%:*}" --jq '.payload'
+  "$retry_network" gh api "repos/${repo}/deployments/${release%%:*}" --jq '.payload'
 fi

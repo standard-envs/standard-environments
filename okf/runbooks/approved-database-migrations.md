@@ -69,7 +69,11 @@ selects the newest completed push-triggered CI run for the exact SHA and `main` 
 from returned metadata, requiring success without the optional API status filter,
 before loading the private
 dependency credential or installing dependencies, again immediately before authenticating
-to GCP, and once more before upgrading. A newer migration on `main` refuses the run and
+to GCP, and once more before upgrading. The guard runs from a sparse checkout of the
+workflow's own commit that holds the script and `scripts/retry_network.sh`, so each of its
+GitHub reads (like the `pending` job's deployment scan) runs again after a network blip, at
+2, 4 and 8 seconds ([main VM runbook](main-vm.md)), instead of refusing the migration.
+A newer migration on `main` refuses the run and
 is applied by its own commit's run. A merge's release waits on
 its migrate run. The `database-migration-dev` environment has a `main` branch policy and no
 required reviewers (GitHub API, 2026-11-02), so nothing waits on a person: the owner actor

@@ -4,17 +4,19 @@
 # Usage: require-migration-head.sh (reads MIGRATION_SHA and GITHUB_REPOSITORY)
 set -euo pipefail
 
+# Every read goes through the helper, which retries a transient network failure (STA-198).
+retry_network="$(dirname "${BASH_SOURCE[0]}")/../../scripts/retry_network.sh"
 repo="repos/${GITHUB_REPOSITORY:?}"
 sha="${MIGRATION_SHA:?}"
-current_main="$(gh api "${repo}/git/ref/heads/main" --jq .object.sha)"
+current_main="$("$retry_network" gh api "${repo}/git/ref/heads/main" --jq .object.sha)"
 
 # What decides the schema at a commit: the versions tree, whose scripts name the head, and
 # Zero's publication list (converged after Alembic; absent before 2026-10-25).
 schema() {
   local versions publication
-  versions="$(gh api "${repo}/contents/services/api/migrations?ref=$1" \
+  versions="$("$retry_network" gh api "${repo}/contents/services/api/migrations?ref=$1" \
     --jq '.[] | select(.name == "versions") | .sha')" || return 1
-  publication="$(gh api "${repo}/contents/services/zero?ref=$1" \
+  publication="$("$retry_network" gh api "${repo}/contents/services/zero?ref=$1" \
     --jq '.[] | select(.name == "publication.json") | .sha')" || return 1
   [ -n "$versions" ] || return 1
   printf '%s %s\n' "$versions" "$publication"
@@ -23,7 +25,7 @@ schema() {
 if [ "$sha" != "$current_main" ]; then
   # GitHub can queue a run while later merges land (2026-10-19); without a newer
   # migration on main it applies the same head, and a newer one is left to its own run.
-  status="$(gh api "${repo}/compare/${sha}...${current_main}" --jq .status)"
+  status="$("$retry_network" gh api "${repo}/compare/${sha}...${current_main}" --jq .status)"
   if [ "$status" != ahead ]; then
     echo "${sha} is not behind main (${current_main}): ${status}" >&2
     exit 1
@@ -37,7 +39,7 @@ if [ "$sha" != "$current_main" ]; then
   echo "main moved to ${current_main} with no migration since ${sha}; migrating ${sha}"
 fi
 
-conclusion="$(gh api --method GET \
+conclusion="$("$retry_network" gh api --method GET \
   "${repo}/actions/workflows/ci.yml/runs" \
   -f head_sha="$sha" \
   -f branch=main \
