@@ -42,7 +42,8 @@ def test_a_creators_private_families_are_their_own_eligible_hidden_trials():
         f"unnest(ARRAY['{dataset}']) AS unnest_1, unnest(ARRAY['u1'])",
         "ON group_job_membership.job_id = trial_outcomes.root_agent_job_id",
         "ON canonical_dataset_tasks.dataset_id = run_groups.dataset_id",
-        "WHERE trial_outcomes.eligible AND job_submissions.purged_at IS NULL",
+        "WHERE trial_outcomes.eligible AND job_submissions.purged_at IS NULL AND "
+        "job_submissions.kind = 'harbor_run'",
         "NOT (EXISTS (SELECT * \nFROM tasks \nWHERE tasks.task_id = trials.task_id AND "
         "trials.owner_only IS false",
         "(pinned_task.org, pinned_task.name) IN (SELECT unnest(ARRAY['org']) AS "
@@ -168,15 +169,14 @@ async def test_the_migration_drops_every_creator_row_and_keeps_the_communitys(
     monkeypatch,
 ):
     """Upgrading deletes the creator rows alone, for the start pass to store their
-    private families; downgrading has nothing to put back."""
+    private families; downgrading deletes them again, for the older pass to refill."""
     migration = _migration(SPARSE_MIGRATION)
     execute = Mock()
     monkeypatch.setattr(migration.op, "execute", execute)
 
-    migration.upgrade()
-    execute.assert_called_once_with(
-        "DELETE FROM leaderboard_task_totals WHERE creator <> ''"
-    )
-    execute.reset_mock()
-    migration.downgrade()
-    execute.assert_not_called()
+    for step in (migration.upgrade, migration.downgrade):
+        execute.reset_mock()
+        step()
+        execute.assert_called_once_with(
+            "DELETE FROM leaderboard_task_totals WHERE creator <> ''"
+        )

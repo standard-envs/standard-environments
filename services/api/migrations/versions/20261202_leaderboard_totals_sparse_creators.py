@@ -20,4 +20,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Nothing to restore: the older start pass stores each rowless creator whole."""
+    """Drop the sparse creator rows too, since the older start pass stores only rowless
+    creators whole and would take a sparse one as stored."""
+    op.execute("DELETE FROM leaderboard_task_totals WHERE creator <> ''")

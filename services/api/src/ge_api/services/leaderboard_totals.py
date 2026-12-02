@@ -499,10 +499,8 @@ async def _private_gaps(
 ) -> dict[Owner, tuple[set[Family], set[str]]]:
     """Each of *creators* whose rows are not their private families: those with no rows,
     and the stored keys of families not private, the only rows a creator keeps."""
-    # Review finding (STA-254 pre-push, a private family storing no rows is re-stored
-    # each rebuild) stands as decided: only a private trial whose lineage root is out of
-    # the creator's scope stores none, costing a lock and narrowed read; telling it from
-    # unstored needs a marker column, as the #3118 note at `store_task_totals` says.
+    # A private family whose trial's lineage root is out of scope stores no rows and is
+    # re-read each rebuild; telling it from unstored needs a marker column (#3118 note).
     private = await private_families(session, creators)
     stored = await stored_families(session, creators)
     gaps: dict[Owner, tuple[set[Family], set[str]]] = {}

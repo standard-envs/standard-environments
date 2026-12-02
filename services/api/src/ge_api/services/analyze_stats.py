@@ -2962,8 +2962,8 @@ async def _rebuild_rounds_header(
 async def rebuild_dataset(
     sessions: async_sessionmaker[AsyncSession], dataset_id: UUID
 ) -> RebuildPass:
-    """As `rebuild_benchmark` for a public dataset: its marked rounds header, then its
-    marked or missing group boards, each in its own commit, and the judge pairing."""
+    """Its creators' totals, then as `rebuild_benchmark` for a public dataset: marked
+    rounds header, marked or missing group boards, each in its own commit, and judge."""
 
     async def read_saved(session: AsyncSession) -> list[LeaderboardGroup]:
         """The dataset's saved groups, none once it is unpublished."""

@@ -985,7 +985,9 @@ A failure is logged per owner and the pass goes on; it logs
 `project_queued` arms its one retry, which stores only the owners still without rows. The
 migration to these columns empties the table, which nothing read, so the first start pass
 after it refills every owner. STA-254's migration (`20261202_leaderboard_totals_sparse_creators`)
-deletes every creator row, so the next start pass stores only their private families. A pod
+deletes every creator row, so the next start pass stores only their private families. Its
+downgrade deletes them again, since the older start pass takes any creator with rows as
+stored and stores only rowless ones whole. A pod
 still on the older code between the migration and the deploy may store a creator whole again;
 the next start pass or dataset rebuild drops those rows. The lists these reads and deletes
 take (creators, families, owners, (dataset, family) pairs) each bind one array per column
