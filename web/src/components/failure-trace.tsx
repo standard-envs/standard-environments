@@ -17,8 +17,7 @@ const STEP_LISTING_BATCH = 4;
 async function findStepVerifierLog(
   trialId: string,
   folder: string,
-  missing: unknown,
-): Promise<string> {
+): Promise<string | null> {
   const steps = await fetchTrialFiles(trialId, `${folder}/steps`);
   const queue = [...steps.directories];
   const withStdout: string[] = [];
@@ -42,7 +41,7 @@ async function findStepVerifierLog(
             withStdout.push(dir);
             if (withStdout.length > 1) {
               stop = true;
-              throw missing;
+              return;
             }
           }
         }
@@ -53,8 +52,7 @@ async function findStepVerifierLog(
     }
   };
   await Promise.all(Array.from({ length: STEP_LISTING_BATCH }, worker));
-  if (withStdout.length !== 1) throw missing;
-  return `${withStdout[0]}/test-stdout.txt`;
+  return withStdout.length === 1 ? `${withStdout[0]}/test-stdout.txt` : null;
 }
 
 /**
@@ -123,11 +121,8 @@ export function FailureTrace({
                     ? (error as Error & { status?: number }).status
                     : undefined;
                 if (status !== 404) throw error;
-                const path = await findStepVerifierLog(
-                  trialId,
-                  trial.trial_name,
-                  error,
-                );
+                const path = await findStepVerifierLog(trialId, trial.trial_name);
+                if (path === null) throw error;
                 return fetchTrialFileDownload(trialId, path);
               }
             }}

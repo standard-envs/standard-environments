@@ -1048,6 +1048,7 @@ export async function fetchTrialFile(
   return { ...toTrialFile(wire), truncated: wire.truncated, text: wire.text };
 }
 
+/** Download one scrubbed attachment; a non-2xx error carries its HTTP status. */
 async function attachment(path: string, filename: string) {
   const response = await fetch(`${API_BASE_URL}${path}`, { method: "GET" });
   if (!response.ok) {

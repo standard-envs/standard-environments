@@ -315,3 +315,41 @@ async def test_runs_page_checks_the_match_under_the_viewer_clause(monkeypatch) -
     [read] = session.viewer_reads
     assert "trials.trial_id IN" in str(read)
     assert "AND viewer_clause" in str(read)
+
+
+class _Rows:
+    """One scripted query result."""
+
+    def __init__(self, rows: list[tuple[object, ...]]) -> None:
+        """Hold *rows* for one execute call."""
+        self.rows = rows
+
+    def tuples(self) -> list[tuple[object, ...]]:
+        """Return the scripted rows."""
+        return self.rows
+
+
+class _ScriptedSession:
+    """A session that returns one scripted result."""
+
+    def __init__(self, rows: list[tuple[object, ...]]) -> None:
+        """Hold the rows to return."""
+        self.rows = rows
+
+    async def execute(self, statement: object) -> _Rows:
+        """Record nothing and return the scripted rows."""
+        return _Rows(self.rows)
+
+
+async def test_group_reads_keep_the_first_repeated_match() -> None:
+    """The run-group path passes first=True and keeps the first attempt."""
+    job, first, second = uuid4(), uuid4(), uuid4()
+    session = _ScriptedSession(
+        [(job, first, "boom", None, None), (job, second, "boom", None, None)]
+    )
+    matched = await failure_trials(
+        session,
+        {job: "boom"},
+        first=True,  # type: ignore[arg-type]
+    )
+    assert matched == {job: first}
