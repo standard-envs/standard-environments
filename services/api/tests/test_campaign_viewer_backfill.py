@@ -33,7 +33,9 @@ def test_the_backfill_seeds_the_viewers_and_leaves_live_answers_to_rest() -> Non
     assert "UPDATE campaigns" in executed
     assert "starter_may_end = false" in executed
     assert "status NOT IN ('filling', 'open')" in executed
-    assert "NOT (" in executed or "claimed_at" not in executed
+    starter = module.BACKFILL_STARTER_MAY_END
+    assert "run_groups" not in starter and "campaign_tasks" not in starter
+    assert "= true" not in starter.lower()
     # The table and column the writes use are created before the rows are seeded.
     assert any(call.args[0] == "campaign_viewers" for call in op.create_table.call_args_list)
     assert any(call.args[0] == "campaigns" for call in op.add_column.call_args_list)
