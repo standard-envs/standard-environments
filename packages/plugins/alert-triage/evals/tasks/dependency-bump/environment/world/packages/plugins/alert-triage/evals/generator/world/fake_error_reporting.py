@@ -6,6 +6,8 @@ import copy
 import re
 import threading
 from collections.abc import Callable, Sequence
+from datetime import datetime
+from decimal import Decimal
 from typing import Any
 from urllib.parse import parse_qs
 
@@ -15,6 +17,21 @@ from exchange import Answer, Call, Log, google_refusal
 PATH = re.compile(r"/v1beta1/(?:projects/([^/]+)/(groupStats|events)|(projects/[^/]+/groups/[^/]+))")
 #: The only field a status update may change; every other field is held to the GET's bytes.
 RESOLVED = "RESOLVED"
+#: An RFC 3339 time in ASCII digits: its whole second, its fraction at any length, and its zone.
+#: The offset is bounded to hours 00-23 and minutes 00-59, since fromisoformat normalizes +05:75.
+RFC3339 = re.compile(
+    r"(?P<second>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(?P<fraction>\d+))?"
+    r"(?P<zone>Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)",
+    re.ASCII,
+)
+
+
+def _instant(stamp: str) -> tuple[datetime, Decimal]:
+    """An RFC 3339 time as a sort key: its whole second, then its exact fraction. Seconds 00-59 only."""
+    found = RFC3339.fullmatch(stamp.upper())
+    if found is None:
+        raise ValueError(f"eventTime is not an RFC 3339 time with seconds 00-59: {stamp!r}")
+    return datetime.fromisoformat(found["second"] + found["zone"]), Decimal(f"0.{found['fraction'] or '0'}")
 
 
 def _stats(group: dict[str, Any], events: Sequence[dict[str, Any]]) -> dict[str, Any]:
@@ -26,8 +43,8 @@ def _stats(group: dict[str, Any], events: Sequence[dict[str, Any]]) -> dict[str,
         "affectedUsersCount": str(
             len({user for event in events if (user := (event.get("context") or {}).get("user"))})
         ),
-        "firstSeenTime": min(times) if times else None,
-        "lastSeenTime": max(times) if times else None,
+        "firstSeenTime": min(times, key=_instant) if times else None,
+        "lastSeenTime": max(times, key=_instant) if times else None,
     }
 
 
@@ -57,7 +74,7 @@ class ErrorReporting:
         events: dict[str, Sequence[dict[str, Any]]] | None = None,
         update_authorized: Callable[[str], bool] = lambda token: False,
     ) -> None:
-        """Hold the groups and events, the read check and the resolver's write check."""
+        """Hold the groups and events, the read check and the resolver's write check; refuse a bad eventTime."""
         self._log = log
         self._project = project
         self._authorized = authorized
@@ -66,10 +83,17 @@ class ErrorReporting:
         self._events = {
             name: copy.deepcopy(list(rows)) for name, rows in (events or {}).items() if name in self._groups
         }
+        # Parse every seeded stamp now, so a bad seed fails at build rather than on a request.
+        for rows in self._events.values():
+            for row in rows:
+                # A missing, null or empty eventTime is refused too: first and last seen would skip the event.
+                _instant(row.get("eventTime") or "")
         self._lock = threading.Lock()
 
     def state(self) -> dict[str, Any]:
         """What a verifier reads: every group whole and every event by group."""
+        # The lists are the fake's own copies, made in __init__; nothing writes them after that,
+        # since a status update changes only resolutionStatus and World.write_state serializes each snapshot at once.
         return {
             "groups": {name: _group_body(group) for name, group in sorted(self._groups.items())},
             "events": {name: rows for name, rows in sorted(self._events.items())},
@@ -81,6 +105,8 @@ class ErrorReporting:
         found = PATH.fullmatch(call.path)
         with self._lock:
             can_update = scheme == "Bearer" and self._update_authorized(bearer)
+            # The resolver's PUT must match its GET with resolutionStatus changed; any other difference is a 400.
+            # So an unreadable token never resolves, and a reader's PUT gets 403 (evals/world/error-reporting.md).
             authorized = can_update or (scheme == "Bearer" and self._authorized(bearer))
             if call.host not in self.HOSTS:
                 entry: dict[str, Any] = {"method": "unknown_host", "host": call.host, "path": call.path}

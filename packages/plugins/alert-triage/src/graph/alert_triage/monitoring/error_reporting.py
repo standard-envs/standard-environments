@@ -52,7 +52,8 @@ class ErrorEvent:
 
 def _time(value: str | None) -> datetime | None:
     """Parse an API timestamp, or None when it is absent."""
-    return datetime.fromisoformat(value) if value else None
+    # RFC 3339 allows a lowercase t or z, and fromisoformat rejects a lowercase z, so upper-case first.
+    return datetime.fromisoformat(value.upper()) if value else None
 
 
 def _group(raw: dict[str, Any]) -> ErrorGroup:

@@ -67,6 +67,8 @@ def _intake(plugin_: Plugin, name: str) -> ModuleType:
 def locked(names: list[str]) -> list[str]:
     """`name==version` for each package and every package it depends on, as uv.lock resolves them; a package
     the lock holds no row of, or more than one, is refused by name."""
+    # A crafted lockfile cannot widen this: the RUN line installs exactly the pins read here, from the
+    # committed uv.lock. test_eval_generate holds the RUN line file for file.
     rows: dict[str, list[dict[str, Any]]] = {}
     for row in tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]:
         rows.setdefault(row["name"], []).append(row)

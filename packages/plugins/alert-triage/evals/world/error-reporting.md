@@ -19,7 +19,7 @@
 - A token is checked by a function the world passes in (the sign-in fake's `allows` with `cloud-platform`, the only scope Google documents); the world refuses every update in PR 1, since the resolver account is not wired there.
 
 ## What the fake answers
-`generator/world/fake_error_reporting.py` holds one project's groups and events. It answers the four calls above; another project, another verb or host is a 401/403/404 as the API gives. A missing group is `Requested entity was not found.`; the update body must carry exactly `name`, `groupId`, `resolutionStatus` and `trackingIssues`, and its other fields must equal the GET's.
+`generator/world/fake_error_reporting.py` holds one project's groups and events. `firstSeenTime` and `lastSeenTime` are the earliest and latest `eventTime` by instant. Times compare by their whole second first, then by their fraction at any length. An event whose `eventTime` is missing, null or empty, or is not RFC 3339, is refused when the fake is built. The response returns the stored string. It answers the four calls above; another project, another verb or host is a 401/403/404 as the API gives. A missing group is `Requested entity was not found.`; the update body must carry exactly `name`, `groupId`, `resolutionStatus` and `trackingIssues`, and its other fields must equal the GET's.
 
 ## What a verifier can read back
 - The group read, its stats and every returned event, in the fake's `state()`.
