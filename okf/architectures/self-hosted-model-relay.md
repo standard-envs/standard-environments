@@ -15,6 +15,7 @@ timestamp: "2026-10-11T01:40:00Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/endpoints.py"
+  - "services/api/src/ge_api/services/endpoint_reads.py"
   - "services/api/src/ge_api/services/relay_slots.py"
   - "services/api/src/ge_api/services/relay_plugin.py"
   - "services/api/src/ge_api/db/tables/endpoints.py"
@@ -221,10 +222,15 @@ rows are never rewritten.
    `ge_worker_queues` when a relay transitions to `connected`). Its timestamp marks
    that disconnect as a lapse, so a heartbeat from the owning connector can restore
    it. A bind, close, probe that sets status, or revoke clears the lapse timestamp.
-   The owner's endpoint list re-reads on a stored status or probe change through
-   `endpoints:<user>` ([live events](live-events.md)). Recovery before the deadline
-   consumer runs sends the same notice when a bound `Ping` or a valid `NewProxy`
-   makes the relay live again.
+   The owner's Vault list reads live displays through Zero. Revocation deletes
+   the display in the source transaction. **Show revoked** reads the owner's
+   history over REST on click and shows the count once loaded. A successful Revoke
+   adds its response to open history. The lapse commit changes the displayed status. A connected relay reads "seen recently".
+   A disconnect records the last heartbeat for display, and a normal `Ping`
+   updates only the endpoint source row. REST fallback re-reads on the owner's
+   `endpoints:<user>` notice ([live events](live-events.md)). Recovery before the
+   deadline consumer runs sends that notice when a bound `Ping` or valid
+   `NewProxy` makes the relay live again.
 3. **Refresh** — resolve the target (relay: `internal_host:port`; public:
    re-resolve, all addresses public), run the probe, upsert
    `endpoint_models`, register each model on LiteLLM

@@ -2,6 +2,7 @@
 
 import { useZeroTaskDisplay } from "@/lib/zero-reads";
 import { ZERO_PENDING } from "@/lib/zero-connection";
+import { refusedAccess } from "@/lib/query-client";
 
 import { useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
 
@@ -39,6 +40,7 @@ import type {
   CredentialPatch,
   EndpointDraft,
   EndpointPatch,
+  ModelEndpoint,
   StudioLoadRequest,
   StudioLoadStatus,
   TaskProvenance,
@@ -2434,6 +2436,9 @@ export function useVault(
   const queryClient = useQueryClient();
   const replica = useVaultReplica(devUserId, loadCredentialOptions, loadCredentialUsage);
   const restCredentials = replica.metadata === undefined;
+  const endpointRevokedAt = replica.endpoints && typeof replica.endpoints === "object" && "zeroReadRevokedAt" in replica.endpoints
+    ? replica.endpoints.zeroReadRevokedAt : undefined;
+  const restEndpoints = replica.endpoints === undefined || endpointRevokedAt !== undefined;
   const restOptions = loadCredentialOptions && replica.options === undefined;
   const restUsage = loadCredentialUsage && replica.usage === undefined;
   const credentialKey = useMemo(
@@ -2474,15 +2479,52 @@ export function useVault(
 
   const endpointKey = useMemo(() => queryKeys.endpoints(devUserId), [devUserId]);
 
-  /**
-   * Self-hosted servers (ticket 144). The list re-reads when an endpoint's stored
-   * status or probe changes, including a disconnect recorded by reconcile.
-   */
-  useLiveSubjects([liveSubject.endpoints(devUserId)], endpointKey);
+  const [endpointAnswer, setEndpointAnswer] = useState<{ key: typeof endpointKey; rows: readonly ModelEndpoint[] }>();
+  const sameOwnerAnswer = endpointAnswer?.key === endpointKey ? endpointAnswer : undefined;
+  if (endpointAnswer && (!sameOwnerAnswer || endpointRevokedAt !== undefined)) setEndpointAnswer(undefined);
+  else if (Array.isArray(replica.endpoints) && sameOwnerAnswer?.rows !== replica.endpoints) {
+    setEndpointAnswer({ key: endpointKey, rows: replica.endpoints });
+  }
+  const endpointBoundary = endpointRevokedAt ?? (replica.endpoints === undefined ? sameOwnerAnswer : undefined);
+  const [clearedEndpointCache, setClearedEndpointCache] = useState<{ key: typeof endpointKey; boundary: typeof endpointBoundary }>();
+  const endpointResetting = endpointBoundary !== undefined
+    && (clearedEndpointCache?.key !== endpointKey || clearedEndpointCache.boundary !== endpointBoundary);
+  // REST listens to endpoint changes only while Zero cannot answer this owner.
+  useLiveSubjects([restEndpoints && liveSubject.endpoints(devUserId)], endpointKey);
   const endpoints = useQuery({
     queryKey: endpointKey,
-    queryFn: ({ signal }) => api.fetchEndpoints(signal),
+    queryFn: /** An authorization refusal discards the held Zero answer alongside the shared REST cache. */ async ({ signal }) => {
+      try {
+        return await api.fetchEndpoints(signal);
+      } catch (error) {
+        if (!signal.aborted && error instanceof api.ApiRequestError && refusedAccess(error)) {
+          setEndpointAnswer(/** A refused owner answer cannot return during a retry. */ (current) => current?.key === endpointKey ? undefined : current);
+        }
+        throw error;
+      }
+    },
+    enabled: restEndpoints && !endpointResetting,
   });
+  // Release the Zero snapshot only once the successful REST answer is visible, keeping the page mounted.
+  if (sameOwnerAnswer && restEndpoints && !endpointResetting && endpoints.isSuccess) setEndpointAnswer(undefined);
+  const visibleEndpoints = endpointResetting || (endpointRevokedAt !== undefined && endpoints.error) ? undefined : endpoints.data;
+  useEffect(/** Discard pre-Zero REST data and requests before fallback or explicit reauthorization. */ () => {
+    if (endpointBoundary === undefined || !endpointResetting) return;
+    let active = true;
+    void queryClient.resetQueries({ queryKey: endpointKey, exact: true }).then(/** Open a fresh read after cancelling the older request. */ () => {
+      if (active) setClearedEndpointCache({ key: endpointKey, boundary: endpointBoundary });
+    });
+    return () => { active = false; };
+  }, [endpointKey, endpointResetting, endpointBoundary, queryClient]);
+
+  const endpointRefusal = endpoints.error instanceof api.ApiRequestError && refusedAccess(endpoints.error) ? endpoints.error : undefined;
+  const endpointHistoryScope = useMemo(/** History requests belong to the current verified owner and authority. */ () => ({
+    owner: devUserId, authority: endpointRevokedAt ?? endpointRefusal, requests: new Set<AbortController>(),
+  }), [devUserId, endpointRevokedAt, endpointRefusal]);
+  useEffect(/** Cancel only in-flight history requests; StrictMode cleanup leaves later clicks usable. */ () => () => {
+    for (const controller of endpointHistoryScope.requests) controller.abort();
+    endpointHistoryScope.requests.clear();
+  }, [endpointHistoryScope]);
 
   const invalidatePrivateMetadata = useCallback(
     () =>
@@ -2544,14 +2586,27 @@ export function useVault(
       "credentials.refreshCatalog": async () => api.refreshCredentialCatalog(),
       // The upstream key in a draft is write-only, so no useMutation here
       // either — see the credential note above.
+      /** Read the owner's revoked rows for an explicit history request. */
+      "endpoints.listRevoked": async () => {
+        const controller = new AbortController();
+        endpointHistoryScope.requests.add(controller);
+        try {
+          const rows = await api.fetchEndpoints(controller.signal, true);
+          controller.signal.throwIfAborted();
+          return rows.filter(/** REST authenticates the owner; history contains only revoked rows. */ (row) => !!row.revokedAt);
+        } finally {
+          endpointHistoryScope.requests.delete(controller);
+        }
+      },
       "endpoints.create": async (draft: EndpointDraft) => {
         const created = await api.createEndpoint(draft);
         await invalidatePrivateMetadata();
         return created;
       },
       "endpoints.revoke": async (endpointId: string) => {
-        await api.revokeEndpoint(endpointId);
+        const revoked = await api.revokeEndpoint(endpointId);
         await invalidatePrivateMetadata();
+        return revoked;
       },
       // The token in a patch is write-only, so no useMutation here either.
       "endpoints.update": async (endpointId: string, patch: EndpointPatch) => {
@@ -2621,25 +2676,28 @@ export function useVault(
         return progress;
       },
     }),
-    [credentialKey, devUserId, invalidatePrivateMetadata, queryClient],
+    [credentialKey, devUserId, endpointHistoryScope, invalidatePrivateMetadata, queryClient],
   );
 
   const credentialData = Array.isArray(replica.metadata) ? replica.metadata : credentials.data;
   const optionData = Array.isArray(replica.options) ? replica.options : credentialOptions.data;
   const usageData = Array.isArray(replica.usage) ? replica.usage : credentialUsage.data;
+  const heldEndpointData = endpointRevokedAt === undefined ? sameOwnerAnswer?.rows : undefined;
+  const restEndpointData = restEndpoints ? visibleEndpoints ?? heldEndpointData : heldEndpointData;
+  const endpointData = Array.isArray(replica.endpoints) ? replica.endpoints : restEndpointData;
   const resources: ResourceEnvelope = useMemo(
     () => ({
       credentials: credentialData,
       credentialOptions: optionData ?? [],
       credentialUsage: usageData ?? [],
-      endpoints: endpoints.data,
+      endpoints: endpointData,
       ...(loadAgentRoster ? { agentRoster: roster.data?.verdicts ?? NO_VERDICTS } : {}),
     }),
     [
       credentialData,
       optionData,
       usageData,
-      endpoints.data,
+      endpointData,
       loadAgentRoster,
       roster.data,
     ],
@@ -2653,8 +2711,10 @@ export function useVault(
       || (restOptions && credentialOptions.isPending && credentialOptions.fetchStatus !== "idle")
       || (restUsage && credentialUsage.isPending && credentialUsage.fetchStatus !== "idle"),
     error: restCredentials ? credentials.error : null,
-    endpointsLoading: endpoints.isPending && endpoints.fetchStatus !== "idle",
-    endpointsError: (endpoints.error as Error | null) ?? null,
+    endpointsLoading: endpointData === undefined && (replica.endpoints === ZERO_PENDING
+      || endpointResetting
+      || (restEndpoints && endpoints.isPending && endpoints.fetchStatus !== "idle")),
+    endpointsError: restEndpoints && !endpointResetting ? endpoints.error : null,
     credentialUsageError: restUsage ? credentialUsage.error : null,
     resources,
     actions,

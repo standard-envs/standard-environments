@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Row, Zero } from "@rocicorp/zero";
 
 import { schema, type Schema } from "../../../services/zero/src/schema";
@@ -424,6 +424,7 @@ export function useZeroRepoSources(enabled: boolean): ZeroRepoSource[] | { zeroR
 }
 
 export type ZeroVaultCredential = Row<typeof schema.tables.userCredentials>;
+export type ZeroVaultEndpoint = Row<typeof schema.tables.vaultEndpoints>;
 export type ZeroVaultOptions = Row<typeof schema.tables.credentialVaultOptions>;
 
 /** Open the signed-in account's live credential rows. */
@@ -440,6 +441,35 @@ export function useZeroVaultCredentials(userId: string) {
   const health = useZeroPendingDeadline(repairing ? ZERO_PENDING : undefined,
     `vault-health:${userId}`, false, "vault.credentials");
   return repairing ? health : rows;
+}
+
+/** Open the token owner's live endpoint display rows. */
+const openVaultEndpoints = (zero: Zero<Schema>) =>
+  zero.materialize(queries.vault.endpoints({}), { ttl: 60 }) as FileView;
+/** The authoritative columns and display payload are decoded together by the Vault. */
+const pickVaultEndpoint = (row: ZeroVaultEndpoint): ZeroVaultEndpoint => row;
+
+/** Initial display builds wait under the bounded deadline; later stubs leave the ready page mounted. */
+export function useZeroVaultEndpoints(userId: string) {
+  const zero = useContext(ZeroReadContext);
+  const rows = useZeroRows(userId, openVaultEndpoints, pickVaultEndpoint, !!userId,
+    { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "vault.endpoints" });
+  const repairing = Array.isArray(rows) && rows.some(/** A live owner row can need its initial display build. */
+    (row) => row.userId === userId && row.revokedAt === null && row.display === null);
+  const [answered, setAnswered] = useState<{ zero: Zero<Schema> | undefined; userId: string }>();
+  const sameOwner = answered?.zero === zero && answered?.userId === userId;
+  // Review, shown invalid: this flag records a prior complete answer. React applies
+  // the guarded adjustment before rendering children after an authority or owner change.
+  if (answered && (!sameOwner || (rows && typeof rows === "object" && "zeroReadRevokedAt" in rows))) setAnswered(undefined);
+  else if (Array.isArray(rows) && !repairing && !sameOwner) setAnswered({ zero, userId });
+  const initial = repairing && !sameOwner;
+  const display = useZeroPendingDeadline(initial ? ZERO_PENDING : undefined,
+    `vault-endpoints:${userId}`, false, "vault.endpoints");
+  const builtRows = useMemo(/** Keep the authoritative array stable while a new row builds. */ () =>
+    Array.isArray(rows) && repairing
+      ? rows.filter(/** Omit only unbuilt stubs until their display arrives. */ (row) => row.display !== null)
+      : rows, [rows, repairing]);
+  return initial ? display : builtRows;
 }
 
 /** Read the deployment's credential options and display facts through Zero. */

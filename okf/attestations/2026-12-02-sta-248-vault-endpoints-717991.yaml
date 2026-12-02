@@ -1,0 +1,63 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-248-vault-endpoints"
+  at: "2026-12-02T15:20:23.278215Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the campaign, benchmark and prepared-display notes for Vault endpoint reads and checked the endpoint-only Zero change. Other read paths were outside this read."
+  details: "The shared Zero notes and read hooks now cover the Vault endpoint feed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-248-vault-endpoints"
+  at: "2026-12-02T15:20:23.278215Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the campaign, benchmark and prepared-display notes for Vault endpoint reads and checked the endpoint-only Zero change. Other read paths were outside this read."
+  details: "The shared Zero notes and read hooks now cover the Vault endpoint feed."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-248-vault-endpoints"
+  at: "2026-12-02T15:20:23.278215Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the campaign, benchmark and prepared-display notes for Vault endpoint reads and checked the endpoint-only Zero change. Other read paths were outside this read."
+  details: "The shared Zero notes and read hooks now cover the Vault endpoint feed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-248-vault-endpoints"
+  at: "2026-12-02T15:20:26.236426Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the endpoint source tables and compared their named load inputs with the additive export of the display model. Other behavior was outside this read."
+  details: "The table registry adds only the owner endpoint display projection."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-248-vault-endpoints"
+  at: "2026-12-02T15:20:26.236426Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the endpoint source tables and compared their named load inputs with the additive export of the display model. Other behavior was outside this read."
+  details: "The table registry adds only the owner endpoint display projection."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-248-vault-endpoints"
+  at: "2026-12-02T15:20:26.236426Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the endpoint source tables and compared their named load inputs with the additive export of the display model. Other behavior was outside this read."
+  details: "The table registry adds only the owner endpoint display projection."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-248-vault-endpoints"
+  at: "2026-12-02T15:20:28.764987Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for useVault and endpoint list references and checked the changed hook. Outcome classification and dataset publication were outside this read."
+  details: "The shared hook file now switches the Vault endpoint read to Zero."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-248-vault-endpoints"
+  at: "2026-12-02T15:20:28.764987Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for useVault and endpoint list references and checked the changed hook. Outcome classification and dataset publication were outside this read."
+  details: "The shared hook file now switches the Vault endpoint read to Zero."
+- note: "okf/runbooks/connect-self-hosted-server.md"
+  by: "codex/sta-248-vault-endpoints"
+  at: "2026-12-02T15:27:34.246433Z"
+  kind: reread
+  status: pass
+  method: "Re-read the server connection and status steps against EndpointRow and the Vault endpoint decoder. Verified the connected relay seen-recently label and the timestamp path when one is present."
+  details: "The owner Vault endpoint list shows relay liveness transitions and a coarse note for a connected relay."

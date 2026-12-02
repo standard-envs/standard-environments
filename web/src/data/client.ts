@@ -2170,7 +2170,7 @@ const endpointModelWireSchema = z.object({
     )
     .default([]),
 });
-const endpointWireSchema = z.object({
+export const endpointWireSchema = z.object({
   endpoint_id: z.string().uuid(),
   label: z.string(),
   access: z.enum(["relay", "public_url"]),
@@ -2217,7 +2217,7 @@ const endpointCreatedWireSchema = z.object({
 });
 
 /** One endpoint read from the wire, its snake_case fields mapped to camelCase. */
-function endpointFromWire(
+export function endpointFromWire(
   wire: z.infer<typeof endpointWireSchema>,
 ): ModelEndpoint {
   return {
@@ -2309,10 +2309,10 @@ async function endpointResponse(response: Response): Promise<unknown> {
 
 export async function fetchEndpoints(
   signal?: AbortSignal,
+  includeRevoked = false,
 ): Promise<readonly ModelEndpoint[]> {
-  // Revoked rows stay in the list; the module decides whether to show them.
   const response = await fetch(
-    `${API_BASE_URL}/settings/endpoints?include_revoked=true`,
+    `${API_BASE_URL}/settings/endpoints?include_revoked=${includeRevoked}`,
     { method: "GET", signal },
   );
   return z

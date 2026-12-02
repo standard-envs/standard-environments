@@ -337,6 +337,7 @@ from ge_api.db.tables.trial_records import (
 from ge_api.db.tables.user_cli_models import UserCliModels
 
 __all__ = [
+    "VaultEndpointRow",
     "DocPage",
     "DocRevision",
     "DocPublication",
@@ -707,4 +708,5 @@ from ge_api.db.tables.task_qa import (
 )
 from ge_api.db.tables.task_run_returns import TaskRunReturn
 from ge_api.db.tables.uploads import UploadSession, UploadSessionFile
+from ge_api.db.tables.vault_endpoint_rows import VaultEndpointRow
 from ge_api.db.tables.zero_publication import ZeroPublicationRevision

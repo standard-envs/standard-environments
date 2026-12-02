@@ -40,6 +40,7 @@ import type { SelfHostedServersConfig } from "./manifest";
 type Props = ModuleProps<
   SelfHostedServersConfig,
   "endpoints" | "agentRoster",
+  | "endpoints.listRevoked"
   | "endpoints.create"
   | "endpoints.revoke"
   | "endpoints.update"
@@ -65,13 +66,58 @@ export default function SelfHostedServers({
   actions,
 }: Props) {
   const [adding, setAdding] = useState(false);
-  const [showRevoked, setShowRevoked] = useState(false);
+  const loadHistory = actions["endpoints.listRevoked"];
+  const [history, setHistory] = useState<{
+    load: typeof loadHistory;
+    rows: readonly ModelEndpoint[];
+    loading?: boolean;
+    error?: string;
+  }>();
+  const currentHistory = history?.load === loadHistory ? history : undefined;
+  if (history && !currentHistory) setHistory(undefined);
+  const showRevoked = !!currentHistory && !currentHistory.error;
+  const historyLoading = currentHistory?.loading === true;
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useState<{ key: string; message: string } | null>(null);
 
-  const live = data.endpoints.filter((endpoint) => !endpoint.revokedAt);
-  const revoked = data.endpoints.filter((endpoint) => endpoint.revokedAt);
-  const shown = showRevoked ? data.endpoints : live;
+  const revoked = currentHistory?.rows ?? [];
+  const revokedIds = new Set(revoked.map(/** Suppress the old live copy while Zero catches up. */ (row) => row.id));
+  const live = data.endpoints.filter(/** A deleted display may still be in the previous Zero snapshot. */
+    (endpoint) => !endpoint.revokedAt && !revokedIds.has(endpoint.id));
+  const shown = showRevoked ? [...live, ...revoked].sort(/** Preserve the inventory's oldest-first order across both feeds. */
+    (left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt) || left.id.localeCompare(right.id)) : live;
+  const displayedError = currentHistory?.error ?? error?.message;
+
+  /** Request history only on an explicit show click and reject late results from an old scope. */
+  async function toggleHistory() {
+    if (showRevoked) { setHistory(undefined); return; }
+    setHistory({ load: loadHistory, rows: [], loading: true });
+    try {
+      const rows = await loadHistory();
+      setHistory(/** Keep revocations completed while this owner’s history GET was in flight. */ (current) => {
+        if (current?.load !== loadHistory) return current;
+        const merged = new Map(rows?.map(/** Index the history snapshot by endpoint. */ (row) => [row.id, row]));
+        for (const row of current.rows) merged.set(row.id, row);
+        return { load: loadHistory, rows: [...merged.values()] };
+      });
+    } catch (caught) {
+      setHistory(/** Old-owner failures cannot change the current inventory. */ (current) =>
+        current?.load === loadHistory ? { load: loadHistory, rows: [], error: caught instanceof Error ? caught.message : "History could not be read." } : current);
+    }
+  }
+
+  /** Update the open history from the DELETE response and leave history GETs to the show control. */
+  async function revokeEndpoint(endpointId: string) {
+    const revokedEndpoint = await actions["endpoints.revoke"](endpointId);
+    if (!revokedEndpoint) return;
+    setHistory(/** A completed DELETE can update only this owner's open history. */ (current) =>
+      current?.load === loadHistory && !current.error
+        ? {
+            ...current,
+            rows: [...current.rows.filter(/** Keep one row per endpoint. */ (row) => row.id !== revokedEndpoint.id), revokedEndpoint],
+          }
+        : current);
+  }
   const provenHarnesses = data.agentRoster
     .filter((agent) => agent.routing.selfHostedSmokeProven)
     .map((agent) => agent.name);
@@ -104,16 +150,15 @@ export default function SelfHostedServers({
         <span className="section-label">Self-hosted servers</span>
         <Chip>{live.length}</Chip>
         <div className="flex-1" />
-        {revoked.length > 0 ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-pressed={showRevoked}
-            onClick={() => setShowRevoked((v) => !v)}
-          >
-            {showRevoked ? "Hide revoked" : `Show revoked (${revoked.length})`}
-          </Button>
-        ) : null}
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-pressed={showRevoked}
+          disabled={historyLoading}
+          onClick={/** Open or close the requested history. */ () => void toggleHistory()}
+        >
+          {historyLoading ? "Loading revoked…" : showRevoked ? `Hide revoked (${revoked.length})` : "Show revoked"}
+        </Button>
         {config.allowAdd ? (
           <Button
             variant={adding ? "ghost" : "primary"}
@@ -143,12 +188,12 @@ export default function SelfHostedServers({
         />
       ) : null}
 
-      {error ? (
+      {displayedError ? (
         <p
           role="alert"
           className="mx-3 mt-2.5 whitespace-pre-wrap rounded-[var(--radius)] border border-err bg-err-dim px-3 py-2.5 text-[12.5px] font-medium leading-relaxed text-err"
         >
-          {error.message}
+          {displayedError}
         </p>
       ) : null}
 
@@ -164,9 +209,7 @@ export default function SelfHostedServers({
             )
           }
           onRevoke={() =>
-            void act(`revoke:${endpoint.id}`, () =>
-              actions["endpoints.revoke"](endpoint.id),
-            )
+            void act(`revoke:${endpoint.id}`, /** Revoke and update any open history. */ () => revokeEndpoint(endpoint.id))
           }
           onEdit={(patch) =>
             void act(`edit:${endpoint.id}`, () =>
@@ -274,7 +317,8 @@ function EndpointRow({
   const [editing, setEditing] = useState(false);
   const revoked = Boolean(endpoint.revokedAt);
   const status = statusPresentation(endpoint.status);
-  const seen = lastSeenNote(endpoint.lastSeenAt);
+  const seen = lastSeenNote(endpoint.lastSeenAt)
+    ?? (endpoint.access === "relay" && endpoint.status === "connected" ? "seen recently" : null);
   const kindGlyph = (endpoint.serverKind ?? "??").slice(0, 2).toUpperCase();
 
   return (
@@ -306,8 +350,8 @@ function EndpointRow({
             <span className="font-mono text-[10.5px] text-faint">
               {endpoint.models.length}{" "}
               {endpoint.models.length === 1 ? "model" : "models"}
-              {seen ? ` · ${seen}` : ""}
             </span>
+            {seen ? <Chip tone={status.tone}>{seen}</Chip> : null}
           </div>
           {endpoint.probeReason ? (
             <p className="mt-1 text-[11px] text-warn">

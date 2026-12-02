@@ -3,16 +3,19 @@
 import { useMemo } from "react";
 import { z } from "zod";
 
-import type { Credential } from "@/contracts";
+import type { Credential, ModelEndpoint } from "@/contracts";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import {
   type ZeroVaultCredential,
   useZeroVaultCredentials,
+  useZeroVaultEndpoints,
   useZeroVaultOptions,
 } from "@/lib/zero-reads";
 
 import {
   credentialFromWire,
+  endpointFromWire,
+  endpointWireSchema,
   credentialOptionsWireSchema,
   credentialUsageListWireSchema,
   credentialWireSchema,
@@ -74,6 +77,7 @@ function metadataFromZero(row: ZeroVaultCredential, facts: DisplayFacts): Creden
 /** Map the private Vault's ready, pending and fallback answers for useVault. */
 export function useVaultReplica(userId: string, loadOptions: boolean, loadUsage: boolean) {
   const credentials = useZeroVaultCredentials(userId);
+  const endpointRows = useZeroVaultEndpoints(userId);
   const configuration = useZeroVaultOptions(!!userId);
   const rows = useMemo(/** Keep this viewer's rows isolated. */ () => Array.isArray(credentials)
     ? credentials.filter(/** Exclude a row delivered for another viewer. */ (row) => row.userId === userId)
@@ -110,5 +114,25 @@ export function useVaultReplica(userId: string, loadOptions: boolean, loadUsage:
     ));
     return parsed.success ? parsed.data : undefined;
   }, [credentials, loadUsage, rows]);
-  return { metadata, options, usage };
+  const endpoints = useMemo(/** Reuse REST decoding after authoritative liveness and identity overlay. */ () => {
+    if (endpointRows && typeof endpointRows === "object" && "zeroReadRevokedAt" in endpointRows) return endpointRows;
+    if (!Array.isArray(endpointRows)) return endpointRows === ZERO_PENDING ? ZERO_PENDING : undefined;
+    const answers: ModelEndpoint[] = [];
+    for (const row of endpointRows) {
+      if (row.userId !== userId || row.revokedAt !== null) continue;
+      if (!row.display || typeof row.display !== "object" || Array.isArray(row.display)) return undefined;
+      const parsed = endpointWireSchema.safeParse({
+        ...row.display,
+        endpoint_id: row.endpointId,
+        created_at: dateFromZero(row.createdAt),
+        status: row.status,
+        last_seen_at: dateFromZero(row.lastSeenAt),
+        revoked_at: dateFromZero(row.revokedAt),
+      });
+      if (!parsed.success) return undefined;
+      answers.push(endpointFromWire(parsed.data));
+    }
+    return answers;
+  }, [endpointRows, userId]);
+  return { metadata, options, usage, endpoints };
 }

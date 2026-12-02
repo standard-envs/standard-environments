@@ -13,6 +13,7 @@ from typing import Literal, cast
 from uuid import UUID
 
 import sqlalchemy as sa
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session, SessionTransaction, selectinload
 
@@ -396,10 +397,13 @@ def load_options_for(
     """The Studio launcher's prefill; null for every other server kind."""
     if endpoint.server_kind is not ServerKind.UNSLOTH_STUDIO:
         return None
+    requested = None
+    if model.requested_load_options:
+        # Saved prefill can predate this schema; execution still validates it.
+        with suppress(ValidationError):
+            requested = StudioLoadRequest.model_validate(model.requested_load_options)
     return StudioLoadOptionsRead(
-        requested=StudioLoadRequest.model_validate(model.requested_load_options)
-        if model.requested_load_options
-        else None,
+        requested=requested,
         native_context_length=model.training_context_length,
         context_length=model.context_length,
         parallel_slots=model.parallel_slots,

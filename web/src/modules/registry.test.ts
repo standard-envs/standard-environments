@@ -134,11 +134,8 @@ describe("action capabilities", () => {
   });
 
   /**
-   * Credential writes are the one ungated mutation, and the exception is
-   * listed rather than pattern-matched so that adding a second one is a
-   * deliberate edit to this file. Loosening the rule to "mutations may be
-   * null" would make the assertion vacuous, which is how a genuinely
-   * unprotected write ships.
+   * List the actions whose server authorization is based on ownership.
+   * Each new self-scoped action needs an explicit entry.
    */
   const SELF_SCOPED: readonly ActionKey[] = [
     "credentials.add",
@@ -148,6 +145,7 @@ describe("action capabilities", () => {
     "credentials.checkUsage",
     "credentials.refreshModels",
     "endpoints.create",
+    "endpoints.listRevoked",
     "endpoints.revoke",
     "endpoints.update",
     "endpoints.refresh",

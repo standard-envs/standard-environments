@@ -1,29 +1,46 @@
+import { QueryClient } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import type { CredentialOption } from "@/contracts";
-import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
+import type { CredentialOption, ModelEndpoint } from "@/contracts";
+import { installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
+import { createQueryClient } from "@/lib/query-client";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 
 import * as api from "./client";
-import { useVault } from "./hooks";
+import { queryKeys, useVault } from "./hooks";
 
 const zero = vi.hoisted(/** Share the mocked replica feeds across hook mounts. */ () => ({
   credentials: vi.fn(),
+  endpoints: vi.fn(),
   options: vi.fn(),
 }));
 
 vi.mock("@/lib/zero-reads", /** Keep other Zero hooks real while controlling the Vault feeds. */ async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/zero-reads")>(),
   useZeroVaultCredentials: zero.credentials,
+  useZeroVaultEndpoints: zero.endpoints,
   useZeroVaultOptions: zero.options,
 }));
+
+const ownerEndpoint = {
+  endpointId: "1a2b3c4d-0000-4000-8000-000000000001", userId: "dev-contributor",
+  createdAt: Date.parse("2026-12-02T00:00:00Z"), revokedAt: null, status: "connected", lastSeenAt: null,
+  display: {
+    label: "workstation", access: "relay", server_kind: "lmstudio", public_url: null,
+    relay_port: 20000, has_upstream_key: true, anthropic_dialect: true,
+    last_probe_at: null, probe_reason: null, models: [],
+  },
+};
+
+beforeEach(/** Default endpoint reads to the REST fallback unless a test supplies Zero rows. */ () => zero.endpoints.mockReturnValue(undefined));
 
 afterEach(/** Restore the per-test browser transport. */ () => vi.unstubAllGlobals());
 
 it("loads the ready Vault from Zero without credential, options, or usage GETs", /** Ready replica feeds avoid their REST reads. */ async () => {
   installFakeEventSource();
   zero.credentials.mockReturnValue([]);
+  zero.endpoints.mockReturnValue([]);
   zero.options.mockReturnValue({
     id: "deployment",
     options: [{ provider: "openai", label: "OpenAI", kinds: ["api_key"], delivery: "env" }],
@@ -46,7 +63,7 @@ it("loads the ready Vault from Zero without credential, options, or usage GETs",
     expect(credentials).not.toHaveBeenCalled();
     expect(options).not.toHaveBeenCalled();
     expect(usage).not.toHaveBeenCalled();
-    expect(endpoints).toHaveBeenCalledOnce();
+    expect(endpoints).not.toHaveBeenCalled();
     expect(roster).toHaveBeenCalledOnce();
     expect(vault.result.current.resources.credentials).toEqual([]);
     expect(vault.result.current.resources.credentialUsage).toEqual([]);
@@ -294,4 +311,401 @@ it("keeps REST validation failures in the Vault error state after replica fallba
     vault.unmount();
     client.clear();
   }
+});
+
+
+it("reads owner live endpoints and applies probe, relay lapse and revoke updates without endpoint GETs", /** Exercise the public Vault hook with an authoritative endpoint feed. */ async () => {
+  installFakeEventSource();
+  zero.credentials.mockReturnValue([]);
+  zero.options.mockReturnValue(undefined);
+  const model = {
+    model_id: "qwen/local", display_name: "Qwen", gateway_alias: "sh-qwen", harbor_model_name: "openai/sh-qwen",
+    supports_tools: true, supports_vision: false, supports_reasoning: true, context_length: 8192, loaded: true,
+    judge_certified: false, judge_certified_at: null, judge_certification_reason: "not certified",
+    seen_at: "2026-12-02T00:00:00Z", disappeared_at: null, sampling: { temperature: 0.2 },
+    load_options: { requested: null, native_context_length: 32768, context_length: 8192,
+      parallel_slots: 2, gguf_variant: "Q4", speculative_decoding: false, server_build: "build-1",
+      settings: { cache_type_kv: "q8_0" } },
+  };
+  const row = {
+    ...ownerEndpoint,
+    display: { ...ownerEndpoint.display,
+      models: [model, { ...model, model_id: "gone", disappeared_at: "2026-12-01T00:00:00Z" }],
+      endpoint_id: "stale-id", status: "disconnected", last_seen_at: "stale", revoked_at: "stale",
+    },
+  };
+  zero.endpoints.mockReturnValue([{ ...row, userId: "former-owner" }, row]);
+  const endpoints = vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+  const { Wrapper, client } = liveWrapper();
+  const vault = renderHook(/** Mount the normal Vault entry point. */ () => useVault("dev-contributor"), { wrapper: Wrapper });
+  try {
+    expect(endpoints).not.toHaveBeenCalled();
+    expect(streamSubjects()).not.toContain("endpoints:dev-contributor");
+    expect(vault.result.current.resources.endpoints).toMatchObject([{
+      id: row.endpointId, label: "workstation", status: "connected", hasUpstreamKey: true,
+      createdAt: "2026-12-02T00:00:00.000Z", models: [{ modelId: "qwen/local", loaded: true,
+        sampling: { temperature: 0.2 }, loadOptions: { parallelSlots: 2, settings: { cache_type_kv: "q8_0" } } }],
+    }]);
+    expect(vault.result.current.resources.endpoints?.[0]).not.toHaveProperty("lastSeenAt");
+    zero.endpoints.mockReturnValue([{ ...row, display: { ...row.display, probe_reason: "probe failed", models: [] },
+      status: "disconnected", lastSeenAt: Date.parse("2026-12-02T00:01:00Z") }]);
+    vault.rerender();
+    expect(vault.result.current.resources.endpoints).toMatchObject([{
+      probeReason: "probe failed", status: "disconnected", lastSeenAt: "2026-12-02T00:01:00.000Z", models: [],
+    }]);
+    zero.endpoints.mockReturnValue([]);
+    vault.rerender();
+    expect(vault.result.current.resources.endpoints).toEqual([]);
+    expect(endpoints).not.toHaveBeenCalled();
+  } finally {
+    vault.unmount();
+    client.clear();
+  }
+});
+
+
+it.each([
+  ["disconnected", undefined],
+  ["malformed display", [{ ...ownerEndpoint, display: {} }]],
+  ["malformed nested model", [{ ...ownerEndpoint, display: { ...ownerEndpoint.display, models: [{ model_id: "bad-model" }] } }]],
+  ["invalid liveness timestamp", [{ ...ownerEndpoint, lastSeenAt: Number.POSITIVE_INFINITY }]],
+  ["invalid creation timestamp", [{ ...ownerEndpoint, createdAt: Number.POSITIVE_INFINITY }]],
+])("uses endpoint REST and its live subject for %s", /** Invalid or unavailable replica answers restore the existing endpoint transport. */ async (_name, answer) => {
+  installFakeEventSource();
+  zero.credentials.mockReturnValue([]);
+  zero.options.mockReturnValue(undefined);
+  zero.endpoints.mockReturnValue(answer);
+  const endpoints = vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+  const { Wrapper, client } = liveWrapper();
+  const vault = renderHook(/** Mount the Vault through fallback. */ () => useVault("dev-contributor"), { wrapper: Wrapper });
+  try {
+    await waitFor(/** Read the owner REST answer. */ () => expect(vault.result.current.resources.endpoints).toEqual([]));
+    expect(endpoints).toHaveBeenCalledOnce();
+    expect(streamSubjects()).toContain("endpoints:dev-contributor");
+  } finally {
+    vault.unmount();
+    client.clear();
+  }
+});
+
+it("clears the former owner's endpoints while the replacement feed is pending", /** A viewer switch cannot reuse old replica or REST rows. */ () => {
+  installFakeEventSource();
+  zero.credentials.mockReturnValue([]);
+  zero.options.mockReturnValue(undefined);
+  zero.endpoints.mockReturnValue([{ ...ownerEndpoint, userId: "alice" }]);
+  const endpoints = vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+  const { Wrapper, client } = liveWrapper();
+  const vault = renderHook(/** Read the currently selected owner. */ ({ userId }) => useVault(userId), {
+    wrapper: Wrapper, initialProps: { userId: "alice" },
+  });
+  try {
+    expect(vault.result.current.resources.endpoints).toMatchObject([{ label: "workstation" }]);
+    zero.endpoints.mockReturnValue(ZERO_PENDING);
+    vault.rerender({ userId: "bob" });
+    expect(vault.result.current.resources.endpoints).toBeUndefined();
+    expect(vault.result.current.endpointsLoading).toBe(true);
+    expect(endpoints).not.toHaveBeenCalled();
+    zero.endpoints.mockReturnValue([{ ...ownerEndpoint, userId: "alice" }]);
+    vault.rerender({ userId: "bob" });
+    expect(vault.result.current.resources.endpoints).toEqual([]);
+  } finally {
+    vault.unmount();
+    client.clear();
+  }
+});
+
+
+it("uses the REST decoder's unknown status behavior and authoritative timestamps", /** A future status keeps decoder parity while display JSON cannot replace liveness. */ () => {
+  installFakeEventSource();
+  zero.credentials.mockReturnValue([]);
+  zero.options.mockReturnValue(undefined);
+  zero.endpoints.mockReturnValue([{ ...ownerEndpoint, status: "future-status", lastSeenAt: Date.parse("2026-12-02T00:01:00Z"),
+    display: { ...ownerEndpoint.display, status: "connected", last_seen_at: "stale" } }]);
+  const endpoints = vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+  const { Wrapper, client } = liveWrapper();
+  const vault = renderHook(/** Read the replica through the public hook. */ () => useVault("dev-contributor"), { wrapper: Wrapper });
+  try {
+    expect(vault.result.current.resources.endpoints).toMatchObject([{ status: "unknown", lastSeenAt: "2026-12-02T00:01:00.000Z" }]);
+    expect(endpoints).not.toHaveBeenCalled();
+  } finally {
+    vault.unmount();
+    client.clear();
+  }
+});
+
+
+it.each([false, true])("hides cached endpoints after replica authority revocation until REST reauthorizes; denied=%s", /** A revoked replica cannot expose an older REST cache while ownership is checked. */ async (denied) => {
+  installFakeEventSource();
+  zero.credentials.mockReturnValue([]);
+  zero.options.mockReturnValue(undefined);
+  zero.endpoints.mockReturnValue([ownerEndpoint]);
+  const cached: ModelEndpoint[] = [{ id: ownerEndpoint.endpointId, label: "OLD PRIVATE ENDPOINT", access: "relay",
+    hasUpstreamKey: true, anthropicDialect: true, status: "connected", createdAt: "2026-12-02T00:00:00Z", models: [] }];
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, gcTime: Infinity } } });
+  client.setQueryData(queryKeys.endpoints("dev-contributor"), cached, { updatedAt: Date.now() - 1000 });
+  let resolve!: (rows: readonly ModelEndpoint[]) => void;
+  let reject!: (error: Error) => void;
+  const endpoints = vi.spyOn(api, "fetchEndpoints").mockImplementation(/** Delay the new owner authorization. */ () =>
+    new Promise(/** Control the authorization outcome. */ (accept, refuse) => { resolve = accept; reject = refuse; }));
+  const { Wrapper } = liveWrapper(client);
+  const vault = renderHook(/** Read the owner's ready replica before withdrawing it. */ () => useVault("dev-contributor"), { wrapper: Wrapper });
+  try {
+    expect(vault.result.current.resources.endpoints).toMatchObject([{ label: "workstation" }]);
+    zero.endpoints.mockReturnValue({ zeroReadRevokedAt: Date.now() });
+    vault.rerender();
+    expect(vault.result.current.resources.endpoints).toBeUndefined();
+    await waitFor(/** A fresh authorization must run even for an otherwise fresh REST cache. */ () => expect(endpoints).toHaveBeenCalledOnce());
+    await act(/** Finish the authorization without permitting old data to resurface. */ async () => {
+      if (denied) reject(new Error("Endpoint owner authorization denied"));
+      else resolve([{ ...cached[0], label: "REAUTHORIZED ENDPOINT" }]);
+    });
+    await waitFor(/** Expose only the new owner-authorized answer or its error. */ () => {
+      if (denied) {
+        expect(vault.result.current.endpointsError?.message).toContain("authorization denied");
+        expect(vault.result.current.resources.endpoints).toBeUndefined();
+      } else expect(vault.result.current.resources.endpoints).toMatchObject([{ label: "REAUTHORIZED ENDPOINT" }]);
+    });
+  } finally {
+    vault.unmount();
+    client.clear();
+  }
+});
+
+it.each([false, true])("replaces a pre-withdrawal endpoint request even with cache=%s", /** A late REST answer from before the withdrawal cannot authorize access. */ async (cached) => {
+  installFakeEventSource();
+  zero.credentials.mockReturnValue([]);
+  zero.options.mockReturnValue(undefined);
+  zero.endpoints.mockReturnValue(undefined);
+  const oldRows: ModelEndpoint[] = [{ id: ownerEndpoint.endpointId, label: "OLD PRIVATE ENDPOINT", access: "relay",
+    hasUpstreamKey: true, anthropicDialect: true, status: "connected", createdAt: "2026-12-02T00:00:00Z", models: [] }];
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  const key = queryKeys.endpoints("dev-contributor");
+  if (cached) client.setQueryData(key, oldRows);
+  const requests: { signal: AbortSignal | undefined; resolve: (rows: readonly ModelEndpoint[]) => void }[] = [];
+  vi.spyOn(api, "fetchEndpoints").mockImplementation(/** Leave both requests in flight until the test advances them. */ (signal) =>
+    new Promise(/** Allow a cancelled transport to return a late response. */ (resolve) => requests.push({ signal, resolve })));
+  const { Wrapper } = liveWrapper(client);
+  const vault = renderHook(/** Mount Vault with an active REST fallback. */ () => useVault("dev-contributor"), { wrapper: Wrapper });
+  try {
+    await act(/** Ensure the older request has started before withdrawing Zero authority. */ async () => {
+      void client.invalidateQueries({ queryKey: key, exact: true });
+    });
+    expect(requests).toHaveLength(1);
+    await act(/** Withdraw replica authority with the previous request unresolved. */ async () => {
+      zero.endpoints.mockReturnValue({ zeroReadRevokedAt: Date.now() });
+      vault.rerender();
+    });
+    expect(requests).toHaveLength(2);
+    expect(requests[0].signal?.aborted).toBe(true);
+    await act(/** Simulate the old response arriving despite cancellation. */ async () => requests[0].resolve(oldRows));
+    expect(client.getQueryData(key)).toBeUndefined();
+    expect(vault.result.current.resources.endpoints).toBeUndefined();
+    await act(/** Let the post-withdrawal authorization finish. */ async () => requests[1].resolve([]));
+    await waitFor(/** Render only the fresh authorization's empty answer. */ () => {
+      expect(vault.result.current.resources.endpoints).toEqual([]);
+    });
+  } finally {
+    vault.unmount();
+    client.clear();
+  }
+});
+
+
+it.each(["rest", "authority", "owner"] as const)("keeps Zero's removed endpoint absent through disconnect until %s settles", /** A stale REST cache cannot resurrect a removed endpoint or reset the ready page. */ async (next) => {
+  installFakeEventSource();
+  zero.credentials.mockReturnValue([]);
+  zero.options.mockReturnValue(undefined);
+  zero.endpoints.mockReturnValue([ownerEndpoint]);
+  const oldRows: ModelEndpoint[] = [{ id: ownerEndpoint.endpointId, label: "STALE ACTIVE ENDPOINT", access: "relay",
+    hasUpstreamKey: true, anthropicDialect: true, status: "connected", createdAt: "2026-12-02T00:00:00Z", models: [] }];
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, gcTime: Infinity } } });
+  const key = queryKeys.endpoints("dev-contributor");
+  client.setQueryData(key, oldRows);
+  const requests: { signal: AbortSignal | undefined; resolve: (rows: readonly ModelEndpoint[]) => void }[] = [];
+  const endpoints = vi.spyOn(api, "fetchEndpoints").mockImplementation(/** Delay fallback so its interim answer can be inspected. */ (signal) =>
+    new Promise(/** Permit even a cancelled transport to deliver its old response. */ (resolve) => requests.push({ signal, resolve })));
+  const { Wrapper } = liveWrapper(client);
+  const loading: boolean[] = [];
+  const vault = renderHook(/** Record loading transitions while reading the verified owner's Vault. */ ({ userId }) => {
+    const answer = useVault(userId);
+    loading.push(answer.endpointsLoading);
+    return answer;
+  }, {
+    wrapper: Wrapper, initialProps: { userId: "dev-contributor" },
+  });
+  try {
+    zero.endpoints.mockReturnValue([]);
+    vault.rerender({ userId: "dev-contributor" });
+    expect(vault.result.current.resources.endpoints).toEqual([]);
+    expect(endpoints).not.toHaveBeenCalled();
+    zero.endpoints.mockReturnValue(undefined);
+    vault.rerender({ userId: "dev-contributor" });
+    expect(vault.result.current.resources.endpoints).toEqual([]);
+    expect(vault.result.current.endpointsLoading).toBe(false);
+    await waitFor(/** Disconnect requires one fresh read even if the old REST cache was fresh. */ () => expect(requests).toHaveLength(1));
+    if (next === "rest") {
+      await act(/** A fresh REST response replaces the held Zero answer. */ async () => requests[0].resolve([]));
+      await waitFor(/** Render the completed fallback without a loading transition. */ () => expect(vault.result.current.resources.endpoints).toEqual([]));
+      expect(vault.result.current.endpointsLoading).toBe(false);
+      expect(loading).not.toContain(true);
+    } else {
+      await act(/** Explicit authority or owner changes discard the retained answer and its request. */ async () => {
+        zero.endpoints.mockReturnValue(next === "authority" ? { zeroReadRevokedAt: Date.now() } : ZERO_PENDING);
+        vault.rerender({ userId: next === "owner" ? "replacement-owner" : "dev-contributor" });
+      });
+      expect(vault.result.current.resources.endpoints).toBeUndefined();
+      expect(requests[0].signal?.aborted).toBe(true);
+      await act(/** A late pre-boundary response cannot restore private data. */ async () => requests[0].resolve(oldRows));
+      expect(vault.result.current.resources.endpoints).toBeUndefined();
+      expect(client.getQueryData(key)).toBeUndefined();
+      if (next === "authority") {
+        expect(requests).toHaveLength(2);
+        await act(/** Finish the fresh owner authorization. */ async () => requests[1].resolve([]));
+        await waitFor(/** Only the new authorized result can show. */ () => expect(vault.result.current.resources.endpoints).toEqual([]));
+      } else expect(requests).toHaveLength(1);
+    }
+  } finally {
+    vault.unmount();
+    client.clear();
+  }
+});
+
+
+it.each([false, true])("discards refused endpoint rows through later retries; REST previously succeeded=%s", /** A 403 removes both held Zero data and any newer cached REST answer. */ async (previousSuccess) => {
+  installFakeEventSource();
+  zero.credentials.mockReturnValue([]);
+  zero.options.mockReturnValue(undefined);
+  zero.endpoints.mockReturnValue([ownerEndpoint]);
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retry: false, gcTime: Infinity } });
+  const key = queryKeys.endpoints("dev-contributor");
+  const requests: { resolve: (rows: readonly ModelEndpoint[]) => void; reject: (error: Error) => void }[] = [];
+  vi.spyOn(api, "fetchEndpoints").mockImplementation(/** Hold every fallback and retry independently. */ () =>
+    new Promise(/** Expose the next API outcome. */ (resolve, reject) => requests.push({ resolve, reject })));
+  const { Wrapper } = liveWrapper(client);
+  const vault = renderHook(/** Read through the production query client's refusal policy. */ () => useVault("dev-contributor"), { wrapper: Wrapper });
+  try {
+    zero.endpoints.mockReturnValue(undefined);
+    vault.rerender();
+    await waitFor(/** Wait for the fresh fallback read. */ () => expect(requests).toHaveLength(1));
+    if (previousSuccess) {
+      await act(/** Replace Zero with a newly authorized REST answer. */ async () => requests[0].resolve([{
+        id: ownerEndpoint.endpointId, label: "FRESH REST ENDPOINT", access: "relay", hasUpstreamKey: true,
+        anthropicDialect: true, status: "connected", createdAt: "2026-12-02T00:00:00Z", models: [],
+      }]));
+      await waitFor(/** Observe the authorized REST result. */ () => expect(vault.result.current.resources.endpoints).toMatchObject([{ label: "FRESH REST ENDPOINT" }]));
+      act(/** Start a later read whose authorization can be refused. */ () => { void client.refetchQueries({ queryKey: key, exact: true }); });
+      await waitFor(/** Wait for the later read. */ () => expect(requests).toHaveLength(2));
+    }
+    await act(/** The API's typed 403 withdraws endpoint access. */ async () => requests.at(-1)!.reject(new api.ApiRequestError("Endpoint access forbidden", 403)));
+    await waitFor(/** Neither source remains visible after refusal. */ () => {
+      expect(vault.result.current.endpointsError?.message).toContain("forbidden");
+      expect(vault.result.current.resources.endpoints).toBeUndefined();
+    });
+    expect(client.getQueryData(key)).toBeUndefined();
+    const count = requests.length;
+    act(/** Start a retry after the authorization refusal. */ () => { void client.refetchQueries({ queryKey: key, exact: true }); });
+    await waitFor(/** Wait until retry is in flight. */ () => expect(requests).toHaveLength(count + 1));
+    expect(vault.result.current.resources.endpoints).toBeUndefined();
+    await act(/** A transient failure cannot restore discarded private rows. */ async () => requests.at(-1)!.reject(new Error("Network unavailable")));
+    await waitFor(/** A later non-authorization error keeps the rows discarded. */ () => expect(vault.result.current.endpointsError?.message).toContain("Network unavailable"));
+    expect(vault.result.current.resources.endpoints).toBeUndefined();
+  } finally {
+    vault.unmount();
+    client.clear();
+  }
+});
+
+it.each([false, true])("keeps the latest authorized answer on a network failure; REST previously succeeded=%s", /** A transient failure preserves Zero before REST succeeds and the latest REST answer afterwards. */ async (previousSuccess) => {
+  installFakeEventSource();
+  zero.credentials.mockReturnValue([]);
+  zero.options.mockReturnValue(undefined);
+  zero.endpoints.mockReturnValue([ownerEndpoint]);
+  const read = vi.spyOn(api, "fetchEndpoints").mockRejectedValue(new Error("Network unavailable"));
+  if (previousSuccess) read.mockResolvedValueOnce([{
+    id: ownerEndpoint.endpointId, label: "FRESH REST ENDPOINT", access: "relay", hasUpstreamKey: true,
+    anthropicDialect: true, status: "connected", createdAt: "2026-12-02T00:00:00Z", models: [],
+  }]);
+  const { Wrapper, client } = liveWrapper();
+  const vault = renderHook(/** Read a ready replica before its transport disconnects. */ () => useVault("dev-contributor"), { wrapper: Wrapper });
+  try {
+    zero.endpoints.mockReturnValue(undefined);
+    vault.rerender();
+    if (previousSuccess) {
+      await waitFor(/** Observe the newly authorized REST answer. */ () => expect(vault.result.current.resources.endpoints).toMatchObject([{ label: "FRESH REST ENDPOINT" }]));
+      await act(/** A later re-read encounters a transient network failure. */ async () => client.refetchQueries({ queryKey: queryKeys.endpoints("dev-contributor"), exact: true }));
+    }
+    await waitFor(/** Settle the ordinary network failure. */ () => expect(vault.result.current.endpointsError?.message).toContain("Network unavailable"));
+    expect(read).toHaveBeenCalledTimes(previousSuccess ? 2 : 1);
+    expect(vault.result.current.resources.endpoints).toMatchObject([{ label: previousSuccess ? "FRESH REST ENDPOINT" : "workstation" }]);
+    expect(vault.result.current.endpointsLoading).toBe(false);
+  } finally {
+    vault.unmount();
+    client.clear();
+  }
+});
+
+
+it("reads revoked endpoint history only through the explicit Vault action", /** A ready live answer never triggers its optional history GET. */ async () => {
+  installFakeEventSource();
+  zero.credentials.mockReturnValue([]);
+  zero.options.mockReturnValue(undefined);
+  zero.endpoints.mockReturnValue([ownerEndpoint]);
+  const active: ModelEndpoint = { id: ownerEndpoint.endpointId, label: "live", access: "relay", hasUpstreamKey: false,
+    anthropicDialect: false, status: "connected", createdAt: "2026-12-02T00:00:00Z", models: [] };
+  const revoked = { ...active, id: "old", label: "revoked", status: "revoked" as const, revokedAt: "2026-12-02T00:02:00Z" };
+  const read = vi.spyOn(api, "fetchEndpoints").mockResolvedValue([active, revoked]);
+  const deleted: ModelEndpoint = { ...active, status: "revoked", revokedAt: "2026-12-02T00:03:00Z" };
+  const revoke = vi.spyOn(api, "revokeEndpoint").mockResolvedValue(deleted);
+  const { Wrapper, client } = liveWrapper();
+  const vault = renderHook(/** Replay root StrictMode effects as the development app does. */ () => useVault("dev-contributor"), {
+    wrapper: Wrapper, reactStrictMode: true,
+  });
+  try {
+    expect(read).not.toHaveBeenCalled();
+    let history: readonly ModelEndpoint[] | undefined;
+    await act(/** The Show revoked control invokes this action. */ async () => { history = await vault.result.current.actions["endpoints.listRevoked"]?.(); });
+    expect(read).toHaveBeenCalledOnce();
+    expect(read).toHaveBeenCalledWith(expect.any(AbortSignal), true);
+    expect(history).toEqual([revoked]);
+    let result: ModelEndpoint | undefined;
+    await act(/** Preserve the DELETE's result for the open history. */ async () => {
+      result = await vault.result.current.actions["endpoints.revoke"]?.(active.id);
+    });
+    expect(revoke).toHaveBeenCalledWith(active.id);
+    expect(result).toEqual(deleted);
+    expect(read).toHaveBeenCalledOnce();
+    expect(vault.result.current.resources.endpoints).toMatchObject([{ label: "workstation" }]);
+    expect(vault.result.current.endpointsLoading).toBe(false);
+  } finally { vault.unmount(); client.clear(); }
+});
+
+
+it.each(["owner", "authority"] as const)("cancels an explicit history read on %s changes", /** An old optional history request cannot deliver rows after its authorization scope ends. */ async (boundary) => {
+  installFakeEventSource();
+  zero.credentials.mockReturnValue([]);
+  zero.options.mockReturnValue(undefined);
+  zero.endpoints.mockReturnValue([ownerEndpoint]);
+  let finish!: (rows: readonly ModelEndpoint[]) => void;
+  let historySignal: AbortSignal | undefined;
+  const read = vi.spyOn(api, "fetchEndpoints").mockImplementation(/** Only the explicit history request waits. */ (signal, includeRevoked) => {
+    if (!includeRevoked) return Promise.resolve([]);
+    historySignal = signal;
+    return new Promise(/** Permit a late response despite cancellation. */ (resolve) => { finish = resolve; });
+  });
+  const { Wrapper, client } = liveWrapper();
+  const vault = renderHook(/** Read the currently verified owner's Vault actions. */ ({ userId }) => useVault(userId), {
+    wrapper: Wrapper, initialProps: { userId: "dev-contributor" },
+  });
+  try {
+    const previousAction = vault.result.current.actions["endpoints.listRevoked"]!;
+    const history = previousAction();
+    const rejected = expect(history).rejects.toMatchObject({ name: "AbortError" });
+    zero.endpoints.mockReturnValue(boundary === "authority" ? { zeroReadRevokedAt: Date.now() } : ZERO_PENDING);
+    vault.rerender({ userId: boundary === "owner" ? "replacement-owner" : "dev-contributor" });
+    expect(historySignal?.aborted).toBe(true);
+    expect(vault.result.current.actions["endpoints.listRevoked"]).not.toBe(previousAction);
+    await act(/** The obsolete transport completes after the boundary. */ async () => { finish([]); await rejected; });
+    expect(read.mock.calls.filter(/** Count only explicit history GETs. */ (call) => call[1] === true)).toHaveLength(1);
+  } finally { vault.unmount(); client.clear(); }
 });

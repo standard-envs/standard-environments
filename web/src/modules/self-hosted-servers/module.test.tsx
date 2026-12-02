@@ -124,7 +124,9 @@ function renderModule(
   const create =
     actions["endpoints.create"] ??
     vi.fn(async () => ({ endpoint: endpoint({ status: "pending" }), connector: CONNECTOR }));
-  const revoke = actions["endpoints.revoke"] ?? vi.fn(async () => {});
+  const listRevoked = actions["endpoints.listRevoked"] ?? vi.fn(/** Default to an empty history. */ async () => []);
+  const revoke = actions["endpoints.revoke"] ?? vi.fn(/** Return the persisted revocation. */ async (id: string) =>
+    endpoint({ id, status: "revoked", revokedAt: "2026-09-03T00:00:00Z" }));
   const update = actions["endpoints.update"] ?? vi.fn(async () => {});
   const refresh = actions["endpoints.refresh"] ?? vi.fn(async () => {});
   const certify = actions["endpoints.certifyJudge"] ?? vi.fn(async () => {});
@@ -155,30 +157,34 @@ function renderModule(
     }));
   installFakeEventSource();
   const { Wrapper } = liveWrapper();
+  const moduleActions = {
+    "endpoints.listRevoked": listRevoked,
+    "endpoints.create": create,
+    "endpoints.revoke": revoke,
+    "endpoints.update": update,
+    "endpoints.refresh": refresh,
+    "endpoints.certifyJudge": certify,
+    "endpoints.declareQuantization": declare,
+    "endpoints.setSampling": setSampling,
+    "endpoints.load": load,
+    "endpoints.unload": unload,
+    "endpoints.loadProgress": loadProgress,
+  };
   const result = render(
     <SelfHostedServers
       instanceId="sh"
       config={config(overrides)}
       data={{ endpoints, agentRoster }}
-      actions={{
-        "endpoints.create": create,
-        "endpoints.revoke": revoke,
-        "endpoints.update": update,
-        "endpoints.refresh": refresh,
-        "endpoints.certifyJudge": certify,
-        "endpoints.declareQuantization": declare,
-        "endpoints.setSampling": setSampling,
-        "endpoints.load": load,
-        "endpoints.unload": unload,
-        "endpoints.loadProgress": loadProgress,
-      }}
+      actions={moduleActions}
       capabilities={CAPS}
     />,
     { wrapper: Wrapper },
   );
   return {
     ...result,
+    moduleActions,
     create,
+    listRevoked,
     revoke,
     update,
     refresh,
@@ -250,15 +256,48 @@ describe("what the servers panel shows", () => {
     expect(screen.queryByText(/last probe failed/)).toBeNull();
   });
 
-  it("hides revoked servers until asked", async () => {
-    const user = userEvent.setup();
-    renderModule([
-      endpoint(),
-      endpoint({ id: "old", label: "old box", status: "revoked", revokedAt: "2026-09-01T00:00:00Z" }),
-    ]);
+  it("loads revoked servers only when asked and keeps the add form mounted", /** History is a click-only read beside the live inventory. */ async () => {
+    const listRevoked = vi.fn(/** Return the owner's one revoked row. */ async () =>
+      [endpoint({ id: "old", label: "old box", status: "revoked", revokedAt: "2026-09-01T00:00:00Z" })]);
+    renderModule([endpoint()], { "endpoints.listRevoked": listRevoked });
+    expect(listRevoked).not.toHaveBeenCalled();
     expect(screen.queryByText("old box")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Show revoked (1)" }));
-    expect(screen.getByText("old box")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "+ Add server" }));
+    const label = screen.getByLabelText("label");
+    fireEvent.change(label, { target: { value: "unsent relay" } });
+    fireEvent.click(screen.getByRole("button", { name: "Get connector config" }));
+    const connector = await screen.findByLabelText("connector configuration");
+    fireEvent.click(screen.getByRole("button", { name: "Show revoked" }));
+    expect(await screen.findByText("old box")).toBeInTheDocument();
+    expect(listRevoked).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "Hide revoked (1)" })).toBeInTheDocument();
+    expect(connector).toBeInTheDocument();
+    expect(connector).toHaveValue(CONNECTOR.frpcToml);
+  });
+
+  it.each([false, true])("adds a newly revoked server to open history with one read (pending=%s)", /** Show the DELETE result despite a delayed history or replica response. */ async (historyPending) => {
+    const live = endpoint();
+    const revoked = endpoint({ status: "revoked", revokedAt: "2026-09-03T00:00:00Z" });
+    const old = endpoint({ id: "old", label: "old box", status: "revoked", revokedAt: "2026-09-01T00:00:00Z" });
+    let finishHistory!: (rows: ModelEndpoint[]) => void;
+    const listRevoked = vi.fn(() => new Promise<ModelEndpoint[]>(/** Control the history snapshot. */ (resolve) => { finishHistory = resolve; }));
+    const view = renderModule([live], {
+      "endpoints.listRevoked": listRevoked,
+      "endpoints.revoke": vi.fn(/** The server returns the revoked row on DELETE. */ async () => revoked),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Show revoked" }));
+    if (!historyPending) await act(/** Complete the history snapshot. */ async () => { finishHistory([old]); });
+    await act(/** Complete the revocation before Zero delivers. */ async () => { fireEvent.click(screen.getByRole("button", { name: "Revoke" })); });
+    const rowsBeforeZeroCatchesUp = screen.getAllByText("workstation").length;
+
+    view.rerender(<SelfHostedServers instanceId="sh" config={config()} data={{ endpoints: [], agentRoster: roster(true) }}
+      actions={view.moduleActions} capabilities={CAPS} />);
+    if (historyPending) await act(/** Complete the history snapshot. */ async () => { finishHistory([old]); });
+
+    expect(screen.getByRole("button", { name: "Hide revoked (2)" })).toBeInTheDocument();
+    expect(screen.getByText("workstation")).toBeInTheDocument();
+    expect(rowsBeforeZeroCatchesUp).toBe(1);
+    expect(listRevoked).toHaveBeenCalledOnce();
   });
 });
 
@@ -295,7 +334,8 @@ describe("what the servers panel does", () => {
           finishRefresh = resolve;
         }),
     );
-    const revoke = vi.fn(async () => {});
+    const revoke = vi.fn(/** Return the persisted revocation. */ async () =>
+      endpoint({ status: "revoked", revokedAt: "2026-09-03T00:00:00Z" }));
     renderModule([endpoint()], {
       "endpoints.refresh": refresh,
       "endpoints.revoke": revoke,
@@ -804,4 +844,47 @@ describe("studio load/unload (ticket 144, studio-load layer 2)", () => {
     await user.click(screen.getByRole("button", { name: "Models" }));
     expect(screen.queryByRole("button", { name: /^unload$/i })).toBeNull();
   });
+});
+
+
+it("shows coarse liveness only for connected relays without a timestamp", /** A Zero relay does not need per-heartbeat writes to report that it is live. */ () => {
+  const view = renderModule([endpoint({ lastSeenAt: undefined })]);
+  expect(screen.getByText(/seen recently/)).toBeInTheDocument();
+  view.unmount();
+  renderModule([endpoint({ status: "disconnected", lastSeenAt: undefined })]);
+  expect(screen.queryByText(/seen recently/)).not.toBeInTheDocument();
+});
+
+
+it.each([
+  ["connected", undefined, "seen recently", "ok"],
+  ["disconnected", "2026-12-02T10:57:00Z", "seen 3 min ago", "err"],
+] as const)("styles the %s endpoint's seen hint as status separately from its model count", /** Liveness gets the established status colors without changing its readable text. */ (status, lastSeenAt, hint, tone) => {
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-02T11:00:00Z"));
+  renderModule([endpoint({ status, lastSeenAt })]);
+  expect(screen.getByText(new RegExp(hint))).toHaveClass(`text-${tone}`, `border-${tone}`);
+  expect(screen.getByText("1 model")).toHaveClass("text-faint");
+  expect(screen.getByText(hint)).not.toHaveTextContent("1 model");
+});
+
+
+it.each([false, true])("discards loaded or pending history when owner authority changes; pending=%s", /** A new scoped history action hides old rows immediately and never loads itself. */ async (pending) => {
+  const oldRow = endpoint({ id: "old", label: "former owner history", status: "revoked", revokedAt: "2026-09-01T00:00:00Z" });
+  let finish!: (rows: readonly ModelEndpoint[]) => void;
+  const history = vi.fn(/** Defer the first owner's history answer. */ () =>
+    new Promise<readonly ModelEndpoint[]>(/** Hold the first owner's optional read. */ (resolve) => { finish = resolve; }));
+  const view = renderModule([endpoint()], { "endpoints.listRevoked": history });
+  fireEvent.click(screen.getByRole("button", { name: "Show revoked" }));
+  if (!pending) {
+    await act(/** Deliver history while the first owner is still verified. */ async () => finish([oldRow]));
+    expect(screen.getByText("former owner history")).toBeInTheDocument();
+  }
+  const replacement = vi.fn(/** The replacement owner has no revoked rows. */ async () => []);
+  view.rerender(<SelfHostedServers instanceId="sh" config={config()} data={{ endpoints: [endpoint()], agentRoster: roster(true) }}
+    actions={{ ...view.moduleActions, "endpoints.listRevoked": replacement }} capabilities={CAPS} />);
+  expect(screen.queryByText("former owner history")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Show revoked" })).toBeInTheDocument();
+  if (pending) await act(/** A late first-owner result cannot enter the replacement view. */ async () => finish([oldRow]));
+  expect(screen.queryByText("former owner history")).not.toBeInTheDocument();
+  expect(replacement).not.toHaveBeenCalled();
 });

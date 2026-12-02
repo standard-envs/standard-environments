@@ -219,6 +219,9 @@ async def lifecycle(monkeypatch, tmp_path):
         wait_for_shutdown,
     )
     monkeypatch.setattr(
+        "ge_api.services.vault_endpoint_rows.vault_endpoint_rows", wait_for_shutdown
+    )
+    monkeypatch.setattr(
         "ge_api.services.trace_metrics_refresh.refresh_stale_metrics",
         state.trace_refresh,
     )
@@ -1154,10 +1157,17 @@ async def test_behind_fork_ask_consumer_exit_stops_worker(lifecycle, monkeypatch
 
 
 @pytest.mark.parametrize(("scope", "starts"), [("control", True), ("shared", False)])
-async def test_relay_lapses_are_served_by_the_control_worker(
-    lifecycle, monkeypatch, scope, starts
+@pytest.mark.parametrize(
+    "consumer_path",
+    [
+        "ge_api.services.relay_lapses.relay_lapses",
+        "ge_api.services.vault_endpoint_rows.vault_endpoint_rows",
+    ],
+)
+async def test_endpoint_consumers_are_served_by_the_control_worker(
+    lifecycle, monkeypatch, scope, starts, consumer_path
 ):
-    """Only a control worker serves the relay-lapse deadline consumer."""
+    """Only a control worker serves endpoint deadlines and display events."""
     lifecycle.settings.serves = [scope]
     started = asyncio.Event()
     startup_complete = asyncio.Event()
@@ -1175,7 +1185,7 @@ async def test_relay_lapses_are_served_by_the_control_worker(
         await stop.wait()
 
     consumer = AsyncMock(side_effect=consume)
-    monkeypatch.setattr("ge_api.services.relay_lapses.relay_lapses", consumer)
+    monkeypatch.setattr(consumer_path, consumer)
     running = asyncio.create_task(main.run())
     try:
         await asyncio.wait_for(lifecycle.entered.wait(), 2)
@@ -1213,6 +1223,10 @@ async def test_comparison_ask_consumer_exit_stops_worker(lifecycle, monkeypatch)
         (
             "ge_api.services.credential_display_deadlines.credential_display_deadlines",
             "credential display deadlines",
+        ),
+        (
+            "ge_api.services.vault_endpoint_rows.vault_endpoint_rows",
+            "endpoint displays",
         ),
     ],
 )
