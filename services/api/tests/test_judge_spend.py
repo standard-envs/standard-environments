@@ -514,6 +514,25 @@ async def test_recovery_can_replace_an_earlier_metered_zero(
         assert "recorded_cost_scope" not in retained
 
 
+def test_partial_trial_cost_has_a_label_without_trajectory_metadata() -> None:
+    """An observed subtotal keeps its partial label on a cost-only receipt."""
+    from ge_api.services.public_run_labels import cost_label
+    from ge_api.services.retained_metrics import retained_metrics_read
+
+    values = retained_job_metrics._partial_trial_cost_values(
+        [(None, 0.75, CostMeasurementSource.HARBOR_CONTEXT)], 2
+    )
+    patch = values["harbor_payload"].compile(dialect=postgresql.dialect())
+    (stored,) = [value for value in patch.params.values() if isinstance(value, dict)]
+    usage = SimpleNamespace(
+        cost_usd=values["cost_usd"],
+        retained_metrics=retained_metrics_read(stored.get(RETAINED_METRICS_KEY)),
+    )
+
+    assert cost_label(usage) == "$0.7500 recorded · partial"
+    assert usage.retained_metrics.total_trajectories == 0
+
+
 _PARTIAL_TRIAL_SUMMARY = {
     "total_trajectories": 1,
     "observed_trajectories": 1,

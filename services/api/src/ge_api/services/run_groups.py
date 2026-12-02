@@ -107,6 +107,7 @@ from ge_api.services.human_review_bindings import (
 )
 from ge_api.services.jobs import DraftRunSubject, judge_selectors_for_jobs
 from ge_api.services.lock_order import lock_campaigns
+from ge_api.services.retained_job_metrics import PARTIAL_TRIAL_COST_KEY
 from ge_api.services.retained_metrics import (
     combine_trial_summaries,
     retained_metrics_read,
@@ -353,6 +354,7 @@ class RetainedJobProjection:
     harbor_evals: object
     retained_metrics: dict[str, Any] | None = None
     source_agent_job_id: UUID | None = None
+    partial_trial_cost: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -2466,6 +2468,9 @@ async def _calculated_reads(
             Job.cost_usd,
             JobSubmission.source_agent_job_id,
             Job.harbor_payload[RETAINED_METRICS_KEY].label("retained_metrics"),
+            Job.harbor_payload[PARTIAL_TRIAL_COST_KEY]
+            .as_boolean()
+            .label("partial_trial_cost"),
             trial_summaries.c.metrics.label("trial_summaries"),
             Job.n_total_trials,
             Job.started_at,
@@ -2767,6 +2772,7 @@ async def _calculated_reads(
             retained_metrics=row.retained_metrics
             or combine_trial_summaries(row.trial_summaries or [], row.n_total_trials),
             source_agent_job_id=row.source_agent_job_id,
+            partial_trial_cost=row.partial_trial_cost is True,
         )
         jobs_by_group[row.group_id].append(retained)
         if row.is_metric_authority:
@@ -3114,7 +3120,11 @@ def _agent_metric_jobs(
         receipts.setdefault(source, []).append(row)
         previous = by_agent.get(source)
         if previous is None or (
-            row.retained_metrics is not None and previous.retained_metrics is None
+            row.retained_metrics is not None
+            and (
+                previous.retained_metrics is None
+                or (previous.partial_trial_cost and not row.partial_trial_cost)
+            )
         ):
             by_agent[source] = row
     combined = []
@@ -3132,21 +3142,29 @@ def _agent_metric_jobs(
                 else None
             )
         summary = with_recorded_job_cost(summary, recorded)
-        combined.append(replace(row, cost_usd=recorded, retained_metrics=summary))
+        combined.append(
+            replace(
+                row,
+                cost_usd=recorded,
+                retained_metrics=summary,
+                partial_trial_cost=False,
+            )
+        )
     return combined
 
 
 def _cost_usd(jobs: list[RetainedJobProjection]) -> float | None:
-    """Count each agent execution's measured spend once across grading retries."""
+    """Count complete spend once per agent execution across grading retries."""
     by_agent: dict[UUID, float | None] = {}
     for row in jobs:
         source = row.source_agent_job_id or row.job_id
+        cost = None if row.partial_trial_cost else row.cost_usd
         if (
             source not in by_agent
             or by_agent[source] is None
-            or (by_agent[source] == 0 and row.cost_usd is not None and row.cost_usd > 0)
+            or (by_agent[source] == 0 and cost is not None and cost > 0)
         ):
-            by_agent[source] = row.cost_usd
+            by_agent[source] = cost
     if not by_agent or any(cost is None for cost in by_agent.values()):
         return None
     return sum(cost for cost in by_agent.values() if cost is not None)

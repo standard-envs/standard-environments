@@ -47,3 +47,10 @@
   status: pass
   method: "Read the replay bootstrap and partial recovery passages against ingest_job_result and retained Job projection."
   details: "Exclude the provisional subtotal marker from authenticated job matching and check stored source-agent trial identities before refreshing a partial gateway total."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-02T15:36:01.192101Z"
+  kind: reread
+  status: pass
+  method: "Read retained costs and result recovery against the subtotal projection, combine_summaries, and run-group currency reads."
+  details: "Amount-only receipts retain partial coverage. Run Groups builds complete totals from complete receipts and still shows known subtotals. Retry accounting uses the stored spend."

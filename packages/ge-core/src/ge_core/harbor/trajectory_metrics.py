@@ -431,7 +431,13 @@ def combine_summaries(summaries: Sequence[Mapping[str, Any]]) -> dict[str, Any] 
         )
     bases = sorted({s["pricing_basis"] for s in summaries if s.get("pricing_basis")})
     combined["pricing_basis"] = "; ".join(bases) or None
-    return combined if combined["total_trajectories"] else None
+    has_cost_only_receipt = any(
+        summary.get("total_trajectories") == 0
+        and summary.get("missing_trajectory_inventory") is True
+        and metric_number(summary.get("known_cost_usd")) is not None
+        for summary in summaries
+    )
+    return combined if combined["total_trajectories"] or has_cost_only_receipt else None
 
 
 def combine_trajectories(

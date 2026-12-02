@@ -188,16 +188,20 @@ def _partial_trial_cost_values(
     subtotal = metric_sum([cost for cost, _ in measured])
     if subtotal is None or subtotal <= 0:
         return {}
-    keys: dict[str, Any] = {PARTIAL_TRIAL_COST_KEY: True}
-    summary = combine_trial_summaries([row[0] for row in rows], expected_trials)
-    if summary is not None:
-        summary.pop("recorded_cost_scope", None)
-        summary["known_cost_usd"] = subtotal
-        keys[RETAINED_METRICS_KEY] = summary
+    summary = combine_trial_summaries([row[0] for row in rows], expected_trials) or {
+        "total_trajectories": 0,
+        "observed_trajectories": 0,
+        "missing_trajectory_inventory": True,
+    }
+    summary.pop("recorded_cost_scope", None)
+    summary["known_cost_usd"] = subtotal
     return {
         "cost_usd": subtotal,
         "cost_measurement_source": summed_cost_source(source for _, source in measured),
-        "harbor_payload": patched(Job.harbor_payload, keys),
+        "harbor_payload": patched(
+            Job.harbor_payload,
+            {PARTIAL_TRIAL_COST_KEY: True, RETAINED_METRICS_KEY: summary},
+        ),
     }
 
 

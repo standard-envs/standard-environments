@@ -2644,7 +2644,9 @@ Missing job cost falls back to retained trial costs only when the expected trial
 count is complete and every trial has a measured cost. A zero fallback requires
 explicit ATIF totals; default Harbor and gateway counters do not prove free usage.
 Run and run-group readers share the same bounded trial-cost query; existing job
-totals take precedence.
+totals take precedence. Recorded trial subtotals keep partial coverage even when
+no trajectory metadata is available. Run-group totals use complete receipts, while
+the retained usage summary and retry spend still include known partial amounts.
 Run-group summaries preserve retained estimates when a historical job cost is a
 placeholder zero. Zero establishes recorded aggregate scope only when the retained
 summary proves a job-scoped zero or complete measured zero coverage; positive

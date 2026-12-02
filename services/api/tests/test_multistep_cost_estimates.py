@@ -846,3 +846,40 @@ def test_group_placeholder_uses_complete_retained_receipt():
     [combined] = _agent_metric_jobs([row])
     assert combined.cost_usd == 0.7
     assert combined.retained_metrics["known_cost_usd"] == 0.7
+
+
+@pytest.mark.parametrize("trajectories", [1, 0])
+def test_group_partial_trial_subtotal_cannot_become_a_complete_total(trajectories):
+    """A group reports known trial spend with the coverage the receipt has."""
+    from ge_api.services.public_run_labels import cost_label
+    from ge_api.services.retained_metrics import retained_metrics_read
+    from ge_api.services.run_groups import (
+        RetainedJobProjection,
+        _agent_metric_jobs,
+        _cost_usd,
+    )
+
+    row = RetainedJobProjection(
+        uuid4(),
+        uuid4(),
+        uuid4(),
+        0.75,
+        None,
+        None,
+        None,
+        partial_trial_cost=True,
+        retained_metrics={
+            "total_trajectories": trajectories,
+            "observed_trajectories": trajectories,
+            "known_cost_usd": 0.75,
+            "cost_usd_covered_trajectories": trajectories,
+            "missing_trajectory_inventory": True,
+        },
+    )
+    normalized = _agent_metric_jobs([row])
+    [agent] = normalized
+    summary = retained_metrics_read(combine_summaries([agent.retained_metrics]))
+    usage = SimpleNamespace(cost_usd=_cost_usd(normalized), retained_metrics=summary)
+
+    assert cost_label(usage) == "$0.7500 recorded · partial"
+    assert usage.cost_usd is None
