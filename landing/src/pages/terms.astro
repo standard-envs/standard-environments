@@ -2,6 +2,7 @@
 import { CONTACT_EMAIL, MAILING_ADDRESS, SITE_NAME } from "../lib/brand";
 /** Terms page: how the platform may be used, with its contact address read from the Worker's CONTACT_TO. */
 import Header from "../components/Header.astro";
+import SiteFooter from "../components/SiteFooter.astro";
 import Base from "../layouts/Base.astro";
 import "../styles/blog.css";
 ---
@@ -67,6 +68,5 @@ import "../styles/blog.css";
       <p>Questions about these terms go to <a class="button" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> or to {MAILING_ADDRESS}. You can also use the <a class="button" href="/contact/">contact page</a>.</p>
     </div>
   </main>
-  {/* Footer links get their button styling from the shared `.footer a` rule in landing.css, so this footer adds no styles. */}
-  <footer class="footer"><span>© 2026 {SITE_NAME}</span><p><a href="/about/">About</a> · <a href="/contact/">Contact</a> · <a href="/security-policy/">Security</a></p></footer>
+  <SiteFooter />
 </Base>

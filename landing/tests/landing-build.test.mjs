@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { before, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { parseHTML } from "linkedom";
 import { fillBenchmarks } from "../worker/benchmarks.ts";
@@ -837,31 +838,29 @@ test("the terms page has no placeholder left, and names the Worker's contact add
   assert.ok(html.includes(`href="mailto:${contact}"`), "the contact link does not name the Worker's CONTACT_TO");
 });
 
-/** Checks each built footer, outside the terms page, links to /terms/, and the named public pages keep a footer. */
-test("every built page with a footer other than the terms page links to the terms page", () => {
-  /** Whether a built file is an HTML page. */
-  const isHtml = (file) => file.endsWith(".html");
-  /** Whether a built page has a footer element. */
-  const hasFooter = (file) => /<footer\b/.test(readBuilt(site.out, file));
-  /** Whether a page is not the terms page itself. */
-  const notTerms = (page) => page !== "terms/index.html";
-  for (const route of ["index.html", "blog/index.html", "about/index.html", "contact/index.html", "benchmarks/index.html", "security-policy/index.html"]) {
-    assert.ok(hasFooter(route), `${route} has no footer, so it cannot link the terms page`);
-  }
-  const withFooter = readdirSync(site.out, { recursive: true }).filter(isHtml).filter(hasFooter);
-  assert.ok(withFooter.length >= 4, `only ${withFooter.length} built pages have a footer`);
-  for (const file of withFooter.filter(notTerms)) {
-    const { document } = parseHTML(readBuilt(site.out, file));
-    for (const footer of document.querySelectorAll("footer")) {
-      assert.ok(footer.querySelector('a[href="/terms/"]'), `${file} footer does not link to /terms/`);
-    }
-  }
+/** Checks no page, layout or component but SiteFooter renders a footer element, so a new page cannot ship its own. */
+test("SiteFooter is the only source that renders a footer element", () => {
+  const src = fileURLToPath(new URL("../src/", import.meta.url));
+  const own = readdirSync(src, { recursive: true }).filter(/** Keeps each source file whose text contains a footer element. */ (file) => /\.(astro|[cm]?[jt]sx?|mdx?|html)$/.test(file) && /<footer\b/i.test(readFileSync(join(src, file), "utf8")));
+  assert.deepEqual(own, ["components/SiteFooter.astro"], "a source other than SiteFooter renders its own footer");
 });
 
-/** Checks the terms page footer links the security policy. */
-test("the terms page footer links the security policy, like the other footers", () => {
-  const { document } = parseHTML(readBuilt(site.out, "terms/index.html"));
-  assert.ok(document.querySelector("footer").querySelector('a[href="/security-policy/"]'), "the terms page footer does not link the security policy");
+/** Checks every built page renders exactly one footer, the same on every page, of button links, and Blog shows only when the blog was built. */
+test("every built page renders one identical footer of button links", () => {
+  const pages = readdirSync(site.out, { recursive: true }).filter(/** Keeps the built HTML files. */ (file) => file.endsWith(".html"));
+  const parsed = pages.map(/** Lists every footer element one built page renders. */ (file) => ({ file, found: [...parseHTML(readBuilt(site.out, file)).document.querySelectorAll("footer")] }));
+  assert.deepEqual(parsed.filter(/** Keeps pages that do not render exactly one footer. */ ({ found }) => found.length !== 1).map(/** Names the page. */ ({ file }) => file), [], "these built pages do not render exactly one footer");
+  const footers = parsed.map(/** Takes each page's single footer as HTML. */ ({ file, found }) => ({ file, html: found[0].outerHTML }));
+  assert.ok(footers.length >= 4, `only ${footers.length} built pages have a footer`);
+  const odd = footers.filter(/** Keeps footers that differ from the first page's. */ ({ html }) => html !== footers[0].html).map(/** Names the page. */ ({ file }) => file);
+  assert.deepEqual(odd, [], `these pages render a footer that differs from ${footers[0].file}`);
+  const anchors = [...parseHTML(`<body>${footers[0].html}</body>`).document.querySelectorAll("a")];
+  const hrefs = anchors.map(/** Reads one footer link's address. */ (anchor) => anchor.getAttribute("href"));
+  for (const href of ["/about/", "/contact/", "/security-policy/", "/terms/", "https://github.com/laude-institute/harbor"]) {
+    assert.ok(hrefs.includes(href), `the footer has no link to ${href}`);
+  }
+  assert.equal(hrefs.includes("/blog/"), Boolean(readBuilt(site.out, "blog/index.html")), "the footer's Blog link does not match whether the blog was built");
+  for (const anchor of anchors) assert.ok(anchor.classList.contains("button"), `${anchor.textContent} is not styled as a button`);
 });
 
 /** Checks every link in the terms page body is styled as a button. */

@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-169-site-footer"
+  at: "2026-12-01T21:18:27.434001Z"
+  kind: reread
+  status: pass
+  method: "Read the landing site paragraph of main-vm.md (the footer sentences) against landing/src/components/SiteFooter.astro and the two footer tests in landing/tests/landing-build.test.mjs; confirmed the link list, the Blog condition and the one-footer test. Did not re-read the rest of the note."
+  details: "Terms is now linked from every footer, so the 'except its own page' clause is gone; every page renders SiteFooter, whose registry lists Blog (once a post is public), About, Contact, Security, Terms and Built on Harbor."

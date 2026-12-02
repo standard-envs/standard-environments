@@ -7,13 +7,11 @@ import FeatureFrames from "../components/FeatureFrames.astro";
 import Header from "../components/Header.astro";
 import HeroDiagram from "../components/HeroDiagram.astro";
 import LoopDiagram from "../components/LoopDiagram.astro";
+import SiteFooter from "../components/SiteFooter.astro";
 import Base from "../layouts/Base.astro";
-import { hasPublicBlog } from "../lib/posts";
 import "../styles/blog.css";
 import "../styles/features.css";
 
-const harbor = "https://github.com/laude-institute/harbor";
-const hasBlog = await hasPublicBlog();
 /** Each count's slot and label; the Worker (worker/counts.ts) fills the slots from the app on every request. */
 const counts = [
   ["benchmarks", "open benchmarks"],
@@ -205,8 +203,5 @@ mirrors = [<span class="s">"evals/team-tasks/*/environment/skills"</span>]</pre>
     }
   </script>
 
-  <footer class="footer">
-    <span>© 2026 {SITE_NAME}</span>
-    <nav aria-label="Footer">{hasBlog && <a href="/blog/">Blog</a>}<a href="/about/">About</a><a href="/contact/">Contact</a><a href="/security-policy/">Security</a><a href="/terms/">Terms</a><a href={harbor}>Built on Harbor</a></nav>
-  </footer>
+  <SiteFooter />
 </Base>

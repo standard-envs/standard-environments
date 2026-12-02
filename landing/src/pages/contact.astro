@@ -3,6 +3,7 @@ import { SITE_NAME } from "../lib/brand";
 /** Contact page: inquiries, platform access requests and workflow build requests (R22). */
 import ContactForm from "../components/ContactForm.astro";
 import Header from "../components/Header.astro";
+import SiteFooter from "../components/SiteFooter.astro";
 import Base from "../layouts/Base.astro";
 import "../styles/blog.css";
 ---
@@ -16,5 +17,5 @@ import "../styles/blog.css";
     </div>
     <ContactForm />
   </main>
-  <footer class="footer"><span>© 2026 {SITE_NAME}</span><p><a href="/about/">About</a> · <a href="/security-policy/">Security</a> · <a href="/terms/">Terms</a></p></footer>
+  <SiteFooter />
 </Base>

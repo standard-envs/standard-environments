@@ -1,7 +1,7 @@
 ---
 import { SITE_NAME } from "../../../lib/brand";
 /** One page per topic with a published post, listing its posts newest first (R12). */
-import BlogFooter from "../../../components/BlogFooter.astro";
+import SiteFooter from "../../../components/SiteFooter.astro";
 import { getCollection, type CollectionEntry } from "astro:content";
 import Header from "../../../components/Header.astro";
 import NoteItem from "../../../components/NoteItem.astro";
@@ -46,5 +46,5 @@ const notes = tagged.filter((p) => p.kind === "note");
       )}
     </div>
   </main>
-  <BlogFooter />
+  <SiteFooter />
 </Base>

@@ -1,0 +1,23 @@
+---
+import { SITE_NAME } from "../lib/brand";
+import { hasPublicBlog } from "../lib/posts";
+
+/** The footer's links, in order; `blog` ones show once a post is public, and a new page adds its row here. */
+const LINKS = [
+  { label: "Blog", href: "/blog/", blog: true },
+  { label: "About", href: "/about/" },
+  { label: "Contact", href: "/contact/" },
+  { label: "Security", href: "/security-policy/" },
+  { label: "Terms", href: "/terms/" },
+  { label: "Built on Harbor", href: "https://github.com/laude-institute/harbor" },
+];
+// Review finding shown invalid: Header.astro and Base.astro already call hasPublicBlog() on every page, so one more call
+// from the footer moves a cold `astro build` by less than the spread between runs.
+const hasBlog = await hasPublicBlog();
+const links = LINKS.filter(/** Keeps a row unless it is the blog link and no post is public. */ ({ blog }) => !blog || hasBlog);
+---
+<footer class="footer">
+  <span>© 2026 {SITE_NAME}</span>
+  {/* `.footer a` styles these too; the class stays because security-policy.test.mjs requires it on every footer link. */}
+  <nav aria-label="Footer">{links.map(/** Renders one footer row as a button link. */ ({ label, href }) => <a class="button" href={href}>{label}</a>)}</nav>
+</footer>

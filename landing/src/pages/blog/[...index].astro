@@ -1,7 +1,7 @@
 ---
 import { SITE_NAME } from "../../lib/brand";
 /** The blog index at /blog/, built only when at least one post is public (KTD11). */
-import BlogFooter from "../../components/BlogFooter.astro";
+import SiteFooter from "../../components/SiteFooter.astro";
 import { getCollection } from "astro:content";
 import Header from "../../components/Header.astro";
 import NoteItem from "../../components/NoteItem.astro";
@@ -68,5 +68,5 @@ const moreNotes = notes.filter((p) => p !== lead);
       </div>
     )}
   </main>
-  <BlogFooter />
+  <SiteFooter />
 </Base>
