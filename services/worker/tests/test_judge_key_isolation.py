@@ -483,6 +483,23 @@ async def test_ingest_reads_an_own_key_judges_spend_on_its_route_key() -> None:
     session.get.assert_awaited_once_with(PluginRunGatewayRoute, (job_id, JUDGE_ROLE))
 
 
+async def test_failed_gateway_reads_yield_no_terminal_readings() -> None:
+    """A failure on each metering route leaves both amounts unavailable."""
+    job_id = uuid4()
+    judge_id = role_route_id(job_id, JUDGE_ROLE)
+    gateway = Meter({}, fails=True)
+    route = _route(gateway, job_id, judge_token_id=f"token-{judge_id}")
+
+    assert await _service(gateway)._terminal_usage(_judge_lookup(), _job(route)) == (
+        None,
+        None,
+    )
+    assert {item.key_alias for item in gateway.read} == {
+        f"ge-job-{job_id}",
+        f"ge-job-{judge_id}",
+    }
+
+
 def _terminal_case(
     gateway: Meter,
     route: JobGatewayRoute,
@@ -716,6 +733,7 @@ async def test_terminal_ingest_overlaps_the_agent_and_judge_reads(
     assert await service._finish_terminal(session, job, handle, handle) is handle
 
     assert peak == 2
+    assert ingest.await_args is not None
     assert ingest.await_args.kwargs["gateway_usage"].spend_usd == 0.25
     assert ingest.await_args.kwargs["judge_usage"].spend_usd == 0.07
 
