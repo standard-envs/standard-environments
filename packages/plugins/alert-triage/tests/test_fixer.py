@@ -30,8 +30,35 @@ def test_the_publish_tool_runs_the_bound_publish_and_returns_its_outcome():
     assert notes == ["n"] and (answer["state"], answer["pr_url"]) == ("opened", URL)
 
 
-def test_report_rounds_records_ready_on_the_published_pull_request(tmp_path):
+def test_report_rounds_records_ready_on_the_published_pull_request(tmp_path, monkeypatch):
     """The tool writes what `finish report` writes, keeping the pull request `publish` recorded."""
+    import subprocess
+
+    import alert_triage.execute.finish as finish_module
+
+    def clean(repo, *args, stdin=None):  # noqa: ANN001, ANN202
+        """A head with nothing open, which is the only head `report` will call ready."""
+        pull = {
+            "state": "OPEN",
+            "isDraft": False,
+            "mergeStateStatus": "CLEAN",
+            "reviewThreads": {"pageInfo": {"hasNextPage": False}, "nodes": []},
+            "commits": {
+                "nodes": [
+                    {
+                        "commit": {
+                            "oid": "abc",
+                            "statusCheckRollup": {
+                                "contexts": {"pageInfo": {"hasNextPage": False}, "nodes": []},
+                            },
+                        }
+                    }
+                ]
+            },
+        }
+        return subprocess.CompletedProcess(args, 0, json.dumps({"data": {"repository": {"pullRequest": pull}}}), "")
+
+    monkeypatch.setattr(finish_module, "_gh", clean)
     (tmp_path / "outcome.json").write_text(Outcome(state="opened", branch="b", pr_url=URL).model_dump_json())
     rounds_tool(tmp_path).invoke({"state": "ready", "rounds": 3})
     kept = json.loads((tmp_path / "outcome.json").read_text())

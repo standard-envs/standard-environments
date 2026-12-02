@@ -108,8 +108,8 @@ def end(
     note = redact(result.note)
     if result.state == "no_change":
         return done(NO_ACTION, f"the {chosen.actor} changed nothing" + (f": {note}" if note else ""), handled=False)
-    # Reviewed 2026-11-11: the rounds and `ready` are the actor's own report by design (GitHub cannot prove the
-    # rounds ran, and the principal reads the PR before merging); which pull request it was is checked below.
+    # `ready` was checked when it was written (finish.report): the pull request is open, not a draft,
+    # merge state CLEAN, no open thread, and no pending or failed check. Which pull request is checked below.
     url = result.pr_url if pr_number(target, result.pr_url) else None
     # The report is the actor's, and alert text reached it: a pull request it did not open must not stand
     # for this alert. Reviewed 2026-11-11 (PR 1773): a failed lookup keeps the actor's PR on purpose (the

@@ -34,6 +34,30 @@ class FakeGh:
         self.bodies: dict[str, str] = {}
         self.body_fail = ""
         self.edit_fail = ""
+        self.draft = False
+        self.pr_state = "OPEN"
+        self.merge_state = "CLEAN"
+        self.threads_open = 0
+        self.thread_rest: list[dict[str, object]] = []
+        self.check_rest: list[dict[str, object]] = []
+        self.oid = "abc"
+        self.oid_rest = "abc"
+        self.merge_state_rest: str | None = None
+        self.checks: list[dict[str, object]] = [
+            {"__typename": "CheckRun", "name": "review", "status": "COMPLETED", "conclusion": "SUCCESS"},
+            {"__typename": "CheckRun", "name": "CodeRabbit", "status": "COMPLETED", "conclusion": "NEUTRAL"},
+            {
+                "__typename": "CheckRun",
+                "name": "Aikido Security: check code",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED",
+            },
+            {"__typename": "StatusContext", "context": "Devin Review", "state": "SUCCESS"},
+        ]
+        self.threads_more = False
+        self.checks_more = False
+        self.gate_fail = ""
+        self.gate_errors = False
 
     def __call__(self, repo, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
         """Record the call and answer it the way `gh` prints."""
@@ -55,7 +79,53 @@ class FakeGh:
             return subprocess.CompletedProcess(args, 0 if self.open_url else 1, self.open_url + "\n", "")
         if args[:2] == ("pr", "edit") and self.edit_fail:
             return subprocess.CompletedProcess(args, 1, "", self.edit_fail)
+        if args[:2] == ("api", "graphql"):
+            if self.gate_fail:
+                return subprocess.CompletedProcess(args, 1, "", self.gate_fail)
+            body = self._gate_json()
+            if self.gate_errors:
+                payload = json.loads(body)
+                payload["errors"] = [{"message": "partial"}]
+                body = json.dumps(payload)
+            return subprocess.CompletedProcess(args, 0, body, "")
         return subprocess.CompletedProcess(args, 0, f"Creating pull request\n{URL}\n", "")
+
+    def _gate_json(self) -> str:
+        """One page of the review-state read. A cursor asks for the rest of that list."""
+        args = self.calls[-1][0]
+        thread_after = next((arg.split("=", 1)[1] for arg in args if arg.startswith("threadAfter=")), None)
+        check_after = next((arg.split("=", 1)[1] for arg in args if arg.startswith("checkAfter=")), None)
+        if thread_after:
+            threads, threads_more, thread_cursor = self.thread_rest, False, None
+        else:
+            threads = [{"isResolved": False}] * self.threads_open
+            threads_more = bool(self.thread_rest) or self.threads_more
+            thread_cursor = "threads-2" if threads_more else None
+        if check_after:
+            checks, checks_more, check_cursor = self.check_rest, False, None
+        else:
+            checks, checks_more = self.checks, bool(self.check_rest) or self.checks_more
+            check_cursor = "checks-2" if checks_more else None
+        rollup = {"contexts": {"pageInfo": {"hasNextPage": checks_more, "endCursor": check_cursor}, "nodes": checks}}
+        pull = {
+            "state": self.pr_state,
+            "isDraft": self.draft,
+            "mergeStateStatus": self.merge_state_rest
+            if (thread_after or check_after) and self.merge_state_rest is not None
+            else self.merge_state,
+            "reviewThreads": {"pageInfo": {"hasNextPage": threads_more, "endCursor": thread_cursor}, "nodes": threads},
+            "commits": {
+                "nodes": [
+                    {
+                        "commit": {
+                            "oid": self.oid_rest if (thread_after or check_after) else self.oid,
+                            "statusCheckRollup": rollup,
+                        }
+                    }
+                ]
+            },
+        }
+        return json.dumps({"data": {"repository": {"pullRequest": pull}}})
 
     def created(self) -> list[str | None]:
         """The bodies of the pull requests created."""
@@ -314,6 +384,149 @@ def test_report_records_how_the_rounds_ended_on_the_published_pull_request(repo,
     publish_in(repo, run_dir, target)
     done = report(run_dir / "out", state="ready", rounds=3, note="")
     assert (done.state, done.rounds, done.pr_url, done.branch) == ("ready", 3, URL, BRANCH)
+
+
+@pytest.mark.parametrize("case", ["thread", "pending", "draft", "failed", "dirty"])
+def test_ready_is_needs_you_when_a_thread_is_open_a_check_is_pending_or_the_pr_is_draft(run_dir, gh, case):
+    """A ready claim becomes needs_you, naming the blocker, for an open thread, a pending or
+    failed check, a draft, or a merge state other than CLEAN."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    if case == "thread":
+        gh.threads_open = 1
+    elif case == "pending":
+        gh.checks = [{"__typename": "CheckRun", "name": "review", "status": "IN_PROGRESS", "conclusion": None}]
+    elif case == "draft":
+        gh.draft = True
+        gh.merge_state = "DRAFT"
+    elif case == "failed":
+        gh.checks = [{"__typename": "CheckRun", "name": "review", "status": "COMPLETED", "conclusion": "FAILURE"}]
+    else:
+        gh.merge_state = "DIRTY"
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    done = report(run_dir / "out", state="ready", rounds=2, note="claimed")
+    assert done.state == "needs_you"
+    assert (done.pr_url, done.rounds) == (URL, 2)
+    expected = {
+        "thread": "1 review thread is still open",
+        "pending": "check review is pending",
+        "draft": "the pull request is a draft",
+        "failed": "check review failed",
+        "dirty": "the pull request's merge state is DIRTY",
+    }[case]
+    assert expected in done.note
+    assert len([args for args, _ in gh.calls if args[:2] == ("api", "graphql")]) == 1
+
+
+def test_a_blocked_ready_can_be_reported_again_once_the_head_is_clear(run_dir, gh):
+    """A readiness block is not a failed publish: clearing the thread lets the next ready through."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    gh.threads_open = 1
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    blocked = report(run_dir / "out", state="ready", rounds=1, note="claimed")
+    assert blocked.state == "needs_you" and blocked.ready_blocked
+    gh.threads_open = 0
+    again = report(run_dir / "out", state="ready", rounds=2, note="")
+    assert again.state == "ready" and not again.ready_blocked
+
+
+def test_a_closed_pull_request_is_needs_you(run_dir, gh):
+    """A closed pull request can still be CLEAN; ready names that it is not open."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    gh.pr_state = "CLOSED"
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    done = report(run_dir / "out", state="ready", rounds=1, note="")
+    assert done.state == "needs_you" and "CLOSED" in done.note
+
+
+def test_an_open_thread_on_a_later_page_is_needs_you_and_a_clear_later_page_is_ready(run_dir, gh):
+    """Another page is read. An open thread there blocks ready; a resolved page does not."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    gh.thread_rest = [{"isResolved": False}]
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    blocked = report(run_dir / "out", state="ready", rounds=1, note="")
+    assert blocked.state == "needs_you" and "still open" in blocked.note
+    gh.thread_rest = [{"isResolved": True}]
+    again = report(run_dir / "out", state="ready", rounds=2, note="")
+    assert again.state == "ready"
+
+
+@pytest.mark.parametrize("status", ["FAILURE", "ERROR", "PENDING"])
+def test_a_failing_or_pending_status_context_is_needs_you(run_dir, gh, status):
+    """A classic commit status blocks ready when it failed or has not finished."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    gh.checks = [{"__typename": "StatusContext", "context": "ci", "state": status}]
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    done = report(run_dir / "out", state="ready", rounds=1, note="")
+    assert done.state == "needs_you" and "ci" in done.note
+
+
+def test_a_failing_check_on_a_later_page_is_needs_you(run_dir, gh):
+    """A failed check past the first page blocks ready."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    gh.check_rest = [{"__typename": "CheckRun", "name": "late", "status": "COMPLETED", "conclusion": "FAILURE"}]
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    done = report(run_dir / "out", state="ready", rounds=1, note="")
+    assert done.state == "needs_you" and "check late failed" in done.note
+
+
+def test_a_head_that_moves_during_the_read_is_needs_you(run_dir, gh):
+    """A push between pages is a failed read, not a ready claim on the old checks."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    gh.thread_rest = [{"isResolved": True}]
+    gh.oid_rest = "def"
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    done = report(run_dir / "out", state="ready", rounds=1, note="")
+    assert done.state == "needs_you" and "head moved" in done.note
+
+
+def test_a_merge_state_that_changes_during_the_read_is_needs_you(run_dir, gh):
+    """A merge state that changes between pages is named as the pull request changing, not a new head."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    gh.thread_rest = [{"isResolved": True}]
+    gh.merge_state_rest = "BEHIND"
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    done = report(run_dir / "out", state="ready", rounds=1, note="")
+    assert done.state == "needs_you" and "state changed" in done.note
+
+
+def test_the_review_state_read_names_this_pull_request(run_dir, gh):
+    """The read asks for this pull request's state, threads and checks."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    assert report(run_dir / "out", state="ready", rounds=1, note="").state == "ready"
+    args = next(call for call, _ in gh.calls if call[:2] == ("api", "graphql"))
+    query = next(arg for arg in args if arg.startswith("query="))
+    assert "state" in query and "reviewThreads" in query and "statusCheckRollup" in query and "oid" in query
+    assert "number=7" in args
+
+
+def test_a_graphql_error_beside_a_clean_pull_request_is_needs_you(run_dir, gh):
+    """A clean-looking page that also carries GraphQL errors is a failed read."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    gh.gate_errors = True
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    done = report(run_dir / "out", state="ready", rounds=1, note="")
+    assert done.state == "needs_you" and "could not be read" in done.note
+
+
+def test_a_failed_review_state_read_is_needs_you(run_dir, gh):
+    """A ready claim whose one GitHub read fails is needs_you naming that read."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    gh.gate_fail = "HTTP 502"
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    done = report(run_dir / "out", state="ready", rounds=1, note="claimed")
+    assert done.state == "needs_you" and "HTTP 502" in done.note
 
 
 def test_ready_needs_a_published_pull_request(run_dir):

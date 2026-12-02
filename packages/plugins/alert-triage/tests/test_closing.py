@@ -112,7 +112,8 @@ def test_a_verdict_written_with_lists_still_reaches_a_pull_request(world, seen):
 
 
 def test_a_session_that_needs_you_names_its_pull_request_and_what_it_could_not_do(world, seen):
-    """The principal's words: "#N needs you: <what it could not do>", with the Slack buttons."""
+    """The principal's words: "#N needs you: <what it could not do>", with the Slack buttons.
+    That note is what `packages/plugins/alert-triage/src/step/ending.py` reads from the outcome."""
     stored = run_after(world, world.outcome(triage=fixer(world, state="needs_you", note="the gate needs a database")))
     assert seen.labels == [("m-1", "triage/needs-you")] and seen.asked == [True]
     assert f"#7 needs you: the gate needs a database {url(world)}" in seen.slack[0]
