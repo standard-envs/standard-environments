@@ -31,6 +31,7 @@ from ge_api.services.run_group_retries import (
     _retained_group_spend,
 )
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
+from ge_core.models.market import CredentialSource
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.gateway_route import GatewayUsage
 
@@ -766,6 +767,103 @@ async def test_partial_recovery_keeps_newer_metered_agent_spend(
         # Only cost and source are written: with no trial summary there is no
         # retained inventory to claim, as in the job reconcile in `results.py`.
         assert retained == []
+
+
+async def test_partial_reingest_keeps_the_stored_agent_phase(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep the measured $0.25 when a repeat ingest lacks its agent phase."""
+
+    class CapturedTrialWrite(Exception):
+        """Stop the mocked trial write once PostgreSQL's parameters are available."""
+
+    job_id, trial_id = uuid4(), uuid4()
+    previous = SimpleNamespace(
+        job_id=job_id,
+        agent_trial_name="persisted-agent-phase",
+        credential_source=CredentialSource.OWNER_KEYS,
+        cost_usd=0.25,
+        cost_measurement_source=CostMeasurementSource.ATIF_FINAL_METRICS,
+        harbor_step_costs=None,
+        harbor_step_count=0,
+        harbor_root_cost=None,
+        ledger_trial_id=None,
+    )
+    trial_params: dict[str, Any] = {}
+
+    async def capture_upsert(statement):
+        """Capture the payload that would replace the stored trial."""
+        assert isinstance(statement, sa.Insert) and statement.table.name == "trials"
+        trial_params.update(statement.compile(dialect=postgresql.dialect()).params)
+        raise CapturedTrialWrite
+
+    writer: Any = SimpleNamespace(
+        execute=AsyncMock(
+            side_effect=[
+                Mock(one_or_none=Mock(return_value=None)),
+                Mock(one_or_none=Mock(return_value=previous)),
+            ]
+        ),
+        scalar=AsyncMock(side_effect=capture_upsert),
+    )
+    monkeypatch.setattr(results, "_intern_agent", AsyncMock(return_value=None))
+    monkeypatch.setattr(results, "_intern_model", AsyncMock(return_value=None))
+    candidate = results._TrialCandidate({"id": str(trial_id)}, results._TrialEvidence())
+
+    with pytest.raises(CapturedTrialWrite):
+        await results.ingest_trial_result(
+            writer,
+            candidate.result,
+            job_id=job_id,
+            _evidence=candidate.evidence,
+            _quality_run=None,
+            _judge_env={},
+            _gateway_quantizations=(None, None),
+            _uses_gateway_route=False,
+            _agent_route=(None, False),
+            _agent_credential_provider=None,
+            _judge_credential_source=None,
+            _judge_credential_provider=None,
+            _judge_credential_exposed=False,
+            _judge_isolation_unproven=False,
+            _judge_model_exposed=False,
+        )
+
+    phase = trial_params["harbor_payload"].get(results.AGENT_TRIAL_NAME_KEY)
+    projection: Any = SimpleNamespace(
+        execute=AsyncMock(
+            side_effect=[
+                Mock(all=Mock(return_value=[({"total_trajectories": 1}, phase)])),
+                None,
+            ]
+        )
+    )
+    await retained_job_metrics.project_retained_job_metrics(
+        projection,
+        job_id,
+        n_trials=1,
+        expected_trials=2,
+        n_unreadable=1,
+        quarantined=[],
+        trial_candidates=[candidate],
+        reported_cost=0.0,
+        previous_cost=0.25,
+        previous_reported_cost=None,
+        previous_gateway_cost=0.25,
+        previous_source=CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT,
+        gateway_usage=_usage(2, 0.50),
+        harbor_replay_costs={},
+    )
+
+    recorded = 0.25
+    for call in projection.execute.await_args_list:
+        statement = call.args[0]
+        if isinstance(statement, sa.Update):
+            recorded = statement.compile(dialect=postgresql.dialect()).params[
+                "cost_usd"
+            ]
+    assert recorded == 0.25
+    assert phase == "persisted-agent-phase"
 
 
 @pytest.mark.parametrize(

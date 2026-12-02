@@ -54,3 +54,10 @@
   status: pass
   method: "Read retained costs and result recovery against the subtotal projection, combine_summaries, and run-group currency reads."
   details: "Amount-only receipts retain partial coverage. Run Groups builds complete totals from complete receipts and still shows known subtotals. Retry accounting uses the stored spend."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-02T16:24:29.201142Z"
+  kind: reread
+  status: pass
+  method: "Check stored trial identity in the partial gateway refresh against the Trial upsert and the red-first regression."
+  details: "Keep the platform-owned phase name on same-job re-ingest when the new write lacks one."

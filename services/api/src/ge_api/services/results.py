@@ -2669,6 +2669,10 @@ async def ingest_trial_result(
     previous_trial = (
         await session.execute(
             sa.select(
+                Trial.job_id,
+                Trial.harbor_payload[AGENT_TRIAL_NAME_KEY]
+                .as_string()
+                .label("agent_trial_name"),
                 Trial.credential_source,
                 Trial.cost_usd,
                 Trial.cost_measurement_source,
@@ -2766,6 +2770,13 @@ async def ingest_trial_result(
     if context.harbor_replay_costs is not None:
         context.harbor_replay_costs[trial_id] = None
     if previous_trial is not None:
+        if (
+            not evidence.agent_trial_name
+            and job_id is not None
+            and previous_trial.job_id == job_id
+            and previous_trial.agent_trial_name
+        ):
+            harbor_payload[AGENT_TRIAL_NAME_KEY] = previous_trial.agent_trial_name
         previous_trial_cost = atif_number({"cost": previous_trial.cost_usd}, "cost")
         previous_trial_source = previous_trial.cost_measurement_source
         copied_previous_estimate = (
