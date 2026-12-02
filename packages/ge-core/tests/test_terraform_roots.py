@@ -277,6 +277,11 @@ UNFOLLOWED = (
             '{"variables": {"x": "${file(var.x)}"}}\n',
             UNFOLLOWED.format("infra/app/reads.tftest.json:1"),
         ),
+        (
+            "infra/app/reads.tf",
+            'locals {\n  x = file("${path.module}/data/" + var.name)\n}\n',
+            UNFOLLOWED.format("infra/app/reads.tf:2"),
+        ),
     ],
     ids=[
         "variable",
@@ -288,6 +293,7 @@ UNFOLLOWED = (
         "indented",
         "test-json",
         "root-test-json",
+        "suffix",
     ],
 )
 def test_a_read_the_selection_cannot_follow_is_refused(
