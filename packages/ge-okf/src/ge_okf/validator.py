@@ -72,7 +72,13 @@ def find_repo_root(path: str | Path | None = None) -> Path:
 
 
 _REPOSITORY_LOCATION_VARS = frozenset(
-    {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"}
+    {
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+    }
 )
 # A checkout's core.fsmonitor command would otherwise run during git calls.
 _GIT_SAFE_CONFIG = ("-c", "core.fsmonitor=false")

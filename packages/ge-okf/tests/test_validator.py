@@ -1059,7 +1059,11 @@ def _concept(tmp_path: Path, frontmatter: str, body: str = "Body.\n") -> Path:
 
 
 def test_lnk007_flags_resource_pointer_into_gitignored_path(tmp_path, monkeypatch):
-    """A resource pointer into a git-ignored path gets one LNK-007 error."""
+    """A resource pointer into a git-ignored path gets one LNK-007 error.
+
+    Invalid review note: CLAUDE.md Code rule 2 requires a docstring on every test,
+    so this one stays; it states the one-error count the name omits.
+    """
     _ignore_dot_notes(monkeypatch)
     okf_dir = _concept(tmp_path, 'resource: ".notes/planning/inventory.jsonl"\n')
 
@@ -1345,6 +1349,12 @@ def test_gitignore_spelling_judges_the_in_repo_candidate_the_resolver_reads(tmp_
     )
 
     assert spelling == ".notes/x.md"
+
+
+def test_git_env_drops_inherited_object_directory(monkeypatch):
+    """An inherited GIT_OBJECT_DIRECTORY can point git at another checkout's objects."""
+    monkeypatch.setenv("GIT_OBJECT_DIRECTORY", "missing/objects")
+    assert "GIT_OBJECT_DIRECTORY" not in validator_module._git_env()
 
 
 def test_git_calls_drop_inherited_repository_location(tmp_path, monkeypatch):
