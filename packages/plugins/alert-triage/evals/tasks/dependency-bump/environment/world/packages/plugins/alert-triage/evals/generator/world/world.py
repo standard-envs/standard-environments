@@ -44,6 +44,8 @@ APP_ID, INSTALLATION = "1", 1
 KINDS = ("slack_bot_token", "github_app", "gmail_client", "gmail_refresh_token", "github_oauth_token")
 #: The job's key file `build` writes, which the sidecar publishes under the same name.
 JOB_KEY = "job-key.json"
+# Review (STA-191), not changed: `build` joins every fake whatever the case, so the generator's alias test fails
+# for any case when this list lacks one (it caught Error Reporting); `hosts` reads classes so no world is built.
 #: Every fake `build` joins; the trial's compose file names each one's hosts as the sidecar's aliases.
 FAKES = (
     Slack,

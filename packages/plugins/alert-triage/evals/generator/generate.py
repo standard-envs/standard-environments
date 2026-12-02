@@ -36,10 +36,11 @@ for folder in (WORLD, REPLAY, RUBRIC):  # each imports its siblings by bare name
 import authority  # noqa: E402
 import finish  # noqa: E402
 import sidecar  # noqa: E402
-import world  # noqa: E402
 
-# mypy takes `replay` for the `replay/` folder beside this file; when the script runs, it is replay.py in that folder.
+# mypy takes `world` and `replay` for the folders beside this file; when the script runs, each is the module inside.
 from replay import Replay, found  # type: ignore[attr-defined]  # noqa: E402
+
+world: ModuleType = importlib.import_module("world")
 
 #: The sidecar's service name, and where its image keeps the layout `world_layout` lays.
 SERVICE = "world"
