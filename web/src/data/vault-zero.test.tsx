@@ -655,6 +655,8 @@ it("reads revoked endpoint history only through the explicit Vault action", /** 
     anthropicDialect: false, status: "connected", createdAt: "2026-12-02T00:00:00Z", models: [] };
   const revoked = { ...active, id: "old", label: "revoked", status: "revoked" as const, revokedAt: "2026-12-02T00:02:00Z" };
   const read = vi.spyOn(api, "fetchEndpoints").mockResolvedValue([active, revoked]);
+  const deleted: ModelEndpoint = { ...active, status: "revoked", revokedAt: "2026-12-02T00:03:00Z" };
+  const revoke = vi.spyOn(api, "revokeEndpoint").mockResolvedValue(deleted);
   const { Wrapper, client } = liveWrapper();
   const vault = renderHook(/** Replay root StrictMode effects as the development app does. */ () => useVault("dev-contributor"), {
     wrapper: Wrapper, reactStrictMode: true,
@@ -666,6 +668,13 @@ it("reads revoked endpoint history only through the explicit Vault action", /** 
     expect(read).toHaveBeenCalledOnce();
     expect(read).toHaveBeenCalledWith(expect.any(AbortSignal), true);
     expect(history).toEqual([revoked]);
+    let result: ModelEndpoint | undefined;
+    await act(/** Preserve the DELETE's result for the open history. */ async () => {
+      result = await vault.result.current.actions["endpoints.revoke"]?.(active.id);
+    });
+    expect(revoke).toHaveBeenCalledWith(active.id);
+    expect(result).toEqual(deleted);
+    expect(read).toHaveBeenCalledOnce();
     expect(vault.result.current.resources.endpoints).toMatchObject([{ label: "workstation" }]);
     expect(vault.result.current.endpointsLoading).toBe(false);
   } finally { vault.unmount(); client.clear(); }

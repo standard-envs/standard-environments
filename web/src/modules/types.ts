@@ -159,7 +159,8 @@ export interface ActionMap {
   "endpoints.create": (draft: EndpointDraft) => Promise<EndpointCreated | undefined>;
   /** Read revoked history only when requested; undefined is a host that omitted the action. */
   "endpoints.listRevoked": () => Promise<readonly ModelEndpoint[] | undefined>;
-  "endpoints.revoke": (endpointId: string) => Promise<void>;
+  /** Returns the revoked endpoint, or undefined when the host no-ops. */
+  "endpoints.revoke": (endpointId: string) => Promise<ModelEndpoint | undefined>;
   "endpoints.update": (endpointId: string, patch: EndpointPatch) => Promise<void>;
   "endpoints.refresh": (endpointId: string) => Promise<void>;
   "endpoints.certifyJudge": (endpointId: string, gatewayAlias: string) => Promise<void>;

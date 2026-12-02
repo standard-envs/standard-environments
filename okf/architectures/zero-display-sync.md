@@ -136,8 +136,8 @@ use REST.
 `vault.endpoints` (STA-248) reads the token owner's live endpoint display rows
 oldest first. The source transaction deletes the published display when an
 endpoint is revoked. **Show revoked** makes one explicit owner-authorized REST
-GET and shows the history count after the answer. The regular list has no
-history GET. REST and the stored rows share the display serializer. The
+GET and shows the history count after the answer. A local revoke updates open
+history from its DELETE response. The regular list has no history GET. REST and the stored rows share the display serializer. The
 publication carries the upstream-key presence flag. Connector and upstream-key
 references stay in the source tables. A heartbeat that leaves the relay
 connected updates only its source row. Connect and lapse transitions write the

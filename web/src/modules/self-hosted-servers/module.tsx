@@ -67,16 +67,23 @@ export default function SelfHostedServers({
 }: Props) {
   const [adding, setAdding] = useState(false);
   const loadHistory = actions["endpoints.listRevoked"];
-  const [history, setHistory] = useState<{ load: typeof loadHistory; rows?: readonly ModelEndpoint[]; error?: string }>();
+  const [history, setHistory] = useState<{
+    load: typeof loadHistory;
+    rows: readonly ModelEndpoint[];
+    loading?: boolean;
+    error?: string;
+  }>();
   const currentHistory = history?.load === loadHistory ? history : undefined;
   if (history && !currentHistory) setHistory(undefined);
   const showRevoked = !!currentHistory && !currentHistory.error;
-  const historyLoading = showRevoked && currentHistory.rows === undefined;
+  const historyLoading = currentHistory?.loading === true;
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useState<{ key: string; message: string } | null>(null);
 
-  const live = data.endpoints.filter((endpoint) => !endpoint.revokedAt);
   const revoked = currentHistory?.rows ?? [];
+  const revokedIds = new Set(revoked.map(/** Suppress the old live copy while Zero catches up. */ (row) => row.id));
+  const live = data.endpoints.filter(/** A deleted display may still be in the previous Zero snapshot. */
+    (endpoint) => !endpoint.revokedAt && !revokedIds.has(endpoint.id));
   const shown = showRevoked ? [...live, ...revoked].sort(/** Preserve the inventory's oldest-first order across both feeds. */
     (left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt) || left.id.localeCompare(right.id)) : live;
   const displayedError = currentHistory?.error ?? error?.message;
@@ -84,15 +91,32 @@ export default function SelfHostedServers({
   /** Request history only on an explicit show click and reject late results from an old scope. */
   async function toggleHistory() {
     if (showRevoked) { setHistory(undefined); return; }
-    setHistory({ load: loadHistory });
+    setHistory({ load: loadHistory, rows: [], loading: true });
     try {
       const rows = await loadHistory();
-      setHistory(/** Only this request's owner and authority may receive its rows. */ (current) =>
-        current?.load === loadHistory ? { load: loadHistory, rows: rows ?? [] } : current);
+      setHistory(/** Keep revocations completed while this owner’s history GET was in flight. */ (current) => {
+        if (current?.load !== loadHistory) return current;
+        const merged = new Map(rows?.map(/** Index the history snapshot by endpoint. */ (row) => [row.id, row]));
+        for (const row of current.rows) merged.set(row.id, row);
+        return { load: loadHistory, rows: [...merged.values()] };
+      });
     } catch (caught) {
       setHistory(/** Old-owner failures cannot change the current inventory. */ (current) =>
-        current?.load === loadHistory ? { load: loadHistory, error: caught instanceof Error ? caught.message : "History could not be read." } : current);
+        current?.load === loadHistory ? { load: loadHistory, rows: [], error: caught instanceof Error ? caught.message : "History could not be read." } : current);
     }
+  }
+
+  /** Update the open history from the DELETE response and leave history GETs to the show control. */
+  async function revokeEndpoint(endpointId: string) {
+    const revokedEndpoint = await actions["endpoints.revoke"](endpointId);
+    if (!revokedEndpoint) return;
+    setHistory(/** A completed DELETE can update only this owner's open history. */ (current) =>
+      current?.load === loadHistory && !current.error
+        ? {
+            ...current,
+            rows: [...current.rows.filter(/** Keep one row per endpoint. */ (row) => row.id !== revokedEndpoint.id), revokedEndpoint],
+          }
+        : current);
   }
   const provenHarnesses = data.agentRoster
     .filter((agent) => agent.routing.selfHostedSmokeProven)
@@ -131,7 +155,7 @@ export default function SelfHostedServers({
           size="sm"
           aria-pressed={showRevoked}
           disabled={historyLoading}
-          onClick={() => void toggleHistory()}
+          onClick={/** Open or close the requested history. */ () => void toggleHistory()}
         >
           {historyLoading ? "Loading revoked…" : showRevoked ? `Hide revoked (${revoked.length})` : "Show revoked"}
         </Button>
@@ -185,9 +209,7 @@ export default function SelfHostedServers({
             )
           }
           onRevoke={() =>
-            void act(`revoke:${endpoint.id}`, () =>
-              actions["endpoints.revoke"](endpoint.id),
-            )
+            void act(`revoke:${endpoint.id}`, /** Revoke and update any open history. */ () => revokeEndpoint(endpoint.id))
           }
           onEdit={(patch) =>
             void act(`edit:${endpoint.id}`, () =>

@@ -2586,6 +2586,7 @@ export function useVault(
       "credentials.refreshCatalog": async () => api.refreshCredentialCatalog(),
       // The upstream key in a draft is write-only, so no useMutation here
       // either — see the credential note above.
+      /** Read the owner's revoked rows for an explicit history request. */
       "endpoints.listRevoked": async () => {
         const controller = new AbortController();
         endpointHistoryScope.requests.add(controller);
@@ -2603,8 +2604,9 @@ export function useVault(
         return created;
       },
       "endpoints.revoke": async (endpointId: string) => {
-        await api.revokeEndpoint(endpointId);
+        const revoked = await api.revokeEndpoint(endpointId);
         await invalidatePrivateMetadata();
+        return revoked;
       },
       // The token in a patch is write-only, so no useMutation here either.
       "endpoints.update": async (endpointId: string, patch: EndpointPatch) => {

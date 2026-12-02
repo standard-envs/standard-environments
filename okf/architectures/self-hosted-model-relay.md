@@ -224,8 +224,8 @@ rows are never rewritten.
    it. A bind, close, probe that sets status, or revoke clears the lapse timestamp.
    The owner's Vault list reads live displays through Zero. Revocation deletes
    the display in the source transaction. **Show revoked** reads the owner's
-   history over REST on click and shows the count once loaded. The lapse commit
-   changes the displayed status. A connected relay reads "seen recently".
+   history over REST on click and shows the count once loaded. A successful Revoke
+   adds its response to open history. The lapse commit changes the displayed status. A connected relay reads "seen recently".
    A disconnect records the last heartbeat for display, and a normal `Ping`
    updates only the endpoint source row. REST fallback re-reads on the owner's
    `endpoints:<user>` notice ([live events](live-events.md)). Recovery before the
