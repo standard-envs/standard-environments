@@ -54,3 +54,10 @@
   status: pass
   method: "read-against-code"
   details: "Re-read the credentials-guard paragraph against testing.py after adding the _MOVES branch (os.rename and os.link audit events refused when either path is in a guarded folder); the paragraph now states that moving or hard-linking a file into or out of the folders is refused."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/sta-141-guard-popen-cwd"
+  at: "2026-12-02T01:32:38.524781Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Re-read the guard paragraph against testing.py's _MOVES branch and a probe of Python 3.13's audit events (open carries no dir_fd; os.rename and os.link do); added that dir_fd-relative paths are outside the guard's reach and why."

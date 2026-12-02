@@ -1490,6 +1490,10 @@ class CredentialGuard:
         elif event in _MOVES:
             # A file moved or linked out would open under a path no check above matches,
             # and one moved in would replace a real login, so the move is refused.
+            # Review (STA-141), shown invalid: a move's `dir_fd` is not resolved, as
+            # the `open` event carries none, so a test passing one could read the file
+            # without moving it; the guard catches accidental reaches through the
+            # import's paths, which never pass a `dir_fd`.
             moved = [os.fsdecode(path) for path in args[:2]]
             hits = [
                 path

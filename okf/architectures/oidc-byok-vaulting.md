@@ -380,7 +380,10 @@ anywhere else is refused too. It also refuses any other hard link to one of the 
 files, wherever that link is kept, checking the path as the kernel will open it, so a
 `link/..` route to the hard link is refused as well. Moving or hard-linking a file out
 of those folders, or into them (`os.rename`, `os.replace`, `os.link`), is refused too,
-so a moved credentials file cannot be opened elsewhere. It refuses to start the
+so a moved credentials file cannot be opened elsewhere. A path relative to a `dir_fd`
+is out of its reach, since Python's `open` audit event does not carry the `dir_fd`; the
+guard is there for tests that reach real credentials by accident, through the import's
+own paths, which never pass one. It refuses to start the
 `security` binary that the test process's starting `PATH` resolves to, under any name,
 link or hard link it is run by, before anything is read. Both checks match a name in
 another case only when the volume opens it as the same folder or file, as a macOS
