@@ -11,8 +11,13 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Trial
+from ge_api.services.failure_evidence import (
+    FailureTrialEvidence,
+    failure_evidence_columns,
+    matching_failure_trial,
+    matching_failure_trial_ids,
+)
 from ge_api.services.sandbox_stage import SandboxPhase
-from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, exception_detail
 from ge_core.ports.runner import RunStatus
 
 
@@ -36,41 +41,22 @@ def failed_execution(
     return (states[index], jobs[index]) if index is not None else None
 
 
-class FailureTrialEvidence(NamedTuple):
-    """One trial's stored failure text, as the query returns it."""
-
-    trial_id: UUID
-    attempt_message: str | None
-    exception_type: str | None
-    exception_message: str | None
-
-
-def matching_failure_trial(
+def _first_matching_trial(
     rows: Sequence[FailureTrialEvidence], error: str
 ) -> UUID | None:
-    """The first trial whose stored failure names *error*, or the lone trial, in
-    the writer's `(started_at, trial_id)` order."""
-    ids = [
-        row.trial_id
-        for row in rows
-        if row.attempt_message == error
-        or (
-            row.exception_type is not None
-            and exception_detail(
-                row.exception_type, {"exception_message": row.exception_message}
-            )
-            == error
-        )
-    ]
+    """The first trial in writer order whose stored failure names *error*, or the
+    lone trial; run-group reads keep the first attempt for repeated text."""
+    ids = matching_failure_trial_ids(rows, error)
     if ids:
         return ids[0]
     return rows[0].trial_id if len(rows) == 1 else None
 
 
 async def failure_trials(
-    session: AsyncSession, failures: Mapping[UUID, str]
+    session: AsyncSession, failures: Mapping[UUID, str], *, first: bool = False
 ) -> dict[UUID, UUID]:
-    """Each failed job's evidence trial, from one read of the attempts' stored text."""
+    """Each failed job's evidence trial; *first* keeps run groups' repeated-text rule,
+    while runs require the unique match."""
     if not failures:
         return {}
     rows: dict[UUID, list[FailureTrialEvidence]] = defaultdict(list)
@@ -79,9 +65,7 @@ async def failure_trials(
             sa.select(
                 Trial.job_id,
                 Trial.trial_id,
-                Trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"].astext,
-                Trial.exception_type,
-                Trial.harbor_payload["exception_info"]["exception_message"].astext,
+                *failure_evidence_columns(),
             )
             .where(Trial.job_id.in_(list(failures)))
             .order_by(Trial.job_id, Trial.started_at, Trial.trial_id)
@@ -93,10 +77,11 @@ async def failure_trials(
                     trial_id, attempt_message, exception_type, exception_message
                 )
             )
+    resolve = _first_matching_trial if first else matching_failure_trial
     return {
         job_id: matched
         for job_id, error in failures.items()
-        if (matched := matching_failure_trial(rows.get(job_id, []), error)) is not None
+        if (matched := resolve(rows.get(job_id, []), error)) is not None
     }
 
 

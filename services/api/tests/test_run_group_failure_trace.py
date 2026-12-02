@@ -13,6 +13,7 @@ from run_group_summary_support import _migration
 from ge_api.services.run_group_failures import (
     ChildJobState,
     FailureTrialEvidence,
+    _first_matching_trial,
     failed_execution,
     failure_trials,
     matching_failure_trial,
@@ -116,7 +117,7 @@ def test_identical_failure_text_links_the_first_attempt() -> None:
         FailureTrialEvidence(first, "grader refused", None, None),
         FailureTrialEvidence(second, "grader refused", None, None),
     ]
-    assert matching_failure_trial(rows, "grader refused") == first
+    assert _first_matching_trial(rows, "grader refused") == first
 
 
 def test_a_single_trial_is_linked_when_no_text_matches() -> None:
@@ -181,7 +182,12 @@ def test_a_page_attaches_only_the_matched_failure_trial() -> None:
     failed, other = uuid4(), uuid4()
     matched = uuid4()
     page = [
-        RunRead(job_id=failed, kind="harbor_run", status="failed"),
+        RunRead(
+            job_id=failed,
+            kind="harbor_run",
+            status="failed",
+            trial_ids=[matched],
+        ),
         RunRead(job_id=other, kind="harbor_run", status="succeeded"),
     ]
     attached = with_failure_trial_ids(page, {failed: matched})
@@ -291,3 +297,50 @@ async def test_runs_page_checks_the_match_under_the_viewer_clause(monkeypatch) -
     [read] = session.viewer_reads
     assert "trials.trial_id IN" in str(read)
     assert "AND viewer_clause" in str(read)
+
+
+class _Rows:
+    """One scripted query result."""
+
+    def __init__(self, rows: list[tuple[object, ...]]) -> None:
+        """Hold *rows* for one execute call."""
+        self.rows = rows
+
+    def tuples(self) -> list[tuple[object, ...]]:
+        """Return the scripted rows."""
+        return self.rows
+
+
+class _ScriptedSession:
+    """A session that returns one scripted result."""
+
+    def __init__(self, rows: list[tuple[object, ...]]) -> None:
+        """Hold the rows to return."""
+        self.rows = rows
+
+    async def execute(self, statement: object) -> _Rows:
+        """Record nothing and return the scripted rows."""
+        return _Rows(self.rows)
+
+
+async def test_group_reads_keep_the_first_repeated_match() -> None:
+    """The run-group path passes first=True and keeps the first attempt."""
+    job, first, second = uuid4(), uuid4(), uuid4()
+    session = _ScriptedSession(
+        [(job, first, "boom", None, None), (job, second, "boom", None, None)]
+    )
+    matched = await failure_trials(
+        session,
+        {job: "boom"},
+        first=True,  # type: ignore[arg-type]
+    )
+    assert matched == {job: first}
+
+
+async def test_default_run_matching_refuses_duplicate_matches() -> None:
+    """Runs use the unique match by default; two identical trials link none."""
+    job, first, second = uuid4(), uuid4(), uuid4()
+    session = _ScriptedSession(
+        [(job, first, "boom", None, None), (job, second, "boom", None, None)]
+    )
+    assert await failure_trials(session, {job: "boom"}) == {}  # type: ignore[arg-type]

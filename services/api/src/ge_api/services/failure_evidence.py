@@ -70,24 +70,33 @@ class FailureTrialEvidence(NamedTuple):
 
 # Review note: the caller chooses the rows, superseded trials included, as #3117 did.
 # Restricting the lone-trial fallback to authoritative rows would change that PR.
+def matching_failure_trial_ids(
+    rows: Sequence[FailureTrialEvidence], error: str | None
+) -> list[UUID]:
+    """Every trial whose stored failure names *error*, in writer order."""
+    if error is None:
+        return []
+    return [
+        row.trial_id
+        for row in rows
+        if row.attempt_message == error
+        or (
+            row.exception_type is not None
+            and exception_detail(
+                row.exception_type, {"exception_message": row.exception_message}
+            )
+            == error
+        )
+    ]
+
+
 def matching_failure_trial(
     rows: Sequence[FailureTrialEvidence], error: str | None
 ) -> UUID | None:
     """The trial whose stored failure names *error*, or the lone trial;
     None when several trials match or disagree."""
     if error is not None:
-        ids = [
-            row.trial_id
-            for row in rows
-            if row.attempt_message == error
-            or (
-                row.exception_type is not None
-                and exception_detail(
-                    row.exception_type, {"exception_message": row.exception_message}
-                )
-                == error
-            )
-        ]
+        ids = matching_failure_trial_ids(rows, error)
         if len(ids) == 1:
             return ids[0]
         if ids:

@@ -47,15 +47,36 @@ const REFERENCE_FAILURE_MARKS: readonly string[] = [
 export const REFERENCE_FAILURE_MEANING =
   "The task's own reference solution fails this check in this environment, so the grader cannot score any attempt: this is a task defect, not the agent's result. Fix the task's tests or environment, then grade the attempt again.";
 
-/** A grader's own refusal or error marker, wherever a prefix put it. */
+/** A grader's refusal line, after the server's exception-type wrapper. */
 const GRADER_MARKER =
-  /\[[^\]\n]+\]\s+(?:NOT SCORED|HARD FAIL)\b|HARD FAIL\b/i;
+  /^(?:step (?:[^:]|:(?! ))+: )?(?!(?:ERROR|CRITICAL|FATAL|WARN|WARNING|INFO|DEBUG|TRACE|NOTICE|SEVERE|PANIC): )(?:[A-Z][\w.]*: )?(?:\[[^\]\n]+\]\s+)?(?:NOT SCORED|HARD FAIL)\b/;
 /** Quoted spans, dropped before the reference phrase is read on that line. */
 const QUOTED_SPAN =
   /(?<!\w)'[^'\n]*'(?!\w)|"[^"\n]*"|‘[^’\n]*’|“[^”\n]*”|`[^`\n]*`/g;
 /** A refusal that explicitly says the reference failure was not confirmed. */
 const NEGATED_REFERENCE =
-  /\b(?:could not|cannot|can't|not)\s+(?:confirm|verify|establish)\b|\bno evidence\b|\bdid not fail\b/i;
+  /\b(?:could not|couldn't|cannot|can't|not)\s+(?:confirm|verify|establish)\b|\bwas unable to\s+(?:confirm|verify|establish)\b|\bno evidence\b|\bdid not fail\b/i;
+/** A later clause that says the reference itself passes now. */
+function qualifiesAfter(after: string): boolean {
+  for (const qualifier of after.matchAll(/\b(?:but|however)\b([^.;]*)/gi)) {
+    const clause = qualifier[1];
+    for (const subject of clause.matchAll(
+      /\b(?:it|the reference(?: solution)?)\b/gi,
+    )) {
+      const tail = clause.slice(subject.index + subject[0].length);
+      if (/(?:does not|doesn't|did not|didn't|no longer|never)\s+fail\b/i.test(tail)) return true;
+      const verb = /\b(?:passes|succeeds|works)\b/i.exec(tail);
+      if (!verb) continue;
+      const before = tail.slice(0, verb.index);
+      const afterVerb = tail.slice(verb.index + verb[0].length);
+      if (!/(?:\b(?:never|not)\b|n't|no longer)/i.test(before) &&
+          !/^\s*(?:no|not|nothing|zero|none)\b/i.test(afterVerb)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 
 /** The reference-failure meaning when a grading phase reports *message*; null otherwise.
@@ -82,13 +103,30 @@ export function referenceFailureMeaning(
     .filter((marker): marker is RegExpExecArray => marker !== null)
     /** The grader's text from its marker on. */
     .map((marker) => marker.input.slice(marker.index).toLowerCase());
-  return graderLines.some((line) =>
-    REFERENCE_FAILURE_MARKS.some((mark) => {
-      const at = line.indexOf(mark);
+  /** Whether one occurrence of *mark* is unqualified on *line*. */
+  const hasUnqualifiedMark = (line: string, mark: string): boolean => {
+    for (let at = line.indexOf(mark); at >= 0; at = line.indexOf(mark, at + 1)) {
       const clause =
         line.slice(0, at).split(/[;:]|because|\.(?:\s|$)/).pop() ?? "";
-      return at >= 0 && !NEGATED_REFERENCE.test(clause);
-    }),
+      const after = line.slice(at + mark.length);
+      const failurePart = after.split(/\b(?:but|however)\b/i)[0];
+      const currentEnvironment = /in (?:this|the) environment/i.test(
+        clause + failurePart,
+      );
+      const qualifierClause =
+        /\b(?:but|however)\b([^.;]*)/i.exec(after)?.[1] ?? "";
+      const otherEnvironment =
+        /\b(?:under|on|with|in)\b\s+(?!(?:this|the current|the same)\b)[^.;]*\b(?:python|version|platform|environment)\b/i.test(
+          qualifierClause,
+        );
+      const qualified =
+        qualifiesAfter(after) && !(currentEnvironment && otherEnvironment);
+      if (!NEGATED_REFERENCE.test(clause) && !qualified) return true;
+    }
+    return false;
+  };
+  return graderLines.some((line) =>
+    REFERENCE_FAILURE_MARKS.some((mark) => hasUnqualifiedMark(line, mark)),
   )
     ? REFERENCE_FAILURE_MEANING
     : null;

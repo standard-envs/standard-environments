@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+
 import {
   retryTrialGrading,
   fetchTrialAnalysis,
@@ -1164,6 +1165,15 @@ describe("trial traces", () => {
 
     expect(run.filename).toBe(`${TRIAL}-harbor.log`);
     expect(agent.filename).toBe(`${TRIAL}-agent-phase-harbor.log`);
+  });
+
+  /** A failed download keeps the response status for the caller. */
+  it("keeps the HTTP status on a failed download", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 404 })));
+
+    await expect(
+      fetchTrialFileDownload(TRIAL, "missing"),
+    ).rejects.toMatchObject({ name: "ApiRequestError", status: 404 });
   });
 
   it("asks the archive route for the agent tree with phase=agent and names the archive for it", async () => {

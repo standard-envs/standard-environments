@@ -95,6 +95,188 @@ it("names a reference failure only when a grading phase's line does", () => {
     ).toBeNull();
     expect(
       referenceFailureMeaning(
+        "[grade] NOT SCORED: couldn't confirm the reference solution failed",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBeNull();
+    expect(
+      referenceFailureMeaning(
+        "[grade] NOT SCORED: was unable to verify that the reference solution failed",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBeNull();
+    expect(
+      referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed. However, the agent's solution passes.",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBe(REFERENCE_FAILURE_MEANING);
+    expect(
+      referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed, but it never succeeds on a retry",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBe(REFERENCE_FAILURE_MEANING);
+    expect(
+      referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed, but rarely; however it passes now",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBeNull();
+    expect(
+      referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed, but it never failed before and the reference passes now",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBeNull();
+    expect(
+      referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed, but it does not fail anymore",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBeNull();
+    expect(
+      referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed in this environment, but it works with the default environment",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBe(REFERENCE_FAILURE_MEANING);
+    expect(
+      referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed, but it passes none of the tests",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBe(REFERENCE_FAILURE_MEANING);
+    expect(
+      referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed, but it passes no tests",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBe(REFERENCE_FAILURE_MEANING);
+    expect(
+      referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed, but it no longer passes",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBe(REFERENCE_FAILURE_MEANING);
+    expect(
+      referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed, but it never failed before",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBe(REFERENCE_FAILURE_MEANING);
+    expect(
+      referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed, but it didn't fail this time",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBeNull();
+    expect(
+      referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed in this environment, but it passes in Python 3.11",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBe(REFERENCE_FAILURE_MEANING);
+    expect(
+      referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed, but it is not what succeeds",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBe(REFERENCE_FAILURE_MEANING);
+    expect(
+      referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed, but it isn't what succeeds",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBe(REFERENCE_FAILURE_MEANING);
+    expect(
+      referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed, but it never actually passes on retries",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBe(REFERENCE_FAILURE_MEANING);
+    expect(
+      referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed previously, but it passes now and never times out",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBeNull();
+    expect(
+      referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed previously, but it passes now; the reference solution failed again",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBe(REFERENCE_FAILURE_MEANING);
+    expect(
+      referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed in this environment",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBe(REFERENCE_FAILURE_MEANING);
+    expect(
+      referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed in the environment, but it passes now",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBeNull();
+    expect(
+      referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed in this environment",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBe(REFERENCE_FAILURE_MEANING);
+    expect(
+      referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed in this environment, but it passes now",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBeNull();
+    expect(
+      referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed previously, but it passes in this environment",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBeNull();
+    expect(
+      referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed in this environment, but it passes under Python 3.11",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBe(REFERENCE_FAILURE_MEANING);
+    expect(
+      referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed previously, but it passes now",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBeNull();
+    expect(
+      referenceFailureMeaning(
         "[grade] NOT SCORED: could not confirm from the available verifier output that the reference solution failed",
         "verifier",
         "verifier_not_scored",
@@ -123,6 +305,20 @@ it("names a reference failure only when a grading phase's line does", () => {
     ).toBeNull();
     expect(
       referenceFailureMeaning(
+        "Failure: NOT SCORED: the reference solution failed",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBe(REFERENCE_FAILURE_MEANING);
+    expect(
+      referenceFailureMeaning(
+        "ERROR: HARD FAIL: the reference solution failed",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBeNull();
+    expect(
+      referenceFailureMeaning(
         "step tests:unit: RewardFileNotFoundError: HARD FAIL: the reference solution failed",
         "verifier",
         "verifier_not_scored",
@@ -130,7 +326,42 @@ it("names a reference failure only when a grading phase's line does", () => {
     ).toBe(REFERENCE_FAILURE_MEANING);
     expect(
       referenceFailureMeaning(
+        "step unit tests: [grade] NOT SCORED: the reference solution failed",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBe(REFERENCE_FAILURE_MEANING);
+    expect(
+      referenceFailureMeaning(
+        "CRITICAL: HARD FAIL: the reference solution failed",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBeNull();
+    expect(
+      referenceFailureMeaning(
+        "note: HARD FAIL: the reference solution failed",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBeNull();
+    expect(
+      referenceFailureMeaning(
+        "step tests:unit: RuntimeError: parser output: HARD FAIL: the reference solution failed",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBeNull();
+    expect(
+      referenceFailureMeaning(
         "step tests:unit: RuntimeError: the reference failed previously, but this failure is caused by the agent",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBeNull();
+    expect(
+      referenceFailureMeaning(
+        "RuntimeError: parser output contained HARD FAIL: the reference solution failed",
         "verifier",
         "verifier_not_scored",
       ),

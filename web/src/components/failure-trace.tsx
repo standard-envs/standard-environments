@@ -1,13 +1,73 @@
 "use client";
 
 import { Download } from "@/components/run-folder";
-import { fetchApiTrial } from "@/data/client";
+import { ApiRequestError, fetchApiTrial } from "@/data/client";
 import {
   failureReasonSentence,
   referenceFailureMeaning,
 } from "@/data/failure-reasons";
 import { fetchTrialFileDownload, fetchTrialFiles } from "@/data/trial-stream";
 import { cn } from "@/lib/utils";
+
+//: 2026-12-01, STA-67: a 1,025-step trial issues 2,050 listings; four workers
+//: bound the fan-out without serializing every step.
+const STEP_LISTING_BATCH = 4;
+
+/** Find a step's verifier log from the run folder, refusing an ambiguous scan. */
+async function findStepVerifierLog(
+  trialId: string,
+  folder: string,
+): Promise<string | null> {
+  const steps = await fetchTrialFiles(trialId, `${folder}/steps`);
+  if (steps.unavailable || steps.truncated) return null;
+  const queue = [...steps.directories];
+  const withStdout: string[] = [];
+  let stop = false;
+  let incomplete = false;
+  /** Take and check one step folder from the queue. */
+  const worker = async () => {
+    try {
+      while (!stop) {
+        const step = queue.shift();
+        if (step === undefined) return;
+        const listing = await fetchTrialFiles(trialId, step);
+        if (listing.unavailable || listing.truncated) {
+          incomplete = true;
+          stop = true;
+          return;
+        }
+        for (const dir of listing.directories) {
+          if (stop) return;
+          if (!dir.endsWith("/verifier")) continue;
+          const verifier = await fetchTrialFiles(trialId, dir);
+          if (verifier.unavailable || verifier.truncated) {
+            incomplete = true;
+            stop = true;
+            return;
+          }
+          if (
+            verifier.files.some((file) =>
+              file.path.endsWith("/test-stdout.txt"),
+            )
+          ) {
+            withStdout.push(dir);
+            if (withStdout.length > 1) {
+              stop = true;
+              return;
+            }
+          }
+        }
+      }
+    } catch (failure) {
+      stop = true;
+      throw failure;
+    }
+  };
+  await Promise.all(Array.from({ length: STEP_LISTING_BATCH }, worker));
+  return !incomplete && withStdout.length === 1
+    ? `${withStdout[0]}/test-stdout.txt`
+    : null;
+}
 
 /**
  * One failed run's trace: the task and stage it failed at, what that failure
@@ -68,37 +128,14 @@ export function FailureTrace({
               try {
                 return await fetchTrialFileDownload(trialId, root);
               } catch (error) {
-                const steps = await fetchTrialFiles(
-                  trialId,
-                  `${trial.trial_name}/steps`,
-                );
-                const stepsListed = await Promise.all(
-                  steps.directories.map(async (step) => ({
-                    step,
-                    listing: await fetchTrialFiles(trialId, step),
-                  })),
-                );
-                const verifierDirs = stepsListed.flatMap(({ listing }) =>
-                  listing.directories.filter((dir) => dir.endsWith("/verifier")),
-                );
-                const verifierListed = await Promise.all(
-                  verifierDirs.map(async (dir) => ({
-                    dir,
-                    listing: await fetchTrialFiles(trialId, dir),
-                  })),
-                );
-                const withStdout = verifierListed.filter(({ listing }) =>
-                  listing.files.some((file) =>
-                    file.path.endsWith("/test-stdout.txt"),
-                  ),
-                );
-                // One step's log is evidence; two cannot be attributed to this
-                // failure, so report the failed download rather than the wrong log.
-                if (withStdout.length !== 1) throw error;
-                return fetchTrialFileDownload(
-                  trialId,
-                  `${withStdout[0].dir}/test-stdout.txt`,
-                );
+                // Only a missing root log falls back; a 5xx or network error must
+                // not substitute a differently scoped step log.
+                if (!(error instanceof ApiRequestError) || error.status !== 404) {
+                  throw error;
+                }
+                const path = await findStepVerifierLog(trialId, trial.trial_name);
+                if (path === null) throw error;
+                return fetchTrialFileDownload(trialId, path);
               }
             }}
           />

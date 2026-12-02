@@ -61,13 +61,426 @@ it("downloads the grader's stored stdout from the failed trial's run folder", as
   expect(saveBlob).toHaveBeenCalledWith(file.filename, file.blob);
 });
 
+/** A 5xx root download fails instead of substituting a step log. */
+it("does not fall back to a step log after a server error", async () => {
+  vi.mocked(client.fetchApiTrial).mockResolvedValue({
+    trial_name: TRIAL_FOLDER,
+  } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
+  vi.mocked(trialStream.fetchTrialFileDownload).mockRejectedValue(
+    new client.ApiRequestError("server", 500),
+  );
+  render(
+    <FailureTrace
+      stage="grader"
+      reason="verifier_not_scored"
+      message="the verifier refused"
+      trialId={TRIAL}
+      devUserId="dev-contributor"
+      canReadRunFolder
+    />,
+  );
+
+  await userEvent.click(
+    screen.getByRole("button", { name: "Download verifier log" }),
+  );
+
+  expect(await screen.findByText("Download failed")).toBeVisible();
+  expect(trialStream.fetchTrialFiles).not.toHaveBeenCalled();
+});
+
+/** A unique log in a later batch is still found. */
+it("finds a verifier log after the first listing batch", async () => {
+  const file = {
+    filename: "verifier-test-stdout.txt",
+    blob: new Blob(["later step"]),
+  };
+  const steps = ["one", "two", "three", "four", "five"];
+  vi.mocked(client.fetchApiTrial).mockResolvedValue({
+    trial_name: TRIAL_FOLDER,
+  } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
+  vi.mocked(trialStream.fetchTrialFileDownload).mockImplementation(
+    /** Serve only the fifth step's log; the root call fails. */
+    async (_trialId, path) => {
+      if (path.endsWith("/five/verifier/test-stdout.txt")) return file;
+      throw new client.ApiRequestError("missing", 404);
+    },
+  );
+  vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
+    /** Return the five-step tree with a stdout file only under five. */
+    async (_trialId, directory) => {
+      if (directory === `${TRIAL_FOLDER}/steps`) {
+        return {
+          files: [],
+          truncated: false,
+          directories: steps.map((step) => `${TRIAL_FOLDER}/steps/${step}`),
+        };
+      }
+      if (directory.endsWith("/verifier")) {
+        const hasStdout = directory.includes("/five/verifier");
+        return {
+          files: hasStdout
+            ? [
+                {
+                  path: `${directory}/test-stdout.txt`,
+                  mediaType: "text/plain",
+                  sizeBytes: 12,
+                  modifiedAt: null,
+                  previewable: true,
+                  downloadable: true,
+                },
+              ]
+            : [],
+          truncated: false,
+          directories: [],
+        };
+      }
+      return {
+        files: [],
+        truncated: false,
+        directories: [`${directory}/verifier`],
+      };
+    },
+  );
+  render(
+    <FailureTrace
+      stage="grader"
+      reason="verifier_not_scored"
+      message="the verifier refused"
+      trialId={TRIAL}
+      devUserId="dev-contributor"
+      canReadRunFolder
+    />,
+  );
+
+  await userEvent.click(
+    screen.getByRole("button", { name: "Download verifier log" }),
+  );
+
+  await waitFor(() =>
+    expect(trialStream.fetchTrialFileDownload).toHaveBeenLastCalledWith(
+      TRIAL,
+      `${TRIAL_FOLDER}/steps/five/verifier/test-stdout.txt`,
+    ),
+  );
+  expect(saveBlob).toHaveBeenCalledWith(file.filename, file.blob);
+});
+
+/** An incomplete verifier listing could hide another log, so nothing is downloaded. */
+it("refuses a step log when a verifier listing is incomplete", async () => {
+  vi.mocked(client.fetchApiTrial).mockResolvedValue({
+    trial_name: TRIAL_FOLDER,
+  } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
+  vi.mocked(trialStream.fetchTrialFileDownload).mockRejectedValue(
+    new client.ApiRequestError("missing", 404),
+  );
+  vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
+    /** One verifier has stdout; the second verifier listing is unavailable. */
+    async (_trialId, directory) => ({
+      files: directory.endsWith("/step-0/verifier")
+        ? [
+            {
+              path: `${directory}/test-stdout.txt`,
+              mediaType: "text/plain",
+              sizeBytes: 12,
+              modifiedAt: null,
+              previewable: true,
+              downloadable: true,
+            },
+          ]
+        : [],
+      truncated: false,
+      unavailable: directory.endsWith("/step-one/verifier"),
+      directories:
+        directory === `${TRIAL_FOLDER}/steps`
+          ? [`${TRIAL_FOLDER}/steps/step-0`, `${TRIAL_FOLDER}/steps/step-one`]
+          : directory.endsWith("/verifier")
+            ? []
+            : [`${directory}/verifier`],
+    }),
+  );
+  render(
+    <FailureTrace
+      stage="grader"
+      reason="verifier_not_scored"
+      message="the verifier refused"
+      trialId={TRIAL}
+      devUserId="dev-contributor"
+      canReadRunFolder
+    />,
+  );
+
+  await userEvent.click(
+    screen.getByRole("button", { name: "Download verifier log" }),
+  );
+
+  expect(await screen.findByText("Download failed")).toBeVisible();
+  expect(
+    vi
+      .mocked(trialStream.fetchTrialFileDownload)
+      .mock.calls.some(([, path]) => path.includes("/steps/")),
+  ).toBe(false);
+  expect(saveBlob).not.toHaveBeenCalled();
+});
+
+/** An unavailable step listing could hide another log, so nothing is downloaded. */
+it("refuses a step log when another step listing is unavailable", async () => {
+  vi.mocked(client.fetchApiTrial).mockResolvedValue({
+    trial_name: TRIAL_FOLDER,
+  } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
+  vi.mocked(trialStream.fetchTrialFileDownload).mockRejectedValue(
+    new client.ApiRequestError("missing", 404),
+  );
+  vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
+    /** One step has stdout; the second listing is unavailable. */
+    async (_trialId, directory) => ({
+      files: directory.endsWith("/verifier")
+        ? [
+            {
+              path: `${directory}/test-stdout.txt`,
+              mediaType: "text/plain",
+              sizeBytes: 12,
+              modifiedAt: null,
+              previewable: true,
+              downloadable: true,
+            },
+          ]
+        : [],
+      truncated: false,
+      unavailable: directory.endsWith("/step-one"),
+      directories:
+        directory === `${TRIAL_FOLDER}/steps`
+          ? [`${TRIAL_FOLDER}/steps/step-0`, `${TRIAL_FOLDER}/steps/step-one`]
+          : directory.endsWith("/verifier")
+            ? []
+            : [`${directory}/verifier`],
+    }),
+  );
+  render(
+    <FailureTrace
+      stage="grader"
+      reason="verifier_not_scored"
+      message="the verifier refused"
+      trialId={TRIAL}
+      devUserId="dev-contributor"
+      canReadRunFolder
+    />,
+  );
+
+  await userEvent.click(
+    screen.getByRole("button", { name: "Download verifier log" }),
+  );
+
+  expect(await screen.findByText("Download failed")).toBeVisible();
+  expect(
+    vi
+      .mocked(trialStream.fetchTrialFileDownload)
+      .mock.calls.some(([, path]) => path.includes("/steps/")),
+  ).toBe(false);
+  expect(saveBlob).not.toHaveBeenCalled();
+});
+
+/** A truncated root step listing cannot prove a unique log either. */
+it("refuses a step log when the root step listing is truncated", async () => {
+  vi.mocked(client.fetchApiTrial).mockResolvedValue({
+    trial_name: TRIAL_FOLDER,
+  } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
+  vi.mocked(trialStream.fetchTrialFileDownload).mockRejectedValue(
+    new client.ApiRequestError("missing", 404),
+  );
+  vi.mocked(trialStream.fetchTrialFiles).mockResolvedValue({
+    files: [],
+    truncated: true,
+    directories: [`${TRIAL_FOLDER}/steps/step-0`],
+  });
+  render(
+    <FailureTrace
+      stage="grader"
+      reason="verifier_not_scored"
+      message="the verifier refused"
+      trialId={TRIAL}
+      devUserId="dev-contributor"
+      canReadRunFolder
+    />,
+  );
+
+  await userEvent.click(
+    screen.getByRole("button", { name: "Download verifier log" }),
+  );
+
+  expect(await screen.findByText("Download failed")).toBeVisible();
+  expect(trialStream.fetchTrialFiles).toHaveBeenCalledTimes(1);
+  expect(saveBlob).not.toHaveBeenCalled();
+});
+
+/** An incomplete listing cannot prove a unique log, so nothing is downloaded. */
+it("refuses a step log when its listing is truncated", async () => {
+  vi.mocked(client.fetchApiTrial).mockResolvedValue({
+    trial_name: TRIAL_FOLDER,
+  } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
+  vi.mocked(trialStream.fetchTrialFileDownload).mockRejectedValue(
+    new client.ApiRequestError("missing", 404),
+  );
+  vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
+    /** A truncated step listing hides a possible second verifier. */
+    async (_trialId, directory) => ({
+      files: [],
+      truncated: directory.endsWith("/step-0"),
+      directories:
+        directory === `${TRIAL_FOLDER}/steps`
+          ? [`${TRIAL_FOLDER}/steps/step-0`]
+          : [`${directory}/verifier`],
+    }),
+  );
+  render(
+    <FailureTrace
+      stage="grader"
+      reason="verifier_not_scored"
+      message="the verifier refused"
+      trialId={TRIAL}
+      devUserId="dev-contributor"
+      canReadRunFolder
+    />,
+  );
+
+  await userEvent.click(
+    screen.getByRole("button", { name: "Download verifier log" }),
+  );
+
+  expect(await screen.findByText("Download failed")).toBeVisible();
+  expect(
+    vi
+      .mocked(trialStream.fetchTrialFileDownload)
+      .mock.calls.some(([, path]) => path.includes("/steps/")),
+  ).toBe(false);
+  expect(saveBlob).not.toHaveBeenCalled();
+});
+
+/** A failed step listing stops the sibling workers taking more steps. */
+it("stops sibling listings after a step listing fails", async () => {
+  const requested: string[] = [];
+  const steps = Array.from({ length: 100 }, (_, index) => `step-${index}`);
+  vi.mocked(client.fetchApiTrial).mockResolvedValue({
+    trial_name: TRIAL_FOLDER,
+  } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
+  vi.mocked(trialStream.fetchTrialFileDownload).mockRejectedValue(
+    new client.ApiRequestError("missing", 404),
+  );
+  vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
+    /** Fail one step listing and record the rest. */
+    async (_trialId, directory) => {
+      requested.push(directory);
+      if (directory.endsWith("/step-1")) throw new Error("listing failed");
+      if (directory === `${TRIAL_FOLDER}/steps`) {
+        return {
+          files: [],
+          truncated: false,
+          directories: steps.map((step) => `${TRIAL_FOLDER}/steps/${step}`),
+        };
+      }
+      return {
+        files: [],
+        truncated: false,
+        directories: [`${directory}/verifier`],
+      };
+    },
+  );
+  render(
+    <FailureTrace
+      stage="grader"
+      reason="verifier_not_scored"
+      message="the verifier refused"
+      trialId={TRIAL}
+      devUserId="dev-contributor"
+      canReadRunFolder
+    />,
+  );
+
+  await userEvent.click(
+    screen.getByRole("button", { name: "Download verifier log" }),
+  );
+
+  expect(await screen.findByText("Download failed")).toBeVisible();
+  expect(requested.filter((path) => path.includes("/steps/step-")).length).toBeLessThan(
+    100,
+  );
+});
+
+/** The traversal stops after two stdout logs, before later task-controlled steps. */
+it("stops listing steps after the second verifier log", async () => {
+  const requested: string[] = [];
+  const steps = Array.from({ length: 100 }, (_, index) => `step-${index}`);
+  vi.mocked(client.fetchApiTrial).mockResolvedValue({
+    trial_name: TRIAL_FOLDER,
+  } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
+  vi.mocked(trialStream.fetchTrialFileDownload).mockRejectedValue(
+    new client.ApiRequestError("missing", 404),
+  );
+  vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
+    /** Record every listing and give the first two steps a stdout file. */
+    async (_trialId, directory) => {
+      requested.push(directory);
+      if (directory === `${TRIAL_FOLDER}/steps`) {
+        return {
+          files: [],
+          truncated: false,
+          directories: steps.map((step) => `${TRIAL_FOLDER}/steps/${step}`),
+        };
+      }
+      if (directory.endsWith("/verifier")) {
+        const hasStdout = /\/step-(0|1)\/verifier$/.test(directory);
+        return {
+          files: hasStdout
+            ? [
+                {
+                  path: `${directory}/test-stdout.txt`,
+                  mediaType: "text/plain",
+                  sizeBytes: 12,
+                  modifiedAt: null,
+                  previewable: true,
+                  downloadable: true,
+                },
+              ]
+            : [],
+          truncated: false,
+          directories: [],
+        };
+      }
+      return {
+        files: [],
+        truncated: false,
+        directories: [`${directory}/verifier`],
+      };
+    },
+  );
+  render(
+    <FailureTrace
+      stage="grader"
+      reason="verifier_not_scored"
+      message="the verifier refused"
+      trialId={TRIAL}
+      devUserId="dev-contributor"
+      canReadRunFolder
+    />,
+  );
+
+  await userEvent.click(
+    screen.getByRole("button", { name: "Download verifier log" }),
+  );
+
+  expect(await screen.findByText("Download failed")).toBeVisible();
+  const stepListings = requested.filter((directory) =>
+    directory.includes("/steps/step-"),
+  );
+  expect(stepListings.length).toBeLessThan(10);
+});
+
 /** Two step logs cannot be attributed to one failure; the download fails instead. */
 it("refuses to pick between two step verifier logs", async () => {
   vi.mocked(client.fetchApiTrial).mockResolvedValue({
     trial_name: TRIAL_FOLDER,
   } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
   vi.mocked(trialStream.fetchTrialFileDownload).mockRejectedValue(
-    new Error("404"),
+    new client.ApiRequestError("missing", 404),
   );
   vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
     /** Serve the step folder; its listing names the verifier log file. */
@@ -109,6 +522,11 @@ it("refuses to pick between two step verifier logs", async () => {
   );
 
   expect(await screen.findByText("Download failed")).toBeVisible();
+  expect(
+    vi
+      .mocked(trialStream.fetchTrialFileDownload)
+      .mock.calls.some(([, path]) => path.includes("/steps/")),
+  ).toBe(false);
   expect(saveBlob).not.toHaveBeenCalled();
 });
 
@@ -125,7 +543,7 @@ it("finds a failed step's verifier log from the folder listing", async () => {
     /** Serve only the step log; the root call fails. */
     async (_trialId, path) => {
       if (path.includes("/steps/tests:unit/verifier/test-stdout.txt")) return file;
-      throw new Error("404");
+      throw new client.ApiRequestError("missing", 404);
     },
   );
   vi.mocked(trialStream.fetchTrialFiles).mockImplementation(

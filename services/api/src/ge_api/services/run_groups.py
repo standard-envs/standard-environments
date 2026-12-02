@@ -2806,6 +2806,7 @@ async def _calculated_reads(
             for item in projections
             if item.error_job_id is not None and item.read.error is not None
         },
+        first=True,
     )
     for group_id, projections in by_group.items():
         by_group[group_id] = [

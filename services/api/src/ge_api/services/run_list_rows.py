@@ -91,7 +91,7 @@ def _bound(job_ids: Iterable[UUID]) -> sa.ColumnElement[Any]:
 RUN_LIST_SUBJECT = "queue:run-list"
 #: Bump when what the calculator stores changes with no change to the read models, so
 #: worker start asks for every stored row again.
-CALCULATION_VERSION = 6
+CALCULATION_VERSION = 7
 # Review finding (no test backfills `cb:open:` onto rows stored before it) shown
 # invalid: the start-ask test in `test_run_list_rows.py` holds that a row of another
 # shape is asked, and `store_runs` rewrites an asked run whose digest, which covers
@@ -799,6 +799,15 @@ def _outcome_body(outcome: Any, grades: Iterable[UUID]) -> dict[str, Any]:
     }
 
 
+def _with_failure_trial(
+    read: dict[str, object], matched: UUID | None
+) -> dict[str, object]:
+    """Attach a calculated failure trial, preserving a hydrated singleton id."""
+    if matched is not None:
+        read["failure_trial_id"] = str(matched)
+    return read
+
+
 async def calculate_runs(
     session: AsyncSession, job_ids: Collection[UUID]
 ) -> dict[UUID, Calculated]:
@@ -973,8 +982,7 @@ async def calculate_runs(
                         redirect.model_dump(mode="json") if redirect else None
                     )
         read = run_public_read(row).model_dump(mode="json")
-        matched = failure_matches.get(row.job.job_id)
-        read["failure_trial_id"] = str(matched) if matched is not None else None
+        _with_failure_trial(read, failure_matches.get(row.job.job_id))
         # Review finding (outcomes in `row` grow every Runs page sync) shown invalid: a
         # production run held at most 5 trials on 2026-11-30 (p99 3), so a row grows by
         # about a kilobyte at most; the zero-display-sync note records the count.
