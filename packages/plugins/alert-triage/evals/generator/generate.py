@@ -86,6 +86,21 @@ def locked(names: list[str]) -> list[str]:
 # --- refusals --------------------------------------------------------------------------------
 
 
+#: The label Google Cloud Alerting's mail puts before its policy's display name, in the body's text.
+POLICY_LABEL = "Policy"
+
+
+def _policy_of(message: Any) -> str | None:
+    """The policy a Google Cloud alert mail names: the body's first non-empty line under its `Policy` label, which
+    intake's own parse keeps in `message.text`; the subject carries the condition instead."""
+    # Review (local, 2026-12-02), not changed: the recorded Google Cloud mails put the label and its value in
+    # separate text nodes, so intake's parse keeps them on separate lines, and none puts both on one.
+    lines = message.text.splitlines()
+    label = next((index for index, line in enumerate(lines) if line.strip() == POLICY_LABEL), None)
+    after = lines[label + 1 :] if label is not None else []
+    return next((line.strip() for line in after if line.strip()), None)
+
+
 def mail_refusal(plugin_: Plugin, case: dict[str, Any]) -> str | None:
     """Why the case's recorded mail does not carry the case's own fields for its sender, read as intake reads it."""
     alert = case["alert"]
@@ -103,8 +118,8 @@ def mail_refusal(plugin_: Plugin, case: dict[str, Any]) -> str | None:
     if alert["source"] == "aikido":
         wanted["package"] = (alert["package"] in message.text, "nothing")
     if alert["source"] == "gcp":
-        issue = senders.issue_of(message, verdict.sender, ref)
-        wanted["policy"] = (issue == f"{alert['source']}:{alert['policy']}", issue)
+        policy = _policy_of(message)
+        wanted["policy"] = (policy == alert["policy"], policy or "nothing")
         if "logger" in alert:
             wanted["logger"] = (alert["logger"] in message.text, "nothing")
     missed = [f"{key} {alert[key]} (it carries {found_})" for key, (held, found_) in wanted.items() if not held]

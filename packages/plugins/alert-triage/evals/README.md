@@ -30,8 +30,9 @@ holds when the run is over.
 - `alert.email` is a template, the nearest recorded mail of that sender, and not the alert's
   own mail. The world serves it as recorded, so the generator refuses a case whose mail does
   not already carry the case's fields, as intake reads them. A `gcp` mail takes `ref` (its
-  incident link) and `policy` (its subject), and `logger` when the case names one; a policy that is not per logger has none. An `aikido`
-  mail takes `ref` (its issue link) and `package`.
+  incident link) and `policy` (the `Policy` label of its body; its subject names the
+  condition), and `logger` when the case names one; a policy that is not per logger has none.
+  An `aikido` mail takes `ref` (its issue link) and `package`.
 
 - `generator/world/` holds the fakes, one module per contract, each built from its contract and
   tested by driving the plugin's own code against it. `exchange.py` is what they share: a
@@ -243,10 +244,10 @@ it only while it is empty, never a task another run swapped in. A refusal prints
 
 - a case missing any file `world.inputs` lists for it;
 - a mail that does not carry the case's own fields for its sender, read as intake reads it
-  (`senders.check`, `alert_ref` and `issue_of` on the plugin's Gmail client's parse): it must
-  pass DMARC from the case's source, its link must give the case's `ref`, an `aikido` mail's
-  text must name the `package`, and a `gcp` mail's subject must give the `policy` and its text
-  the `logger` when the case names one;
+  (`senders.check` and `alert_ref` on the plugin's Gmail client's parse, and the line under the
+  `Policy` label of its text): it must pass DMARC from the case's source, its link must give the
+  case's `ref`, an `aikido` mail's text must name the `package`, and a `gcp` mail's body must
+  give the `policy` and its text the `logger` when the case names one;
 - `gate = "fails"`, by name: the commit that plants the `failing_test` on top of the case's
   commit, failing and selected by the gate for the fix's diff, is not built yet;
 - `fired_again`, by name: the later alert of the same policy in the world's alert list is not
