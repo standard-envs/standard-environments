@@ -1058,6 +1058,9 @@ async def test_each_record_work_ask_closes_its_storage_client(
     bucket.client.close.assert_called_once_with()
 
 
+# Review (#3191), shown invalid: "split this module past 1,000 lines". CLAUDE.md sets
+# no file length, Code rule 12 keeps no cap without an incident, and the owner ruled
+# this finding a nit (test_plugin_role_runs.py's note); each test here runs under 1 s.
 async def test_the_shared_drain_deletes_only_a_settled_subjects_read_asks() -> None:
     """Key asks and record work drain through one helper: a subject that fails keeps its
     asks, and the next settles, then deletes only the ids it read, then commits."""
