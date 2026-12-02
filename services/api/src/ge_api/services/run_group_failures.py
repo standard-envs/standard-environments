@@ -114,10 +114,7 @@ async def failure_trials(
                 Trial.exception_type,
                 Trial.harbor_payload["exception_info"]["exception_message"].astext,
             )
-            .where(
-                Trial.job_id.in_(list(missing)),
-                Trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"].astext.is_(None),
-            )
+            .where(Trial.job_id.in_(list(missing)))
             .order_by(Trial.job_id, Trial.started_at, Trial.trial_id)
         )
     ).tuples():
