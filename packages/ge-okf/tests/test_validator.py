@@ -1110,7 +1110,8 @@ def test_lnk007_flags_relationship_fields_and_inline_links_into_gitignored_paths
     report = validate_directory(okf_dir, repo_root=tmp_path)
 
     assert len(_lnk007(report)) == 2
-    assert not any(item.rule_id in {"LNK-001", "LNK-002"} for item in report.errors)
+    # The target is missing here too, so its existence checks report it as well.
+    assert {item.rule_id for item in report.errors} >= {"LNK-001", "LNK-002"}
 
 
 def test_lnk007_ignores_a_gitignored_path_named_only_in_a_code_span(
@@ -1460,3 +1461,69 @@ def test_gitignore_spelling_names_the_file_the_resolver_resolves(tmp_path):
         assert resolved is not None
         spelling = validator._gitignore_spelling(source, ref, tmp_path)
         assert spelling == resolved.relative_to(tmp_path).as_posix()
+
+
+def test_git_calls_read_paths_as_utf8_under_any_locale(monkeypatch):
+    """Git's paths decode as UTF-8, so a non-UTF-8 locale cannot fail them."""
+    seen = []
+
+    def fake_run(args, **kwargs):
+        """Record the keyword arguments of each git call."""
+        seen.append(kwargs)
+        return subprocess.CompletedProcess(args, 1, "", "")
+
+    monkeypatch.setattr(validator_module.subprocess, "run", fake_run)
+
+    validator_module._check_ignore(Path("."), ["données/é.md"])
+
+    assert seen[0]["encoding"] == "utf-8"
+    assert seen[0]["errors"] == "surrogateescape"
+
+
+def test_lnk007_skips_a_resource_with_a_leading_slash(tmp_path, monkeypatch):
+    """A leading slash is an absolute path to freshness, so it is not judged."""
+    _ignore_dot_notes(monkeypatch)
+    (tmp_path / ".notes").mkdir()
+    (tmp_path / ".notes" / "x.md").write_text("# X\n", encoding="utf-8")
+    okf_dir = _concept(tmp_path, "resource: /.notes/x.md\n")
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert _lnk007(report) == []
+
+
+def test_gitignore_spelling_does_not_judge_a_symlink_loop(tmp_path, monkeypatch):
+    """A symlink loop that resolve() rejects on Python 3.12 is not judged."""
+    real_resolve = Path.resolve
+
+    def resolve_or_loop(self, *args, **kwargs):
+        """Raise the RuntimeError Python 3.12 raises for a symlink loop."""
+        if "loop" in self.parts:
+            raise RuntimeError(f"Symlink loop from '{self}'")
+        return real_resolve(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", resolve_or_loop)
+    (tmp_path / "okf").mkdir()
+    validator = OKFValidator(repo_root=tmp_path)
+
+    spelling = validator._gitignore_spelling(
+        tmp_path / "okf" / "concept.md", "loop/a.md", tmp_path
+    )
+
+    assert spelling is None
+
+
+def test_gitignore_spelling_skips_a_symlink_out_of_the_repo(tmp_path):
+    """A path through a symlink out of the repository is not judged."""
+    repo = tmp_path / "repo"
+    (repo / "okf").mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (repo / "alias").symlink_to(outside, target_is_directory=True)
+    validator = OKFValidator(repo_root=repo)
+
+    spelling = validator._gitignore_spelling(
+        repo / "okf" / "concept.md", "alias/x.md", repo
+    )
+
+    assert spelling is None
