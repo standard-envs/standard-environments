@@ -25,7 +25,9 @@ packages = ["cryptography", "pyjwt"]
 user = "triage"
 home = "/home/triage"
 uid = 1000
-# The task's resources, not yet measured, as the README's open items say.
+# Review (STA-191), not changed: these are what the trial asks the lane for (the Batch VM's shape, Harbor's container
+# size), copied from code-review's ge-d02 for parity, not a cap against an incident. E4's dry trial records the measured
+# numbers.
 cpus = 4
 memory_mb = 8192
 storage_mb = 20480

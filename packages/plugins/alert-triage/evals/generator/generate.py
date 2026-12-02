@@ -501,7 +501,8 @@ def generate(slugs: list[str], out: Path, source: Path | None) -> list[Path]:
             for stage in staged.values():
                 shutil.rmtree(stage, ignore_errors=True)
             if created and not swapped:
-                shutil.rmtree(out, ignore_errors=True)
+                with contextlib.suppress(OSError):  # only while empty: another run may have swapped its tasks in
+                    out.rmdir()
     return [out / slug for slug in slugs]
 
 

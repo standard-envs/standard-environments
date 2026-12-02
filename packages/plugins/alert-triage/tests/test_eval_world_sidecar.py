@@ -11,7 +11,6 @@ import socket
 import stat
 import subprocess
 import sys
-import tomllib
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -29,7 +28,6 @@ store = step_module("intake.secret_store")
 
 SLUG = "dependency-bump"
 CASE = PLUGIN / "evals" / "generator" / "cases" / SLUG
-COMMIT = tomllib.loads((CASE / "case.toml").read_text())["repository"]["commit"]
 PROJECT = "general-envs-poc-20260824"
 CLOUD = "https://www.googleapis.com/auth/cloud-platform"
 

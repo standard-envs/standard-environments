@@ -237,8 +237,9 @@ case into `tasks/`.
 [--source <repository>] [--out <dir>]` writes `tasks/<slug>/` for each case `bundle.toml`'s
 `tasks` names; a case joins that list when one harness can finish it, and only `dependency-bump`
 is there. It checks every case before it writes anything, stages each task beside its folder and
-swaps it in, so a refusal leaves the folder as it was. A refusal prints `generate: <reason>` and
-exits 1 with no traceback. It refuses:
+swaps it in, so a refusal leaves the folder as it was. A refused run that made the folder removes
+it only while it is empty, never a task another run swapped in. A refusal prints
+`generate: <reason>` and exits 1 with no traceback. It refuses:
 
 - a case missing any file `world.inputs` lists for it;
 - a mail that does not carry the case's own fields for its sender, read as intake reads it

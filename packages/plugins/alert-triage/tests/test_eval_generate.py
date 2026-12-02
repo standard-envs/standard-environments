@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import json
 import os
 import shutil
 import subprocess
 import tomllib
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -225,6 +227,24 @@ def test_a_refusal_leaves_an_earlier_task_as_it_was(tmp_path: Path) -> None:
     subprocess.run(["git", "init", "-q", str(empty)], check=True)
     assert generate.main(["--source", str(empty), "--out", str(out)]) == 1
     assert _tree(out) == before and sorted(p.name for p in out.iterdir()) == [SLUG]
+
+
+def test_a_failed_run_keeps_the_task_another_run_swapped_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A run that found no `--out` and then fails removes the folder only while empty, never another run's task."""
+    out, alone = tmp_path / "out", generate._alone
+
+    @contextlib.contextmanager
+    def after_another(path: Path) -> Iterator[None]:
+        """Another run finishes between this run's check that `out` is missing and this run's lock."""
+        shutil.copytree(COMMITTED, path / SLUG, ignore=shutil.ignore_patterns("case-commit.git"))
+        with alone(path):
+            yield
+
+    monkeypatch.setattr(generate, "_alone", after_another)
+    empty = tmp_path / "empty"
+    subprocess.run(["git", "init", "-q", str(empty)], check=True)
+    assert generate.main(["--source", str(empty), "--out", str(out)]) == 1
+    assert out.is_dir() and sorted(p.name for p in out.iterdir()) == [SLUG]
 
 
 def test_a_run_while_another_writes_the_folder_is_refused(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
