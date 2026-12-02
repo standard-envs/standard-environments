@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import shutil
+from collections.abc import Sequence
 from pathlib import Path
+from typing import cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -35,8 +37,9 @@ from ge_api.testing import write_bundle
 from ge_core.bundle import wrapper_reference
 from ge_core.models.credential import CredentialRole
 from ge_core.models.task import GateRung
-from ge_core.ports.meter import CeilingDecision, SpendRefused
+from ge_core.ports.meter import CeilingDecision, CostMeter, SpendRefused
 from ge_core.ports.runner import RunStatus
+from ge_core.ports.storage import ObjectStorage
 
 DIGEST = "sha256:" + "ab" * 32
 OTHER = "sha256:" + "cd" * 32
@@ -67,17 +70,17 @@ class _Reads:
     def __init__(
         self,
         *,
-        gets: dict[tuple[type, UUID], object] | None = None,
+        gets: dict[tuple[type, object], object] | None = None,
         scalar: object = None,
-        batches: list[list[object]] | None = None,
+        batches: Sequence[Sequence[object]] | None = None,
     ) -> None:
         """Store the rows each read should hand back."""
         self.gets = gets or {}
         self.scalar_value = scalar
-        self.batches = batches or []
+        self.batches = [list(batch) for batch in (batches or [])]
         self.added: list[object] = []
 
-    async def get(self, model: type, key: UUID) -> object | None:
+    async def get(self, model: type, key: object) -> object | None:
         """Return the row stored for this model and primary key."""
         return self.gets.get((model, key))
 
@@ -98,9 +101,24 @@ class _Reads:
         return None
 
 
-def _session(**kwargs: object) -> AsyncSession:
+def _session(
+    *,
+    gets: dict[tuple[type, object], object] | None = None,
+    scalar: object = None,
+    batches: Sequence[Sequence[object]] | None = None,
+) -> AsyncSession:
     """The read fake, typed as the session the functions ask for."""
-    return _Reads(**kwargs)  # type: ignore[return-value]
+    return cast(AsyncSession, _Reads(gets=gets, scalar=scalar, batches=batches))
+
+
+def _meter(*, allow: float | None) -> CostMeter:
+    """The ceiling fake, typed as the port the check asks for."""
+    return cast(CostMeter, _Meter(allow=allow))
+
+
+def _storage() -> ObjectStorage:
+    """Prepare never calls storage; materialise_bundle is the boundary."""
+    return cast(ObjectStorage, object())
 
 
 def _oracle(**overrides: object) -> ValidityGateRun:
@@ -163,7 +181,7 @@ async def test_a_nop_rung_is_refused_before_a_quality_check_is_queued() -> None:
             _session(),
             _oracle(rung=GateRung.NOP),
             _job(),
-            meter=_Meter(allow=1.25),
+            meter=_meter(allow=1.25),
         )
 
 
@@ -174,7 +192,7 @@ async def test_a_check_needs_exactly_one_of_task_or_revision() -> None:
     for run in (both, neither):
         with pytest.raises(GateRunRefused, match="exactly one gate subject"):
             await enqueue_draft_quality_check(
-                _session(), run, _job(), meter=_Meter(allow=1.25)
+                _session(), run, _job(), meter=_meter(allow=1.25)
             )
 
 
@@ -186,7 +204,7 @@ async def test_an_existing_check_returns_its_job_without_a_second_one() -> None:
         _session(scalar=existing, gets={(JobSubmission, existing.job_id): job}),
         _oracle(),
         _job(),
-        meter=_Meter(allow=1.25),
+        meter=_meter(allow=1.25),
     )
     assert result.created is False
     assert result.job.job_id == existing.job_id
@@ -200,7 +218,7 @@ async def test_an_existing_check_without_its_job_is_refused() -> None:
             _session(scalar=existing),
             _oracle(),
             _job(),
-            meter=_Meter(allow=1.25),
+            meter=_meter(allow=1.25),
         )
 
 
@@ -211,7 +229,7 @@ async def test_a_check_without_an_agent_credential_is_refused() -> None:
             _session(),
             _oracle(),
             _job(credentials=[]),
-            meter=_Meter(allow=1.25),
+            meter=_meter(allow=1.25),
         )
 
 
@@ -227,15 +245,20 @@ async def test_a_check_uses_the_runs_quality_credential_ahead_of_the_jobs() -> N
                 JobCredential(role=CredentialRole.AGENT, credential_id=agent_id)
             ]
         ),
-        meter=_Meter(allow=1.25),
+        meter=_meter(allow=1.25),
     )
     assert result.created is True
+    assert len(result.job.credentials) == 1
+    assert result.job.credentials[0].role is CredentialRole.AGENT
     assert result.job.credentials[0].credential_id == quality_id
 
 
+# Review note: _session builds a throwaway fake and _session_of wraps one the
+# test still holds, so the built check row stays readable. These are not two
+# registries of the same fact (Code rule 3).
 def _session_of(session: _Reads) -> AsyncSession:
     """Expose one read fake as the session type."""
-    return session  # type: ignore[return-value]
+    return cast(AsyncSession, session)
 
 
 async def test_a_check_falls_back_to_the_oracle_jobs_agent_credential() -> None:
@@ -251,8 +274,10 @@ async def test_a_check_falls_back_to_the_oracle_jobs_agent_credential() -> None:
                 JobCredential(role=CredentialRole.JUDGE, credential_id=judge_id),
             ]
         ),
-        meter=_Meter(allow=1.25),
+        meter=_meter(allow=1.25),
     )
+    assert len(result.job.credentials) == 1
+    assert result.job.credentials[0].role is CredentialRole.AGENT
     assert result.job.credentials[0].credential_id == agent_id
 
 
@@ -263,7 +288,7 @@ async def test_a_missing_submitter_is_refused_with_the_credential() -> None:
             _session(),
             _oracle(quality_credential_id=uuid4()),
             _job(submitted_by=None),
-            meter=_Meter(allow=1.25),
+            meter=_meter(allow=1.25),
         )
 
 
@@ -274,7 +299,7 @@ async def test_a_legacy_oracle_without_an_estimate_is_refused() -> None:
             _session(),
             _oracle(quality_estimated_usd=None, quality_credential_id=uuid4()),
             _job(),
-            meter=_Meter(allow=1.25),
+            meter=_meter(allow=1.25),
         )
 
 
@@ -286,7 +311,7 @@ async def test_a_refused_ceiling_stops_the_check_before_a_job_is_queued() -> Non
             _session_of(session),
             _oracle(quality_credential_id=uuid4()),
             _job(),
-            meter=_Meter(allow=None),
+            meter=_meter(allow=None),
         )
     assert session.added == []
 
@@ -299,7 +324,7 @@ async def test_a_queued_check_copies_the_oracle_estimate_and_one_attempt() -> No
         _session_of(session),
         _oracle(quality_credential_id=uuid4()),
         _job(),
-        meter=_Meter(allow=1.25),
+        meter=_meter(allow=1.25),
     )
     job = result.job
     assert result.created is True
@@ -324,7 +349,7 @@ async def test_a_queued_check_records_the_evaluator_pinned_at_enqueue() -> None:
     oracle = _oracle(quality_credential_id=uuid4(), task_id=uuid4())
     session = _Reads()
     result = await enqueue_draft_quality_check(
-        _session_of(session), oracle, _job(), meter=_Meter(allow=1.25)
+        _session_of(session), oracle, _job(), meter=_meter(allow=1.25)
     )
     recorded = _added_check(session)
     assert recorded.job_id == result.job.job_id
@@ -434,6 +459,25 @@ async def test_an_unpinned_oracle_uses_the_tasks_archive() -> None:
     assert subject.storage_digest == ARCHIVE
 
 
+async def test_a_missing_oracle_job_uses_the_tasks_archive() -> None:
+    """No predecessor job pins nothing, so the task archive is the bundle."""
+    quality = _check()
+    task_id = quality.task_id
+    assert isinstance(task_id, UUID)
+    task = Task(
+        task_id=task_id,
+        digest=DIGEST,
+        archive_digest=ARCHIVE,
+        org="acme",
+        name="widget",
+    )
+    subject = await _quality_subject(
+        _session(gets={(Task, task_id): task}),
+        quality,
+    )
+    assert subject.storage_digest == ARCHIVE
+
+
 async def test_a_revision_whose_digest_moved_is_refused() -> None:
     """A draft check refuses when the revision no longer has the queued digest."""
     revision_id = uuid4()
@@ -509,7 +553,9 @@ def _prepare_rows(
     """A check, its task, and the oracle job, aimed at this on-disk bundle."""
     definition = load_quality_definition()
     content = digest if digest is not None else harbor_content_digest(source)
+    task_id = uuid4()
     quality = _check(
+        task_id=task_id,
         digest=content,
         agent=agent or definition.agent,
         model=definition.model,
@@ -520,7 +566,7 @@ def _prepare_rows(
         wrapper_digest=None,
     )
     task = Task(
-        task_id=quality.task_id,
+        task_id=task_id,
         digest=content,
         archive_digest=ARCHIVE,
         org="acme",
@@ -536,7 +582,7 @@ def _prepare_rows(
     session = _Reads(
         gets={
             (DraftQualityCheckRun, quality.job_id): quality,
-            (Task, quality.task_id): task,
+            (Task, task_id): task,
             (JobSubmission, quality.predecessor_oracle_job_id): oracle,
         }
     )
@@ -554,7 +600,7 @@ async def test_a_materialised_bundle_with_the_wrong_digest_is_refused(
     job, _quality, _task, _oracle_job, session = _prepare_rows(source, digest=OTHER)
     with pytest.raises(GateRunRefused, match="materialised digest changed"):
         await prepare_draft_quality_check(
-            _session_of(session), job, storage=object(), bundle_root=tmp_path / "root"
+            _session_of(session), job, storage=_storage(), bundle_root=tmp_path / "root"
         )
 
 
@@ -569,7 +615,7 @@ async def test_a_materialised_bundle_under_another_name_is_refused(
     job, _quality, _task, _oracle_job, session = _prepare_rows(source)
     with pytest.raises(GateRunRefused, match="materialised task identity changed"):
         await prepare_draft_quality_check(
-            _session_of(session), job, storage=object(), bundle_root=tmp_path / "root"
+            _session_of(session), job, storage=_storage(), bundle_root=tmp_path / "root"
         )
 
 
@@ -584,7 +630,7 @@ async def test_a_materialised_bundle_with_the_same_org_and_another_name_is_refus
     job, _quality, _task, _oracle_job, session = _prepare_rows(source)
     with pytest.raises(GateRunRefused, match="materialised task identity changed"):
         await prepare_draft_quality_check(
-            _session_of(session), job, storage=object(), bundle_root=tmp_path / "root"
+            _session_of(session), job, storage=_storage(), bundle_root=tmp_path / "root"
         )
 
 
@@ -599,7 +645,7 @@ async def test_an_evaluator_that_moved_after_enqueue_is_refused(
     job, _quality, _task, _oracle_job, session = _prepare_rows(source, agent="other")
     with pytest.raises(GateRunRefused, match="evaluator definition changed"):
         await prepare_draft_quality_check(
-            _session_of(session), job, storage=object(), bundle_root=tmp_path / "root"
+            _session_of(session), job, storage=_storage(), bundle_root=tmp_path / "root"
         )
 
 
@@ -615,7 +661,7 @@ async def test_a_wrapper_that_changed_between_launches_is_refused(
     quality.wrapper_digest = OTHER
     with pytest.raises(GateRunRefused, match="wrapper changed between launch"):
         await prepare_draft_quality_check(
-            _session_of(session), job, storage=object(), bundle_root=tmp_path / "root"
+            _session_of(session), job, storage=_storage(), bundle_root=tmp_path / "root"
         )
 
 
@@ -630,7 +676,7 @@ async def test_the_first_claim_stores_the_wrapper_digest(
     job, quality, _task, _oracle_job, session = _prepare_rows(source)
     root = tmp_path / "root"
     found = await prepare_draft_quality_check(
-        _session_of(session), job, storage=object(), bundle_root=root
+        _session_of(session), job, storage=_storage(), bundle_root=root
     )
     assert found == root / f"quality-{quality.job_id}"
     assert quality.wrapper_digest == harbor_content_digest(found)
@@ -641,7 +687,7 @@ async def test_a_job_with_no_quality_row_is_refused(tmp_path: Path) -> None:
     job = _job()
     with pytest.raises(GateRunRefused, match="has no quality association"):
         await prepare_draft_quality_check(
-            _session(), job, storage=object(), bundle_root=tmp_path
+            _session(), job, storage=_storage(), bundle_root=tmp_path
         )
 
 
@@ -738,6 +784,57 @@ async def test_a_trial_that_is_not_this_check_is_refused() -> None:
         )
 
 
+async def test_a_trial_from_another_agent_is_refused() -> None:
+    """A trial that ran a different agent is not this check's evidence."""
+    quality = _check(wrapper_digest=DIGEST)
+    trial = _trial(quality, agent_name="other")
+    with pytest.raises(GateRunRefused, match="identity or outcome is invalid"):
+        await _quality_evidence(
+            _session(
+                batches=[
+                    [trial],
+                    _rewards(trial.trial_id, 1.0),
+                    _criteria(trial.trial_id),
+                ]
+            ),
+            quality,
+        )
+
+
+async def test_a_trial_from_another_model_is_refused() -> None:
+    """A trial that ran a different model is not this check's evidence."""
+    quality = _check(wrapper_digest=DIGEST)
+    trial = _trial(quality, model_name="other")
+    with pytest.raises(GateRunRefused, match="identity or outcome is invalid"):
+        await _quality_evidence(
+            _session(
+                batches=[
+                    [trial],
+                    _rewards(trial.trial_id, 1.0),
+                    _criteria(trial.trial_id),
+                ]
+            ),
+            quality,
+        )
+
+
+async def test_a_trial_with_no_recorded_wrapper_is_refused() -> None:
+    """A check that never stored its wrapper has no trial it can accept."""
+    quality = _check(wrapper_digest=None)
+    trial = _trial(quality)
+    with pytest.raises(GateRunRefused, match="identity or outcome is invalid"):
+        await _quality_evidence(
+            _session(
+                batches=[
+                    [trial],
+                    _rewards(trial.trial_id, 1.0),
+                    _criteria(trial.trial_id),
+                ]
+            ),
+            quality,
+        )
+
+
 async def test_a_trial_that_raised_is_refused() -> None:
     """An exception on the trial is not a scored quality result."""
     quality = _check(wrapper_digest=DIGEST)
@@ -815,6 +912,46 @@ async def test_a_criterion_score_that_disagrees_with_its_outcome_is_refused() ->
     trial = _trial(quality)
     failed = load_quality_definition().criteria[0]
     criteria = _criteria(trial.trial_id, failed=failed, score_for={failed: 1.0})
+    with pytest.raises(GateRunRefused, match="disagrees with its outcome"):
+        await _quality_evidence(
+            _session(batches=[[trial], _rewards(trial.trial_id, 0.0), criteria]),
+            quality,
+        )
+
+
+async def test_an_unscored_criterion_is_refused() -> None:
+    """A criterion that was not scored is not a Harbor outcome."""
+    quality = _check(wrapper_digest=DIGEST)
+    trial = _trial(quality)
+    criteria = _criteria(trial.trial_id)
+    criteria[0].status = "pending"
+    with pytest.raises(GateRunRefused, match="not a scored Harbor outcome"):
+        await _quality_evidence(
+            _session(batches=[[trial], _rewards(trial.trial_id, 1.0), criteria]),
+            quality,
+        )
+
+
+async def test_an_unknown_criterion_outcome_is_refused() -> None:
+    """A criterion raw value outside pass, fail and not_applicable is refused."""
+    quality = _check(wrapper_digest=DIGEST)
+    trial = _trial(quality)
+    criteria = _criteria(trial.trial_id)
+    criteria[0].raw = "maybe"
+    with pytest.raises(GateRunRefused, match="not a scored Harbor outcome"):
+        await _quality_evidence(
+            _session(batches=[[trial], _rewards(trial.trial_id, 1.0), criteria]),
+            quality,
+        )
+
+
+async def test_a_criterion_passed_flag_that_contradicts_its_score_is_refused() -> None:
+    """A fail scores 0, and its passed flag has to say it did not pass."""
+    quality = _check(wrapper_digest=DIGEST)
+    trial = _trial(quality)
+    failed = load_quality_definition().criteria[0]
+    criteria = _criteria(trial.trial_id, failed=failed)
+    criteria[0].passed = True
     with pytest.raises(GateRunRefused, match="disagrees with its outcome"):
         await _quality_evidence(
             _session(batches=[[trial], _rewards(trial.trial_id, 0.0), criteria]),

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import cast
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.engine import RowMapping
 
 from ge_api.leaderboard_budget import (
     MAX_AGGREGATION_CELLS,
@@ -29,20 +31,23 @@ DIGEST = "sha256:" + "ab" * 32
 TRIAL_DIGEST = "sha256:" + "cd" * 32
 
 
-def _group(**overrides: object) -> LeaderboardModelGroupDefinition:
+def _group() -> LeaderboardModelGroupDefinition:
     """One model group with the identity columns _is_model compares."""
-    values: dict[str, object] = {
-        "model_provider": "openai",
-        "model_name": "gpt-6-luna",
-        "reasoning_effort": "high",
-        "group_id": uuid4(),
-        "name": "Luna",
-        "task_version_from": 1,
-        "task_version_to": 1,
-        "harness_versions": {},
-    }
-    values.update(overrides)
-    return LeaderboardModelGroupDefinition(**values)
+    return LeaderboardModelGroupDefinition(
+        model_provider="openai",
+        model_name="gpt-6-luna",
+        reasoning_effort="high",
+        group_id=uuid4(),
+        name="Luna",
+        task_version_from=1,
+        task_version_to=1,
+        harness_versions={},
+    )
+
+
+def _as_rows(rows: list[dict[str, object]]) -> list[RowMapping]:
+    """Plain dicts stand in for the mappings the execution query would return."""
+    return cast(list[RowMapping], rows)
 
 
 def _choice(**overrides: object) -> dict[str, object]:
@@ -189,13 +194,17 @@ def test_an_unrecorded_effort_matches_an_explicit_pin() -> None:
             ]
         }
     )[0]
+    identity: dict[str, object] = {
+        **configured["model_identity"],
+        "reasoning_effort": None,
+    }
     observed = {
         "harness": "codex",
         "harness_version": None,
-        "model_identity": {**configured["model_identity"], "reasoning_effort": None},
+        "model_identity": identity,
     }
     assert _matches_configuration(observed, configured) is True
-    observed["model_identity"]["reasoning_effort"] = "low"
+    identity["reasoning_effort"] = "low"
     assert _matches_configuration(observed, configured) is False
 
 
@@ -224,18 +233,21 @@ def test_configuration_keys_keep_a_different_pin_apart() -> None:
 
 def test_a_batch_whose_only_trial_is_hidden_yields_no_choice() -> None:
     """A hidden trial is not a choice, and it leaves no empty job behind."""
-    assert _execution_choices([_row(trial_visible=False)]) == []
+    assert _execution_choices(_as_rows([_row(trial_visible=False)])) == []
 
 
 def test_a_job_that_is_still_running_yields_no_choice() -> None:
     """Only a succeeded, failed or cancelled job is evidence."""
-    assert _execution_choices([_row(status=RunStatus.PENDING, trial_id=None)]) == []
+    assert (
+        _execution_choices(_as_rows([_row(status=RunStatus.PENDING, trial_id=None)]))
+        == []
+    )
 
 
 def test_a_failed_job_with_no_trial_keeps_its_configured_agent() -> None:
     """A terminal failure with no trial is still a choice, under the job digest."""
     row = _row(status=RunStatus.FAILED, trial_id=None)
-    choices = _execution_choices([row])
+    choices = _execution_choices(_as_rows([row]))
     assert len(choices) == 1
     assert choices[0]["trial_id"] is None
     assert choices[0]["task_digest"] == DIGEST
@@ -247,7 +259,7 @@ def test_a_failed_job_with_no_trial_keeps_its_configured_agent() -> None:
 def test_a_failed_job_with_no_agent_is_an_unspecified_choice() -> None:
     """No configured agent still leaves one choice, named as unspecified."""
     row = _row(status=RunStatus.FAILED, trial_id=None, job_config={"agents": []})
-    choices = _execution_choices([row])
+    choices = _execution_choices(_as_rows([row]))
     assert len(choices) == 1
     assert choices[0]["model"] == "Unspecified model"
     assert choices[0]["harness"] == "Unknown"
@@ -257,7 +269,7 @@ def test_a_failed_job_with_no_agent_is_an_unspecified_choice() -> None:
 def test_a_visible_trial_is_indexed_under_its_own_digest() -> None:
     """An indexed choice keeps the trial id and the trial's task digest."""
     row = _row()
-    choices = _execution_choices([row])
+    choices = _execution_choices(_as_rows([row]))
     assert len(choices) == 1
     assert choices[0]["trial_id"] == str(row["trial_id"])
     assert choices[0]["task_digest"] == TRIAL_DIGEST
@@ -277,7 +289,7 @@ def test_a_matched_trial_does_not_also_emit_that_configuration() -> None:
             ]
         },
     )
-    choices = _execution_choices([row])
+    choices = _execution_choices(_as_rows([row]))
     indexed = [choice for choice in choices if choice["trial_id"] is not None]
     unmatched = [choice for choice in choices if choice["trial_id"] is None]
     assert len(indexed) == 1
@@ -298,7 +310,7 @@ def test_one_matching_configuration_lends_its_effort_when_the_trial_has_none() -
         },
         evaluation_config={"harness": "codex", "model_name": "gpt-6-luna"},
     )
-    choices = _execution_choices([row])
+    choices = _execution_choices(_as_rows([row]))
     assert choices[0]["reasoning_effort"] == "high"
 
 
@@ -314,7 +326,7 @@ def test_two_matching_configurations_do_not_lend_an_effort() -> None:
         job_config={"agents": [high, low]},
         evaluation_config={"harness": "codex", "model_name": "gpt-6-luna"},
     )
-    choices = _execution_choices([row])
+    choices = _execution_choices(_as_rows([row]))
     assert choices[0]["reasoning_effort"] is None
 
 
@@ -338,14 +350,14 @@ def test_too_many_match_cells_are_refused() -> None:
         row["run_id"] = rows[0]["run_id"]
         row["job_id"] = rows[0]["job_id"]
     with pytest.raises(LeaderboardCapacityExceeded):
-        _execution_choices(rows)
+        _execution_choices(_as_rows(rows))
 
 
 def test_an_indexed_choice_uses_the_trials_digest_and_status() -> None:
     """The choice helper does not borrow a job digest for an indexed trial."""
     row = _row(status=RunStatus.CANCELLED)
     choice = _execution_choice(
-        row,
+        cast(RowMapping, row),
         {
             "harness": "codex",
             "model_name": "gpt-6-luna",
@@ -355,7 +367,7 @@ def test_an_indexed_choice_uses_the_trials_digest_and_status() -> None:
     )
     assert choice["task_digest"] == TRIAL_DIGEST
     assert choice["status"] == "cancelled"
-    unindexed = _execution_choice(row, {}, indexed=False)
+    unindexed = _execution_choice(cast(RowMapping, row), {}, indexed=False)
     assert unindexed["task_digest"] == DIGEST
     assert unindexed["trial_id"] is None
     assert unindexed["model"] == "Unspecified model"
