@@ -133,8 +133,12 @@ def refusal(plugin_: Plugin, slug: str) -> str | None:
 
 
 def _copy(root: Path, path: Path) -> None:
-    """Copy one file of the repo, with its mode, to the same place under `root`."""
-    made = root / path.relative_to(REPO_ROOT)
+    """Copy one file of the repo, with its mode, to the same place under `root`; a file reached through a link, or
+    whose path leaves the repo, is refused by name, so the sidecar's image holds only the repo's own files."""
+    real = path.resolve()
+    if real != Path(os.path.normpath(path.absolute())) or not real.is_relative_to(REPO_ROOT):
+        raise GenerationError(f"{path} is a link or leaves the repository")
+    made = root / real.relative_to(REPO_ROOT)
     made.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(path, made)
     shutil.copymode(path, made)
@@ -143,6 +147,8 @@ def _copy(root: Path, path: Path) -> None:
 def world_layout(root: Path, case: Path, source: Path | None) -> Path:
     """Lay the sidecar's build context at `root` as the repo has it: the world's modules and the files it reads for
     `case`, and with `source` the one-commit copy of the case's commit; returns the entrypoint."""
+    # Review (bot, 2026-12-02), not changed: the layout is byte copies of repo files, held to them by the generator
+    # test, so a finding on a copy (a long comment in the Terraform grant) belongs to its source, never the copy.
     for path in sorted(WORLD.rglob("*")):
         if path.is_file() and "__pycache__" not in path.parts:
             _copy(root, path)
@@ -162,6 +168,8 @@ def _in_layout(path: Path) -> PurePosixPath:
 def world_dockerfile(b: dict[str, Any], slug: str, tops: list[str]) -> str:
     """The sidecar: the world's packages at uv.lock's versions, git for its git server, and the layout."""
     copies = "\n".join(f"COPY {top} {LAYOUT}/{top}" for top in tops)
+    # Review (bot, 2026-12-02), not changed: git comes at Debian's current version, as in every image and generator
+    # here, since a pinned version leaves the archive at its next update; the git fake refuses a git before 2.31.
     return f"""# harbor-canary GUID {b["canary"]}
 # The world's sidecar: every fake on its real host name. The case's commit is copied by name, so a build without it fails.
 FROM {b["images"]["python"]}
@@ -299,6 +307,8 @@ def task_toml(b: dict[str, Any], plugin_: Plugin, case: dict[str, Any], slug: st
     )
     images = "\n".join(_source_image(b["images"][name]) for name in ("python", "plugin_run"))
     state = f"python {_in_layout(WORLD / 'sidecar.py')} state"
+    # Review (bot, 2026-12-02), not changed: no unit test runs start.sh, the drivers and both collect hooks together,
+    # which needs Docker and the case's commit (no test may take a second); a Harbor dry trial, an open item, checks it.
     return f"""# harbor-canary GUID {b["canary"]}
 schema_version = "{b["schema_version"]}"
 multi_step_reward_strategy = "final"

@@ -19,3 +19,10 @@
   status: pass
   method: "Read the generator/generate.py bullet's opening sentences against generate.py's generate() and _alone(); ran tests/test_eval_generate.py (17 passed, the new refusal test failed before the lock with exit 0). The rest of the note was not re-read."
   details: "The generator takes its output folder for itself; a second run on it is refused by name, since each task's stage beside it has one name (review of PR 3185)."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane1/sta-191-eval-generator"
+  at: "2026-12-02T04:17:46.062932Z"
+  kind: reread
+  status: pass
+  method: "Read the generator/generate.py bullet's refusal sentence against generate.py's _copy (resolve, normpath, is_relative_to) and world_layout; ran tests/test_eval_generate.py (18 passed; the new link test failed before the change with DID NOT RAISE). The rest of the note was not re-read."
+  details: "The generator refuses a file for the sidecar's layout that is reached through a link or whose path leaves the repository (review of PR 3185)."

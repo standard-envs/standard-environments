@@ -49,8 +49,8 @@ def test_a_fresh_generation_is_the_committed_task_file_for_file(fresh: Path) -> 
 
 
 def test_main_holds_nothing_of_the_case_and_only_the_drivers_byte_for_byte(fresh: Path) -> None:
-    """`environment/` outside `world/` is `main`'s build context: its own four files and the three drivers, no other
-    file of the plugin, whose copy is the pinned image's own."""
+    """`environment/` outside `world/` is `main`'s build context: its own four files and the three drivers, the only
+    ones its Dockerfile copies, and no other file of the plugin, whose copy is the pinned image's own."""
     environment = fresh / "environment"
     assert sorted(path.name for path in environment.iterdir()) == sorted(
         ["Dockerfile", "docker-compose.yaml", "start.sh", "settings.json", "replay", "world"]
@@ -59,6 +59,14 @@ def test_main_holds_nothing_of_the_case_and_only_the_drivers_byte_for_byte(fresh
     assert sorted(path.name for path in (environment / "replay").iterdir()) == drivers
     replay = PLUGIN / "evals" / "generator" / "replay"
     assert all((environment / "replay" / name).read_bytes() == (replay / name).read_bytes() for name in drivers)
+    copied = [
+        source
+        for line in (environment / "Dockerfile").read_text(encoding="utf-8").splitlines()
+        if line.split()[:1] in (["COPY"], ["ADD"])
+        for source in line.split()[1:-1]
+        if not source.startswith("--")
+    ]
+    assert sorted(copied) == ["replay", "settings.json", "start.sh"]  # never `world/`, which shares the build context
 
 
 def test_the_settings_read_back_through_replay_with_the_recorded_mail(fresh: Path) -> None:
@@ -232,3 +240,22 @@ def test_a_run_while_another_writes_the_folder_is_refused(tmp_path: Path, capsys
     err = capsys.readouterr().err
     assert err.startswith("generate: ") and "another generate run" in err, err
     assert _tree(out) == before and sorted(p.name for p in out.iterdir()) == [f".{SLUG}.new", SLUG]
+
+
+def test_a_link_or_a_path_out_of_the_repo_is_not_copied(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A repo file is copied; one reached through a link, or through `..` out of the repo, is refused unwritten."""
+    base = tmp_path.resolve()
+    repo, outside, out = base / "repo", base / "outside", base / "a" / "b" / "out"
+    (repo / "world").mkdir(parents=True)
+    outside.mkdir()
+    (outside / "secret.txt").write_text("secret", encoding="utf-8")
+    (repo / "world" / "plain.txt").write_text("plain", encoding="utf-8")
+    (repo / "world" / "link.txt").symlink_to(outside / "secret.txt")
+    monkeypatch.setattr(generate, "REPO_ROOT", repo)
+    generate._copy(out, repo / "world" / "plain.txt")
+    assert (out / "world" / "plain.txt").read_text(encoding="utf-8") == "plain"
+    for path in (repo / "world" / "link.txt", repo / "world" / ".." / ".." / "outside" / "secret.txt"):
+        with pytest.raises(generate.GenerationError, match="link or leaves the repository"):
+            generate._copy(out, path)
+    assert sorted(p.name for p in (out / "world").iterdir()) == ["plain.txt"]
+    assert not (base / "a" / "b" / "outside").exists()

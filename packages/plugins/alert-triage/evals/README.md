@@ -254,9 +254,11 @@ exits 1 with no traceback. It refuses:
   that end yet, so the goal written into `task.toml` is always one the verifier knows;
 - a world package, or one it depends on, that `uv.lock` holds no row of or more than one,
   naming the package and the count;
-- with `--source`, a repository `shallow_copy` cannot fetch the case's commit from.
+- with `--source`, a repository `shallow_copy` cannot fetch the case's commit from;
 - a run while another is writing the same `--out`, by name: each task's stage beside its folder
-  has one name, so two runs at once would delete each other's work.
+  has one name, so two runs at once would delete each other's work;
+- a file the sidecar's layout copies that is reached through a link or whose path leaves the
+  repository, naming the path, so the sidecar's image holds only the repository's own files.
 
 A task is `task.toml`, `environment/`, and one step, `triage`, under `steps/triage/`.
 `environment/` outside `environment/world/` is `main`'s build context and holds nothing of the
