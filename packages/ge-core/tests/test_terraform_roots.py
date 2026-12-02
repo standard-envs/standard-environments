@@ -133,6 +133,73 @@ def test_the_tested_command_lists_roots_and_refuses_none(
     assert (done, printed.out, "::error" in printed.err) == (code, out, code == 1)
 
 
+def _reading(path: str) -> str:
+    """A .tf file whose one local reads *path* below its own folder."""
+    return 'locals {\n  x = file("${path.module}/' + path + '")\n}\n'
+
+
+def test_reads_resolves_the_files_each_tested_root_reads(tmp_path: Path) -> None:
+    """A tested root's `${path.module}` reads resolve to repo paths, a call split over
+    lines included; its tests/ folder, an untested root and a module are not read."""
+    split = (
+        'locals {\n  y = templatefile(\n    "${path.module}/tpl/cfg.yaml", {}\n  )\n}\n'
+    )
+    repo = _repo(
+        tmp_path,
+        **{
+            "infra/app/tests/app.tftest.hcl": "",
+            "infra/app/reads.tf": _reading("../scripts/start.sh"),
+            "infra/app/split.tf": split,
+            "infra/app/tests/helper.tf": _reading("fixture.json"),
+            "infra/litellm/gcp/reads.tf": _reading("../config.yaml"),
+            "infra/modules/db/reads.tf": _reading("schema.sql"),
+        },
+    )
+
+    assert _roots().reads(repo) == ["infra/app/tpl/cfg.yaml", "infra/scripts/start.sh"]
+
+
+def test_a_tree_without_the_registry_reads_nothing(tmp_path: Path) -> None:
+    """An older pushed tree has no registry, so the selection finds no reads in it."""
+    assert _roots().reads(tmp_path) == []
+
+
+UNFOLLOWED = (
+    '{} reads a path other than "${{path.module}}/<literal>", which the pre-push'
+    " selection cannot follow"
+)
+
+
+@pytest.mark.parametrize(
+    ("path", "text", "problem"),
+    [
+        (
+            "infra/app/reads.tf",
+            "locals {\n  x = file(var.script)\n}\n",
+            UNFOLLOWED.format("infra/app/reads.tf:2"),
+        ),
+        (
+            "infra/app/reads.tf",
+            _reading("${var.name}.sh"),
+            UNFOLLOWED.format("infra/app/reads.tf:2"),
+        ),
+        (
+            "infra/modules/db/reads.tf",
+            _reading("schema.sql"),
+            "infra/modules/db/reads.tf:2 reads a file from a module, which the"
+            " pre-push selection does not follow",
+        ),
+    ],
+    ids=["variable", "interpolated", "module"],
+)
+def test_a_read_the_selection_cannot_follow_is_refused(
+    tmp_path: Path, path: str, text: str, problem: str
+) -> None:
+    """`check` names the file and line of a read the pre-push selection would miss, in
+    any root, tested or not, and any read at all in a module."""
+    assert _roots().problems(_repo(tmp_path, **{path: text})) == [problem]
+
+
 def test_registered_roots_and_modules_pass(tmp_path: Path) -> None:
     """A registry naming each root and module under infra/ passes."""
     assert _roots().problems(_repo(tmp_path)) == []

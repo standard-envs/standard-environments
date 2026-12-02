@@ -5,12 +5,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import posixpath
+import re
 import sys
 import tomllib
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from deploy_decide import GATEWAY
+# Run as a script the sibling is importable; as `scripts.terraform_roots` it is not.
+try:
+    from deploy_decide import GATEWAY
+except ModuleNotFoundError:
+    from scripts.deploy_decide import GATEWAY
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = "infra/terraform-roots.toml"
@@ -19,6 +26,10 @@ JOBS = ("terraform", "gateway")
 SECRET_VERSION = "google_secret_manager_secret_version"
 #: The one policy that leaves a replaced version mountable: DISABLE strands it too.
 KEPT = "ABANDON"
+#: Terraform's functions that read a file or folder by path: templatefile and file*.
+READ_CALL = re.compile(r"\b(?:file\w*|templatefile)\s*\(\s*")
+#: The one path argument the selection resolves: a literal path from `${path.module}`.
+LITERAL = re.compile(r'"\$\{path\.module\}/([^"$%\\]+)"\s*[,)]')
 
 
 def _tf_dirs(repo: Path) -> set[str]:
@@ -31,6 +42,19 @@ def _tf_dirs(repo: Path) -> set[str]:
 def _registry(repo: Path) -> dict[str, Any]:
     """The registry's `[[roots]]` and `[[modules]]` tables, read from *repo*."""
     return tomllib.loads((repo / REGISTRY).read_text())
+
+
+def _read_calls(folder: Path, repo: Path) -> Iterator[tuple[str, str | None]]:
+    """Each file-reading call in *folder*'s own .tf files, as its `file:line` and the
+    repo path it reads, or None when its argument is not a literal path."""
+    base = folder.relative_to(repo).as_posix()
+    for tf in sorted(folder.glob("*.tf")):
+        text = tf.read_text()
+        for call in READ_CALL.finditer(text):
+            line = text.count("\n", 0, call.start()) + 1
+            literal = LITERAL.match(text, call.end())
+            read = posixpath.normpath(f"{base}/{literal[1]}") if literal else None
+            yield f"{tf.relative_to(repo).as_posix()}:{line}", read
 
 
 def _one_root(job: str, count: int) -> str:
@@ -82,6 +106,19 @@ def problems(repo: Path = REPO_ROOT) -> list[str]:
         for path in gateway
         if not f"{path}/".startswith(GATEWAY)
     ]
+    for entry in roots:
+        found += [
+            f'{where} reads a path other than "${{path.module}}/<literal>", which the'
+            " pre-push selection cannot follow"
+            for where, read in _read_calls(repo / entry.get("path", ""), repo)
+            if read is None
+        ]
+    for entry in modules:
+        found += [
+            f"{where} reads a file from a module, which the pre-push selection does not"
+            " follow"
+            for where, _ in _read_calls(repo / entry.get("path", ""), repo)
+        ]
     return found
 
 
@@ -100,6 +137,21 @@ def tested(repo: Path = REPO_ROOT) -> list[str]:
     return [
         entry["path"] for entry in roots if (repo / entry["path"] / "tests").is_dir()
     ]
+
+
+def reads(repo: Path = REPO_ROOT) -> list[str]:
+    """Each repo path a tested root's own .tf reads, so a change to it runs Terraform's
+    tests; a tree with no registry reads none."""
+    if not (repo / REGISTRY).is_file():
+        return []
+    return sorted(
+        {
+            read
+            for root in tested(repo)
+            for _, read in _read_calls(repo / root, repo)
+            if read is not None
+        }
+    )
 
 
 def lost_versions(plan: dict[str, Any]) -> list[str]:

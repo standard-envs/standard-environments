@@ -631,7 +631,12 @@ pass by testing nothing. The shared hook also runs this recipe in older pushed t
 calls the script beside its own Makefile with `--repo .`, and a tree with no registry tests
 nothing. The selector adds it for a `.tf`, `.tf.json`, `.tftest.hcl`,
 `.tftest.json`, `.tfvars`, `.tfvars.json` or `.terraform.lock.hcl` file under `infra/`, for the
-registry and that script, and for the mise pin.
+registry and that script, and for the mise pin. It also adds it for each file a tested root
+reads, such as `infra/main-vm/startup.sh` or `infra/litellm/callbacks/`'s Python:
+`terraform_roots.py`'s `reads` finds every `templatefile` or `file*` call (`file`, `fileset`,
+`filemd5` and the rest) in the root's own `.tf` files whose path is a literal
+`"${path.module}/<path>"`, and a change below a folder that `fileset` reads counts too. The
+pushed tree's registry and `.tf` files decide, and a tree with no registry reads nothing.
 
 Terraform's plugins listen on a unix socket made under `TMPDIR`, and macOS refuses a
 socket path over 104 bytes. A gate's contracts folder is 83 bytes (with a `/Users/djb`

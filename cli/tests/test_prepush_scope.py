@@ -1865,6 +1865,14 @@ def test_shared_runtime_input_keeps_the_changed_source_owner(
         ("infra/litellm/gcp/tests/route.tftest.json", ["contracts-terraform"]),
         ("infra/terraform-roots.toml", ["contracts-terraform"]),
         ("scripts/terraform_roots.py", ["contracts-terraform"]),
+        ("infra/main-vm/startup.sh", ["contracts-terraform"]),
+        ("infra/zero/start.sh", ["contracts-terraform"]),
+        ("infra/litellm/callbacks/ge_callbacks.py", ["contracts-terraform"]),
+        (
+            "packages/ge-core/src/ge_core/registry_cleanup.json",
+            ["contracts-terraform", "contracts-openapi", "contracts-schema"],
+        ),
+        ("infra/main-vm/set-release.sh", []),
         ("infra/gcpbatch/README.md", []),
         (".github/workflows/build.yml", []),
         ("images/web/Dockerfile", ["contracts-policy"]),
@@ -1874,6 +1882,29 @@ def test_shared_runtime_input_keeps_the_changed_source_owner(
 def test_contract_input_matrix(path: str, extra: list[str]) -> None:
     """Pins, workflow data, images and lint settings select their own contracts."""
     assert gate.contract_targets([path]) == ["contracts-okf", "contracts-temp", *extra]
+
+
+@pytest.mark.parametrize(
+    ("path", "selected"),
+    [("infra/hooks/pre.sh", True), ("infra/hooksx/pre.sh", False)],
+    ids=["below", "sibling"],
+)
+def test_a_file_below_a_folder_a_tested_root_lists_selects_terraform(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str, selected: bool
+) -> None:
+    """The pushed tree decides: a file under a folder its tested root's fileset() reads
+    selects the contract, and a sibling folder sharing the name's prefix does not."""
+    root = tmp_path / "infra" / "app"
+    (root / "tests").mkdir(parents=True)
+    (root / "main.tf").write_text(
+        'locals {\n  hooks = fileset("${path.module}/../hooks", "*.sh")\n}\n'
+    )
+    (tmp_path / "infra" / "terraform-roots.toml").write_text(
+        '[[roots]]\npath = "infra/app"\njob = "terraform"\n'
+    )
+    monkeypatch.chdir(tmp_path)
+
+    assert ("contracts-terraform" in gate.contract_targets([path])) is selected
 
 
 @pytest.mark.parametrize(

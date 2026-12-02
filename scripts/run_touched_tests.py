@@ -41,6 +41,7 @@ try:
     from polling_parser_install import ensure_parser_installed
     from suite_lock import clone_handoff, make_gate_temp_dir
     from surface_map import test_roots
+    from terraform_roots import reads as terraform_reads
 except ModuleNotFoundError:
     from scripts import surface_map
     from scripts.compile_graph import compile_graph, reached, reads_graph
@@ -60,6 +61,7 @@ except ModuleNotFoundError:
     from scripts.polling_parser_install import ensure_parser_installed
     from scripts.suite_lock import clone_handoff, make_gate_temp_dir
     from scripts.surface_map import test_roots
+    from scripts.terraform_roots import reads as terraform_reads
 
 PYTHON_TEST_ROOTS = (
     "packages/",
@@ -652,9 +654,12 @@ def contract_targets(paths: list[str]) -> list[str]:
         targets.append("contracts-policy")
     if python_config:
         targets.append("contracts-locks")
+    # A file a tested root reads, or one below a folder its fileset() lists.
+    read = terraform_reads(Path.cwd())
     if any(
         (path.startswith("infra/") and path.endswith(TERRAFORM_INPUTS))
         or path in TERRAFORM_TOOLING
+        or any(Path(path).is_relative_to(file) for file in read)
         for path in paths
     ):
         targets.append("contracts-terraform")
