@@ -35165,6 +35165,7 @@
     },
     "/admin/people/invitations": {
       "get": {
+        "description": "List WorkOS's pending invitations and store that list for the replica.",
         "operationId": "readInvitations",
         "responses": {
           "200": {
@@ -35194,6 +35195,7 @@
         ]
       },
       "post": {
+        "description": "Send one invitation and store it so the owner's replica shows it.",
         "operationId": "sendInvitation",
         "requestBody": {
           "content": {
@@ -35241,6 +35243,7 @@
     },
     "/admin/people/invitations/{invitation_id}/resend": {
       "post": {
+        "description": "Resend one invitation and store the row WorkOS returned.",
         "operationId": "resendInvitation",
         "parameters": [
           {
@@ -35289,6 +35292,7 @@
     },
     "/admin/people/invitations/{invitation_id}/revoke": {
       "post": {
+        "description": "Revoke one invitation and drop it from the stored pending list.",
         "operationId": "revokeInvitation",
         "parameters": [
           {

@@ -16,7 +16,13 @@ from ge_api.schemas import (
     PersonRead,
     PersonRoleUpdate,
 )
-from ge_api.services.people import deletion_sync, list_people
+from ge_api.services.people import (
+    deletion_sync,
+    invitation_epoch,
+    list_people,
+    store_invitation,
+    store_pending_list,
+)
 from ge_api.services.user_roles import NoSuchUser, RoleChangeRefused, set_people_role
 from ge_api.services.workos_invitations import (
     InvitationRefused,
@@ -85,10 +91,24 @@ async def _workos[T](call: Awaitable[T]) -> T:
     "/invitations", response_model=list[InvitationRead], responses=_INVITATION_ERRORS
 )
 async def read_invitations(
-    principal: Owner, invitations: Invitations
+    principal: Owner,
+    invitations: Invitations,
+    session: DbSession,
+    services: CoreServices,
+    api: ApiConfig,
 ) -> list[InvitationRead]:
+    """List WorkOS's pending invitations and store that list for the replica."""
     del principal
+    captured = await invitation_epoch(session)
     pending = await _workos(invitations.pending())
+    await store_pending_list(
+        session,
+        services.settings.identity,
+        api.identity_sync_interval_seconds,
+        pending,
+        captured,
+    )
+    await session.flush()
     return [InvitationRead.model_validate(each) for each in pending]
 
 
@@ -99,12 +119,24 @@ async def read_invitations(
     responses=_INVITATION_ERRORS,
 )
 async def send_invitation(
-    body: InvitationCreate, principal: Owner, invitations: Invitations
+    body: InvitationCreate,
+    principal: Owner,
+    invitations: Invitations,
+    session: DbSession,
+    services: CoreServices,
+    api: ApiConfig,
 ) -> InvitationRead:
+    """Send one invitation and store it so the owner's replica shows it."""
     del principal
-    return InvitationRead.model_validate(
-        await _workos(invitations.send(body.email.strip()))
+    sent = await _workos(invitations.send(body.email.strip()))
+    await store_invitation(
+        session,
+        sent,
+        identity=services.settings.identity,
+        interval_seconds=api.identity_sync_interval_seconds,
     )
+    await session.flush()
+    return InvitationRead.model_validate(sent)
 
 
 @router.post(
@@ -113,12 +145,24 @@ async def send_invitation(
     responses=_INVITATION_ERRORS,
 )
 async def resend_invitation(
-    invitation_id: str, principal: Owner, invitations: Invitations
+    invitation_id: str,
+    principal: Owner,
+    invitations: Invitations,
+    session: DbSession,
+    services: CoreServices,
+    api: ApiConfig,
 ) -> InvitationRead:
+    """Resend one invitation and store the row WorkOS returned."""
     del principal
-    return InvitationRead.model_validate(
-        await _workos(invitations.resend(invitation_id))
+    sent = await _workos(invitations.resend(invitation_id))
+    await store_invitation(
+        session,
+        sent,
+        identity=services.settings.identity,
+        interval_seconds=api.identity_sync_interval_seconds,
     )
+    await session.flush()
+    return InvitationRead.model_validate(sent)
 
 
 @router.post(
@@ -127,9 +171,21 @@ async def resend_invitation(
     responses=_INVITATION_ERRORS,
 )
 async def revoke_invitation(
-    invitation_id: str, principal: Owner, invitations: Invitations
+    invitation_id: str,
+    principal: Owner,
+    invitations: Invitations,
+    session: DbSession,
+    services: CoreServices,
+    api: ApiConfig,
 ) -> InvitationRead:
+    """Revoke one invitation and drop it from the stored pending list."""
     del principal
-    return InvitationRead.model_validate(
-        await _workos(invitations.revoke(invitation_id))
+    sent = await _workos(invitations.revoke(invitation_id))
+    await store_invitation(
+        session,
+        sent,
+        identity=services.settings.identity,
+        interval_seconds=api.identity_sync_interval_seconds,
     )
+    await session.flush()
+    return InvitationRead.model_validate(sent)

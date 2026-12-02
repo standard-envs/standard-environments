@@ -288,6 +288,44 @@
       ]
     },
     {
+      "table": "people_directory_rows",
+      "columns": [
+        "created_at",
+        "display_name",
+        "email",
+        "github_username",
+        "has_identity",
+        "is_active",
+        "linkedin_url",
+        "owner_key",
+        "role",
+        "user_id",
+        "website_url"
+      ]
+    },
+    {
+      "table": "people_directory_state",
+      "columns": [
+        "checked_at",
+        "configured",
+        "interval_seconds",
+        "invitations_at",
+        "owner_key",
+        "state_id"
+      ]
+    },
+    {
+      "table": "people_invitations",
+      "columns": [
+        "created_at",
+        "email",
+        "expires_at",
+        "invitation_id",
+        "owner_key",
+        "state"
+      ]
+    },
+    {
       "table": "public_benchmark_parts",
       "columns": [
         "digest",

@@ -2,15 +2,28 @@
 
 from __future__ import annotations
 
+import logging
 from typing import NamedTuple
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.identity_lifecycle import IdentityLifecycle, WorkOSEventFeed
+from ge_api.services.people import invitation_epoch, store_directory_state
+from ge_api.services.workos_invitations import (
+    InvitationRefused,
+    InvitationsUnavailable,
+    WorkOSInvitations,
+)
 from ge_api.services.workos_users import WorkOSUsers
+from ge_api.settings import ApiSettings
 from ge_core.adapters.oidc_identity import workos_provider
 from ge_core.config import IdentitySettings
+
+#: `ApiSettings.identity_sync_interval_seconds`, used when a caller does not pass one.
+_SYNC_INTERVAL = ApiSettings.model_fields["identity_sync_interval_seconds"].default
+
+logger = logging.getLogger(__name__)
 
 
 class IdentitySync(NamedTuple):
@@ -25,8 +38,11 @@ async def sync_identities(
     sessions: async_sessionmaker[AsyncSession],
     identity: IdentitySettings,
     api_key: str,
+    *,
+    invitations: WorkOSInvitations | None = None,
+    interval_seconds: int | None = None,
 ) -> IdentitySync:
-    """Drain WorkOS identity events before recovering missing profiles."""
+    """Drain WorkOS identity events, then store the owner's People snapshot."""
     provider = workos_provider(identity)
     lifecycle = IdentityLifecycle(sessions, provider)
     feed = WorkOSEventFeed(api_key)
@@ -35,4 +51,28 @@ async def sync_identities(
     repository = DatabasePrincipalRepository(
         sessions, workos_users=WorkOSUsers(api_key, provider)
     )
-    return IdentitySync(deleted, revoked, await repository.recover_missing_profiles())
+    filled = await repository.recover_missing_profiles()
+    pending = None
+    captured = None
+    if invitations is not None:
+        async with sessions() as session, session.begin():
+            captured = await invitation_epoch(session)
+        try:
+            pending = await invitations.pending()
+        except (InvitationsUnavailable, InvitationRefused) as exc:
+            logger.warning(
+                "identity sync left the stored invitation list after %s",
+                type(exc).__name__,
+            )
+            pending = None
+            captured = None
+    async with sessions() as session, session.begin():
+        await store_directory_state(
+            session,
+            provider=provider,
+            configured=bool(identity.workos_client_id),
+            interval_seconds=interval_seconds or _SYNC_INTERVAL,
+            pending=pending,
+            replace_epoch=captured,
+        )
+    return IdentitySync(deleted, revoked, filled)

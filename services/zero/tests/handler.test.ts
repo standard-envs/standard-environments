@@ -443,6 +443,17 @@ test('the stored role reaches the org queries, so a lab viewer gets none', /** T
     condition.type === 'correlatedSubquery' && condition.related?.subquery.table === 'org_members'), 'a contributor must get the membership query');
 });
 
+/** A dev's stored list does not hold `audience:owner`, so the directory queries match nothing for them. */
+test('the people directory opens only through the owner key', async () => {
+  const owner = ['audience:evidence', 'audience:owner', `user:${ACCOUNT}`];
+  const dev = ['audience:evidence', `user:${ACCOUNT}`];
+  const asked = ['people.accounts', 'people.invitations', 'people.state'].map(name => ({name, args: {}}));
+  for (const keys of [owner, dev]) {
+    const {asts} = await runsAsts(asked, keys);
+    for (const ast of asts) requireScalar(ast, 'owner_key', 'IN', keys);
+  }
+});
+
 /** The stored list is the whole grant: no runs query opens a row by anything else. */
 test('a runs query is open to the viewer\'s stored keys and nothing else', async () => {
   const keys = ['audience:public', `user:${ACCOUNT}`, `bench:${benchmarkId}`];
@@ -466,12 +477,15 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'campaigns.tasks', args: {campaignId: taskId}}, {name: 'campaigns.comparison', args: {campaignId: taskId}}, {name: 'campaigns.list', args: {}},
     {name: 'people.names', args: {userIds: [ACCOUNT]}},
     {name: 'organizations.named', args: {}}, {name: 'organizations.github', args: {}}, {name: 'githubOrganizations.own', args: {}},
+    {name: 'people.accounts', args: {}}, {name: 'people.invitations', args: {}}, {name: 'people.state', args: {}},
     {name: 'customBenchmarks.get', args: {benchmarkId}}, {name: 'customBenchmarks.community', args: {}}];
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
   // The own run-group list uses the viewer's own key. The reads below need no permission keys.
+  // The People directory filters `owner_key` itself; that test is above, not an EXISTS on a key table.
   const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'repoSources.own', 'people.names',
     'vault.credentials', 'vault.options',
-    'organizations.named', 'organizations.github', 'githubOrganizations.own'];
+    'organizations.named', 'organizations.github', 'githubOrganizations.own',
+    'people.accounts', 'people.invitations', 'people.state'];
   const expected = /** The keys each query opens to while the stored list is *held*. */ (held: string[]) =>
     asked.map(query => noKeys.includes(query.name) ? [] : [query.name === 'runGroups.ownForSource' ? [`user:${ACCOUNT}`] : held]);
   const kept = ['audience:public', `user:${ACCOUNT}`];

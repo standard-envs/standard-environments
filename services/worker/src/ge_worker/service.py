@@ -234,6 +234,7 @@ from ge_api.services.trial_analysis import (
 from ge_api.services.trial_policy import completed_graded_run
 from ge_api.services.trial_records import save_trial_records
 from ge_api.services.worker_wakes import WorkerWakesUnavailable, worker_wakes
+from ge_api.services.workos_invitations import WorkOSInvitations
 from ge_api.settings import get_api_settings, resolved_catalog_keys
 from ge_core.adapters.cheaperinference_catalog import (
     PRICE_MAX_AGE,
@@ -8608,12 +8609,16 @@ class JobService:
 
     async def sync_workos_identities(self) -> int:
         """Drain WorkOS identity events, then fill profiles."""
-        key = get_api_settings().workos_api_key
+        settings = get_api_settings()
+        key = settings.workos_api_key
+        secret = key.get_secret_value() if key is not None else ""
         try:
             synced = await sync_identities(
                 self._sessionmaker,
                 self._services.settings.identity,
-                key.get_secret_value() if key is not None else "",
+                secret,
+                invitations=WorkOSInvitations(secret) if secret else None,
+                interval_seconds=settings.identity_sync_interval_seconds,
             )
         except Exception:
             logger.exception("identity sync pass failed")

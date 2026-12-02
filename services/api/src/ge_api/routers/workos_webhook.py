@@ -10,6 +10,7 @@ from typing import NamedTuple, cast
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from pydantic import SecretStr, ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.session import get_sessionmaker
 from ge_api.deps import ApiConfig, CoreServices
@@ -18,6 +19,7 @@ from ge_api.services.identity_lifecycle import (
     SessionRevokedEvent,
     WorkOSEventFeed,
 )
+from ge_api.services.people import store_directory_state
 from ge_api.services.workos_webhook import event_type, signature_matches
 from ge_core.adapters.oidc_identity import workos_provider
 
@@ -48,12 +50,24 @@ class _Hint(NamedTuple):
     client_id: str | None
     lifecycle: IdentityLifecycle
     feed: WorkOSEventFeed
+    sessions: async_sessionmaker[AsyncSession]
+    provider: str
+    configured: bool
+    interval_seconds: int
 
 
 async def _drain_deletions(hint: _Hint) -> int:
     """Apply deletions under the existing per-process webhook lock."""
     async with _lock(hint.request):
         await hint.lifecycle.drain(hint.feed.fetch)
+        async with hint.sessions() as session, session.begin():
+            await store_directory_state(
+                session,
+                provider=hint.provider,
+                configured=hint.configured,
+                interval_seconds=hint.interval_seconds,
+                pending=None,
+            )
     return status.HTTP_200_OK
 
 
@@ -97,19 +111,26 @@ async def workos_webhook(
     if handler is None:
         return Response(status_code=status.HTTP_200_OK)
     identity = services.settings.identity
-    sessions = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
-    transport = cast(
-        httpx.AsyncBaseTransport | None,
-        getattr(request.app.state, "workos_events_transport", None),
-    )
     try:
+        provider = workos_provider(identity)
+        sessions = (
+            getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
+        )
+        transport = cast(
+            httpx.AsyncBaseTransport | None,
+            getattr(request.app.state, "workos_events_transport", None),
+        )
         result = await handler(
             _Hint(
                 request=request,
                 body=body,
                 client_id=identity.workos_client_id,
-                lifecycle=IdentityLifecycle(sessions, workos_provider(identity)),
+                lifecycle=IdentityLifecycle(sessions, provider),
                 feed=WorkOSEventFeed(key, transport=transport),
+                sessions=sessions,
+                provider=provider,
+                configured=bool(identity.workos_client_id),
+                interval_seconds=api.identity_sync_interval_seconds,
             )
         )
     except HTTPException:

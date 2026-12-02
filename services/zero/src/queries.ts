@@ -129,6 +129,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'analyzeBoards.parts': boardArgs, 'leaderboards.page': leaderboardPageArgs, 'leaderboards.datasetPage': datasetPageArgs,
   'leaderboards.modelPage': modelPageArgs, 'leaderboards.datasetModelPage': modelPageArgs, 'leaderboards.evidence': evidenceArgs,
   'campaigns.get': campaignArgs, 'campaigns.viewport': campaignViewportArgs, 'campaigns.tasks': campaignArgs, 'campaigns.comparison': campaignArgs, 'people.names': personNamesArgs,
+  'people.accounts': viewerArgs, 'people.invitations': viewerArgs, 'people.state': viewerArgs,
   'customBenchmarks.get': benchmarkArgs, 'customBenchmarks.community': viewerArgs,
 };
 // Review finding (RUN_WINDOW is a cap with no incident) does not hold: a page size refuses nothing, and every later page starts after its cursor row.
@@ -210,8 +211,8 @@ function pagedRuns(rows: RunRows, {sort, order, start}: z.output<typeof runListA
   const page = sorted.orderBy('jobId', 'desc').limit(RUN_WINDOW);
   return start ? page.start(start) : page;
 }
-// Every root ends in a match on `ctx.keys`, or on the token's own `ctx.userId` (`viewer.generation`), bar `people.names`, open to any
-// signed-in account. Revocation lands at the next retransform, which a tab's fresh token asks for when its account's stored list changes.
+// Every root ends in a match on `ctx.keys`, or the token's own `ctx.userId` (`viewer.generation`), bar `people.names` for any signed-in account.
+// The People directory matches `ownerKey` when the server has keys. A tab's fresh token asks again when its stored list changes.
 export const queries = defineQueries({
   analyzeBoards: {
     // Every part of one stored Analyze board, which the page assembles into the document.
@@ -457,5 +458,21 @@ export const queries = defineQueries({
     // viewer's own row through the same table), and renaming a schema table is a refactor this read does not need.
     // Any signed-in member may read any account's name and role, as `GET /identity/names` answers (2026-10-07); an unknown id has no row.
     names: defineQuery(personNamesArgs, ({args}) => zql.scrubOwners.where('userId', 'IN', args.userIds)),
+    // The owner key is `people_owner`'s grant. A client has no keys and keeps the rows the server synced.
+    accounts: defineQuery(viewerArgs, ({ctx}) => {
+      const keys = ctx.keys;
+      const rows = zql.peopleDirectory.orderBy('createdAt', 'asc').orderBy('userId', 'asc');
+      return keys ? rows.where('ownerKey', 'IN', keys) : rows;
+    }),
+    invitations: defineQuery(viewerArgs, ({ctx}) => {
+      const keys = ctx.keys;
+      const rows = zql.peopleInvitations.orderBy('createdAt', 'desc');
+      return keys ? rows.where('ownerKey', 'IN', keys) : rows;
+    }),
+    state: defineQuery(viewerArgs, ({ctx}) => {
+      const keys = ctx.keys;
+      const rows = zql.peopleDirectoryState;
+      return keys ? rows.where('ownerKey', 'IN', keys) : rows;
+    }),
   },
 });

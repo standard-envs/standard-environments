@@ -1,0 +1,196 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T05:44:34.015564Z"
+  kind: reread
+  status: pass
+  method: "Read zero-display-sync.md Person names and the new People directory section against people-hooks.ts, queries.ts and services/people.py. Read the Zero browser-access paragraph of security-threat-model.md against publication.json and the people tables. The rest of each note was not re-read."
+  details: "STA-217 publishes the People directory on owner-only tables and grants audience:owner from people_owner."
+- note: "okf/architectures/security-threat-model.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T05:44:34.015564Z"
+  kind: reread
+  status: pass
+  method: "Read zero-display-sync.md Person names and the new People directory section against people-hooks.ts, queries.ts and services/people.py. Read the Zero browser-access paragraph of security-threat-model.md against publication.json and the people tables. The rest of each note was not re-read."
+  details: "STA-217 publishes the People directory on owner-only tables and grants audience:owner from people_owner."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T05:51:45.848054Z"
+  kind: reread
+  status: pass
+  method: "Read the Scheduled reconcile paragraph against sync_identities storing people_directory_state and the pending invitation list. The rest of the runbook was not re-read."
+  details: "STA-217's identity pass stores the People snapshot and an open page flips stale once."
+- note: "okf/architectures/campaigns.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T05:51:48.466564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /admin/people, audience:owner, user_permission_keys, people directory and sync_identities. Hits were links or the existing workos-identity row, which still fills profiles. None of these notes was read through."
+  details: "Named because a dependency changed; no People-directory claim in the search."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T05:51:48.466564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /admin/people, audience:owner, user_permission_keys, people directory and sync_identities. Hits were links or the existing workos-identity row, which still fills profiles. None of these notes was read through."
+  details: "Named because a dependency changed; no People-directory claim in the search."
+- note: "okf/architectures/live-events.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T05:51:48.466564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /admin/people, audience:owner, user_permission_keys, people directory and sync_identities. Hits were links or the existing workos-identity row, which still fills profiles. None of these notes was read through."
+  details: "Named because a dependency changed; no People-directory claim in the search."
+- note: "okf/architectures/in-app-docs.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T05:51:48.466564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /admin/people, audience:owner, user_permission_keys, people directory and sync_identities. Hits were links or the existing workos-identity row, which still fills profiles. None of these notes was read through."
+  details: "Named because a dependency changed; no People-directory claim in the search."
+- note: "okf/architectures/run-submission.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T05:51:48.466564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /admin/people, audience:owner, user_permission_keys, people directory and sync_identities. Hits were links or the existing workos-identity row, which still fills profiles. None of these notes was read through."
+  details: "Named because a dependency changed; no People-directory claim in the search."
+- note: "okf/architectures/task-qa.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T05:51:48.466564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /admin/people, audience:owner, user_permission_keys, people directory and sync_identities. Hits were links or the existing workos-identity row, which still fills profiles. None of these notes was read through."
+  details: "Named because a dependency changed; no People-directory claim in the search."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T05:51:48.466564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /admin/people, audience:owner, user_permission_keys, people directory and sync_identities. Hits were links or the existing workos-identity row, which still fills profiles. None of these notes was read through."
+  details: "Named because a dependency changed; no People-directory claim in the search."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T05:51:48.466564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /admin/people, audience:owner, user_permission_keys, people directory and sync_identities. Hits were links or the existing workos-identity row, which still fills profiles. None of these notes was read through."
+  details: "Named because a dependency changed; no People-directory claim in the search."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T05:51:48.466564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /admin/people, audience:owner, user_permission_keys, people directory and sync_identities. Hits were links or the existing workos-identity row, which still fills profiles. None of these notes was read through."
+  details: "Named because a dependency changed; no People-directory claim in the search."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T05:51:48.466564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /admin/people, audience:owner, user_permission_keys, people directory and sync_identities. Hits were links or the existing workos-identity row, which still fills profiles. None of these notes was read through."
+  details: "Named because a dependency changed; no People-directory claim in the search."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T05:51:48.466564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /admin/people, audience:owner, user_permission_keys, people directory and sync_identities. Hits were links or the existing workos-identity row, which still fills profiles. None of these notes was read through."
+  details: "Named because a dependency changed; no People-directory claim in the search."
+- note: "okf/architectures/docs-authoring.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T05:51:48.466564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /admin/people, audience:owner, user_permission_keys, people directory and sync_identities. Hits were links or the existing workos-identity row, which still fills profiles. None of these notes was read through."
+  details: "Named because a dependency changed; no People-directory claim in the search."
+- note: "okf/runbooks/main-vm.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T05:51:48.466564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /admin/people, audience:owner, user_permission_keys, people directory and sync_identities. Hits were links or the existing workos-identity row, which still fills profiles. None of these notes was read through."
+  details: "Named because a dependency changed; no People-directory claim in the search."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T05:51:48.466564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /admin/people, audience:owner, user_permission_keys, people directory and sync_identities. Hits were links or the existing workos-identity row, which still fills profiles. None of these notes was read through."
+  details: "Named because a dependency changed; no People-directory claim in the search."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T05:51:48.466564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /admin/people, audience:owner, user_permission_keys, people directory and sync_identities. Hits were links or the existing workos-identity row, which still fills profiles. None of these notes was read through."
+  details: "Named because a dependency changed; no People-directory claim in the search."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T05:51:48.466564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /admin/people, audience:owner, user_permission_keys, people directory and sync_identities. Hits were links or the existing workos-identity row, which still fills profiles. None of these notes was read through."
+  details: "Named because a dependency changed; no People-directory claim in the search."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T05:51:48.466564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /admin/people, audience:owner, user_permission_keys, people directory and sync_identities. Hits were links or the existing workos-identity row, which still fills profiles. None of these notes was read through."
+  details: "Named because a dependency changed; no People-directory claim in the search."
+- note: "okf/architectures/platform-gateway.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T05:51:48.466564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /admin/people, audience:owner, user_permission_keys, people directory and sync_identities. Hits were links or the existing workos-identity row, which still fills profiles. None of these notes was read through."
+  details: "Named because a dependency changed; no People-directory claim in the search."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T05:51:48.466564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /admin/people, audience:owner, user_permission_keys, people directory and sync_identities. Hits were links or the existing workos-identity row, which still fills profiles. None of these notes was read through."
+  details: "Named because a dependency changed; no People-directory claim in the search."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T05:51:48.466564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /admin/people, audience:owner, user_permission_keys, people directory and sync_identities. Hits were links or the existing workos-identity row, which still fills profiles. None of these notes was read through."
+  details: "Named because a dependency changed; no People-directory claim in the search."
+- note: "okf/runbooks/worker-loop.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T05:51:48.466564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /admin/people, audience:owner, user_permission_keys, people directory and sync_identities. Hits were links or the existing workos-identity row, which still fills profiles. None of these notes was read through."
+  details: "Named because a dependency changed; no People-directory claim in the search."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T05:51:48.466564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /admin/people, audience:owner, user_permission_keys, people directory and sync_identities. Hits were links or the existing workos-identity row, which still fills profiles. None of these notes was read through."
+  details: "Named because a dependency changed; no People-directory claim in the search."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T07:25:49.866848Z"
+  kind: reread
+  status: pass
+  method: "Read the People directory sentence about the user.deleted webhook against workos_webhook._drain_deletions and store_directory_state(pending=None). Read the webhook catch-up sentence in the identity runbook against the same handler. The rest of each note was not re-read."
+  details: "A signed user.deleted catch-up copies the deletion cursor onto people_directory_state and leaves the invitation list."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T07:25:49.866848Z"
+  kind: reread
+  status: pass
+  method: "Read the People directory sentence about the user.deleted webhook against workos_webhook._drain_deletions and store_directory_state(pending=None). Read the webhook catch-up sentence in the identity runbook against the same handler. The rest of each note was not re-read."
+  details: "A signed user.deleted catch-up copies the deletion cursor onto people_directory_state and leaves the invitation list."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T07:35:36.426968Z"
+  kind: reread
+  status: pass
+  method: "Read the People directory sentences about a first invitation creating the directory row and a write staying on the page against store_invitation, _directory_state, and the pending writes in people-hooks.ts. The rest of the note was not re-read."
+  details: "A first invitation creates the directory row, and a role or invitation write stays shown until the replica has it."
