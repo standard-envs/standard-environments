@@ -65,16 +65,13 @@ async def rebuild_endpoint_displays(session: AsyncSession) -> None:
             .execution_options(populate_existing=True)
         )
         if endpoint is not None:
-            display = (
-                endpoint_display(endpoint) if endpoint.revoked_at is None else None
-            )
             await session.execute(
                 sa.update(VaultEndpointRow)
                 .where(
                     VaultEndpointRow.endpoint_id == endpoint_id,
                     VaultEndpointRow.dirty_version == version,
                 )
-                .values(display=display, dirty_version=None)
+                .values(display=endpoint_display(endpoint), dirty_version=None)
             )
         await session.commit()
 

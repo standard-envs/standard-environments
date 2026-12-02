@@ -313,7 +313,7 @@ it("keeps REST validation failures in the Vault error state after replica fallba
 });
 
 
-it("uses ready owner endpoints and applies probe, relay lapse and revoke updates without endpoint GETs", /** Exercise the public Vault hook with an authoritative endpoint feed. */ async () => {
+it("reads owner endpoint history and applies probe, relay lapse and revoke updates without endpoint GETs", /** Exercise the public Vault hook with an authoritative endpoint feed. */ async () => {
   installFakeEventSource();
   zero.credentials.mockReturnValue([]);
   zero.options.mockReturnValue(undefined);
@@ -352,9 +352,12 @@ it("uses ready owner endpoints and applies probe, relay lapse and revoke updates
     expect(vault.result.current.resources.endpoints).toMatchObject([{
       probeReason: "probe failed", status: "disconnected", lastSeenAt: "2026-12-02T00:01:00.000Z", models: [],
     }]);
-    zero.endpoints.mockReturnValue([{ ...row, revokedAt: Date.parse("2026-12-02T00:02:00Z") }]);
+    const revoked = { ...row, status: "revoked", revokedAt: Date.parse("2026-12-02T00:02:00Z") };
+    zero.endpoints.mockReturnValue([{ ...revoked, userId: "former-owner" }, revoked]);
     vault.rerender();
-    expect(vault.result.current.resources.endpoints).toEqual([]);
+    expect(vault.result.current.resources.endpoints).toMatchObject([{
+      id: row.endpointId, status: "revoked", revokedAt: "2026-12-02T00:02:00.000Z",
+    }]);
     expect(endpoints).not.toHaveBeenCalled();
   } finally {
     vault.unmount();

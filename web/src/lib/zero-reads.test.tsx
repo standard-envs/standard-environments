@@ -1,5 +1,5 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
@@ -685,7 +685,7 @@ it("waits for credential health repair, falls back at the deadline and accepts r
 });
 
 
-it("bounds the initial endpoint display wait and follows ready, disconnect and empty updates", /** Exercise the real endpoint hook without a network cache. */ async () => {
+it.each([null, 1_800_000_000_000])("bounds the initial endpoint display wait, including revoked history=%s, and follows live updates", /** Exercise the real endpoint hook without a network cache. */ async (revokedAt) => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
   /** Expose each endpoint hook answer. */
@@ -698,7 +698,7 @@ it("bounds the initial endpoint display wait and follows ready, disconnect and e
     await waitFor(/** Wait for the endpoint subscription. */ () => expect(sync.listeners).toHaveLength(1));
     expect(sync.queries[0]).toEqual({ vaultEndpoints: {} });
     vi.useFakeTimers();
-    act(/** Initial JSON is built after the source transaction. */ () => sync.listeners[0]([{ endpointId: "one", userId: "alice", revokedAt: null, display: null }], "complete"));
+    act(/** Initial JSON is built after the source transaction. */ () => sync.listeners[0]([{ endpointId: "one", userId: "alice", revokedAt, display: null }], "complete"));
     expect(screen.getByTestId("vault-endpoints")).toHaveTextContent("pending");
     act(/** The shared one-shot deadline selects REST. */ () => vi.advanceTimersByTime(ZERO_WAIT_DEADLINE_MS));
     expect(screen.getByTestId("vault-endpoints")).toHaveTextContent("rest");
@@ -712,5 +712,46 @@ it("bounds the initial endpoint display wait and follows ready, disconnect and e
   } finally {
     view.unmount();
     vi.useRealTimers();
+  }
+});
+
+
+it.each([false, true])("keeps a ready Vault mounted while a new endpoint display is built; existing=%s", /** A dirty stub must preserve the page's one-time connector state after an authoritative answer. */ async (existing) => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(/** Return the owner's replica token. */ async () => Response.json({ token: "sync-jwt" })));
+  /** Stand in for the Vault page's one-time relay configuration. */
+  function ReadyVault({ answer }: { answer: string }) {
+    const [connector, setConnector] = useState<string>();
+    return <><button onClick={/** Save the create response only in page state. */ () => setConnector("one-time relay config")}>Create relay</button>
+      <span>{connector}</span><span data-testid="endpoint-answer">{answer}</span></>;
+  }
+  /** Mount the Vault page only once its endpoint feed has answered. */
+  function Probe() {
+    const rows = useZeroVaultEndpoints(sync.userId);
+    return Array.isArray(rows) ? <ReadyVault answer={JSON.stringify(rows)} /> : <span>{rows === ZERO_PENDING ? "pending" : "fallback"}</span>;
+  }
+  const ready = { endpointId: "one", userId: "alice", createdAt: 1, status: "connected", lastSeenAt: null,
+    revokedAt: null, display: { label: "ready" } };
+  const priorRows = existing ? [ready] : [];
+  const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  try {
+    await waitFor(/** Wait for the owner endpoint subscription. */ () => expect(sync.listeners).toHaveLength(1));
+    act(/** An empty or populated complete answer establishes the page. */ () => sync.listeners[0](priorRows, "complete"));
+    act(/** Simulate the once-only create response. */ () => screen.getByRole("button", { name: "Create relay" }).click());
+    const stub = { ...ready, endpointId: "new", status: "pending", display: null };
+    act(/** The source transaction precedes its asynchronous display build. */ () => sync.listeners[0]([...priorRows, stub], "complete"));
+    expect(screen.getByText("one-time relay config")).toBeInTheDocument();
+    expect(screen.getByTestId("endpoint-answer")).toHaveTextContent(JSON.stringify(priorRows));
+    act(/** The completed projection joins the same mounted page. */ () => sync.listeners[0]([...priorRows, { ...stub, display: { label: "new relay" } }], "complete"));
+    expect(screen.getByText("one-time relay config")).toBeInTheDocument();
+    expect(screen.getByTestId("endpoint-answer")).toHaveTextContent("new relay");
+    sync.userId = "bob";
+    view.rerender(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    expect(screen.queryByText("one-time relay config")).not.toBeInTheDocument();
+    await waitFor(/** The replacement owner gets a fresh materialized view. */ () => expect(sync.listeners.length).toBeGreaterThan(1));
+    act(/** A new owner's initial dirty row still waits. */ () => sync.listeners.at(-1)!([{ ...stub, userId: "bob" }], "complete"));
+    expect(screen.getByText("pending")).toBeInTheDocument();
+  } finally {
+    view.unmount();
   }
 });

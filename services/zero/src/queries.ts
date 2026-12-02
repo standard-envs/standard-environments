@@ -444,7 +444,7 @@ export const queries = defineQueries({
       .orderBy('createdAt', 'desc').orderBy('prefix', 'asc')),
   },
   vault: {
-    endpoints: defineQuery(viewerArgs, /** Read the verified owner's live endpoints in REST order. */ ({ctx}) => zql.vaultEndpoints.where('userId', ctx.userId).where('revokedAt', 'IS', null)
+    endpoints: defineQuery(viewerArgs, /** Read the verified owner's endpoint history in REST order. */ ({ctx}) => zql.vaultEndpoints.where('userId', ctx.userId)
       .orderBy('createdAt', 'asc').orderBy('endpointId', 'asc')),
     credentials: defineQuery(viewerArgs, /** Read the token owner's live credentials and saved usage. */ ({ctx}) => zql.userCredentials.where('userId', ctx.userId).where('revokedAt', 'IS', null)
       .orderBy('createdAt', 'desc').orderBy('credentialId', 'asc')),

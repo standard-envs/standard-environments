@@ -179,8 +179,8 @@ async def test_rebuild_cas_preserves_newer_changes_and_deletion(
     )
 
 
-async def test_revoked_source_never_rebuilds_a_display() -> None:
-    """A repair that reads a revoked endpoint clears its payload."""
+async def test_revoked_source_keeps_safe_display_for_owner_history() -> None:
+    """Build the authorized historical row even when it begins as a stub."""
     from unittest.mock import AsyncMock, Mock
     from uuid import uuid4
 
@@ -188,6 +188,7 @@ async def test_revoked_source_never_rebuilds_a_display() -> None:
 
     row = endpoint()
     row.revoked_at = row.created_at
+    row.status = EndpointStatus.REVOKED
     session = AsyncMock()
     session.execute.side_effect = [
         Mock(all=Mock(return_value=[(row.endpoint_id, uuid4())])),
@@ -196,11 +197,16 @@ async def test_revoked_source_never_rebuilds_a_display() -> None:
     session.scalar.return_value = row
     await rebuild_endpoint_displays(session)
     update = session.execute.await_args_list[-1].args[0]
-    assert update.compile().params["display"] is None
+    params = update.compile().params
+    assert params["display"]["label"] == "Server"
+    assert params["display"]["has_upstream_key"] is True
+    assert "canary" not in str(params["display"])
+    assert params["dirty_version"] is None
 
 
-def test_migration_stubs_and_trigger_dependency_contract(monkeypatch) -> None:
-    """Keep heartbeat churn out and cover every stored serializer dependency."""
+@pytest.fixture
+def migration_upgrade(monkeypatch):
+    """Capture the migration's generated SQL without connecting to a database."""
     import importlib.util
     from pathlib import Path
     from unittest.mock import Mock
@@ -217,7 +223,14 @@ def test_migration_stubs_and_trigger_dependency_contract(monkeypatch) -> None:
     operations = Mock()
     monkeypatch.setattr(migration, "op", operations)
     migration.upgrade()
+    return migration, operations
+
+
+def test_migration_stubs_and_trigger_dependency_contract(migration_upgrade) -> None:
+    """Keep heartbeat churn out and cover every stored serializer dependency."""
     from ge_api.db.tables import EndpointModel
+
+    migration, operations = migration_upgrade
 
     assert set(migration._MODEL_FIELDS) == set(
         EndpointModel.__table__.columns.keys()
@@ -296,3 +309,172 @@ async def test_event_worker_drains_on_start_reconnect_and_event_without_timer(
     await displays.vault_endpoint_rows(Mock(return_value=session), stop)
     assert rebuild.await_count == 3
     assert waits == [None, None, None, None]
+
+
+@pytest.mark.parametrize("failure", ["database", "serialization"])
+async def test_event_worker_retries_failed_build_without_another_wake(
+    monkeypatch,
+    failure: str,
+) -> None:
+    """Keep a failed version dirty, back off once, then publish a successful retry."""
+    import asyncio
+    from unittest.mock import AsyncMock, Mock
+    from uuid import uuid4
+
+    from ge_api.db.tables import VaultEndpointRow
+    from ge_api.services import vault_endpoint_rows as displays
+    from ge_api.services.worker_wakes import WorkerWakes
+
+    source, version = endpoint(), uuid4()
+    stored = VaultEndpointRow(
+        endpoint_id=source.endpoint_id,
+        dirty_version=version,
+        display=None,
+    )
+    wakes, stop = WorkerWakes(), asyncio.Event()
+    wakes.resync()
+    sessions = [AsyncMock(), AsyncMock()]
+    for session in sessions:
+        session.__aenter__.return_value = session
+        session.scalar.return_value = source
+    pending = Mock(all=Mock(return_value=[(source.endpoint_id, version)]))
+    sessions[0].execute.side_effect = (
+        OSError("database unavailable") if failure == "database" else [pending]
+    )
+
+    async def execute(statement):
+        """Persist the successful retry's actual serialized payload and clean marker."""
+        if statement.is_select:
+            return pending
+        parameters = statement.compile().params
+        assert parameters["dirty_version_1"] == version
+        stored.display = parameters["display"]
+        stored.dirty_version = parameters["dirty_version"]
+        return Mock()
+
+    sessions[1].execute.side_effect = execute
+    serialize = displays.endpoint_display
+    if failure == "serialization":
+        attempts = 0
+
+        def fail_once(row):
+            """Fail the first real build before any projection UPDATE is issued."""
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise ValueError("invalid model display")
+            return serialize(row)
+
+        monkeypatch.setattr(displays, "endpoint_display", fail_once)
+
+    async def backoff(_stop, seconds):
+        """Observe the durable failed version before the retry can start."""
+        assert seconds == displays.FIRST_BACKOFF_SECONDS
+        assert stored.dirty_version == version
+        assert stored.display is None
+        assert sessions[0].__aexit__.await_count == 1
+        assert sessions[0].execute.await_count == 1
+
+    async def idle(_changed, _stop, delay):
+        """Stop only after the successful pass reaches an event-only idle wait."""
+        assert delay is None
+        assert stored.dirty_version is None
+        assert stored.display is not None and stored.display["label"] == "Server"
+        stop.set()
+
+    rest, wait = AsyncMock(side_effect=backoff), AsyncMock(side_effect=idle)
+    factory = Mock(side_effect=sessions)
+    monkeypatch.setattr(displays, "worker_wakes", wakes)
+    monkeypatch.setattr(displays, "rest", rest)
+    monkeypatch.setattr(displays, "wait_for_change", wait)
+    await displays.vault_endpoint_rows(factory, stop)
+    rest.assert_awaited_once_with(stop, displays.FIRST_BACKOFF_SECONDS)
+    wait.assert_awaited_once()
+    assert factory.call_count == 2
+    sessions[1].commit.assert_awaited()
+
+
+def assert_parent_dirty_wake_sql(sql: str) -> None:
+    """Require display-input changes to advance the version and wake its consumer."""
+    parent = sql.split("CREATE FUNCTION vault_endpoint_changed()", 1)[1].split(
+        "CREATE FUNCTION vault_endpoint_child_changed()", 1
+    )[0]
+    assert "IF TG_OP = 'INSERT' THEN dirty := true;" in parent
+    changed = parent.split("ELSE dirty := ", 1)[1].split("; END IF;", 1)[0]
+    for field in (
+        "user_id",
+        "created_at",
+        "revoked_at",
+        "label",
+        "access",
+        "server_kind",
+        "public_url",
+        "upstream_key_secret_ref",
+        "anthropic_dialect",
+        "last_probe_at",
+        "probe_reason",
+    ):
+        assert f"OLD.{field}" in changed
+        assert f"NEW.{field}" in changed
+    assert "IS DISTINCT FROM" in changed
+    assert "gen_random_uuid()) ON CONFLICT" in parent
+    assert (
+        "dirty_version = CASE WHEN dirty THEN EXCLUDED.dirty_version "
+        "ELSE target.dirty_version END" in parent
+    )
+    assert (
+        "IF dirty THEN PERFORM pg_notify('ge_worker_queues', "
+        "'queue:vault-endpoint-rows'); END IF;" in parent
+    )
+    assert (
+        "CREATE TRIGGER vault_endpoint_insert AFTER INSERT ON model_endpoints "
+        "FOR EACH ROW EXECUTE FUNCTION vault_endpoint_changed()" in parent
+    )
+    assert (
+        "EXECUTE FUNCTION vault_endpoint_changed();"
+        in parent.split("CREATE TRIGGER vault_endpoint_update", 1)[1]
+    )
+
+
+def assert_child_dirty_wake_sql(sql: str) -> None:
+    """Require each model and slot event to dirty every affected parent and wake."""
+    child = sql.split("CREATE FUNCTION vault_endpoint_child_changed()", 1)[1]
+    for clause, target in (
+        ("IF TG_OP = 'INSERT' THEN", "= NEW.endpoint_id"),
+        ("ELSIF TG_OP = 'DELETE' THEN", "= OLD.endpoint_id"),
+        ("ELSE", "IN (OLD.endpoint_id, NEW.endpoint_id)"),
+    ):
+        branch = child.split(clause, 1)[1].split(";", 1)[0]
+        assert (
+            "UPDATE vault_endpoint_rows SET dirty_version = gen_random_uuid()" in branch
+        )
+        assert f"WHERE endpoint_id {target}" in branch
+    assert (
+        "END IF; PERFORM pg_notify('ge_worker_queues', 'queue:vault-endpoint-rows');"
+        in child
+    )
+    for prefix, table in (("model", "endpoint_models"), ("slot", "relay_slots")):
+        for event in ("insert_delete", "update"):
+            trigger = child.split(f"CREATE TRIGGER vault_endpoint_{prefix}_{event}", 1)[
+                1
+            ]
+            definition, action = trigger.split("EXECUTE FUNCTION", 1)
+            assert f"ON {table}" in definition
+            assert action.startswith(" vault_endpoint_child_changed();")
+            if event == "insert_delete":
+                assert "AFTER INSERT OR DELETE" in definition
+            else:
+                assert "AFTER UPDATE OF" in definition
+                assert "IS DISTINCT FROM" in definition
+
+
+def test_migration_dirty_versions_and_queue_wakes(migration_upgrade) -> None:
+    """Generated parent and child triggers both persist rebuild work before waking."""
+    _migration, operations = migration_upgrade
+    sql = " ".join(
+        " ".join(
+            str(call.args[0]) for call in operations.execute.call_args_list
+        ).split()
+    )
+    assert_parent_dirty_wake_sql(sql)
+    assert_child_dirty_wake_sql(sql)

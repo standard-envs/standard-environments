@@ -10,6 +10,10 @@ branch_labels = None
 depends_on = None
 
 # Endpoint UUIDs are immutable. The trigger watches these display inputs.
+# Review, shown invalid: a heartbeat-only UPDATE skips this mirror with or without
+# a proxy. Including last_seen_at would write a display row on every beat.
+# Every subscribed Zero client would receive each of those writes.
+# Zero captures last-seen when liveness changes; REST reads the source timestamp.
 _ENDPOINT_FIELDS = (
     "user_id",
     "created_at",
@@ -115,8 +119,7 @@ def upgrade() -> None:
                 revoked_at = EXCLUDED.revoked_at, status = EXCLUDED.status,
                 last_seen_at = EXCLUDED.last_seen_at,
                 display = CASE WHEN target.user_id IS DISTINCT FROM EXCLUDED.user_id
-                    OR EXCLUDED.revoked_at IS NOT NULL THEN NULL
-                    ELSE target.display END,
+                    THEN NULL ELSE target.display END,
                 dirty_version = CASE WHEN dirty THEN EXCLUDED.dirty_version
                     ELSE target.dirty_version END;
             IF dirty THEN

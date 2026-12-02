@@ -449,15 +449,24 @@ const openVaultEndpoints = (zero: Zero<Schema>) =>
 /** The authoritative columns and display payload are decoded together by the Vault. */
 const pickVaultEndpoint = (row: ZeroVaultEndpoint): ZeroVaultEndpoint => row;
 
-/** A new endpoint waits for its initial display build under the existing bounded deadline. */
+/** Initial display builds wait under the bounded deadline; later stubs leave the ready page mounted. */
 export function useZeroVaultEndpoints(userId: string) {
+  const zero = useContext(ZeroReadContext);
   const rows = useZeroRows(userId, openVaultEndpoints, pickVaultEndpoint, !!userId,
     { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "vault.endpoints" });
-  const repairing = Array.isArray(rows) && rows.some(/** Only this owner's live rows can require a display build. */
-    (row) => row.userId === userId && row.revokedAt === null && row.display === null);
-  const display = useZeroPendingDeadline(repairing ? ZERO_PENDING : undefined,
+  const repairing = Array.isArray(rows) && rows.some(/** Any owner row, including revoked history, can need its initial display build. */
+    (row) => row.userId === userId && row.display === null);
+  const [answered, setAnswered] = useState<{ zero: Zero<Schema> | undefined; userId: string }>();
+  const sameOwner = answered?.zero === zero && answered?.userId === userId;
+  // Keep only a completion flag; an owner/client change or authority withdrawal resets it before rendering.
+  if (answered && (!sameOwner || (rows && typeof rows === "object" && "zeroReadRevokedAt" in rows))) setAnswered(undefined);
+  else if (Array.isArray(rows) && !repairing && !sameOwner) setAnswered({ zero, userId });
+  const initial = repairing && !sameOwner;
+  const display = useZeroPendingDeadline(initial ? ZERO_PENDING : undefined,
     `vault-endpoints:${userId}`, false, "vault.endpoints");
-  return repairing ? display : rows;
+  if (initial) return display;
+  return Array.isArray(rows) && repairing
+    ? rows.filter(/** Omit only unbuilt stubs until their committed display arrives. */ (row) => row.display !== null) : rows;
 }
 
 /** Read the deployment's credential options and display facts through Zero. */
