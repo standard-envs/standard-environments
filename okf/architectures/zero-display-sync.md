@@ -39,6 +39,7 @@ covers:
   - "web/src/app/(app)/benchmarks/custom/[id]/custom-benchmark-detail.tsx"
   - "web/src/data/custom-benchmarks-hooks.ts"
   - "services/api/migrations/versions/20261201_account_profile_rows.py"
+  - "services/api/migrations/versions/20261201_drop_account_profile_trigger.py"
   - "services/api/src/ge_api/db/tables/identity.py"
   - "web/src/data/profile-hooks.ts"
   - "web/src/data/api-keys-hooks.ts"
@@ -67,8 +68,10 @@ three keyed queries that take no argument and filter on the token's account:
 the user write (names, links, `profile_complete` from the API's own rule and the
 record switch; no email, hash or token), and the page's email comes from the verified
 WorkOS session. Since 2026-12-01 (STA-145) an application writer owns that row and all
-its callers use it; the database trigger remains through this release and is dropped in
-a follow-up release once the API writer is deployed. A committed write updates both rows
+its callers use it. Since 2026-12-01 (STA-150) the database trigger and its two SQL
+functions are gone (revision `e5b8c2a7d419`; the writer it relies on shipped in #3096,
+deployed 2026-12-01 16:40 UTC); its downgrade recreates them as the creating revision
+made them. A committed write updates both rows
 in one transaction, while the browser holds that write's answer over a replica that has
 not shown the commit until its one-shot deadline. An unmatched write then reads REST until
 the replica shows that commit or a later answer for the same row supersedes it; a matched
