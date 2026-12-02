@@ -518,19 +518,19 @@ class EventConsumer:
     async def handle(
         self, route: Route, sub: Subscription, batch: Sequence[Received]
     ) -> None:
-        """Commit one look per named row, ack the batch, then wake each row once. A
-        database failure nacks the batch; messages naming no row of ours are acked."""
-        names: set[Any] = set()
-        for message in batch:
-            if (name := route.parse(message)) is not None:
-                names.add(name)
-            elif not route.skips_are_normal:
-                logger.info(
-                    "%s event not ours or unparseable: %s",
-                    route.name,
-                    scrub(str(message.attributes)),
-                )
+        """Commit one look per named row, ack the batch, then wake each row once.
+        A failed parse or commit nacks it; a message naming no row of ours is acked."""
         try:
+            names: set[Any] = set()
+            for message in batch:
+                if (name := route.parse(message)) is not None:
+                    names.add(name)
+                elif not route.skips_are_normal:
+                    logger.info(
+                        "%s event not ours or unparseable: %s",
+                        route.name,
+                        scrub(str(message.attributes)),
+                    )
             woken = await self._commit(route, names)
         except Exception:
             await sub.nack([m.ack_id for m in batch])

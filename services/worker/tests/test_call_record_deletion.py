@@ -269,6 +269,32 @@ async def test_a_notice_with_no_usable_creation_time_is_stored_and_acked() -> No
     }
 
 
+async def test_a_parser_error_nacks_the_whole_batch() -> None:
+    """A parser that raises nacks every message in the batch, as a failed commit does,
+    so the batch is redelivered at once rather than after its ack deadline."""
+    from unittest.mock import AsyncMock
+
+    from ge_worker.batch_events import EventConsumer, Received, Route
+
+    def parse(message: Received) -> str | None:
+        """Raise on the malformed message, as int() does on a Unicode digit."""
+        if message.ack_id == "bad":
+            raise ValueError("invalid literal for int()")
+        return None
+
+    batch = [Received(ack_id, {}, b"") for ack_id in ("good", "bad")]
+    subscription = Mock()
+    subscription.ack = AsyncMock()
+    subscription.nack = AsyncMock()
+    consumer = EventConsumer(Mock(), "test", AsyncMock(), [])
+
+    with pytest.raises(ValueError, match="invalid literal"):
+        await consumer.handle(Route("jobs", parse, ()), subscription, batch)
+
+    subscription.nack.assert_awaited_once_with(["good", "bad"])
+    subscription.ack.assert_not_awaited()
+
+
 async def test_request_deletion_is_durable_and_cannot_hide_an_account_tombstone() -> (
     None
 ):
@@ -935,7 +961,7 @@ def test_retention_starts_only_with_a_bucket_to_expire_records_in(
 
     from ge_worker.settings import WorkerSettings
 
-    for name in ("SUBSCRIPTION", "BUCKET"):
+    for name in ("SUBSCRIPTION", "BUCKET", "RETENTION_DAYS"):
         monkeypatch.delenv(f"GE_WORKER_GATEWAY_CALLS_{name}", raising=False)
     if starts:
         settings = WorkerSettings(
@@ -1056,6 +1082,34 @@ async def test_each_record_work_ask_closes_its_storage_client(
             await records.settle_record_work(Mock(), kind, "owner", bucket, 30)
     assert bucket in settle.await_args.args
     bucket.client.close.assert_called_once_with()
+
+
+async def test_a_refused_object_still_drops_the_rows_of_deleted_objects() -> None:
+    """The pass removes the rows of the owner's deleted objects before a refused
+    object fails it, and leaves the request pending."""
+    from unittest.mock import AsyncMock
+
+    from ge_worker.call_record_deletion import settle_deletion
+
+    unknown = blob(None, NOW - timedelta(seconds=1))
+    owned = blob("owner", NOW - timedelta(seconds=1))
+    session = Mock()
+    session.commit = AsyncMock()
+    session.get = AsyncMock(
+        return_value=Mock(cutoff=NOW, pending=True, account_deleted=False, generation=2)
+    )
+    session.scalars = AsyncMock(return_value=[owned.name])
+    session.execute = AsyncMock(return_value=Mock(rowcount=1))
+    bucket = Mock()
+    bucket.list_blobs.side_effect = lambda prefix: (
+        [unknown, owned] if prefix == "users/owner/" else []
+    )
+    with pytest.raises(ValueError, match="1 object\\(s\\) refused"):
+        await settle_deletion(session, "owner", bucket)
+    owned.delete.assert_called_once_with(if_generation_match=7)
+    statements = [str(call.args[0]).lower() for call in session.execute.await_args_list]
+    assert any("delete from gateway_call_records" in s for s in statements)
+    assert not any("update gateway_call_deletions" in s for s in statements)
 
 
 # Review (#3191), shown invalid: "split this module past 1,000 lines". CLAUDE.md sets

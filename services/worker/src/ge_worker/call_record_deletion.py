@@ -122,7 +122,12 @@ async def settle_deletion(session: AsyncSession, user_id: str, bucket: Any) -> N
     generation = request.generation
     await session.commit()
     scope = None if account_deleted else cutoff
-    await asyncio.to_thread(_delete_objects, bucket, user_id, scope)
+    refused: ValueError | None = None
+    try:
+        await asyncio.to_thread(_delete_objects, bucket, user_id, scope)
+    except ValueError as exc:
+        # Deleted objects lose their index rows before a refused object fails the pass.
+        refused = exc
     created = GatewayCallRecord.object_created_at
     # Review (#3097), shown invalid: a page size here is a cap no measured incident
     # needs (Code rule 12), the names last this pass only (Code rule 13), and key
@@ -143,6 +148,8 @@ async def settle_deletion(session: AsyncSession, user_id: str, bucket: Any) -> N
         # request arriving mid-pass does not undo this pass's cleanup.
         await session.execute(missing_rows_delete(user_id, missing))
         await session.commit()
+    if refused is not None:
+        raise refused
     result = await session.execute(
         sa.update(GatewayCallDeletion)
         .where(
