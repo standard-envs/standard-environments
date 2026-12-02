@@ -869,6 +869,9 @@ async def test_a_reward_set_other_than_reward_and_quality_is_refused() -> None:
         )
 
 
+# Review note: an errored reward stores a null value (trial_rewards.outcome_shape),
+# so value != 1.0 already refuses it. A status other than scored or errored is
+# not a row production writes, so it cannot pin the status clause on its own.
 async def test_an_unscored_structural_reward_is_refused() -> None:
     """The structural reward has to be a scored 1.0."""
     quality = _check(wrapper_digest=DIGEST)
@@ -924,7 +927,10 @@ async def test_an_unscored_criterion_is_refused() -> None:
     quality = _check(wrapper_digest=DIGEST)
     trial = _trial(quality)
     criteria = _criteria(trial.trial_id)
-    criteria[0].status = "pending"
+    criteria[0].status = "errored"
+    criteria[0].score = None
+    criteria[0].passed = None
+    criteria[0].error = "criterion could not be scored"
     with pytest.raises(GateRunRefused, match="not a scored Harbor outcome"):
         await _quality_evidence(
             _session(batches=[[trial], _rewards(trial.trial_id, 1.0), criteria]),
