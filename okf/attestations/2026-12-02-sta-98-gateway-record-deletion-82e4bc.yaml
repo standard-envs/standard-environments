@@ -1,0 +1,7 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "sta-98-gateway-record-deletion"
+  at: "2026-12-02T02:04:18.417856Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Rewrote the call-record grant sentence after moving the custom role and bucket grant from infra/litellm/gcp/call_records.tf to infra/gcpbatch/main.tf; read it against both files, infra/terraform-roots.toml (gcpbatch job=terraform, litellm/gcp job=gateway) and deploy.yml's gateway job, which plans with -target for the two Cloud Run services only. Added the PR's three new code files and infra/gcpbatch/main.tf to the resource list."

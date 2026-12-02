@@ -46,6 +46,10 @@ sources:
   - resource: "infra/litellm/callbacks/ge_callbacks.py"
   - resource: "infra/litellm/callbacks/ge_call_records.py"
   - resource: "infra/litellm/gcp/call_records.tf"
+  - resource: "infra/gcpbatch/main.tf"
+  - resource: "services/api/src/ge_api/services/gateway_call_deletion.py"
+  - resource: "services/worker/src/ge_worker/call_record_deletion.py"
+  - resource: "services/api/migrations/versions/20261201_gateway_call_deletion.py"
   - resource: "services/api/src/ge_api/services/se_key_access.py"
   - resource: "services/api/src/ge_api/services/job_serving_providers.py"
   - resource: "services/api/src/ge_api/db/tables/ledger.py"
@@ -1725,9 +1729,10 @@ time, and legacy-worker inserts without one enqueue backfill. A later migration 
 column NOT NULL after the backfill completes. The setting is unset
 by default: no retention duration is chosen here. A first notice older than the configured cutoff
 is indexed and queues expiry in the same transaction, so the object remains discoverable until
-cleanup succeeds. Bucket object list/delete permissions are granted only on this bucket to the configured
-subscriber members by a custom role; the gateway Deploy job does not apply that grant, so it needs
-a manual Terraform apply before cleanup can succeed.
+cleanup succeeds. A custom role (`geGatewayCallRecordDeletion`) grants the batch worker's service
+account object list and delete on this bucket only. It is declared in `infra/gcpbatch/main.tf`
+because Deploy's terraform job applies that root whole, while its gateway job applies only the
+gateway's Cloud Run services. The merge's own release therefore applies the grant.
 
 **Reading records.** Find a person's calls in `gateway_call_records` by `user_id`, `key_kind`,
 `se_key_prefix` (partial index `ix_gateway_call_records_user_se_key_started` on

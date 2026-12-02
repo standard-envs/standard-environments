@@ -1,6 +1,6 @@
 # Call records: ge_call_records.py writes one gzipped object per owned gateway call under
 # users/<user>/sessions/<session>/, and each deployment's worker indexes it from the bucket's
-# OBJECT_FINALIZE notice. The gateway may only create objects; workers clean them up.
+# OBJECT_FINALIZE notice. The gateway may only create objects; the worker deletes them through infra/gcpbatch's grant.
 
 # No lifecycle or retention rule (review 2026-11-10): records are kept until deleted, as the
 # plan's rules for users say; the worker applies a configured expiry if one is chosen.
@@ -17,21 +17,6 @@ resource "google_storage_bucket_iam_member" "gateway_creates_call_records" {
   bucket = google_storage_bucket.call_records.name
   role   = "roles/storage.objectCreator"
   member = "serviceAccount:${google_service_account.gateway.email}"
-}
-
-# Deploy targets only the gateway services; this bucket grant needs a manual apply.
-resource "google_project_iam_custom_role" "call_record_deletion" {
-  project     = var.project_id
-  role_id     = "geGatewayCallRecordDeletion"
-  title       = "GE gateway call record deletion"
-  permissions = ["storage.objects.list", "storage.objects.delete"]
-}
-
-resource "google_storage_bucket_iam_member" "worker_deletes_call_records" {
-  for_each = toset(var.call_record_subscriber_members)
-  bucket   = google_storage_bucket.call_records.name
-  role     = google_project_iam_custom_role.call_record_deletion.id
-  member   = each.value
 }
 
 data "google_storage_project_service_account" "gcs" {}
