@@ -9,8 +9,8 @@ import {
 import { fetchTrialFileDownload, fetchTrialFiles } from "@/data/trial-stream";
 import { cn } from "@/lib/utils";
 
-//: Review findings (2026-12-01, STA-67): unbounded fan-out over task-controlled
-//: steps; four bounds concurrency without serializing thousands of listings.
+//: A 1,025-step trial issues 2,050 listings; four bounds the fan-out without
+//: serializing them all.
 const STEP_LISTING_BATCH = 4;
 
 /**
@@ -109,7 +109,6 @@ export function FailureTrace({
                   withStdout.push(
                     ...verifierListings
                       .filter(({ listing }) =>
-                        /** A verifier directory is a candidate only with stdout. */
                         listing.files.some((file) =>
                           file.path.endsWith("/test-stdout.txt"),
                         ),

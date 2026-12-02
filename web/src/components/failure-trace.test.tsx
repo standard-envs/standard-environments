@@ -88,6 +88,83 @@ it("does not fall back to a step log after a server error", async () => {
   expect(trialStream.fetchTrialFiles).not.toHaveBeenCalled();
 });
 
+/** A unique log in a later batch is still found. */
+it("finds a verifier log after the first listing batch", async () => {
+  const file = {
+    filename: "verifier-test-stdout.txt",
+    blob: new Blob(["later step"]),
+  };
+  const steps = ["one", "two", "three", "four", "five"];
+  vi.mocked(client.fetchApiTrial).mockResolvedValue({
+    trial_name: TRIAL_FOLDER,
+  } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
+  vi.mocked(trialStream.fetchTrialFileDownload).mockImplementation(
+    /** Serve only the fifth step's log; the root call fails. */
+    async (_trialId, path) => {
+      if (path.endsWith("/five/verifier/test-stdout.txt")) return file;
+      throw new Error("Download failed with HTTP 404");
+    },
+  );
+  vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
+    /** Return the five-step tree with a stdout file only under five. */
+    async (_trialId, directory) => {
+      if (directory === `${TRIAL_FOLDER}/steps`) {
+        return {
+          files: [],
+          truncated: false,
+          directories: steps.map((step) => `${TRIAL_FOLDER}/steps/${step}`),
+        };
+      }
+      if (directory.endsWith("/verifier")) {
+        const hasStdout = directory.includes("/five/verifier");
+        return {
+          files: hasStdout
+            ? [
+                {
+                  path: `${directory}/test-stdout.txt`,
+                  mediaType: "text/plain",
+                  sizeBytes: 12,
+                  modifiedAt: null,
+                  previewable: true,
+                  downloadable: true,
+                },
+              ]
+            : [],
+          truncated: false,
+          directories: [],
+        };
+      }
+      return {
+        files: [],
+        truncated: false,
+        directories: [`${directory}/verifier`],
+      };
+    },
+  );
+  render(
+    <FailureTrace
+      stage="grader"
+      reason="verifier_not_scored"
+      message="the verifier refused"
+      trialId={TRIAL}
+      devUserId="dev-contributor"
+      canReadRunFolder
+    />,
+  );
+
+  await userEvent.click(
+    screen.getByRole("button", { name: "Download verifier log" }),
+  );
+
+  await waitFor(() =>
+    expect(trialStream.fetchTrialFileDownload).toHaveBeenLastCalledWith(
+      TRIAL,
+      `${TRIAL_FOLDER}/steps/five/verifier/test-stdout.txt`,
+    ),
+  );
+  expect(saveBlob).toHaveBeenCalledWith(file.filename, file.blob);
+});
+
 /** The traversal stops after two stdout logs, before later task-controlled steps. */
 it("stops listing steps after the second verifier log", async () => {
   const requested: string[] = [];
