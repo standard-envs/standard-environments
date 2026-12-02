@@ -88,18 +88,8 @@ class Model(Base):
 
 
 class Job(Base):
-    """A submission's Harbor result or metered spend awaiting result ingest.
-
-    Keyed by *our* `job_id`, not Harbor's. `JobSpec.job_id` is generated at
-    submit time and indexes our tables from the moment a job is queued -- before
-    Harbor has produced anything to have an id of. Harbor's own id is kept
-    beside it so a `result.json` found on disk can be traced back here.
-
-    The `n_*` counters and `cost_usd` are `JobStats` verbatim. Note what is
-    *not* here: `pass_at_k`. Harbor computes it (`utils/pass_at_k.py`) and it
-    lives in the payload; a column for it would invite someone to recompute it,
-    and the moment we do that our number and theirs start disagreeing (D11).
-    """
+    """Harbor results or pre-ingest spend keyed by the platform's `job_id`.
+    Harbor's own ID is retained, and `pass_at_k` stays in its payload."""
 
     __tablename__ = "jobs"
 

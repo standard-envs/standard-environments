@@ -58,6 +58,12 @@ def test_a_re_ingest_that_reads_less_keeps_the_stored_judge_spend() -> None:
     assert _judge_cost_values(_usage(2, 0.30), previous=0.50) == {
         "judge_cost_usd": 0.50
     }
+    assert _judge_cost_values(_usage(6, 0.70), previous=0.50) == {
+        "judge_cost_usd": 0.70
+    }
+    assert _judge_cost_values(_usage(2, 0.30), previous=None) == {
+        "judge_cost_usd": 0.30
+    }
 
 
 def test_recovery_only_excludes_jobs_with_ingested_results() -> None:
@@ -162,12 +168,6 @@ async def test_a_copied_harness_estimate_keeps_the_largest_gateway_reading(
         update.params["cost_measurement_source"]
         is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
     )
-    assert _judge_cost_values(_usage(6, 0.70), previous=0.50) == {
-        "judge_cost_usd": 0.70
-    }
-    assert _judge_cost_values(_usage(2, 0.30), previous=None) == {
-        "judge_cost_usd": 0.30
-    }
 
 
 @pytest.mark.parametrize(

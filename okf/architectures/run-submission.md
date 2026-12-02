@@ -1610,11 +1610,13 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   submit paths store no share, but the sum reads only jobs with a run-group execution
   row, which only `submit_task_job` and the three retry builders write.
   Terminalization can record gateway spend when a job's result is missing or
-  collection or ingest fails. It saves agent and judge costs separately and
-  keeps the higher value for each key if the job already has a spend row.
+  collection, ingest or pre-commit bookkeeping fails. It saves agent and judge
+  costs separately and keeps the higher value for each key if the job already
+  has a spend row.
   An agent cost taken from the meter is recorded as `model_gateway_snapshot`.
   Re-importing a recovered result uses that source to keep the metered amount
-  when Harbor repeats an equal estimated amount.
+  when Harbor repeats an equal estimated amount. A measured zero stays measured
+  when recovery has neither a fresh gateway reading nor trial cost values.
   A CheaperInference judge's calls therefore count against the ceiling on every lane,
   since the worker's terminal ingest records them; only a shared-key judge on a job with
   no recorded cost source stays out. `judge_cost_usd` also records a

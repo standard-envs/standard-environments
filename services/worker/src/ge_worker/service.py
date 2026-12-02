@@ -5066,6 +5066,7 @@ class JobService:
 
         gateway_usage: GatewayUsage | None = None
         judge_usage: GatewayUsage | None = None
+        pending_spend: tuple[GatewayUsage | None, GatewayUsage | None] | None = None
         output_dir: str | ManifestPath | None = None
         ingest_started = False
         try:
@@ -5128,6 +5129,7 @@ class JobService:
                 ),
             )
             await record_job_serving_providers(session, job.job_id, gateway_usage)
+            pending_spend = (gateway_usage, judge_usage)
         except FileNotFoundError as exc:
             if current.status is RunStatus.SUCCEEDED:
                 # The retry below rolls this session back, so the totals commit alone.
@@ -5181,6 +5183,7 @@ class JobService:
                     job,
                     f"gate bookkeeping failed: {type(exc).__name__}: {exc}",
                     cause=exc,
+                    missing_result_usage=pending_spend,
                 )
         if job.kind == GATE_KIND:
             try:
@@ -5201,6 +5204,7 @@ class JobService:
                     job,
                     f"Harbor checks bookkeeping failed: {type(exc).__name__}: {exc}",
                     cause=exc,
+                    missing_result_usage=pending_spend,
                 )
 
         if job.kind == TRIAL_ANALYZE_KIND:
@@ -5223,6 +5227,7 @@ class JobService:
                     job,
                     f"trial analysis bookkeeping failed: {type(exc).__name__}: {exc}",
                     cause=exc,
+                    missing_result_usage=pending_spend,
                 )
 
         # The gateway records the job's outcome, so a timeout 0 is promoted first.
@@ -5242,6 +5247,7 @@ class JobService:
                 job,
                 f"model usage reconciliation failed: {type(exc).__name__}: {exc}",
                 cause=exc,
+                missing_result_usage=pending_spend,
             )
 
         before_demotion = current
