@@ -1633,6 +1633,39 @@ def test_lnk007_ends_a_self_loop_reached_after_a_repeated_link(tmp_path, monkeyp
     assert len(_lnk007(report)) == 1
 
 
+def test_lnk007_judges_an_ignored_alias_behind_a_link_outside_the_repository(
+    tmp_path, tmp_path_factory, monkeypatch
+):
+    """An outside link into an ignored in-repository alias still judges the alias."""
+    outside = tmp_path_factory.mktemp("outside")
+    (tmp_path / "tracked.txt").write_text("x\n", encoding="utf-8")
+    (tmp_path / "ignored-alias").symlink_to("tracked.txt")
+    (outside / "link").symlink_to(tmp_path / "ignored-alias")
+    (tmp_path / "ext").symlink_to(outside / "link")
+    _ignoring(monkeypatch, "ignored-alias")
+    okf_dir = _concept(tmp_path, 'resource: "ext"\n')
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert len(_lnk007(report)) == 1
+
+
+def test_lnk007_ends_a_loop_of_links_outside_the_repository(
+    tmp_path, tmp_path_factory, monkeypatch
+):
+    """A loop of links outside the repository ends the walk without an LNK-007."""
+    outside = tmp_path_factory.mktemp("outside")
+    (outside / "a").symlink_to("b")
+    (outside / "b").symlink_to("a")
+    (tmp_path / "ext").symlink_to(outside / "a")
+    _ignoring(monkeypatch)
+    okf_dir = _concept(tmp_path, 'resource: "ext"\n')
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert _lnk007(report) == []
+
+
 def test_lnk007_follows_an_absolute_target_spelled_through_an_alias_of_the_root(
     tmp_path, monkeypatch
 ):
