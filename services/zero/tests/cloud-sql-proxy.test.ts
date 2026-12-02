@@ -80,19 +80,22 @@ function servesThroughPipelineProxy(source: string): boolean {
   return serves && !connectorProxy;
 }
 
-/** Whether launcher source tells the proxy it is shutting down before it stops the Zero children. */
+/** Whether launcher source quiets the proxy before it stops the Zero children, and closes it only after. */
 function quietsBeforeStoppingChildren(source: string): boolean {
   const tree = ts.createSourceFile('launcher.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   let quiet = -1;
   let children = -1;
+  let close = -1;
   /** Note where each call first appears. */
   function visit(node: ts.Node): void {
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'shuttingDown' && quiet < 0) quiet = node.getStart();
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'stopChildren' && children < 0) children = node.getStart();
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'close'
+      && ts.isIdentifier(node.expression.expression) && node.expression.expression.text === 'proxy' && close < 0) close = node.getStart();
     ts.forEachChild(node, visit);
   }
   visit(tree);
-  return quiet >= 0 && children >= 0 && quiet < children;
+  return quiet >= 0 && quiet < children && children < close;
 }
 
 test('a reset on a Zero connection ends only that connection and its Cloud SQL stream',
@@ -158,11 +161,12 @@ test('once shutdown starts, a reset is not reported and the other pairs stay ope
   await relays(second, upstreams[1]!);
 });
 
-test('the launcher tells the proxy it is shutting down before it stops the Zero children',
-  /** Check the launcher's call order and two out-of-order samples. */ () => {
+test('the launcher quiets the proxy before it stops the Zero children and closes it only after they exit',
+  /** Check the launcher's call order and three out-of-order samples. */ () => {
   assert.equal(quietsBeforeStoppingChildren(readFileSync(new URL('../src/launcher.ts', import.meta.url), 'utf8')), true);
   assert.equal(quietsBeforeStoppingChildren('await stopChildren(children); proxy?.shuttingDown();'), false);
   assert.equal(quietsBeforeStoppingChildren('await stopChildren(children); proxy?.close();'), false);
+  assert.equal(quietsBeforeStoppingChildren('proxy?.shuttingDown(); proxy?.close(); await stopChildren(children);'), false);
 });
 
 test('the connector wiring serves IAM streams on the socket the Zero children dial',
