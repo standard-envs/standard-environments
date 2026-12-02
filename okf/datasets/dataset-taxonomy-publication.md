@@ -552,12 +552,20 @@ per term over pairs. Once the stored pairs are built for the current taxonomy
 version, the pairs are the stored rows of unmarked publications, the live pairs of
 marked publications' `benchmark` members, and those of members this viewer may see
 whose visibility is not `benchmark`, found through the `tasks` visibility index. A
-`q` with `search_tasks=true`, and any request before that build, reads the pairs
-live from the members the viewer sees. One rule in `facet_pairs` makes the stored
-rows, the viewer's addition and the live pairs: an axis's assignments override the
-task's legacy label, and a non-blank legacy label maps to its registry key. Each
-axis applies the other axis's selection to the pair's other key, so domain and
-capability still match on the same task. Counts and visibility rules are unchanged.
+`q` with `search_tasks=true` and any request before that build read the pairs live
+from the members the viewer sees. Since 2026-12-02 (STA-261) that text path reads them
+from the task ids the catalog index returned, ordered by task id, instead of scanning
+every member of every publication the words reached; in the plan measured below each
+of those lookups is an index probe. On 2026-12-02 the shared catalog (17,792 tasks
+matched `health`, 348,052 memberships, 883,807 assignments) measured 691 ms of
+statement time before and 338 ms after, median of nine interleaved warm runs. Its
+counts were compared read-only on the same catalog against the previous statement for
+`health`, a domain filter, a capability filter and `database`, and are equal. One rule
+in `facet_pairs` makes the stored rows, the viewer's addition and the live pairs: an
+axis's assignments override the task's legacy label, and a non-blank legacy label maps
+to its registry key. Each axis applies the other axis's selection to the pair's other
+key, so domain and capability still match on the same task. Counts and visibility rules
+are unchanged.
 `tests/test_benchmark_facets.py` checked every viewer against the previous statement until
 STA-107 deleted it.
 
