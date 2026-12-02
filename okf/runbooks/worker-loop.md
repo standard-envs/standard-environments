@@ -567,7 +567,8 @@ A shared worker leaves this consumer to the control worker.
 
 The control worker serves `queue:credential-display` in the same `consumers` map.
 On startup, reconnect or a committed notice, it repairs due credential display rows
-and queries the earliest stored deadline. With no deadline, it waits for a notice
+and queries the earliest stored deadline. On startup it also repairs health that
+disagrees with the current support registry. With no deadline, it waits for a notice
 or shutdown. It backs off after failure and stops with the worker. The
 [vaulting note](../architectures/oidc-byok-vaulting.md) describes which writes
 change the stored display.

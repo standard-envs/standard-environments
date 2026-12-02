@@ -227,11 +227,12 @@ forms cap the label at the server's 120 characters, and the PATCH contract
 publishes `label` and `secret` as optional strings, not nullable ones.
 
 **Credential display health (STA-215).** Registration, rename, secret replacement,
-refresh, explicit revoke and the independent probe-refusal commit store display
+refresh, CLI expiry backfill, explicit revoke and probe refusal store display
 health, the reason when a credential cannot run, and its next actual state change.
 The control worker waits for the earliest indexed deadline or a committed change
-and repairs due rows on startup and reconnect. An older writer can change the
-credential's health inputs without updating the display generation. In that case
+and repairs due rows on startup and reconnect. At startup it also reconciles
+affected rows with the current provider and kind registry. An older writer can
+change a health input without updating the display generation. In that case
 the database clears the stale answer, sets its deadline to now and notifies the
 worker at commit. The worker locks each due row and checks its latest metadata
 before writing. A valid dated credential starts warning 24 hours before expiry.

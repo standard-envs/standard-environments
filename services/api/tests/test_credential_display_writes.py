@@ -235,3 +235,45 @@ async def test_rename_recomputes_health_and_next_transition(
     assert row.display_generation != original_generation
     session.refresh.assert_awaited_once_with(row, with_for_update=True)
     session.flush.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_reimport_backfills_expiry_and_display_in_the_same_write(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ge_api.services import credential_import as importer
+    from ge_api.services.credentials import CredentialConflict
+
+    row = credential_row()
+    row.kind = CredentialKind.OAUTH_SUBSCRIPTION
+    row.expires_at = None
+    row.display_health = "unknown"
+    row.display_next_at = None
+    expiry = datetime.now(UTC) + timedelta(days=3)
+    candidate = importer.Discovered(
+        provider=row.provider,
+        kind=row.kind,
+        label=row.label,
+        secret="synthetic-sign-in",
+        source="synthetic",
+        expires_at=expiry,
+    )
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = row
+    monkeypatch.setattr(importer, "discover", lambda **_: [candidate])
+    monkeypatch.setattr(
+        importer, "register_credential", AsyncMock(side_effect=CredentialConflict())
+    )
+    monkeypatch.setattr(
+        importer, "mark_expiring_sessions", AsyncMock(return_value=False)
+    )
+
+    report = await importer.import_credentials(
+        session, AsyncMock(), user_id="owner", salt="test-salt"
+    )
+
+    assert report.outcomes[0].status == "already-present"
+    assert row.expires_at == expiry
+    assert row.display_health == "valid"
+    assert row.display_next_at == expiry - timedelta(days=1)
+    assert "FOR UPDATE" in str(session.scalar.await_args.args[0])

@@ -19,15 +19,43 @@ from ge_api.services.ask_consumer import (
 )
 from ge_api.services.credentials import store_credential_display
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
+from ge_core.models.credential import (
+    CredentialHealth,
+    CredentialProvider,
+    usable_kinds_for,
+)
 
 logger = logging.getLogger(__name__)
 
 CREDENTIAL_DISPLAY_SUBJECT = "queue:credential-display"
 
 
-async def advance_credential_displays(session: AsyncSession, *, now: datetime) -> None:
-    """Repair rows due at this snapshot, locking and committing each row separately."""
+def _support_changed(now: datetime) -> sa.ColumnElement[bool]:
+    """Find stored answers that disagree with the running support registry."""
+    supported = sa.tuple_(UserCredential.provider, UserCredential.kind).in_(
+        [
+            (provider, kind)
+            for provider in CredentialProvider
+            for kind in usable_kinds_for(provider)
+        ]
+    )
+    was_supported = UserCredential.display_health != CredentialHealth.UNSUPPORTED
+    # Revocation and expiry take precedence over support in health_of.
+    return sa.and_(
+        UserCredential.display_health.is_not(None),
+        UserCredential.revoked_at.is_(None),
+        sa.or_(UserCredential.expires_at.is_(None), UserCredential.expires_at > now),
+        was_supported != supported,
+    )
+
+
+async def advance_credential_displays(
+    session: AsyncSession, *, now: datetime, reconcile_support: bool = False
+) -> None:
+    """Repair due rows and, on startup, answers affected by a support change."""
     due = UserCredential.display_next_at <= now
+    if reconcile_support:
+        due = sa.or_(due, _support_changed(now))
     credential_ids = await session.scalars(
         sa.select(UserCredential.credential_id)
         .where(due)
@@ -73,6 +101,7 @@ async def credential_display_deadlines(
 ) -> None:
     """Recover due rows on start or reconnect, then wait for one deadline or wake."""
     backoff = FIRST_BACKOFF_SECONDS
+    reconcile_support = True
     with worker_wakes.subscription([CREDENTIAL_DISPLAY_SUBJECT]) as changed:
         while not stop.is_set():
             changed.clear()
@@ -81,8 +110,11 @@ async def credential_display_deadlines(
                 try:
                     async with factory() as session:
                         await advance_credential_displays(
-                            session, now=await database_now(session)
+                            session,
+                            now=await database_now(session),
+                            reconcile_support=reconcile_support,
                         )
+                        reconcile_support = False
                         delay = await _next_delay(session)
                     backoff = FIRST_BACKOFF_SECONDS
                 except Exception:  # noqa: BLE001 -- an uncommitted display remains due

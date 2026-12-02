@@ -164,3 +164,55 @@ async def test_worker_reopens_storage_on_notice_and_waits_without_idle_reads(
     assert "clock_timestamp()" in str(statement)
     assert "ORDER BY user_credentials.display_next_at" in str(statement)
     assert session.__aenter__.await_count == 3
+
+
+@pytest.mark.anyio
+async def test_worker_start_repairs_health_after_support_registry_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    credential = dated_key()
+    credential.expires_at = None
+    credential.display_health = "unsupported"
+    credential.display_unusable_reason = "missing verified mapping"
+    credential.display_next_at = None
+
+    async def matching_ids(statement):
+        """Only a support match can select this row because it has no deadline."""
+        return (
+            [credential.credential_id]
+            if "user_credentials.provider" in str(statement)
+            else []
+        )
+
+    async def row_or_deadline(statement):
+        return credential if "FOR UPDATE" in str(statement) else None
+
+    session = AsyncMock()
+    session.__aenter__.return_value = session
+    session.execute.return_value = Mock(scalar_one=Mock(return_value=WARNING))
+    session.scalars.side_effect = matching_ids
+    session.scalar.side_effect = row_or_deadline
+    wakes = WorkerWakes()
+    wakes.resync()
+    monkeypatch.setattr(displays, "worker_wakes", wakes)
+    stop = asyncio.Event()
+    waits = 0
+
+    async def wait(changed: asyncio.Event, _stop: asyncio.Event, delay: float | None):
+        nonlocal waits
+        assert delay is None
+        waits += 1
+        if waits == 1:
+            wakes.receive(None, 0, "ge_live_changes", "queue:credential-display")
+            assert changed.is_set()
+        else:
+            stop.set()
+
+    monkeypatch.setattr(displays, "wait_for_change", wait)
+
+    await displays.credential_display_deadlines(lambda: session, stop)
+
+    assert credential.display_health == "unknown"
+    assert credential.display_unusable_reason is None
+    assert credential.display_next_at is None
+    session.commit.assert_awaited_once()

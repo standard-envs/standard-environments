@@ -59,7 +59,11 @@ from ge_api.services.credential_files import (
 )
 from ge_api.services.credential_files import CODEX_AUTH_FILE as CODEX_AUTH_FILE
 from ge_api.services.credential_files import CODEX_KEY_FILE as CODEX_KEY_FILE
-from ge_api.services.credentials import CredentialConflict, register_credential
+from ge_api.services.credentials import (
+    CredentialConflict,
+    register_credential,
+    store_credential_display,
+)
 from ge_api.services.task_qa_expiry import mark_expiring_sessions
 from ge_core.credentials.oauth_refresh import codex_auth_expiry
 from ge_core.models.credential import (
@@ -408,17 +412,23 @@ async def _backfill_expiry(
     """
     if candidate.expires_at is None:
         return False
+    # Registration left the registry lock held. Lock the credential as well
+    # because a rejected probe can revoke it without the registry lock.
     existing = await session.scalar(
-        sa.select(UserCredential).where(
+        sa.select(UserCredential)
+        .where(
             UserCredential.user_id == user_id,
             UserCredential.provider == candidate.provider,
             UserCredential.fingerprint == fingerprint(candidate.secret, salt=salt),
             UserCredential.revoked_at.is_(None),
         )
+        .execution_options(populate_existing=True)
+        .with_for_update()
     )
     if existing is None or existing.expires_at is not None:
         return False
     existing.expires_at = candidate.expires_at
+    store_credential_display(existing)
     await session.flush()
     # A live conversation on this sign-in waits with no deadline, so a wake has it read
     # this expiry; the CLI sets no waker, so there the reconcile's nudge brings it.
