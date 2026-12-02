@@ -206,7 +206,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /
 RUN pip install --no-cache-dir --no-deps {" ".join(locked(b["world"]["packages"]))}
 COPY {sidecar.SOURCE.name} {LAYOUT}/{sidecar.SOURCE.name}
 {copies}
-HEALTHCHECK --interval={b["healthcheck"]["interval_sec"]}s --retries={b["healthcheck"]["retries"]} CMD test -f {sidecar.TRUST / authority.AUTHORITY}
 CMD ["python", "{_in_layout(WORLD / "sidecar.py")}", "serve", "--case", "{slug}"]
 """
 
@@ -233,6 +232,8 @@ def main_dockerfile(b: dict[str, Any]) -> str:
 # nothing of the case. Trying a change to those steps means moving the pin to an image built from it.
 FROM {b["images"]["plugin_run"]}
 USER 0:0
+# inotify-tools at Debian's current version, as git is in the sidecar image: a pin leaves the archive at its next update.
+RUN apt-get update && apt-get install -y --no-install-recommends inotify-tools && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --uid {a["uid"]} --shell /bin/bash {a["user"]}
 COPY replay {drivers}
 COPY settings.json {r["settings"]}
@@ -252,13 +253,41 @@ def _driver(b: dict[str, Any], name: str) -> str:
 
 
 def start_sh(b: dict[str, Any]) -> str:
-    """`main`'s entrypoint, as root before any agent exists; a failed step ends the container."""
+    """`main`'s entrypoint, as root before any agent exists; it waits for the sidecar's rename, then a failed step
+    ends the container."""
     a = b["agent"]
+    trust, name = sidecar.TRUST, authority.AUTHORITY
     return f"""#!/bin/sh
 # harbor-canary GUID {b["canary"]}
 # Trust the world, run the opening driver, hand the agent its HOME, then say `main` is ready.
 set -eu
-cp {sidecar.TRUST / authority.AUTHORITY} /usr/local/share/ca-certificates/world-authority.crt
+trust={trust}
+name={name}
+# The certificate lands by a rename in this directory. Arm the watch, then take the file if it is already there.
+timeout {b["ready_timeout_sec"]} sh -c '
+  set -eu
+  out=$(mktemp -u)
+  err=$(mktemp -u)
+  mkfifo "$out" "$err"
+  inotifywait -m -e create -e moved_to --format %f "$1" >"$out" 2>"$err" &
+  pid=$!
+  exec 4<"$out" 3<"$err"
+  while IFS= read -r line <&3; do
+    case $line in
+      *"Watches established."*) break ;;
+    esac
+  done
+  if [ ! -f "$1/$2" ]; then
+    while IFS= read -r line <&4; do
+      [ "$line" = "$2" ] && break
+    done
+  fi
+  kill "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  rm -f "$out" "$err"
+  test -f "$1/$2"
+' sh "$trust" "$name"
+cp "$trust/$name" /usr/local/share/ca-certificates/world-authority.crt
 update-ca-certificates
 {_driver(b, "opening.py")}
 chown -R {a["user"]}:{a["user"]} {a["home"]}
@@ -274,17 +303,14 @@ def settings(b: dict[str, Any], case: dict[str, Any], slug: str) -> Replay:
 
 
 def compose(b: dict[str, Any]) -> str:
-    """`main` waits for the sidecar, which answers under every host its fakes serve; both volumes are the trial's own."""
+    """`main` mounts the sidecar's volumes read-only and reaches it by alias; start.sh waits for the certificate."""
     aliases = "\n".join(f"          - {host}" for host in world.hosts())
     trust, keys = sidecar.TRUST, sidecar.KEYS
     return f"""# harbor-canary GUID {b["canary"]}
-# `main` mounts the world's authority and the job's key read-only. The platform allows named volumes without options;
-# Harbor gives each trial its own Compose project, so no run sees another's volumes.
+# `main` mounts the world's authority and the job's key read-only, and waits for the certificate in start.sh.
+# Named volumes have no options, as the platform requires; each trial is its own Compose project.
 services:
   main:
-    depends_on:
-      {SERVICE}:
-        condition: service_healthy
     volumes:
       - {trust.name}:{trust}:ro
       - {keys.name}:{keys}:ro
