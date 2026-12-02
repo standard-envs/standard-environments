@@ -12,7 +12,7 @@ tags:
 timestamp: "2026-10-03T03:46:52Z"
 status: stable
 sources:
-  - ".notes/planning/task-store-architecture.md"
+  - "okf/adrs/adr-0002-content-addressed-task-store.md"
 verified:
   by: "claude/fold-docs-into-okf"
   at: "2026-10-03T18:32:42Z"
@@ -30,7 +30,7 @@ implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
   - "okf/adrs/adr-0002-content-addressed-task-store.md"
 supersedes:
-  - ".notes/planning/task-store-architecture.md"
+  - "okf/adrs/adr-0002-content-addressed-task-store.md"
 covers:
   - "services/api/src/ge_api/services/harbor_dataset_import_sparse.py"
   # Deleted with docs/ (2026-10-03); kept so a change at this path still maps here.

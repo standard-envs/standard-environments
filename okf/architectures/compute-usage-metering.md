@@ -6,11 +6,6 @@ resource: "packages/ge-core/src/ge_core/metering/payer.py"
 status: draft
 tags: [architecture, billing, compute-usage, gcp-batch, cloud-run]
 sources:
-  - ".notes/plans/2026-10-17-1820-feat-compute-usage-metering-plan.md"
-  - ".notes/plans/probes/2026-10-17-usage-billing/2026-10-18-cost-class-lines.txt"
-  - ".notes/plans/probes/2026-10-17-usage-billing/2026-10-18-sku-units-by-region.txt"
-  - ".notes/plans/probes/2026-10-17-usage-billing/2026-10-18-partition-vs-export-time.txt"
-  - ".notes/plans/probes/2026-10-17-usage-billing/2026-10-18-invoice-total-2026-09.txt"
   - "okf/architectures/lane-contract.md"
   - "okf/architectures/gcp-control-plane.md"
 depends_on: []

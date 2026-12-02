@@ -43,7 +43,6 @@ sources:
   - "services/api/src/ge_api/settings.py"
   - "services/api/migrations/versions/20260924_0100_taxonomy_rollout_operation.py"
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
-  - ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md"
 verified:
   - by: "claude/ge-analyze-trial"
     at: "2026-10-12T13:20:00Z"

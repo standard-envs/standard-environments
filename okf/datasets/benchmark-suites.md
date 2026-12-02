@@ -13,8 +13,6 @@ timestamp: "2026-08-29T12:00:00Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/harbor_dataset_import.py"
-  - ".notes/planning/DATASET_HARBOR_INVENTORY_ANSWERS.md"
-  - ".notes/planning/dataset_inventory.jsonl"
 verified:
   by: "claude-opus-5-5"
   at: "2026-10-03T09:38:51Z"
@@ -28,8 +26,7 @@ related:
   - "okf/architectures/harbor-harness-matrix.md"
 depends_on: []
 implements: []
-supersedes:
-  - ".notes/planning/DATASET_HARBOR_INVENTORY_ANSWERS.md"
+supersedes: []
 ---
 
 # Supported Benchmark Suites and Corpus Inventory

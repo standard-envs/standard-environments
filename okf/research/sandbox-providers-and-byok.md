@@ -12,8 +12,7 @@ tags:
   - harbor-environments
 timestamp: "2026-09-09T21:45:41Z"
 status: stable
-sources:
-  - ".notes/Research/sandbox-providers-and-byok.md"
+sources: []
 verified:
   by: "claude/lane-233b-gateway"
   at: "2026-09-09T21:45:41Z"
@@ -26,8 +25,7 @@ related:
 depends_on:
   - "okf/adrs/adr-0004-two-vm-isolated-execution.md"
 implements: []
-supersedes:
-  - ".notes/Research/sandbox-providers-and-byok.md"
+supersedes: []
 ---
 
 # Research: Sandbox Providers, BYOK Vaulting, and Execution Topologies

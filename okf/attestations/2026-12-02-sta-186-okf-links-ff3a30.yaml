@@ -1,0 +1,14 @@
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-186-okf-links"
+  at: "2026-12-02T02:36:22.711202Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because temporal-orchestration.md changed its sources list (STA-186). Searched this note for temporal-orchestration, sandbox-providers and .notes/: one frontmatter resource line names temporal-orchestration, nothing else. Not re-read against the change; note text not edited."
+  details: "No text change. Its dependency temporal-orchestration.md dropped a .notes/ source and gained okf/research/sandbox-providers-and-byok.md."
+- note: "okf/research/local-model-server-facts.md"
+  by: "claude/sta-186-okf-links"
+  at: "2026-12-02T02:36:24.072014Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because ticket-144-local-endpoint-hf-probes.md changed its sources and supersedes lists (STA-186). Searched this note for ticket-144 and .notes/: one frontmatter related entry and prose mentions of the ticket-144 lane, no changed link field. Not re-read against the change; note text not edited."
+  details: "No text change. Its dependency ticket-144-local-endpoint-hf-probes.md dropped .notes/ entries from sources and supersedes."

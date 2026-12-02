@@ -13,7 +13,7 @@ tags:
 timestamp: "2026-10-07T13:56:00Z"
 status: stable
 sources:
-  - ".notes/Research/sandbox-providers-and-byok.md"
+  - "okf/research/sandbox-providers-and-byok.md"
   - "web/src/lib/credential-catalog.ts"
 verified:
   by: "claude/hf-compute-credential"

@@ -38,7 +38,7 @@ related:
 depends_on: []
 implements: []
 supersedes:
-  - ".notes/Research/ticket-143-metadata-capture-design.md"
+  - "okf/research/ticket-143-metadata-capture.md"
 ---
 
 # Schema: RewardKit Verifier Output Files (no CTRF report)

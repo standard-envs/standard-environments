@@ -11,8 +11,7 @@ tags:
   - ssrf-security
 timestamp: "2026-08-29T12:00:00Z"
 status: stable
-sources:
-  - ".notes/Research/ticket-144-local-endpoint-hf-probe-matrix.md"
+sources: []
 verified:
   by: "tool:ge-okf-validator"
   at: "2026-08-29T12:00:00Z"
@@ -27,8 +26,7 @@ related:
   - "okf/research/local-model-server-facts.md"
 depends_on: []
 implements: []
-supersedes:
-  - ".notes/Research/ticket-144-local-endpoint-hf-probe-matrix.md"
+supersedes: []
 ---
 
 # Research: Local Model Endpoints and Hugging Face Probes

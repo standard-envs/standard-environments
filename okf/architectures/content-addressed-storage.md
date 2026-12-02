@@ -15,8 +15,7 @@ tags:
 timestamp: "2026-10-12T09:31:16Z"
 status: stable
 sources:
-  - ".notes/planning/task-store-architecture.md"
-  - ".notes/planning/gcs.md"
+  - "okf/adrs/adr-0002-content-addressed-task-store.md"
 verified:
   by: "claude/upload-sessions"
   at: "2026-10-12T09:31:30Z"
@@ -33,7 +32,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0002-content-addressed-task-store.md"
 supersedes:
-  - ".notes/planning/task-store-architecture.md"
+  - "okf/adrs/adr-0002-content-addressed-task-store.md"
 ---
 
 # Content-Addressed Storage Architecture

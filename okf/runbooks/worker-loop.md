@@ -13,8 +13,6 @@ timestamp: "2026-10-12T11:52:40.731656+00:00"
 status: stable
 sources:
   - resource: "services/api/migrations/versions/20261127_score_cost_authority.py"
-  - ".notes/runbooks/worker-loop.md"
-  - ".notes/running/note.md"
   - "okf/architectures/run-submission.md"
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
   - resource: "packages/ge-core/src/ge_core/runner_build_events.py"
@@ -147,8 +145,7 @@ depends_on:
   - "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
 implements:
   - "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
-supersedes:
-  - ".notes/runbooks/worker-loop.md"
+supersedes: []
 covers:
   - "packages/ge-core/src/ge_core/harbor/image_build.py"
   - "packages/ge-core/src/ge_core/adapters/local_runner.py"
