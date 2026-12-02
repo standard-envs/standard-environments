@@ -4536,7 +4536,7 @@ describe("invalidation", () => {
           "u1",
         );
         // The task page's Runs section, mounted beside the workspace it refreshes.
-        useTaskRuns("22222222-2222-4222-8222-222222222222", fixtures.task.digest, "u1", true);
+        useTaskRuns({ ...fixtures.task, id: "22222222-2222-4222-8222-222222222222" }, "u1", true);
         return workspace;
       },
       { wrapper: Wrapper },

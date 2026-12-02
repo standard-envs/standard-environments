@@ -1,0 +1,70 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:07:56.190677Z"
+  kind: reread
+  status: pass
+  method: "Read the task Runs and seed-guide passages against fetchTaskRuns, the two existing list routes and the three paging, totals and corpus regressions. The rest of each note was not re-read."
+  details: "The task page reads the complete visible trial history and joins bundled entries to the visibility-filtered task version history."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:07:56.190677Z"
+  kind: reread
+  status: pass
+  method: "Read the task Runs and seed-guide passages against fetchTaskRuns, the two existing list routes and the three paging, totals and corpus regressions. The rest of each note was not re-read."
+  details: "The task page reads the complete visible trial history and joins bundled entries to the visibility-filtered task version history."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:07:56.190677Z"
+  kind: reread
+  status: pass
+  method: "Read the task Runs and seed-guide passages against fetchTaskRuns, the two existing list routes and the three paging, totals and corpus regressions. The rest of each note was not re-read."
+  details: "The task page reads the complete visible trial history and joins bundled entries to the visibility-filtered task version history."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:07:58.018047Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for fetchTaskRuns, the task Runs section, all_versions, the version list route and bundled corpus. Checked the outcome and analysis passages that name the task page. No matched passage describes the paging or version join that changed. The notes were not read in full."
+  details: "The task page changes which visible rows it fetches. Existing trial outcomes, analysis controls and other reads keep their contracts."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:07:58.018047Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for fetchTaskRuns, the task Runs section, all_versions, the version list route and bundled corpus. Checked the outcome and analysis passages that name the task page. No matched passage describes the paging or version join that changed. The notes were not read in full."
+  details: "The task page changes which visible rows it fetches. Existing trial outcomes, analysis controls and other reads keep their contracts."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:07:58.018047Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for fetchTaskRuns, the task Runs section, all_versions, the version list route and bundled corpus. Checked the outcome and analysis passages that name the task page. No matched passage describes the paging or version join that changed. The notes were not read in full."
+  details: "The task page changes which visible rows it fetches. Existing trial outcomes, analysis controls and other reads keep their contracts."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:07:58.018047Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for fetchTaskRuns, the task Runs section, all_versions, the version list route and bundled corpus. Checked the outcome and analysis passages that name the task page. No matched passage describes the paging or version join that changed. The notes were not read in full."
+  details: "The task page changes which visible rows it fetches. Existing trial outcomes, analysis controls and other reads keep their contracts."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:07:58.018047Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for fetchTaskRuns, the task Runs section, all_versions, the version list route and bundled corpus. Checked the outcome and analysis passages that name the task page. No matched passage describes the paging or version join that changed. The notes were not read in full."
+  details: "The task page changes which visible rows it fetches. Existing trial outcomes, analysis controls and other reads keep their contracts."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:07:58.018047Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for fetchTaskRuns, the task Runs section, all_versions, the version list route and bundled corpus. Checked the outcome and analysis passages that name the task page. No matched passage describes the paging or version join that changed. The notes were not read in full."
+  details: "The task page changes which visible rows it fetches. Existing trial outcomes, analysis controls and other reads keep their contracts."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:07:58.018047Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for fetchTaskRuns, the task Runs section, all_versions, the version list route and bundled corpus. Checked the outcome and analysis passages that name the task page. No matched passage describes the paging or version join that changed. The notes were not read in full."
+  details: "The task page changes which visible rows it fetches. Existing trial outcomes, analysis controls and other reads keep their contracts."

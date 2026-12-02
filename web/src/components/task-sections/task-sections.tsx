@@ -362,7 +362,7 @@ function statusLabel(status: GateCheck["status"]) {
 
 /** The runs of this task across its versions that the viewer may read, with outcome, cost and trace links. */
 export function TaskRunsSection({ task, devUserId }: { task: Task; devUserId: string }) {
-  const runs = useTaskRuns(task.id, task.digest, devUserId, true);
+  const runs = useTaskRuns(task, devUserId, true);
   return <div className={styles.root}><RunsWorkspace runs={runs} devUserId={devUserId} /></div>;
 }
 

@@ -153,7 +153,10 @@ it("reads the bundle manifest and the runs only once their sections come near", 
   scrollNear("Runs");
   await screen.findByText("No visible runs");
   expect(datasetApi.fetchTaskRuns).toHaveBeenCalledTimes(1);
-  expect(datasetApi.fetchTaskRuns).toHaveBeenCalledWith(TASK_ID, DIGEST, expect.anything());
+  expect(datasetApi.fetchTaskRuns).toHaveBeenCalledWith(
+    expect.objectContaining({ id: TASK_ID, org: TASK.org, name: TASK.name }),
+    expect.anything(),
+  );
 });
 
 it("opens at a cited file in the Files section from ?view=files&file=", async () => {

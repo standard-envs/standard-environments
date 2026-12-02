@@ -27,6 +27,7 @@ import type {
   CredentialKind,
   CredentialProvider,
   ForkOrigin,
+  Task,
   TaskProvenance,
   TaskState,
 } from "@/contracts";
@@ -1709,70 +1710,93 @@ function byAgent(a: TaskRun, b: TaskRun) {
   return a.agent.localeCompare(b.agent);
 }
 
-/** Reads one API-only page for manual sharing selection. */
-export function fetchTaskRuns(
-  taskId: string,
-  taskDigest: string | null,
-  signal: AbortSignal | undefined,
-  page: { offset: number },
-): Promise<TaskRunsPage>;
-/** Preserves the existing corpus merge for callers without explicit pagination. */
-export function fetchTaskRuns(
-  taskId: string,
-  taskDigest: string | null,
+const TASK_RUN_PAGE_SIZE = 50;
+
+interface TaskRunReadPage<Item> {
+  readonly items: readonly Item[];
+  readonly total: number;
+  readonly limit: number;
+  readonly offset: number;
+}
+
+/** Reads and validates one window of trials or task versions. */
+async function readTaskRunPage<Item>(
+  path: string,
+  schema: z.ZodType<TaskRunReadPage<Item>>,
+  offset: number,
   signal?: AbortSignal,
-): Promise<TaskRuns>;
-/** Reads validated visible runs, keeping default corpus callers unchanged. */
-export async function fetchTaskRuns(
-  taskId: string,
-  taskDigest: string | null,
+): Promise<TaskRunReadPage<Item>> {
+  const separator = path.includes("?") ? "&" : "?";
+  const page = schema.parse(await datasetJson(
+    `${path}${separator}limit=${TASK_RUN_PAGE_SIZE}&offset=${offset}`,
+    signal,
+  ));
+  if (page.offset !== offset || page.limit > TASK_RUN_PAGE_SIZE || page.items.length > page.limit) {
+    throw new Error("Invalid task runs page");
+  }
+  return page;
+}
+
+/** Walks the visible rows in each successive window of the read. */
+async function readAllTaskRunPages<Item>(
+  path: string,
+  schema: z.ZodType<TaskRunReadPage<Item>>,
   signal?: AbortSignal,
-  page?: { offset: number },
-): Promise<TaskRuns | TaskRunsPage> {
-  const offset = page ? z.number().int().nonnegative().parse(page.offset) : 0;
-  // The task page reads every version of the task; the paged sharing read stays on one.
-  const family = page ? "" : "&all_versions=true";
-  // One page of 50, as this read always was: a family past 50 shows its newest 50.
-  const wire = trialPageWireSchema.parse(
-    await datasetJson(
-      `/trials?task_id=${encodeURIComponent(taskId)}${family}&limit=50&offset=${offset}`,
-      signal,
-    ),
-  );
-  if (
-    page &&
-    (wire.offset !== offset ||
-      wire.limit > 50 ||
-      wire.items.length > wire.limit ||
-      wire.items.some((trial) => trial.task_id !== taskId))
-  ) {
-    throw new Error("Invalid task trial page");
+): Promise<Item[]> {
+  const items: Item[] = [];
+  for (;;) {
+    signal?.throwIfAborted();
+    const page = await readTaskRunPage(path, schema, items.length, signal);
+    items.push(...page.items);
+    if (page.items.length === 0 || items.length >= page.total) return items;
   }
-  // Review findings declined (PR 3053 r3, r6): a bundled run joins by the ids and digests of the requested task and
-  // of the rows this read returned. A version with no API row here matches no bundled run; learning the family's
-  // other ids would take a second read.
-  const taskIds = new Set([taskId, ...wire.items.map((trial) => trial.task_id)]);
-  const digests = new Set([taskDigest, ...wire.items.map((trial) => trial.task_digest)]);
-  // Task ids and digests never collide, so one map gives a corpus run its version by either. A run no row names
-  // has no known version and no chip (review finding declined, PR 3053 r6): seeding it from the viewed task's version
-  // would mislabel a returned fork, whose family version is the one its return recorded.
-  const versions = new Map<string, number | null>();
-  for (const trial of wire.items) {
-    for (const key of [trial.task_id, trial.task_digest]) {
-      if (key !== null && !versions.has(key)) versions.set(key, trial.task_version);
-    }
+}
+
+/** Maps one API trial to the rows shared by the task page and sharing picker. */
+function taskRunFromTrial(trial: z.infer<typeof trialWireSchema>): TaskRun {
+  return {
+    trialId: trial.trial_id,
+    agent: trial.agent_name,
+    model: trial.model_name,
+    taskVersion: trial.task_version,
+    reward: trial.reward,
+    rewardDimension: trial.reward_dimension,
+    solved: trial.solved,
+    humanPreference: humanPreferenceFromWire(trial.human_preference),
+    jobId: trial.job_id,
+    submittedBy: trial.submitted_by,
+    stepCount: null,
+    toolCallCount: null,
+    durationMs: millisBetween(trial.started_at, trial.finished_at),
+    retainedMetrics: trial.retained_metrics,
+    costUsd: trial.cost_usd,
+    exceptionType: trial.exception_type,
+    attemptOutcome: trial.attempt_outcome ?? null,
+    attemptFailure: trial.attempt_failure ?? null,
+    leaderboardUnrecorded: trial.leaderboard_unrecorded,
+    startedAt: trial.started_at,
+    finishedAt: trial.finished_at,
+    source: "api",
+    canAnalyze: trial.can_analyze,
+    href: `/trials/${trial.trial_id}`,
+  };
+}
+
+/** Joins bundled trials to readable versions, including versions with no API trials. */
+function taskCorpusRuns(versions: readonly z.infer<typeof taskReadWireSchema>[]): TaskRun[] {
+  const labels = new Map<string, number>();
+  for (const version of versions) {
+    labels.set(version.task_id, version.version);
+    labels.set(version.digest, version.version);
   }
-  const corpus: TaskRun[] = (page ? [] : listCorpusTrials())
-    .filter(
-      (entry) =>
-        (entry.taskId !== null && taskIds.has(entry.taskId)) ||
-        (entry.taskDigest !== null && digests.has(entry.taskDigest)),
-    )
-    .map((entry) => ({
+  return listCorpusTrials().flatMap((entry): TaskRun[] => {
+    const taskVersion = labels.get(entry.taskId ?? "") ?? labels.get(entry.taskDigest ?? "");
+    if (taskVersion === undefined) return [];
+    return [{
       trialId: entry.id,
       agent: entry.agent,
       model: entry.model,
-      taskVersion: versions.get(entry.taskId ?? "") ?? versions.get(entry.taskDigest ?? "") ?? null,
+      taskVersion,
       reward: entry.reward,
       stepCount: entry.stepCount,
       toolCallCount: entry.toolCallCount,
@@ -1783,45 +1807,61 @@ export async function fetchTaskRuns(
       attemptFailure: null,
       startedAt: entry.startedAt,
       finishedAt: entry.finishedAt,
-      source: "corpus" as const,
+      source: "corpus",
       canAnalyze: false,
       href: `/bench/${entry.id}`,
-    }));
+    }];
+  });
+}
 
+type TaskRunFamily = Pick<Task, "id" | "org" | "name">;
+type SharingTaskRunArgs = [
+  taskId: string,
+  taskDigest: string | null,
+  signal: AbortSignal | undefined,
+  page: { offset: number },
+];
+
+/** Reads one exact-version API page for manual sharing selection. */
+export function fetchTaskRuns(...args: SharingTaskRunArgs): Promise<TaskRunsPage>;
+/** Reads the visible history of every version for the task page. */
+export function fetchTaskRuns(task: TaskRunFamily, signal?: AbortSignal): Promise<TaskRuns>;
+/** Reads either the complete family history or one exact-version sharing page. */
+export async function fetchTaskRuns(
+  ...args: SharingTaskRunArgs | [task: TaskRunFamily, signal?: AbortSignal]
+): Promise<TaskRuns | TaskRunsPage> {
+  if (args.length === 4) {
+    const [taskId, , signal, { offset }] = args;
+    const wire = await readTaskRunPage(
+      `/trials?task_id=${encodeURIComponent(taskId)}`,
+      trialPageWireSchema,
+      z.number().int().nonnegative().parse(offset),
+      signal,
+    );
+    if (wire.items.some((trial) => trial.task_id !== taskId)) throw new Error("Invalid task trial page");
+    return { ...wire, items: wire.items.map(taskRunFromTrial).sort(byAgent) };
+  }
+
+  const [task, signal] = args;
+  const trials = await readAllTaskRunPages(
+    `/trials?task_id=${encodeURIComponent(task.id)}&all_versions=true`,
+    trialPageWireSchema,
+    signal,
+  );
+  const versions = await readAllTaskRunPages(
+    `/tasks/${encodeURIComponent(task.org)}/${encodeURIComponent(task.name)}/versions`,
+    taskPageWireSchema,
+    signal,
+  );
+  const corpus = taskCorpusRuns(versions);
   const seen = new Set(corpus.map((run) => run.trialId));
-  const api: TaskRun[] = wire.items
-    .filter((trial) => !seen.has(trial.trial_id))
-    .map((trial) => ({
-      trialId: trial.trial_id,
-      agent: trial.agent_name,
-      model: trial.model_name,
-      taskVersion: trial.task_version,
-      reward: trial.reward,
-      rewardDimension: trial.reward_dimension,
-      solved: trial.solved,
-      humanPreference: humanPreferenceFromWire(trial.human_preference),
-      jobId: trial.job_id,
-      submittedBy: trial.submitted_by,
-      stepCount: null,
-      toolCallCount: null,
-      durationMs: millisBetween(trial.started_at, trial.finished_at),
-      retainedMetrics: trial.retained_metrics,
-    costUsd: trial.cost_usd,
-      exceptionType: trial.exception_type,
-      attemptOutcome: trial.attempt_outcome ?? null,
-      attemptFailure: trial.attempt_failure ?? null,
-      leaderboardUnrecorded: trial.leaderboard_unrecorded,
-      startedAt: trial.started_at,
-      finishedAt: trial.finished_at,
-      source: "api" as const,
-      canAnalyze: trial.can_analyze,
-      href: `/trials/${trial.trial_id}`,
-    }));
-
-  const items = [...corpus, ...api].sort(page ? byAgent : newestFirst);
-  return page
-    ? { items, total: wire.total, limit: wire.limit, offset: wire.offset }
-    : { items };
+  const api: TaskRun[] = [];
+  for (const trial of trials) {
+    if (seen.has(trial.trial_id)) continue;
+    seen.add(trial.trial_id);
+    api.push(taskRunFromTrial(trial));
+  }
+  return { items: [...corpus, ...api].sort(newestFirst) };
 }
 
 /** Read one immutable task using the same corpus projection as task selection. */

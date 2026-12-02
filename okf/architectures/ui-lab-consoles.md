@@ -252,15 +252,13 @@ showed a dash). Since 2026-11-30 (STA-114) it asks with `all_versions=true`, so 
 history across every version of the task, newest `startedAt` first with unstarted runs last.
 <!-- Review finding declined (PR 3053 r6): dated, ticket-cited notes are this note's convention
 on main; the "timeless language" line is a plugin checklist, not a repo rule. -->
-Each row carries a `v<N>` chip from `task_version`. The read is still one page of 50 (`limit=50&offset=0`),
-so a family past 50 runs shows its newest 50 API runs, plus any matching bundled corpus runs, which are
-added after the page and never trimmed; the section's count, mean duration and total cost cover every row
-listed. A run on a version the viewer cannot read stays hidden, as does a task id the
-viewer cannot see. The paged `fetchTaskRuns` overload that the sharing flow uses stays on the
-exact version, because a share names runs of one task row. Bundled corpus trials join by the
-requested task's id and digest and those of the rows the same response returns, and take their `v<N>` chip from the
-row that names their task id, or else the row that names their digest; a bundled run that no row names has no known
-version and shows no chip. A run the platform failed before grading (`attempt_outcome: failed`)
+The section reads successive trial pages of 50 until it has the full visible history. Its count, mean
+duration and total cost cover the API and bundled corpus rows together. API rows take their `v<N>`
+chip from `task_version`. The paged `fetchTaskRuns` overload for sharing reads one exact task version.
+Bundled corpus trials take their version chips from `GET /tasks/{org}/{name}/versions`, joined by task
+ID or digest. The version read is paged through to the end and includes readable versions with zero
+API trials. Trials from hidden versions stay subject to the API's trial visibility filter, and hidden
+versions are absent from the corpus join. A run the platform failed before grading (`attempt_outcome: failed`)
 reads **Failed**, not a dash, and its Error cell names the `attempt_failure` code
 with the message in the tooltip; every lane and harness is shown the same way. The
 table scrolls sideways when it is wider than the pane. Each row offers GE analyze on

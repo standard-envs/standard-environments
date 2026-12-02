@@ -1513,13 +1513,69 @@ describe("fetchTaxonomyFacets", () => {
 });
 
 describe("fetchTaskRuns", () => {
+  const TASK_RUN_FAMILY = { id: TASK_ID, org: "mercor", name: "apex-0001" };
+  const UNCOVERED_FAMILY = { ...TASK_RUN_FAMILY, id: UNCOVERED_TASK_ID, name: "uncovered" };
+
   function trialsPage(items: unknown[]) {
     return json({ items, total: items.length, limit: 50, offset: 0 });
   }
 
+  /** Stubs the trials read and the visible versions in the task's family. */
+  function stubTrialRead(read: typeof fetch, versions = [taskWire()]) {
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === apiUrl("/tasks/mercor/apex-0001/versions?limit=50&offset=0")) {
+        return Promise.resolve(json(taskPageWire(versions.length, versions)));
+      }
+      if (url === apiUrl("/tasks/mercor/uncovered/versions?limit=50&offset=0")) {
+        return Promise.resolve(json(taskPageWire(0, [])));
+      }
+      return read(input, init);
+    });
+  }
+
+  it("reads past the first 50 trials and returns the oldest version's row", async () => {
+    const older = "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f";
+    const recent = Array.from({ length: 50 }, (_, index) => ({
+      trial_id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+      task_id: UNCOVERED_TASK_ID,
+      task_version: 2,
+      agent_name: "codex",
+      model_name: "gpt-6.1-sol",
+      exception_type: null,
+      started_at: "2026-11-20T12:00:00Z",
+      finished_at: "2026-11-20T12:01:00Z",
+      cost_usd: 1,
+    }));
+    const controller = new AbortController();
+    const fetch = vi.fn<typeof globalThis.fetch>((input) => {
+      const url = String(input);
+      if (url.includes("/versions?")) return Promise.resolve(json(taskPageWire(0, [])));
+      const offset = Number(new URL(url, "https://example.test").searchParams.get("offset"));
+      const items = offset === 0 ? recent : [{
+        ...recent[0],
+        trial_id: older,
+        task_id: "b6ba3404-be9b-4d25-acbb-5c82a1f4bc16",
+        task_version: 1,
+        started_at: "2026-10-01T12:00:00Z",
+        finished_at: "2026-10-01T12:01:00Z",
+      }];
+      return Promise.resolve(json({ items, total: 51, limit: 50, offset }));
+    });
+    vi.stubGlobal("fetch", fetch);
+
+    const result = await fetchTaskRuns(UNCOVERED_FAMILY, controller.signal);
+
+    expect(result.items).toHaveLength(51);
+    expect(result.items.at(-1)).toMatchObject({ trialId: older, taskVersion: 1 });
+    expect(fetch).toHaveBeenCalledWith(
+      apiUrl(`/trials?task_id=${UNCOVERED_TASK_ID}&all_versions=true&limit=50&offset=50`),
+      expect.objectContaining({ signal: controller.signal }),
+    );
+  });
+
   it("merges the caller's API trials with the bundled corpus, keeping the source", async () => {
-    vi.stubGlobal(
-      "fetch",
+    stubTrialRead(
       vi.fn().mockResolvedValue(
         trialsPage([
           {
@@ -1539,7 +1595,7 @@ describe("fetchTaskRuns", () => {
       ),
     );
 
-    const runs = await fetchTaskRuns(TASK_ID, DIGEST);
+    const runs = await fetchTaskRuns(TASK_RUN_FAMILY);
 
     expect(runs.items).toHaveLength(2);
     expect(runs.items.map((run) => run.source)).toEqual(["claude-code", "codex"].map(
@@ -1577,8 +1633,7 @@ describe("fetchTaskRuns", () => {
       reward: 1,
       reward_dimension: "reward",
     });
-    vi.stubGlobal(
-      "fetch",
+    stubTrialRead(
       vi.fn().mockResolvedValue(
         trialsPage([
           row("9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f", "codex", "2026-11-20T12:00:00Z"),
@@ -1615,12 +1670,15 @@ describe("fetchTaskRuns", () => {
         row("2c1d7e0a-4b6f-4a3d-8e5c-1f9a0b7d6c42", EARLIER_VERSION_TASK_ID, 1, null),
       ]),
     );
-    vi.stubGlobal("fetch", fetch);
+    stubTrialRead(fetch, [
+      taskWire({ version: 2 }),
+      taskWire({ task_id: EARLIER_VERSION_TASK_ID, version: 1, digest: `sha256:${"d".repeat(64)}` }),
+    ]);
 
-    const runs = await fetchTaskRuns(TASK_ID, DIGEST);
+    const runs = await fetchTaskRuns(TASK_RUN_FAMILY);
 
     expect(fetch.mock.calls[0][0]).toContain(`/trials?task_id=${TASK_ID}&all_versions=true&limit=50&offset=0`);
-    // The corpus trial of the earlier version joins because the same read returned a run on it.
+    // The corpus trial of the earlier version joins the visible family history.
     expect(runs.items.map((run) => [run.trialId, run.taskVersion])).toEqual([
       ["9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f", 2],
       ["7875f342-8b96-4d95-9e99-d9273939aa23", 1],
@@ -1630,45 +1688,43 @@ describe("fetchTaskRuns", () => {
     ]);
   });
 
-  /** A corpus trial that holds a digest and no task id takes its version from the row that names the digest. */
-  it("gives a digest-only corpus trial the version of the row with its digest", async () => {
-    const wireRow = {
-      trial_id: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
-      task_id: TASK_ID,
-      task_version: 2,
-      task_digest: `sha256:${"c".repeat(64)}`,
-      agent_name: "codex",
-      model_name: "gpt-6.1-sol",
-      exception_type: null,
-      started_at: "2026-11-20T12:00:00Z",
-      finished_at: "2026-11-20T12:01:00Z",
-      cost_usd: 0.4,
-      reward: 1,
-      reward_dimension: "reward",
-    };
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(trialsPage([wireRow])));
+  it("labels a corpus trial from its digest when it has no task ID or API trial", async () => {
+    stubTrialRead(vi.fn().mockResolvedValue(trialsPage([])), [
+      taskWire({ version: 2, digest: `sha256:${"c".repeat(64)}` }),
+    ]);
 
-    const runs = await fetchTaskRuns(TASK_ID, null);
+    const runs = await fetchTaskRuns(TASK_RUN_FAMILY);
 
     expect(
       runs.items.find((run) => run.trialId === "8e2a4cb3-9d5f-4f30-9b4c-5e6d7f8091a2")?.taskVersion,
     ).toBe(2);
   });
 
-  /** The earlier version's corpus trial is not this version's run when the read names no run on it. */
-  it("leaves a corpus trial of another version out when no row of the family names it", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(trialsPage([])));
+  it("labels a readable corpus-only older version and excludes a hidden version", async () => {
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === apiUrl("/tasks/mercor/apex-0001/versions?limit=50&offset=0")) {
+        return Promise.resolve(json(taskPageWire(2, [taskWire({ version: 2 })], 1, 0)));
+      }
+      if (url === apiUrl("/tasks/mercor/apex-0001/versions?limit=50&offset=1")) {
+        return Promise.resolve(json(taskPageWire(2, [
+          taskWire({ task_id: EARLIER_VERSION_TASK_ID, version: 1, digest: `sha256:${"d".repeat(64)}` }),
+        ], 1, 1)));
+      }
+      return Promise.resolve(trialsPage([]));
+    }));
 
-    const runs = await fetchTaskRuns(TASK_ID, null);
+    const runs = await fetchTaskRuns(TASK_RUN_FAMILY);
 
-    expect(runs.items.map((run) => run.trialId)).toEqual([CORPUS_TRIAL_ID]);
-    expect(runs.items[0].taskVersion).toBeNull();
+    expect(runs.items.map((run) => [run.trialId, run.taskVersion])).toEqual([
+      [CORPUS_TRIAL_ID, 2],
+      ["6d1f3ba2-8c4e-4e2f-8a3b-4d5c6e7f8091", 1],
+    ]);
   });
 
   /** The dataset client keeps a listed trial's leaderboard reason. */
   it("keeps why a listed trial has no leaderboard record", async () => {
     // GET /trials?task_id= rows go through `trial_read`, which sets `leaderboard_unrecorded`.
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(trialsPage([{
+    stubTrialRead(vi.fn().mockResolvedValue(trialsPage([{
       trial_id: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
       task_id: TASK_ID,
       agent_name: "codex",
@@ -1682,7 +1738,7 @@ describe("fetchTaskRuns", () => {
       leaderboard_unrecorded: { reason: "judge_self_hosted", text: "A self-hosted judge cannot be recorded." },
     }])));
 
-    const runs = await fetchTaskRuns(TASK_ID, DIGEST);
+    const runs = await fetchTaskRuns(TASK_RUN_FAMILY);
 
     expect(runs.items.find((run) => run.source === "api")?.leaderboardUnrecorded).toEqual({
       reason: "judge_self_hosted", text: "A self-hosted judge cannot be recorded.",
@@ -1691,8 +1747,7 @@ describe("fetchTaskRuns", () => {
 
   it("reads each listed run's score and job from the list projection, which sends no rewards", async () => {
     // GET /trials?task_id= (TrialRead list projection) carries `reward` and `job_id`, never `rewards`.
-    vi.stubGlobal(
-      "fetch",
+    stubTrialRead(
       vi.fn().mockResolvedValue(
         trialsPage([
           {
@@ -1713,14 +1768,13 @@ describe("fetchTaskRuns", () => {
       ),
     );
 
-    const runs = await fetchTaskRuns(TASK_ID, null);
+    const runs = await fetchTaskRuns(TASK_RUN_FAMILY);
 
     expect(runs.items.find((run) => run.source === "api")).toMatchObject({ reward: 0, rewardDimension: "reward", jobId: "efcb7487-750b-4d3a-acb5-336c5d0268b5" });
   });
 
   it("uses the API's retained-artifact eligibility for Analyze", async () => {
-    vi.stubGlobal(
-      "fetch",
+    stubTrialRead(
       vi.fn().mockResolvedValue(
         trialsPage([
           {
@@ -1739,7 +1793,7 @@ describe("fetchTaskRuns", () => {
       ),
     );
 
-    const runs = await fetchTaskRuns(TASK_ID, null);
+    const runs = await fetchTaskRuns(TASK_RUN_FAMILY);
 
     expect(runs.items.find((run) => run.source === "api")?.canAnalyze).toBe(false);
   });
@@ -1747,8 +1801,7 @@ describe("fetchTaskRuns", () => {
   it("dedupes a trial the corpus already holds rather than listing it twice", async () => {
     // The corpus already holds this trial, so the API row is dropped and the
     // corpus row — the one with a real trajectory behind it — is kept.
-    vi.stubGlobal(
-      "fetch",
+    stubTrialRead(
       vi.fn().mockResolvedValue(
         trialsPage([
           {
@@ -1766,7 +1819,7 @@ describe("fetchTaskRuns", () => {
       ),
     );
 
-    const runs = await fetchTaskRuns(TASK_ID, DIGEST);
+    const runs = await fetchTaskRuns(TASK_RUN_FAMILY);
 
     expect(runs.items).toHaveLength(1);
     expect(runs.items[0]?.source).toBe("corpus");
@@ -1781,17 +1834,16 @@ describe("fetchTaskRuns", () => {
    * empty half is an empty half.
    */
   it("returns an empty list, and no inference, when the API half is empty", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(trialsPage([])));
+    stubTrialRead(vi.fn().mockResolvedValue(trialsPage([])));
 
-    const runs = await fetchTaskRuns(UNCOVERED_TASK_ID, null);
+    const runs = await fetchTaskRuns(UNCOVERED_FAMILY);
 
     expect(runs.items).toEqual([]);
     expect(Object.keys(runs)).toEqual(["items"]);
   });
 
   it("reads a null aggregate reward as a void trial rather than a zero", async () => {
-    vi.stubGlobal(
-      "fetch",
+    stubTrialRead(
       vi.fn().mockResolvedValue(
         trialsPage([
           {
@@ -1810,7 +1862,7 @@ describe("fetchTaskRuns", () => {
       ),
     );
 
-    const runs = await fetchTaskRuns(UNCOVERED_TASK_ID, null);
+    const runs = await fetchTaskRuns(UNCOVERED_FAMILY);
 
     expect(runs.items[0]).toMatchObject({
       reward: null,

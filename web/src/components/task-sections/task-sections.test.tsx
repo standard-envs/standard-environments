@@ -204,6 +204,7 @@ beforeEach(() => {
 afterEach(() => {
   Reflect.deleteProperty(Element.prototype, "getAnimations");
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 it("heads each section with its plain label and counts, as the instruction and criteria headers do", async () => {
@@ -420,7 +421,10 @@ describe("TaskRunsSection", () => {
     expect(await screen.findByText("claude-code")).toBeInTheDocument();
     expect(screen.getByText(/claude-sonnet-5 · 16 steps · 21 calls/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open claude-code run" })).toHaveAttribute("href", "/bench/corpus-trial-1");
-    expect(datasetApi.fetchTaskRuns).toHaveBeenCalledWith(TASK_ID, DIGEST, expect.anything());
+    expect(datasetApi.fetchTaskRuns).toHaveBeenCalledWith(
+      expect.objectContaining({ id: TASK_ID, org: "mercor", name: "apex-0001" }),
+      expect.anything(),
+    );
   });
 
   /** A run row shows the version it ran on, and the header counts runs of every version. */
@@ -436,6 +440,38 @@ describe("TaskRunsSection", () => {
     expect(screen.queryByText("v0")).toBeNull();
     expect(screen.queryByText("vnull")).toBeNull();
     expect(screen.getByText(/^3 runs/)).toBeInTheDocument();
+  });
+
+  it("includes the older page in the run count, mean duration and recorded cost", async () => {
+    const recent = Array.from({ length: 50 }, (_, index) => ({
+      trial_id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+      task_id: TASK_ID,
+      task_version: 2,
+      agent_name: "codex",
+      model_name: "gpt-6.1-sol",
+      exception_type: null,
+      started_at: "2026-11-20T12:00:00Z",
+      finished_at: "2026-11-20T12:01:00Z",
+      cost_usd: 1,
+    }));
+    const older = {
+      ...recent[0],
+      trial_id: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+      task_id: "b6ba3404-be9b-4d25-acbb-5c82a1f4bc16",
+      task_version: 1,
+      started_at: "2026-10-01T12:00:00Z",
+      finished_at: "2026-10-01T12:52:00Z",
+      cost_usd: 5,
+    };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.includes("/versions?")) return Response.json({ items: [], total: 0, limit: 50, offset: 0 });
+      const offset = Number(new URL(url, "https://example.test").searchParams.get("offset"));
+      return Response.json({ items: offset === 0 ? recent : [older], total: 51, limit: 50, offset });
+    }));
+    show(<TaskRunsSection task={task()} devUserId={USER} />);
+
+    expect(await screen.findByText(/^(50|51) runs · mean/)).toHaveTextContent("51 runs · mean 2:00 · $55.00");
+    expect(screen.getByText("v1")).toBeInTheDocument();
   });
 
   it("states who can see runs and routes to the runs surface when there are none", async () => {

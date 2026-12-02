@@ -41,6 +41,7 @@ import type {
   EndpointPatch,
   StudioLoadRequest,
   StudioLoadStatus,
+  Task,
   TaskProvenance,
   Transcript,
   TranscriptStep,
@@ -815,17 +816,18 @@ export function useBenchmarkTaskNames(
   });
 }
 
+/** Loads the complete visible task run history once per query. */
 export function useTaskRuns(
-  taskId: string,
-  taskDigest: string | null,
+  task: Task,
   devUserId: string,
   enabled: boolean,
 ) {
   return useQuery({
-    queryKey: queryKeys.taskRuns(taskId, devUserId),
+    queryKey: queryKeys.taskRuns(task.id, devUserId),
     queryFn: ({ signal }) =>
-      datasetApi.fetchTaskRuns(taskId, taskDigest, signal),
+      datasetApi.fetchTaskRuns(task, signal),
     enabled,
+    retry: false,
   });
 }
 
