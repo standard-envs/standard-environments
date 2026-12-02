@@ -1,0 +1,14 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "lane1/sta-191-eval-generator"
+  at: "2026-12-02T03:12:26.727037Z"
+  kind: reread
+  status: pass
+  method: "Read the eval section's opening line, the cases bullet's expected.json sentence, the fakes bullet's sidecar-test and closing sentences and the whole generator/generate.py bullet against generate.py, world.py (FAKES, hosts, inputs, shallow_copy), the regenerated dependency-bump task.toml, Dockerfile, docker-compose.yaml, start.sh and solve.sh; ran tests/test_eval_generate.py (16 passed). The rest of the note was not re-read."
+  details: "The eval section now says main holds the generator (STA-191): what it writes, what it refuses, the task's shape and its open items; the sidecar test lays its layout with world_layout, and the generator writes expected.json into each task."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "lane1/sta-191-eval-generator"
+  at: "2026-12-02T03:12:28.255049Z"
+  kind: reread
+  status: pass
+  method: "Read the OWNED_TREES paragraph against scripts/run_touched_tests.py OWNED_TREES and _tree_owners; ran cli/tests/test_prepush_scope.py::test_each_plugins_eval_tasks_are_owned_by_its_own_generator_test (3 passed, and 2 failed with the alert-triage row removed). The rest of the runbook was not re-read."
+  details: "The alert-triage eval tasks are an OWNED_TREES row owned by test_eval_generate.py (STA-191)."
