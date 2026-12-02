@@ -10,8 +10,8 @@ tasks = ["dependency-bump"]
 [images]
 # The other evals' Python pin, for the sidecar and the verifier.
 python = "python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c"
-# Production's plugin-run image, which `main` is built from.
-plugin_run = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/plugin-run:sha-b7a4c2f4eebc0691de05ce70e6d9b024152c3e84@sha256:88ec0836ab7de82ff4060f85961ac7b2e032caff883f8e0fef67b5ece59cd50b"
+# Production's plugin-run image, which `main` is built from: the newest built from main, at 7b2c798a8a (2026-12-01).
+plugin_run = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/plugin-run:sha-7b2c798a8afe8462e55d92a12ea545114ac8e27c@sha256:317d8dea853236bc58fd73702fa08084ae0e4abea23386e503cf01c342cf8d5e"
 # Where that image keeps the app, and so each plugin (WORKDIR in images/control-plane/Dockerfile).
 app = "/app"
 # What the builds fetch: git from Debian for the sidecar, its packages from PyPI.
@@ -40,9 +40,9 @@ start = "/opt/replay/start.sh"
 opened = "/run/opened"
 
 # The interval and retries the benchmark-builder sidecar waits with.
-# Review (headless, 2026-11-16), not changed: a container's readiness probe belongs to Docker and Harbor, not to
-# the application, and both precedent tasks set one. The sizes above are the task's resources, not yet measured,
-# as the README's open items say.
+# Checked against Code rules 10 and 11 (STA-191), not changed: compose and Harbor have no ready event, so their
+# readiness probe is the wait; it tests a start-up file, never application state, and ends after `retries`.
+# The sizes above are the task's resources, not yet measured, as the README's open items say.
 [healthcheck]
 interval_sec = 2
 retries = 60

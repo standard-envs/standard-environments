@@ -45,7 +45,18 @@ KINDS = ("slack_bot_token", "github_app", "gmail_client", "gmail_refresh_token",
 #: The job's key file `build` writes, which the sidecar publishes under the same name.
 JOB_KEY = "job-key.json"
 #: Every fake `build` joins; the trial's compose file names each one's hosts as the sidecar's aliases.
-FAKES = (Slack, SecretManager, GoogleSignIn, Gmail, Monitoring, Logging, ResourceManager, GithubRest, GithubGit)
+FAKES = (
+    Slack,
+    SecretManager,
+    GoogleSignIn,
+    Gmail,
+    Monitoring,
+    Logging,
+    ErrorReporting,
+    ResourceManager,
+    GithubRest,
+    GithubGit,
+)
 
 
 @dataclass(frozen=True)

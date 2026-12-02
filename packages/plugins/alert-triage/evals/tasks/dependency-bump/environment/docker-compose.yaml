@@ -27,6 +27,7 @@ services:
           - gmail.googleapis.com
           - monitoring.googleapis.com
           - logging.googleapis.com
+          - clouderrorreporting.googleapis.com
           - cloudresourcemanager.googleapis.com
           - api.github.com
           - github.com

@@ -24,18 +24,23 @@ resource "google_secret_manager_secret_iam_member" "plugin_run_reads_alert_triag
   member    = local.plugin_run_member
 }
 
-# The triage role reads Cloud Monitoring, Logging and the project's IAM policy with this account's
-# token, not the job's; security reviewer reads policies and changes none.
+# The triage role reads Cloud Monitoring, Logging, Error Reporting and the project's IAM policy with
+# this account's token, not the job's; security reviewer reads policies and changes none.
 resource "google_service_account" "alert_triage_reader" {
   account_id   = "alert-triage-reader"
   display_name = "Alert triage read-only"
 }
 
 resource "google_project_iam_member" "alert_triage_reader_reads" {
-  for_each = toset(["roles/monitoring.viewer", "roles/logging.viewer", "roles/browser"])
-  project  = var.project_id
-  role     = each.value
-  member   = "serviceAccount:${google_service_account.alert_triage_reader.email}"
+  for_each = toset([
+    "roles/monitoring.viewer",
+    "roles/logging.viewer",
+    "roles/errorreporting.viewer",
+    "roles/browser",
+  ])
+  project = var.project_id
+  role    = each.value
+  member  = "serviceAccount:${google_service_account.alert_triage_reader.email}"
 }
 
 resource "google_service_account_iam_member" "plugin_run_mints_alert_triage_reader" {
@@ -58,6 +63,7 @@ resource "google_project_iam_custom_role" "alert_triage_resolver" {
   # What Google's IAM table for Error Reporting names for `groups.get` and `groups.update`.
   permissions = [
     "errorreporting.applications.list",
+    "errorreporting.groups.list",
     "errorreporting.groupMetadata.get",
     "errorreporting.groupMetadata.update",
   ]
@@ -72,8 +78,12 @@ resource "google_project_iam_member" "alert_triage_resolver_resolves" {
 
 # Review (headless, 2026-11-14), not changed: granted before any code mints this token, on the
 # principal's word (issue 1881). Until that code exists the grant is unused.
-resource "google_service_account_iam_member" "plugin_run_mints_alert_triage_resolver" {
+# The Deploy workflow's step resolves the group a merged fix names, with this account's token.
+resource "google_service_account_iam_member" "deployer_mints_alert_triage_resolver" {
+  for_each           = google_service_account.deployer
   service_account_id = google_service_account.alert_triage_resolver.name
   role               = "roles/iam.serviceAccountTokenCreator"
-  member             = local.plugin_run_member
+  member             = "serviceAccount:${each.value.email}"
 }
+
+

@@ -6,7 +6,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tomllib
 from pathlib import Path
 
@@ -22,7 +21,6 @@ SLUG = "dependency-bump"
 CASE = PLUGIN / "evals" / "generator" / "cases" / SLUG
 COMMITTED = PLUGIN / "evals" / "tasks" / SLUG
 COPY = Path("environment") / "world" / "case-commit.git"
-SCRIPT = PLUGIN / "evals" / "generator" / "generate.py"
 
 
 def _tree(root: Path) -> dict[str, tuple[bytes, bool]]:
@@ -70,16 +68,34 @@ def test_the_settings_read_back_through_replay_with_the_recorded_mail(fresh: Pat
     assert (replay.case, replay.mail, replay.home) == (SLUG, mail, Path("/home/triage"))
 
 
-def test_every_host_the_world_serves_is_an_alias_of_the_sidecar(fresh: Path, tmp_path: Path) -> None:
+def test_every_host_the_world_serves_is_an_alias_of_the_sidecar(
+    fresh: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """`main` reaches each fake by its real name only through the sidecar's network aliases."""
+    monkeypatch.setattr(world_builder, "shallow_copy", lambda *_: None)  # the hosts need no repository
     served = world_builder.build(CASE, tmp_path, REPO_ROOT).router.hosts
     compose = yaml.safe_load((fresh / "environment" / "docker-compose.yaml").read_text())
     aliases = compose["services"]["world"]["networks"]["default"]["aliases"]
     assert served and set(served) <= set(aliases), sorted(set(served) - set(aliases))
 
 
-def test_with_source_the_copy_is_the_cases_commit(tmp_path: Path) -> None:
+def _borrowed(bare: Path, branch: str, source: Path, commit: str) -> None:
+    """`shallow_copy`'s result without its fetch: a bare repository at `bare` reading `source`'s objects in place,
+    its `branch` at `commit`."""
+    subprocess.run(["git", "init", "-q", "--bare", "-b", branch, str(bare)], check=True)
+    common = subprocess.run(
+        ["git", "-C", str(source), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    (bare / "objects" / "info" / "alternates").write_text(f"{common.stdout.strip()}/objects\n")
+    subprocess.run(["git", "--git-dir", str(bare), "update-ref", f"refs/heads/{branch}", commit], check=True)
+
+
+def test_with_source_the_copy_is_the_cases_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """`--source` lays a one-commit copy whose `main` is the case's commit, for a local build."""
+    monkeypatch.setattr(generate.world, "shallow_copy", _borrowed)  # the real fetch moves 149 MB
     out = tmp_path / "tasks"
     assert generate.main(["--case", SLUG, "--source", str(REPO_ROOT), "--out", str(out)]) == 0
     head = subprocess.run(
@@ -178,16 +194,14 @@ def test_a_package_uv_lock_does_not_hold_once_is_named(
         generate.locked([name])
 
 
-def test_a_source_without_the_commit_is_refused_by_the_cli(tmp_path: Path) -> None:
-    """Run as a trial author runs it: a repository lacking the case's commit exits 1 with git's reason, and no task."""
+def test_a_source_without_the_commit_is_refused_by_name(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A repository lacking the case's commit exits 1 with git's reason, and no task."""
     empty = tmp_path / "empty"
     subprocess.run(["git", "init", "-q", str(empty)], check=True)
     out = tmp_path / "out"
-    done = subprocess.run(
-        [sys.executable, str(SCRIPT), "--source", str(empty), "--out", str(out)], capture_output=True, text=True
-    )
-    assert done.returncode == 1, done.stderr
-    assert done.stderr.startswith("generate: ") and "Traceback" not in done.stderr, done.stderr
+    assert generate.main(["--source", str(empty), "--out", str(out)]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("generate: ") and "cannot be fetched from" in err and "Traceback" not in err, err
     assert not out.exists()
 
 
