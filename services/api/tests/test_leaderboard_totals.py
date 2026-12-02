@@ -183,8 +183,8 @@ async def test_a_returned_forks_score_rewrites_its_parents_totals(session, monke
 
 
 async def test_a_deleted_benchmark_takes_its_totals_in_its_own_commit(monkeypatch):
-    """Totals have no foreign key (an owner is a benchmark or a dataset), so deleting a
-    benchmark removes its rows in the commit that removes the benchmark."""
+    """With no foreign key on totals, the benchmark's commit removes its rows, and its
+    owner lock then waits out a drain that wrote some unseen, whose rows go after."""
     benchmark = SimpleNamespace(
         benchmark_id=BENCHMARK,
         owner_id="owner",
@@ -219,6 +219,12 @@ async def test_a_deleted_benchmark_takes_its_totals_in_its_own_commit(monkeypatc
         """Record a commit."""
         steps.append(("commit", None))
 
+    async def locked(session, owners):
+        """Record the owner locks a transaction takes."""
+        steps.append(("lock", list(owners)))
+
+    monkeypatch.setattr(benchmark_deletion, "lock_owners", locked, raising=False)
+
     session = SimpleNamespace(
         scalar=AsyncMock(return_value="owner"),
         scalars=AsyncMock(return_value=[]),
@@ -234,18 +240,25 @@ async def test_a_deleted_benchmark_takes_its_totals_in_its_own_commit(monkeypatc
         live_relay_store=object(),
         data_root=None,
     )
-    assert result.outcome == "deleted" and steps[-1] == ("commit", None)
-    previous = max(i for i, (kind, _) in enumerate(steps[:-1]) if kind == "commit")
-    final = steps[previous + 1 : -1]
-    totals = [
-        statement.compile().params
-        for kind, statement in final
-        if kind == "execute"
-        and getattr(getattr(statement, "table", None), "name", None)
-        == LeaderboardTaskTotals.__tablename__
-    ]
-    assert totals == [{"owner_kind_1": "benchmark", "owner_id_1": BENCHMARK}]
-    assert final[-1] == ("delete", benchmark)
+    assert result.outcome == "deleted"
+    gone = steps.index(("delete", benchmark))
+    previous = max(i for i, (kind, _) in enumerate(steps[:gone]) if kind == "commit")
+
+    def totals(window):
+        """The params of each totals delete among *window*'s steps."""
+        return [
+            statement.compile().params
+            for kind, statement in window
+            if kind == "execute"
+            and getattr(getattr(statement, "table", None), "name", None)
+            == LeaderboardTaskTotals.__tablename__
+        ]
+
+    owned = [{"owner_kind_1": "benchmark", "owner_id_1": BENCHMARK}]
+    assert totals(steps[previous + 1 : gone]) == owned
+    after = steps[gone + 1 :]
+    assert [kind for kind, _ in after] == ["commit", "lock", "execute", "commit"]
+    assert after[1] == ("lock", [BENCHMARK]) and totals(after) == owned
 
 
 def _numbering(scope) -> str:

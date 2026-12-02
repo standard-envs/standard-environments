@@ -25,3 +25,10 @@
   status: pass
   method: "Re-read the totals paragraph against leaderboard_totals.store_task_totals (one owner_scope read and one delete per owner per call, an insert per filled family) and score_projection's two skip paths (one call over every skipped family). Did not re-read the rest of the note."
   details: "Pre-push review fix: the skip paths rewrite every skipped family's totals in one call; the note no longer says the scope is read once per drain."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent1/sta-148-totals-follow-ups"
+  at: "2026-12-02T01:06:51.512250Z"
+  kind: reread
+  status: pass
+  method: "Read the totals paragraph's hard-delete sentences against benchmark_deletion.delete_benchmark (_drop_totals in the benchmark's commit, then lock_owners and _drop_totals again after it) and against the drain's lock order (mark_family_boards takes owner locks before store_task_totals). Did not re-read the rest of the note this round."
+  details: "#3168 round 2: a benchmark's hard delete takes the owner lock after its commit and removes its totals again, so a drain that held the lock across the delete leaves no rows."

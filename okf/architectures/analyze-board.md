@@ -920,7 +920,9 @@ benchmark or owner gone since leaves no rows. Since STA-148 (2026-12-01) the dra
 (`score_projection.skip_unscored`, `_mark_skipped`) rewrite the same rows in one call for all
 the families they skip, so a family whose last trial went keeps none, and a benchmark's hard delete
 (`benchmark_deletion.delete_benchmark`) removes its rows in the commit that removes the
-benchmark, since the table keeps no foreign key to either owner kind. Zero does not publish the table, and nothing
+benchmark, since the table keeps no foreign key to either owner kind. It then takes the
+benchmark's owner lock and removes them again: a drain that held that lock across the delete
+committed rows the delete could not see, and a drain after it finds no run groups to read. Zero does not publish the table, and nothing
 reads it yet: STA-136 folds it into the run-end build and the reads still computed live. The
 table starts empty at this deploy and fills only for families scored since, so STA-136 needs
 a backfill of every owner's families before any read relies on it.
