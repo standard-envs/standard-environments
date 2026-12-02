@@ -1157,6 +1157,38 @@ def test_collect_withholds_a_report_past_the_apps_caps_without_a_check(tmp_path:
     assert not marker.exists() and not any((tmp_path / "a" / "report").iterdir())
 
 
+@pytest.mark.parametrize("kind", ["AgentTimeoutError", "NonZeroAgentExitCodeError", "AgentSetupTimeoutError"])
+def test_collect_hands_over_no_report_from_an_agent_harbor_says_did_not_finish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """As the app files no report for an unfinished agent run, any error Harbor names leaves the
+    grader none: the agent's output is never walked, no check runs, and `finish` sees no report."""
+    out = tmp_path / "analysis"
+    out.mkdir()
+    (out / "SUMMARY.md").write_text("a report that would pass")
+    marker = tmp_path / "checked"
+    plugin = _plugin_toml(tmp_path / "plugin.toml", f"open({str(marker)!r}, 'w')", "pass")
+    monkeypatch.setenv("HARBOR_AGENT_EXCEPTION", kind)
+
+    def walked(*_args: object) -> list[Path]:
+        """Fail the test: `_finish_role` reads none of an unfinished run's files."""
+        raise AssertionError("the hook walked an unfinished agent's output")
+
+    monkeypatch.setattr(collect_report, "recorded", walked)
+    collect_report.collect(plugin, tmp_path, tmp_path, _order(tmp_path), out, tmp_path / "a")
+    verdict = json.loads((tmp_path / "a" / "check.json").read_text())
+    assert verdict == {"passed": False, "steps": {"collect": {
+        "exit": 1, "output": f"the agent did not finish: Harbor recorded {kind}"}}}  # fmt: skip
+    assert not marker.exists() and not finish.has_report(tmp_path / "a")
+
+
+def test_collect_reads_the_variable_the_pinned_harbor_sets() -> None:
+    """The hook's variable is the one the pinned Harbor sets on each collect hook (harbor-patches#114)."""
+    from harbor.constants import AGENT_EXCEPTION_ENV
+
+    assert collect_report.AGENT_EXCEPTION == AGENT_EXCEPTION_ENV
+
+
 def test_collect_hands_the_check_alone_the_staged_inputs_digest(tmp_path: Path) -> None:
     """Review (Codex, PR 950): a comparison's check reads the integrity digest from the
     variable the plugin names, as the app passes it; prepare_check does not get it."""
