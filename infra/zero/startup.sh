@@ -63,9 +63,11 @@ chown 1000:1000 /var/lib/ge-zero
 # Capture the target hash before reading files so a mid-run metadata update still triggers a rerun.
 startup_hash="$(metadata ge-startup-hash 2>/dev/null || true)"
 trap 'rm -f /etc/ge-zero/compose.yaml.new /usr/local/bin/ge-zero-release.new /usr/local/bin/ge-zero-start.new' EXIT
-# Hold the swap lock across file installs and poller restart while ge-zero is active.
+# Hold the swap lock across file installs and poller restart whenever ge-zero or its poller is active.
+ge_zero_active=0
+systemctl is-active --quiet ge-zero.service && ge_zero_active=1
 swap_locked=0
-if systemctl is-active --quiet ge-zero.service; then
+if [ "$ge_zero_active" -eq 1 ] || systemctl is-active --quiet ge-zero-release.service; then
   exec 9>"$swap_lock"
   acquire_lock 9
   swap_locked=1
@@ -116,14 +118,16 @@ WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload
 systemctl enable --now --no-block ge-zero.service ge-zero-release.service
-if [ "$swap_locked" -eq 1 ]; then
+if [ "$ge_zero_active" -eq 1 ]; then
   systemctl restart ge-zero-release.service
-  exec 9>&-
 else
   systemctl restart --no-block ge-zero-release.service
 fi
+if [ "$swap_locked" -eq 1 ]; then
+  exec 9>&-
+fi
 if [ -n "$startup_hash" ]; then
-  curl -fsS --max-time 30 -X PUT -H 'Metadata-Flavor: Google' --data "$startup_hash" \
+  curl -fsS -X PUT -H 'Metadata-Flavor: Google' --data "$startup_hash" \
     "$md/instance/guest-attributes/ge/startup-hash" >/dev/null
 else
   echo "startup: ge-startup-hash metadata unavailable; ge/startup-hash not stamped" >&2
