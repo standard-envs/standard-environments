@@ -190,8 +190,132 @@ def publish(
     return _write(out, Outcome(state="opened", branch=branch, pr_url=url, note=redact(note)))
 
 
+#: One GraphQL page. `first` is the connection's own maximum, and a further page refuses ready.
+GATE_QUERY = """query($owner:String!,$name:String!,$number:Int!){
+  repository(owner:$owner,name:$name){
+    pullRequest(number:$number){
+      isDraft
+      mergeStateStatus
+      reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved}}
+      commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{
+        __typename
+        ... on CheckRun {name status conclusion}
+        ... on StatusContext {context state}
+      }}}}}}
+    }
+  }
+}"""
+_PASSED = frozenset({"SUCCESS", "SKIPPED", "NEUTRAL"})
+_FAILED = frozenset({"FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"})
+
+
+def _review_state(url: str) -> tuple[dict[str, Any] | None, str]:
+    """One read of draft, merge state, threads and checks. `(None, why)` when that read fails."""
+    found = re.search(r"github\.com/([^/]+)/([^/]+)/pull/(\d+)", url)
+    if found is None:
+        return None, "the pull request url is not a GitHub pull request"
+    owner, name, number = found.groups()
+    result = _gh(
+        Path.cwd(),
+        "api",
+        "graphql",
+        "-f",
+        f"query={GATE_QUERY}",
+        "-f",
+        f"owner={owner}",
+        "-f",
+        f"name={name}",
+        "-F",
+        f"number={number}",
+    )
+    if result.returncode != 0:
+        return None, f"the pull request's review state could not be read: {result.stderr.strip()}"
+    try:
+        payload = json.loads(result.stdout)
+    except ValueError:
+        return None, "the pull request's review state could not be read: the answer was not JSON"
+    if payload.get("errors"):
+        return None, "the pull request's review state could not be read"
+    pull = ((payload.get("data") or {}).get("repository") or {}).get("pullRequest")
+    if not isinstance(pull, dict) or "isDraft" not in pull or "mergeStateStatus" not in pull:
+        return None, "the pull request's review state could not be read"
+    return pull, ""
+
+
+def _check_blocker(node: Any) -> str | None:
+    """The blocker for one check, or None when that check has finished without failing."""
+    if not isinstance(node, dict):
+        return "a check could not be read"
+    if node.get("__typename") == "StatusContext":
+        name = node.get("context") or "a status"
+        state = node.get("state")
+        if state in {"FAILURE", "ERROR"}:
+            return f"check {name} failed"
+        if state != "SUCCESS":
+            return f"check {name} is pending"
+        return None
+    name = node.get("name") or "a check"
+    if node.get("status") != "COMPLETED":
+        return f"check {name} is pending"
+    conclusion = node.get("conclusion")
+    if conclusion in _FAILED:
+        return f"check {name} failed"
+    if conclusion in _PASSED:
+        return None
+    return f"check {name} is {conclusion or 'unfinished'}"
+
+
+def _check_blockers(pull: dict[str, Any]) -> list[str]:
+    """Pending or failed checks on the head, from the one read's commit rollup."""
+    commits = pull.get("commits")
+    nodes = commits.get("nodes") if isinstance(commits, dict) else None
+    if not isinstance(nodes, list) or not nodes or not isinstance(nodes[0], dict):
+        return ["the pull request's checks could not be read"]
+    commit = nodes[0].get("commit")
+    rollup = commit.get("statusCheckRollup") if isinstance(commit, dict) else None
+    if rollup is None:
+        return []
+    contexts = rollup.get("contexts") if isinstance(rollup, dict) else None
+    if not isinstance(contexts, dict):
+        return ["the pull request's checks could not be read"]
+    if (contexts.get("pageInfo") or {}).get("hasNextPage"):
+        return ["the check list did not fit one read"]
+    checks = contexts.get("nodes")
+    if not isinstance(checks, list):
+        return ["the pull request's checks could not be read"]
+    return [note for node in checks if (note := _check_blocker(node))]
+
+
+def _ready_blockers(pull: dict[str, Any]) -> list[str]:
+    """Why this head is not ready: a draft, the merge state, an open thread, or a check."""
+    blockers: list[str] = []
+    draft = pull.get("isDraft") is True
+    if draft:
+        blockers.append("the pull request is a draft")
+    # CLEAN, not mergeable: on 2026-12-01 closed bot PRs 2791, 2842, 2764 and 2826
+    # were CLEAN with an empty reviewDecision, and main requires 0 approving reviews.
+    status = pull.get("mergeStateStatus")
+    if status != "CLEAN" and not (draft and status == "DRAFT"):
+        blockers.append(f"the pull request's merge state is {status}")
+    threads = pull.get("reviewThreads")
+    if not isinstance(threads, dict) or not isinstance(threads.get("nodes"), list):
+        blockers.append("the pull request's review threads could not be read")
+    else:
+        if (threads.get("pageInfo") or {}).get("hasNextPage"):
+            blockers.append("the review threads did not fit one read")
+        open_threads = sum(
+            1 for node in threads["nodes"] if not (isinstance(node, dict) and node.get("isResolved") is True)
+        )
+        if open_threads == 1:
+            blockers.append("1 review thread is still open")
+        elif open_threads:
+            blockers.append(f"{open_threads} review threads are still open")
+    blockers.extend(_check_blockers(pull))
+    return blockers
+
+
 def report(out: Path, *, state: Literal["ready", "needs_you"], rounds: int, note: str) -> Outcome:
-    """Record how the review rounds ended on the published pull request; `ready` needs one."""
+    """Record how the review rounds ended; `ready` is kept only when one GitHub read shows the head is clear."""
     path = out / OUTCOME
     last = Outcome.model_validate_json(path.read_text()) if path.exists() else Outcome(state="needs_you")
     if state == "ready":
@@ -211,6 +335,26 @@ def report(out: Path, *, state: Literal["ready", "needs_you"], rounds: int, note
             expected = marker.removeprefix("Error-Group:").strip()
             if found is None or found[1] != expected:
                 raise ValueError("the pull request does not carry this run's Error-Group marker: republish")
+        pull, failed = _review_state(url)
+        if failed or pull is None:
+            return _write(
+                out,
+                last.model_copy(
+                    update={"state": "needs_you", "rounds": rounds, "note": redact(failed), "marker_failed": False}
+                ),
+            )
+        if blockers := _ready_blockers(pull):
+            return _write(
+                out,
+                last.model_copy(
+                    update={
+                        "state": "needs_you",
+                        "rounds": rounds,
+                        "note": redact("; ".join(blockers)),
+                        "marker_failed": False,
+                    }
+                ),
+            )
     return _write(
         out,
         last.model_copy(update={"state": state, "rounds": rounds, "note": redact(note), "marker_failed": False}),
