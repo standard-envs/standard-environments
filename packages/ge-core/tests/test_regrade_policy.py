@@ -57,6 +57,18 @@ def test_a_failed_copy_counts_by_service_as_harbor_judges_it(tmp_path) -> None:
     assert not collection_failed(_manifest(tmp_path / "retried", json.dumps(retried)))
 
 
+def test_a_failed_copy_in_any_step_manifest_is_a_lost_collection(tmp_path) -> None:
+    """Harbor writes one manifest per step of a multi-step trial, and a `failed` row
+    in any one of them refuses the trial, as one in a single-step trial does."""
+    trial = tmp_path / "multi"
+    _manifest(trial / "steps" / "solve", json.dumps([_copy_row("ok")]))
+    _manifest(trial / "steps" / "grade", json.dumps([_copy_row("ok")]))
+    assert not collection_failed(trial)
+
+    _manifest(trial / "steps" / "grade", json.dumps([_copy_row("failed")]))
+    assert collection_failed(trial)
+
+
 def test_markerless_source_exception_is_not_assumed_safe_to_regrade() -> None:
     """An exception with no phase projection cannot establish agent success."""
     from ge_core.harbor.regrade_policy import source_agent_refusal

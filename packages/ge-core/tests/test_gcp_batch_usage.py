@@ -288,3 +288,27 @@ def test_only_a_trial_whose_agent_finished_counts_a_lost_collection(tmp_path: Pa
     )
 
     assert failed_collection_count(tmp_path) == 1
+
+
+def test_a_finished_multi_step_trial_counts_a_failed_copy_in_one_step(tmp_path: Path):
+    """Harbor writes a manifest per step; a `failed` row in one step's manifest counts
+    the trial, and a trial whose step copies all succeeded is not counted."""
+    import json
+
+    from ge_core.gcp_batch.usage import failed_collection_count
+
+    steps = [
+        {"step_name": "solve", "agent_result": {"tokens": 4}, "exception_info": None},
+        {"step_name": "grade", "agent_result": {"tokens": 1}, "exception_info": None},
+    ]
+    payload = {"agent_result": None, "exception_info": None, "step_results": steps}
+    for trial, grade_status in (("lost", "failed"), ("kept", "ok")):
+        (tmp_path / trial).mkdir()
+        (tmp_path / trial / "result.json").write_text(json.dumps(payload))
+        for name, status in (("solve", "ok"), ("grade", grade_status)):
+            row = {"source": "/app", "destination": "artifacts/app", "status": status}
+            unit = tmp_path / trial / "steps" / name / "artifacts"
+            unit.mkdir(parents=True)
+            (unit / "manifest.json").write_text(json.dumps([row]))
+
+    assert failed_collection_count(tmp_path) == 1

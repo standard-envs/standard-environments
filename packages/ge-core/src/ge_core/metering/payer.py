@@ -35,8 +35,9 @@ class AttemptOutcome(StrEnum):
     NEVER_STARTED = "never_started"
 
 
-#: Bumped whenever a row below changes; every close stores the version it used.
-PAYER_RULE_VERSION = "2026-11-03.1"
+#: Bumped whenever a row or reason set below changes; every close stores the version
+#: it used.
+PAYER_RULE_VERSION = "2026-12-02.1"
 
 
 @dataclass(frozen=True, slots=True)

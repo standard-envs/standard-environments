@@ -4229,10 +4229,8 @@ class GcpBatchRunner:
                 # Harbor's regrade refuses a record whose copy failed, so the agent
                 # phase fails and settles the job: ingest stores its trials unscored.
                 typed = _with_record(typed, record.model_copy(update={"state": FAILED}))
-                # Review finding shown invalid: an older worker never runs beside this
-                # one (a release stops each worker before starting the next), and a
-                # schema bump cannot stop a rollback's worker, which keeps later schemas
-                # and lacks this check for every job.
+                # No older worker reads this handle while this one runs: a release stops
+                # each worker before starting the next (`ge-release.sh`).
                 typed = typed.model_copy(update={"settled_at_agent": True})
                 return await self._terminal(
                     typed,

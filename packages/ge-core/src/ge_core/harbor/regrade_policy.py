@@ -249,6 +249,10 @@ def collection_failed(trial_dir: TaskPath) -> bool:
             return True
         if not isinstance(rows, list) or not all(isinstance(r, Mapping) for r in rows):
             return True
+        # Review finding shown invalid: Harbor's regrade groups rows by service and
+        # source, then takes the latest row at each declared destination (regrade.py's
+        # `_artifact_coverage_problems`), so a later `ok` at one destination never
+        # clears a `failed` one at another destination the task also declares.
         latest = {
             (
                 row.get("service") or MAIN_SERVICE_NAME,

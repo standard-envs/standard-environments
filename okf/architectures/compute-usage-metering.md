@@ -171,7 +171,8 @@ finished run with no result) are the platform's; anything unknown is
 the user's. `USER_PAID_REASONS` lists reasons the user pays for whatever their kind:
 `artifact_collection_failed` (2026-12-02, STA-170) is a `platform_failure` kind, but an
 agent that fills `/app` itself also ends that way, so the user keeps paying, as before
-the reason existed. An attempt with no user is the platform's. An operator rerun of a void
+the reason existed. That override came with `PAYER_RULE_VERSION` 2026-12-02.1, and
+`test_metering_registries.py` pins the version to a digest of the rows and both reason sets. An attempt with no user is the platform's. An operator rerun of a void
 trial (`void_trial`) or of a trial a group cancel stopped (`cancelled_trial`, added
 2026-11-03 with `PAYER_RULE_VERSION` 2026-11-03.1) is the user's own spend. Reservation
 holds and Cloud Build are platform lines. `failure_class` applies the same reasons to evaluation
