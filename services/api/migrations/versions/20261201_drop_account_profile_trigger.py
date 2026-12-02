@@ -11,6 +11,12 @@ depends_on: str | Sequence[str] | None = None
 
 # Review finding (SQL copied from `a7c3f1d9b2e4`, Code rule 3) shown invalid: a revision
 # is a frozen snapshot that must not follow edits to another; the test compares the two.
+
+# Review finding (doubled `\\.` escapes) shown invalid: this string is not raw, so
+# Python turns `\\.` into `\.` and PostgreSQL stores single backslashes; on a fresh
+# database `pg_get_functiondef` after the downgrade equals `a7c3f1d9b2e4`'s byte for
+# byte, and https://www.linkedin.com/in/ada is still complete.
+
 #: `profile_complete` as `profile_schemas.py` applies it: both names, no control chars,
 #: and a LinkedIn `/in/` link (any host case, optional port, no backslash).
 _COMPLETE = """CREATE FUNCTION account_profile_complete(first_name text, last_name text,
