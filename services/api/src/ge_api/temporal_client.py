@@ -78,6 +78,32 @@ class RunnerPublicationClient:
         self._connected = client
         self._connecting: asyncio.Task[Client] | None = None
         self._connect_lock = asyncio.Lock()
+        self._health_check: asyncio.Task[bool] | None = None
+
+    async def _check_health(self) -> bool:
+        """Check the shared client within the health probe's deadline."""
+        try:
+            async with asyncio.timeout(3):
+                client = await self._client()
+                return await client.service_client.check_health(
+                    timeout=timedelta(seconds=3)
+                )
+        except Exception:  # noqa: BLE001 -- a failed probe is degraded
+            return False
+
+    def _health_finished(self, task: asyncio.Task[bool]) -> None:
+        """Forget a completed check and observe any otherwise unhandled exception."""
+        if self._health_check is task:
+            self._health_check = None
+        if not task.cancelled():
+            task.exception()
+
+    async def check_health(self) -> bool:
+        """Share concurrent probes without retaining a completed health result."""
+        if self._health_check is None or self._health_check.done():
+            self._health_check = asyncio.create_task(self._check_health())
+            self._health_check.add_done_callback(self._health_finished)
+        return await asyncio.shield(self._health_check)
 
     async def _connect(self) -> Client:
         """Connect lazily and refuse a frontend that fails its health check."""

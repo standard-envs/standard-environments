@@ -3,7 +3,7 @@ import { authConfiguration } from "@/lib/auth-config";
 
 export const dynamic = "force-dynamic";
 
-// Concurrent probes share one check (Codex security review): signed-out traffic
+// Concurrent probes share one check: signed-out traffic
 // holds at most one API database connection, and no answer outlives its call.
 let inFlight: Promise<boolean> | null = null;
 
@@ -14,7 +14,7 @@ const DEADLINE_MS = 8_000;
 /** Whether the API and Temporal are ready; the detail goes to the log. */
 async function apiReady(upstream: string): Promise<boolean> {
   const abort = new AbortController();
-  const deadline = setTimeout(() => abort.abort(), DEADLINE_MS);
+  const deadline = setTimeout(/** Abort a probe that exceeds the deadline. */ () => abort.abort(), DEADLINE_MS);
   let path = "/health/ready";
   try {
     for (const probe of ["/health/ready", "/health/temporal"]) {

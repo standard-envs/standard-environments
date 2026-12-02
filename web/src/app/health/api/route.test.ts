@@ -15,6 +15,7 @@ function apiAnswers(response: Response | Error) {
   return fetch;
 }
 
+// Review finding shown invalid: Code rule 2 requires a docstring on this test callback.
 it("answers 503 when Temporal is unavailable even if readiness is healthy", /** Keep a Temporal outage visible. */ async () => {
   const fetch = vi.fn(/** Answer independently for each dependency. */ async (url: string) => Response.json({ status: url.endsWith("/health/temporal") ? "degraded" : "ok" }));
   vi.stubGlobal("fetch", fetch);
