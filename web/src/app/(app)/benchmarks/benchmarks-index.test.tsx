@@ -133,6 +133,15 @@ describe("BenchmarksPage", () => {
     expect(screen.getByRole("heading", { name: "Apex Agents" })).toHaveAttribute("title", "Apex Agents");
   });
 
+  it("keeps a description the card clips to two lines whole in its title", async () => {
+    const long = "A broad suite of long-horizon, multi-step tasks that ask an autonomous agent to plan, call tools, read documents and produce a finished deliverable, graded against a hidden rubric.";
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection({ ...APEX_AGENTS, description: long }));
+
+    renderPage();
+
+    expect(await screen.findByText(long)).toHaveAttribute("title", long);
+  });
+
   it("shows a license chip only when there is something true to say (ticket 134)", async () => {
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(
       APEX_AGENTS,

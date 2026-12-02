@@ -13,12 +13,14 @@ import { leaderboardRetainedCostLabel } from "@/lib/retained-metrics";
 import Link from "next/link";
 import { useRef, useState } from "react";
 
+import { Button } from "@/components/ui/button";
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { AnalyzeButton } from "@/components/analyze-control";
 import { IncompleteRoundProgress, contributorsText, heldRound, progressActionKey } from "@/components/round-completion";
 import { type DatasetLeaderboardProgress } from "@/data/dataset-client";
 import { useDatasetLeaderboard } from "@/data/hooks";
 import { capabilitiesFor, useIdentity } from "@/lib/identity";
+import { queryView, useMarkContent } from "@/lib/page-reads";
 import { formatSeconds, formatViewerDate } from "@/lib/utils";
 
 import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
@@ -64,6 +66,8 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
     ...(heldCopy?.progress.roundKey ? { heldRound: heldCopy.progress.roundKey } : {}),
   }, true);
   const page = leaderboard.data;
+  // The board is on screen once its read answered, not while it loads, builds or shows an access failure.
+  useMarkContent(queryView(leaderboard, { keepsData: (error) => !accessFailure(error) }) === "content" && !!page && !page.building);
   const live: ShownRound[] = page?.nearestIncompleteRound
     ? [{ progress: page.nearestIncompleteRound, offset: page.incompleteRoundOffset, total: page.incompleteRoundTotal }]
     : [];
@@ -73,10 +77,8 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const returnedRoundKey = page?.nearestIncompleteRound
     ? `${page.nearestIncompleteRound.configuration.digest}:${page.nearestIncompleteRound.roundNumber}`
     : null;
-  // Keep the latest live offset on heldCopy when a wake moves the held round so
-  // Next and Cancel after a later completion still land on the offset it vacated.
-  // Review finding (sync heldCopy in useEffect) shown invalid: render-time adjustment matches
-  // lines 319-322 and commits once without painting a stale offset, avoiding an extra commit.
+  // A wake that moves the held round updates heldCopy's offset, so Next and Cancel land where it was;
+  // done while rendering, not in an effect, so it commits once and never paints a stale offset.
   if (
     page
     && held
@@ -109,7 +111,12 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
     return <p className="mb-4 py-3 text-faint">Loading leaderboard…</p>;
   }
   if (leaderboard.error && (!page || accessFailure(leaderboard.error))) {
-    return <p role="alert" className="mb-4 py-3 text-err">{leaderboard.error.message}</p>;
+    return (
+      <div className="mb-4 py-3">
+        <p role="alert" className="text-err">{leaderboard.error.message}</p>
+        <Button type="button" size="sm" className="mt-2" onClick={() => void leaderboard.refetch()}>Try again</Button>
+      </div>
+    );
   }
   if (!page) {
     return <p className="mb-4 py-3 text-faint">Leaderboard unavailable.</p>;
@@ -148,6 +155,8 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                 const runtimeCoverage = `${row.runtimeCoveredTasks}/${row.taskCount}`;
                 const extraAttempts = row.attemptCount - row.taskCount;
                 const options = optionsText(row.configuration.agentOptions);
+                // With no analysis yet, the cell stays empty when Analyze is offered below and shows a dash otherwise.
+                const noAnalysis = canAnalyze && row.roundId ? null : "—";
                 return (
                   <tr key={row.roundId ?? `${row.configuration.digest}-${row.roundNumber}-${index}`} className="border-t border-border-soft" title={row.configuration.digest}>
                     <td className="px-2 py-2 text-ok">{row.score.toFixed(3)}</td>
@@ -181,7 +190,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                         <Link className="text-accent underline-offset-2 hover:underline" href={`/benchmarks/analyses/${row.latestAnalysisId}`}>
                           View analysis
                         </Link>
-                      ) : canAnalyze && row.roundId ? null : "—"}
+                      ) : noAnalysis}
                       {/* Only contributors and admins may launch a round analysis. */}
                       {canAnalyze && row.roundId ? (
                         <AnalyzeButton target={{ kind: "round", roundId: row.roundId }} />

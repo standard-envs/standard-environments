@@ -179,6 +179,8 @@ function BenchmarkCard({
   ];
   return (
     <article className="surface-card group relative flex flex-col overflow-hidden transition-all before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-gradient-to-b before:from-accent before:to-transparent hover:border-accent/55">
+      {/* STA-290 (2026-12-02): compact cards three across, so the title, source line and description clip;
+          each keeps its full text in its title. */}
       <Link
         href={`/benchmarks/${encodeURIComponent(benchmark.id)}`}
         className="flex flex-1 flex-col gap-1 p-3 pl-4 hover:bg-elev"

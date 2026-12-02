@@ -17,6 +17,8 @@ import * as runsApi from "@/data/runs-client";
 import * as trialStreamApi from "@/data/trial-stream";
 import * as identityStore from "@/lib/identity-store";
 import { emitChange, FakeSource, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
+import { loads, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
 
 import { BenchmarkLeaderboard } from "./benchmark-leaderboard";
 
@@ -86,7 +88,7 @@ afterEach(() => {
 });
 
 describe("BenchmarkLeaderboard", () => {
-  it("lets lab viewers save their own dataset model groups while public setup stays read-only", /** Verify the dataset audience contract through the real library card. */ async () => {
+  it("lets lab viewers save their own dataset model groups while public setup stays read-only", /** Verify the dataset audience contract through the real leaderboard. */ async () => {
     const user = userEvent.setup();
     identityStore.setIdentity(identityStore.PRESETS.lab);
     localStorage.setItem(`ge.leaderboard-grouping:${identityStore.PRESETS.lab.userId}:dataset:${APEX_AGENTS.id}`, "models");
@@ -122,7 +124,7 @@ describe("BenchmarkLeaderboard", () => {
     expect(save).toHaveBeenCalledTimes(1);
   });
 
-  it("shows only the aggregate leaderboard on a benchmark card", async () => {
+  it("shows only the aggregate leaderboard rows, with the closest incomplete round beside them", async () => {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       return { height: this.tagName === "THEAD" ? 30 : 60 } as DOMRect;
     });
@@ -1790,4 +1792,59 @@ describe("BenchmarkLeaderboard", () => {
     expect(await screen.findAllByRole("alert")).toHaveLength(1);
     expect(screen.getByRole("alert")).toHaveTextContent("leaderboard failed");
   });
+
+  it("offers Try again when the first read fails, and shows the board once a retry answers", async () => {
+    const user = userEvent.setup();
+    mockLeaderboard().mockRejectedValueOnce(new Error("leaderboard failed")).mockResolvedValue(settledBoard());
+
+    renderLeaderboard();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("leaderboard failed");
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("No completed benchmark rounds yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+/** A settled page of completed rounds, empty unless *over* says otherwise. */
+function settledBoard(over: Partial<datasetApi.DatasetLeaderboardPage> = {}): datasetApi.DatasetLeaderboardPage {
+  return {
+    total: 0, limit: 500, offset: 0, taskCount: 480, items: [],
+    incompleteRoundTotal: 0, incompleteRoundOffset: 0, nearestIncompleteRound: null, ...over,
+  };
+}
+
+/** How each row of the mark table is arranged: the completed-rounds read answers as the row names. */
+const MARK_STATES: Record<string, () => Promise<void>> = {
+  "leaderboard pending": async () => {
+    mockLeaderboard().mockReturnValue(new Promise(() => undefined));
+    renderLeaderboard();
+    await screen.findByText("Loading leaderboard…");
+  },
+  "leaderboard read failed": async () => {
+    mockLeaderboard().mockRejectedValue(new Error("leaderboard failed"));
+    renderLeaderboard();
+    await screen.findByRole("alert");
+  },
+  "leaderboard building": async () => {
+    mockLeaderboard().mockResolvedValue(settledBoard({ building: true }));
+    renderLeaderboard();
+    await screen.findByText(BUILDING_PAGE);
+  },
+  "leaderboard read": async () => {
+    mockLeaderboard().mockResolvedValue(settledBoard());
+    renderLeaderboard();
+    await screen.findByText("No completed benchmark rounds yet.");
+  },
+};
+
+it("has an arrangement for every benchmark-leaderboard row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("benchmark-leaderboard").map((row) => row.state).sort());
+});
+
+it.each(markCases("benchmark-leaderboard"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  visitFresh(`/benchmarks/${APEX_AGENTS.id}?view=leaderboard`);
+  await MARK_STATES[state]!();
+  if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
+  else expect(loads()).toEqual([]);
 });

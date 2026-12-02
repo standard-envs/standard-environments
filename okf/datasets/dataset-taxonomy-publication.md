@@ -152,8 +152,11 @@ implements:
 The benchmark index is titled “Benchmark Library” and omits the internal SPEC badge. Its cards sit three across
 from the `lg` breakpoint, two from `sm`, one below (`BENCHMARK_CARD_GRID`, shared with the Community cards). A card
 keeps its name, license and derived chips, source line, task and scored-run counts, publication date and Start A
-Campaign. The description is clamped to two lines. The leaderboard is not on the card: it is the Leaderboard tab of the
-benchmark's own page (`?view=leaderboard`, between Tasks and Runs), as on the Community page (2026-12-02, STA-290).
+Campaign. The name and description clamp to two lines and the source line to one; each keeps its full text in its
+`title`. The leaderboard is not on the card: it is the Leaderboard tab of the benchmark's own page (`?view=leaderboard`,
+between Tasks and Runs), as on the Community page (2026-12-02, STA-290). The derived `benchmark` corpus has no
+leaderboard read, so `catalogViews` (`benchmark-views.ts`) leaves the tab off its page and opens `?view=leaderboard`
+there on Tasks.
 
 ## Controlled benchmark taxonomy
 
@@ -620,7 +623,8 @@ attempt: `attempt_count` joins `replace` regrades only, and such a grading never
 which trial a leaderboard counts.
 The benchmark's Leaderboard tab walks enough bounded response pages to render the top 1,000
 completed rounds in one table without completed-round navigation, and
-labels the total when more exist. It
+labels the total when more exist. A first read that fails shows its message with a Try again button, and the tab sends
+its `page_load` mark only once a read has answered and the board is not `building` (2026-12-02, STA-290). It
 accepts the aggregation only after two consecutive passes return the same ordered
 public row payloads, and restarts when a concurrent completion or regrade changes
 them. No row identifier is exposed; the stateless table uses a position-scoped

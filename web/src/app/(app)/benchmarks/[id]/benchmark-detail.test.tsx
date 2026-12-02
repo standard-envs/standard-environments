@@ -2064,6 +2064,16 @@ describe("BenchmarkDetail runs tab", () => {
     ]);
   });
 
+  it("leaves Leaderboard out on the derived corpus, which has no board to show", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
+
+    renderDetail(datasetApi.DERIVED_CORPUS_ID);
+
+    const tablist = await screen.findByRole("tablist", { name: "Benchmark views" });
+    expect(within(tablist).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Tasks", "Runs", "Analyze"]);
+  });
+
   it("anchors its tab strip for the docs, so a click on any tab follows to the benchmark Tabs guide section", /** The strip is the benchmark-tabs anchor, and each tab names its view. */ async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(

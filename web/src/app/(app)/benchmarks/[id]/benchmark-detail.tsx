@@ -36,7 +36,7 @@ import { usePersonNames } from "@/data/person-names-hooks";
 import { datasetSource } from "@/data/run-groups-client";
 import { useIdentity } from "@/lib/identity";
 import { queryView, useMarkContent } from "@/lib/page-reads";
-import { CATALOG_BENCHMARK_VIEWS } from "@/lib/benchmark-views";
+import { catalogViews } from "@/lib/benchmark-views";
 import { type BenchmarkView as View, useUrlParam, useUrlView } from "@/lib/url-view";
 import { ViewTab } from "@/components/view-tab";
 import { heldLaunch, type HeldLaunch } from "@/lib/held-launch";
@@ -124,7 +124,8 @@ function BenchmarkDetailForDataset({
   initialGroupId?: string;
 }) {
   const { identity, capabilities } = useIdentity();
-  const [view, selectView] = useUrlView(initialView, CATALOG_BENCHMARK_VIEWS);
+  const views = catalogViews(datasetId);
+  const [view, selectView] = useUrlView(initialView, views);
   const groupId = useUrlParam("group", initialGroupId);
   const tasksVisible = view === "tasks";
   const [forking, setForking] = useState<{
@@ -437,7 +438,7 @@ function BenchmarkDetailForDataset({
             ["runs", "Runs"],
             ["analyze", "Analyze"],
           ] as const
-        ).map(([id, label]) => (
+        ).filter(([id]) => views.includes(id)).map(([id, label]) => (
           <ViewTab
             key={id}
             view={id}

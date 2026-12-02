@@ -61,3 +61,31 @@
   status: unknown
   method: "Dependency-only: searched the note for show leaderboard, benchmarks-index, library card, benchmark card, leaderboard tab and benchmark-leaderboard; no hits. The note was not read in full."
   details: "The Library leaderboard moved from the card to a benchmark page tab; no statement in this note changed."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T21:04:01.658008Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences I changed against benchmark-leaderboard.tsx (useMarkContent with queryView, the Try again button in the error branch), benchmark-views.ts (catalogViews, DERIVED_CORPUS_VIEWS), page.tsx and benchmark-detail.tsx (tab row filtered by catalogViews), benchmarks-index.tsx and custom-benchmark-cards.tsx (title attributes, line-clamp-2, truncate) and the benchmark-leaderboard rows of web/src/test/mark-cases.ts. Not read: the rest of either note."
+  details: "Review round 1 on STA-290 (2026-12-02): the catalog Leaderboard tab marks page_load once its read answered and the board is not building, and sends nothing while loading or after a failed first read; the derived benchmark corpus has no Leaderboard tab and opens ?view=leaderboard on Tasks; a failed first read offers Try again; card name, source line and description clamp and keep their full text in a title."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T21:04:01.658008Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences I changed against benchmark-leaderboard.tsx (useMarkContent with queryView, the Try again button in the error branch), benchmark-views.ts (catalogViews, DERIVED_CORPUS_VIEWS), page.tsx and benchmark-detail.tsx (tab row filtered by catalogViews), benchmarks-index.tsx and custom-benchmark-cards.tsx (title attributes, line-clamp-2, truncate) and the benchmark-leaderboard rows of web/src/test/mark-cases.ts. Not read: the rest of either note."
+  details: "Review round 1 on STA-290 (2026-12-02): the catalog Leaderboard tab marks page_load once its read answered and the board is not building, and sends nothing while loading or after a failed first read; the derived benchmark corpus has no Leaderboard tab and opens ?view=leaderboard on Tasks; a failed first read offers Try again; card name, source line and description clamp and keep their full text in a title."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T21:04:03.211199Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for benchmark-leaderboard, catalog leaderboard, leaderboard tab, useMarkContent, page_load, view=leaderboard, catalogViews and CATALOG_BENCHMARK_VIEWS. The only hit is compute-usage-metering's page_load sentence for the Compute usage month list, which this change does not touch. Neither note was read in full."
+  details: "gcp-control-plane.md gained the catalog Leaderboard tab in its page_load list; no statement in these notes changed."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T21:04:03.211199Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for benchmark-leaderboard, catalog leaderboard, leaderboard tab, useMarkContent, page_load, view=leaderboard, catalogViews and CATALOG_BENCHMARK_VIEWS. The only hit is compute-usage-metering's page_load sentence for the Compute usage month list, which this change does not touch. Neither note was read in full."
+  details: "gcp-control-plane.md gained the catalog Leaderboard tab in its page_load list; no statement in these notes changed."

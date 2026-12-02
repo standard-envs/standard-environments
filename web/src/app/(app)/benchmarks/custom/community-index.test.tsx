@@ -87,6 +87,18 @@ it("shows a Multiple benchmark's card as two chips and a +N that names the rest"
   expect(card.queryByText(WIDE_CAPABILITIES[1].label)).not.toBeInTheDocument();
 });
 
+it("keeps a description the card clips to two lines whole in its title", async () => {
+  const long = "A broad suite of long-horizon, multi-step tasks that ask an autonomous agent to plan, call tools, read documents and produce a finished deliverable, graded against a hidden rubric.";
+  vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(BENCHMARK_TAXONOMY);
+  vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([
+    customBenchmark({ name: "RandomBench", visibility: "public", description: long }),
+  ]);
+
+  renderPage();
+
+  expect(await screen.findByText(long)).toHaveAttribute("title", long);
+});
+
 it("narrows the list by domain and says when nothing matches", async () => {
   const community = vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([]);
   const user = userEvent.setup();

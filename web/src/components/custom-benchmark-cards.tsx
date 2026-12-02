@@ -105,6 +105,8 @@ function BenchmarkCard({
   return (
     <li className="relative flex flex-col gap-1">
       <div className="flex flex-1 flex-col overflow-hidden rounded-xl border border-border-soft bg-panel transition-all hover:-translate-y-px hover:border-accent/45">
+      {/* STA-290 (2026-12-02): compact cards three across, so the title and description clip;
+          each keeps its full text in its title. */}
       <Link
         href={`/benchmarks/custom/${benchmark.benchmarkId}`}
         className="flex flex-1 flex-col gap-1 px-3 py-2.5 pr-10 hover:bg-elev"
