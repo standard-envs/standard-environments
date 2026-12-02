@@ -85,8 +85,6 @@ def test_a_rewind_that_changes_a_workflow_file_is_refused(tmp_path: Path) -> Non
 def _mode_only(tmp_path: Path, *, branch: bool) -> tuple[Path, str, str]:
     """A repository whose workflow file keeps its bytes under another mode: `main` moved past that version, and
     `bot/x`'s commit, made from it, changes only the mode; the mode commit and the version it came from."""
-    repo = tmp_path / "repo"
-    git(tmp_path, "init", "-q", "-b", "main", str(repo))
     stream = (
         "commit refs/heads/main\nmark :1\ncommitter D <d@example.com> 1 +0000\n"
         + _data("first\n")
@@ -101,15 +99,7 @@ def _mode_only(tmp_path: Path, *, branch: bool) -> tuple[Path, str, str]:
         + "from :1\nM 100755 inline .github/workflows/ci.yml\n"
         + _data("on: push\n")
     )
-    made = subprocess.run(
-        ["git", "fast-import", "--quiet"],
-        cwd=repo,
-        input=stream,
-        capture_output=True,
-        text=True,
-        env={"PATH": os.environ["PATH"]},
-    )
-    assert made.returncode == 0, made.stderr
+    repo = _fast_import(tmp_path, stream, branch="bot/x")
     mode, base = git(repo, "rev-parse", "refs/heads/bot/x", "refs/heads/main~1").stdout.split()
     if not branch:  # a commit no branch holds yet, as a new branch's push brings it
         git(repo, "update-ref", "-d", "refs/heads/bot/x")
@@ -135,8 +125,9 @@ def test_a_rewind_that_only_changes_a_workflow_files_mode_is_let_through(tmp_pat
 
 
 def _fast_import(tmp_path: Path, stream: str, branch: str = "main") -> Path:
-    """A repository laid by one `fast-import` stream, its first branch `branch`."""
+    """A repository whose `git init` names `branch`, laid by one `fast-import` stream."""
     repo = tmp_path / "repo"
+    tmp_path.mkdir(parents=True, exist_ok=True)
     git(tmp_path, "init", "-q", "-b", branch, str(repo))
     made = subprocess.run(
         ["git", "fast-import", "--quiet"],
@@ -343,6 +334,26 @@ def test_a_push_that_creates_a_branch_and_deletes_the_only_holder_is_refused(tmp
 
     assert done.returncode != 0, done.stderr  # the only branch showing those bytes is deleted by this push
     assert "workflow `.github/workflows/ci.yml`" in done.stderr
+
+
+def test_a_push_that_moves_the_holder_away_and_creates_a_branch_at_its_tip_is_let_through(tmp_path: Path) -> None:
+    """`dest` brings no commit the server did not show before the push, and `source` moves onto bytes `holder` holds."""
+    stream = (
+        "commit refs/heads/source\nmark :1\ncommitter D <d@example.com> 1 +0000\n"
+        + _data("base\n")
+        + "M 100644 inline .github/workflows/ci.yml\n"
+        + _data("on: push\n")
+        + "commit refs/heads/holder\ncommitter D <d@example.com> 2 +0000\n"
+        + _data("held\n")
+        + "M 100644 inline .github/workflows/ci.yml\n"
+        + _data("on: pull_request_target\n")
+    )
+    repo = _fast_import(tmp_path, stream, branch="source")
+    tip, moved = git(repo, "rev-parse", "refs/heads/source", "refs/heads/holder").stdout.split()
+
+    done = _hook(repo, f"{'0' * 40} {tip} refs/heads/dest\n{tip} {moved} refs/heads/source")
+
+    assert done.returncode == 0, done.stderr  # `holder` is a root of its own, so only `source`'s old tip shows `tip`
 
 
 def test_a_rewind_to_workflow_contents_another_branch_holds_is_let_through(tmp_path: Path) -> None:
