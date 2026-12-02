@@ -42,24 +42,12 @@ JOIN {_BOARD_VIEWERS} v ON v.campaign_id = c.campaign_id
 ON CONFLICT (campaign_id, user_id) DO NOTHING
 """
 
-#: `_may_end` for the starter: filling always, open only while no other group or claim
-#: exists; every other status is not live, so it does not end.
+#: A live campaign's answer can change while the old API writers are still running
+#: (they do not know this column), so it stays NULL and the board reads REST. A
+#: finished campaign cannot be ended, so its answer is false.
 BACKFILL_STARTER_MAY_END = """
-UPDATE campaigns c SET starter_may_end =
-    c.status = 'filling' OR (
-        c.status = 'open'
-        AND NOT EXISTS (
-            SELECT 1 FROM run_groups g
-            WHERE g.campaign_id = c.campaign_id AND g.submitted_by <> c.started_by
-        )
-        AND NOT EXISTS (
-            SELECT 1 FROM campaign_tasks t
-            WHERE t.campaign_id = c.campaign_id
-                AND t.contributor_user_id IS NOT NULL
-                AND t.contributor_user_id <> c.started_by
-                AND NOT (t.state = 'finished' AND t.claimed_at IS NULL)
-        )
-    )
+UPDATE campaigns SET starter_may_end = false
+WHERE status NOT IN ('filling', 'open')
 """
 
 

@@ -15,8 +15,8 @@ def _migration():
     return module
 
 
-def test_the_backfill_seeds_the_same_viewers_and_starter_rule_rest_uses() -> None:
-    """The viewer set is the starter, group submitters and claimers; may-end is alone."""
+def test_the_backfill_seeds_the_viewers_and_leaves_live_answers_to_rest() -> None:
+    """The viewer set is the starter, group submitters and claimers; live may-end is unset."""
     module = _migration()
     op = MagicMock()
     with patch.object(module, "op", op):
@@ -30,11 +30,10 @@ def test_the_backfill_seeds_the_same_viewers_and_starter_rule_rest_uses() -> Non
     assert "started_by" in executed
     assert "sha256" in executed and "ON CONFLICT" in executed
     assert "jsonb_agg" in executed and "ORDER BY" in executed
-    assert "claimed_at IS NULL" in executed
     assert "UPDATE campaigns" in executed
-    assert "starter_may_end" in executed
-    assert "status = 'filling'" in executed
-    assert "status = 'open'" in executed
+    assert "starter_may_end = false" in executed
+    assert "status NOT IN ('filling', 'open')" in executed
+    assert "NOT (" in executed or "claimed_at" not in executed
     # The table and column the writes use are created before the rows are seeded.
     assert any(call.args[0] == "campaign_viewers" for call in op.create_table.call_args_list)
     assert any(call.args[0] == "campaigns" for call in op.add_column.call_args_list)
