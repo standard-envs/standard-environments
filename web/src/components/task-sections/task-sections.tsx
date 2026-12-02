@@ -423,20 +423,22 @@ function RunsTable({ runs, devUserId, scrollRoot }: {
       if (near.length) setSeenActions((seen) => new Set([...seen, ...near]));
     }, { root: scrollRoot?.current, rootMargin: "100px 0px" });
     for (const row of body.querySelectorAll("tr[data-pending-run-actions]")) observer.observe(row);
+    return () => observer.disconnect();
+  }, [eagerActions, runs.items, scrollRoot]);
+
+  useEffect(() => {
     /** A direct report link can load its row's analysis while the row is offscreen. */
-    function mountLinkedAnalysis() {
+    function mountLinkedAnalysis(event?: PopStateEvent) {
       const params = new URLSearchParams(window.location.search);
       const trial = params.get("analysisTrial");
       if (!trial || !params.get("analysis") || !runs.items.some((run) => run.canAnalyze && run.trialId === trial)) return;
-      setSeenActions((seen) => seen.has(trial) ? seen : new Set([...seen, trial]));
+      if (!eagerActions) setSeenActions((seen) => seen.has(trial) ? seen : new Set([...seen, trial]));
+      if (event) setHarborTrial(trial);
     }
     mountLinkedAnalysis();
     window.addEventListener("popstate", mountLinkedAnalysis);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("popstate", mountLinkedAnalysis);
-    };
-  }, [eagerActions, runs.items, scrollRoot]);
+    return () => window.removeEventListener("popstate", mountLinkedAnalysis);
+  }, [eagerActions, runs.items]);
   /** Open or close one trial's votes row under its run. */
   const toggleVotes = (trialId: string) => setVotesShown((current) => {
     const next = new Set(current);
