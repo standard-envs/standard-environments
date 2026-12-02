@@ -166,3 +166,17 @@
   status: pass
   method: "Read terminal metering, cost-source and recovery passages against the actual exception retries, spend upsert, retained projections and new mock regressions. Other sections were outside this read."
   details: "Collection and ingest failures preserve sampled gateway amounts before cleanup, with the agent cost source retained alongside the amount."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/agent4"
+  at: "2026-12-02T08:22:48.820202Z"
+  kind: reread
+  status: pass
+  method: "Read the recovery, metering and retry ceiling passages against the stored cost-source lookup, retained projection and repeated-ingest mock. Other sections were outside this read."
+  details: "Repeated result ingest uses the persisted gateway snapshot source after the first ingest replaces the spend-only marker."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-02T08:22:48.820202Z"
+  kind: reread
+  status: pass
+  method: "Read the recovery, metering and retry ceiling passages against the stored cost-source lookup, retained projection and repeated-ingest mock. Other sections were outside this read."
+  details: "Repeated result ingest uses the persisted gateway snapshot source after the first ingest replaces the spend-only marker."

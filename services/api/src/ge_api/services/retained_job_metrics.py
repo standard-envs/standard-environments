@@ -312,8 +312,8 @@ async def project_retained_job_metrics(
                         if previous_cost is not None
                         and previous_cost > 0
                         and (
-                            # A spend-only row supplies the same stored float twice.
-                            # Older rows need an exact match to show gateway spend.
+                            # A metered row supplies the same stored float twice.
+                            # Legacy rows need an exact match to gateway payload spend.
                             previous_cost == previous_gateway_cost
                             or not math.isclose(
                                 previous_cost,

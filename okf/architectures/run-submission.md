@@ -1613,6 +1613,8 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   collection or ingest fails. It saves agent and judge costs separately and
   keeps the higher value for each key if the job already has a spend row.
   An agent cost taken from the meter is recorded as `model_gateway_snapshot`.
+  Re-importing a recovered result uses that source to keep the metered amount
+  when Harbor repeats an equal estimated amount.
   A CheaperInference judge's calls therefore count against the ceiling on every lane,
   since the worker's terminal ingest records them; only a shared-key judge on a job with
   no recorded cost source stays out. `judge_cost_usd` also records a

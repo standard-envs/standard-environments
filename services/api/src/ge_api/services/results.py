@@ -1408,14 +1408,15 @@ async def ingest_job_result(
         if previous_job
         else None
     )
+    previous_source = previous_job.cost_measurement_source if previous_job else None
     previous_gateway_cost = None
     if previous_job is not None:
         previous_gateway_cost = (
-            atif_number({"cost": previous_job.gateway_cost}, "cost")
-            if previous_job.has_ingested_result
-            else previous_cost
+            previous_cost
+            if previous_source is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+            or not previous_job.has_ingested_result
+            else atif_number({"cost": previous_job.gateway_cost}, "cost")
         )
-    previous_source = previous_job.cost_measurement_source if previous_job else None
     reported_cost = atif_number(values, "cost_usd")
     if (
         previous_cost is not None
