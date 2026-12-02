@@ -375,6 +375,9 @@ def _ready_blockers(pull: dict[str, Any]) -> list[str]:
 
 def report(out: Path, *, state: Literal["ready", "needs_you"], rounds: int, note: str) -> Outcome:
     """Record how the review rounds ended; `ready` is kept only when GitHub shows this head is clear."""
+    # The gate stays in this command (PR 3188): it is the one both actors call,
+    # and the ending step trusts the outcome it wrote. A file written by hand
+    # was already the outcome before this check, so the decision is not moved.
     path = out / OUTCOME
     last = Outcome.model_validate_json(path.read_text()) if path.exists() else Outcome(state="needs_you")
     if state == "ready":

@@ -434,6 +434,39 @@ def test_an_open_thread_on_a_later_page_is_needs_you_and_a_clear_later_page_is_r
     assert again.state == "ready"
 
 
+@pytest.mark.parametrize("status", ["FAILURE", "ERROR", "PENDING"])
+def test_a_failing_or_pending_status_context_is_needs_you(run_dir, gh, status):
+    """A classic commit status blocks ready when it failed or has not finished."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    gh.checks = [{"__typename": "StatusContext", "context": "ci", "state": status}]
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    done = report(run_dir / "out", state="ready", rounds=1, note="")
+    assert done.state == "needs_you" and "ci" in done.note
+
+
+def test_a_failing_check_on_a_later_page_is_needs_you(run_dir, gh):
+    """A failed check past the first page blocks ready."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    gh.check_rest = [{"__typename": "CheckRun", "name": "late", "status": "COMPLETED", "conclusion": "FAILURE"}]
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    done = report(run_dir / "out", state="ready", rounds=1, note="")
+    assert done.state == "needs_you" and "check late failed" in done.note
+
+
+def test_the_review_state_read_names_this_pull_request(run_dir, gh):
+    """The read asks for this pull request's state, threads and checks."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    assert report(run_dir / "out", state="ready", rounds=1, note="").state == "ready"
+    args = next(call for call, _ in gh.calls if call[:2] == ("api", "graphql"))
+    query = next(arg for arg in args if arg.startswith("query="))
+    assert "state" in query and "reviewThreads" in query and "statusCheckRollup" in query
+    assert "number=7" in args
+
+
 def test_a_failed_review_state_read_is_needs_you(run_dir, gh):
     """A ready claim whose one GitHub read fails is needs_you naming that read."""
     from alert_triage.execute.finish import Outcome, _write
