@@ -62,7 +62,7 @@ because something it depends on changed: `status: unknown`, and a `method` start
 `Dependency-only:` that says what was searched and what was not read. It claims no
 re-verification.
 
-`ge-okf validate` checks each file (ATT-001); `ge-okf attest` refuses a blank `--by`, a path that is not one of the bundle's parsed notes, and a symlinked file or folder. A retraction requires `--status unknown --retract-at` to select one confirming reread in the PR's own file; missing, ambiguous or non-confirming targets are refused. It also refuses comments, extra fields, and non-CLI formatting before writing, so retraction cannot discard content the renderer does not model. A record for a note since renamed or deleted is harmless history and is not an error.
+`ge-okf validate` checks each file (ATT-001); `ge-okf attest` refuses a blank `--by`, a path that is not one of the bundle's parsed notes, and a symlinked file or folder. A retraction requires `--status unknown --retract-at` to select one confirming reread in the PR's own file; missing, ambiguous or non-confirming targets are refused. It also refuses comments, extra fields, and non-CLI formatting before writing, so retraction cannot discard content the renderer does not model. A record for a note since renamed or deleted is harmless history and is not an error. The `ge-okf validate` findings table prints each finding's file path and message as literal text, so brackets such as `[bold red]` in a message show as written and are not styled (2026-12-02).
 `ge-okf impact` counts a new confirming reread or dependency-only record in the PR's
 attestation file as a note update; an unknown reread used to retract a stamp does not.
 It fails a dependency-only record the PR adds for a note the PR also edits, naming the
