@@ -592,7 +592,14 @@ wide for (`viewer_may_read_stored_page`) names partitions by their own family al
 their missing partition reads live, logged `viewer`. A read that finds no row reads the group's
 default row first, then its marks, then its own row once more (`stored_leaderboard_page`, STA-148):
 a build commits the default page with its partitions, so a build landing between those looks is
-served, and a 404 matches one moment of the store. Once the default page is built, only a mark
+served, and a 404 matches one moment of the store. Since STA-188 (2026-12-02) that last look is one
+statement over the named row and the default row, so a missing partition is judged against the
+default page's coverage stored at that same moment: a rebuild landing after the first default read
+that drops the partition and leaves the viewer narrower than its new page reads live, logged
+`viewer`, where it answered `UNKNOWN_PARTITION`. A row the statement finds is read again with its
+score flags first, as every stored row is (`_flagged_row`); a build that drops it in between
+answers Building, logged `coverage`. The first default read still decides whether the group is built.
+Once the default page is built, only a mark
 that owes a pass now keeps a missing partition Building (`_build_pending(..., owed=True)`): a
 going run's held score mark is built at its run's end, so it adds no partition a reader can name
 before then, and the partition answers its 404 (STA-148, 2026-12-01; custom Standard pages). A
@@ -907,7 +914,8 @@ each run root by `(sample_rank, match_order)` (`leaderboard_scoring.kept_samples
 (`score_projection._project_and_mark`, `leaderboard_totals.store_task_totals`): for each owner
 `mark_family_boards` returned for the family, the held score's owners included, it deletes the
 rows of each family whose slots the scored family fills (itself, and the parent of each
-returned fork of it, `analyze_stats.with_returned_parents`) and inserts them again from the
+returned fork of it, from `analyze_stats.returned_parents`, which each call reads once over every
+owner's families) and inserts them again from the
 owner's evidence (`group_evidence` over a benchmark's private group scope as its owner reads
 it, or a dataset's community pool), narrowed to that family's slots before rounds are
 numbered (`leaderboard_totals.family_slots`), so a regrade that changes the kept attempt, a
@@ -917,9 +925,10 @@ delete before inserting each family again. Rows are keyed by the slot's
 family, as the boards count a fork's round in its parent's slot. The drain line times this
 step as `totals_ms`, which `marks_ms` leaves out. A
 benchmark or owner gone since leaves no rows. Since STA-148 (2026-12-01) the drain's skip paths
-(`score_projection.skip_unscored`, `_mark_skipped`) rewrite the same rows, one call per owner
-the board mark returns, over only the skipped families that owner holds (`mark_family_boards`
-fills `families_of` from its locked holdings read), so a family whose last trial went keeps
+(`score_projection.skip_unscored`, `_mark_skipped`) rewrite the same rows over only the skipped
+families each owner holds: `mark_family_boards` returns each owner it marks with those families
+from its locked holdings read, and since STA-188 (2026-12-02) one call takes that whole mapping
+where each owner had its own, so a family whose last trial went keeps
 none, and a benchmark's hard delete
 (`benchmark_deletion.delete_benchmark`) removes its rows in the commit that removes the
 benchmark, since the table keeps no foreign key to either owner kind. It then takes the

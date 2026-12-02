@@ -485,16 +485,46 @@ async def stored_leaderboard_page(
         # build storing the page between them cleared its mark and is served here, else
         # the partition was missing while no build was owed; a third read only moves
         # that moment, since the run can end after any recheck.
-        found = await _flagged_row(session, AnalyzeGroupStats, selection)
-        if found is None:
+        named = (
+            AnalyzeGroupStats.partition_id == partition_id
+            if partition_id
+            else AnalyzeGroupStats.is_default.is_(True)
+        )
+        # One statement reads the partition and the default, so a rebuild committing
+        # between two reads cannot pair the partition's absence with an older coverage.
+        group = (
+            await session.execute(
+                sa.select(
+                    AnalyzeGroupStats.partition_id,
+                    AnalyzeGroupStats.is_default,
+                    *COVERAGE_COLUMNS,
+                ).where(
+                    *rows,
+                    sa.or_(named, AnalyzeGroupStats.is_default.is_(True)),
+                    AnalyzeGroupStats.page.is_not(None),
+                    AnalyzeGroupStats.page_id.is_not(None),
+                )
+            )
+        ).all()
+        # As in `_flagged_row`, a row with no `task_ids` stores no page.
+        if any(
+            row.task_ids is not None
+            and (row.partition_id == partition_id if partition_id else row.is_default)
+            for row in group
+        ):
+            found = await _flagged_row(session, AnalyzeGroupStats, selection)
+            if found is None:
+                # A build dropped the partition since the read; its wake re-reads.
+                return building("coverage")
+        else:
             # The owner's build cannot store what only the viewer's own runs add.
             if not await viewer_sees_no_extra_run(session, principal, benchmark):
                 reads_live(owner, "viewer")
                 return None
-            # With no partition named, the default row is the one just read, absent.
             # A heal placeholder (20261126) looks like a blanked row, so the live read
             # answers both, as on main: the group's page or its unavailable 404.
-            if default is None or (coverage := coverage_of(default[0])) is None:
+            current = next((row for row in group if row.is_default), None)
+            if current is None or (coverage := coverage_of(current)) is None:
                 reads_live(owner, "unstored")
                 return None
             # A viewer narrower than the page names partitions by their own aliases.

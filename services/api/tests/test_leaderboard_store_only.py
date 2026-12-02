@@ -196,12 +196,28 @@ def _covered_row() -> SimpleNamespace:
     return row
 
 
+def _group_row(partition: str, default: bool = False, task_ids=()) -> SimpleNamespace:
+    """A row of the group's default-and-partition re-read, with its coverage columns."""
+    row = _covered_row()
+    row.partition_id, row.is_default, row.task_ids = partition, default, list(task_ids)
+    return row
+
+
+def _group_rows(*rows: SimpleNamespace) -> dict[str, AsyncMock]:
+    """Session fields whose one default-and-partition re-read returns *rows*."""
+    return {"execute": AsyncMock(return_value=SimpleNamespace(all=lambda: list(rows)))}
+
+
+#: The re-read of a group whose built default page is stored (partition "p0").
+DEFAULT_ONLY = (_group_row("p0", default=True),)
+
+
 async def test_a_never_built_group_reads_live_as_main_did(saved, monkeypatch, caplog):
     """A group with no stored page and no build coming reads live as main did: a heal
     placeholder looks like a blanked row, and the live read answers either one."""
     _no_build_coming(monkeypatch, None, None)
     caplog.set_level(logging.INFO, logger=stored_leaderboard.logger.name)
-    assert await _read(None) is None
+    assert await _read(None, **_group_rows()) is None
     assert "reason=unstored" in caplog.text
 
 
@@ -213,13 +229,13 @@ async def test_a_narrower_viewers_partition_reads_live(saved, monkeypatch, caplo
         stored_leaderboard, "viewer_may_read_stored_page", AsyncMock(return_value=False)
     )
     caplog.set_level(logging.INFO, logger=stored_leaderboard.logger.name)
-    assert await _read(None, "theirs") is None
+    assert await _read(None, "theirs", **_group_rows(*DEFAULT_ONLY)) is None
     assert "reason=viewer" in caplog.text
 
 
 def _no_build_coming(monkeypatch, *found) -> None:
     """`_flagged_row` answers *found* in turn (the named row; with a partition named,
-    the default row and then the re-read), and no board of the group is marked."""
+    the default row; then the named row if the re-read finds it); nothing is marked."""
     monkeypatch.setattr(
         stored_leaderboard, "_flagged_row", AsyncMock(side_effect=list(found))
     )
@@ -236,7 +252,7 @@ async def test_a_build_landing_between_the_reads_serves_its_page(saved, monkeypa
     )
     row.page_trial_ids = None
     _no_build_coming(monkeypatch, None, (row, (False, False)))
-    assert await _read(None) is saved
+    assert await _read(None, **_group_rows(*DEFAULT_ONLY)) is saved
 
 
 async def test_a_build_landing_after_the_default_read_serves_its_partition(
@@ -257,7 +273,8 @@ async def test_a_build_landing_after_the_default_read_serves_its_partition(
     monkeypatch.setattr(
         stored_leaderboard, "_build_pending", AsyncMock(return_value=False)
     )
-    assert await _read(None, "p1") is saved
+    built = _group_rows(*DEFAULT_ONLY, _group_row("p1"))
+    assert await _read(None, "p1", **built) is saved
 
 
 def _marked(monkeypatch, held: bool) -> None:
@@ -287,7 +304,12 @@ async def test_a_held_sibling_keeps_a_dropped_partition_building_only_unbuilt(
         "_flagged_row",
         AsyncMock(side_effect=[None, default, None]),
     )
-    read = _read(None, "gone", scalars=AsyncMock(return_value=[uuid4()]))
+    read = _read(
+        None,
+        "gone",
+        scalars=AsyncMock(return_value=[uuid4()]),
+        **_group_rows(*(DEFAULT_ONLY if built else ())),
+    )
     if building:
         page = await read
         assert page is not None and page.building
@@ -321,7 +343,44 @@ async def test_a_dropped_partition_refuses_as_unknown(saved, monkeypatch):
     viewer may read, keeps its own 404."""
     _no_build_coming(monkeypatch, None, (_covered_row(), (False, False)), None)
     with pytest.raises(BenchmarkRevisionNotFound, match=UNKNOWN_PARTITION):
-        await _read(None, "gone")
+        await _read(None, "gone", **_group_rows(*DEFAULT_ONLY))
+
+
+async def test_a_partition_dropped_after_the_re_read_is_building(saved, monkeypatch):
+    """A partition the re-read found but a build dropped before its flagged read is
+    Building, which the build's wake re-reads, never a stale page or a 404."""
+    _no_build_coming(monkeypatch, None, (_covered_row(), (False, False)), None)
+    page = await _read(None, "p1", **_group_rows(*DEFAULT_ONLY, _group_row("p1")))
+    assert page is not None and page.building
+
+
+async def test_a_placeholder_partition_row_counts_as_absent(saved, monkeypatch):
+    """A partition row with no `task_ids` stores no page, as `_flagged_row` reads it, so
+    the re-read refuses it as unknown beside a default the viewer may read."""
+    _no_build_coming(monkeypatch, None, (_covered_row(), (False, False)), None)
+    placeholder = _group_row("p1")
+    placeholder.task_ids = None
+    with pytest.raises(BenchmarkRevisionNotFound, match=UNKNOWN_PARTITION):
+        await _read(None, "p1", **_group_rows(*DEFAULT_ONLY, placeholder))
+
+
+async def test_a_rebuild_after_the_default_read_routes_an_excluded_viewer_live(
+    saved, monkeypatch, caplog
+):
+    """A rebuild committing after the first default read can drop the partition and
+    exclude the viewer: the re-read takes the new page's coverage, so it reads live."""
+    hidden = uuid4()
+    _no_build_coming(monkeypatch, None, (_covered_row(), (False, False)), None)
+
+    async def may_read(session, principal, benchmark, coverage):
+        """The viewer may read the first page, not the new one covering *hidden*."""
+        return hidden not in coverage.task_ids
+
+    monkeypatch.setattr(stored_leaderboard, "viewer_may_read_stored_page", may_read)
+    caplog.set_level(logging.INFO, logger=stored_leaderboard.logger.name)
+    rebuilt = _group_rows(_group_row("p0", default=True, task_ids=[hidden]))
+    assert await _read(None, "gone", **rebuilt) is None
+    assert "reason=viewer" in caplog.text
 
 
 async def test_a_named_partition_waits_on_the_groups_marked_blank_row(
@@ -350,7 +409,8 @@ async def test_a_partition_only_the_viewer_sees_reads_live(saved, monkeypatch, c
         stored_leaderboard, "viewer_sees_no_extra_run", AsyncMock(return_value=False)
     )
     caplog.set_level(logging.INFO, logger=stored_leaderboard.logger.name)
-    assert await _read(None, "theirs", scalar=AsyncMock(return_value=True)) is None
+    read = _read(None, "theirs", scalar=AsyncMock(return_value=True), **_group_rows())
+    assert await read is None
     assert "reason=viewer" in caplog.text
 
 
