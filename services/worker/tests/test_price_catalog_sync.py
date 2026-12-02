@@ -346,3 +346,41 @@ async def test_billing_job_main_wires_price_catalog_with_export_project(
     catalog = seen.get("catalog")
     assert isinstance(catalog, PriceCatalog)
     assert catalog._quota_project == "ge-billing-proj"
+
+
+async def test_import_catalog_prices_uses_catalog_effective_date_capped_at_today() -> (
+    None
+):
+    """Past Catalog effective dates are preserved; future dates are capped at today."""
+    session = _FakeSession()
+    items = [
+        CatalogPrice(
+            sku="Jobs CPU in us-east1",
+            sku_id="CPU-1",
+            region="us-east1",
+            unit="second",
+            unit_price=Decimal("0.000020"),
+            effective_date=date(2026, 11, 30),
+        ),
+        CatalogPrice(
+            sku="Jobs Memory in us-east1",
+            sku_id="MEM-1",
+            region="us-east1",
+            unit="gibibyte second",
+            unit_price=Decimal("0.000003"),
+            effective_date=date(2026, 12, 5),
+        ),
+    ]
+
+    inserted = await import_catalog_prices(
+        session,  # type: ignore[arg-type]
+        items,
+        today=date(2026, 12, 1),
+    )
+
+    assert inserted == 2
+    by_sku = {row["sku"]: row["effective_from"] for row in session.bulk_inserts[0][2]}
+    assert by_sku == {
+        "Jobs CPU in us-east1": date(2026, 11, 30),
+        "Jobs Memory in us-east1": date(2026, 12, 1),
+    }

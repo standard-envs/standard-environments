@@ -35,10 +35,20 @@ def upgrade() -> None:
         "compute_prices",
         ["source", "sku", "region", "effective_from"],
     )
+    op.create_check_constraint(
+        op.f("ck_compute_usage_attempts_charge_requires_cost"),
+        "compute_usage_attempts",
+        "charge_micros_per_second IS NULL OR cost_micros_per_second IS NOT NULL",
+    )
 
 
 def downgrade() -> None:
-    """Drop compute_prices.source, its index, and the compute_price_source enum."""
+    """Drop compute_prices.source, its index, enum, and charge_requires_cost check."""
+    op.drop_constraint(
+        op.f("ck_compute_usage_attempts_charge_requires_cost"),
+        "compute_usage_attempts",
+        type_="check",
+    )
     op.drop_index("ix_compute_prices_source_sku", table_name="compute_prices")
     op.drop_column("compute_prices", "source")
     postgresql.ENUM(name=_ENUM).drop(op.get_bind(), checkfirst=False)

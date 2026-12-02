@@ -27,7 +27,7 @@ class AuthorizedJsonClient:
         scopes: Sequence[str],
         error_type: type[RuntimeError],
         service_label: str,
-        timeout: tuple[int, int] = (10, 90),
+        timeout: tuple[int, int],
         session: AuthorizedHttpSession | None = None,
     ) -> None:
         """Build a client using ambient ADC for *scopes* or an injected *session*."""

@@ -5,11 +5,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from ge_core.adapters.google_rest import AuthorizedHttpSession, AuthorizedJsonClient
 from ge_core.metering.pricing import prices_sku
+from ge_core.metering.usage import BILL_DAY
 
 API = "https://cloudbilling.googleapis.com/v1"
 SCOPES = ("https://www.googleapis.com/auth/cloud-billing.readonly",)
@@ -34,6 +36,7 @@ class CatalogPrice:
     region: str
     unit: str
     unit_price: Decimal
+    effective_date: date | None = None
 
 
 class PriceCatalogError(RuntimeError):
@@ -106,6 +109,40 @@ def _tier_usd(tier: Any) -> Decimal | None:
     return None if price < 0 else price
 
 
+def _effective_at(entry: Any) -> datetime | None:
+    """Parse one `pricingInfo` entry's ISO `effectiveTime`, or None when absent."""
+    if not isinstance(entry, Mapping):
+        return None
+    raw = entry.get("effectiveTime")
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+def _select_pricing_info(
+    entries: list[Any],
+) -> tuple[Mapping[str, Any], date | None] | None:
+    """Pick the newest `pricingInfo` by `effectiveTime` (later index on ties)."""
+    valid = [
+        (idx, entry) for idx, entry in enumerate(entries) if isinstance(entry, Mapping)
+    ]
+    if not valid:
+        return None
+    dated = [
+        (ts, idx, entry)
+        for idx, entry in valid
+        if (ts := _effective_at(entry)) is not None
+    ]
+    if dated:
+        ts, _, chosen = max(dated, key=lambda item: (item[0], item[1]))
+        return chosen, ts.astimezone(BILL_DAY).date()
+    return valid[-1][1], None
+
+
 def _parse_sku(raw: Any) -> list[CatalogPrice]:
     """Expand one raw Catalog SKU into one `CatalogPrice` per `serviceRegions` entry."""
     if not isinstance(raw, Mapping):
@@ -117,7 +154,11 @@ def _parse_sku(raw: Any) -> list[CatalogPrice]:
     pricing_info = raw.get("pricingInfo") or []
     if not isinstance(pricing_info, list) or not pricing_info:
         return []
-    expr = (pricing_info[-1] or {}).get("pricingExpression") or {}
+    selected = _select_pricing_info(pricing_info)
+    if selected is None:
+        return []
+    chosen, effective_date = selected
+    expr = chosen.get("pricingExpression") or {}
     unit = str(expr.get("usageUnitDescription") or "")
     tiers = expr.get("tieredRates") or []
     if not unit or not isinstance(tiers, list) or not tiers:
@@ -140,6 +181,7 @@ def _parse_sku(raw: Any) -> list[CatalogPrice]:
                     region=region,
                     unit=unit,
                     unit_price=unit_price,
+                    effective_date=effective_date,
                 )
             )
     return rows

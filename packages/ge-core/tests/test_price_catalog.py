@@ -428,3 +428,77 @@ async def test_catalog_rejects_non_usd_prices() -> None:
         services={"Cloud Run": CATALOG_SERVICES["Cloud Run"]}, session=session
     )
     assert await catalog.prices() == []
+
+
+async def test_catalog_picks_latest_pricing_info_and_effective_date() -> None:
+    """Multiple `pricingInfo` entries select the latest `effectiveTime`."""
+    from datetime import date
+
+    url = (
+        "https://cloudbilling.googleapis.com/v1/services/"
+        f"{CATALOG_SERVICES['Cloud Run']}/skus"
+    )
+    session = _FakeSession(
+        {
+            (url, None): _Response(
+                200,
+                {
+                    "skus": [
+                        {
+                            "skuId": "MULTI-1",
+                            "description": "Jobs CPU in us-east1",
+                            "serviceRegions": ["us-east1"],
+                            "pricingInfo": [
+                                {
+                                    # Newer entry first (01:00 UTC Dec 2 -> Dec 1).
+                                    "effectiveTime": "2026-12-02T01:00:00Z",
+                                    "pricingExpression": {
+                                        "usageUnitDescription": "second",
+                                        "tieredRates": [
+                                            {
+                                                "startUsageAmount": 0,
+                                                "unitPrice": {
+                                                    "currencyCode": "USD",
+                                                    "units": "0",
+                                                    "nanos": 25000,
+                                                },
+                                            }
+                                        ],
+                                    },
+                                },
+                                {
+                                    "effectiveTime": "2026-11-01T12:00:00Z",
+                                    "pricingExpression": {
+                                        "usageUnitDescription": "second",
+                                        "tieredRates": [
+                                            {
+                                                "startUsageAmount": 0,
+                                                "unitPrice": {
+                                                    "currencyCode": "USD",
+                                                    "units": "0",
+                                                    "nanos": 10000,
+                                                },
+                                            }
+                                        ],
+                                    },
+                                },
+                            ],
+                        }
+                    ]
+                },
+            )
+        }
+    )
+    catalog = PriceCatalog(
+        services={"Cloud Run": CATALOG_SERVICES["Cloud Run"]}, session=session
+    )
+    assert await catalog.prices() == [
+        CatalogPrice(
+            sku="Jobs CPU in us-east1",
+            sku_id="MULTI-1",
+            region="us-east1",
+            unit="second",
+            unit_price=Decimal("0.000025"),
+            effective_date=date(2026, 12, 1),
+        )
+    ]

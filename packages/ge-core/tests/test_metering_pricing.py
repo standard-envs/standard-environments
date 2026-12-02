@@ -455,8 +455,10 @@ def test_half_cent_boundaries_survive_repeating_per_second_rates() -> None:
     assert estimate_from_rate(spot_g2.lane, down_rate, Decimal(2250)) == 1
     assert down_below.cents == 0
     assert estimate_from_rate(spot_g2.lane, down_rate, Decimal(2249)) == 0
-    # Exact non-repeating half-cent (0.5 c -> 1 c; half-even would yield 0 c).
+    # Exact non-repeating half-cent (0.5 c -> 1 c; half-even would yield 0 c),
+    # while 1e-13 cents below half-cent stays 0 c (not promoted across the tie).
     assert estimate_from_rate("cloudrun", Decimal(5_000), Decimal(1)) == 1
+    assert estimate_from_rate("cloudrun", Decimal("4999.999999999"), Decimal(1)) == 0
 
 
 def test_price_source_precedence_prefers_bill_export_and_falls_back_to_catalog() -> (

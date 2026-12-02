@@ -63,6 +63,10 @@ class ComputeUsageAttempt(Base):
             "charge_micros_per_second IS NULL OR charge_micros_per_second >= 0",
             name="charge_rate_non_negative",
         ),
+        sa.CheckConstraint(
+            "charge_micros_per_second IS NULL OR cost_micros_per_second IS NOT NULL",
+            name="charge_requires_cost",
+        ),
         sa.Index("ix_compute_usage_attempts_user_started", "user_id", "started_at"),
         sa.Index("ix_compute_usage_attempts_subject", "subject_kind", "subject_id"),
     )

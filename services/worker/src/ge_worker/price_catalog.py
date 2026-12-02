@@ -66,6 +66,7 @@ async def import_catalog_prices(
             ComputePrice.unit,
             ComputePrice.effective_from.desc(),
             ComputePrice.recorded_at.desc(),
+            ComputePrice.price_id.desc(),
         )
     )
     latest = {
@@ -82,6 +83,11 @@ async def import_catalog_prices(
         held = latest.get((sku, region, unit))
         if held is not None and same_price(item.unit_price, held):
             continue
+        effective_from = (
+            min(item.effective_date, today)
+            if item.effective_date is not None
+            else today
+        )
         rows.append(
             {
                 "source": PriceSource.CATALOG,
@@ -90,7 +96,7 @@ async def import_catalog_prices(
                 "region": region,
                 "unit": unit,
                 "unit_price": item.unit_price,
-                "effective_from": today,
+                "effective_from": effective_from,
             }
         )
     if not rows:

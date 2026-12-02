@@ -275,7 +275,7 @@ def has_priced_parts(shape: AttemptShape) -> bool:
 
 
 #: Snaps 28-digit repeating-rate noise (~1e-26) before whole-cent half-up rounding.
-_CENT_SNAP = Decimal("1e-12")
+_CENT_SNAP = Decimal("1e-20")
 
 
 def _rate_with_ids(
