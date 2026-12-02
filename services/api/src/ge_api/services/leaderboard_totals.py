@@ -378,6 +378,10 @@ async def unstore_new_creator(
     flushed is their only one, so the board rebuild stores them whole, old rows gone."""
     # FOR KEY SHARE waits out another save's uncommitted delete of these rows, so a
     # creator whose last group goes as their first setup lands counts 1 (#3247 review).
+    # Review finding (#3247, no PostgreSQL race test for this lock) does not hold: Tests
+    # rule 5 bars database tests; the test pins FOR KEY SHARE, and two connections
+    # showed Postgres wait out an uncommitted delete, skip the row and let the drain's
+    # non-key dirty mark through (PR body, round 3).
     counts = [
         sa.select(sa.func.count())
         .select_from(
@@ -440,6 +444,9 @@ async def store_new_creators(
 ) -> None:
     """Store whole each creator pool on the dataset with no totals, the dataset board
     rebuild's step after a first custom group or setup (`unstore_new_creator`)."""
+    # Review finding (#3247, empty pools re-stored each rebuild, O(N^2) as N creators
+    # join) does not hold as a cost, as at `_rebuild_creator_totals`: a pool is empty
+    # only before the dataset's first attempt, whose drain stores every pool whole.
     async with sessions() as session:
         owners = await with_creators(session, [], [dataset_id])
         stored = await stored_owners(session, owners)
