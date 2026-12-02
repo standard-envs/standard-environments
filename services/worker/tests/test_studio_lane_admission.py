@@ -1089,7 +1089,7 @@ async def test_a_busy_endpoint_row_does_not_stall_an_unrelated_job_claim(
                 ),
                 {"key": 0x474521},
             )
-            # Fail fast on a lane-refresh row lock instead of timing out under load.
+            # Fail fast on a row-lock wait instead of timing out under load.
             await worker.execute(sa.text("SET LOCAL lock_timeout = '1ms'"))
             await _refresh_lane_facts(
                 worker,
@@ -1100,7 +1100,6 @@ async def test_a_busy_endpoint_row_does_not_stall_an_unrelated_job_claim(
                 transport=transport,
                 refresh_deadline=asyncio.get_running_loop().time() + 0.05,
             )
-            await worker.execute(sa.text("SET LOCAL lock_timeout = 0"))
             claimed = await store.claim(worker, job_ids=[unrelated_id])
             assert claimed is not None
             await worker.commit()
