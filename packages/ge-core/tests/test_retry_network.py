@@ -247,21 +247,24 @@ def test_every_gh_call_follows_the_read_or_repeat_safe_classification() -> None:
 
 GH_SPAWN = re.compile(r'(?<![\w./-])gh (?:api|run|release|pr|workflow)\b|"gh"')
 RETRIED_PYTHON = ["scripts/deploy_decide.py"]
-# Files that spawn `gh` and stay off the helper, each with the reason (STA-198).
+# Files that spawn `gh` off the helper, each with its call count and reason (STA-198).
 LEFT_OUT = {
-    ".github/workflows/deploy-landing.yml": "the landing site's deploy, no release",
-    "scripts/hosted_build_record.py": "a failed read rebuilds; its zip is binary",
-    "scripts/release_healer.py": "a five-minute timer pass; the next tick is its retry",
-    "scripts/harbor_update.py": "a developer's local tool, not a release job",
-    "scripts/merge_check.py": "a developer's local tool, not a release job",
-    "scripts/watch_pr.py": "a developer's local tool, not a release job",
-    "scripts/watch_pr_hook.py": "a developer's local tool, not a release job",
+    ".github/workflows/deploy-landing.yml": (
+        1,
+        "the landing site's deploy, no release",
+    ),
+    "scripts/hosted_build_record.py": (1, "a failed read rebuilds; its zip is binary"),
+    "scripts/release_healer.py": (4, "a five-minute timer pass; the next tick retries"),
+    "scripts/harbor_update.py": (4, "a developer's local tool, not a release job"),
+    "scripts/merge_check.py": (2, "a developer's local tool, not a release job"),
+    "scripts/watch_pr.py": (2, "a developer's local tool, not a release job"),
+    "scripts/watch_pr_hook.py": (1, "a developer's local tool, not a release job"),
 }
 
 
 def test_every_file_that_spawns_gh_is_wrapped_or_named_with_its_reason() -> None:
-    """A new `gh` caller outside the release chain fails here until it goes through
-    the helper or is named in LEFT_OUT, so a gap is a stated one."""
+    """A new `gh` caller, or a new call in a LEFT_OUT file, fails here until it is
+    wrapped or its count and reason are reviewed, so a gap is a stated one."""
     paths = [
         *ROOT.glob(".github/workflows/*.yml"),
         *ROOT.glob("infra/**/*.sh"),
@@ -269,12 +272,15 @@ def test_every_file_that_spawns_gh_is_wrapped_or_named_with_its_reason() -> None
         *ROOT.glob("scripts/*.sh"),
     ]
     spawning = {
-        str(path.relative_to(ROOT))
+        str(path.relative_to(ROOT)): len(GH_SPAWN.findall(path.read_text()))
         for path in paths
         if GH_SPAWN.search(path.read_text())
     }
 
-    assert spawning == {*CHAIN, *RETRIED_PYTHON, *LEFT_OUT}
+    assert set(spawning) == {*CHAIN, *RETRIED_PYTHON, *LEFT_OUT}
+    assert {name: spawning[name] for name in LEFT_OUT} == {
+        name: count for name, (count, _) in LEFT_OUT.items()
+    }
 
 
 def test_deploy_decide_spawns_gh_only_through_the_retry_helper() -> None:

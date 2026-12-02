@@ -176,9 +176,8 @@ def test_a_push_prints_the_digest_reference_buildx_reported(
 def test_the_buildx_build_runs_through_the_network_retry_helper(
     monkeypatch, terminal: bool
 ) -> None:
-    """Build images 46801298160 died on one DNS blip in a Dockerfile download; the build
-    now goes through the helper, streaming, so a blip reruns it on cached layers. A
-    terminal run keeps buildx's own progress and calls it directly."""
+    """Build images 46801298160 died on a DNS blip, so the build streams through the
+    helper; a terminal run calls buildx directly to keep its own progress."""
     mod = _load()
 
     class Stderr(io.StringIO):
@@ -198,6 +197,7 @@ def test_the_buildx_build_runs_through_the_network_retry_helper(
     commands: list[list[str]] = []
 
     def build(command: list[str]) -> int:
+        """Record the command and write the digest file buildx would."""
         commands.append(command)
         Path(command[command.index("--metadata-file") + 1]).write_text(
             json.dumps({"containerimage.digest": "sha256:" + "a" * 64})

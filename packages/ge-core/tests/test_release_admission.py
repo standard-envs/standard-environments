@@ -298,9 +298,10 @@ def test_a_network_blip_on_each_admission_call_is_retried_not_failed(
     tmp_path_factory: pytest.TempPathFactory,
     blipping_gh_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Build admission reads main's tip, the queued runs and their jobs, then cancels
-    one; a blip on any of those four calls reruns it instead of failing the job."""
+    one; a blip on any of those four calls reruns it and leaves a retry line."""
     mod = _load()
     older = _commit(repo, "services/a.py")
     latest = _commit(repo, "services/b.py")
@@ -321,3 +322,32 @@ def test_a_network_blip_on_each_admission_call_is_retried_not_failed(
     assert "cancellation conflicted" in summary.read_text()
     assert len(set(calls)) == 4
     assert all(calls.count(call) == 2 for call in set(calls))
+    assert capsys.readouterr().err.count("::warning title=Network retry::") == 4
+
+
+@pytest.mark.parametrize("returncode", [0, 1])
+def test_gh_replays_only_the_retry_notices_whether_the_call_passes_or_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    returncode: int,
+) -> None:
+    """The helper's retry lines reach stderr on success and before a failure raises;
+    the gh error text does not."""
+    mod = _load()
+    notice = "::warning title=Network retry::gh failed on 'i/o timeout'; try 2 of 4"
+    stderr = f"{notice} in 2 s\ngh: HTTP 500\n"
+    monkeypatch.setattr(
+        mod.subprocess,
+        "run",
+        lambda command, **_kwargs: subprocess.CompletedProcess(
+            command, returncode, "[]", stderr
+        ),
+    )
+
+    if returncode:
+        with pytest.raises(subprocess.CalledProcessError):
+            mod._gh("api", "x")
+    else:
+        assert mod._gh("api", "x").stdout == "[]"
+
+    assert capsys.readouterr().err == f"{notice} in 2 s\n"

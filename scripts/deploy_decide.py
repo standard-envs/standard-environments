@@ -14,6 +14,7 @@ from time import sleep
 REPO_ROOT = Path(__file__).resolve().parents[1]
 # Reruns a gh call a network blip failed (STA-198); it sits beside this script.
 RETRY_NETWORK = Path(__file__).with_name("retry_network.sh")
+RETRY_NOTICE = "::warning title=Network retry::"
 #: Paths whose change ships in the images or beast's worktree. infra/main-vm is
 #: not here: the VM reads it at boot, so it rolls out through Terraform.
 DEPLOYABLE = (
@@ -149,10 +150,16 @@ def _build_notice(message: str, summary: Path) -> None:
 
 
 def _gh(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    """Run `gh` through the network retry helper and capture its text output."""
-    return subprocess.run(
-        [str(RETRY_NETWORK), "gh", *args], check=check, capture_output=True, text=True
+    """Run `gh` through the retry helper, replaying its retry notices on stderr."""
+    done = subprocess.run(
+        [str(RETRY_NETWORK), "gh", *args], check=False, capture_output=True, text=True
     )
+    for line in done.stderr.splitlines():
+        if line.startswith(RETRY_NOTICE):
+            print(line, file=sys.stderr)
+    if check:
+        done.check_returncode()
+    return done
 
 
 def _build_job_waiting(run_endpoint: str) -> bool:

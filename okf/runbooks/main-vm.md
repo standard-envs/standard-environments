@@ -809,9 +809,10 @@ state read, or the `docker buildx build` again, after pauses of 2, 4 and 8 secon
 retries, four tries), when the command failed and its stderr names a network error
 (`network is unreachable`, `Temporary failure in name resolution`, `error connecting to`, a
 timeout or a reset). Each retry prints a `::warning title=Network retry::` line, so a green
-run that retried says so in its log; any other failure, or a blip that outlasts the last
-retry, fails the step as it did before. A terminal build skips the helper, to keep buildx's
-own progress.
+run that retried says so in its log, except that Deploy's "Record the previous successful
+release" step discards its lookup's stderr, so a retry there is silent. Any other failure,
+or a blip that outlasts the last retry, fails the step as it did before. A terminal build
+skips the helper, to keep buildx's own progress.
 
 The helper never wraps `terraform apply` (a drop mid-apply can leave a partial apply that a
 second run would hide), the three Deployment-create POSTs (a repeat would open a second

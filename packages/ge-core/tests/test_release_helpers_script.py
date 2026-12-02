@@ -1045,9 +1045,8 @@ def head_gh_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def test_a_retried_head_read_still_reports_its_network_retry(
     tmp_path: Path, head_gh_dir: Path, recorded: str
 ) -> None:
-    """`commit_head` keeps the single-deployment read's stderr in a file, so a retry
-    notice never reads as a head; the notice still reaches the log when the head is
-    recorded and when the read is a 404."""
+    """A retry notice never reads as a head, yet still reaches the log, both when the
+    head is recorded and when the single-deployment read is a 404."""
     env = {
         **os.environ,
         "PATH": f"{head_gh_dir}:{os.environ['PATH']}",

@@ -50,7 +50,7 @@ STATE = {
 
 def _read_keys(tmp_path: Path, state: dict) -> subprocess.CompletedProcess[str]:
     """Source the gateway job's provider-key script against *state* with a stub
-    `terraform`, from *tmp_path* so the script finds its retry helper beside itself."""
+    `terraform`, run from *tmp_path* to show the helper is found beside the script."""
     stub = tmp_path / "terraform"
     stub.write_text(f"#!/usr/bin/env bash\ncat <<'JSON'\n{json.dumps(state)}\nJSON\n")
     stub.chmod(0o755)
