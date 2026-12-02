@@ -78,7 +78,7 @@ def upgrade() -> None:
         LANGUAGE plpgsql AS $$
         BEGIN
             -- One waiting ask per user: a request changed mid-cleanup fails the
-            -- generation fence, so the waiting row is retried with the new request.
+            -- generation fence, and the worker then queues the new request's ask.
             IF NEW.pending THEN
                 INSERT INTO gateway_call_work (kind, subject)
                 SELECT 'delete', NEW.user_id WHERE NOT EXISTS (

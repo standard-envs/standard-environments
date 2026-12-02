@@ -95,7 +95,8 @@ def missing_rows_delete(user_id: str, names: list[str]) -> Any:
 
 
 async def settle_deletion(session: AsyncSession, user_id: str, bucket: Any) -> None:
-    """Remove objects first, then missing index rows and only the request observed."""
+    """Remove objects, then index rows whose object is gone, and settle only the
+    request observed, queueing a newer one that arrived mid-pass."""
     request = await session.get(GatewayCallDeletion, user_id)
     if request is None or not request.pending:
         return
@@ -105,20 +106,24 @@ async def settle_deletion(session: AsyncSession, user_id: str, bucket: Any) -> N
     account_deleted = request.account_deleted
     generation = request.generation
     await session.commit()
-    await asyncio.to_thread(
-        _delete_objects, bucket, user_id, None if account_deleted else cutoff
-    )
+    scope = None if account_deleted else cutoff
+    await asyncio.to_thread(_delete_objects, bucket, user_id, scope)
+    created = GatewayCallRecord.object_created_at
     names = list(
         await session.scalars(
             sa.select(GatewayCallRecord.object_name).where(
-                GatewayCallRecord.user_id == user_id
+                GatewayCallRecord.user_id == user_id,
+                sa.true() if scope is None else created.is_(None) | (created <= scope),
             )
         )
     )
     await session.commit()
     missing = await asyncio.to_thread(_missing_indexed_objects, bucket, names)
     if missing:
+        # An index row whose object is gone is stale under any request, so a newer
+        # request arriving mid-pass does not undo this pass's cleanup.
         await session.execute(missing_rows_delete(user_id, missing))
+        await session.commit()
     result = await session.execute(
         sa.update(GatewayCallDeletion)
         .where(
@@ -131,7 +136,11 @@ async def settle_deletion(session: AsyncSession, user_id: str, bucket: Any) -> N
         .values(pending=False)
     )
     if cast(CursorResult[Any], result).rowcount != 1:
-        raise RuntimeError("call-record deletion changed during cleanup")
+        # The drain deletes the ask this pass read, so the newer request gets its own
+        # rather than a failure retry that would repeat this whole pass.
+        await session.execute(
+            insert(GatewayCallWork).values(kind="delete", subject=user_id)
+        )
 
 
 async def bucket_for_subscription(

@@ -389,14 +389,17 @@ async def test_completion_is_fenced_by_request_generation() -> None:
     assert 7 in statement.compile().params.values()
 
 
-async def test_stale_completion_does_not_consume_the_requeued_request() -> None:
-    """A zero-row compare-and-set is retried after a later notice changed generation."""
+async def test_a_changed_request_keeps_progress_and_queues_its_own_ask() -> None:
+    """A zero-row fence keeps the committed index cleanup and queues the newer request,
+    so a repeated deletion POST costs one more pass, not a failed retry of this one."""
     from unittest.mock import AsyncMock
 
     from ge_worker.call_record_deletion import settle_deletion
 
-    session = Mock()
-    session.commit = AsyncMock()
+    events = Mock()
+    events.commit = AsyncMock()
+    events.execute = AsyncMock(return_value=Mock(rowcount=0))
+    session = Mock(commit=events.commit, execute=events.execute)
     session.get = AsyncMock(
         return_value=Mock(
             user_id="owner",
@@ -406,12 +409,56 @@ async def test_stale_completion_does_not_consume_the_requeued_request() -> None:
             generation=7,
         )
     )
-    session.scalars = AsyncMock(return_value=[])
-    session.execute = AsyncMock(return_value=Mock(rowcount=0))
+    session.scalars = AsyncMock(return_value=["users/owner/gone.json.gz"])
     bucket = Mock()
     bucket.list_blobs.return_value = []
-    with pytest.raises(RuntimeError, match="changed"):
-        await settle_deletion(session, "owner", bucket)
+    await settle_deletion(session, "owner", bucket)
+    steps = [
+        str(call.args[0]).split()[0].lower() if name == "execute" else name
+        for name, call in ((c[0], c) for c in events.mock_calls)
+    ]
+    assert steps == ["commit", "commit", "delete", "commit", "update", "insert"]
+    ask = events.execute.await_args.args[0].compile().params
+    assert (ask["kind"], ask["subject"]) == ("delete", "owner")
+
+
+@pytest.mark.parametrize(
+    ("cutoff", "account_deleted", "scoped"),
+    [(NOW, False, True), (NOW, True, False), (None, False, False)],
+    ids=["cutoff", "account", "everything"],
+)
+async def test_the_absence_check_reads_only_rows_the_request_deletes(
+    cutoff: datetime | None, account_deleted: bool, scoped: bool
+) -> None:
+    """A cutoff request checks rows at or before it, or with no time yet; retained
+    records are never listed again, while a full deletion still checks every row."""
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.dialects import postgresql
+
+    from ge_worker.call_record_deletion import settle_deletion
+
+    session = Mock()
+    session.commit = AsyncMock()
+    session.get = AsyncMock(
+        return_value=Mock(
+            user_id="owner",
+            cutoff=cutoff,
+            pending=True,
+            account_deleted=account_deleted,
+            generation=7,
+        )
+    )
+    session.scalars = AsyncMock(return_value=[])
+    session.execute = AsyncMock(return_value=Mock(rowcount=1))
+    bucket = Mock()
+    bucket.list_blobs.return_value = []
+    await settle_deletion(session, "owner", bucket)
+    query = session.scalars.await_args.args[0].compile(dialect=postgresql.dialect())
+    sql = " ".join(str(query).lower().split())
+    created = "gateway_call_records.object_created_at"
+    covered = f"{created} is null or {created} <= "
+    assert (covered in sql, NOW in query.params.values()) == (scoped, scoped)
 
 
 def test_recovery_selects_only_missing_requests_or_surviving_index_rows() -> None:

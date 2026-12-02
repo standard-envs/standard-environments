@@ -33,3 +33,10 @@
   status: pass
   method: "read-against-code"
   details: "Read the networks, reach table and firewall sections against this PR's infra/gcpbatch/main.tf hunk: it adds only the custom role geGatewayCallRecordDeletion (objects.list, objects.delete) and its grant on the <project>-gateway-calls bucket to the Batch worker service account; no network, subnet, firewall or address changes, and the note's line that GCS decides access by the caller's service account still holds. The other sources (control-plane dev files, cloud-sql module) were not re-read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-98-gateway-record-deletion"
+  at: "2026-12-02T14:02:09.895770Z"
+  kind: reread
+  status: pass
+  method: "Reread the call-record deletion paragraph against settle_deletion and drain_record_work in services/worker/src/ge_worker/call_record_deletion.py at this commit: the cutoff-scoped absence check, the commit before the generation compare-and-set, and the queued ask for a newer request, which the drain commits with the ask ids it read. Did not reread other sections."
+  details: "Folded the settle_deletion progress fix from #3191 (c574db47b8): the paragraph now says the absence check reads only rows the cutoff covers, commits before the compare-and-set, and queues a newer request instead of failing."

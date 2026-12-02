@@ -1715,7 +1715,11 @@ unindexed. No page reads records yet. `POST /settings/gateway-calls/deletion` as
 caller's objects created through the request and `GET` reports whether the request is pending.
 Account tombstones ask for every owned record to be removed. The worker checks each object's
 original owner metadata because owner path sanitization can collide, deletes with a generation
-precondition, and removes index rows only for objects confirmed absent. A missing bucket grant,
+precondition, and removes index rows only for objects confirmed absent. It checks only the rows the
+request's cutoff covers or that lack a creation time (every row for an account deletion or a
+request with no cutoff), and commits the removal of absent ones before the generation compare-and-set. When that compare-and-set finds a
+newer request, the pass queues a fresh ask for it instead of failing, so repeating a request
+mid-pass costs one more pass and never repeats the check across retained records. A missing bucket grant,
 missing owner metadata, or failed storage operation leaves the request pending. A deletion
 request queues a work row only when none waits for the same user, so repeating a request while
 one waits adds no row and no wake. Each legacy insert lacking a creation time queues its own
