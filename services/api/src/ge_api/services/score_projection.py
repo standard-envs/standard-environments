@@ -1083,7 +1083,7 @@ async def skip_unscored(
             if owners := await mark_family_boards(session, skipped):
                 request_rebuilds(session, owners, cause="score_data")
             # A family whose last trial went keeps no totals; a fork's parent refills.
-            await store_task_totals(session, owners)
+            await store_task_totals(session, owners, skipped)
             # As the drain does, the skipped task changes follow their carried tiles.
             await follow_queued_jobs(session, (), families=skipped)
     except LockOrderError:
@@ -1494,10 +1494,13 @@ async def _project_and_mark(
                 causes.setdefault(owner, set()).add(
                     "run_completion" if plan.closed else "score_data"
                 )
-    # Totals move with every score, held mid-run or not, in the projection's commit.
+    # Totals move with every score, held mid-run or not, in the projection's commit; a
+    # plan marking nothing (a launch) changed no evidence and locked no holder.
     with _lap(tally.laps, "totals"):
         await store_task_totals(
-            session, {owner: {(org, name)} for owner in [*held, *owners]}
+            session,
+            {owner: {(org, name)} for owner in [*held, *owners]},
+            {(org, name)} if plan.marks else set(),
         )
     # Review (PR 1381), kept: a start that fails after this commit loses the ask until
     # the next event. Production logged none in the 30 days to 2026-11-01, and holding
@@ -1531,7 +1534,7 @@ async def _mark_skipped(
         if owners := await mark_family_boards(session, set(skipped)):
             request_rebuilds(session, owners, cause="score_data")
         # A family whose last trial went keeps no totals; a fork's parent refills.
-        await store_task_totals(session, owners)
+        await store_task_totals(session, owners, set(skipped))
 
     error = await _isolated(session, work)
     if error is not None:
@@ -1886,6 +1889,11 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
 
     sections = await backfill_board_sections(sessions)
     logger.info("backfilled board sections marked=%d", sections)
+    # Owners with boards and no totals (stored before totals kept each attempt, or not
+    # drained since) are stored whole once, each under its owner lock (STA-136).
+    from ge_api.services.leaderboard_totals import backfill_task_totals
+
+    await backfill_task_totals(sessions)
     return done
 
 

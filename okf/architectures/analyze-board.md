@@ -898,44 +898,82 @@ from the `cells` and `task_field` parts, from the `["board"]` part's `configs`, 
 Wherever the board prints a p-value inline beside another number, it is written `p = x`, or `p < 0.001` below the printed precision.
 For example, the omnibus card shows `χ² = 13.839, p = 0.031`, never a dot that reads as times.
 
-## Leaderboard totals (STA-125, 2026-11-30)
+## Leaderboard totals (STA-125, 2026-11-30; STA-136, 2026-12-01)
 
 <!-- Review finding declined (PR 3077): dated notes are this note's convention on main;
 the "timeless language" line is a plugin checklist, not a repo rule. -->
 
 `leaderboard_task_totals` holds one row per owner (`owner_kind` `benchmark` or `dataset`,
-`owner_id`), round pool, configuration digest and task family (`task_key`, `org/name`):
-`attempts`, `successes`, and the kept attempts' `rewards`, `trial_ids`, `root_trial_ids` and
-`judges` in round order. An attempt is kept as the leaderboards keep it: the earliest of
-each run root by `(sample_rank, match_order)` (`leaderboard_scoring.kept_samples`, which
-`score_samples` uses too). The score drain writes it in the projection's commit
-(`score_projection._project_and_mark`, `leaderboard_totals.store_task_totals`): for each owner
-`mark_family_boards` returned for the family, the held score's owners included, it deletes the
-rows of each family whose slots the scored family fills (itself, and the parent of each
-returned fork of it, from `analyze_stats.returned_parents`, which each call reads once over every
-owner's families) and inserts them again from the
-owner's evidence (`group_evidence` over a benchmark's private group scope as its owner reads
-it, or a dataset's community pool), narrowed to that family's slots before rounds are
-numbered (`leaderboard_totals.family_slots`), so a regrade that changes the kept attempt, a
-removal and a fork's round land as a full read counts them. Each call reads an owner's scope once
-(`leaderboard_totals.owner_scope`) and clears that owner's rows of every filled family in one
-delete before inserting each family again. Rows are keyed by the slot's
-family, as the boards count a fork's round in its parent's slot. The drain line times this
-step as `totals_ms`, which `marks_ms` leaves out. A
-benchmark or owner gone since leaves no rows. Since STA-148 (2026-12-01) the drain's skip paths
-(`score_projection.skip_unscored`, `_mark_skipped`) rewrite the same rows over only the skipped
-families each owner holds: `mark_family_boards` returns each owner it marks with those families
-from its locked holdings read, and since STA-188 (2026-12-02) one call takes that whole mapping
-where each owner had its own, so a family whose last trial went keeps
-none, and a benchmark's hard delete
+`owner_id`, and `creator`: a dataset creator's user id for that creator's own pool, `''` for
+the owner's scope), round pool, configuration digest and task family (`task_key`, the slot's
+`org/name`). Each row has the configuration's round document (`config`), `attempts` and
+`successes` over the kept attempts, and one array entry per eligible attempt in sample order:
+`rewards`, `solved`, `trial_ids`, `root_trial_ids`, the sample order key (`order_started_at`,
+`root_agent_job_ids`, `root_finished_at`), the slot task (`task_ids`), the task that ran and
+its family, version and digest (`ran_task_ids`, `task_orgs`, `family_names`,
+`executed_versions`, `task_digests`, `task_names`), `job_ids` and `judges`. An attempt is
+kept as `leaderboard_scoring.kept_samples` keeps it, the earliest of each run root by
+`(sample_rank, match_order)`, but in each slot family: a returned fork's trial fills its own
+and its parent's slot (`run_visibility.run_family`), and a whole-owner read keeps what a
+family-narrowed rewrite keeps.
+
+`leaderboard_totals.stored_evidence` folds rows back into the attempts they hold, renumbered
+in sample order (trial id breaks a tie, which the live order leaves open), with every
+`group_evidence` column a reader reads; `UNREAD_EVIDENCE` names the six it does not keep
+(`credential_source`, `contributor_user_id`, `is_outdated`, `finished_at`, `round_number`,
+`task_version`). The fold returns no `task_key`, which `classify_executions` adds. A test
+checks that a fold has every `group_evidence` column a reader reads, and another reads the
+compiled SQL: each array unnests back into the column it was written from, in one order, and
+a judge is read at its 0-based position. With no test database since STA-107, no test runs
+the fold's SQL. No build or read uses it yet: STA-155 moves the
+builds onto it and STA-156 the reads.
+
+The score drain writes the table in the projection's commit
+(`score_projection._project_and_mark`, `leaderboard_totals.store_task_totals`). Each call
+takes the owners `mark_family_boards` returned, the held score's owners included, each with
+its families, and the families it scores; a plan that marks nothing, such as a launch,
+scores none, since it changed no evidence and the drain locked none of its holders. It reads
+`analyze_stats.returned_parents` once over all of them, so an owner's filled families are its
+own plus the parent of each returned fork of them. Each custom group or setup creator on a
+dataset among the owners or holding one of
+those families gets its own pool rewritten too (`with_creators`), over only the families its
+dataset holds: a creator's own run marks no board where no group of theirs compares the
+family, yet their pool counts it. The drain has locked every dataset holding the family. An
+owner with rows has its filled families' rows cleared in one delete and inserted again per
+family, its scope read once (`leaderboard_totals.owner_scope`) and narrowed to that family's
+slots before rounds are numbered (`leaderboard_totals.family_slots`). An owner with no rows
+yet is stored whole. The evidence is `group_evidence` over a benchmark's private group scope
+as its owner reads it, a dataset's community pool, or a creator's `creator_scope`, joined to
+`trial_outcomes` for the sample order key and to the slot task for `task_key`
+(`keyed_evidence`). So a regrade that changes the kept attempt, a removal and a fork's round
+land as a full read counts them. Rows are keyed by the slot's family, as the boards count a
+fork's round in its parent's slot. The drain line times this step as `totals_ms`, which
+`marks_ms` leaves out. A benchmark or owner gone since leaves no rows for the families it
+scores, and one whose owner left keeps the rows of families not scored since. Since STA-148
+(2026-12-01) the drain's skip paths (`score_projection.skip_unscored`, `_mark_skipped`)
+rewrite the same rows over only the skipped families each owner holds: `mark_family_boards`
+returns each owner it marks with those families from its locked holdings read, and since
+STA-188 (2026-12-02) one call takes that whole mapping and the skipped families, so a family
+whose last trial went keeps none. A benchmark's hard delete
 (`benchmark_deletion.delete_benchmark`) removes its rows in the commit that removes the
 benchmark, since the table keeps no foreign key to either owner kind. It then takes the
 benchmark's owner lock and removes them again: a drain that held that lock across the delete
-committed rows the delete could not see, and a drain after it finds no run groups to read. Zero does not publish the table, and nothing
-reads it yet: STA-136 folds it into the run-end build and the reads still computed live. The
-table starts empty at this deploy and fills only for families scored since, so STA-136 needs
-a backfill of every owner's families before any read relies on it.
-A dataset group's creator-scope pool and orphaned rows of a deleted owner are left to STA-136.
+committed rows the delete could not see, and a drain after it finds no run groups to read.
+Zero does not publish the table.
+
+Each process's start pass (`score_projection._project_queued`, after its other backfills)
+runs `leaderboard_totals.backfill_task_totals`: every owner holding a row in any of its kind's
+board tables, and each creator on those datasets, that has no totals row is stored whole, each
+in its own commit under the owner lock the drain takes (`lock_order.lock_owners`), re-checked
+under that lock. Two starts or a start and a drain therefore store an owner once, and a crash
+leaves the rest for the next start. Every published dataset has a rounds header row by then
+(`backfill_dataset_headers` runs first). A benchmark with no board row yet is skipped, and is
+stored whole once a drain's `mark_family_boards` returns it (a setup or a `/rounds` change).
+A failure is logged per owner and the pass goes on; it logs
+`leaderboard totals backfill owners= stored= ms=`, then raises the first failure, so
+`project_queued` arms its one retry, which stores only the owners still without rows. The
+migration to these columns empties the table, which nothing read, so the first start pass
+after it refills every owner.
 
 ## Tool names, judges and sectors (2026-11-04)
 
