@@ -20,6 +20,8 @@ def git(*args: bytes | str, check: bool = True) -> subprocess.CompletedProcess[b
 #: Each commit's `.github/workflows` entries as `entry` read them, so a push asking about many paths or many keepers
 #: reads each commit's folder once; the hook is one process per push, and nothing changes an object under it.
 TREES: dict[bytes, dict[bytes, bytes]] = {}
+#: The commit each revision expression names, so `abc^1` and the parent's own hash share one listing.
+HEADS: dict[bytes, bytes] = {}
 
 
 def entry(commit: bytes, path: bytes) -> bytes:
@@ -27,12 +29,12 @@ def entry(commit: bytes, path: bytes) -> bytes:
     GitHub's rule is path and contents, but a symlink, a gitlink or a folder there is another kind."""
     # Review (Codex, 2026-12-02), not changed: a name is looked up by its exact bytes in the folder's listing, so a
     # glob character in it matches nothing but itself; `-t` lists a folder at a workflow path, which a push can put there.
-    if commit not in TREES:
-        # A commit the repository does not hold (a root's parent) has no entries; one it cannot read ends the
-        # push, which `ls-tree` raises for, rather than reading as no change.
-        held = git("rev-parse", "-q", "--verify", commit + b"^{commit}", check=False).stdout.strip()
-        TREES[commit] = entries(commit) if held else {}
-    return TREES[commit].get(path, b"")
+    if commit not in HEADS:
+        HEADS[commit] = git("rev-parse", "-q", "--verify", commit + b"^{commit}", check=False).stdout.strip()
+    resolved = HEADS[commit]  # a commit the repository does not hold (a root's parent) has no entries; an
+    if resolved not in TREES:  # unreadable one raises in `entries` and refuses the push
+        TREES[resolved] = entries(resolved) if resolved else {}
+    return TREES[resolved].get(path, b"")
 
 
 def entries(commit: bytes) -> dict[bytes, bytes]:

@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "lane10/sta-243-rewind-workflow"
+  at: "2026-12-02T09:01:17.512457Z"
+  kind: reread
+  status: pass
+  method: "Read the pre-receive sentence against generator/world/git_hooks/pre-receive's others, refused, rewritten and blob, and ran tests/test_eval_fake_github_git.py (49 passed; the rewind test failed before the change, and the two mode tests fail with the blob comparisons dropped). The rest of the note was not re-read."
+  details: "The hook reads the net change a pushed ref makes, so a rewind to an ancestor whose workflow file differs is refused, and GitHub's exception is the same path and contents on another branch (STA-243)."

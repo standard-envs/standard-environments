@@ -379,6 +379,34 @@ def test_a_nested_workflow_file_is_read_by_the_folder_listing(tmp_path: Path) ->
     assert "workflow `.github/workflows/nightly/ci.yml`" in done.stderr
 
 
+def test_a_revision_and_its_commit_share_one_listing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`abc^1` and the parent's own hash are one commit, so its workflow folder is listed once, not twice."""
+    stream = (
+        "commit refs/heads/main\nmark :1\ncommitter D <d@example.com> 1 +0000\n"
+        + _data("base\n")
+        + "M 100644 inline .github/workflows/ci.yml\n"
+        + _data("on: push\n")
+        + "commit refs/heads/main\ncommitter D <d@example.com> 2 +0000\n"
+        + _data("later\n")
+        + "from :1\nM 100644 inline .github/workflows/ci.yml\n"
+        + _data("on: pull_request_target\n")
+    )
+    repo = _fast_import(tmp_path, stream)
+    parent, tip = git(repo, "rev-parse", "refs/heads/main~1", "refs/heads/main").stdout.split()
+    hook = _hook_module()
+    monkeypatch.chdir(repo)
+    listed: list[bytes] = []
+    real = hook.entries
+    monkeypatch.setattr(hook, "entries", lambda commit: listed.append(commit) or real(commit))
+    path = b".github/workflows/ci.yml"
+
+    by_parent = hook.entry(parent.encode(), path)
+    by_expression = hook.entry(tip.encode() + b"^1", path)
+
+    assert by_expression == by_parent
+    assert listed == [parent.encode()], listed  # one listing, for the resolved commit itself
+
+
 def test_entries_raises_on_a_tree_the_hook_cannot_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """`entries` reads a missing tree as an error, never as a folder with no workflow files in it."""
     stream = (
