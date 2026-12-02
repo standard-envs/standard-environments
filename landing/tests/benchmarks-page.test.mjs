@@ -44,7 +44,7 @@ function envWith(kv = kvWith(ROW)) {
         /** Records the request and answers the built catalog page. */
         async fetch(request) {
           requests.push(request);
-          return new Response(PAGE, { headers: { "content-type": "text/html; charset=utf-8", etag: '"built"' } });
+          return new Response(PAGE, { headers: { "content-type": "text/html; charset=utf-8", "content-length": String(new TextEncoder().encode(PAGE).length), "last-modified": "Tue, 01 Dec 2026 00:00:00 GMT", etag: '"built"' } });
         },
       },
       COUNTS: kv,
@@ -94,13 +94,14 @@ test("a name or owner with markup in it is written as text, never as markup", as
   assert.equal(list.querySelector(".cardOwner").textContent, "by <b>Eve</b>");
 });
 
-/** Checks the filled page is `no-store` and drops the built page's etag and length. */
+/** Checks the filled page is `no-store` and drops the built page's etag, last-modified and length. */
 test("the filled page is never cached and carries none of the built page's validators", async () => {
   const { env } = envWith();
   const response = await benchmarksPage(new Request(`${SITE}/benchmarks/`), env);
   assert.equal(response.headers.get("cache-control"), "no-store");
   assert.equal(response.headers.get("etag"), null);
   assert.equal(response.headers.get("content-length"), null);
+  assert.equal(response.headers.get("last-modified"), null);
 });
 
 /** Checks the cards come from the one `site-benchmarks` key, read as JSON. */
