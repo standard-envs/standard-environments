@@ -252,23 +252,23 @@ showed a dash). Since 2026-11-30 (STA-114) it asks with `all_versions=true`, so 
 history across every version of the task, newest `startedAt` first with unstarted runs last.
 <!-- Review finding declined (PR 3053 r6): dated, ticket-cited notes are this note's convention
 on main; the "timeless language" line is a plugin checklist, not a repo rule. -->
-The section reads successive trial pages of 50 until it has the full visible history.
-The version history loads alongside the trials. A different total or repeated row ID between
-pages fails the load. The shared query client retries a failed load once. An HTTP 403 displays
+The section reads successive trial pages of up to 50 until it has the full visible history.
+Pages overlap by one row when the page size allows it. The version history loads alongside the
+trials. A changed total, a mismatched boundary ID, or an unexpected duplicate fails the load.
+The shared query client retries a failed load once. An HTTP 403 displays
 **Runs unavailable** immediately. The error view offers **Try again** to reload the history.
 The count, mean duration and total cost cover the API and bundled corpus rows together.
 API rows take their `v<N>` chip from `task_version`. The paged `fetchTaskRuns` overload for sharing
 reads one exact task version.
-Bundled corpus trials take their version chips from `GET /tasks/{org}/{name}/versions`, joined by task
-ID or digest. The version read is paged through to the end and includes readable versions with zero
-API trials. Trials from hidden versions stay subject to the API's trial visibility filter, and hidden
-versions are absent from the corpus join. A run the platform failed before grading (`attempt_outcome: failed`)
+Bundled corpus trials join by task ID or digest. The existing `GET /tasks/{org}/{name}/versions` read
+includes readable versions with zero API trials. The task IDs and digests on visible trial rows also
+preserve corpus runs for returned forks. A run the platform failed before grading (`attempt_outcome: failed`)
 reads **Failed**, not a dash, and its Error cell names the `attempt_failure` code
 with the message in the tooltip; every lane and harness is shown the same way. The
 table scrolls sideways when it is wider than the pane. One observer starts each row's
-job and analysis reads within 100px of the viewport. Its trace link stays available
-while the analysis controls load. Opening a linked Harbor report brings its row into
-view. Each row offers GE analyze on the run's job and, where `can_analyze` allows,
+job and analysis reads within 100 px of the pane's scroll edge. Its trace link stays available
+while the analysis controls load. A linked Harbor report scrolls the analysis panel into view
+when the report renders. Each row offers GE analyze on the run's job and, where `can_analyze` allows,
 Harbor's Analyze, whose report opens under the table. The run pane's **Outputs** tab
 shows the retained outputs, the run
 folder (`RunFolder`), and, when `shouldOfferAgentPhaseFolder` (`components/run-folder.tsx`)

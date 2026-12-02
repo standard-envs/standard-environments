@@ -467,7 +467,7 @@ describe("TaskRunsSection", () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       if (url.includes("/versions?")) return Response.json({ items: [], total: 0, limit: 50, offset: 0 });
       const offset = Number(new URL(url, "https://example.test").searchParams.get("offset"));
-      return Response.json({ items: offset === 0 ? recent : [older], total: 51, limit: 50, offset });
+      return Response.json({ items: [...recent, older].slice(offset, offset + 50), total: 51, limit: 50, offset });
     }));
     show(<TaskRunsSection task={task()} devUserId={USER} />);
 

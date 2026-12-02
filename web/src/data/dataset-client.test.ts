@@ -1582,7 +1582,7 @@ describe("fetchTaskRuns", () => {
       const url = String(input);
       if (url.includes("/versions?")) return Promise.resolve(json(taskPageWire(0, [])));
       const offset = Number(new URL(url, "https://example.test").searchParams.get("offset"));
-      const items = offset === 0 ? recent : [{
+      const items = offset === 0 ? recent : [...recent.slice(offset), {
         ...recent[0],
         trial_id: older,
         task_id: "b6ba3404-be9b-4d25-acbb-5c82a1f4bc16",
@@ -1599,7 +1599,7 @@ describe("fetchTaskRuns", () => {
     expect(result.items).toHaveLength(51);
     expect(result.items.at(-1)).toMatchObject({ trialId: older, taskVersion: 1 });
     const secondPage = fetch.mock.calls.find(([request]) =>
-      request === apiUrl(`/trials?task_id=${UNCOVERED_TASK_ID}&all_versions=true&limit=50&offset=50`),
+      request === apiUrl(`/trials?task_id=${UNCOVERED_TASK_ID}&all_versions=true&limit=50&offset=49`),
     );
     expect(secondPage?.[1]?.signal?.aborted).toBe(false);
     controller.abort();

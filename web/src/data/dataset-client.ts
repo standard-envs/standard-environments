@@ -1747,20 +1747,27 @@ async function readAllTaskRunPages<Item>(
   const items: Item[] = [];
   const seen = new Set<string>();
   let total: number | undefined;
+  let boundary: string | undefined;
   for (;;) {
     signal.throwIfAborted();
-    const page = await readTaskRunPage(path, schema, items.length, signal);
+    const overlap = boundary === undefined ? 0 : 1;
+    const page = await readTaskRunPage(path, schema, items.length - overlap, signal);
+    const first = page.items[0];
+    const newItems = page.items.slice(overlap);
     total ??= page.total;
-    const nextOffset = items.length + page.items.length;
-    for (const item of page.items) seen.add(rowId(item));
+    const nextOffset = items.length + newItems.length;
+    for (const item of newItems) seen.add(rowId(item));
     if (
+      (boundary !== undefined && (first === undefined || rowId(first) !== boundary)) ||
       page.total !== total || seen.size !== nextOffset || nextOffset > total ||
-      (page.items.length === 0 && nextOffset < total)
+      (newItems.length === 0 && nextOffset < total)
     ) {
       throw new Error("Task run history changed while loading");
     }
-    items.push(...page.items);
+    items.push(...newItems);
     if (nextOffset === total) return items;
+    // Overlap one row to detect a moved boundary even when the total is unchanged.
+    boundary = page.limit > 1 ? rowId(items[items.length - 1]) : undefined;
   }
 }
 

@@ -85,6 +85,7 @@ it.each([
   { change: "the second page fails once", kind: "unavailable" },
   { change: "a row is inserted between pages", kind: "inserted" },
   { change: "a queued row starts between pages", kind: "started" },
+  { change: "a purge and queued launch keep the same total between pages", kind: "purged" },
 ] as const)("recovers the full task run history after $change", async ({ kind }) => {
   const task = { ...fixtures.task, id: "22222222-2222-4222-8222-222222222222" };
   const first = {
@@ -117,10 +118,19 @@ it.each([
     started_at: "2026-11-22T12:00:00Z",
     finished_at: null,
   };
+  const queued = {
+    ...first,
+    trial_id: "c8440b30-60f1-4f05-bd8c-949ed2006439",
+    started_at: null,
+    finished_at: null,
+  };
+  const initialRows = kind === "purged" ? [first, inserted, older] : [first, older];
+  const limit = kind === "purged" ? 2 : 1;
   const finalRows = {
     unavailable: [first, older],
     inserted: [first, inserted, older],
     started: [started, first],
+    purged: [inserted, older, queued],
   }[kind];
   let restarted = false;
   let secondPageChanged = false;
@@ -131,14 +141,14 @@ it.each([
     }
     const offset = Number(url.searchParams.get("offset"));
     if (offset === 0 && secondPageChanged) restarted = true;
-    if (offset === 1 && !secondPageChanged) {
+    if (offset > 0 && !secondPageChanged) {
       secondPageChanged = true;
       if (kind === "unavailable") {
         return Response.json({ detail: "Service unavailable" }, { status: 503 });
       }
     }
-    const rows = secondPageChanged ? finalRows : [first, older];
-    return Response.json({ items: rows.slice(offset, offset + 1), total: rows.length, limit: 1, offset });
+    const rows = secondPageChanged ? finalRows : initialRows;
+    return Response.json({ items: rows.slice(offset, offset + limit), total: rows.length, limit, offset });
   }));
   const client = createQueryClient();
   client.setQueryDefaults(queryKeys.taskRuns(task.id, "u1"), { retryDelay: 0, gcTime: 0 });
