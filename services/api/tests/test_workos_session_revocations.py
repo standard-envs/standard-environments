@@ -12,7 +12,12 @@ from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import OperationalError
 
-from ge_api.db.tables.identity import SessionRevocation, SessionRevocationCursor, User
+from ge_api.db.tables.identity import (
+    PeopleDirectoryState,
+    SessionRevocation,
+    SessionRevocationCursor,
+    User,
+)
 from ge_api.routers.workos_webhook import workos_webhook
 from ge_api.services import identity as identity_service
 from ge_api.services.identity import DatabasePrincipalRepository
@@ -379,6 +384,32 @@ async def test_scheduled_sync_applies_the_revocation_feed_and_reports_its_count(
 ):
     """Apply a missed revocation from the scheduled feed and report its count."""
     sessions, session = mock_database()
+    directory: dict[str, PeopleDirectoryState | None] = {"row": None}
+
+    async def get(model, key, populate_existing=False, with_for_update=False):
+        """The directory row is visible after its insert, as the database would show."""
+        del key, populate_existing, with_for_update
+        if model is PeopleDirectoryState:
+            return directory["row"]
+        return None
+
+    async def execute(statement):
+        """Keep a directory insert so the following lock can read it."""
+        table = getattr(statement, "table", None)
+        if getattr(table, "name", None) == "people_directory_state":
+            params = statement.compile().params
+            directory["row"] = PeopleDirectoryState(
+                state_id=params["state_id"],
+                owner_key=params["owner_key"],
+                invitation_epoch=params["invitation_epoch"],
+                interval_seconds=params["interval_seconds"],
+                configured=params["configured"],
+                checked_at=params.get("checked_at"),
+            )
+        return MagicMock()
+
+    session.get.side_effect = get
+    session.execute.side_effect = execute
 
     async def fetch(_, event, after):
         """Provide the revocation on the revocation feed's first page only."""
