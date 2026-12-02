@@ -4,7 +4,8 @@ import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {cloudSqlEnvironment, cloudSqlIpType, queryServerPort, replicaDirectory, zeroEnvironment} from './config.ts';
 import {stopChildren} from './processes.ts';
-import {AuthTypes, Connector, IpAddressTypes} from '@google-cloud/cloud-sql-connector';
+import {Connector} from '@google-cloud/cloud-sql-connector';
+import {serveConnector, type CloudSqlProxy} from './cloud-sql-proxy.ts';
 import {PUBLICATION_NAME} from './publication.ts';
 import {publicationConnection, reconcileReplica, watchPublication, type PublicationOptions} from './publication-fingerprint.ts';
 
@@ -18,18 +19,18 @@ async function main(): Promise<void> {
   // One env for both children: the query server never reads the ZERO_WEBSOCKET_* names.
   const env = zeroEnvironment(process.env, operatorDirectory, queryPort);
   let upstream: PublicationOptions;
+  let proxy: CloudSqlProxy | undefined;
   if (process.env.GE_API_CLOUD_SQL_INSTANCE) {
     const socketDir = process.env.GE_ZERO_SOCKET_DIR ?? '/run/ge-zero';
     await mkdir(socketDir, {recursive: true, mode: 0o700});
     await chmod(socketDir, 0o700);
-    await connector.startLocalProxy({instanceConnectionName: process.env.GE_API_CLOUD_SQL_INSTANCE,
-      authType: AuthTypes.IAM, ipType: IpAddressTypes[cloudSqlIpType(process.env)],
-      listenOptions: {path: join(socketDir, '.s.PGSQL.5432')}});
+    const served = await serveConnector(connector, process.env.GE_API_CLOUD_SQL_INSTANCE, cloudSqlIpType(process.env), socketDir);
+    proxy = served.proxy;
     const user = process.env.GE_ZERO_DATABASE_USER;
     const database = process.env.GE_ZERO_DATABASE_NAME;
     if (!user || !database) throw new Error('GE_ZERO_DATABASE_USER and GE_ZERO_DATABASE_NAME are required');
     Object.assign(env, cloudSqlEnvironment(socketDir, user, database));
-    upstream = {path: join(socketDir, '.s.PGSQL.5432'), username: user, database, ssl: false};
+    upstream = {path: served.path, username: user, database, ssl: false};
   } else {
     const url = new URL(process.env.ZERO_UPSTREAM_DB ?? '');
     if (!['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) throw new Error('Non-local databases require the in-process Cloud SQL connector');
@@ -42,8 +43,12 @@ async function main(): Promise<void> {
   async function stop(code: number): Promise<void> {
     if (stopping) return;
     stopping = true;
+    proxy?.shuttingDown();
     await publication.close();
     await stopChildren(children);
+    // Neither await above rejects (stopChildren waits on exit events, postgres.js end() resolves),
+    // so the proxy and connector always close here; the review finding asking for try/finally does not hold.
+    proxy?.close();
     connector.close();
     await rm(operatorDirectory, {recursive: true, force: true});
     process.exitCode = code;
