@@ -3,6 +3,7 @@
 import json
 import re
 import textwrap
+from datetime import UTC, datetime
 from pathlib import Path
 
 from typer.testing import CliRunner
@@ -11,7 +12,13 @@ from ge_cli.main import app as ge_app
 from ge_okf import cli as cli_module
 from ge_okf.cli import app
 from ge_okf.graph import graph_export_formats
-from ge_okf.models import ValidationErrorItem, ValidationReport
+from ge_okf.models import (
+    FreshnessReport,
+    StalenessItem,
+    StalenessReason,
+    ValidationErrorItem,
+    ValidationReport,
+)
 
 runner = CliRunner()
 
@@ -68,6 +75,31 @@ def test_cli_validate_table_prints_markup_in_findings_literally(
 
     assert "[bold red]X[/bold red]" in result.output
     assert "[b]f[/b].md" in result.output
+
+
+def test_cli_freshness_table_prints_markup_in_findings_literally(
+    tmp_path: Path, monkeypatch
+):
+    """A freshness finding whose text looks like Rich markup prints it as written."""
+    item = StalenessItem(
+        rule_id="FRS-001",
+        concept_id="[i]c[/i].md",
+        concept_title="C",
+        reason=StalenessReason.HARD_EXPIRED,
+        message="[b]X[/b]",
+    )
+    report = FreshnessReport(
+        evaluated_at=datetime(2026, 12, 1, tzinfo=UTC),
+        reference_time="2026-12-01T00:00:00Z",
+        total_concepts_evaluated=1,
+        items=[item],
+    )
+    monkeypatch.setattr(cli_module, "check_freshness", lambda *args, **kwargs: report)
+
+    result = runner.invoke(app, ["freshness", str(tmp_path)])
+
+    assert "[b]X[/b]" in result.output
+    assert "[i]c[/i].md" in result.output
 
 
 def test_cli_validate_missing_target():

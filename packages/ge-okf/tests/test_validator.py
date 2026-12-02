@@ -9,6 +9,7 @@ from pathlib import Path
 from rich.console import Console
 
 from ge_okf import validator as validator_module
+from ge_okf.models import ValidationErrorItem, ValidationReport
 from ge_okf.validator import (
     OKFValidator,
     RichValidationFormatter,
@@ -1005,6 +1006,30 @@ def test_rich_validation_formatter(sample_populated_kb: Path, tmp_path: Path):
     output = buf.getvalue()
     assert "OKF v0.2 Knowledge Base Validation" in output
     assert "VALIDATION SUCCEEDED" in output
+
+
+def test_rich_validation_formatter_prints_markup_in_findings_literally():
+    """A validation finding whose text looks like Rich markup prints it as written."""
+    report = ValidationReport(
+        file_count=1,
+        errors=[
+            ValidationErrorItem(
+                rule_id="LNK-007",
+                message="[b]X[/b]",
+                file_path="[i]f[/i].md",
+                line=3,
+            )
+        ],
+    )
+    buf = StringIO()
+    formatter = RichValidationFormatter(
+        console=Console(file=buf, color_system=None, width=200)
+    )
+
+    formatter.format_report(report)
+
+    assert "[b]X[/b]" in buf.getvalue()
+    assert "[i]f[/i].md" in buf.getvalue()
 
 
 def _ignore_dot_notes(monkeypatch) -> None:

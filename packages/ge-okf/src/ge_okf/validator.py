@@ -14,6 +14,7 @@ import yaml
 from markdown_it import MarkdownIt
 from pydantic import ValidationError
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
@@ -44,6 +45,11 @@ class ValidationProfile(StrEnum):
 
     OKF_V02 = "okf-v0.2"
     GE_GRAPH = "ge-graph"
+
+
+def markup_free(value: object) -> str:
+    """Return a value escaped so Rich prints its text without parsing markup."""
+    return escape(str(value))
 
 
 def find_repo_root(path: str | Path | None = None) -> Path:
@@ -1614,20 +1620,20 @@ class RichValidationFormatter:
 
         for err in report.errors:
             table.add_row(
-                err.file_path,
+                markup_free(err.file_path),
                 err.rule_id,
                 "[bold red]ERROR[/bold red]",
                 str(err.line) if err.line else "-",
-                err.message,
+                markup_free(err.message),
             )
 
         for warn in report.warnings:
             table.add_row(
-                warn.file_path,
+                markup_free(warn.file_path),
                 warn.rule_id,
                 "[bold yellow]WARN[/bold yellow]",
                 str(warn.line) if warn.line else "-",
-                warn.message,
+                markup_free(warn.message),
             )
 
         self.console.print(table)

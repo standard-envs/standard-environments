@@ -11,7 +11,6 @@ from typing import Annotated
 
 import typer
 from rich.console import Console
-from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
@@ -43,6 +42,7 @@ from ge_okf.surface import (
 from ge_okf.validator import (
     ValidationProfile,
     find_repo_root,
+    markup_free,
     validate_directory,
     validate_file,
 )
@@ -99,14 +99,14 @@ def impact_cmd(
             path, base=base, workspace_root=workspace_root, policy=policy
         )
     except ImpactConfigurationError as exc:
-        err_console.print(f"[bold red]error:[/bold red] {exc}")
+        err_console.print(f"[bold red]error:[/bold red] {markup_free(exc)}")
         raise typer.Exit(code=2) from exc
 
     if as_json:
         typer.echo(json.dumps(asdict(report), indent=2))
     else:
         console.print("\n[bold cyan]OKF Impact Check[/bold cyan]")
-        console.print(f"Base: [bold]{base}[/bold]")
+        console.print(f"Base: [bold]{markup_free(base)}[/bold]")
         console.print(f"Changed paths: {len(report.changed_paths)}")
         console.print(f"Unmapped paths: {len(report.unmapped_paths)}")
         for source in report.unmapped_paths:
@@ -120,7 +120,10 @@ def impact_cmd(
             console.print(f"{source}: {disposition}", markup=False)
         for item in report.missing_updates:
             concepts = ", ".join(item.concept_paths)
-            console.print(f"[red]{item.source_path}[/red] requires: {concepts}")
+            console.print(
+                f"[red]{markup_free(item.source_path)}[/red] requires: "
+                f"{markup_free(concepts)}"
+            )
         for note in report.edited_dependency_only:
             console.print(
                 f"{note}: edited here, so a dependency-only record does not apply;"
@@ -211,7 +214,8 @@ def validate_cmd(
     target = path.resolve()
     if not target.exists():
         err_console.print(
-            f"[bold red]error:[/bold red] target path '{path}' does not exist."
+            "[bold red]error:[/bold red] target path "
+            f"'{markup_free(path)}' does not exist."
         )
         raise typer.Exit(code=2)
 
@@ -219,7 +223,9 @@ def validate_cmd(
     try:
         validated_external_roots = normalise_external_roots(external_root)
     except ValueError as exc:
-        err_console.print(f"[bold red]error:[/bold red] invalid --external-root: {exc}")
+        err_console.print(
+            f"[bold red]error:[/bold red] invalid --external-root: {markup_free(exc)}"
+        )
         raise typer.Exit(code=2) from exc
 
     if target.is_file():
@@ -257,7 +263,10 @@ def validate_cmd(
             expand=False,
         )
     )
-    console.print(f"Target: [bold]{path}[/bold] ({report.file_count} files scanned)\n")
+    console.print(
+        f"Target: [bold]{markup_free(path)}[/bold] "
+        f"({report.file_count} files scanned)\n"
+    )
     console.print(f"Profile: [bold]{profile.value}[/bold]\n")
 
     if report.errors or (verbose and report.warnings):
@@ -276,18 +285,18 @@ def validate_cmd(
             table.add_row(
                 "[bold red]ERROR[/bold red]",
                 err.rule_id,
-                escape(err.file_path),
+                markup_free(err.file_path),
                 str(err.line_number or "-"),
-                escape(err.message),
+                markup_free(err.message),
             )
 
         for warn in report.warnings:
             table.add_row(
                 "[bold yellow]WARN[/bold yellow]",
                 warn.rule_id,
-                escape(warn.file_path),
+                markup_free(warn.file_path),
                 str(warn.line_number or "-"),
-                escape(warn.message),
+                markup_free(warn.message),
             )
 
         console.print(table)
@@ -425,7 +434,8 @@ def attest_cmd(
     folder = target.parent
     if folder.is_symlink() or target.is_symlink() or folder.resolve().parent != root:
         err_console.print(
-            f"[bold red]error:[/bold red] {target} or its folder is a symlink."
+            f"[bold red]error:[/bold red] {markup_free(target)} "
+            "or its folder is a symlink."
         )
         raise typer.Exit(code=2)
     parsed = {
@@ -445,7 +455,8 @@ def attest_cmd(
             or note.resolve().relative_to(workspace).as_posix() not in parsed
         ):
             err_console.print(
-                f"[bold red]error:[/bold red] {note} is not a note in {path}."
+                f"[bold red]error:[/bold red] {markup_free(note)} is not a note in "
+                f"{markup_free(path)}."
             )
             raise typer.Exit(code=2)
         note_name = note.resolve().relative_to(workspace).as_posix()
@@ -478,7 +489,7 @@ def attest_cmd(
         except (OSError, UnicodeDecodeError) as exc:
             err_console.print(
                 f"[bold red]error:[/bold red] cannot read attestation file "
-                f"{source}: {exc}."
+                f"{markup_free(source)}: {markup_free(exc)}."
             )
             raise typer.Exit(code=2) from None
         if retract_time is not None:
@@ -487,7 +498,7 @@ def attest_cmd(
                 held, source, note_names, by, retract_time, retract_at, method, details
             )
             if problem:
-                err_console.print(f"[bold red]error:[/bold red] {problem}")
+                err_console.print(f"[bold red]error:[/bold red] {markup_free(problem)}")
                 raise typer.Exit(code=2)
             assert updated is not None
             _write_output(target, updated)
@@ -496,10 +507,14 @@ def attest_cmd(
             separator = "" if not held or held.endswith("\n") else "\n"
             _write_output(target, held + separator + "".join(lines))
     if retract_time is not None:
-        console.print(f"Retracted {len(set(note_names))} reread record(s) in {source}")
+        console.print(
+            f"Retracted {len(set(note_names))} reread record(s) in "
+            f"{markup_free(source)}"
+        )
         return
     console.print(
-        f"Recorded {len(lines)} {kind} record(s) in {target.relative_to(root.parent)}"
+        f"Recorded {len(lines)} {kind} record(s) in "
+        f"{markup_free(target.relative_to(root.parent))}"
     )
 
 
@@ -553,14 +568,16 @@ def graph_cmd(
     """Extract structural Graphify knowledge graph and export artifacts."""
     if format.lower() not in graph_export_formats():
         err_console.print(
-            f"[bold red]error:[/bold red] unsupported graph format '{format}'."
+            "[bold red]error:[/bold red] unsupported graph format "
+            f"'{markup_free(format)}'."
         )
         raise typer.Exit(code=2)
 
     target = path.resolve()
     if not target.is_dir():
         err_console.print(
-            f"[bold red]error:[/bold red] directory '{path}' does not exist."
+            "[bold red]error:[/bold red] directory "
+            f"'{markup_free(path)}' does not exist."
         )
         raise typer.Exit(code=2)
 
@@ -568,7 +585,8 @@ def graph_cmd(
         kg = build_knowledge_graph(target, graph_name=name, code_layer=True)
     except Exception as exc:
         err_console.print(
-            f"[bold red]error:[/bold red] failed to extract knowledge graph: {exc}"
+            f"[bold red]error:[/bold red] failed to extract knowledge graph: "
+            f"{markup_free(exc)}"
         )
         raise typer.Exit(code=1) from exc
 
@@ -580,7 +598,8 @@ def graph_cmd(
         written_files = export_all(kg, output_dir, format=format)
     except Exception as exc:
         err_console.print(
-            f"[bold red]error:[/bold red] failed to export knowledge graph: {exc}"
+            f"[bold red]error:[/bold red] failed to export knowledge graph: "
+            f"{markup_free(exc)}"
         )
         raise typer.Exit(code=1) from exc
 
@@ -609,7 +628,9 @@ def graph_cmd(
         table.add_column("Edge Count", justify="right")
 
         for domain, count in sorted(kg.domain_breakdown().items()):
-            table.add_row(domain, str(count), str(kg.domain_edge_count(domain)))
+            table.add_row(
+                markup_free(domain), str(count), str(kg.domain_edge_count(domain))
+            )
         console.print(table)
         console.print()
 
@@ -625,7 +646,7 @@ def graph_cmd(
         for fmt, fpath in written_files.items():
             file_table.add_row(
                 fmt.upper(),
-                str(fpath),
+                markup_free(fpath),
                 str(fpath.stat().st_size if fpath.exists() else "-"),
             )
         console.print(file_table)
@@ -649,7 +670,9 @@ def surface_cmd(
     try:
         start, paths, moved = module.changed_since(root, base)
     except subprocess.CalledProcessError as exc:
-        err_console.print(f"[bold red]error:[/bold red] {exc.stderr.strip()}")
+        err_console.print(
+            f"[bold red]error:[/bold red] {markup_free(exc.stderr.strip())}"
+        )
         raise typer.Exit(code=2) from exc
     picked = module.pick(root, start, paths, moved)
     builder = KnowledgeGraphBuilder(workspace_root=root, name=f"surface of {base}")
@@ -732,7 +755,8 @@ def freshness_cmd(
     target = path.resolve()
     if not target.is_dir():
         err_console.print(
-            f"[bold red]error:[/bold red] directory '{path}' does not exist."
+            f"[bold red]error:[/bold red] directory "
+            f"'{markup_free(path)}' does not exist."
         )
         raise typer.Exit(code=2)
 
@@ -744,14 +768,17 @@ def freshness_cmd(
                 eval_dt = eval_dt.replace(tzinfo=UTC)
         except ValueError as exc:
             err_console.print(
-                f"[bold red]error:[/bold red] invalid ISO timestamp for --as-of: {exc}"
+                "[bold red]error:[/bold red] invalid ISO timestamp for --as-of: "
+                f"{markup_free(exc)}"
             )
             raise typer.Exit(code=2) from exc
 
     try:
         validated_external_roots = normalise_external_roots(external_root)
     except ValueError as exc:
-        err_console.print(f"[bold red]error:[/bold red] invalid --external-root: {exc}")
+        err_console.print(
+            f"[bold red]error:[/bold red] invalid --external-root: {markup_free(exc)}"
+        )
         raise typer.Exit(code=2) from exc
 
     if summary_file is not None and base is None:
@@ -830,7 +857,7 @@ def freshness_cmd(
         elif item.status == "STALE":
             status_str = "[bold red]STALE[/bold red]"
         else:
-            status_str = f"[dim]{item.status}[/dim]"
+            status_str = f"[dim]{markup_free(item.status)}[/dim]"
 
         stale_date_str = "-"
         if item.stale_after:
@@ -841,10 +868,10 @@ def freshness_cmd(
 
         table.add_row(
             status_str,
-            item.file_path,
-            stale_date_str,
+            markup_free(item.file_path),
+            markup_free(stale_date_str),
             str(item.days_remaining) if item.days_remaining is not None else "-",
-            item.notes or "",
+            markup_free(item.notes or ""),
         )
 
     console.print(table)
@@ -901,7 +928,8 @@ def report_cmd(
     target = path.resolve()
     if not target.is_dir():
         err_console.print(
-            f"[bold red]error:[/bold red] directory '{path}' does not exist."
+            f"[bold red]error:[/bold red] directory "
+            f"'{markup_free(path)}' does not exist."
         )
         raise typer.Exit(code=2)
 
@@ -910,7 +938,8 @@ def report_cmd(
     out_file.parent.mkdir(parents=True, exist_ok=True)
     export_graph_report(kg, out_file)
     console.print(
-        f"[bold green]Wrote knowledge graph report to {out_file}[/bold green]"
+        "[bold green]Wrote knowledge graph report to "
+        f"{markup_free(out_file)}[/bold green]"
     )
 
 
