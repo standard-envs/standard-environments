@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "antigravity/sta-246-followup-trace-root-and-prompt-swap"
+  at: "2026-12-02T11:43:32.058370Z"
+  kind: reread
+  status: pass
+  method: "Re-read prompt_file and after-step report_file sections (lines 101-116); the rest of the note was not re-read."
+  details: "STA-246 follow-up: adds a mid-walk dir_fd-swap regression test for _prompt_text and carries each trace's checked root in _TraceFile; behavior described in the note is unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "antigravity/sta-246-followup-trace-root-and-prompt-swap"
+  at: "2026-12-02T11:43:33.437955Z"
+  kind: reread
+  status: pass
+  method: "Re-read checkpoint, ATIF, and symlink/descriptor sections (lines 946-975); the rest of the note was not re-read."
+  details: "STA-246 follow-up: _trace_files returns _TraceFile carrying its checked root so store_traces reopens under that recorded root without prefix parsing; behavior described in the note is unchanged."
