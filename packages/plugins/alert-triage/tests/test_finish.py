@@ -40,6 +40,8 @@ class FakeGh:
         self.threads_open = 0
         self.thread_rest: list[dict[str, object]] = []
         self.check_rest: list[dict[str, object]] = []
+        self.oid = "abc"
+        self.oid_rest = "abc"
         self.checks: list[dict[str, object]] = [
             {"__typename": "CheckRun", "name": "review", "status": "COMPLETED", "conclusion": "SUCCESS"},
             {"__typename": "CheckRun", "name": "CodeRabbit", "status": "COMPLETED", "conclusion": "NEUTRAL"},
@@ -103,7 +105,16 @@ class FakeGh:
             "isDraft": self.draft,
             "mergeStateStatus": self.merge_state,
             "reviewThreads": {"pageInfo": {"hasNextPage": threads_more, "endCursor": thread_cursor}, "nodes": threads},
-            "commits": {"nodes": [{"commit": {"statusCheckRollup": rollup}}]},
+            "commits": {
+                "nodes": [
+                    {
+                        "commit": {
+                            "oid": self.oid_rest if (thread_after or check_after) else self.oid,
+                            "statusCheckRollup": rollup,
+                        }
+                    }
+                ]
+            },
         }
         return json.dumps({"data": {"repository": {"pullRequest": pull}}})
 
@@ -455,6 +466,17 @@ def test_a_failing_check_on_a_later_page_is_needs_you(run_dir, gh):
     assert done.state == "needs_you" and "check late failed" in done.note
 
 
+def test_a_head_that_moves_during_the_read_is_needs_you(run_dir, gh):
+    """A push between pages is a failed read, not a ready claim on the old checks."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    gh.thread_rest = [{"isResolved": True}]
+    gh.oid_rest = "def"
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    done = report(run_dir / "out", state="ready", rounds=1, note="")
+    assert done.state == "needs_you" and "head moved" in done.note
+
+
 def test_the_review_state_read_names_this_pull_request(run_dir, gh):
     """The read asks for this pull request's state, threads and checks."""
     from alert_triage.execute.finish import Outcome, _write
@@ -463,7 +485,7 @@ def test_the_review_state_read_names_this_pull_request(run_dir, gh):
     assert report(run_dir / "out", state="ready", rounds=1, note="").state == "ready"
     args = next(call for call, _ in gh.calls if call[:2] == ("api", "graphql"))
     query = next(arg for arg in args if arg.startswith("query="))
-    assert "state" in query and "reviewThreads" in query and "statusCheckRollup" in query
+    assert "state" in query and "reviewThreads" in query and "statusCheckRollup" in query and "oid" in query
     assert "number=7" in args
 
 

@@ -200,7 +200,7 @@ GATE_QUERY = """query($owner:String!,$name:String!,$number:Int!,$threadAfter:Str
       isDraft
       mergeStateStatus
       reviewThreads(first:100, after:$threadAfter){pageInfo{hasNextPage endCursor} nodes{isResolved}}
-      commits(last:1){nodes{commit{statusCheckRollup{
+      commits(last:1){nodes{commit{oid statusCheckRollup{
         contexts(first:100, after:$checkAfter){pageInfo{hasNextPage endCursor} nodes{
         __typename
         ... on CheckRun {name status conclusion}
@@ -257,18 +257,25 @@ def _connection(node: Any) -> tuple[list[Any], bool, str | None] | None:
     return node["nodes"], bool(info.get("hasNextPage")), cursor if isinstance(cursor, str) and cursor else None
 
 
-def _check_page(pull: dict[str, Any]) -> tuple[list[Any], bool, str | None] | None:
-    """The head's check page, an empty page when the head has no checks, or None when it cannot be read."""
+def _check_page(pull: dict[str, Any]) -> tuple[str, list[Any], bool, str | None] | None:
+    """The head commit's id and check page, or None when that commit cannot be read."""
     commits = pull.get("commits")
     nodes = commits.get("nodes") if isinstance(commits, dict) else None
     if not isinstance(nodes, list) or not nodes or not isinstance(nodes[0], dict):
         return None
     commit = nodes[0].get("commit")
+    oid = commit.get("oid") if isinstance(commit, dict) else None
+    if not isinstance(oid, str) or not oid:
+        return None
     rollup = commit.get("statusCheckRollup") if isinstance(commit, dict) else None
     if rollup is None:
-        return [], False, None
+        return oid, [], False, None
     contexts = rollup.get("contexts") if isinstance(rollup, dict) else None
-    return _connection(contexts)
+    page = _connection(contexts)
+    if page is None:
+        return None
+    nodes, more, cursor = page
+    return oid, nodes, more, cursor
 
 
 def _review_state(url: str) -> tuple[dict[str, Any] | None, str]:
@@ -290,7 +297,14 @@ def _review_state(url: str) -> tuple[dict[str, Any] | None, str]:
         if failed or pull is None:
             return None, failed
         if head is None:
-            head = {"state": pull["state"], "isDraft": pull["isDraft"], "mergeStateStatus": pull["mergeStateStatus"]}
+            head = {
+                "state": pull["state"],
+                "isDraft": pull["isDraft"],
+                "mergeStateStatus": pull["mergeStateStatus"],
+                "oid": None,
+            }
+        elif any(pull[key] != head[key] for key in ("state", "isDraft", "mergeStateStatus")):
+            return None, "the pull request's head moved during the read"
         if not threads_done:
             page = _connection(pull.get("reviewThreads"))
             if page is None:
@@ -303,11 +317,15 @@ def _review_state(url: str) -> tuple[dict[str, Any] | None, str]:
                 return None, "the pull request's review state could not be read"
             else:
                 thread_after = cursor
+        page = _check_page(pull)
+        if page is None:
+            return None, "the pull request's checks could not be read"
+        oid, nodes, more, cursor = page
+        if head["oid"] is None:
+            head["oid"] = oid
+        elif oid != head["oid"]:
+            return None, "the pull request's head moved during the read"
         if not checks_done:
-            page = _check_page(pull)
-            if page is None:
-                return None, "the pull request's checks could not be read"
-            nodes, more, cursor = page
             checks.extend(nodes)
             if not more:
                 checks_done = True
@@ -357,6 +375,8 @@ def _ready_blockers(pull: dict[str, Any]) -> list[str]:
         blockers.append("the pull request is a draft")
     # CLEAN, not mergeable: on 2026-12-01 closed bot PRs 2791, 2842, 2764 and 2826
     # were CLEAN with an empty reviewDecision, and main requires 0 approving reviews.
+    # A CHANGES_REQUESTED review with no thread stays CLEAN for that reason (PR 3188);
+    # this gate follows the issue's conditions and does not read reviewDecision.
     status = pull.get("mergeStateStatus")
     if status != "CLEAN" and not (draft and status == "DRAFT"):
         blockers.append(f"the pull request's merge state is {status}")

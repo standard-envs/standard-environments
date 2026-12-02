@@ -47,9 +47,10 @@ def test_report_rounds_records_ready_on_the_published_pull_request(tmp_path, mon
                 "nodes": [
                     {
                         "commit": {
+                            "oid": "abc",
                             "statusCheckRollup": {
                                 "contexts": {"pageInfo": {"hasNextPage": False}, "nodes": []},
-                            }
+                            },
                         }
                     }
                 ]

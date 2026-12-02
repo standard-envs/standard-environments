@@ -115,9 +115,10 @@ class Run:
                         "nodes": [
                             {
                                 "commit": {
+                                    "oid": "abc",
                                     "statusCheckRollup": {
                                         "contexts": {"pageInfo": {"hasNextPage": False}, "nodes": []},
-                                    }
+                                    },
                                 }
                             }
                         ]
