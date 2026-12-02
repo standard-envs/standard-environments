@@ -1,3 +1,4 @@
+# Timestamps are UTC, as ge-okf attest writes them: 03:45Z is 22:45 on 2026-12-01 in America/New_York.
 - note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
   by: "claude/sta-199-gitignored-links"
   at: "2026-12-02T03:45:35.443260Z"

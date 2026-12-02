@@ -1118,3 +1118,55 @@ def test_gitignored_check_parses_nul_separated_ignored_paths(tmp_path, monkeypat
     assert validator_module._git_ignored_paths(tmp_path, [".notes/x.md", "a.md"]) == {
         ".notes/x.md"
     }
+
+
+def test_gitignored_check_judges_each_path_when_one_fails_the_batch(
+    tmp_path, monkeypatch
+):
+    def fake_run(args, input, **_kwargs):
+        paths = [path for path in input.split("\0") if path]
+        if "link/x" in paths and len(paths) > 1:
+            return subprocess.CompletedProcess(args, 128, "", "beyond a symbolic link")
+        ignored = [path for path in paths if path.startswith(".notes/")]
+        stdout = "".join(f"{path}\0" for path in ignored)
+        return subprocess.CompletedProcess(args, 0 if ignored else 1, stdout, "")
+
+    monkeypatch.setattr(validator_module.subprocess, "run", fake_run)
+
+    assert validator_module._git_ignored_paths(tmp_path, ["link/x", ".notes/y"]) == {
+        ".notes/y"
+    }
+
+
+def test_lnk007_judges_only_the_spelling_a_link_resolves_to(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        validator_module,
+        "_git_ignored_paths",
+        lambda root, paths: {path for path in paths if path == "okf/sub/dist/a.md"},
+    )
+    (tmp_path / "dist").mkdir()
+    (tmp_path / "dist" / "a.md").write_text("# A\n", encoding="utf-8")
+    sub = tmp_path / "okf" / "sub"
+    sub.mkdir(parents=True)
+    (sub / "concept.md").write_text(
+        "---\ntype: concept\ntitle: Pointer\n"
+        "description: Links to a tracked file.\n---\n\n"
+        "See [a](dist/a.md).\n",
+        encoding="utf-8",
+    )
+
+    report = validate_directory(tmp_path / "okf", repo_root=tmp_path)
+
+    assert _lnk007(report) == []
+
+
+def test_gitignore_spelling_follows_the_v02_bundle_root_for_a_leading_slash(tmp_path):
+    bundle = tmp_path / "okf"
+    bundle.mkdir()
+    validator = OKFValidator(repo_root=tmp_path, profile=ValidationProfile.OKF_V02)
+
+    spelling = validator._gitignore_spelling(
+        bundle / "concept.md", "/x.md", tmp_path, bundle_root=bundle
+    )
+
+    assert spelling == "okf/x.md"

@@ -65,25 +65,37 @@ def find_repo_root(path: str | Path | None = None) -> Path:
     return Path.cwd().resolve()
 
 
+def _check_ignore(root: Path, paths: Sequence[str]) -> set[str] | None:
+    """Ask git which of these paths it ignores; None when git cannot answer for them."""
+    payload = "".join(f"{path}\0" for path in paths)
+    result = subprocess.run(
+        ["git", "-C", str(root), "check-ignore", "--stdin", "-z"],
+        input=payload,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode not in (0, 1):
+        return None
+    return {path for path in result.stdout.split("\0") if path}
+
+
 def _git_ignored_paths(root: Path, paths: Iterable[str]) -> set[str]:
-    """Repo-relative paths git ignores, from one call; empty if git cannot answer."""
+    """Repo-relative paths git ignores; a batch git refuses is judged path by path."""
     candidates = sorted(set(paths))
     if not candidates:
         return set()
-    payload = "".join(f"{path}\0" for path in candidates)
     try:
-        result = subprocess.run(
-            ["git", "-C", str(root), "check-ignore", "--stdin", "-z"],
-            input=payload,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        batch = _check_ignore(root, candidates)
+        if batch is not None:
+            return batch
+        # One path git cannot judge (beyond a symlink) fails the whole batch.
+        ignored: set[str] = set()
+        for path in candidates:
+            ignored |= _check_ignore(root, [path]) or set()
+        return ignored
     except OSError:
         return set()
-    if result.returncode not in (0, 1):
-        return set()
-    return {path for path in result.stdout.split("\0") if path}
 
 
 class OKFValidator:
@@ -867,29 +879,60 @@ class OKFValidator:
             )
         return rel_fields
 
-    def _gitignore_spellings(self, source: Path, target: str, root: Path) -> list[str]:
-        """Return the repo-relative spellings a pointer or link could name."""
-        clean = target.split("#", 1)[0]
+    def _gitignore_spelling(
+        self,
+        source: Path,
+        target: str,
+        root: Path,
+        bundle_root: Path | None = None,
+    ) -> str | None:
+        """Return the repo-relative path a pointer or link resolves to."""
+        clean = target.split("#", 1)[0].strip()
         if not clean or clean.startswith(("http://", "https://", "mailto:")):
-            return []
-        spellings = []
-        for base, ref in ((source.parent, clean), (root, clean.lstrip("/"))):
-            path = Path(os.path.normpath(base / ref))
-            if path.is_relative_to(root):
-                spellings.append(path.relative_to(root).as_posix())
-        return spellings
+            return None
+        if self.profile == ValidationProfile.OKF_V02 and bundle_root:
+            base = bundle_root if clean.startswith("/") else source.parent
+            candidates = [base / clean.lstrip("/")]
+        elif clean.startswith("/"):
+            candidates = [root / clean.lstrip("/")]
+        else:
+            candidates = [root / clean, source.parent / clean]
+        paths = [Path(os.path.normpath(candidate)) for candidate in candidates]
+        # The resolver reads the first existing candidate, else the first is judged.
+        chosen = next((path for path in paths if path.exists()), paths[0])
+        if not chosen.is_relative_to(root):
+            return None
+        return chosen.relative_to(root).as_posix()
 
     def _points_into_gitignored(
-        self, source: Path, target: str, root: Path, ignored: set[str]
+        self,
+        source: Path,
+        target: str,
+        root: Path,
+        bundle_root: Path | None,
+        ignored: set[str],
     ) -> bool:
         """Return whether a pointer or link names a path git ignores."""
-        return any(
-            spelling in ignored
-            for spelling in self._gitignore_spellings(source, target, root)
+        spelling = self._gitignore_spelling(source, target, root, bundle_root)
+        return spelling is not None and spelling in ignored
+
+    def _lnk007_error(
+        self, rel_path: str, message: str, line: int | None = None
+    ) -> ValidationErrorItem:
+        """Build one LNK-007 error for a pointer or link into a git-ignored path."""
+        return ValidationErrorItem(
+            rule_id="LNK-007",
+            message=message,
+            file_path=rel_path,
+            line=line,
+            severity=ValidationSeverity.ERROR,
         )
 
     def _gitignored_pointers(
-        self, documents: dict[str, OKFDocument], root: Path
+        self,
+        documents: dict[str, OKFDocument],
+        root: Path,
+        bundle_root: Path | None,
     ) -> set[str]:
         """Return the git-ignored repo paths the documents' pointers and links name."""
         candidates: set[str] = set()
@@ -907,7 +950,9 @@ class OKFValidator:
                 if link.target_path and not link.is_external
             )
             for target in targets:
-                candidates.update(self._gitignore_spellings(doc.path, target, root))
+                spelling = self._gitignore_spelling(doc.path, target, root, bundle_root)
+                if spelling:
+                    candidates.add(spelling)
         return _git_ignored_paths(root, candidates)
 
     def validate_link_integrity(
@@ -919,7 +964,7 @@ class OKFValidator:
         """Validate LNK-001 through LNK-007 rules across all loaded documents."""
         errors: list[ValidationErrorItem] = []
         root = self.repo_root or Path.cwd().resolve()
-        ignored = self._gitignored_pointers(documents, root)
+        ignored = self._gitignored_pointers(documents, root, bundle_root)
 
         doc_headings = {
             rel: {h.slug for h in doc.headings} for rel, doc in documents.items()
@@ -933,17 +978,13 @@ class OKFValidator:
 
             # LNK-007: A frontmatter resource pointer into a git-ignored path
             if fm.resource and self._points_into_gitignored(
-                doc.path, fm.resource, root, ignored
+                doc.path, fm.resource, root, bundle_root, ignored
             ):
                 errors.append(
-                    ValidationErrorItem(
-                        rule_id="LNK-007",
-                        message=(
-                            f"Target is git-ignored, so other checkouts cannot "
-                            f"resolve it: '{fm.resource}' (field: 'resource')"
-                        ),
-                        file_path=rel_path,
-                        severity=ValidationSeverity.ERROR,
+                    self._lnk007_error(
+                        rel_path,
+                        f"Target is git-ignored, so other checkouts cannot "
+                        f"resolve it: '{fm.resource}' (field: 'resource')",
                     )
                 )
 
@@ -954,17 +995,15 @@ class OKFValidator:
                 for target in targets:
                     if target.startswith(("http://", "https://", "mailto:")):
                         continue
-                    if self._points_into_gitignored(doc.path, target, root, ignored):
+                    if self._points_into_gitignored(
+                        doc.path, target, root, bundle_root, ignored
+                    ):
                         errors.append(
-                            ValidationErrorItem(
-                                rule_id="LNK-007",
-                                message=(
-                                    f"Target is git-ignored, so other checkouts "
-                                    f"cannot resolve it: '{target}' "
-                                    f"(field: '{field_name}')"
-                                ),
-                                file_path=rel_path,
-                                severity=ValidationSeverity.ERROR,
+                            self._lnk007_error(
+                                rel_path,
+                                f"Target is git-ignored, so other checkouts "
+                                f"cannot resolve it: '{target}' "
+                                f"(field: '{field_name}')",
                             )
                         )
                         continue
@@ -1003,19 +1042,14 @@ class OKFValidator:
 
                 if link.target_path:
                     if self._points_into_gitignored(
-                        doc.path, link.target_path, root, ignored
+                        doc.path, link.target_path, root, bundle_root, ignored
                     ):
                         errors.append(
-                            ValidationErrorItem(
-                                rule_id="LNK-007",
-                                message=(
-                                    f"Inline link target is git-ignored, so other "
-                                    f"checkouts cannot resolve it: "
-                                    f"'{link.target_path}'"
-                                ),
-                                file_path=rel_path,
+                            self._lnk007_error(
+                                rel_path,
+                                f"Inline link target is git-ignored, so other "
+                                f"checkouts cannot resolve it: '{link.target_path}'",
                                 line=link.line,
-                                severity=ValidationSeverity.ERROR,
                             )
                         )
                         continue
