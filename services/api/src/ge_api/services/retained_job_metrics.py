@@ -165,6 +165,9 @@ def summed_cost_source(
         return None
     if len(distinct) == 1:
         return distinct.pop()
+    # Review finding shown invalid: a mix never meets a shared-key paid judge. A trial
+    # gets a gateway cost only in a one-trial job or on a self-hosted route, whose
+    # paid judge always has its own key (results.py `_per_trial_gateway_usage`).
     return CostMeasurementSource.HARBOR_CONTEXT
 
 
@@ -210,6 +213,8 @@ async def project_retained_job_metrics(
         ):
             summary = combine_summaries(retained_rows)
             if summary is not None:
+                # Review finding shown invalid: `ingest_job_result` upserts this row in
+                # the same transaction just before, so its lock holds to the commit.
                 recorded = (
                     await session.execute(
                         sa.select(Job.cost_usd, Job.cost_measurement_source).where(
