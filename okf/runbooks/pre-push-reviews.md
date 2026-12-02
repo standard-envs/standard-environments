@@ -657,9 +657,13 @@ JSON syntax takes them literally (`LITERAL_JSON` lists them). A string JSON cann
 skipped, since Terraform refuses that file. `check` refuses a read whose path is a symlink, holds
 one or passes through a linked folder, since the selection matches changed paths at or below
 the read and never follows a link to its target. For a `fileset` whose literal pattern has
-one part (no `/` or `**`), only the paths that pattern selects in the folder count. Any
+one part (no `/` or `**`), only the files that pattern selects in the folder count, so a
+matched link to a folder does not: Terraform 1.17's `fileset` skips it, while a `**`
+pattern follows it. A comment beside the pattern argument does not hide the pattern. Any
 other pattern counts the whole folder, which the check walks without following a link: one
 that can reach a subfolder, one with a `[class]` or `{a,b}` set, or one that is not literal.
+A path's `..` is resolved by name before the link check, as Terraform resolves it before
+reading, so `${path.module}/link/../x` reads `<module>/x`.
 The pushed tree's registry and
 Terraform files decide, and a tree with no registry reads nothing. The selector reads the
 roots only when no Terraform input or tooling file changed, so a pushed registry that TOML

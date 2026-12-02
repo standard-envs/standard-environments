@@ -46,9 +46,12 @@ LITERAL_JSON = (
     ("variable", "*", "description"),
     ("output", "*", "description"),
 )
-#: A fileset's literal pattern after its path. A `[class]` or `{a,b}` set is left out,
-#: as Python's glob reads it differently, so the link check walks the whole folder.
-PATTERN = re.compile(r'\s*,\s*"(?!/)([^"$%\\\[\]{}]+)"\s*\)')
+#: A fileset's last argument, a string with no interpolation, as `_code` shows it. Its
+#: text and any comment beside it are blank there, so PATTERN reads the source's text.
+NEXT_STRING = re.compile(r'\s*,\s*"( *)"\s*\)')
+#: A fileset's literal pattern. A `[class]` or `{a,b}` set is left out, as Python's
+#: glob reads it differently, so the link check walks the whole folder.
+PATTERN = re.compile(r'(?!/)[^"$%\\\[\]{}]+')
 #: Where `terraform test` finds a root's test files: the root itself and its tests/.
 TEST_FILES = (
     "*.tftest.hcl",
@@ -148,9 +151,15 @@ def _read_calls(
                 literal = LITERAL.match(source, call.end())
                 if literal and not ARGUMENT_END.match(code, literal.end()):
                     literal = None
+                # Review (#3227), shown invalid: "normalizing drops a link Terraform
+                # follows before `..`". Terraform cleans the joined path before it
+                # reads, so for `${path.module}/link/../x` 1.17 reads `<module>/x`,
+                # not `x` in the link target's parent folder.
                 read = posixpath.normpath(f"{base}/{literal[1]}") if literal else None
-                glob = PATTERN.match(source, literal.end()) if literal else None
-                pattern = glob[1] if glob and call[1] == "fileset" else None
+                glob = NEXT_STRING.match(code, literal.end()) if literal else None
+                argument = source[glob.start(1) : glob.end(1)] if glob else ""
+                fileset = call[1] == "fileset" and PATTERN.fullmatch(argument)
+                pattern = argument if fileset else None
                 yield f"{tf.relative_to(repo).as_posix()}:{line}", read, pattern
                 if call[1] == "templatefile" and read and (repo / read).is_file():
                     yield from _template_reads(repo, read)
@@ -200,7 +209,7 @@ def _evaluated(path: Path, text: str) -> Iterator[tuple[int, str, bool]]:
 
 def _through_link(repo: Path, read: str, pattern: str | None = None) -> bool:
     """Whether *read*, a folder on its path or a path below it is a symlink; a one-part
-    fileset *pattern* reads only the folder's own files, so only its matches count."""
+    fileset *pattern* reads only the folder's own files, so only matched files count."""
     folder = repo / read
     on_path = (folder, *(repo / part for part in Path(read).parents[:-1]))
     below: Iterable[Path]
@@ -209,7 +218,7 @@ def _through_link(repo: Path, read: str, pattern: str | None = None) -> bool:
     elif pattern is None or "/" in pattern or "**" in pattern:
         below = folder.rglob("*")
     else:
-        below = folder.glob(pattern)
+        below = (path for path in folder.glob(pattern) if not path.is_dir())
     return any(path.is_symlink() for path in chain(on_path, below))
 
 

@@ -33,3 +33,10 @@
   status: pass
   method: "Reread the contracts-terraform section (from '`contracts-terraform` first runs' to 'A tree whose reads cannot be listed') against scripts/terraform_roots.py (JSON_TOKEN, LITERAL_JSON, _literal, _evaluated, _tf_dirs, _read_calls, tested, reads, problems); the rest of the runbook was not reread."
   details: "Terraform JSON's variable default and description and output description are skipped for reads, as Terraform takes them literally; only files count as test or .tf files, so a folder named like one neither makes a root tested nor its parent a Terraform folder."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-185-reads-followup"
+  at: "2026-12-02T12:38:15.771759Z"
+  kind: reread
+  status: pass
+  method: "Reread the reads paragraph (from 'It also adds it for each file a tested root reads' to 'The pushed tree's registry and Terraform files decide') against scripts/terraform_roots.py (NEXT_STRING, PATTERN, _code, _read_calls, _through_link) and Terraform 1.17.0 probes of fileset over symlinks and file() over link/..; the rest of the runbook was not reread."
+  details: "A one-part fileset pattern counts only the files it selects, so a matched link to a folder is not refused (Terraform's fileset skips it; a ** pattern follows it); a comment beside the pattern no longer hides it; a path's .. is resolved by name before the link check, as Terraform does."

@@ -452,6 +452,7 @@ def test_a_read_through_a_symlink_is_refused(
         ("**/*.json", "sub", "shared", True),
         ("{a,b}.txt", "notes.md", "shared/a.sh", True),
         ("**/*.json", "sub", "other", True),
+        ("*.json", "assets.json", "shared", False),
     ],
     ids=[
         "unselected",
@@ -459,18 +460,45 @@ def test_a_read_through_a_symlink_is_refused(
         "selected-below-a-linked-folder",
         "brace-set",
         "linked-folder-without-a-match",
+        "selected-link-to-a-folder",
     ],
 )
 def test_a_fileset_refuses_only_links_its_pattern_selects(
     tmp_path: Path, pattern: str, link: str, target: str, refused: bool
 ) -> None:
-    """A one-segment fileset pattern limits the link check to what it selects; one that
-    can reach a subfolder, or a `{a,b}` set, checks the whole folder."""
+    """A one-segment fileset pattern limits the link check to the files it selects; one
+    that can reach a subfolder, or a `{a,b}` set, checks the whole folder."""
     call = f'fileset("${{path.module}}/conf", "{pattern}")'
     repo = _repo(tmp_path, **{"infra/app/reads.tf": f"locals {{\n  x = {call}\n}}\n"})
     files = ("infra/app/conf/a.json", "shared/a.sh", "shared/a.json", "other/a.sh")
     _write(repo, dict.fromkeys(files, ""))
     os.symlink(repo / target, repo / "infra/app/conf" / link)
+
+    refusal = (
+        "infra/app/reads.tf:2 reads infra/app/conf through a symlink, which the"
+        " pre-push selection does not follow"
+    )
+    assert _roots().problems(repo) == ([refusal] if refused else [])
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        'fileset("${path.module}/conf", /* note */ "*.json")',
+        'fileset("${path.module}/conf", "*.json" /* note */)',
+        'fileset("${path.module}/conf", # note\n    "*.json")',
+    ],
+    ids=["before-the-pattern", "after-the-pattern", "line-comment"],
+)
+@pytest.mark.parametrize(("link", "refused"), [("notes.txt", False), ("b.json", True)])
+def test_a_comment_beside_a_fileset_pattern_keeps_the_pattern(
+    tmp_path: Path, call: str, link: str, refused: bool
+) -> None:
+    """Terraform reads a fileset's pattern past a comment, so the link check still
+    counts only the links that pattern selects."""
+    repo = _repo(tmp_path, **{"infra/app/reads.tf": f"locals {{\n  x = {call}\n}}\n"})
+    _write(repo, {"infra/app/conf/a.json": "", "shared/a.json": ""})
+    os.symlink(repo / "shared/a.json", repo / "infra/app/conf" / link)
 
     refusal = (
         "infra/app/reads.tf:2 reads infra/app/conf through a symlink, which the"
