@@ -18,6 +18,8 @@ RUNNER_EXTRA = "langgraph-runner"
 
 def runner_pins() -> list[str]:
     """The pins of ge-core's `langgraph-runner` extra, read from its own metadata."""
+    # A compound marker is left unmatched on purpose: the pyproject test compares
+    # these pins with the extra as written, so a pin that needs one fails it.
     marker = re.compile(rf"\s*;\s*extra\s*==\s*['\"]{RUNNER_EXTRA}['\"]\s*$")
     return [
         marker.sub("", pin) for pin in requires("ge-core") or () if marker.search(pin)
@@ -27,6 +29,8 @@ def runner_pins() -> list[str]:
 def stage_project(graph_dir: Path, dest: Path) -> dict[str, Any]:
     """Copy the graph and its ge_core files to `dest`; the result is the Harbor
     LangGraph agent's `project_path` and `dependency_overrides` kwargs."""
+    # `dest` is the caller's own scratch folder, replaced on purpose; no caller
+    # stages a graph over itself.
     shutil.rmtree(dest, ignore_errors=True)
     shutil.copytree(graph_dir, dest)
     (dest / "ge_core").mkdir()

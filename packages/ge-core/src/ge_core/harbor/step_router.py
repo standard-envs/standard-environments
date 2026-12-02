@@ -44,13 +44,16 @@ class StepRouterAgent(BaseAgent):
             )
             if value
         }
-        specs = {step: dict(spec) for step, spec in children.items()}
+        # `--model` reaches only the router, so a child that names no model of its
+        # own takes that one.
+        specs = {
+            step: {"model_name": model_name, **spec} for step, spec in children.items()
+        }
         self.instruction_files = {
             step: spec.pop("instruction_file", None) for step, spec in specs.items()
         }
-        # Every child shares the router's `logs_dir` on purpose: Harbor reads
-        # `trajectory.json` from it, each step has its own agent dir, and one child
-        # runs per step.
+        # Children share `logs_dir` on purpose: Harbor reads `trajectory.json` from
+        # it, and one child runs per step.
         self.children = {
             step: AgentFactory.create_agent_from_config(
                 AgentConfig(**spec), logs_dir=logs_dir, logger=self.logger, **shared
@@ -94,6 +97,7 @@ class StepRouterAgent(BaseAgent):
     async def run(self, instruction: str, environment: Any, context: Any) -> None:
         """Forward the step to the child its marker names, with that child's
         instruction file when it has one."""
+        self._last = None
         marker = await self._read(environment, MARKER)
         # Consumed, so a step that writes no marker fails instead of rerunning one.
         await environment.exec(command=f"rm -f {shlex.quote(MARKER)}")
@@ -103,7 +107,8 @@ class StepRouterAgent(BaseAgent):
                 f"{MARKER} holds {marker!r}, not one of {sorted(self.children)}"
             )
         if (path := self.instruction_files[step]) is not None:
-            if (text := await self._read(environment, path)) is None:
+            text = await self._read(environment, path)
+            if not (text and text.strip()):
                 raise ValueError(f"the {step} step found no {path}")
             instruction = text
         self._log(event="run", step=step, child=self.children[step].name())

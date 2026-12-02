@@ -206,6 +206,45 @@ def test_executor_step_without_prompt_raises(tmp_path: Path) -> None:
     assert calls(router, "executor") == []
 
 
+def test_executor_step_with_a_blank_prompt_raises(tmp_path: Path) -> None:
+    """A prompt file with nothing in it is no prompt, as the step's `[ -s ]` check
+    already holds."""
+    router = make_router(tmp_path)
+    env = FakeEnv({MARKER: "executor\n", PROMPT_PATH: " \n"})
+    with pytest.raises(ValueError, match=PROMPT_PATH):
+        asyncio.run(router.run("step", env, SimpleNamespace()))
+    assert calls(router, "executor") == []
+
+
+def test_a_step_that_fails_to_route_leaves_no_child_to_read_logs_from(
+    tmp_path: Path,
+) -> None:
+    """Harbor still asks for the refusal and the context after a failed `run`, and
+    the child of the step before must not answer."""
+    router = make_router(tmp_path, triage={"refused": True})
+    asyncio.run(router.run("triage", env_in("triage"), SimpleNamespace()))
+    assert router.refused_in_logs() is True
+    with pytest.raises(ValueError, match=MARKER):
+        asyncio.run(router.run("next step", FakeEnv({}), SimpleNamespace()))
+    router.populate_context_post_run(SimpleNamespace())
+    assert router.refused_in_logs() is False
+    assert [kind for kind, _ in calls(router, "triage")] == ["run"]
+
+
+def test_a_child_takes_the_routers_model_unless_it_names_its_own(
+    tmp_path: Path,
+) -> None:
+    """Harbor's `--model` reaches the router only, so a child that names no model
+    gets that one and a child that names one keeps it."""
+    specs = children()
+    specs["executor"]["model_name"] = "other/model"
+    router = StepRouterAgent(
+        logs_dir=tmp_path, model_name="anthropic/m", children=specs
+    )
+    assert router.children["triage"].model_name == "anthropic/m"
+    assert router.children["executor"].model_name == "other/model"
+
+
 def test_setup_installs_every_child_once(tmp_path: Path) -> None:
     """Both CLIs are installed at the trial's one `setup`, which Harbor calls once,
     never per step."""
