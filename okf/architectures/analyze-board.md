@@ -1827,7 +1827,7 @@ The counts: `groups` is group steps run, `partitions` is documents built, `held`
 that returned early because a run was still going, and `again` is 1 when a mark arrived
 during the pass. `setups` is setups whose build started. A setup that fails still counts, as
 a failed group step does in `groups`, so `setups_ms` divided by `setups` is the time per
-attempt (`test_a_setup_whose_build_fails_still_counts_with_the_time_it_took`).
+attempt (`test_a_setup_whose_build_fails_still_counts_with_the_time_it_took`, deleted in STA-107).
 
 The tally is a `ContextVar` set for the length of a pass. No signature carries it, a lap
 outside a pass does nothing, and passes open at once in one loop keep their own tallies

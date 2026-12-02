@@ -2317,7 +2317,7 @@ not from a host directory: `results._task_trees` loads each `cas:` task digest i
 config through `load_manifest_tree`, fetching only `TASK_COMPANION_FILES` (derived from the
 registry's companion paths) up to `MAX_COMPANION_BYTES`, so verifier details no longer depend
 on whether a gate happened to materialise the task on this host
-(`test_a_tasks_rubric_is_read_from_its_manifest_though_never_materialised`). `is_grader_path` in
+(`test_a_tasks_rubric_is_read_from_its_manifest_though_never_materialised`, deleted in STA-107). `is_grader_path` in
 the same module names the task files that define scoring, at the task root or in a step, for
 Task QA's refinement packet (`okf/architectures/task-qa.md`); a reference `solution/` is never
 one. A host bundle root
@@ -2397,7 +2397,7 @@ read by the phase digest ingestion recorded, and the verifying reader checks the
 every blob against that digest (SN-U7). The same holds for a tree recorded as `host_attested`:
 the host checks passed at ingest, and a stored copy that matches the recorded digest is that
 tree, so both backfills read it (`retained_evidence_validator`;
-`test_a_host_attested_stored_tree_is_trusted_by_its_digest`,
+`test_a_host_attested_stored_tree_is_trusted_by_its_digest` (deleted in STA-107),
 `test_a_stored_host_attested_trial_reads_its_retained_evidence`). A worker-local tree is still
 re-attested under its own authority. Both commands resolve trials through one admin resolver
 in `cli._admin_trial_resolver`, built from settings alone (no identity services, which an OIDC
@@ -2409,7 +2409,7 @@ no stores, so the database-only agent-failure pass never depends on storage cred
 (`test_the_outcome_backfill_builds_no_stores_without_score_reasons`). A job whose evidence is a
 protected projection (`cli_evidence_policy.protected_projection`, e.g. `numeric-grading-v1`)
 resolves to its private original, so neither backfill reads it: no public criteria and no
-score reason (`test_a_protected_projection_never_backfills_from_its_private_original`,
+score reason (`test_a_protected_projection_never_backfills_from_its_private_original` (deleted in STA-107),
 `test_a_protected_projection_gets_no_score_reason`).
 
 A trial counts as backfilled only when `storable_criterion_rows` accepts its details, the same

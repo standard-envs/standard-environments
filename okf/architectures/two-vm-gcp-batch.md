@@ -846,7 +846,7 @@ of its `meta.json` (the routine write order above) is never mistaken for one
 (`test_a_healthy_stream_never_resets_though_meta_lags_its_batch`). The boundary object is named `NNNNNNNN.restart.jsonl`: a reader from before 450 matches plain batch names only, so it skips the boundary instead of stalling on it, and an ordinary batch is serialised without the `restart` key (414's skew rule). The push first writes the trial's `restart.json` pointer naming the newest boundary's sequence, then the boundary object, so a VM dying between the two leaves the pointer; a reader that finds the pointer but no object still resets a returning viewer. A read lists at most `MAX_BATCHES_PER_READ` objects, so after a full page the reader reads that one pointer (`_latest_boundary`) and starts at the boundary, and a long dead execution's pages are never served first, whatever the listing caps. The docker lane has no such event: a
 worker retry there is a new job with a new trial directory
 (`test_a_viewer_already_past_the_retrys_steps_is_told_to_start_over`,
-`test_a_viewer_past_a_retried_vms_steps_is_reset_and_shown_the_retry`). Because the VM
+`test_a_viewer_past_a_retried_vms_steps_is_reset_and_shown_the_retry`, deleted in STA-107). Because the VM
 never seals, the stream's final document is the trial's slice of the shipped
 tree, scrubbed by the API with the job's captured credentials
 (`trial_stream.relay_final_trajectory`); the database supplies the trial id and
@@ -887,7 +887,7 @@ short transaction while the worker holds the job row. The table has no foreign k
 because an FK check would have waited on that lock. The lock was `FOR UPDATE` until
 #1227 made it `FOR NO KEY UPDATE`. That second connection is why
 `ge_worker.main.database_settings` lets the pool overflow to two per running VM
-(`test_every_running_vms_poll_gets_its_handle_connection`). Any replica rehydrates a job from that row
+(`test_every_running_vms_poll_gets_its_handle_connection`, deleted in STA-107). Any replica rehydrates a job from that row
 (`test_a_replica_adopts_a_submit_that_crashed_before_the_worker_committed`), and the
 per-phase payload `provider_metadata` reports is derived from the handle, so no
 `batch-phases.json` is kept. The row is the only handle: the one-time read of a

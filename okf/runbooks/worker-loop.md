@@ -311,11 +311,11 @@ the "timeless language" line is a plugin checklist, not a repo rule. -->
 also calls after it fills a row's NULL columns from its object; that backfill is run by hand,
 never by the worker loop ([platform gateway](../architectures/platform-gateway.md), "Backfill"). The worker's
 relay pull, its rotation cursor and the stash around `_materialise` are deleted
-(`test_a_batch_lane_job_gets_no_preview_work_from_the_worker`). After the
+(`test_a_batch_lane_job_gets_no_preview_work_from_the_worker`, deleted in STA-107). After the
 terminal ack, `_discard_run_output` does nothing for a batch job: ingest reads the
 shipped manifests through the bucket and extracts nothing, so a remote lane keeps
 nothing on the worker host and the bucket is the record
-(`test_a_batch_jobs_ingest_writes_nothing_to_disk`). At the end of `finish`, the
+(`test_a_batch_jobs_ingest_writes_nothing_to_disk`, deleted in STA-107). At the end of `finish`, the
 workflow's last step and after its route release and retry commits (2026-10-17),
 `_save_trial_copies` saves each finished harbor-run trial's trace-metric projection
 through `save_trial_metrics` and its trial records through `save_trial_records` in one
@@ -331,7 +331,7 @@ tree so the same readers serve it), to `default_storage` through
 file in the folder, ships as that file, any other link or special file is left out and listed in `unshipped-paths.json`; before, one link
 failed the upload and kept the folder) and, once `exists(digest)` confirms it, records one
 `job_provider_phases` row (`LOCAL_SHIP_PHASE`, provider = the job's lane)
-(`test_a_finished_docker_job_records_a_provider_phase_row_with_its_digest`, which
+(`test_a_finished_docker_job_records_a_provider_phase_row_with_its_digest` (deleted in STA-107), which
 now also asserts the folder is gone). Once that row is committed,
 `_remove_shipped_local_output` removes the folder off the event loop, but only
 while the durable row still names the digest just verified (a later ship's
@@ -349,15 +349,15 @@ is the one writer, used by the worker and the backfill. It acts only when
 (`local_run_folder`), absolute and with `<job_dir>` itself named for the job: a CLI
 import's `output_dir` is a snapshot under
 `bundles/trial-artifacts`, whose grandparent is the whole bundle store
-(`test_a_docker_job_outside_a_run_folder_is_neither_shipped_nor_removed`). It
+(`test_a_docker_job_outside_a_run_folder_is_neither_shipped_nor_removed`, deleted in STA-107). It
 refuses a folder that still holds `secrets/`, a `.secrets.orphan-*`, or `evidence/`
 (its `.harbor-state-*/hmac.key` can forge the END contract), all of which
 `discard_secrets` removes and an interrupted cleanup leaves (`holds_credential_material`,
-`test_a_run_folder_still_holding_credentials_is_never_uploaded`). An unconfirmed
+`test_a_run_folder_still_holding_credentials_is_never_uploaded`, deleted in STA-107). An unconfirmed
 or failing upload records nothing and does not fail the job
-(`test_a_docker_upload_keeps_its_folder_until_exists_confirms_it`,
-`test_a_docker_upload_failure_keeps_the_folder_and_the_job_still_succeeds`). Both
-cancellation acks ship too (`test_a_cancelled_docker_job_ships_its_run_folder`).
+(`test_a_docker_upload_keeps_its_folder_until_exists_confirms_it` (deleted in STA-107),
+`test_a_docker_upload_failure_keeps_the_folder_and_the_job_still_succeeds`, deleted in STA-107). Both
+cancellation acks ship too (`test_a_cancelled_docker_job_ships_its_run_folder`, deleted in STA-107).
 `LOCAL_SHIP_LANES` is `WORKER_LOCAL_ENVIRONMENTS` (the lanes with host queue scope
 in `ge_core/lanes.py`: docker and gke, each a `LocalHarborRunner`), now defined once in `run_outputs.py`. For those lanes
 `lane_output_storage_for` lends the application's own storage without its `close`

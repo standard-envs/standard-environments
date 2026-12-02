@@ -744,7 +744,7 @@ parent's `provenance` (a fork of a benchmark task is still benchmark-derived),
 records `forked_from_digest` (a fork stores one new object, its renamed `task.toml`,
 plus a manifest derived from the parent's entries; `forks.rewrite_task_name` edits the
 in-memory `task.toml` of the parent's manifest tree, so no bundle is copied:
-`test_a_fork_stores_one_file_and_a_manifest`), and inherits `accepted` from an
+`test_a_fork_stores_one_file_and_a_manifest`, deleted in STA-107), and inherits `accepted` from an
 accepted parent only when the fork has no
 Skill2Env origin, so ordinary accepted forks retain their approved-source access.
 Generated-lineage forks remain private drafts with fresh unapproved origins, even
@@ -752,7 +752,7 @@ after parent security approval. Any other parent state starts the fork as `draft
 a mid-review state has no submission or gate row behind it on the fork. A parent whose Compose the runtime
 refuses (published before admission checked it, 2026-10-02) is refused with
 `ForkRefused` naming the file and reason before any object is stored
-(`test_forking_a_task_published_before_admission_is_a_refusal`).
+(`test_forking_a_task_published_before_admission_is_a_refusal`, deleted in STA-107).
 `inherit_image_bindings` copies the parent's `TaskEnvironmentImage` rows, so the
 fork resolves the same registry images without a rebuild. `inherit_task_taxonomy`
 copies the parent's taxonomy labels the same way, with no classifier call, so a
@@ -1280,7 +1280,7 @@ admin's is a bare `true` that ORDER BY refuses, still keeps a name from a caller
 ("a benchmark keeps this version"). The lookup takes no lock. Runs already launched keep the manifest their run group
 pinned, and a grading retry that named the earlier manifest still binds its grader to this
 version on Batch ingest (`okf/architectures/two-vm-gcp-batch.md`;
-`test_a_regrade_keeps_its_version_after_an_update_moves_its_manifest`). A gate queued before
+`test_a_regrade_keeps_its_version_after_an_update_moves_its_manifest`, deleted in STA-107). A gate queued before
 the update materialises the manifest its job config pins (`gate.prepare_gate_run`), and its
 quality check the one its oracle rung pinned (`draft_quality._quality_subject`). In both cases it then records a `fork_catchups` row
 `(org, name, forked_from_digest, from_version, origin_digest)` keyed by its lookup (a CHECK keeps `from_version` at 1 or above, as `tasks.version` is), returns the fork

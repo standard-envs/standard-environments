@@ -24,7 +24,7 @@ related:
 ---
 
 The durability regression
-`test_a_rollback_inside_one_poll_does_not_break_the_rest_of_the_tick` must poll
+`test_a_rollback_inside_one_poll_does_not_break_the_rest_of_the_tick` (deleted in STA-107) must poll
 the rollback job first, then prove that the next job still gets polled.
 Both submissions happen in one SQL transaction and can receive the same
 transaction-clock timestamp. The test driver orders active jobs by
@@ -62,13 +62,13 @@ that expects the guard's refusal never does. Two tests carry it:
 `test_batch_sweep.py`'s unparseable-handle test, and the guard's own test that a
 disarmed guard stores a bad ref as written.
 
-`test_capacity_lock_is_released_before_runner_submit` in the same file waits on
+`test_capacity_lock_is_released_before_runner_submit` (deleted in STA-107) in the same file waits on
 the blocking runner's `started` event, never on elapsed time. Admission commits
 both slot claims before any launch starts, so once `started` fires a second
 `admit()` that returns proves the capacity lock is free. The 60 second bounds
 are hang guards: a regression blocks on the lock rather than running slowly.
 
-`test_slow_launch_cancellation_is_attempted_only_once_in_the_tick` also ends
+`test_slow_launch_cancellation_is_attempted_only_once_in_the_tick` (deleted in STA-107) also ends
 each wait on an event. It races the runner's `started` event against the tick
 itself. If the tick ends first or `HANG_GUARD_S` runs out,
 `assert started.done()` fails with "runner.submit was not reached", unless the

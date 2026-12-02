@@ -555,7 +555,7 @@ copied to the API or worker host. `job_output_reference` returns a local lane's 
 `output_dir` only while that host holds the complete tree (its job `result.json`); a
 remote lane always reads the grader phase's shipped tree (the agent's for a job that
 never graded), because the worker no longer extracts one
-(`test_a_remote_lane_never_reads_this_hosts_tree`). The shipped
+(`test_a_remote_lane_never_reads_this_hosts_tree`, deleted in STA-107). The shipped
 tree is addressed by `phase_output_digests` and opened through
 `job_logs.phase_storage`, the opener retained job logs already used for GCP. The
 job's directory sits at `jobs/<job_id>` inside that tree. Since SN-U7 the API
@@ -1019,14 +1019,14 @@ live tail and the stored fold therefore agree on Cline's warning paragraphs. Ing
 folds a transcript. Every fold is masked with the run's exact credential scrubber
 (`job_logs.run_scrubber`) before it is returned or stored, and a stored row is
 masked again on every read, since rows an earlier first view kept had only the shape-based
-scrub (`test_a_row_stored_unmasked_is_masked_when_read`); when that scrubber
+scrub (`test_a_row_stored_unmasked_is_masked_when_read`, deleted in STA-107); when that scrubber
 cannot be built, the projected-transcript route answers 503, a local-lane stream close
 shows the sealed document without a fold, and a batch close withholds the document too,
 since it scrubs that with the same scrubber. A row with no document
 records that the trial is not eligible. A stored document stands; a later document replaces a
-not-eligible row (`test_a_later_projection_replaces_a_not_eligible_row`), and a bucket
+not-eligible row (`test_a_later_projection_replaces_a_not_eligible_row`, deleted in STA-107), and a bucket
 outage while projecting stores nothing, so the next view projects again
-(`test_a_bucket_outage_while_projecting_leaves_no_row`). The projected-transcript route and
+(`test_a_bucket_outage_while_projecting_leaves_no_row`, deleted in STA-107). The projected-transcript route and
 both stream closes read the row, so no page view parses a transcript again.
 
 ## Local bundle cache ceiling (2026-09-29)
