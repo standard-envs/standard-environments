@@ -708,6 +708,8 @@ jobs:
       deployments: write
     env:
       COMMIT: ${{ needs.pending.outputs.commit }}
+      MAIN_VM_INSTANCE: ${{ vars.MAIN_VM_INSTANCE }}
+      MAIN_VM_ZONE: ${{ vars.MAIN_VM_ZONE }}
       TF_IN_AUTOMATION: "true"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -774,6 +776,21 @@ jobs:
           while read -r root; do
             scripts/terraform_apply_root.sh "$root" < /dev/null
           done < "$RUNNER_TEMP/terraform-roots.txt"
+
+      - name: Sync the Zero VM startup script when its metadata changed
+        if: env.SUPERSEDED != 'true'
+        run: |
+          set -euo pipefail
+          # A delayed merge from before STA-197 lacks the helper; a newer merge syncs it.
+          if [ ! -f scripts/sync_vm_startup.sh ]; then
+            echo "::notice title=Zero startup sync skipped::checkout predates scripts/sync_vm_startup.sh"
+            exit 0
+          fi
+          project="$(awk -F'"' '/^project_id *=/ {print $2}' infra/control-plane/dev/*.auto.tfvars)"
+          test -n "$project"
+          test -n "$MAIN_VM_INSTANCE"
+          test -n "$MAIN_VM_ZONE"
+          scripts/sync_vm_startup.sh "$MAIN_VM_INSTANCE" "$MAIN_VM_ZONE" "$project" < /dev/null
 
       - name: Record the outcome
         if: always() && env.DEPLOYMENT_ID != ''

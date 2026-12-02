@@ -1,0 +1,26 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "agent9/sta-197-zero-startup-release"
+  at: "2026-12-02T13:21:57.707294Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Zero VM and Deploy terraform sections against infra/control-plane/dev/zero.tf, infra/zero/startup.sh, scripts/sync_vm_startup.sh, .github/workflows/deploy.yml and infra/zero/README.md; test_sync_vm_startup.py (9 passed), test_terraform_roots.py, test_deploy_workflow_script.py, test_retry_network.py, startup.test.ts, release.test.ts and zero.tftest.hcl failed before and pass after. Live IAP SSH from beast and the rest of both notes were not re-read or verified."
+  details: "STA-197: Zero VM ge-startup-hash metadata, startup.sh atomic install and ge/startup-hash stamp, and Deploy terraform sync_vm_startup.sh IAP SSH rerun before apply (main VM stays manual)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent9/sta-197-zero-startup-release"
+  at: "2026-12-02T13:21:57.707294Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Zero VM and Deploy terraform sections against infra/control-plane/dev/zero.tf, infra/zero/startup.sh, scripts/sync_vm_startup.sh, .github/workflows/deploy.yml and infra/zero/README.md; test_sync_vm_startup.py (9 passed), test_terraform_roots.py, test_deploy_workflow_script.py, test_retry_network.py, startup.test.ts, release.test.ts and zero.tftest.hcl failed before and pass after. Live IAP SSH from beast and the rest of both notes were not re-read or verified."
+  details: "STA-197: Zero VM ge-startup-hash metadata, startup.sh atomic install and ge/startup-hash stamp, and Deploy terraform sync_vm_startup.sh IAP SSH rerun before apply (main VM stays manual)."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-197-zero-startup-release"
+  at: "2026-12-02T13:21:59.065321Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for startup, ge-zero-release, ge-startup-hash, sync_vm_startup and google_metadata_script_runner; none matched Zero VM startup sync (only app/worker startup mentions). Neither note was re-read in full."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/sta-197-zero-startup-release"
+  at: "2026-12-02T13:21:59.065321Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for startup, ge-zero-release, ge-startup-hash, sync_vm_startup and google_metadata_script_runner; none matched Zero VM startup sync (only app/worker startup mentions). Neither note was re-read in full."

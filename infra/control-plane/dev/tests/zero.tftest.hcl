@@ -89,6 +89,18 @@ run "zero_pilot_contract" {
     error_message = "The Zero VM's poller needs the release bucket and a guest attribute to report on."
   }
   assert {
+    condition = google_compute_instance.zero["ge-dev-zero"].metadata["ge-startup-hash"] == sha256(jsonencode({
+      ge-zero-env-secret     = google_compute_instance.zero["ge-dev-zero"].metadata["ge-zero-env-secret"]
+      ge-zero-registry       = google_compute_instance.zero["ge-dev-zero"].metadata["ge-zero-registry"]
+      ge-zero-release-bucket = google_compute_instance.zero["ge-dev-zero"].metadata["ge-zero-release-bucket"]
+      ge-zero-release        = google_compute_instance.zero["ge-dev-zero"].metadata["ge-zero-release"]
+      ge-zero-start          = google_compute_instance.zero["ge-dev-zero"].metadata["ge-zero-start"]
+      ge-zero-compose        = google_compute_instance.zero["ge-dev-zero"].metadata["ge-zero-compose"]
+      startup-script         = google_compute_instance.zero["ge-dev-zero"].metadata["startup-script"]
+    }))
+    error_message = "Zero VM ge-startup-hash must hash every boot-read metadata key so Deploy reruns startup on change."
+  }
+  assert {
     condition     = google_compute_instance.main_vm["ge-dev-main"].metadata["ge-zero-instance"] == "ge-dev-zero" && google_compute_instance.main_vm["ge-dev-main"].metadata["ge-zero-zone"] == "us-east1-b"
     error_message = "Deploy finds the Zero VM it waits on in the main VM's metadata."
   }

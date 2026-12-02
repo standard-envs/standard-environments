@@ -277,3 +277,161 @@ esac
       rmSync(directory, {recursive: true, force: true});
     }
   });
+
+/** Build a disposable harness for the startup.sh install/restart/stamp tail. */
+function makeStartupTailHarness() {
+  const directory = mkdtempSync(join(tmpdir(), 'ge-zero-startup-hash-'));
+  const bin = join(directory, 'bin');
+  const etcDir = join(directory, 'etc-ge-zero');
+  const localBin = join(directory, 'local-bin');
+  const unitDir = join(directory, 'systemd');
+  mkdirSync(bin);
+  mkdirSync(etcDir);
+  mkdirSync(localBin);
+  mkdirSync(unitDir);
+  writeFileSync(join(etcDir, '.env'), 'GE_ZERO_BLUE_IMAGE=img:v1\nGE_ZERO_GREEN_IMAGE=img:v1\n');
+  const source = readFileSync(new URL('../../../infra/zero/startup.sh', import.meta.url), 'utf8');
+  const lockHelper = source.slice(source.indexOf('acquire_lock()'), source.indexOf('# Serialize concurrent boot'));
+  const tail = source
+    .slice(source.indexOf('startup_hash='))
+    .replaceAll('/etc/ge-zero', etcDir)
+    .replaceAll('/usr/local/bin', localBin)
+    .replaceAll('/etc/systemd/system', unitDir);
+  const runner = join(directory, 'tail.sh');
+  writeFileSync(
+    runner,
+    `#!/usr/bin/env bash\nset -euo pipefail\nreadonly md="http://metadata.test"\nreadonly swap_lock="$TEST_STATE/swap.lock"\n${lockHelper}\nmetadata() { curl -fsS -H 'Metadata-Flavor: Google' "$md/instance/attributes/$1"; }\n${tail}`,
+  );
+  const expectedHash = 'f'.repeat(64);
+  const probeLock = `perl -MFcntl=:flock -e 'open my $f, "+>>", shift or exit 2; exit(flock($f, LOCK_EX|LOCK_NB) ? 0 : 1)' "$TEST_STATE/swap.lock"`;
+  writeFileSync(join(bin, 'curl'), `#!/bin/sh
+set -eu
+for url in "$@"; do :; done
+case "$url" in
+  */attributes/ge-startup-hash) echo '${expectedHash}' ;;
+  */attributes/ge-zero-compose)
+    ${probeLock} && echo unlocked >"$TEST_STATE/compose-lock" || echo locked >"$TEST_STATE/compose-lock"
+    echo 'services: {}' ;;
+  */attributes/ge-zero-release)
+    test ! -f "$TEST_STATE/fail-release" || exit 22
+    echo '#!/usr/bin/env bash' ;;
+  */attributes/ge-zero-start) echo '#!/usr/bin/env bash' ;;
+  */guest-attributes/ge/startup-hash)
+    prev=; for a in "$@"; do [ "$prev" = --data ] && printf '%s' "$a" >"$TEST_STATE/stamped"; prev="$a"; done ;;
+  *) exit 99 ;;
+esac
+`);
+  writeFileSync(join(bin, 'systemctl'), `#!/bin/sh
+printf '%s\\n' "$*" >>"$TEST_STATE/systemctl-calls"
+if [ "$1" = is-active ]; then
+  [ "$3" = ge-zero.service ] && [ -f "$TEST_STATE/ge-zero-inactive" ] && exit 3
+  [ "$3" = ge-zero-release.service ] && [ -f "$TEST_STATE/poller-inactive" ] && exit 3
+fi
+if [ "$1" = restart ]; then
+  ${probeLock} && echo unlocked >"$TEST_STATE/restart-lock" || echo locked >"$TEST_STATE/restart-lock"
+fi
+exit 0
+`);
+  for (const name of ['curl', 'systemctl']) chmodSync(join(bin, name), 0o700);
+  const env = {...process.env, PATH: `${bin}:${process.env.PATH}`, TEST_STATE: directory};
+  return {directory, localBin, runner, expectedHash, env};
+}
+
+test('startup holds swap lock across active install and synchronous restart, then stamps ge/startup-hash',
+  /** Verify active ge-zero.service holds swap lock across compose install and restart, then releases it. */
+  () => {
+    const {directory, localBin, runner, expectedHash, env} = makeStartupTailHarness();
+    try {
+      const ok = spawnSync('bash', [runner], {encoding: 'utf8', env});
+      assert.equal(ok.status, 0, ok.stderr);
+      assert.equal(readFileSync(join(directory, 'stamped'), 'utf8'), expectedHash);
+      assert.equal(readFileSync(join(directory, 'compose-lock'), 'utf8').trim(), 'locked');
+      assert.equal(readFileSync(join(directory, 'restart-lock'), 'utf8').trim(), 'locked');
+      const released = spawnSync('perl', [
+        '-MFcntl=:flock',
+        '-e',
+        'open my $f, "+>>", shift or exit 2; exit(flock($f, LOCK_EX|LOCK_NB) ? 0 : 1)',
+        join(directory, 'swap.lock'),
+      ]);
+      assert.equal(released.status, 0, 'swap lock must be released after startup exits');
+      assert.match(readFileSync(join(directory, 'systemctl-calls'), 'utf8'), /^restart ge-zero-release\.service$/m);
+      assert.equal(existsSync(join(localBin, 'ge-zero-release.new')), false);
+    } finally {
+      rmSync(directory, {recursive: true, force: true});
+    }
+  });
+
+test('startup locks recovery when ge-zero is inactive but poller runs, keeping restart non-blocking',
+  /** Verify recovery holds swap lock when poller is active while keeping restart --no-block. */
+  () => {
+    const {directory, runner, expectedHash, env} = makeStartupTailHarness();
+    try {
+      writeFileSync(join(directory, 'ge-zero-inactive'), '');
+      const recovery = spawnSync('bash', [runner], {encoding: 'utf8', env});
+      assert.equal(recovery.status, 0, recovery.stderr);
+      assert.equal(readFileSync(join(directory, 'compose-lock'), 'utf8').trim(), 'locked');
+      assert.equal(readFileSync(join(directory, 'restart-lock'), 'utf8').trim(), 'locked');
+      assert.match(readFileSync(join(directory, 'systemctl-calls'), 'utf8'), /^restart --no-block ge-zero-release\.service$/m);
+      assert.equal(readFileSync(join(directory, 'stamped'), 'utf8'), expectedHash);
+    } finally {
+      rmSync(directory, {recursive: true, force: true});
+    }
+  });
+
+test('startup skips swap lock on cold boot when neither ge-zero nor poller is active',
+  /** Verify first boot skips swap lock and uses restart --no-block. */
+  () => {
+    const {directory, runner, expectedHash, env} = makeStartupTailHarness();
+    try {
+      writeFileSync(join(directory, 'ge-zero-inactive'), '');
+      writeFileSync(join(directory, 'poller-inactive'), '');
+      const cold = spawnSync('bash', [runner], {encoding: 'utf8', env});
+      assert.equal(cold.status, 0, cold.stderr);
+      assert.equal(readFileSync(join(directory, 'compose-lock'), 'utf8').trim(), 'unlocked');
+      assert.match(readFileSync(join(directory, 'systemctl-calls'), 'utf8'), /^restart --no-block ge-zero-release\.service$/m);
+      assert.equal(readFileSync(join(directory, 'stamped'), 'utf8'), expectedHash);
+    } finally {
+      rmSync(directory, {recursive: true, force: true});
+    }
+  });
+
+test('startup preserves existing poller and leaves ge/startup-hash unstamped on failed metadata fetch',
+  /** Verify failed download cleans up .new and leaves prior script and stamp untouched. */
+  () => {
+    const {directory, localBin, runner, env} = makeStartupTailHarness();
+    try {
+      writeFileSync(join(localBin, 'ge-zero-release'), '#!/usr/bin/env bash\n# old\n');
+      writeFileSync(join(directory, 'fail-release'), '');
+      const failed = spawnSync('bash', [runner], {encoding: 'utf8', env});
+      assert.notEqual(failed.status, 0);
+      assert.equal(existsSync(join(directory, 'stamped')), false);
+      assert.equal(existsSync(join(localBin, 'ge-zero-release.new')), false);
+      assert.match(readFileSync(join(localBin, 'ge-zero-release'), 'utf8'), /# old/);
+    } finally {
+      rmSync(directory, {recursive: true, force: true});
+    }
+  });
+
+test('startup serializes concurrent runs via GE_ZERO_STARTUP_LOCK_FILE',
+  /** Verify the top-level startup lock block holds an exclusive flock on startup_lock. */
+  () => {
+    const directory = mkdtempSync(join(tmpdir(), 'ge-zero-startup-lock-'));
+    try {
+      const source = readFileSync(new URL('../../../infra/zero/startup.sh', import.meta.url), 'utf8');
+      const lockBlock = source.slice(0, source.indexOf('# Read one non-secret'));
+      const lockPath = join(directory, 'startup.lock');
+      const script = join(directory, 'lock-check.sh');
+      writeFileSync(
+        script,
+        `${lockBlock}\nperl -MFcntl=:flock -e 'open my $f, "+>>", shift or exit 2; exit(flock($f, LOCK_EX|LOCK_NB) ? 0 : 1)' "${lockPath}" && echo unlocked || echo locked\n`,
+      );
+      const res = spawnSync('bash', [script], {
+        encoding: 'utf8',
+        env: {...process.env, GE_ZERO_STARTUP_LOCK_FILE: lockPath},
+      });
+      assert.equal(res.status, 0, res.stderr);
+      assert.equal(res.stdout.trim(), 'locked');
+    } finally {
+      rmSync(directory, {recursive: true, force: true});
+    }
+  });

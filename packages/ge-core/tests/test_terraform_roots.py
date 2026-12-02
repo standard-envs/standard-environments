@@ -884,7 +884,7 @@ def test_a_merge_from_before_the_registry_is_skipped_before_any_script_runs(
         for s in steps[2:]
         if any(p in s.get("run", "") for p in ("scripts/", "infra/"))
     ]
-    assert len(scripted) == 3
+    assert len(scripted) == 4
     assert all(step.get("if") == "env.SUPERSEDED != 'true'" for step in scripted)
 
 

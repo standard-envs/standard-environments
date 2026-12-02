@@ -1,5 +1,17 @@
 locals {
   zero_pilot = var.zero_enabled ? toset(["ge-dev-zero"]) : toset([])
+  # Every boot-read metadata key in one map so ge-startup-hash moves whenever any of them changes.
+  zero_boot_metadata = {
+    for name in local.zero_pilot : name => {
+      ge-zero-env-secret     = google_secret_manager_secret.zero_env[name].secret_id
+      ge-zero-registry       = "${var.region}-docker.pkg.dev"
+      ge-zero-release-bucket = try(google_storage_bucket.main_vm_release["ge-dev-main"].name, "")
+      ge-zero-release        = file("${path.module}/../../zero/ge-zero-release.sh")
+      ge-zero-start          = file("${path.module}/../../zero/start.sh")
+      ge-zero-compose        = file("${path.module}/../../zero/compose.yaml")
+      startup-script         = file("${path.module}/../../zero/startup.sh")
+    }
+  }
 }
 
 variable "zero_enabled" {
@@ -123,19 +135,16 @@ resource "google_compute_instance" "zero" {
     enable_vtpm                 = true
     enable_integrity_monitoring = true
   }
-  metadata = {
-    enable-oslogin          = "TRUE"
-    block-project-ssh-keys  = "TRUE"
-    ge-zero-image           = var.zero_image
-    ge-zero-env-secret      = google_secret_manager_secret.zero_env[each.key].secret_id
-    ge-zero-registry        = "${var.region}-docker.pkg.dev"
-    ge-zero-release-bucket  = try(google_storage_bucket.main_vm_release["ge-dev-main"].name, "")
-    ge-zero-release         = file("${path.module}/../../zero/ge-zero-release.sh")
-    enable-guest-attributes = "TRUE"
-    ge-zero-start           = file("${path.module}/../../zero/start.sh")
-    ge-zero-compose         = file("${path.module}/../../zero/compose.yaml")
-    startup-script          = file("${path.module}/../../zero/startup.sh")
-  }
+  metadata = merge(
+    {
+      enable-oslogin          = "TRUE"
+      block-project-ssh-keys  = "TRUE"
+      enable-guest-attributes = "TRUE"
+      ge-zero-image           = var.zero_image
+      ge-startup-hash         = sha256(jsonencode(local.zero_boot_metadata[each.key]))
+    },
+    local.zero_boot_metadata[each.key],
+  )
   allow_stopping_for_update = true
   lifecycle {
     precondition {
