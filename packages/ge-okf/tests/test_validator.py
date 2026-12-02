@@ -1606,6 +1606,33 @@ def test_lnk007_judges_every_hop_of_a_symlink_loop_once(tmp_path, monkeypatch):
     assert len(_lnk007(report)) == 1
 
 
+def test_lnk007_judges_an_ignored_alias_after_a_directory_link_met_twice(
+    tmp_path, monkeypatch
+):
+    """A path through one directory link twice still reaches the alias after it."""
+    (tmp_path / "tracked.txt").write_text("x\n", encoding="utf-8")
+    (tmp_path / "again").symlink_to(".")
+    (tmp_path / "ignored-alias").symlink_to("tracked.txt")
+    _ignoring(monkeypatch, "ignored-alias")
+    okf_dir = _concept(tmp_path, 'resource: "again/again/ignored-alias"\n')
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert len(_lnk007(report)) == 1
+
+
+def test_lnk007_ends_a_self_loop_reached_after_a_repeated_link(tmp_path, monkeypatch):
+    """A loop after a repeated link is judged once, and the walk still ends."""
+    (tmp_path / "again").symlink_to(".")
+    (tmp_path / "spin").symlink_to("spin")
+    _ignoring(monkeypatch, "spin")
+    okf_dir = _concept(tmp_path, 'resource: "again/spin"\n')
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert len(_lnk007(report)) == 1
+
+
 def test_lnk007_follows_an_absolute_target_spelled_through_an_alias_of_the_root(
     tmp_path, monkeypatch
 ):
