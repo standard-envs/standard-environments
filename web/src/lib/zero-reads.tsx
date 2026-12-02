@@ -284,9 +284,15 @@ export type ZeroCustomBenchmark = {
   readonly viewerShare: Iterable<{ readonly userId: string; readonly canEdit: boolean }>;
   readonly unapprovedCounts?: Iterable<{ readonly key: string; readonly taskCount: number }>;
   readonly publicListing?: { readonly listedAt: number; readonly refreshedAt: number | null | undefined } | null;
+  readonly behindForks?: { readonly ownerId: string; readonly hasUpdates: boolean } | null;
 };
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Check whether a Zero display answer is a revocation marker rather than a row. */
+export function isZeroRevoked(value: unknown): value is { zeroReadRevokedAt: number } {
+  return typeof value === "object" && value !== null && "zeroReadRevokedAt" in value;
+}
 
 /** Read a custom benchmark header from the Zero replica; returns `ZERO_PENDING`, row, revocation, or `undefined` for REST. */
 export function useZeroCustomBenchmark(

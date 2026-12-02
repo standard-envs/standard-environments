@@ -484,6 +484,20 @@ account's own boards and pages again and deletes the asks it read, in one commit
 asks and is retried on `serve_asks`' backoff; no cap bounds it. Nothing on the page
 subscribes to it: the page receives the key rows through Zero.
 
+A custom benchmark's stored behind-forks flag (`custom_benchmark_behind_forks`, revision
+`f3b9c4d8e201`, 2026-12-01, STA-139) works the same way (`services/behind_fork_state.py`).
+Statement triggers on `custom_benchmarks`, `custom_benchmark_tasks`, `tasks`, `task_shares`,
+`custom_benchmark_shares`, `task_run_returns`, `fork_catchups`, and `users` seed any missing
+row (`owner_id`, `has_updates = false`) and append benchmark asks to `behind_fork_asks` in
+the writer's commit, whose `AFTER INSERT` trigger sends `queue:behind-forks` on
+`ge_live_changes`. The table holds no foreign key on `custom_benchmarks` to avoid
+`FOR KEY SHARE` locks during task and share writes; an `AFTER DELETE ON custom_benchmarks`
+trigger shares the refresh advisory lock in id order and prunes deleted rows. The worker's control consumer `behind_fork_asks` wakes on
+`queue:behind-forks` through `serve_asks` (with no timer), recomputes `has_behind_forks`
+for each asked benchmark's owner under an advisory lock in id order, upserts
+`(owner_id, has_updates)` only when changed, and deletes the asks read in one commit. Nothing
+on the page subscribes to `queue:behind-forks`: the owner's header receives the row via Zero.
+
 A new campaign reservation or a changed unbound claim deadline sends
 `queue:campaign-expiry` in the owning commit. The row retains its deadline across a
 restart. A control worker recovers due work when it starts or reconnects and waits for

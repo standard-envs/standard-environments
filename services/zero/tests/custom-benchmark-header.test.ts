@@ -24,6 +24,7 @@ function replica(): {db: Database; delegate: QueryDelegate} {
   db.exec('CREATE TABLE "customBenchmarkShares" ("benchmarkId" TEXT, "userId" TEXT, "canEdit" INTEGER, PRIMARY KEY ("benchmarkId", "userId"))');
   db.exec('CREATE TABLE "customBenchmarkUnapprovedCounts" ("benchmarkId" TEXT, "key" TEXT, "taskCount" REAL, PRIMARY KEY ("benchmarkId", "key"))');
   db.exec('CREATE TABLE "publicBenchmarks" ("listingId" TEXT PRIMARY KEY, "benchmarkId" TEXT UNIQUE, "listedAt" REAL, "refreshedAt" REAL)');
+  db.exec('CREATE TABLE "customBenchmarkBehindForks" ("benchmarkId" TEXT PRIMARY KEY, "ownerId" TEXT, "hasUpdates" INTEGER)');
 
   db.prepare(
     'INSERT INTO "customBenchmarks" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
@@ -39,6 +40,7 @@ function replica(): {db: Database; delegate: QueryDelegate} {
   db.prepare('INSERT INTO "customBenchmarkUnapprovedCounts" VALUES (?, ?, ?)').run(benchmarkId, 'audience:evidence', 1);
   db.prepare('INSERT INTO "customBenchmarkUnapprovedCounts" VALUES (?, ?, ?)').run(benchmarkId, 'user:owner-1', 1);
   db.prepare('INSERT INTO "publicBenchmarks" VALUES (?, ?, ?, ?)').run(listingId, benchmarkId, 3000, 4000);
+  db.prepare('INSERT INTO "customBenchmarkBehindForks" VALUES (?, ?, ?)').run(benchmarkId, 'owner-1', 1);
   return {db, delegate: new QueryDelegate(silent, db, schema)};
 }
 
@@ -57,6 +59,8 @@ test('customBenchmarks.get scopes share, unapproved count, and admin listing tim
   assert.deepEqual([...ownerRow.viewerShare], []);
   assert.equal(ownerRow.approvedTaskCount, 2);
   assert.equal(ownerRow.hasPrompts, true);
+  assert.equal(ownerRow.behindForks?.ownerId, 'owner-1');
+  assert.equal(ownerRow.behindForks?.hasUpdates, true);
   assert.deepEqual(
     [...ownerRow.unapprovedCounts].map(/** Pick key and count. */ (c: any) => [c.key, c.taskCount]),
     [['user:owner-1', 1]],
@@ -67,20 +71,27 @@ test('customBenchmarks.get scopes share, unapproved count, and admin listing tim
   });
   assert.ok(editorRow);
   assert.equal(editorRow.publicListing, undefined);
+  assert.equal(editorRow.behindForks, undefined);
   assert.deepEqual([...editorRow.unapprovedCounts], []);
   assert.deepEqual(
     [...editorRow.viewerShare].map(/** Pick share user and edit flag. */ (s: any) => [s.userId, s.canEdit]),
     [['editor-1', true]],
   );
 
-  const adminRow = await readBenchmark(delegate, {userId: 'owner-1', keys: ['audience:evidence', 'user:owner-1']});
-  assert.ok(adminRow);
-  assert.equal(adminRow.publicListing?.listedAt, 3000);
-  assert.equal(adminRow.publicListing?.refreshedAt, 4000);
+  const adminOwnerRow = await readBenchmark(delegate, {userId: 'owner-1', keys: ['audience:evidence', 'user:owner-1']});
+  assert.ok(adminOwnerRow);
+  assert.equal(adminOwnerRow.publicListing?.listedAt, 3000);
+  assert.equal(adminOwnerRow.publicListing?.refreshedAt, 4000);
+  assert.equal(adminOwnerRow.behindForks?.hasUpdates, true);
   assert.deepEqual(
-    [...adminRow.unapprovedCounts].map(/** Pick key and count. */ (c: any) => [c.key, c.taskCount]),
+    [...adminOwnerRow.unapprovedCounts].map(/** Pick key and count. */ (c: any) => [c.key, c.taskCount]),
     [['audience:evidence', 1]],
   );
+
+  const otherAdminRow = await readBenchmark(delegate, {userId: 'admin-2', keys: ['audience:evidence', 'user:admin-2']});
+  assert.ok(otherAdminRow);
+  assert.equal(otherAdminRow.publicListing?.listedAt, 3000);
+  assert.equal(otherAdminRow.behindForks, undefined);
 
   const strangerRow = await readBenchmark(delegate, {userId: 'stranger-1', keys: ['bench:open']});
   assert.equal(strangerRow, undefined);

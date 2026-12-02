@@ -7,10 +7,10 @@ import { benchmarkFlags, isAdminRole } from "../../../services/zero/src/benchmar
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { useZeroCustomBenchmark, type ZeroCustomBenchmark } from "@/lib/zero-reads";
+import { isZeroRevoked, useZeroCustomBenchmark, type ZeroCustomBenchmark } from "@/lib/zero-reads";
 
+import { behindForksKeys, useBehindForksSummary } from "./behind-forks-hooks";
 import {
-  fetchBehindForksSummary,
   fetchCommunityBenchmarks,
   fetchCustomBenchmark,
   fetchCustomBenchmarkMembers,
@@ -35,10 +35,8 @@ export const customBenchmarkKeys = {
   detail: (devUserId: string, benchmarkId: string) => ["custom-benchmarks", devUserId, benchmarkId] as const,
   members: (devUserId: string, benchmarkId: string) =>
     ["custom-benchmarks", devUserId, benchmarkId, "members"] as const,
-  behindForks: (devUserId: string, benchmarkId: string) =>
-    ["custom-benchmarks", devUserId, benchmarkId, "behind-forks"] as const,
-  behindForksSummary: (devUserId: string, benchmarkId: string) =>
-    [...customBenchmarkKeys.behindForks(devUserId, benchmarkId), "summary"] as const,
+  behindForks: behindForksKeys.list,
+  behindForksSummary: behindForksKeys.summary,
   rounds: (devUserId: string, benchmarkId: string) =>
     ["custom-benchmarks", devUserId, benchmarkId, "rounds"] as const,
   leaderboard: (devUserId: string, benchmarkId: string) =>
@@ -57,11 +55,6 @@ export function useTaxonomyRegistry() {
     refetch: /** No-op refetch for callers expecting a query result shape. */ () =>
       Promise.resolve({ data: BUNDLED_TAXONOMY_REGISTRY }),
   };
-}
-
-/** Check whether a Zero display answer is a revocation marker rather than a row. */
-function isZeroRevoked(value: unknown): value is { zeroReadRevokedAt: number } {
-  return typeof value === "object" && value !== null && "zeroReadRevokedAt" in value;
 }
 
 /** Map a replicated custom benchmark row into `CustomBenchmark` using viewer flags and name cache. */
@@ -854,15 +847,7 @@ export function useCustomBenchmark(devUserId: string, benchmarkId: string, readE
   };
 }
 
-/** Checks only whether the owner's header should offer Update all. */
-export function useBehindForksSummary(devUserId: string, benchmarkId: string, enabled: boolean) {
-  return useQuery({
-    queryKey: customBenchmarkKeys.behindForksSummary(devUserId, benchmarkId),
-    enabled,
-    retry: false,
-    queryFn: ({ signal }) => fetchBehindForksSummary(benchmarkId, signal),
-  });
-}
+export { useBehindForksSummary };
 
 /** Every member, paged through: saving an order posts the full list. */
 export function useCustomBenchmarkMembers(

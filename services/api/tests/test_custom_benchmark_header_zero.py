@@ -104,8 +104,12 @@ def test_publication_lists_custom_benchmark_header_tables() -> None:
         "listing_id",
         "refreshed_at",
     ]
+    assert by_table["custom_benchmark_behind_forks"] == [
+        "benchmark_id",
+        "has_updates",
+        "owner_id",
+    ]
     assert "custom_benchmark_tasks" not in by_table
-    assert "custom_benchmark_behind_forks" not in by_table
     assert "behind_fork_asks" not in by_table
     assert "datasets" not in by_table
     assert "canonical_dataset_publications" not in by_table

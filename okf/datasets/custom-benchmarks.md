@@ -1346,8 +1346,15 @@ existing lock. Stable-revision duplicate task IDs are refused before opening the
 list read stops further pages. This bounds each request before
 origin enrichment and avoids full task/membership objects. The header's menu
 (`RowMenu label="Benchmark actions"`) shows "Update all to latest version" only when the benchmark is
-the caller's, `editable` (live, and unpublished unless the caller is an admin), and
-`GET /custom-benchmarks/{id}/behind-forks/summary` returns `{has_updates: true}`. The summary uses
+the caller's, `editable` (live, and unpublished unless the caller is an admin), and the behind-forks
+summary reports `has_updates: true`. Since 2026-12-01 (STA-139), `useBehindForksSummary` reads the
+owner's stored `custom_benchmark_behind_forks` row over Zero (`customBenchmarks.get`, scoped to
+`owner_id = ctx.userId` matching `fork_updates._fork_candidates`'s `Task.contributor_id == principal.user_id`
+guard) with no REST read on load; when Zero is absent, revoked, or lacks the owner's row, it falls
+back to `GET /custom-benchmarks/{id}/behind-forks/summary`. The stored row is kept current by
+statement-trigger asks (`behind_fork_asks`, `queue:behind-forks`) and the control worker's
+`behind_fork_asks` drain (`services/behind_fork_state.py`), with an `AFTER DELETE` prune trigger
+instead of a foreign key on `custom_benchmarks`. The REST summary route uses
 the same member and origin eligibility rules and returns one SQL existence result, without collecting
 the complete member list. It is read on every tab under those conditions only; a failed summary shows
 an error with Retry while keeping the benchmark available. Opening the action fetches a fresh complete

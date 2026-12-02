@@ -179,6 +179,14 @@
       ]
     },
     {
+      "table": "custom_benchmark_behind_forks",
+      "columns": [
+        "benchmark_id",
+        "has_updates",
+        "owner_id"
+      ]
+    },
+    {
       "table": "custom_benchmark_keys",
       "columns": [
         "benchmark_id",

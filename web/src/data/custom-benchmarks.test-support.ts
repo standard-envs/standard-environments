@@ -56,9 +56,10 @@ export function customBenchmark(overrides: Partial<CustomBenchmark> = {}): Custo
 
 /** A replicated Zero custom benchmark header row with any field overridden. */
 export function zeroCustomBenchmark(overrides: Partial<ZeroCustomBenchmark> = {}): ZeroCustomBenchmark {
+  const ownerId = overrides.ownerId ?? "dev-contributor";
   return {
     benchmarkId: "5d0c1e2f-0000-4000-8000-00000000c0de",
-    ownerId: "dev-contributor",
+    ownerId,
     name: "Zero Name",
     description: "",
     visibility: "private",
@@ -77,6 +78,7 @@ export function zeroCustomBenchmark(overrides: Partial<ZeroCustomBenchmark> = {}
     createdAt: 1000,
     viewerShare: [],
     publicListing: null,
+    behindForks: { ownerId, hasUpdates: false },
     ...overrides,
   };
 }
