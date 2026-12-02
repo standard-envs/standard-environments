@@ -39,6 +39,9 @@ export async function serveCloudSql(path: string, connect: () => Duplex): Promis
     pipeline(client, upstream, client, /** End only this pair, and say why. */ error => {
       open.delete(client);
       open.delete(upstream);
+      // Review finding (STA-247 pre-push, an error-free Cloud SQL close goes unlogged) stands: connector
+      // 1.13.0 destroys a stream it handed out without an error only in Connector.close(), at shutdown;
+      // Cloud SQL's own closes arrive as an error, still logged, or as a clean end, which never logged.
       if (error && !closing && error.code !== 'ERR_STREAM_PREMATURE_CLOSE') {
         console.error(`cloud sql proxy: a connection ended: ${error.message}`);
       }
