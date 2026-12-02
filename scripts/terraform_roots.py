@@ -35,6 +35,8 @@ LITERAL = re.compile(r'"\$\{path\.module\}/([^"$%\\]+)"')
 ARGUMENT_END = re.compile(r"\s*[,)]")
 #: A heredoc's opening `<<MARKER` or `<<-MARKER`, its template body starting next line.
 HEREDOC = re.compile(r"<<-?([A-Za-z_][\w-]*)\n")
+#: A JSON string token, with the `:` after it when it is an object key.
+JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"(\s*:)?')
 #: Where `terraform test` finds a root's test files: the root itself and its tests/.
 TEST_FILES = (
     "*.tftest.hcl",
@@ -116,16 +118,43 @@ def _read_calls(
     kinds = ("*.tf", "*.tf.json", *(TEST_FILES if tests else ()))
     for tf in sorted(path for kind in kinds for path in folder.glob(kind)):
         text = tf.read_text()
-        code = _code(text)
-        for call in READ_CALL.finditer(code):
-            line = text.count("\n", 0, call.start()) + 1
-            literal = LITERAL.match(text, call.end())
-            if literal and not ARGUMENT_END.match(code, literal.end()):
-                literal = None
-            read = posixpath.normpath(f"{base}/{literal[1]}") if literal else None
-            yield f"{tf.relative_to(repo).as_posix()}:{line}", read
-            if call[1] == "templatefile" and read and (repo / read).is_file():
-                yield from _template_reads(repo, read)
+        for start, source, template in _evaluated(tf, text):
+            code = _code(source, template)
+            for call in READ_CALL.finditer(code):
+                line = text.count("\n", 0, start + call.start()) + 1
+                # Review (#3197), shown invalid: "a comment between `(` and the
+                # path hides it". READ_CALL matches `_code`'s output, where that
+                # comment is blank, so `call.end()` is the path's opening quote in
+                # *source* too.
+                literal = LITERAL.match(source, call.end())
+                if literal and not ARGUMENT_END.match(code, literal.end()):
+                    literal = None
+                read = posixpath.normpath(f"{base}/{literal[1]}") if literal else None
+                yield f"{tf.relative_to(repo).as_posix()}:{line}", read
+                if call[1] == "templatefile" and read and (repo / read).is_file():
+                    yield from _template_reads(repo, read)
+
+
+def _evaluated(path: Path, text: str) -> Iterator[tuple[int, str, bool]]:
+    """*path*'s evaluated text as (offset, source, is a template): a native file whole,
+    or each JSON string value decoded, since an escaped quote would hide a call."""
+    if path.suffix != ".json":
+        yield 0, text, False
+        return
+    for token in JSON_STRING.finditer(text):
+        if token[1] is None:
+            yield token.start(), json.loads(token[0]), True
+
+
+def _through_link(repo: Path, read: str) -> bool:
+    """Whether *read*, a file below it or a folder on its path is a symlink. The
+    selection matches changed paths at or below *read*, so it misses the target's."""
+    parts = Path(read).parents
+    below = (repo / read).rglob("*") if (repo / read).is_dir() else ()
+    return any(
+        path.is_symlink()
+        for path in (repo / read, *(repo / part for part in parts[:-1]), *below)
+    )
 
 
 def _template_reads(repo: Path, template: str) -> Iterator[tuple[str, None]]:
@@ -187,12 +216,17 @@ def problems(repo: Path = REPO_ROOT) -> list[str]:
         if not f"{path}/".startswith(GATEWAY)
     ]
     for entry in roots:
-        found += [
-            f'{where} reads a path other than "${{path.module}}/<literal>", which the'
-            " pre-push selection cannot follow"
-            for where, read in _read_calls(repo / entry.get("path", ""), repo, True)
-            if read is None
-        ]
+        for where, read in _read_calls(repo / entry.get("path", ""), repo, True):
+            if read is None:
+                found.append(
+                    f'{where} reads a path other than "${{path.module}}/<literal>",'
+                    " which the pre-push selection cannot follow"
+                )
+            elif _through_link(repo, read):
+                found.append(
+                    f"{where} reads {read} through a symlink, which the pre-push"
+                    " selection does not follow"
+                )
     for entry in modules:
         found += [
             f"{where} reads a file from a module, which the pre-push selection does not"
@@ -209,20 +243,27 @@ def deployed(repo: Path = REPO_ROOT, job: str = "terraform") -> list[str]:
 
 
 def tested(repo: Path = REPO_ROOT) -> list[str]:
-    """Each registry root, applied or exempt, that has a tests/ folder, in order."""
+    """Each registry root, applied or exempt, with a test file in its tests/ folder, in
+    order; `terraform test` passes a folder holding none without running a test."""
     # Review (Open Code Review), shown invalid: the registry is a reviewed file of the
     # same tree as the Makefile that runs this list, so a root outside infra/ runs only
     # that tree's own code, as one under infra/ would; contracts-terraform runs `check`
     # first, which refuses it as holding no .tf files.
     roots = _registry(repo).get("roots", [])
     return [
-        entry["path"] for entry in roots if (repo / entry["path"] / "tests").is_dir()
+        entry["path"]
+        for entry in roots
+        if any(
+            next((repo / entry["path"]).glob(kind), None)
+            for kind in TEST_FILES
+            if kind.startswith("tests/")
+        )
     ]
 
 
 def reads(repo: Path = REPO_ROOT) -> list[str]:
-    """Each repo path a tested root's own .tf reads, so a change to it runs Terraform's
-    tests; a tree with no registry reads none."""
+    """Each repo path a tested root's .tf, .tf.json and test files read, so a change to
+    it runs Terraform's tests; a tree with no registry reads none."""
     if not (repo / REGISTRY).is_file():
         return []
     return sorted(

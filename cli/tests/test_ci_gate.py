@@ -535,7 +535,7 @@ def test_shared_contracts_run_terraform_in_an_older_pushed_tree(
     assert ran == [f"-chdir=infra/app {step}" for step in tested if registered]
 
 
-TERRAFORM_STEPS = ["init -backend=false -input=false", "test -no-color"]
+TERRAFORM_STEPS = [["init", "-backend=false", "-input=false"], ["test", "-no-color"]]
 
 
 def _run_contracts_terraform(
@@ -544,13 +544,13 @@ def _run_contracts_terraform(
     fails: str = "",
     tests: bool = True,
     main_tf: str = "",
-) -> tuple[int, list[str]]:
-    """Run contracts-terraform with this repo's scripts on a gateway root and *roots*
-    (tests/ if *tests*, main.tf of *main_tf*); a fake Terraform exits 1 on *fails*."""
+) -> tuple[int, list[list[str]]]:
+    """Run contracts-terraform with this repo's scripts on a gateway root and *roots*,
+    each with *main_tf* as its main.tf and a test file if *tests*; list fake calls."""
     calls = tmp_path / "calls"
     fake = tmp_path / "terraform"
     fake.write_text(
-        f'#!/bin/sh\necho "$*" >> "{calls}"\n'
+        f'#!/bin/sh\nprintf \'%s\\037\' "$@" >> "{calls}"\necho >> "{calls}"\n'
         f"test -z '{fails}' || case \"$*\" in *'{fails}'*) exit 1;; esac\n"
     )
     fake.chmod(0o755)
@@ -564,8 +564,10 @@ def _run_contracts_terraform(
         )
     )
     for root in roots:
-        (tree / root / ("tests" if tests else "")).mkdir(parents=True, exist_ok=True)
+        (tree / root / "tests").mkdir(parents=True, exist_ok=True)
         (tree / root / "main.tf").write_text(main_tf)
+        if tests:
+            (tree / root / "tests/main.tftest.hcl").write_text("")
     (tree / "scripts").mkdir()
     for script in ("terraform_roots.py", "deploy_decide.py"):
         shutil.copy(ROOT / "scripts" / script, tree / "scripts")
@@ -577,40 +579,41 @@ def _run_contracts_terraform(
         text=True,
         env=os.environ | {"PLUGIN_UNIX_SOCKET_DIR": str(tmp_path / "sockets")},
     )
-    return result.returncode, calls.read_text().splitlines() if calls.exists() else []
+    lines = calls.read_text().splitlines() if calls.exists() else []
+    return result.returncode, [line.split("\x1f")[:-1] for line in lines]
 
 
 def test_contracts_terraform_keeps_a_root_path_with_a_space_whole(
     tmp_path: Path,
 ) -> None:
     """`tested` prints one root per line, so a registered path with a space reaches
-    Terraform as one -chdir instead of two words."""
+    Terraform as one -chdir argument instead of two."""
     assert _run_contracts_terraform(tmp_path, ["infra/control plane"]) == (
         0,
-        [f"-chdir=infra/control plane {step}" for step in TERRAFORM_STEPS],
+        [["-chdir=infra/control plane", *step] for step in TERRAFORM_STEPS],
     )
 
 
 @pytest.mark.parametrize("step", TERRAFORM_STEPS, ids=["init", "test"])
 def test_a_failed_terraform_step_fails_the_contract_before_a_later_root(
-    tmp_path: Path, step: str
+    tmp_path: Path, step: list[str]
 ) -> None:
     """A failed init or test in the first root exits red and starts no later root, so a
     root that passes after it cannot turn the contract green."""
     code, ran = _run_contracts_terraform(
-        tmp_path, ["infra/a", "infra/b"], fails=f"infra/a {step}"
+        tmp_path, ["infra/a", "infra/b"], fails=f"infra/a {' '.join(step)}"
     )
 
     assert code != 0
-    assert ran[-1] == f"-chdir=infra/a {step}"
-    assert not any("infra/b" in call for call in ran)
+    assert ran[-1] == ["-chdir=infra/a", *step]
+    assert not any("-chdir=infra/b" in call for call in ran)
 
 
 def test_a_registry_with_no_tested_root_fails_the_contract_without_terraform(
     tmp_path: Path,
 ) -> None:
-    """A registry whose roots have no tests/ folder fails the target, so the contract
-    cannot pass by running Terraform on no root at all."""
+    """A registry whose roots' tests/ folders hold no test file fails the target, so the
+    contract cannot pass by running Terraform on no root at all."""
     assert _run_contracts_terraform(tmp_path, ["infra/app"], tests=False) == (2, [])
 
 
@@ -625,7 +628,7 @@ def test_contracts_terraform_refuses_a_read_the_selection_cannot_follow(
     """The tree's own `check` runs before any Terraform, so a read the pre-push
     selection cannot follow fails the push instead of Deploy after the merge."""
     main_tf = f"locals {{\n  x = {read}\n}}\n"
-    tested = [f"-chdir=infra/app {step}" for step in TERRAFORM_STEPS]
+    tested = [["-chdir=infra/app", *step] for step in TERRAFORM_STEPS]
     assert _run_contracts_terraform(tmp_path, ["infra/app"], main_tf=main_tf) == (
         (0, tested) if passes else (2, [])
     )

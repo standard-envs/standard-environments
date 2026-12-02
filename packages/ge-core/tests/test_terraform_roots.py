@@ -99,13 +99,15 @@ def test_deploy_lists_the_roots_each_job_takes() -> None:
 
 
 def test_the_gate_tests_each_root_with_a_tests_folder(tmp_path: Path) -> None:
-    """Each root with tests/ is tested, applied or exempt; a module is not."""
+    """Each root with a test file in tests/ is tested, applied or exempt; a module is
+    not, nor is a root whose tests/ holds only a fixture."""
     repo = _repo(
         tmp_path,
         **{
             "infra/app/tests/app.tftest.hcl": "",
             "infra/app/bootstrap/tests/state.tftest.hcl": "",
             "infra/modules/db/tests/db.tftest.hcl": "",
+            "infra/litellm/gcp/tests/fixture.json": "",
         },
     )
 
@@ -139,13 +141,13 @@ def test_the_tested_command_lists_roots_and_refuses_none(
 # owner ruled this finding a nit (test_plugin_role_runs.py's note); these tests share
 # `_roots` and `_repo` with the rest of the file.
 def _reading(path: str) -> str:
-    """A .tf file whose one local reads *path* below its own folder."""
+    """A .tf file whose one local reads *path* relative to `${path.module}`."""
     return 'locals {\n  x = file("${path.module}/' + path + '")\n}\n'
 
 
 def test_reads_resolves_the_files_each_tested_root_reads(tmp_path: Path) -> None:
-    """A tested root's `${path.module}` reads in .tf and test files resolve, split over
-    lines, commented or interpolated; untested roots, modules, tests/*.tf go unread."""
+    """A tested root's `${path.module}` reads in .tf, .tf.json and test files resolve,
+    split, commented or interpolated; untested roots, modules, tests/*.tf go unread."""
     asserted = (
         'run "r" {\n  assert {\n'
         '    condition     = file("${path.module}/tests/fixture.json") != ""\n'
@@ -160,8 +162,10 @@ def test_reads_resolves_the_files_each_tested_root_reads(tmp_path: Path) -> None
     )
     commented = (
         'locals {\n  c = file(\n    "${path.module}/c.txt" # why\n  )\n'
-        '  d = file("${path.module}/d.txt" /* why */)\n}\n'
+        '  d = file("${path.module}/d.txt" /* why */)\n'
+        '  e = file(/* why */ "${path.module}/e.txt")\n}\n'
     )
+    json_read = '{"locals": {"x": "${file(\\"${path.module}/x.sh\\")}"}}\n'
     repo = _repo(
         tmp_path,
         **{
@@ -172,6 +176,7 @@ def test_reads_resolves_the_files_each_tested_root_reads(tmp_path: Path) -> None
             "infra/app/quoted.tf": quoted,
             "infra/app/heredoc.tf": heredoc,
             "infra/app/commented.tf": commented,
+            "infra/app/main.tf.json": json_read,
             "infra/app/tests/helper.tf": _reading("fixture.json"),
             "infra/litellm/gcp/reads.tf": _reading("../config.yaml"),
             "infra/modules/db/reads.tf": _reading("schema.sql"),
@@ -181,10 +186,12 @@ def test_reads_resolves_the_files_each_tested_root_reads(tmp_path: Path) -> None
     assert _roots().reads(repo) == [
         "infra/app/c.txt",
         "infra/app/d.txt",
+        "infra/app/e.txt",
         "infra/app/h.tpl",
         "infra/app/root.json",
         "infra/app/tests/fixture.json",
         "infra/app/tpl/cfg.yaml",
+        "infra/app/x.sh",
         "infra/in/string.sh",
         "infra/scripts/start.sh",
     ]
@@ -249,7 +256,7 @@ UNFOLLOWED = (
         ),
         (
             "infra/app/main.tf.json",
-            '{"locals": {"x": "${file(\\"${path.module}/x.sh\\")}"}}\n',
+            '{"locals": {"x": "${join(\\"\\", [file(var.script)])}"}}\n',
             UNFOLLOWED.format("infra/app/main.tf.json:1"),
         ),
         (
@@ -303,6 +310,36 @@ def test_a_read_the_selection_cannot_follow_is_refused(
     """`check` names the file and line of a read the pre-push selection would miss, in
     any root, tested or not, and any read at all in a module."""
     assert _roots().problems(_repo(tmp_path, **{path: text})) == [problem]
+
+
+@pytest.mark.parametrize(
+    ("call", "link", "target", "read"),
+    [
+        ('file("${path.module}/run.sh")', "infra/app/run.sh", "shared/a.sh", "run.sh"),
+        (
+            'fileset("${path.module}/conf", "*")',
+            "infra/app/conf/a.sh",
+            "shared/a.sh",
+            "conf",
+        ),
+        ('file("${path.module}/data/a.sh")', "infra/app/data", "shared", "data/a.sh"),
+    ],
+    ids=["file", "below-a-folder", "folder-on-the-way"],
+)
+def test_a_read_through_a_symlink_is_refused(
+    tmp_path: Path, call: str, link: str, target: str, read: str
+) -> None:
+    """`check` refuses a read whose path is, holds or passes through a symlink: the
+    selection matches changed paths at or below the read, never the link's target."""
+    repo = _repo(tmp_path, **{"infra/app/reads.tf": f"locals {{\n  x = {call}\n}}\n"})
+    _write(repo, {"shared/a.sh": ""})
+    (repo / link).parent.mkdir(parents=True, exist_ok=True)
+    os.symlink(repo / target, repo / link)
+
+    assert _roots().problems(repo) == [
+        f"infra/app/reads.tf:2 reads infra/app/{read} through a symlink, which the"
+        " pre-push selection does not follow"
+    ]
 
 
 def test_a_read_inside_a_template_is_refused(tmp_path: Path) -> None:

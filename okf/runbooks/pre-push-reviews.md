@@ -628,9 +628,11 @@ check Deploy's `terraform` job runs after the merge ([main VM runbook](main-vm.m
 problem it finds, such as a file read the selection below cannot follow, fails the push instead
 of Deploy; Deploy still runs it too. The tree's own script, called by relative path, judges
 each tree by that tree's rules, never by a newer Makefile's. The target
-then runs `init -backend=false` and `test` in each root `infra/terraform-roots.toml` names with
-a `tests/` folder, in registry order, as `scripts/terraform_roots.py tested` lists them; an
-empty list exits red, so the target cannot pass by testing nothing. The shared hook also runs
+then runs `init -backend=false` and `test` in each root `infra/terraform-roots.toml` names
+whose `tests/` folder holds a `.tftest.hcl` or `.tftest.json` file, in registry order, as
+`scripts/terraform_roots.py tested` lists them; a root whose `tests/` holds only fixtures is
+left out, because `terraform test` passes a folder with no test file without running a test,
+and an empty list exits red, so the target cannot pass by testing nothing. The shared hook also runs
 this recipe in older pushed trees, whose own script has no `tested`, so that list comes from the
 script beside the Makefile, with `--repo .`. Both calls go through `uv run --no-project`, so an
 older tree's own `pyproject.toml` is never read or synced, and a tree with no registry runs
@@ -645,7 +647,11 @@ reads, such as `infra/main-vm/startup.sh` or `infra/litellm/callbacks/`'s Python
 root's Terraform test files (`.tftest.hcl` and `.tftest.json`, in the root or its `tests/`)
 count the same way, since `path.module` there is still the root. A call
 counts where Terraform evaluates it, including inside a string's or heredoc's `${...}`, and
-never in a comment or in a string's or heredoc's literal text. The pushed tree's registry and
+never in a comment or in a string's or heredoc's literal text. In a `.tf.json` or
+`.tftest.json` file each JSON string value is decoded first and read as a template, so an
+escaped quote cannot hide a call's path. `check` refuses a read whose path is a symlink, holds
+one or passes through a linked folder, since the selection matches changed paths at or below
+the read and never follows a link to its target. The pushed tree's registry and
 Terraform files decide, and a tree with no registry reads nothing. The selector reads the
 roots only when no Terraform input or tooling file changed, so a pushed registry that TOML
 cannot parse still selects the contract, whose `check` call then fails on it.
