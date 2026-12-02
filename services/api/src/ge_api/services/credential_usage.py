@@ -357,9 +357,10 @@ def _money_from(stored: dict[str, str] | None) -> UsageBalance | None:
 
 
 async def store_usage_reports(
-    session: AsyncSession, reports: list[CredentialUsageReport]
+    session: AsyncSession, reports: list[CredentialUsageReport], *, user_id: str
 ) -> None:
-    """Replace each credential's stored read with this click's answer."""
+    """Store the authenticated owner's reports in a report-only transaction.
+    Commit or roll back before any credential mutation or another owner's write."""
     if not reports:
         return
     rows = [
@@ -389,6 +390,10 @@ async def store_usage_reports(
         for report in reports
     ]
     statement = insert(StoredCredentialUsage).values(rows)
+    await session.execute(
+        sa.text("SELECT set_config('ge.credential_usage_owner', :user_id, true)"),
+        {"user_id": user_id},
+    )
     await session.execute(
         statement.on_conflict_do_update(
             index_elements=[StoredCredentialUsage.credential_id],

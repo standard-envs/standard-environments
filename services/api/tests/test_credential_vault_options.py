@@ -149,6 +149,7 @@ def test_gateway_template_url_refuses_userinfo_query_and_fragment() -> None:
         "https://person:password@gateway.test",
         "https://gateway.test?token=test-value",
         "https://gateway.test/#test-value",
+        "https://gateway.test:99999",
         "ftp://gateway.test",
     ):
         services = SimpleNamespace(
@@ -163,5 +164,5 @@ def test_gateway_template_url_refuses_userinfo_query_and_fragment() -> None:
         )
         assert credential_gateway_base_url(services) is None
 
-    services.settings.meter.litellm_public_base_url = "https://gateway.test/base"
-    assert credential_gateway_base_url(services) == "https://gateway.test/base"
+    services.settings.meter.litellm_public_base_url = "https://gateway.test:8443/base"
+    assert credential_gateway_base_url(services) == "https://gateway.test:8443/base"

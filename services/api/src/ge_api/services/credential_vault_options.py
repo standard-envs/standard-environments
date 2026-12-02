@@ -121,6 +121,7 @@ def credential_gateway_base_url(services: Services) -> str | None:
         return None
     try:
         parsed = urlsplit(base_url)
+        _ = parsed.port
     except ValueError:
         return None
     if (

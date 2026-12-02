@@ -221,6 +221,9 @@ def test_the_guide_names_every_case_where_a_key_shows_no_lines() -> None:
     ):
         assert case in none
     assert "command line" in none
+    assert "invalid explicit port" in none
+    assert "Settings omits the gateway setup lines" in none
+    assert "site operator to correct the gateway address" in none
 
 
 def test_the_guide_keeps_calls_only_while_recording_is_on() -> None:

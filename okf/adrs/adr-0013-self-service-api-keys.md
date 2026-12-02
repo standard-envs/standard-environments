@@ -114,7 +114,8 @@ available for CLI identity lookup. This applies to existing keys as well as new 
    exists only at creation, so a key made earlier must be made again to reach models. The operator
    CLI sets its keys up the same way. The Settings > API keys page names this use in one short line, and a
    "How to use a key" button opens the guide (2026-11-14, #1795). How to call a model with a key is
-   written once, in the guide's Call models section.
+   written once, in the guide's Call models section. Key creation omits the gateway
+   address when the configured URL has an invalid explicit port.
 
 ## Alternatives considered
 

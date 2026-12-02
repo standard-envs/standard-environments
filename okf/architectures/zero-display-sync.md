@@ -100,14 +100,16 @@ Settings Credentials, Plugins, run setup and the benchmark run launcher read the
 owner's live credentials through `vault.credentials` (STA-223). The server takes
 the owner from the verified Zero token. Named columns expose credential metadata,
 stored health and reason, entered balance and the current safe usage answer.
+The answer belongs to the credential's current input generation, including its
+provider and kind.
 Fingerprints, usage versions, the edit marker for older usage writers, display
 generations and secret references remain in PostgreSQL. `vault.options` reads
 the deployment's option list and display facts from one row built by the API
-from the same settings and registries as REST. Credential, options and usage
-GETs remain available when Zero cannot answer, including when an older
-browser cannot parse a replica payload. A null health answer gets time to
-repair before the credential read falls back. Endpoint and roster reads stay
-on their existing REST paths.
+from the same settings and registries as REST, including gateway URL validation.
+Credential, options and usage GETs remain available when Zero cannot answer,
+including when an older browser cannot parse a replica payload. A null health
+answer gets time to repair before the credential read falls back. Endpoint and
+roster reads stay on their existing REST paths.
 
 Model-group leaderboards read their setup's stored page as Standard's group pages are
 read (2026-11-02): `leaderboards.modelPage({settingsId})` over `modelLeaderboardPages`
