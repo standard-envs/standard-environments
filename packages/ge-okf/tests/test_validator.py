@@ -1125,6 +1125,21 @@ def test_lnk007_flags_reserved_index_and_log_links_into_gitignored_paths(
     assert len([item for item in report.warnings if item.rule_id == "LNK-007"]) == 2
 
 
+def test_reserved_files_with_bad_encoding_keep_the_report(tmp_path, monkeypatch):
+    """A non-UTF-8 index.md or log.md reports VAL-S01 instead of ending validation."""
+    _ignore_dot_notes(monkeypatch)
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    (okf_dir / "index.md").write_bytes(b"# Index\n\n- Read \xff\xfe\n")
+    (okf_dir / "log.md").write_bytes(b"# Log\n\n## 2026-12-01\n\n- Read \xff\xfe\n")
+
+    report = validate_directory(
+        okf_dir, repo_root=tmp_path, profile=ValidationProfile.OKF_V02
+    )
+
+    assert len([item for item in report.errors if item.rule_id == "VAL-S01"]) == 2
+
+
 def test_gitignored_check_judges_nothing_when_git_cannot_answer(tmp_path, monkeypatch):
     completed = subprocess.CompletedProcess(
         args=[], returncode=128, stdout="", stderr="fatal: not a git repository"

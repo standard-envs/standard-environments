@@ -980,7 +980,8 @@ class OKFValidator:
                 links = parse_okf_index_file(resolved, bundle_root=root).inline_links
             else:
                 links = parse_okf_log_file(resolved).inline_links
-        except (ParserError, OSError):
+        except (ParserError, OSError, UnicodeDecodeError):
+            # validate_reserved_file already reports an unreadable file as VAL-S01.
             links = []
         return self._bookkeeping_path(resolved, bundle_root=root), resolved, links
 
