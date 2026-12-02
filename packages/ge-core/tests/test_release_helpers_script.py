@@ -982,6 +982,9 @@ def test_a_failed_listing_aborts_instead_of_reading_as_nothing_open(
     assert "inherit_errexit" not in done.stdout + done.stderr
 
 
+# Review note (STA-198), finding shown invalid: no rule caps a test file's length
+# (test_gcp_batch_runner.py runs 9,765 lines), and the cases below exercise
+# last-release.sh, so they stay with its other tests.
 # A `gh` that answers the `sha` lookup from canned text, failing its first call once.
 CANNED_GH = """#!/usr/bin/env bash
 if [[ ! -f "$STATE/blipped" ]]; then
@@ -1019,18 +1022,22 @@ def test_a_network_blip_on_a_lookup_is_retried_not_failed(
     )
 
 
-# A `gh` for `commit_head`: Deployment 3 is a failed attempt of $FAILED that recorded
-# $RECORDED (empty: a 404), and its first single read fails on a network error.
+# A `gh` for the digest of a failed release: Deployment 3 failed at $FAILED and recorded
+# $RECORDED (empty: a 404), its first single read failing on a network error. Deployment
+# 4 is a later success at $LATER that names a billing job under head-r.
 CANNED_HEAD_GH = """#!/usr/bin/env bash
 case "$*" in
   *deployments/3/statuses*) echo failure ;;
+  *deployments/4/statuses*) echo success ;;
   *deployments/3*)
     if [[ ! -f "$STATE/blipped" ]]; then
       touch "$STATE/blipped"; echo "error connecting to api.github.com" >&2; exit 1
     fi
     [[ -n "$RECORDED" ]] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     echo "$RECORDED" ;;
-  *) echo "3:$FAILED" ;;
+  *join*) printf 'head-r\\tbilling\\n' ;;
+  *deployments/4*) echo '{"billing_job": "billing"}' ;;
+  *) printf '4:%s\\n3:%s\\n' "$LATER" "$FAILED" ;;
 esac
 """
 
@@ -1041,12 +1048,13 @@ def head_gh_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return write_stub_dir(tmp_path_factory.mktemp("head"), "gh", CANNED_HEAD_GH)
 
 
-@pytest.mark.parametrize("recorded", ["head-absent", ""])
-def test_a_retried_head_read_still_reports_its_network_retry(
+RETRY_NOTICE = "::warning title=Network retry::gh failed on 'error connecting to'"
+
+
+def _digest(
     tmp_path: Path, head_gh_dir: Path, recorded: str
-) -> None:
-    """A retry notice never reads as a head, yet still reaches the log, both when the
-    head is recorded and when the single-deployment read is a 404."""
+) -> subprocess.CompletedProcess[str]:
+    """Run `billing-digest` for a failed release whose head read blips once."""
     env = {
         **os.environ,
         "PATH": f"{head_gh_dir}:{os.environ['PATH']}",
@@ -1054,12 +1062,31 @@ def test_a_retried_head_read_still_reports_its_network_retry(
         "STATE": str(tmp_path),
         "RECORDED": recorded,
         "FAILED": FAILED,
+        "LATER": "4" * 40,
     }
+    return _last(env, "billing-digest", FAILED)
 
-    done = _last(env, "billing-digest", FAILED)
 
-    assert done.returncode != 0
+def test_a_head_read_that_recovers_from_a_blip_finds_the_later_digest(
+    tmp_path: Path, head_gh_dir: Path
+) -> None:
+    """The retried read yields head-r, not its retry notice, so the later success of
+    that head supplies the digest, and the notice still reaches the log."""
+    done = _digest(tmp_path, head_gh_dir, "head-r")
+
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {"billing_job": "billing"}
+    assert RETRY_NOTICE in done.stderr
+
+
+def test_a_404_head_read_after_a_blip_is_no_release_not_a_lookup_error(
+    tmp_path: Path, head_gh_dir: Path
+) -> None:
+    """A 404 on the retried read means no head was recorded: the command says no
+    release exists, not that the read failed, and the notice still reaches the log."""
+    done = _digest(tmp_path, head_gh_dir, "")
+
+    assert done.returncode == 1
     assert done.stdout == ""
-    assert "::warning title=Network retry::gh failed on 'error connecting to'" in (
-        done.stderr
-    )
+    assert "last-release: no successful production release for" in done.stderr
+    assert RETRY_NOTICE in done.stderr

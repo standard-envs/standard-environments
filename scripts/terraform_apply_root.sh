@@ -9,8 +9,7 @@ if [ "${1:-}" = "--check" ]; then
 fi
 root="${1:?usage: terraform_apply_root.sh [--check] <root>}"
 # init and both plans only read, so a network blip retries (STA-198); apply never does, since
-# a drop mid-apply can leave a partial apply a second run would hide. Review note: a plan locks
-# state too, but a lock a dropped try leaves held is held with or without the retry.
+# a drop mid-apply can leave a partial apply a second run would hide.
 retry="$(dirname "$0")/retry_network.sh"
 
 # Prints an error annotation naming the root and exits 1.
@@ -37,6 +36,8 @@ mint "Terraform not applied"
 "$retry" --stream terraform -chdir="$root" init -input=false -no-color -backend-config="bucket=${project}-tfstate" \
   || fail "Terraform not applied" "init failed"
 if [ "$check" = false ]; then
+  # Review note (STA-198), finding shown invalid: a plan locks state too, but a lock a
+  # dropped try leaves held is held with or without the retry.
   "$retry" --stream terraform -chdir="$root" plan -input=false -no-color -detailed-exitcode -out="$plan"
   planned=$?
   case $planned in
