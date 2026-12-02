@@ -354,6 +354,8 @@ def test_migration_lock_sql_runs_before_rows_and_skips_parent_cascades(
 
 def test_scoped_usage_locks_registry_before_owner(effective_migration_sql) -> None:
     """Scoped UPSERTs share the old registry lock; legacy writes remain exclusive."""
+    # STA-107 keeps this unit suite off PostgreSQL. The STA-253 PR records the
+    # isolated benchmark and its concurrent same-owner and mixed-writer probes.
     lock = effective_migration_sql.rsplit(
         "FUNCTION credential_vault_usage_lock() RETURNS trigger", 1
     )[1].split("$$;", 1)[0]
