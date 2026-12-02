@@ -11,6 +11,7 @@ import os
 import shutil
 import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Protocol
 from uuid import UUID
@@ -213,6 +214,21 @@ async def drain_pumps(pumps: Sequence[asyncio.Task[None]]) -> None:
         raise
 
 
+@dataclass(frozen=True)
+class RoleLiveConfig:
+    """Optional live-relay configuration for one plugin role subprocess."""
+
+    store: NamedObjectStore
+    work: Path
+    analysis_id: UUID
+    role: str
+    agent: str
+    model: str
+    material: Callable[[], Sequence[str]]
+    scrub: Callable[[str], str]
+    make_buffer: Callable[[], StreamMasker]
+
+
 async def run_role_process(
     launch: Sequence[str],
     *,
@@ -220,15 +236,7 @@ async def run_role_process(
     stderr_path: Path,
     timeout: float,
     stop: Callable[[asyncio.subprocess.Process], Awaitable[None]],
-    live: NamedObjectStore | None,
-    work: Path,
-    analysis_id: UUID,
-    role: str,
-    agent: str,
-    model: str,
-    material: Callable[[], Sequence[str]],
-    scrub: Callable[[str], str],
-    make_buffer: Callable[[], StreamMasker],
+    live: RoleLiveConfig | None = None,
 ) -> tuple[int, bool]:
     """Run one role subprocess, streaming boundary-masked output to the live relay
     when *live* is provided; returns `(exit_code, timed_out)`."""
@@ -242,17 +250,17 @@ async def run_role_process(
     if live is not None:
         try:
             live_root, live_stdout, live_stderr = prepare_role_live(
-                work, role=role, agent=agent, model=model
+                live.work, role=live.role, agent=live.agent, model=live.model
             )
             publication = VmLivePublication(
-                live,
-                job_id=analysis_id,
+                live.store,
+                job_id=live.analysis_id,
                 phase="plugin",
                 output_dir=live_root,
                 harbor_log=None,
-                scrub=scrub,
+                scrub=live.scrub,
                 poll_seconds=1.0,
-                prefix=plugin_live_prefix(analysis_id),
+                prefix=plugin_live_prefix(live.analysis_id),
                 create_only=True,
             )
         except Exception as exc:
@@ -269,7 +277,11 @@ async def run_role_process(
             contextlib.ExitStack() as live_files,
         ):
             if publication is not None:
-                assert live_stdout is not None and live_stderr is not None
+                assert (
+                    live is not None
+                    and live_stdout is not None
+                    and live_stderr is not None
+                )
                 live_out = live_files.enter_context(open_private(live_stdout))
                 live_err = live_files.enter_context(open_private(live_stderr))
                 live_task = asyncio.create_task(
@@ -287,8 +299,8 @@ async def run_role_process(
                                 stdout,
                                 live_out,
                                 live_changed,
-                                material,
-                                make_buffer,
+                                live.material,
+                                live.make_buffer,
                             )
                         ),
                         asyncio.create_task(
@@ -297,8 +309,8 @@ async def run_role_process(
                                 stderr,
                                 live_err,
                                 live_changed,
-                                material,
-                                make_buffer,
+                                live.material,
+                                live.make_buffer,
                             )
                         ),
                     ]
@@ -309,13 +321,14 @@ async def run_role_process(
                             await drain_pumps(pumps)
                         except TimeoutError:
                             logger.warning(
-                                "role %s pipe drain timed out during cancellation", role
+                                "role %s pipe drain timed out during cancellation",
+                                live.role,
                             )
                         raise
                     try:
                         await drain_pumps(pumps)
                     except TimeoutError:
-                        logger.warning("role %s pipe drain timed out", role)
+                        logger.warning("role %s pipe drain timed out", live.role)
             else:
                 process = await asyncio.create_subprocess_exec(
                     *launch, stdout=stdout, stderr=stderr

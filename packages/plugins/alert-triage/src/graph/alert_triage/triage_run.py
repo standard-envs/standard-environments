@@ -92,6 +92,8 @@ async def _run_triage(agent: Any, payload: Mapping[str, Any], *, config: Mapping
                 if msg_id := getattr(msg, "id", None):
                     seen_ids.add(str(msg_id))
             first_step = False
+        if len(step_messages) < printed:
+            printed = 0
         new_messages: list[Any] = []
         for idx, msg in enumerate(step_messages):
             msg_id = getattr(msg, "id", None)

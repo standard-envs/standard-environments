@@ -3359,42 +3359,85 @@ async def test_live_relay_masks_a_sign_in_rotated_mid_run(
             },
         }
     )
-    rotated_event = json.dumps(
+    mid_auth = json.dumps(
+        {
+            "tokens": {
+                "refresh_token": "rt-mid",
+                "access_token": "at-mid",
+                "account_id": "a1",
+            }
+        }
+    )
+    mid_event = json.dumps(
         {
             "type": "item.completed",
             "item": {
                 "id": "i1",
                 "type": "agent_message",
-                "text": "rotated at-new and rt-new",
+                "text": "middle at-mid and rt-mid",
             },
         }
     )
+    rotated_event = json.dumps(
+        {
+            "type": "item.completed",
+            "item": {
+                "id": "i2",
+                "type": "agent_message",
+                "text": "rotated at-new rt-new and old at-mid rt-mid",
+            },
+        }
+    )
+    rot1 = tmp_path / "rot1"
+    rot2 = tmp_path / "rot2"
     script = (
+        "import time\n"
         f"print({initial_event!r}, flush=True)\n"
-        "import time; time.sleep(0.1)\n"
+        f"while not Path({str(rot1)!r}).exists():\n"
+        "    time.sleep(0.02)\n"
+        f"auth.write_text({mid_auth!r})\n"
+        f"print({mid_event!r}, flush=True)\n"
+        f"while not Path({str(rot2)!r}).exists():\n"
+        "    time.sleep(0.02)\n"
         f"auth.write_text({REFRESHED!r})\n"
         f"print({rotated_event!r}, flush=True)\n"
     )
     binary, _ = _fake_codex(tmp_path, rotate=False, then=script)
     launcher = _fake_sandbox(tmp_path)
     order = _order(skill, CredentialKind.SIGNIN)
-    result = await run_plugin(
-        order,
-        found=found,
-        storage=storage,
-        secret=SIGNED_IN,
-        work=tmp_path / "work",
-        binary=binary,
-        launcher=launcher,
-        traces=store,
-    )
-    assert result.exit_code == 0
     reader = LiveRelayReader(store, prefix=plugin_live_prefix(order.analysis_id))
+    task = asyncio.create_task(
+        run_plugin(
+            order,
+            found=found,
+            storage=storage,
+            secret=SIGNED_IN,
+            work=tmp_path / "work",
+            binary=binary,
+            launcher=launcher,
+            traces=store,
+        )
+    )
+    try:
+        for marker, gate in (("initial", rot1), ("middle", rot2)):
+            for _ in range(100):
+                steps, _ = await reader.steps("default", after_sequence=0, after_step=0)
+                if marker in json.dumps(steps):
+                    break
+                await asyncio.sleep(0.05)
+            gate.touch()
+        result = await task
+    finally:
+        rot1.touch()
+        rot2.touch()
+        if not task.done():
+            await task
+    assert result.exit_code == 0
     steps, _ = await reader.steps("default", after_sequence=0, after_step=0)
     joined = json.dumps(steps)
-    assert "initial" in joined and "rotated" in joined
-    assert "at-old" not in joined and "rt-old" not in joined
-    assert "at-new" not in joined and "rt-new" not in joined
+    assert "initial" in joined and "middle" in joined and "rotated" in joined
+    for token in ("at-old", "rt-old", "at-mid", "rt-mid", "at-new", "rt-new"):
+        assert token not in joined
 
 
 async def test_live_relay_setup_failure_still_runs_the_role(
@@ -3658,15 +3701,17 @@ async def test_live_relay_cancel_during_timeout_stop_cleans_up_pumps(
             stderr_path=tmp_path / "stderr.txt",
             timeout=1.0,
             stop=slow_stop,
-            live=store,
-            work=work,
-            analysis_id=uuid4(),
-            role="default",
-            agent="codex",
-            model="gpt-6-luna",
-            material=lambda: (),
-            scrub=lambda text: text,
-            make_buffer=lambda: _StreamMaskBuffer(native_trace.mask_text),
+            live=plugin_role.RoleLiveConfig(
+                store=store,
+                work=work,
+                analysis_id=uuid4(),
+                role="default",
+                agent="codex",
+                model="gpt-6-luna",
+                material=lambda: (),
+                scrub=lambda text: text,
+                make_buffer=lambda: _StreamMaskBuffer(native_trace.mask_text),
+            ),
         )
     )
     await asyncio.wait_for(stop_entered.wait(), timeout=10.0)

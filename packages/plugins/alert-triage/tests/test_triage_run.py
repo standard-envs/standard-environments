@@ -416,6 +416,26 @@ def test_triage_streams_replacement_messages_when_middleware_shrinks_history(tmp
     assert [m.content for m in result["messages"]] == ["summary-of-prior", "step-after-summary"]
 
 
+def test_triage_streams_idless_replacement_messages_when_history_shrinks(tmp_path, repo, monkeypatch, capsys):
+    """When summarization shrinks `state['messages']` using ID-less messages, replacement steps still emit."""
+
+    class IdlessShrinkingTriage:
+        """A triage agent that yields ID-less messages and then shrinks the list."""
+
+        async def astream(self, input_value, config=None, stream_mode=None):
+            """Yield three ID-less messages, then shrink to two replacement messages."""
+            yield {"messages": [HumanMessage("alert"), AIMessage("s1"), AIMessage("s2")]}
+            yield {"messages": [HumanMessage("idless-summary"), AIMessage("s3")]}
+
+    run = Run(tmp_path, repo, monkeypatch, None, None, "")
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: IdlessShrinkingTriage())
+    result = run.invoke()
+    out = capsys.readouterr().out
+    assert "s1" in out and "s2" in out
+    assert "idless-summary" in out and "s3" in out
+    assert [m.content for m in result["messages"]] == ["idless-summary", "s3"]
+
+
 def test_run_triage_streams_the_built_triage_graph(tmp_path, capsys):
     """`_run_triage` exercises the real `build_triage_agent` graph and checkpointer via `astream`."""
     from alert_triage.targets import load_target

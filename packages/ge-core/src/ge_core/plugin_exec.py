@@ -44,7 +44,7 @@ from ge_core.layer_manifest import (
     decode_layer_manifest,
     encode_layer_manifest,
 )
-from ge_core.live.plugin_role import run_role_process
+from ge_core.live.plugin_role import RoleLiveConfig, run_role_process
 from ge_core.native_projection_registry import incremental_projector_for
 from ge_core.native_trace import event_lines
 from ge_core.native_trace import mask_text as _masked
@@ -1815,11 +1815,14 @@ async def _run_role(
             return cached_material
         current = rotated_signin(listing, home, signin)
         cached_stat = key
-        cached_material = (
-            pre_material + credential_material(current, signin=True)
-            if current is not None
-            else pre_material
-        )
+        if current is not None:
+            extra = tuple(
+                token
+                for token in credential_material(current, signin=True)
+                if token not in cached_material
+            )
+            if extra and len(cached_material) < 64:
+                cached_material = cached_material + extra[: 64 - len(cached_material)]
         return cached_material
 
     def _live_scrub(text: str) -> str:
@@ -1828,30 +1831,41 @@ async def _run_role(
 
     # The CLI's output stays outside the mounted HOME, out of the agent's reach.
     stdout_path, stderr_path = logs / "stdout.jsonl", logs / "stderr.txt"
+    live_config = (
+        RoleLiveConfig(
+            store=live,
+            work=job.work,
+            analysis_id=job.order.analysis_id,
+            role=route.role,
+            agent=run.harbor_agent or route.cli,
+            model=route.model,
+            material=_current_material,
+            scrub=_live_scrub,
+            make_buffer=lambda: _StreamMaskBuffer(native_trace.mask_text),
+        )
+        if live is not None
+        else None
+    )
     exit_code, timed_out = await run_role_process(
         launch,
         stdout_path=stdout_path,
         stderr_path=stderr_path,
         timeout=found.manifest.agent_timeout_sec,
         stop=lambda process: _stop(process, launch),
-        live=live,
-        work=job.work,
-        analysis_id=job.order.analysis_id,
-        role=route.role,
-        agent=run.harbor_agent or route.cli,
-        model=route.model,
-        material=_current_material,
-        scrub=_live_scrub,
-        make_buffer=lambda: _StreamMaskBuffer(native_trace.mask_text),
+        live=live_config,
     )
     rotated = (
         rotated_signin(listing, home, signin)
         if signin is not None and listing is not None
         else None
     )
-    material = pre_material
+    material = cached_material
     if rotated is not None:
-        material += credential_material(rotated, signin=True)
+        material += tuple(
+            token
+            for token in credential_material(rotated, signin=True)
+            if token not in material
+        )
     if rotated is not None and on_rotation is not None:
         # A refresh the CLI made, judged as model listing judges one, goes back.
         try:
