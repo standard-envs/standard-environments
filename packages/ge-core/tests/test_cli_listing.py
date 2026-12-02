@@ -1124,9 +1124,38 @@ def test_rotated_signin_opens_once_with_nofollow_nonblock_and_refuses_fifo(
 
     monkeypatch.setattr(os, "open", record_open)
     assert rotated_signin(CODEX, home, seeded) == refreshed
-    assert seen_flags
+    assert len(seen_flags) == 1
     required = os.O_NOFOLLOW | os.O_NONBLOCK
-    assert all((flag & required) == required for flag in seen_flags)
+    assert (seen_flags[0] & required) == required
+
+    decoy_dir = tmp_path / "decoy-dir"
+    decoy_dir.mkdir()
+    (decoy_dir / "auth.json").write_text(
+        _subscription_auth("rt-decoy"), encoding="utf-8"
+    )
+    moved_dir = tmp_path / "moved-codex"
+    swap_leaf_flags: list[int] = []
+    swapped: list[bool] = []
+
+    def swap_parent_mid_walk(path, flags, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        """Replace `.codex` with a symlink after its `dir_fd` opens."""
+        fd = real_open(path, flags, *args, **kwargs)
+        if str(path) == ".codex" and "dir_fd" in kwargs and not swapped:
+            codex_dir.rename(moved_dir)
+            codex_dir.symlink_to(decoy_dir)
+            swapped.append(True)
+        elif str(path) == "auth.json" and "dir_fd" in kwargs:
+            swap_leaf_flags.append(flags)
+        return fd
+
+    monkeypatch.setattr(os, "open", swap_parent_mid_walk)
+    assert rotated_signin(CODEX, home, seeded) == refreshed
+    assert swapped == [True]
+    assert len(swap_leaf_flags) == 1
+    assert (swap_leaf_flags[0] & required) == required
+    monkeypatch.setattr(os, "open", record_open)
+    codex_dir.unlink()
+    moved_dir.rename(codex_dir)
 
     auth.unlink()
     os.mkfifo(auth)
