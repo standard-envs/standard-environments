@@ -143,7 +143,6 @@ exec /bin/mv "$@"
 function writeNftStub(bin: string): void {
   writeFileSync(join(bin, 'nft'), `#!/usr/bin/env bash
 if [ "\${1:-}" = list ]; then
-  test ! -f "$TEST_STATE/nft-fails" || { echo "nft failed" >&2; exit 1; }
   test ! -f "$TEST_STATE/nft-list-fails" || { echo "nft list failed" >&2; exit 1; }
   test -f "$TEST_STATE/nft-rule" || { echo "Error: No such file or directory" >&2; exit 1; }
   cat "$TEST_STATE/nft-rule"
@@ -295,6 +294,8 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     killAfterUp: (service: string) => writeFileSync(join(directory, `kill-after-up-${service}`), ''),
     /** Fail nftables list probes without blocking rule writes. */
     failNftList: () => writeFileSync(join(directory, 'nft-list-fails'), ''),
+    /** Restore nftables list probes after testing transient probe failures. */
+    fixNftList: () => rmSync(join(directory, 'nft-list-fails'), {force: true}),
     /** Configure the nft stub to SIGKILL the poller immediately after updating rules. */
     killAtNft: () => writeFileSync(join(directory, 'kill-on-nft'), ''),
     /** Configure the docker stub to fail stop/rm on a specific service container. */

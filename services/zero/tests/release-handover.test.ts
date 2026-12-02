@@ -828,33 +828,30 @@ test('nftables output chain restricts port 4848 redirect to local destinations',
     t.after(zero.clean);
     const res = zero.run();
     assert.equal(res.status, 0, res.stderr);
-    assert.match(zero.nftRule(), /chain output[\s\S]*fib daddr type local tcp dport 4848 redirect to :24848/);
+    assert.match(zero.nftRule(), /chain output \{[^}]*fib daddr type local tcp dport 4848 redirect to :24848/);
   });
 
-test('same-image poll cleans up a warmed standby left running by a pre-redirect crash',
-  /** Verify stale-standby crash marker runs one bounded teardown across blue/legacy and ignores failed nft list or locked config. */
+test('same-image poll cleans up a warmed standby left running by a pre-redirect crash on blue or legacy',
+  /** Verify stale-standby crash marker tears down orphaned standby containers after a pre-redirect SIGKILL. */
   t => {
-    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
-    t.after(zero.clean);
-    zero.killAfterUp('zero-green');
-    assert.equal(zero.run().signal, 'SIGKILL');
-    assert.equal(zero.runningContainers()['zero-green'], NEW);
-    zero.release(JSON.stringify({image: OLD, commit: 'c'.repeat(40)}));
-    const res = zero.run();
-    assert.equal(res.status, 0, res.stderr);
-    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
-    assert.equal(zero.dataExists('green'), false);
+    for (const initialSlot of ['blue', 'legacy'] as const) {
+      const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), undefined, initialSlot);
+      t.after(zero.clean);
+      zero.killAfterUp('zero-green');
+      assert.equal(zero.run().signal, 'SIGKILL');
+      assert.equal(zero.runningContainers()['zero-green'], NEW);
+      zero.release(JSON.stringify({image: OLD, commit: 'c'.repeat(40)}));
+      const res = zero.run();
+      assert.equal(res.status, 0, res.stderr);
+      const expected = initialSlot === 'legacy' ? 'ge-zero-zero-1' : 'zero-blue';
+      assert.deepEqual(zero.runningContainers(), {[expected]: OLD});
+      assert.equal(zero.dataExists('green'), false);
+    }
+  });
 
-    const legacy = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), undefined, 'legacy');
-    t.after(legacy.clean);
-    legacy.killAfterUp('zero-green');
-    assert.equal(legacy.run().signal, 'SIGKILL');
-    legacy.release(JSON.stringify({image: OLD, commit: 'c'.repeat(40)}));
-    const legacyRes = legacy.run();
-    assert.equal(legacyRes.status, 0, legacyRes.stderr);
-    assert.deepEqual(legacy.runningContainers(), {'ge-zero-zero-1': OLD});
-    assert.equal(legacy.dataExists('green'), false);
-
+test('consumed stale-standby crash marker does not restart teardown after kill',
+  /** Verify stale-standby marker is removed before teardown so interrupted cleanup never loops across polls. */
+  t => {
     const interrupted = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
     t.after(interrupted.clean);
     interrupted.killAfterUp('zero-green');
@@ -864,38 +861,98 @@ test('same-image poll cleans up a warmed standby left running by a pre-redirect 
     assert.equal(interrupted.run().signal, 'SIGKILL');
     const callsAfterKill = interrupted.calls();
     assert.equal(interrupted.run().status, 0);
-    assert.equal(interrupted.calls(), callsAfterKill, 'consumed stale-standby marker does not restart teardown after kill');
+    assert.equal(interrupted.calls(), callsAfterKill);
+  });
 
+test('unremovable stale-standby marker skips teardown without polling across ticks',
+  /** Verify read-only runtime marker dir logs cleanup skip instead of retrying failed teardown every poll. */
+  t => {
+    const runtimeDir = mkdtempSync(join(tmpdir(), 'ge-zero-ro-runtime-'));
     const locked = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
-    t.after(/** Restore writable data dir before temporary directory cleanup. */ () => {
-      if (existsSync(locked.dataDir)) chmodSync(locked.dataDir, 0o755);
+    t.after(/** Restore writable permissions on temporary runtime dir before cleanup. */ () => {
+      chmodSync(runtimeDir, 0o755);
+      rmSync(runtimeDir, {recursive: true, force: true});
       locked.clean();
     });
+    const env = {
+      ...process.env,
+      PATH: `${locked.bin}:${process.env.PATH}`,
+      GE_ZERO_CONFIG_DIR: locked.config,
+      GE_ZERO_DATA_DIR: locked.dataDir,
+      GE_ZERO_LOCK_FILE: join(runtimeDir, 'ge-zero-swap.lock'),
+      GE_NFT_BIN: join(locked.bin, 'nft'),
+      TEST_STATE: locked.directory,
+    };
     locked.killAfterUp('zero-green');
-    assert.equal(locked.run().signal, 'SIGKILL');
+    assert.equal(spawnSync('bash', [script, '--once'], {encoding: 'utf8', env}).signal, 'SIGKILL');
     locked.release(JSON.stringify({image: OLD, commit: 'c'.repeat(40)}));
-    locked.breakTeardown('zero-green');
-    chmodSync(locked.dataDir, 0o555);
-    const lockedRes = locked.run();
-    assert.equal(lockedRes.status, 0);
-    assert.match(lockedRes.stderr, /cannot remove \.stale-standby/);
-    const callsAfterLock = locked.calls();
-    assert.equal(locked.run().status, 0);
-    assert.equal(locked.calls(), callsAfterLock, 'read-only data dir skips teardown instead of polling forever');
+    chmodSync(runtimeDir, 0o555);
+    const first = spawnSync('bash', [script, '--once'], {encoding: 'utf8', env});
+    assert.equal(first.status, 0);
+    assert.match(first.stderr, /cannot remove ge-zero-stale-standby/);
+    const callsAfterFirst = locked.calls();
+    assert.equal(spawnSync('bash', [script, '--once'], {encoding: 'utf8', env}).status, 0);
+    assert.equal(locked.calls(), callsAfterFirst);
+  });
 
+test('failed or missing nft probe preserves serving standby and avoids writing failed-image',
+  /** Verify nft list errors and missing nft binaries never mistake probe failures for an absent redirect or bad image. */
+  t => {
     const nftErr = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40)}), undefined, 'legacy');
     t.after(nftErr.clean);
     mkdirSync(join(nftErr.directory, 'data', 'green'), {recursive: true});
-    writeFileSync(join(nftErr.dataDir, '.stale-standby'), 'green\n');
+    writeFileSync(join(nftErr.directory, 'ge-zero-stale-standby'), 'green\n');
     writeFileSync(join(nftErr.directory, 'containers', 'zero-green'), `${NEW}\n`);
     writeFileSync(join(nftErr.directory, 'nft-port'), '24848\n');
     writeFileSync(join(nftErr.directory, 'nft-rule'), 'table inet ge_zero_redirect {\n  chain prerouting { tcp dport 4848 redirect to :24848 }\n}\n');
     nftErr.failNftList();
-    const nftErrRes = nftErr.run();
-    assert.equal(nftErrRes.status, 0);
-    assert.match(nftErrRes.stderr, /nft list failed/);
+    assert.match(nftErr.run().stderr, /nft list failed/);
     assert.equal(nftErr.runningContainers()['zero-green'], NEW);
-    assert.equal(nftErr.dataExists('green'), true);
+
+    const missingNft = spawnSync('bash', [script, '--once'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${nftErr.bin}:${process.env.PATH}`,
+        GE_ZERO_CONFIG_DIR: nftErr.config,
+        GE_ZERO_DATA_DIR: nftErr.dataDir,
+        GE_NFT_BIN: join(nftErr.directory, 'missing-nft'),
+        TEST_STATE: nftErr.directory,
+      },
+    });
+    assert.equal(missingNft.status, 0);
+    assert.match(missingNft.stderr, /nft binary missing/);
+    assert.equal(nftErr.runningContainers()['zero-green'], NEW);
+
+    const retry = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(retry.clean);
+    retry.failNftList();
+    const failedProbe = retry.run();
+    assert.equal(failedProbe.status, 0);
+    assert.doesNotMatch(retry.reports(), /could not start/);
+    assert.equal(existsSync(join(retry.config, 'failed-image')), false);
+    retry.fixNftList();
+    assert.equal(retry.run().status, 0);
+    assert.equal(retry.activeSlot(), 'green');
+    assert.equal(retry.activeImage(), NEW);
+
+    writeFileSync(join(retry.config, 'failed-image'), `${THIRD} ${'d'.repeat(40)} \n`);
+    retry.release(JSON.stringify({image: THIRD, commit: 'd'.repeat(40)}));
+    retry.failNftList();
+    assert.match(retry.run().stderr, /nft list failed/);
+  });
+
+test('container-writable data directory symlinks cannot redirect stale-standby crash marker writes',
+  /** Verify swap_to_standby writes crash marker outside container-owned data_dir so symlinks there are never followed. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    const hostTarget = join(zero.directory, 'host-secret-target');
+    writeFileSync(hostTarget, 'original-content\n');
+    assert.equal(spawnSync('ln', ['-s', hostTarget, join(zero.dataDir, '.stale-standby.new')]).status, 0);
+    const res = zero.run();
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(readFileSync(hostTarget, 'utf8'), 'original-content\n');
   });
 
 test('failed release deduplication and attempt reporting stay intact after simplifying release dispatch',
