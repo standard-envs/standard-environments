@@ -22,6 +22,7 @@ from ge_api.services.identity_lifecycle import (
     WorkOSEventFeed,
 )
 from ge_api.services.identity_sync import IdentitySync, sync_identities
+from ge_api.services.workos_users import WorkOSUser, WorkOSUsers
 from ge_api.settings import ApiSettings
 from ge_core.config import IdentitySettings
 from ge_core.ports.identity import Role
@@ -207,6 +208,142 @@ async def test_session_revoked_during_profile_recovery_is_refused(monkeypatch, p
     assert await repo.resolve(PROVIDER, "user_alice", session_id="session_a") is None
     assert revoked
     apply_profile.assert_not_awaited()
+
+
+@pytest.mark.parametrize("write", ["account", "profile"])
+@pytest.mark.parametrize(
+    "revocation", ["before_write", "during_write", "other_session"]
+)
+async def test_identity_write_uses_its_own_revocation_snapshot(
+    monkeypatch, write, revocation
+):
+    """Accept or refuse both writes using their own snapshots."""
+    sessions, session = mock_database()
+    session.flush = AsyncMock()
+    session.scalar.return_value = True
+    user = User(user_id="ge-alice", role=Role.CONTRIBUTOR, is_active=True)
+    profile = WorkOSUser(
+        id="user_alice", email="a@b.c", first_name="Alice", last_name="Example"
+    )
+    revoked_sid = "session_b" if revocation == "other_session" else None
+    state_reads = 0
+    guarded_writes = []
+    stored_writes = []
+    ensure_profile = AsyncMock()
+    project_profile = AsyncMock()
+    notify_pages = AsyncMock()
+
+    def add_account(row):
+        """Record an ORM account insert that bypasses the statement guard."""
+        assert isinstance(row, User)
+        stored_writes.append("account")
+
+    async def execute(statement):
+        """Model revocation visibility at the write's snapshot."""
+        nonlocal revoked_sid, state_reads
+        query = statement.compile(dialect=postgresql.dialect())
+        sql = " ".join(str(query).lower().split())
+        checks_sid = "session_revocations" in sql and {
+            PROVIDER,
+            "session_a",
+        } <= set(query.params.values())
+        if sql.startswith("select (select identities.user_id"):
+            state_reads += 1
+            result = (None if write == "account" else user.user_id, False)
+            if state_reads == 2 and revocation == "before_write":
+                revoked_sid = "session_a"
+            return MagicMock(one=lambda: result)
+        if "left outer join user_capabilities" in sql:
+            rows = [] if checks_sid and revoked_sid == "session_a" else [(user, None)]
+            return MagicMock(all=lambda: rows)
+        if sql.startswith(("insert into users", "update users")):
+            guarded = checks_sid and "not (exists" in sql
+            if guarded:
+                guarded_writes.append(write)
+            blocked = guarded and revoked_sid == "session_a"
+            if revocation == "during_write":
+                revoked_sid = "session_a"
+            result = MagicMock()
+            result.scalar_one_or_none.return_value = None if blocked else user
+            result.one_or_none.return_value = (
+                None if blocked else ("Alice", "Example", None, True, True)
+            )
+            result.rowcount = int(not blocked)
+            result.scalars.return_value.all.return_value = (
+                [] if blocked else ["Alice Example"]
+            )
+            if not blocked:
+                stored_writes.append(write)
+            return result
+        assert sql.startswith("select users.first_name"), sql
+        return MagicMock(one=lambda: ("Alice", "Example", None))
+
+    session.add.side_effect = add_account
+    session.execute.side_effect = execute
+    monkeypatch.setattr(identity_service, "identity_lock", AsyncMock())
+    monkeypatch.setattr(identity_service, "lock_user_identities", AsyncMock())
+    monkeypatch.setattr(
+        identity_service, "claim_profile_lookup", AsyncMock(return_value=True)
+    )
+    monkeypatch.setattr(identity_service, "ensure_account_profile", ensure_profile)
+    monkeypatch.setattr(identity_service, "write_account_profile", project_profile)
+    monkeypatch.setattr(
+        "ge_api.services.live_changes.notify_leaderboard_pages", notify_pages
+    )
+    workos = MagicMock(spec=WorkOSUsers)
+    workos.get.return_value = profile
+    repo = DatabasePrincipalRepository(
+        sessions, workos_users=workos if write == "profile" else None
+    )
+
+    principal = await repo.resolve(PROVIDER, "user_alice", session_id="session_a")
+
+    assert state_reads == 2
+    allowed = revocation != "before_write"
+    assert stored_writes == ([write] if allowed else [])
+    assert guarded_writes == [write]
+    assert (principal is not None) == (revocation == "other_session")
+    assert session.add_all.call_count == int(allowed and write == "account")
+    assert ensure_profile.await_count == int(allowed and write == "account")
+    assert project_profile.await_count == int(allowed and write == "profile")
+    assert notify_pages.await_count == int(allowed and write == "profile")
+
+
+async def test_revocation_blocks_signed_email_and_profile_lookup_writes(monkeypatch):
+    """Sign-in writes after the principal read must also see a committed revocation."""
+    sessions, session = mock_database()
+    user = User(user_id="ge-alice", role=Role.CONTRIBUTOR, is_active=True)
+    workos = MagicMock(spec=WorkOSUsers)
+    workos.get.return_value = None
+    stored_writes = []
+
+    def write(statement):
+        """Record any mutation whose own SQL fails to check the revoked session."""
+        query = statement.compile(dialect=postgresql.dialect())
+        if "NOT (EXISTS" not in str(query) or not {
+            PROVIDER,
+            "session_a",
+        } <= set(query.params.values()):
+            stored_writes.append(statement.table.name)
+
+    async def execute(statement):
+        """The session is revoked immediately after the principal query's snapshot."""
+        if statement.is_update:
+            write(statement)
+            return MagicMock()
+        return MagicMock(one=lambda: (user.user_id, False), all=lambda: [(user, None)])
+
+    session.execute.side_effect = execute
+    session.scalar.side_effect = write
+    monkeypatch.setattr(identity_service, "lock_user_identities", AsyncMock())
+
+    repo = DatabasePrincipalRepository(sessions, workos_users=workos)
+    await repo.resolve(
+        PROVIDER, "user_alice", email="signed@example.com", session_id="session_a"
+    )
+
+    assert stored_writes == []
+    workos.get.assert_not_awaited()
 
 
 async def test_scheduled_sync_applies_the_revocation_feed_and_reports_its_count(

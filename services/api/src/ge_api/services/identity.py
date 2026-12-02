@@ -4,11 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
-from typing import Any, cast
 from uuid import uuid4
 
 import sqlalchemy as sa
-from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
@@ -65,7 +63,7 @@ async def _identity_state(
 
 
 def _session_revoked(provider: str, session_id: str) -> sa.Exists:
-    """Build the indexed revocation predicate for the existing principal query."""
+    """Build the indexed revocation predicate for identity reads and writes."""
     return sa.exists().where(
         SessionRevocation.provider == provider,
         SessionRevocation.session_id == session_id,
@@ -73,14 +71,31 @@ def _session_revoked(provider: str, session_id: str) -> sa.Exists:
 
 
 async def _create_identity(
-    session: AsyncSession, provider: str, subject: str, email: str | None
-) -> User:
+    session: AsyncSession,
+    provider: str,
+    subject: str,
+    email: str | None,
+    *,
+    session_revoked: sa.Exists | None = None,
+) -> User | None:
     """Create an account and its minimum-privilege rows under the subject lock."""
-    user = User(
-        user_id=str(uuid4()), role=Role.CONTRIBUTOR, is_active=True, email=email
+    values = sa.select(
+        sa.literal(str(uuid4())),
+        sa.cast(sa.literal(Role.CONTRIBUTOR, User.role.type), User.role.type),
+        sa.true(),
+        sa.literal(email, sa.Text()),
     )
-    session.add(user)
-    await session.flush()
+    if session_revoked is not None:
+        values = values.where(~session_revoked)
+    user = (
+        await session.execute(
+            sa.insert(User)
+            .from_select(["user_id", "role", "is_active", "email"], values)
+            .returning(User)
+        )
+    ).scalar_one_or_none()
+    if user is None:
+        return None
     session.add_all(
         [
             Identity(provider=provider, subject=subject, user_id=user.user_id),
@@ -169,28 +184,30 @@ def missing_profile_fields() -> sa.ColumnElement[bool]:
 
 
 async def claim_profile_lookup(
-    session: AsyncSession, provider: str, subject: str, now: datetime
+    session: AsyncSession,
+    provider: str,
+    subject: str,
+    now: datetime,
+    *,
+    session_revoked: sa.Exists | None = None,
 ) -> bool:
-    """Claim the identity's WorkOS lookup.
-
-    False while an earlier claim is under five minutes old.
-    """
-    return (
-        await session.scalar(
-            sa.update(Identity)
-            .where(
-                Identity.provider == provider,
-                Identity.subject == subject,
-                sa.or_(
-                    Identity.profile_lookup_at.is_(None),
-                    Identity.profile_lookup_at <= now - timedelta(minutes=5),
-                ),
-            )
-            .values(profile_lookup_at=now)
-            .returning(Identity.subject)
+    """Claim the WorkOS lookup for an allowed session with no recent claim."""
+    statement = (
+        sa.update(Identity)
+        .where(
+            Identity.provider == provider,
+            Identity.subject == subject,
+            sa.or_(
+                Identity.profile_lookup_at.is_(None),
+                Identity.profile_lookup_at <= now - timedelta(minutes=5),
+            ),
         )
-        is not None
+        .values(profile_lookup_at=now)
+        .returning(Identity.subject)
     )
+    if session_revoked is not None:
+        statement = statement.where(~session_revoked)
+    return await session.scalar(statement) is not None
 
 
 async def apply_workos_profile(
@@ -200,70 +217,76 @@ async def apply_workos_profile(
     *,
     token_email: str | None,
     lookup_email: str | None,
+    session_revoked: sa.Exists | None = None,
 ) -> bool:
-    """Fill missing email and names from a verified profile; True when a field changed.
-
-    Email changes only with no token email and while the stored email is `lookup_email`.
-    """
-    changed = 0
-    if token_email is None:
-        result = await session.execute(
-            sa.update(User)
-            .where(
-                User.user_id == user_id,
-                User.email.is_distinct_from(profile.email),
-                User.email.is_not_distinct_from(lookup_email),
-            )
-            .values(email=profile.email)
-        )
-        changed += cast(CursorResult[Any], result).rowcount
-    # coalesce keeps a stored "" on purpose: every writer refuses an empty name or
-    # email (normalize_profile_name, WorkOSUser, the token's _email_claim), and
-    # production held none on 2026-10-26, so no account reaches here with one.
+    """Apply a verified profile in one statement and report whether it changed."""
+    # Every writer rejects empty names and email. Production held none on 2026-10-26.
+    # Use coalesce to fill only NULL names.
     first = sa.func.coalesce(User.first_name, profile.first_name)
     last = sa.func.coalesce(User.last_name, profile.last_name)
     display = sa.func.coalesce(
         User.display_name,
         sa.func.nullif(sa.func.trim(sa.func.concat_ws(" ", first, last)), ""),
     )
-    unnamed = await session.scalar(
-        sa.select(User.display_name.is_(None)).where(User.user_id == user_id)
+    names_change = sa.or_(
+        User.first_name.is_distinct_from(first),
+        User.last_name.is_distinct_from(last),
+        User.display_name.is_distinct_from(display),
     )
-    written = await session.execute(
+    statement = (
         sa.update(User)
-        .where(
-            User.user_id == user_id,
-            sa.or_(
-                User.first_name.is_distinct_from(first),
-                User.last_name.is_distinct_from(last),
-                User.display_name.is_distinct_from(display),
-            ),
-        )
+        .where(User.user_id == user_id)
         .values(first_name=first, last_name=last, display_name=display)
-        .returning(User.display_name)
     )
-    names = written.scalars().all()
-    if names:
-        first, last, linkedin = (
-            await session.execute(
-                sa.select(User.first_name, User.last_name, User.linkedin_url).where(
-                    User.user_id == user_id
-                )
+    changes = names_change
+    if token_email is None:
+        email_change = sa.and_(
+            User.email.is_not_distinct_from(lookup_email),
+            User.email.is_distinct_from(profile.email),
+        )
+        statement = statement.values(
+            email=sa.case((email_change, profile.email), else_=User.email)
+        )
+        changes = sa.or_(names_change, email_change)
+    if session_revoked is not None:
+        statement = statement.where(~session_revoked)
+
+    # PostgreSQL 18 returns the actual old row after a concurrent update.
+    old_display = sa.literal_column("old.display_name", sa.Text())
+    written = (
+        await session.execute(
+            statement.where(changes).returning(
+                User.first_name,
+                User.last_name,
+                User.linkedin_url,
+                sa.or_(
+                    User.first_name.is_distinct_from(
+                        sa.literal_column("old.first_name")
+                    ),
+                    User.last_name.is_distinct_from(sa.literal_column("old.last_name")),
+                    User.display_name.is_distinct_from(old_display),
+                ),
+                sa.and_(old_display.is_(None), User.display_name.is_not(None)),
             )
-        ).one()
+        )
+    ).one_or_none()
+    if written is None:
+        return False
+    first_name, last_name, linkedin, names_changed, display_added = written
+    if names_changed:
         await write_account_profile(
             session,
             user_id,
-            first_name=first,
-            last_name=last,
+            first_name=first_name,
+            last_name=last_name,
             linkedin_url=linkedin,
         )
-    if unnamed and any(names):
+    if display_added:
         # Function-local: `live_changes` imports this module through `sync_reads`.
         from ge_api.services.live_changes import notify_leaderboard_pages
 
         await notify_leaderboard_pages(session, users=[user_id])
-    return bool(changed + len(names))
+    return True
 
 
 class DatabasePrincipalRepository:
@@ -305,7 +328,9 @@ class DatabasePrincipalRepository:
                 if blocked:
                     return None
                 user = (
-                    await _create_identity(session, provider, subject, email)
+                    await _create_identity(
+                        session, provider, subject, email, session_revoked=revoked
+                    )
                     if user_id is None
                     else await session.get(User, user_id)
                 )
@@ -321,16 +346,23 @@ class DatabasePrincipalRepository:
                 user, principal = account
             user_id, lookup_email = user.user_id, user.email
             if email is not None and lookup_email != email:
-                await session.execute(
+                statement = (
                     sa.update(User)
                     .where(User.user_id == user_id, User.email.is_distinct_from(email))
                     .values(email=email)
                 )
+                if revoked is not None:
+                    statement = statement.where(~revoked)
+                await session.execute(statement)
             lookup_due = (
                 self._workos_users is not None
                 and profile_missing(user, signed_email=email)
                 and await claim_profile_lookup(
-                    session, provider, subject, datetime.now(UTC)
+                    session,
+                    provider,
+                    subject,
+                    datetime.now(UTC),
+                    session_revoked=revoked,
                 )
             )
             if principal is not None and not lookup_due:
@@ -353,6 +385,7 @@ class DatabasePrincipalRepository:
                     profile,
                     token_email=email,
                     lookup_email=lookup_email,
+                    session_revoked=revoked,
                 )
         async with self._sessions() as session, session.begin():
             return await self.locked_principal(

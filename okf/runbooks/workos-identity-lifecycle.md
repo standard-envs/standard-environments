@@ -279,11 +279,16 @@ in one transaction. An idempotent insert preserves existing entries and a condit
 update preserves a concurrent pass's progress. The cursor advances across events without
 application attribution. The provider and session ID form the revocation table's primary key.
 
-The next request using that signed session ID is refused once the revocation commits. The existing
-OIDC lookup checks revocation before creating an account. Its principal query checks again after
-acquiring the identity locks and after any WorkOS profile lookup. Profile recovery discards the
-response if the session was revoked or the identity no longer maps to that account. Streams check
-revocation after acquiring the same locks when they reauthenticate. Other sessions can still sign in.
+The OIDC principal query refuses a signed session ID when its revocation is visible. It checks
+after acquiring the identity locks and after any WorkOS profile lookup. Streams check after
+acquiring the same locks when they reauthenticate. Other sessions can still sign in.
+
+The first-account insert, signed-email update, lookup claim and fetched-profile update each
+check the provider and session ID in the write statement. A revocation committed before the
+statement's PostgreSQL Read Committed snapshot prevents the write. A statement whose snapshot
+predates that commit can finish with its dependent account or profile writes in the same
+transaction. A later principal query sees the revocation and refuses the session. Fetched
+profile recovery also checks that the identity still maps to the account before applying it.
 The hosted credential lifetimes and session-to-API-key policy are tracked on STA-102.
 
 ## User CLI model lists schema (2026-10-02)

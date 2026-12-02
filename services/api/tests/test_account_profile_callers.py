@@ -4,12 +4,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from ge_api.cli import _ensure_user
+from ge_api.db.tables.identity import User
 from ge_api.profile_schemas import ProfileWrite
 from ge_api.routers.settings import write_gateway_calls
 from ge_api.schemas import GatewayCallsSetting
 from ge_api.services.identity import _create_identity, apply_workos_profile
 from ge_api.services.profile import save_profile
 from ge_api.services.workos_users import WorkOSUser
+from ge_core.ports.identity import Role
 
 LINKEDIN = "https://www.linkedin.com/in/ada"
 
@@ -46,11 +48,9 @@ async def test_save_profile_writes_all_five_saved_fields() -> None:
 async def test_a_workos_name_fill_writes_the_stored_names_and_link() -> None:
     """A fill that changed a name writes the names and link `users` now holds."""
     session = AsyncMock()
-    session.scalar.return_value = False
-    written, stored = MagicMock(), MagicMock()
-    written.scalars.return_value.all.return_value = ["Ada Lovelace"]
-    stored.one.return_value = ("Ada", "Lovelace", LINKEDIN)
-    session.execute.side_effect = [written, stored]
+    written = MagicMock()
+    written.one_or_none.return_value = ("Ada", "Lovelace", LINKEDIN, True, False)
+    session.execute.return_value = written
     workos = WorkOSUser(id="w", email="a@b.c", first_name="Ada", last_name="Lovelace")
 
     with patch("ge_api.services.identity.write_account_profile", AsyncMock()) as write:
@@ -90,14 +90,18 @@ async def test_the_record_switch_writes_its_row_before_the_commit() -> None:
 async def test_a_new_identity_gets_its_projection_row() -> None:
     """The account a first sign-in creates has its empty projection row."""
     session = MagicMock()
+    session.execute = AsyncMock(return_value=MagicMock())
     session.flush = AsyncMock()
+    stored = User(user_id="user-1", role=Role.CONTRIBUTOR, is_active=True)
+    session.execute.return_value.scalar_one_or_none.return_value = stored
 
     with patch(
         "ge_api.services.identity.ensure_account_profile", AsyncMock()
     ) as ensure:
         user = await _create_identity(session, "oidc:x", "subject", "a@b.c")
 
-    ensure.assert_awaited_once_with(session, user.user_id)
+    assert user is stored
+    ensure.assert_awaited_once_with(session, "user-1")
 
 
 async def test_the_cli_user_gets_its_projection_row() -> None:
