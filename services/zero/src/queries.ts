@@ -413,11 +413,9 @@ export const queries = defineQueries({
       .orderBy('createdAt', 'desc').orderBy('prefix', 'asc')),
   },
   vault: {
-    // The token's owner alone reads these live credentials and their prepared usage.
-    credentials: defineQuery(viewerArgs, ({ctx}) => zql.userCredentials.where('userId', ctx.userId).where('revokedAt', 'IS', null)
+    credentials: defineQuery(viewerArgs, /** Read the token owner's live credentials and saved usage. */ ({ctx}) => zql.userCredentials.where('userId', ctx.userId).where('revokedAt', 'IS', null)
       .orderBy('createdAt', 'desc').orderBy('credentialId', 'asc')),
-    // Authentication is required by the named-query handler before deployment options are served.
-    options: defineQuery(viewerArgs, () => zql.credentialVaultOptions.where('id', 'deployment').one()),
+    options: defineQuery(viewerArgs, /** Read deployment options after the handler authenticates the viewer. */ () => zql.credentialVaultOptions.where('id', 'deployment').one()),
   },
   repoSources: {
     // The viewer's connected repositories, newest first, each with its eval-set links; no limit, since the

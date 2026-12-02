@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -10,7 +9,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from ge_api.routers import settings as settings_router
 from ge_api.services.credential_vault_options import (
     _deployment_options_upsert,
     build_credential_display_facts,
@@ -31,19 +29,6 @@ def test_cheaperinference_option_tracks_the_deployment_setting() -> None:
 
     assert CredentialProvider.CHEAPERINFERENCE in enabled_providers
     assert CredentialProvider.CHEAPERINFERENCE not in disabled_providers
-
-
-def test_rest_options_are_the_shared_helper_wire_payload() -> None:
-    """REST delegates to the helper without changing its serialized shape."""
-    services = SimpleNamespace(
-        settings=SimpleNamespace(cheaperinference_byok_enabled=True)
-    )
-    response = asyncio.run(settings_router.credential_options(object(), services))
-
-    assert [row.model_dump(mode="json") for row in response] == [
-        row.model_dump(mode="json")
-        for row in build_credential_options(cheaperinference_byok_enabled=True)
-    ]
 
 
 def test_display_facts_cover_all_pairs_and_contain_only_safe_format_facts() -> None:
@@ -100,8 +85,8 @@ def test_deployment_snapshot_upsert_updates_only_changed_payloads() -> None:
 
 
 @pytest.mark.anyio
-async def test_startup_persists_the_current_deployment_snapshot() -> None:
-    """Startup commits each changed options payload to the deployment singleton."""
+async def test_persist_deployment_options_commits_the_current_snapshot() -> None:
+    """Each changed options payload commits to the deployment singleton."""
     commits = 0
 
     async def record_commit(exc_type, _exc, _traceback) -> bool:

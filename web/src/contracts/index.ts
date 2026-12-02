@@ -95,18 +95,8 @@ export interface CredentialOption {
   readonly taskSecretEnv?: readonly string[];
 }
 
-/**
- * Whether this credential will work right now, and if not, why not.
- *
- * Mirrors `ge_core.models.credential.CredentialHealth`, which is derived on
- * every read and never stored — a token expires by the clock with nothing
- * writing to the row. `unknown` is a real state, deliberately not merged into
- * `valid`: no expiry recorded means we have not checked, not that it is fine.
- *
- * `valid`, `expiring_soon`, and `unknown` are all runnable (`RUNNABLE_HEALTH`).
- * The other three are not, which is why health and `usable` are separate
- * fields rather than one boolean.
- */
+/** REST computes display health on read. Zero reads the stored projection.
+ * Use `usable` for launch eligibility, which can include `expiring_soon` and `unknown`. */
 export type CredentialHealth =
   | "valid"
   | "expiring_soon"

@@ -107,7 +107,7 @@ test('the owner account tables publish only the columns the browser reads, and n
 });
 
 test('the vault publishes only owner metadata, prepared usage and deployment options', /** Pin every Vault column and keep secret-bearing source tables private. */ () => {
-  const columns = /** One table's published columns. */ (name: string) => committed.tables.find((entry: {table: string}) => entry.table === name)?.columns;
+  const columns = /** One table's published columns. */ (name: string) => committed.tables.find(/** Match the requested table. */ (entry: {table: string}) => entry.table === name)?.columns;
   assert.deepEqual(columns('user_credentials'), [
     'admin_credential_id', 'created_at', 'credential_id', 'display_health', 'display_unusable_reason', 'expires_at',
     'hint', 'is_default', 'kind', 'label', 'last_used_at', 'provider', 'revoked_at', 'user_id', 'vault_stated_balance', 'vault_usage',
