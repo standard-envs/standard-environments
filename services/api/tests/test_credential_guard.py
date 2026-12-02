@@ -218,6 +218,34 @@ def test_a_hard_link_reached_up_from_a_symlink_is_refused(
     assert credential_guard.take() == [str(outside / "copy.json")]
 
 
+@pytest.mark.parametrize("move", ["rename out", "link out", "replace in"])
+def test_moving_or_linking_a_file_across_a_guarded_folder_is_refused(
+    move: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    credential_guard: CredentialGuard,
+) -> None:
+    """A file moved or linked out of a guarded folder would open under a path the guard
+    never matches, and one moved in would replace a real login, so both are refused."""
+    guarded = tmp_path / ".claude"
+    guarded.mkdir()
+    real = guarded / ".credentials.json"
+    real.write_text(SIGN_IN)
+    other = tmp_path / "other.json"
+    other.write_text(SIGN_IN)
+    monkeypatch.setattr(credential_guard, "dirs", (f"{guarded}{os.sep}",))
+
+    with pytest.raises(RealCredentialRead):
+        if move == "rename out":
+            real.rename(tmp_path / "moved.json")
+        elif move == "link out":
+            os.link(real, tmp_path / "linked.json")
+        else:
+            other.replace(real)
+
+    assert credential_guard.take() == [str(real)]
+
+
 def test_a_guarded_folder_named_in_another_case_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credential_guard: CredentialGuard
 ) -> None:
@@ -470,17 +498,20 @@ def test_a_hard_link_to_the_guarded_security_is_refused(
 def test_security_named_in_another_case_is_refused_on_a_volume_ignoring_case(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credential_guard: CredentialGuard
 ) -> None:
-    """On a volume that ignores case, as macOS's does, `Security` runs `security`, and
-    the guard refuses it as the same file."""
+    """On a volume that ignores case, as macOS's does, `Security` runs `security` and is
+    refused; the volume is faked so the test runs the same on a case-sensitive one."""
     security = _stand_in_security(tmp_path)
     monkeypatch.setattr(credential_guard, "security", os.path.realpath(security))
-    if not (tmp_path / "SECURITY").exists():
-        pytest.skip("this volume keeps case, so `Security` is another file")
+    real_stat = os.stat
+    upper = tmp_path / "Security"
+    monkeypatch.setattr(
+        testing,
+        "_stat",
+        lambda path: real_stat(security if path == str(upper) else path),
+    )
 
     with pytest.raises(RealCredentialRead):
-        credential_guard.audit(
-            "subprocess.Popen", (None, [str(tmp_path / "Security")], None, None)
-        )
+        credential_guard.audit("subprocess.Popen", (None, [str(upper)], None, None))
 
     assert credential_guard.take() == [os.path.realpath(security)]
 

@@ -1376,6 +1376,8 @@ _which = shutil.which
 _stat = os.stat
 #: The audit events that start a program, each carrying its path, argv and env.
 _SPAWNS = frozenset({"subprocess.Popen", "os.posix_spawn", "os.exec"})
+#: The audit events that move or hard-link a file, `rename`'s for `replace` too.
+_MOVES = frozenset({"os.rename", "os.link"})
 
 
 def _same_file(path: str, other: str) -> bool:
@@ -1436,8 +1438,8 @@ class CredentialGuard:
         return linked and any(_same_file(path, file) for file in self.files)
 
     def audit(self, event: str, args: tuple[Any, ...]) -> None:
-        """Audit hook: while armed, refuse opening a file whose path names or resolves
-        under `dirs`, or starting the `security` named by `self.security`."""
+        """Audit hook: while armed, refuse opening, moving or hard-linking a file in
+        `dirs`, by its path or its resolved one, or starting `self.security`."""
         if not self.armed:
             return
         if event == "open" and not isinstance(args[0], int):
@@ -1485,6 +1487,19 @@ class CredentialGuard:
             if not any(path and _same_file(path, self.security) for path in found):
                 return
             reached = self.security
+        elif event in _MOVES:
+            # A file moved or linked out would open under a path no check above matches,
+            # and one moved in would replace a real login, so the move is refused.
+            moved = [os.fsdecode(path) for path in args[:2]]
+            hits = [
+                path
+                for path in moved
+                if self._in_a_folder(os.path.abspath(path))
+                or self._in_a_folder(os.path.realpath(path))
+            ]
+            if not hits:
+                return
+            reached = os.path.abspath(hits[0])
         else:
             return
         self.refused.append(reached)

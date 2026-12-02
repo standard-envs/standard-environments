@@ -378,7 +378,9 @@ so building it in every suite adds no SQLAlchemy session listeners. While a test
 the three files, by the path a test names or the one it resolves to, so a symlink kept
 anywhere else is refused too. It also refuses any other hard link to one of the three
 files, wherever that link is kept, checking the path as the kernel will open it, so a
-`link/..` route to the hard link is refused as well. It refuses to start the
+`link/..` route to the hard link is refused as well. Moving or hard-linking a file out
+of those folders, or into them (`os.rename`, `os.replace`, `os.link`), is refused too,
+so a moved credentials file cannot be opened elsewhere. It refuses to start the
 `security` binary that the test process's starting `PATH` resolves to, under any name,
 link or hard link it is run by, before anything is read. Both checks match a name in
 another case only when the volume opens it as the same folder or file, as a macOS
