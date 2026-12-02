@@ -340,7 +340,7 @@ IMAGES: dict[str, HostedImage] = {
         _stage_plugin_run,
         base="control-plane",
         inputs=_PLUGIN_INPUTS,
-        apt_packages=("git", "make", "postgresql", "postgresql-contrib"),
+        apt_packages=("git", "jq", "make", "postgresql", "postgresql-contrib"),
         package_manager_manifest=_plugin_pnpm_manifest,
     ),
 }

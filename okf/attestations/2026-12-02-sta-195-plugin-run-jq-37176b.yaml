@@ -1,0 +1,28 @@
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/sta-195-plugin-run-jq"
+  at: "2026-12-02T03:02:25.239498Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the OKF impact check because scripts/build_hosted_image.py changed. Searched each note for plugin-run, apt, jq, postgresql-contrib: none records the plugin-run apt package list, so none needs a change. Not re-read in full; the diff only adds jq to that list."
+  details: "No change to these notes; attested as dependency-only."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/sta-195-plugin-run-jq"
+  at: "2026-12-02T03:02:25.239498Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the OKF impact check because scripts/build_hosted_image.py changed. Searched each note for plugin-run, apt, jq, postgresql-contrib: none records the plugin-run apt package list, so none needs a change. Not re-read in full; the diff only adds jq to that list."
+  details: "No change to these notes; attested as dependency-only."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-195-plugin-run-jq"
+  at: "2026-12-02T03:02:25.239498Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the OKF impact check because scripts/build_hosted_image.py changed. Searched each note for plugin-run, apt, jq, postgresql-contrib: none records the plugin-run apt package list, so none needs a change. Not re-read in full; the diff only adds jq to that list."
+  details: "No change to these notes; attested as dependency-only."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "claude/sta-195-plugin-run-jq"
+  at: "2026-12-02T03:02:25.239498Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the OKF impact check because scripts/build_hosted_image.py changed. Searched each note for plugin-run, apt, jq, postgresql-contrib: none records the plugin-run apt package list, so none needs a change. Not re-read in full; the diff only adds jq to that list."
+  details: "No change to these notes; attested as dependency-only."
