@@ -38,7 +38,7 @@ function comparePublications(left: ZeroDatasetPublication, right: ZeroDatasetPub
 }
 
 /** Map one replicated canonical publication row to `DatasetSummary`; undefined if incomplete. */
-export function datasetSummaryFromZero(row: ZeroDatasetPublication): DatasetSummary | undefined {
+function datasetSummaryFromZero(row: ZeroDatasetPublication): DatasetSummary | undefined {
   if (!row.dataset) return undefined;
   if (!Number.isFinite(row.signedInScoredRunCount) || row.signedInScoredRunCount < 0) return undefined;
   if (!Number.isFinite(row.dataset.taskCount) || row.dataset.taskCount < 0) return undefined;

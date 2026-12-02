@@ -29,6 +29,7 @@ vi.mock("@/lib/zero-reads", /** Replace only the dataset replica hooks. */ async
 
 const APEX_ID = "11111111-1111-4111-8111-111111111111";
 const AGENCY_ID = "22222222-2222-4222-8222-222222222222";
+const ALPHA_ID = "25555555-2555-4255-8255-255555555555";
 const UNDATED_ID = "33333333-3333-4333-8333-333333333333";
 const OLD_APEX_ID = "44444444-4444-4444-8444-444444444444";
 
@@ -104,6 +105,13 @@ describe("useDatasets over Zero", /** Cover Library card reads over Zero and RES
         dataset: { datasetId: AGENCY_ID, name: "gair/agencybench", org: "gair", taskCount: 30, description: "Agency tasks." },
       }),
       zeroPublication({
+        datasetId: ALPHA_ID,
+        name: "acme/alpha",
+        signedInScoredRunCount: 5,
+        sourcePublishedAt: Date.parse("2026-05-01T00:00:00Z"),
+        dataset: { datasetId: ALPHA_ID, name: "acme/alpha", org: "acme", taskCount: 15, description: "Alpha tasks." },
+      }),
+      zeroPublication({
         datasetId: APEX_ID,
         name: "mercor/apex-agents",
         signedInScoredRunCount: 12,
@@ -123,9 +131,10 @@ describe("useDatasets over Zero", /** Cover Library card reads over Zero and RES
 
     expect(hook.result.current.isPending).toBe(false);
     expect(hook.result.current.fromZero).toBe(true);
-    expect(hook.result.current.data?.total).toBe(3);
+    expect(hook.result.current.data?.total).toBe(4);
     expect(hook.result.current.data?.items.map(/** Extract ordered ids. */ (item) => item.id)).toEqual([
       APEX_ID,
+      ALPHA_ID,
       AGENCY_ID,
       UNDATED_ID,
     ]);

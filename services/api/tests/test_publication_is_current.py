@@ -439,8 +439,80 @@ async def test_reconcile_publication_current_flags_repairs_drifted_names_at_star
     ]
     drift_sql = _compile(lock_conn.scalars.await_args.args[0])
     assert "DISTINCT ON (canonical_dataset_publications.name)" in drift_sql
+    assert (
+        "canonical_dataset_publications.dataset_id = "
+        "expected_current_publications.dataset_id "
+        "AND canonical_dataset_publications.is_current IS false" in drift_sql
+    )
+    assert (
+        "canonical_dataset_publications.dataset_id != "
+        "expected_current_publications.dataset_id "
+        "AND canonical_dataset_publications.is_current IS true" in drift_sql
+    )
     assert "pg_try_advisory_lock" in _compile(lock_conn.scalar.await_args.args[0])
     assert "pg_advisory_unlock" in _compile(lock_conn.execute.await_args.args[0])
+
+    # When another worker already holds the startup lock, skip immediately.
+    busy_conn = Mock()
+    busy_conn.scalar = AsyncMock(return_value=False)
+    busy_conn.scalars = AsyncMock()
+    busy_conn.rollback = AsyncMock()
+
+    @asynccontextmanager
+    async def busy_connect():
+        """Yield a connection whose non-blocking advisory lock returns False."""
+        yield busy_conn
+
+    class _BusySessionMaker:
+        """Bound sessionmaker returning the busy connection."""
+
+        kw = {"bind": SimpleNamespace(connect=busy_connect)}
+
+    assert (
+        await publication_ranking.reconcile_publication_current_flags(
+            _BusySessionMaker()  # type: ignore[arg-type]
+        )
+        == 0
+    )
+    busy_conn.scalars.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_publication_families_for_name_filters_by_name_and_current_only() -> None:
+    """Verify `publication_families_for_name` joins tasks and scopes `is_current`."""
+
+    class _Rows:
+        """Minimal SQLAlchemy result wrapper for mocked family tuples."""
+
+        def all(self) -> list[tuple[str, str]]:
+            """Return one mocked task family."""
+            return [("mercor", "task-1")]
+
+    executed: list[str] = []
+
+    async def fake_execute(stmt: sa.ClauseElement) -> _Rows:
+        """Record compiled query SQL and return a mocked family row."""
+        executed.append(_compile(stmt))
+        return _Rows()
+
+    session = SimpleNamespace(execute=AsyncMock(side_effect=fake_execute))
+    assert await publication_ranking.publication_families_for_name(
+        session,  # type: ignore[arg-type]
+        "mercor/apex-agents",
+        current_only=True,
+    ) == {("mercor", "task-1")}
+    assert await publication_ranking.publication_families_for_name(
+        session,  # type: ignore[arg-type]
+        "mercor/apex-agents",
+        current_only=False,
+    ) == {("mercor", "task-1")}
+    current_sql, all_sql = executed
+    for sql in (current_sql, all_sql):
+        assert "JOIN canonical_dataset_tasks" in sql
+        assert "JOIN canonical_dataset_publications" in sql
+        assert "canonical_dataset_publications.name = 'mercor/apex-agents'" in sql
+    assert "canonical_dataset_publications.is_current IS true" in current_sql
+    assert "is_current" not in all_sql
 
 
 def test_publication_is_current_migration_backfills_newest_and_downgrades() -> None:
@@ -454,7 +526,7 @@ def test_publication_is_current_migration_backfills_newest_and_downgrades() -> N
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     assert mod.revision == "8c3e1a5d9f42"
-    assert mod.down_revision == "c7b82a30e491"
+    assert mod.down_revision == "c4e8a1d6f2b9"
 
     ops: list[tuple[str, tuple[object, ...], dict[str, object]]] = []
 
