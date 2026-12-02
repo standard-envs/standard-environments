@@ -987,6 +987,20 @@ def test_deletion_routes_require_the_authenticated_principal() -> None:
         assert any(dep.call is get_current_user for dep in route.dependant.dependencies)
 
 
+def test_the_deletion_request_declares_its_missing_account_404() -> None:
+    """The POST route's 404 for a caller with no account row is in its OpenAPI
+    contract, as the gateway-calls setting route's is."""
+    from fastapi import FastAPI
+
+    from ge_api.routers.settings import router
+
+    app = FastAPI()
+    app.include_router(router)
+    paths = app.openapi()["paths"]
+    assert "404" in paths["/settings/gateway-calls/deletion"]["post"]["responses"]
+    assert "404" in paths["/settings/gateway-calls"]["put"]["responses"]
+
+
 async def test_current_user_rejects_missing_identity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

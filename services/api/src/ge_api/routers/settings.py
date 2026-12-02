@@ -1095,6 +1095,7 @@ async def read_gateway_call_deletion(
     "/gateway-calls/deletion",
     response_model=GatewayCallDeletionStatus,
     summary="Delete your saved gateway call records",
+    responses={404: {"description": "The caller has no account row"}},
 )
 async def delete_gateway_calls(
     principal: CurrentUser, session: DbSession
