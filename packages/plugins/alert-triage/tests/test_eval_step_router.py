@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -37,12 +38,17 @@ class FakeEnv:
             self.overlays.pop()
 
     async def exec(self, command: str, **_: object) -> SimpleNamespace:
-        """Answer `cat <path>` as the container would, with its exit code."""
+        """Answer `cat` and `rm -f` over the files as the container would; any other command succeeds."""
         self.execs.append((command, {key: value for overlay in self.overlays for key, value in overlay.items()}))
-        path = command.removeprefix("cat ").strip("'")
-        if path not in self.files:
-            return SimpleNamespace(return_code=1, stdout="", stderr="No such file")
-        return SimpleNamespace(return_code=0, stdout=self.files[path], stderr="")
+        verb, _, rest = command.partition(" ")
+        path = rest.removeprefix("-f ").strip("'")
+        if verb == "rm":
+            self.files.pop(path, None)
+        elif verb == "cat":
+            if path not in self.files:
+                return SimpleNamespace(return_code=1, stdout="", stderr="No such file")
+            return SimpleNamespace(return_code=0, stdout=self.files[path], stderr="")
+        return SimpleNamespace(return_code=0, stdout="", stderr="")
 
 
 def make_router(tmp_path: Path) -> "step_router.StepRouterAgent":
@@ -84,12 +90,24 @@ def test_marker_wins_over_call_order(tmp_path: Path) -> None:
     assert [kind for kind, _ in calls(router, "executor")] == ["run"]
 
 
-def test_exit_78_never_calls_executor_child(tmp_path: Path) -> None:
-    """A skipped step calls `step_skipped` and no child's `run`, and the router counts it."""
+def test_skipped_step_runs_no_child_and_is_logged(tmp_path: Path) -> None:
+    """After a triage run, a skipped step leaves a `skipped` line in `router.jsonl` and starts no child."""
     router = make_router(tmp_path)
+    asyncio.run(router.run("triage text", env_in("triage"), SimpleNamespace()))
     router.step_skipped()
-    assert calls(router, "triage") == calls(router, "executor") == []
-    assert router.skipped == 1
+    events = [json.loads(line)["event"] for line in (tmp_path / "router.jsonl").read_text().splitlines()]
+    assert events == ["run", "skipped"]
+    assert calls(router, "executor") == []
+
+
+def test_marker_is_consumed_so_a_step_that_writes_none_fails(tmp_path: Path) -> None:
+    """A second step whose `setup.sh` wrote no marker must not run the previous step's child again."""
+    router = make_router(tmp_path)
+    env = env_in("triage")
+    asyncio.run(router.run("triage text", env, SimpleNamespace()))
+    with pytest.raises(ValueError, match=step_router.MARKER):
+        asyncio.run(router.run("next step", env, SimpleNamespace()))
+    assert [kind for kind, _ in calls(router, "triage")] == ["run"]
 
 
 @pytest.mark.parametrize("files", [{}, {step_router.MARKER: "reviewer\n"}])
@@ -150,3 +168,25 @@ def test_each_child_installs_under_its_own_env(tmp_path: Path) -> None:
         child.setup = recording
     asyncio.run(router.setup(env))
     assert seen == {"triage": {"WHO": "triage"}, "executor": {"WHO": "executor"}}
+
+
+def test_web_tools_policy_reaches_every_child(tmp_path: Path) -> None:
+    """Harbor sets the policy on the router before any step, so each child gets it, under its own env."""
+    router = make_router(tmp_path)
+    env = FakeEnv({})
+    asyncio.run(router.set_web_tools_disabled(True, env))
+    assert calls(router, "triage") == calls(router, "executor") == [("web_tools", True)]
+
+
+def test_refusal_is_read_from_the_child_that_ran(tmp_path: Path) -> None:
+    """Only the last child's logs say whether the model refused, and before any run nothing did."""
+    children = {
+        step: {"import_path": STUB, "kwargs": {"label": step, "refused": step == "executor"}}
+        for step in ("triage", "executor")
+    }
+    router = step_router.StepRouterAgent(logs_dir=tmp_path, children=children)
+    assert router.refused_in_logs() is False
+    asyncio.run(router.run("triage text", env_in("triage", prompt=False), SimpleNamespace()))
+    assert router.refused_in_logs() is False
+    asyncio.run(router.run("step text", env_in("executor"), SimpleNamespace()))
+    assert router.refused_in_logs() is True

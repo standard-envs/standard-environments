@@ -28,13 +28,14 @@ class StepRouterAgent(BaseAgent):
         }
         specs = {step: dict(spec) for step, spec in children.items()}
         self.instruction_files = {step: spec.pop("instruction_file", None) for step, spec in specs.items()}
+        # Every child shares the router's `logs_dir` on purpose: Harbor reads `trajectory.json` from the router's
+        # own `logs_dir`, each step already gets its own agent dir, and only one child runs per step.
         self.children = {
             step: AgentFactory.create_agent_from_config(
                 AgentConfig(**spec), logs_dir=logs_dir, logger=self.logger, **shared
             )
             for step, spec in specs.items()
         }
-        self.skipped = 0
         self._last: BaseAgent | None = None
 
     @staticmethod
@@ -63,13 +64,13 @@ class StepRouterAgent(BaseAgent):
                 await child.setup(environment)
 
     def step_skipped(self) -> None:
-        """Count a step whose `setup.sh` exited 78; no child runs, and Harbor says no more than that."""
-        self.skipped += 1
-        self._log(event="skipped", skipped=self.skipped)
+        """Log a step whose `setup.sh` exited 78; no child runs, and Harbor says no more than that."""
+        self._log(event="skipped")
 
     async def run(self, instruction: str, environment: Any, context: Any) -> None:
         """Forward the step to the child its marker names, with that child's instruction file when it has one."""
         marker = await self._read(environment, MARKER)
+        await environment.exec(command=f"rm -f {shlex.quote(MARKER)}")  # consumed, so a step that writes none fails
         step = (marker or "").strip()
         if step not in self.children:
             raise ValueError(f"{MARKER} holds {marker!r}, not one of {sorted(self.children)}")
@@ -81,6 +82,16 @@ class StepRouterAgent(BaseAgent):
         self._last = self.children[step]
         with environment.scoped_exec_env(self._last.extra_env):
             await self._last.run(instruction, environment, context)
+
+    async def set_web_tools_disabled(self, disabled: bool, environment: Any) -> None:
+        """Pass the rollout's network policy to every child, since either may run."""
+        for child in self.children.values():
+            with environment.scoped_exec_env(child.extra_env):
+                await child.set_web_tools_disabled(disabled, environment)
+
+    def refused_in_logs(self) -> bool:
+        """Whether the child that ran last found a model refusal in its logs."""
+        return self._last is not None and self._last.refused_in_logs()
 
     def populate_context_post_run(self, context: Any) -> None:
         """Let the child that ran fill the context from its own logs."""

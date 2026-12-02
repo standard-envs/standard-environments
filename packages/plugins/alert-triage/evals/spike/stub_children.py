@@ -22,12 +22,13 @@ class StubChild(BaseAgent):
         *,
         label: str = "stub",
         hands_off: str | None = None,
+        refused: bool = False,
         **kwargs: Any,
     ):
-        """`hands_off` is the text this child leaves at `/workspace/handoff/executor-prompt.md`."""
+        """`hands_off` is the text left at `/workspace/handoff/executor-prompt.md`; `refused` is its log verdict."""
         super().__init__(logs_dir, model_name, **kwargs)
-        self.label, self.hands_off = label, hands_off
-        self.calls: list[tuple[str, str | None]] = []
+        self.label, self.hands_off, self.refused = label, hands_off, refused
+        self.calls: list[tuple[str, Any]] = []
 
     @staticmethod
     def name() -> str:
@@ -46,10 +47,21 @@ class StubChild(BaseAgent):
         """Record the call and leave the instruction, and any hand-off, in the container."""
         self.calls.append(("run", instruction))
         script = f"mkdir -p {OUT} {HANDOFF} && printf %s {shlex.quote(instruction)} > {OUT}/{self.label}.instruction"
+        script += f" && {{ printenv WHO > {OUT}/{self.label}.who || true; }}"  # the env this child ran under
         if self.hands_off is not None:
             script += f" && printf %s {shlex.quote(self.hands_off)} > {HANDOFF}/executor-prompt.md"
-        await environment.exec(command=script)
+        result = await environment.exec(command=script)
+        if result.return_code:
+            raise RuntimeError(f"stub child could not write: {result.stderr}")
 
     def populate_context_post_run(self, context: Any) -> None:
         """Record that the router asked this child to fill the context."""
         self.calls.append(("populate", None))
+
+    async def set_web_tools_disabled(self, disabled: bool, environment: Any) -> None:
+        """Record the rollout's network policy."""
+        self.calls.append(("web_tools", disabled))
+
+    def refused_in_logs(self) -> bool:
+        """Say what the test told this stub its logs hold."""
+        return self.refused
