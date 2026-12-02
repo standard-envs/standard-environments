@@ -356,6 +356,99 @@ async def test_reimporting_a_recovered_result_keeps_metered_agent_spend(
     assert (replayed.cost_usd, replayed.cost_measurement_source) == (0.25, source)
 
 
+@pytest.mark.parametrize(
+    ("latest_spend", "expected"), [(None, 0.0), (0.0, 0.0), (0.50, 0.50)]
+)
+async def test_recovery_keeps_a_gateway_zero_when_harbor_reports_zero(
+    monkeypatch: pytest.MonkeyPatch, latest_spend: float | None, expected: float
+) -> None:
+    """Harbor's zero leaves a measured zero intact without measured trial cost."""
+    job_id = uuid4()
+    source = CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+    previous = SimpleNamespace(
+        cost_usd=0.0,
+        cost_measurement_source=source,
+        judge_cost_usd=None,
+        has_ingested_result=False,
+        reported_cost=None,
+        gateway_cost=None,
+    )
+    submission = SimpleNamespace(
+        source_agent_job_id=None,
+        environment="local",
+        harbor_job_config={},
+        submitted_at=datetime(2026, 12, 2, tzinfo=UTC),
+    )
+    retained_trial = (
+        {"total_trajectories": 1, "observed_trajectories": 1},
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+
+    @asynccontextmanager
+    async def savepoint() -> AsyncIterator[None]:
+        """Wrap the mocked trial ingest."""
+        yield
+
+    def recorded_job() -> SimpleNamespace:
+        """Return the exact currency values sent by the preceding upsert."""
+        upsert = (
+            session.execute.await_args_list[1]
+            .args[0]
+            .compile(dialect=postgresql.dialect())
+        )
+        return SimpleNamespace(
+            cost_usd=upsert.params["cost_usd"],
+            cost_measurement_source=upsert.params["cost_measurement_source"],
+        )
+
+    session: Any = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[submission, None]),
+        begin_nested=savepoint,
+        flush=AsyncMock(),
+        execute=AsyncMock(
+            side_effect=[
+                Mock(one_or_none=Mock(return_value=previous)),
+                None,
+                Mock(tuples=Mock(return_value=[])),
+                Mock(one_or_none=Mock(return_value=None)),
+                Mock(all=Mock(return_value=[])),
+                Mock(all=Mock(return_value=[retained_trial])),
+                Mock(one=Mock(side_effect=recorded_job)),
+                None,
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        results, "_receipt_replay_outcome", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr(results, "prelock_trial_identities", AsyncMock())
+    monkeypatch.setattr(results, "_agent_route_of", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        results, "ingest_trial_result", AsyncMock(return_value=(0, False))
+    )
+    monkeypatch.setattr(results, "record_trial_serving_providers", AsyncMock())
+    monkeypatch.setattr(results, "notify_leaderboard_pages", AsyncMock())
+
+    summary = await results.ingest_job_result(
+        session,
+        job_id,
+        {"n_total_trials": 1, "stats": {"cost_usd": 0.0}},
+        _trial_candidates=[
+            results._TrialCandidate({"id": str(uuid4())}, results._TrialEvidence())
+        ],
+        gateway_usage=_usage(2, latest_spend) if latest_spend is not None else None,
+    )
+
+    assert summary.n_trials == 1
+    written = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    assert written.params["cost_usd"] == expected
+    assert written.params["cost_measurement_source"] is source
+
+
 _PARTIAL_TRIAL_SUMMARY = {
     "total_trajectories": 1,
     "observed_trajectories": 1,

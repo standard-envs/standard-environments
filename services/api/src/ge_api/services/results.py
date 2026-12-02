@@ -1420,7 +1420,11 @@ async def ingest_job_result(
     reported_cost = atif_number(values, "cost_usd")
     # Review note: positive Harbor cost can be real even after a metered zero.
     # Retained projection checks for copied estimates using trial evidence.
-    if (
+    keep_metered_zero = (
+        previous_cost == reported_cost == 0
+        and previous_source is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+    )
+    if keep_metered_zero or (
         previous_cost is not None
         and previous_cost > 0
         and (reported_cost is None or reported_cost < previous_cost)

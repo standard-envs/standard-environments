@@ -5844,6 +5844,21 @@ class JobService:
         if claimed is None:
             return PollOutcome(job_id=job_id, status=RunStatus.RUNNING, error=error)
         if cause is not None and is_schema_programming_error(cause):
+            if missing_result_usage is not None and any(
+                usage is not None and usage.requests > 0
+                for usage in missing_result_usage
+            ):
+                try:
+                    async with session.begin_nested():
+                        await record_job_spend_without_result(
+                            session, job_id, *missing_result_usage
+                        )
+                except sa.exc.SQLAlchemyError as exc:
+                    logger.warning(
+                        "gateway spend write failed on schema restart for %s: %s",
+                        job_id,
+                        type(exc).__name__,
+                    )
             claimed.terminalization_attempts += 1
             claimed.last_error = error
             await session.commit()

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
 from judge_gateway_stubs import KeyMinter, _job, _launchable, _route, _service
 from sqlalchemy.dialects import postgresql
 
@@ -440,6 +443,81 @@ async def test_a_failed_terminal_retry_commits_spend_before_cleanup(
     service._ack_terminal.assert_awaited_once_with(
         session, job, status=RunStatus.FAILED
     )
+
+
+@pytest.mark.parametrize(
+    "spend_write_fails", [False, True], ids=["saved", "schema-error"]
+)
+async def test_schema_restart_attempts_sampled_spend_before_restarting(
+    monkeypatch: pytest.MonkeyPatch, spend_write_fails: bool
+) -> None:
+    """A failed spend write rolls back its savepoint while restart still proceeds."""
+    job_id = uuid4()
+    judge_id = role_route_id(job_id, JUDGE_ROLE)
+    gateway = Meter({f"token-{job_id}": 0.25, f"token-{judge_id}": 0.07})
+    route = _route(gateway, job_id, judge_token_id=f"token-{judge_id}")
+    service, job, session, handle = _terminal_case(
+        gateway, route, status=RunStatus.SUCCEEDED
+    )
+    service._retry_after_terminal_error = (
+        JobService._retry_after_terminal_error.__get__(service)
+    )
+    service._sessionmaker = object()
+    service._reconcile_model_usage.side_effect = sa.exc.ProgrammingError(
+        "write model usage", {}, RuntimeError("schema error")
+    )
+    events: list[str] = []
+
+    @asynccontextmanager
+    async def savepoint() -> AsyncIterator[None]:
+        """Record whether the attempted spend write commits its savepoint."""
+        events.append("savepoint")
+        try:
+            yield
+        except sa.exc.SQLAlchemyError:
+            events.append("rollback spend")
+            raise
+        else:
+            events.append("keep spend")
+
+    async def execute(statement: Any) -> None:
+        """Check both metered amounts at the SQL bind, then simulate a schema fault."""
+        values = statement.compile(dialect=postgresql.dialect()).params
+        assert values["job_id"] == job_id
+        assert values["cost_usd"] == 0.25
+        assert values["judge_cost_usd"] == 0.07
+        events.append("write spend")
+        if spend_write_fails:
+            raise sa.exc.ProgrammingError(
+                "write spend", {}, RuntimeError("schema error")
+            )
+
+    session.begin_nested = savepoint
+    session.execute.side_effect = execute
+    session.rollback.side_effect = lambda: events.append("rollback ingest")
+    service._relock_owned.side_effect = lambda *_: events.append("relock") or job
+    session.commit.side_effect = lambda: events.append("commit failure marker")
+    check_schema = AsyncMock(side_effect=lambda _: events.append("check schema"))
+    monkeypatch.setattr(worker_service, "assert_database_schema_current", check_schema)
+    monkeypatch.setattr(worker_service, "ingest_job_result", AsyncMock())
+    monkeypatch.setattr(worker_service, "record_job_serving_providers", AsyncMock())
+
+    with pytest.raises(worker_service.WorkerRestartRequired):
+        await service._finish_terminal(session, job, handle, handle)
+
+    assert events == [
+        "rollback ingest",
+        "relock",
+        "savepoint",
+        "write spend",
+        "rollback spend" if spend_write_fails else "keep spend",
+        "commit failure marker",
+        "check schema",
+    ]
+    service._relock_owned.assert_awaited_once_with(session, job_id, job.workflow_run_id)
+    check_schema.assert_awaited_once_with(service._sessionmaker)
+    assert job.terminalization_attempts == 1
+    service._cleanup_and_ack_terminal.assert_not_awaited()
 
 
 async def test_terminal_commit_rechecks_result_when_acknowledgement_is_lost(
