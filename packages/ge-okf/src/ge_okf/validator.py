@@ -76,8 +76,9 @@ _REPOSITORY_LOCATION_VARS = frozenset(
 )
 # A checkout's core.fsmonitor command would otherwise run during git calls.
 _GIT_SAFE_CONFIG = ("-c", "core.fsmonitor=false")
-# A reference that starts with a URI scheme names something outside the repository.
-_URI_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
+# A reference that starts with a scheme names something outside the repository;
+# a local path whose first segment has a colon needs a ./ prefix (schema, coverage).
+_URI_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 
 
 def _git_env() -> dict[str, str]:

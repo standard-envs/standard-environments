@@ -1402,6 +1402,36 @@ def test_lnk007_skips_a_uri_resource_that_a_rule_would_match(tmp_path, monkeypat
     assert _lnk007(report) == []
 
 
+def test_lnk007_skips_a_file_uri_with_a_scheme_but_no_slashes(tmp_path, monkeypatch):
+    """A file: URI has a scheme without //, so it names nothing in the repository."""
+    monkeypatch.setattr(
+        validator_module,
+        "_git_ignored_paths",
+        lambda root, paths: {path for path in paths if path.endswith(".parquet")},
+    )
+    okf_dir = _concept(tmp_path, 'resource: "file:/data.parquet"\n')
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert _lnk007(report) == []
+
+
+def test_lnk007_judges_a_local_path_whose_first_segment_has_a_colon(
+    tmp_path, monkeypatch
+):
+    """A ./ prefix keeps a local path with a colon in its first segment judged."""
+    monkeypatch.setattr(
+        validator_module,
+        "_git_ignored_paths",
+        lambda root, paths: {path for path in paths if path.endswith(".parquet")},
+    )
+    okf_dir = _concept(tmp_path, 'resource: "./notes:x.parquet"\n')
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert len(_lnk007(report)) == 1
+
+
 def test_lnk007_judges_a_link_through_a_symlink_at_its_real_location(
     tmp_path, monkeypatch
 ):
