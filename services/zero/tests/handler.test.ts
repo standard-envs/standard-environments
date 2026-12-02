@@ -64,7 +64,7 @@ test('a token that is expired, under another secret, for another audience or mal
     ['another audience', signedToken({aud: 'ge-blog-draft'})], ['no subject', signedToken({sub: ''})], ['not a token', 'scoped-token']] as const) {
     let reads = 0;
     const response = await handleRequest(request('runs.list', {}, token),
-      {secret: SECRET, held: async () => {reads++; return KEYS;}});
+      {secret: SECRET, held: /** Count the list read and answer for the verified account. */ async () => {reads++; return {keys: KEYS, role: 'contributor'};}});
     assert.equal(response.status, 401, route);
     assert.deepEqual(await response.json(), {error: 'Unauthorized'});
     assert.equal(reads, 0, route);
@@ -73,7 +73,7 @@ test('a token that is expired, under another secret, for another audience or mal
 
 test('the account read is the token\'s subject, and an account whose stored list is empty is refused', async () => {
   const read: string[] = [];
-  const held = /** Record the account asked for; only `ACCOUNT` holds keys. */ async (userId: string) => {read.push(userId); return userId === ACCOUNT ? KEYS : [];};
+  const held = /** Record the account asked for; only `ACCOUNT` holds keys. */ async (userId: string) => {read.push(userId); return {keys: userId === ACCOUNT ? KEYS : [], role: 'contributor'};};
   const known = await handleRequest(request('runs.list', {}), {secret: SECRET, held});
   assert.equal(known.status, 200);
   const gone = await handleRequest(request('runs.list', {}, signedToken({sub: 'deactivated-account'})), {secret: SECRET, held});
@@ -419,6 +419,17 @@ const everyRunsQuery = [{name: 'runs.list', args: {}}, {name: 'runs.active', arg
 const everyGroupQuery = [{name: 'runGroups.reviewEvents', args: {groupId: taskId}}, {name: 'runGroups.forSource', args: {datasetId: taskId}},
   {name: 'runGroups.idsForSource', args: {customBenchmarkId: benchmarkId}}, {name: 'runGroups.ownForSource', args: {customBenchmarkId: benchmarkId}}];
 
+test('the stored role reaches the org queries, so a lab viewer gets none', /** The handler passes the role it read, not a client gate. */ async () => {
+  const {asts: [lab]} = await runsAsts([{name: 'organizations.named', args: {}}], KEYS, access(KEYS, 'lab'));
+  assert.equal(lab.table, 'orgs');
+  assert.ok(conjuncts(lab.where).some(/** The impossible name condition the denied query adds. */ condition =>
+    condition.left?.name === 'name' && condition.right?.value === ''), 'a lab viewer must get the empty org query');
+  const {asts: [member]} = await runsAsts([{name: 'organizations.named', args: {}}], KEYS, access(KEYS, 'contributor'));
+  assert.equal(member.table, 'orgs');
+  assert.ok(conjuncts(member.where).some(/** The viewer's own membership EXISTS. */ condition =>
+    condition.type === 'correlatedSubquery' && condition.related?.subquery.table === 'org_members'), 'a contributor must get the membership query');
+});
+
 /** The stored list is the whole grant: no runs query opens a row by anything else. */
 test('a runs query is open to the viewer\'s stored keys and nothing else', async () => {
   const keys = ['audience:public', `user:${ACCOUNT}`, `bench:${benchmarkId}`];
@@ -440,16 +451,18 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'campaigns.get', args: {campaignId: taskId}}, {name: 'campaigns.viewport', args: {campaignIds: [taskId, deniedId]}},
     {name: 'campaigns.tasks', args: {campaignId: taskId}}, {name: 'campaigns.comparison', args: {campaignId: taskId}},
     {name: 'people.names', args: {userIds: [ACCOUNT]}},
+    {name: 'organizations.named', args: {}}, {name: 'organizations.github', args: {}}, {name: 'githubOrganizations.own', args: {}},
     {name: 'customBenchmarks.get', args: {benchmarkId}}, {name: 'customBenchmarks.community', args: {}}];
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
   // The own list opens by the viewer's own key alone, which no share moves; the viewer's counter,
-  // profile, keys and repositories, and the account names, open by no key.
-  const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'repoSources.own', 'people.names'];
+  // profile, keys, repositories, account names and organizations, open by no key.
+  const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'repoSources.own', 'people.names',
+    'organizations.named', 'organizations.github', 'githubOrganizations.own'];
   const expected = /** The keys each query opens to while the stored list is *held*. */ (held: string[]) =>
     asked.map(query => noKeys.includes(query.name) ? [] : [query.name === 'runGroups.ownForSource' ? [`user:${ACCOUNT}`] : held]);
   const kept = ['audience:public', `user:${ACCOUNT}`];
   let stored = [...kept, `bench:${benchmarkId}`];
-  const viewer = {secret: SECRET, held: /** The list as it is stored when a transform reads it. */ async () => stored};
+  const viewer = {secret: SECRET, held: /** The list as it is stored when a transform reads it. */ async () => ({keys: stored, role: 'contributor'})};
   const opened = /** The keys each keyed query opens its rows to, in one transform. */ async () =>
     (await runsAsts(asked, undefined, viewer)).asts.map(ast => keyTests(ast, 'IN').map(condition => keyTest(condition)!.right?.value));
   assert.deepEqual(await opened(), expected(stored));

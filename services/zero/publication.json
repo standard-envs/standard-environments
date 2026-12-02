@@ -6,7 +6,8 @@
       "table": "users",
       "columns": [
         "user_id",
-        "permissions"
+        "permissions",
+        "role"
       ]
     }
   ],
@@ -232,6 +233,16 @@
       ]
     },
     {
+      "table": "github_installation_grants",
+      "columns": [
+        "account_login",
+        "account_type",
+        "installation_id",
+        "user_id",
+        "verified_at"
+      ]
+    },
+    {
       "table": "job_submissions",
       "columns": [
         "finished_at",
@@ -241,6 +252,23 @@
         "status",
         "submitted_at",
         "task_id"
+      ]
+    },
+    {
+      "table": "org_members",
+      "columns": [
+        "org",
+        "role",
+        "user_id"
+      ]
+    },
+    {
+      "table": "orgs",
+      "columns": [
+        "display_name",
+        "github_installation_id",
+        "github_login",
+        "name"
       ]
     },
     {

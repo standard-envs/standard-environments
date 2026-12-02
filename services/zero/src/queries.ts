@@ -1,5 +1,6 @@
 import {defineQueries, defineQuery, type Query} from '@rocicorp/zero';
 import {z} from 'zod';
+import {isAdminRole} from './benchmark-flags.ts';
 import {zql, type Schema, type SyncContext} from './schema.ts';
 
 const taskId = z.object({taskId: z.uuid()});
@@ -87,6 +88,25 @@ const campaignViewportArgs = z.object({campaignIds: z.array(z.uuid()).min(1).max
 const benchmarkArgs = z.object({benchmarkId: lowerUuid}).strict();
 /** The viewer's own row takes no argument: the account is the token's, never one a client names. */
 const viewerArgs = z.strictObject({});
+/** How long a GitHub App grant proves org membership; `GITHUB_MEMBERSHIP_LIFETIME` in `services/api/src/ge_api/services/orgs.py` is the API's authority. */
+export const GITHUB_MEMBERSHIP_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** Whether the viewer may read org lists, as `GET /orgs` requires Contributor; the browser's local context carries no role, so the server decides. */
+function mayReadOrganizations(ctx?: SyncContext): boolean | undefined {
+  if (!ctx?.role) return undefined;
+  return ctx.role === 'contributor' || isAdminRole(ctx.role);
+}
+
+/** One org as Settings lists it: named members and the fresh Organization grants on its installation. */
+function withOrgMembers(rows: Query<'orgs', Schema>) {
+  return rows
+    .related('members', /** Every named member, owners first as REST orders them. */ members =>
+      members.related('user').orderBy('role', 'desc').orderBy('userId', 'asc'))
+    .related('githubGrants', /** Only fresh Organization grants, the org's GitHub-only members. */ grants =>
+      grants.where('accountType', 'Organization')
+        .where('verifiedAt', '>', Date.now() - GITHUB_MEMBERSHIP_MS)
+        .related('user').orderBy('userId', 'asc'));
+}
 // Review finding (send an oversized id set to REST before asking Zero), shown invalid: that is the same maximum by another route;
 // only about 7,000 account ids fill zero-cache's 256 KiB transform body, and no incident calls for it (Code rule 12).
 /** The account ids a page shows: the identity provider's text, with no maximum, as no incident asks for one (Code rule 12). */
@@ -104,7 +124,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'jobs.viewport': jobViewportArgs,
   'runGroups.reviewEvents': groupArgs, 'runGroups.forSource': groupListArgs, 'runGroups.idsForSource': groupListArgs,
   'runGroups.ownForSource': groupListArgs, 'tasks.display': taskId, 'trials.display': trialDisplayArgs, 'viewer.generation': viewerArgs,
-  'viewer.profile': viewerArgs, 'apiKeys.own': viewerArgs, 'repoSources.own': viewerArgs,
+  'viewer.profile': viewerArgs, 'apiKeys.own': viewerArgs, 'repoSources.own': viewerArgs, 'organizations.named': viewerArgs, 'organizations.github': viewerArgs, 'githubOrganizations.own': viewerArgs,
   'analyzeBoards.parts': boardArgs, 'leaderboards.page': leaderboardPageArgs, 'leaderboards.datasetPage': datasetPageArgs,
   'leaderboards.modelPage': modelPageArgs, 'leaderboards.datasetModelPage': modelPageArgs, 'leaderboards.evidence': evidenceArgs,
   'campaigns.get': campaignArgs, 'campaigns.viewport': campaignViewportArgs, 'campaigns.tasks': campaignArgs, 'campaigns.comparison': campaignArgs, 'people.names': personNamesArgs,
@@ -391,6 +411,31 @@ export const queries = defineQueries({
         .whereExists('benchmark', /** The linked benchmark is not archived; an archived one frees its set. */
           benchmark => benchmark.where('archivedAt', 'IS', null))
         .orderBy('manifestPath', 'asc'))),
+  },
+  organizations: {
+    // Orgs the viewer is a named member of, with every member and the fresh GitHub members of each.
+    named: defineQuery(viewerArgs, /** Orgs with a named membership row for the viewer. */ ({ctx}) => mayReadOrganizations(ctx) === false
+      ? zql.orgs.where('name', '=', '')
+      : withOrgMembers(zql.orgs
+        .whereExists('members', /** The one named row that makes the viewer a member. */ member => member.where('userId', ctx.userId)))
+        .orderBy('name', 'asc')),
+    // Orgs linked to a fresh Organization grant the viewer holds (membership through GitHub alone).
+    github: defineQuery(viewerArgs, /** Orgs linked to a fresh Organization grant the viewer holds. */ ({ctx}) => mayReadOrganizations(ctx) === false
+      ? zql.orgs.where('name', '=', '')
+      : withOrgMembers(zql.orgs
+        .whereExists('githubGrants', /** The viewer's own fresh Organization grant on this org's installation. */ grant => grant
+          .where('userId', ctx.userId).where('accountType', 'Organization')
+          .where('verifiedAt', '>', Date.now() - GITHUB_MEMBERSHIP_MS)))
+        .orderBy('name', 'asc')),
+  },
+  githubOrganizations: {
+    // The Organization logins the viewer's fresh grants name, for the Create org buttons.
+    own: defineQuery(viewerArgs, /** The viewer's own fresh Organization grants. */ ({ctx}) => mayReadOrganizations(ctx) === false
+      ? zql.githubInstallationGrants.where('userId', '=', '')
+      : zql.githubInstallationGrants
+        .where('userId', ctx.userId).where('accountType', 'Organization')
+        .where('verifiedAt', '>', Date.now() - GITHUB_MEMBERSHIP_MS)
+        .orderBy('accountLogin', 'asc')),
   },
   people: {
     // Review finding (rename `scrubOwners` to `users` for this read), left as is: the name predates it (`viewer.generation` reads a

@@ -80,7 +80,12 @@ not shown the commit until its one-shot deadline. An unmatched write then reads 
 the replica shows that commit or a later answer for the same row supersedes it; a matched
 write clears its override. An open Keys list removes each key at its `expires_at` with
 one one-shot wait at the nearest future deadline, re-armed when the rows change
-(2026-12-02, STA-214). The key
+(2026-12-02, STA-214). Since 2026-12-02 (STA-218) Organizations reads the same
+way: `organizations.named` and `organizations.github` return the viewer's orgs with their named members and
+fresh GitHub grants from the published `orgs`, `org_members` and `github_installation_grants` columns, and
+`githubOrganizations.own` returns the logins an org may link; the viewer's own email comes from the verified
+session, the grant's 30-day freshness is a one-shot local deadline, and the reads require the stored role the
+REST route does (contributor, dev or admin). The key
 and repository tables publish named columns only, the key row's salt and hash never
 among them, and the repository link follows its source through `repoBenchmarks`; a link
 whose benchmark is archived is not read, as REST's live-benchmark join drops it, and the

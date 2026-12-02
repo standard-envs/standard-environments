@@ -16,9 +16,9 @@ export function signedToken(claims: Record<string, unknown> = {}, secret = SECRE
 }
 export const TOKEN = signedToken();
 
-/** A viewer whose token verifies under `SECRET` and whose stored list is *keys*. */
-export function access(keys: string[] = KEYS): Access {
-  return {secret: SECRET, held: async () => keys};
+/** A viewer whose token verifies under `SECRET` and whose stored list is *keys*, with *role*. */
+export function access(keys: string[] = KEYS, role = 'contributor'): Access {
+  return {secret: SECRET, held: /** The stored list and role this viewer holds. */ async () => ({keys, role})};
 }
 
 /** The handler for a viewer holding `KEYS`, or the *viewer* given. */

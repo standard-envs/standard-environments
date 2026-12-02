@@ -107,8 +107,15 @@ test('the owner account tables publish only the columns the browser reads, and n
 });
 
 // Review finding (docstrings sit inline before the callbacks), shown invalid: Code rule 2 asks a docstring of every function, an inline callback included.
-test('accounts replicate their id, name, role and two counters, and the permission list stays a server read', /** Pin the accounts allowlist: of a profile only the display name and role reach a browser, never email or the permission list. */ () => {
+test('accounts replicate their id, name, role and two counters, and the permission list and role stay a server read', /** Pin the accounts allowlist: of a profile only the display name and role reach a browser, never email or the permission list; the query server reads the stored list and role. */ () => {
   const columns = committed.tables.find(/** Locate the accounts table. */ (entry: {table: string}) => entry.table === 'users')?.columns;
   assert.deepEqual(columns, ['display_name', 'display_scrub_generation', 'permissions_generation', 'role', 'user_id']);
-  assert.deepEqual(committed.server_reads, [{table: 'users', columns: ['user_id', 'permissions']}]);
+  assert.deepEqual(committed.server_reads, [{table: 'users', columns: ['user_id', 'permissions', 'role']}]);
+});
+
+test('org tables publish their display columns, and grants only non-secret columns', /** Pin the org allowlist. */ () => {
+  const columns = /** One table's published columns. */ (name: string) => committed.tables.find(/** The table of that name. */ (entry: {table: string}) => entry.table === name)?.columns;
+  assert.deepEqual(columns('orgs'), ['display_name', 'github_installation_id', 'github_login', 'name']);
+  assert.deepEqual(columns('org_members'), ['org', 'role', 'user_id']);
+  assert.deepEqual(columns('github_installation_grants'), ['account_login', 'account_type', 'installation_id', 'user_id', 'verified_at']);
 });

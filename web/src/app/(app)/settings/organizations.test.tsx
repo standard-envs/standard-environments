@@ -145,11 +145,15 @@ describe("Organizations", () => {
 
   it("creates and links an org from a connected GitHub organization", async () => {
     const created = org({ name: "acme-inc", display_name: "Acme-Inc" });
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(response({ orgs: [], github_organizations: ["Acme-Inc"] }))
-      .mockResolvedValueOnce(response(created, 201))
-      .mockResolvedValue(response({ orgs: [{ ...created, github_login: "Acme-Inc" }], github_organizations: ["Acme-Inc"] }));
+    let claimed = false;
+    const fetchMock = vi.fn(/** Answer the create, the link and the list reads. */ async (_url: string, init?: RequestInit) => {
+      if (init?.method === "POST") { claimed = true; return response(created, 201); }
+      if (init?.method === "PUT") return response({ ...created, github_login: "Acme-Inc" });
+      return response({
+        orgs: claimed ? [{ ...created, github_login: "Acme-Inc" }] : [],
+        github_organizations: ["Acme-Inc"],
+      });
+    });
     vi.stubGlobal("fetch", fetchMock);
     const user = userEvent.setup();
     mount();

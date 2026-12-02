@@ -30,6 +30,22 @@ const repoSources = table('repoSources').from('repo_sources').columns({
   fullName: string().from('full_name'), defaultBranch: string().from('default_branch'),
   manifestPath: string().from('manifest_path'), createdAt: number().from('created_at'),
 }).primaryKey('sourceId');
+// One org a task identity's `org` names; only the columns the Settings page shows.
+const orgs = table('orgs').from('orgs').columns({
+  name: string(), displayName: string().from('display_name').optional(),
+  githubLogin: string().from('github_login').optional(),
+  githubInstallationId: number().from('github_installation_id').optional(),
+}).primaryKey('name');
+// One named member of an org; GitHub-only members come from the grant rows instead.
+const orgMembers = table('orgMembers').from('org_members').columns({
+  org: string(), userId: string().from('user_id'), role: string(),
+}).primaryKey('org', 'userId');
+// One user's GitHub App grant; a linked org's installation makes its fresh rows members.
+const githubInstallationGrants = table('githubInstallationGrants').from('github_installation_grants').columns({
+  userId: string().from('user_id'), installationId: number().from('installation_id'),
+  accountLogin: string().from('account_login'), accountType: string().from('account_type'),
+  verifiedAt: number().from('verified_at'),
+}).primaryKey('userId', 'installationId');
 // The benchmark each eval set of a connected repository keeps.
 const repoBenchmarks = table('repoBenchmarks').from('repo_benchmarks').columns({
   benchmarkId: string().from('benchmark_id'), sourceId: string().from('source_id'),
@@ -244,6 +260,16 @@ const repoSourcesRelations = relationships(repoSources, /** A repository's links
 const repoBenchmarkRelations = relationships(repoBenchmarks, /** A link names the benchmark whose archive state frees or keeps its set. */ ({one}) => ({
   benchmark: one({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarks}),
 }));
+const orgRelations = relationships(orgs, /** An org's named members and the GitHub grants on its linked installation. */ ({many}) => ({
+  members: many({sourceField: ['name'], destField: ['org'], destSchema: orgMembers}),
+  githubGrants: many({sourceField: ['githubInstallationId'], destField: ['installationId'], destSchema: githubInstallationGrants}),
+}));
+const orgMemberRelations = relationships(orgMembers, /** A named member's published account name and role. */ ({one}) => ({
+  user: one({sourceField: ['userId'], destField: ['userId'], destSchema: scrubOwners}),
+}));
+const githubInstallationGrantRelations = relationships(githubInstallationGrants, /** A grant holder's published account name and role. */ ({one}) => ({
+  user: one({sourceField: ['userId'], destField: ['userId'], destSchema: scrubOwners}),
+}));
 const customBenchmarkRelations = relationships(customBenchmarks, /** A custom benchmark's read keys and header metadata links. */ ({many, one}) => ({
   keys: many({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarkKeys}),
   viewerShare: many({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarkShares}),
@@ -252,11 +278,11 @@ const customBenchmarkRelations = relationships(customBenchmarks, /** A custom be
   behindForks: one({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarkBehindForks}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, accountProfile, apiKeys, repoSources, repoBenchmarks, customBenchmarks, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
-  relationships: [taskDisplayRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, repoBenchmarkRelations, customBenchmarkRelations]});
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, accountProfile, apiKeys, repoSources, orgs, orgMembers, githubInstallationGrants, repoBenchmarks, customBenchmarks, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
+  relationships: [taskDisplayRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, repoBenchmarkRelations, customBenchmarkRelations]});
 export type Schema = typeof schema;
 /** `keys` is the viewer's stored permission list (`users.permissions`); a client evaluating a query has none. */
-export type SyncContext = {userId: string; keys?: string[]};
+export type SyncContext = {userId: string; keys?: string[]; role?: string};
 export const zql = createBuilder(schema);
 
 declare module '@rocicorp/zero' {
