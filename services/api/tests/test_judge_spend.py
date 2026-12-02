@@ -335,6 +335,7 @@ async def test_reimporting_a_recovered_result_keeps_metered_agent_spend(
             has_ingested_result=Job(harbor_payload=payload).has_ingested_result,
             reported_cost=payload["stats"]["cost_usd"],
             gateway_cost=payload.get(results.GATEWAY_USAGE_KEY, {}).get("spend_usd"),
+            partial_trial_cost=False,
         )
 
     recovered = await ingest(
@@ -345,6 +346,7 @@ async def test_reimporting_a_recovered_result_keeps_metered_agent_spend(
             has_ingested_result=False,
             reported_cost=None,
             gateway_cost=None,
+            partial_trial_cost=False,
         )
     )
     assert recovered.has_ingested_result
@@ -357,25 +359,48 @@ async def test_reimporting_a_recovered_result_keeps_metered_agent_spend(
 
 
 @pytest.mark.parametrize(
-    ("latest_spend", "trial_cost", "expected"),
-    [(None, None, 0.0), (0.0, None, 0.0), (0.50, None, 0.50), (None, 0.75, 0.75)],
+    (
+        "expected_trials",
+        "reported_cost",
+        "latest_spend",
+        "trial_costs",
+        "previous_subtotal",
+        "expected",
+    ),
+    [
+        (1, 0.0, None, (None,), None, 0.0),
+        (1, 0.0, 0.0, (None,), None, 0.0),
+        (1, 0.0, 0.50, (None,), None, 0.50),
+        (1, 0.0, None, (0.75,), None, 0.75),
+        (2, 0.0, None, (0.75,), None, 0.75),
+        (2, None, None, (0.75,), None, 0.75),
+        (2, 0.0, None, (None,), None, 0.0),
+        (2, 0.30, None, (None,), None, 0.30),
+        (2, None, None, (0.75, 0.50), 0.75, 1.25),
+        (3, 0.0, None, (0.75, 0.50), 0.75, 1.25),
+    ],
 )
-async def test_recovery_keeps_measured_cost_when_harbor_reports_zero(
+async def test_recovery_can_replace_an_earlier_metered_zero(
     monkeypatch: pytest.MonkeyPatch,
+    expected_trials: int,
+    reported_cost: float | None,
     latest_spend: float | None,
-    trial_cost: float | None,
+    trial_costs: tuple[float | None, ...],
+    previous_subtotal: float | None,
     expected: float,
 ) -> None:
-    """Harbor's zero leaves the prior meter or a measured ATIF trial cost intact."""
+    """Recovery keeps metered zero until a gateway, trial or Harbor reports spend."""
     job_id = uuid4()
     source = CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+    trial_source = CostMeasurementSource.ATIF_FINAL_METRICS
     previous = SimpleNamespace(
-        cost_usd=0.0,
-        cost_measurement_source=source,
+        cost_usd=previous_subtotal or 0.0,
+        cost_measurement_source=trial_source if previous_subtotal else source,
         judge_cost_usd=None,
-        has_ingested_result=False,
-        reported_cost=None,
+        has_ingested_result=previous_subtotal is not None,
+        reported_cost=0.0 if previous_subtotal else None,
         gateway_cost=None,
+        partial_trial_cost=previous_subtotal is not None,
     )
     submission = SimpleNamespace(
         source_agent_job_id=None,
@@ -383,13 +408,22 @@ async def test_recovery_keeps_measured_cost_when_harbor_reports_zero(
         harbor_job_config={},
         submitted_at=datetime(2026, 12, 2, tzinfo=UTC),
     )
-    trial_source = (
-        CostMeasurementSource.ATIF_FINAL_METRICS if trial_cost is not None else None
-    )
-    trial_metrics = {"total_trajectories": 1, "observed_trajectories": 1}
-    if trial_cost is not None:
-        trial_metrics.update(known_cost_usd=trial_cost, cost_usd_covered_trajectories=1)
-    retained_trial = (trial_metrics, None, None, None, trial_cost, trial_source)
+    retained_trials = []
+    for cost in trial_costs:
+        metrics = {"total_trajectories": 1, "observed_trajectories": 1}
+        if cost is not None:
+            metrics.update(known_cost_usd=cost, cost_usd_covered_trajectories=1)
+        retained_trials.append(
+            (
+                metrics,
+                None,
+                None,
+                None,
+                cost,
+                trial_source if cost is not None else None,
+            )
+        )
+    complete = len(retained_trials) == expected_trials
 
     @asynccontextmanager
     async def savepoint() -> AsyncIterator[None]:
@@ -419,8 +453,14 @@ async def test_recovery_keeps_measured_cost_when_harbor_reports_zero(
                 Mock(tuples=Mock(return_value=[])),
                 Mock(one_or_none=Mock(return_value=None)),
                 Mock(all=Mock(return_value=[])),
-                Mock(all=Mock(return_value=[retained_trial])),
-                Mock(one=Mock(side_effect=recorded_job)),
+                Mock(
+                    all=Mock(
+                        return_value=retained_trials
+                        if complete
+                        else [(row[0], row[4], row[5]) for row in retained_trials]
+                    )
+                ),
+                *([Mock(one=Mock(side_effect=recorded_job))] if complete else []),
                 None,
             ]
         ),
@@ -436,20 +476,42 @@ async def test_recovery_keeps_measured_cost_when_harbor_reports_zero(
     monkeypatch.setattr(results, "record_trial_serving_providers", AsyncMock())
     monkeypatch.setattr(results, "notify_leaderboard_pages", AsyncMock())
 
+    stats = {"cost_usd": reported_cost} if reported_cost is not None else {}
     summary = await results.ingest_job_result(
         session,
         job_id,
-        {"n_total_trials": 1, "stats": {"cost_usd": 0.0}},
+        {"n_total_trials": expected_trials, "stats": stats},
         _trial_candidates=[
             results._TrialCandidate({"id": str(uuid4())}, results._TrialEvidence())
+            for _ in retained_trials
         ],
         gateway_usage=_usage(2, latest_spend) if latest_spend is not None else None,
     )
 
-    assert summary.n_trials == 1
-    written = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    assert summary.n_trials == len(retained_trials)
+    written = next(
+        call.args[0].compile(dialect=postgresql.dialect())
+        for call in reversed(session.execute.await_args_list)
+        if isinstance(call.args[0], (sa.Insert, sa.Update))
+        and call.args[0].table.name == "jobs"
+    )
     assert written.params["cost_usd"] == expected
-    assert written.params["cost_measurement_source"] is (trial_source or source)
+    if reported_cost:
+        expected_source = CostMeasurementSource.HARBOR_CONTEXT
+    else:
+        expected_source = trial_source if any(trial_costs) else source
+    assert written.params["cost_measurement_source"] is expected_source
+    if not complete and expected_source is trial_source:
+        (partial,) = [
+            value
+            for value in written.params.values()
+            if isinstance(value, dict) and RETAINED_METRICS_KEY in value
+        ]
+        assert partial[retained_job_metrics.PARTIAL_TRIAL_COST_KEY] is True
+        retained = partial[RETAINED_METRICS_KEY]
+        assert retained["known_cost_usd"] == expected
+        assert retained["missing_trajectory_inventory"] is True
+        assert "recorded_cost_scope" not in retained
 
 
 _PARTIAL_TRIAL_SUMMARY = {
@@ -567,6 +629,7 @@ async def test_partial_recovery_keeps_newer_metered_agent_spend(
         has_ingested_result=False,
         reported_cost=None,
         gateway_cost=None,
+        partial_trial_cost=False,
     )
     submission = SimpleNamespace(
         source_agent_job_id=None,
@@ -644,38 +707,6 @@ async def test_partial_recovery_keeps_newer_metered_agent_spend(
         assert retained == []
     else:
         session.scalars.assert_not_awaited()
-
-
-async def test_partial_harbor_zero_checks_persisted_trial_costs() -> None:
-    """A partial recovery preserves zero only without a positive persisted trial."""
-    job_id = uuid4()
-    session: Any = SimpleNamespace(execute=AsyncMock())
-    source = CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
-    await retained_job_metrics.project_retained_job_metrics(
-        session,
-        job_id,
-        n_trials=1,
-        expected_trials=2,
-        n_unreadable=1,
-        quarantined=[],
-        trial_candidates=[],
-        reported_cost=0.0,
-        previous_cost=0.0,
-        previous_reported_cost=None,
-        previous_gateway_cost=0.0,
-        previous_source=source,
-        gateway_usage=None,
-        harbor_replay_costs={},
-    )
-
-    session.execute.assert_awaited_once()
-    written = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
-    sql = " ".join(str(written).split())
-    assert "NOT (EXISTS (SELECT * FROM trials WHERE trials.job_id = jobs.job_id" in sql
-    assert "trials.cost_usd >" in sql
-    assert written.params["cost_usd_1"] == 0
-    assert written.params["cost_usd"] == 0.0
-    assert written.params["cost_measurement_source"] is source
 
 
 async def test_a_protected_replay_raises_the_judge_spend_but_never_lowers_it(

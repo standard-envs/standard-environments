@@ -264,6 +264,7 @@ async def _upserted(
         has_ingested_result=True,
         reported_cost=None,
         gateway_cost=None,
+        partial_trial_cost=False,
     )
     session = SimpleNamespace(
         scalar=AsyncMock(return_value=SimpleNamespace()),

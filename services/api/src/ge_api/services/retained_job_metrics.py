@@ -28,6 +28,8 @@ from ge_core.ports.gateway_route import GatewayUsage
 if TYPE_CHECKING:
     from ge_api.services.results import _TrialCandidate
 
+PARTIAL_TRIAL_COST_KEY = "_ge_partial_trial_cost"
+
 
 def _token_cost_totals(
     trial_result: dict[str, Any],
@@ -175,6 +177,28 @@ def summed_cost_source(
     return CostMeasurementSource.HARBOR_CONTEXT
 
 
+def _partial_trial_cost_values(
+    rows: Sequence[tuple[Any, float | None, CostMeasurementSource | None]],
+    expected_trials: int,
+) -> dict[str, Any]:
+    """Record a measured subtotal while keeping the job's coverage partial."""
+    measured = [(cost, source) for _, cost, source in rows if cost is not None]
+    subtotal = metric_sum([cost for cost, _ in measured])
+    if subtotal is None or subtotal <= 0:
+        return {}
+    keys: dict[str, Any] = {PARTIAL_TRIAL_COST_KEY: True}
+    summary = combine_trial_summaries([row[0] for row in rows], expected_trials)
+    if summary is not None:
+        summary.pop("recorded_cost_scope", None)
+        summary["known_cost_usd"] = subtotal
+        keys[RETAINED_METRICS_KEY] = summary
+    return {
+        "cost_usd": subtotal,
+        "cost_measurement_source": summed_cost_source(source for _, source in measured),
+        "harbor_payload": patched(Job.harbor_payload, keys),
+    }
+
+
 async def project_retained_job_metrics(
     session: AsyncSession,
     job_id: UUID,
@@ -194,12 +218,14 @@ async def project_retained_job_metrics(
     previous_source: CostMeasurementSource | None,
     gateway_usage: GatewayUsage | None,
     harbor_replay_costs: Mapping[UUID, tuple[float, bool] | None],
+    previous_partial_trial_cost: bool = False,
 ) -> None:
     """Reconcile retained Job projections while preserving recorded currency."""
     previous_metered_zero = (
         previous_cost == 0
         and previous_source is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
     )
+    reconcile_metered_zero = previous_metered_zero or previous_partial_trial_cost
     gateway_cost = (
         atif_number({"cost": gateway_usage.spend_usd}, "cost")
         if gateway_usage is not None
@@ -313,6 +339,7 @@ async def project_retained_job_metrics(
                         if previous_cost is not None
                         and (previous_cost > 0 or previous_metered_zero)
                         and not previous_partial_copy
+                        and not previous_partial_trial_cost
                         else None
                     )
                 if copied_estimate and reported_cost is not None:
@@ -321,6 +348,7 @@ async def project_retained_job_metrics(
                         previous_cost
                         if previous_cost is not None
                         and (previous_cost > 0 or previous_metered_zero)
+                        and not previous_partial_trial_cost
                         and (
                             # A metered row supplies the same stored float twice.
                             # Legacy rows need an exact match to gateway payload spend.
@@ -352,14 +380,14 @@ async def project_retained_job_metrics(
                 ):
                     recorded_cost = gateway_cost
                     recorded_source = CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
-                if previous_metered_zero and (
+                if reconcile_metered_zero and (
                     recorded_cost is None or recorded_cost == 0
                 ):
                     positive_trial_cost = any(
                         row[4] is not None and row[4] > 0 for row in retained_trials
                     )
                     recorded_cost = None if positive_trial_cost else 0.0
-                    recorded_source = previous_source
+                    recorded_source = CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
                 if recorded_cost is not None and (
                     recorded_cost > 0
                     or (
@@ -396,6 +424,13 @@ async def project_retained_job_metrics(
                 ):
                     aggregate_values["cost_usd"] = recorded_cost
                     aggregate_values["cost_measurement_source"] = recorded_source
+                if reconcile_metered_zero and aggregate_values["cost_usd"] is None:
+                    aggregate_values.update(
+                        _partial_trial_cost_values(
+                            [(row[0], row[4], row[5]) for row in retained_trials],
+                            expected_trials,
+                        )
+                    )
                 await session.execute(
                     sa.update(Job)
                     .where(Job.job_id == job_id)
@@ -408,7 +443,10 @@ async def project_retained_job_metrics(
     # `_merge_gateway_usage`) because LiteLLM logs what it charged on them; answered
     # requests (`_successful_gateway_requests`) decide only the run outcome.
     if (
-        previous_source is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+        (
+            previous_source is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+            or previous_partial_trial_cost
+        )
         and previous_cost is not None
         and (reported_cost is None or reported_cost <= previous_cost)
         and gateway_usage is not None
@@ -441,15 +479,24 @@ async def project_retained_job_metrics(
         await session.execute(
             sa.update(Job).where(Job.job_id == job_id).values(**values)
         )
-    elif previous_metered_zero and reported_cost == 0:
-        has_positive_trial_cost = sa.exists().where(
-            Trial.job_id == Job.job_id, Trial.cost_usd > 0
-        )
-        await session.execute(
-            sa.update(Job)
-            .where(Job.job_id == job_id, ~has_positive_trial_cost)
-            .values(
-                cost_usd=0.0,
-                cost_measurement_source=CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT,
+    elif reconcile_metered_zero and (reported_cost is None or reported_cost == 0):
+        rows = (
+            await session.execute(
+                sa.select(
+                    Trial.harbor_payload[RETAINED_METRICS_KEY],
+                    Trial.cost_usd,
+                    Trial.cost_measurement_source,
+                ).where(Trial.job_id == job_id)
             )
+        ).all()
+        values = _partial_trial_cost_values(
+            [(summary, cost, source) for summary, cost, source in rows], expected_trials
+        )
+        if not values:
+            values = {
+                "cost_usd": 0.0,
+                "cost_measurement_source": CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT,
+            }
+        await session.execute(
+            sa.update(Job).where(Job.job_id == job_id).values(**values)
         )

@@ -1623,7 +1623,10 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   Re-importing a recovered result uses that source to keep the metered amount
   when Harbor repeats an equal estimated amount. A measured zero stays recorded
   when Harbor reports zero or no cost and recovery writes no positive measured
-  trial cost. A positive trial total or a later positive meter reading takes precedence.
+  trial cost. A positive Harbor total or a later positive meter reading takes precedence.
+  When Harbor still reports zero or no cost, a partial recovery records the measured
+  trial subtotal and its source for retry accounting. The payload marks that subtotal
+  as provisional so a later recovery can replace it as more trial results arrive.
   A CheaperInference judge's calls therefore count against the ceiling on every lane,
   since the worker's terminal ingest records them; only a shared-key judge on a job with
   no recorded cost source stays out. `judge_cost_usd` also records a

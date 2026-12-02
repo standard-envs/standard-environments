@@ -33,3 +33,10 @@
   status: pass
   method: "Read recovery and retry accounting against ingest_job_result, copied_harness_estimate_cost, and persisted trial evaluation in project_retained_job_metrics."
   details: "Positive measured trial totals take precedence over saved gateway zero, and confirmed copied estimates preserve gateway attribution within the existing tolerance."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-02T14:54:43.810636Z"
+  kind: reread
+  status: pass
+  method: "Read the recovery accounting and run-cost passages against ingest_job_result and retained Job projection."
+  details: "A recovery with no positive job receipt records the measured trial subtotal after gateway zero. Subtotal provenance lets later recovery recompute it, and retained coverage stays partial."
