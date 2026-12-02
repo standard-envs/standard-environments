@@ -642,7 +642,7 @@ async def run_phase(
         measured.verifier_timeouts = verifier_timeouts(harbor_job)
         # Review finding shown invalid: counted in every phase like verifier_timeouts
         # (`verifier_timeouts` has its own callers), so each trial's result.json is
-        # read twice at phase end, once per counter, and the files are small.
+        # read three times at phase end, once per counter, and the files are small.
         measured.trials, measured.trials_without_agent_output = agent_output_counts(
             harbor_job
         )

@@ -240,9 +240,8 @@ def artifact_manifests[P: TaskPath](trial_dir: P) -> dict[str, P]:
 def collection_failed(trial_dir: TaskPath) -> bool:
     """True when Harbor's regrade would refuse a unit's artifacts: its manifest is
     missing or unreadable, or a copy's latest row (by service and source) failed."""
-    # Review finding shown invalid: rows without `provenance` still count, because
-    # Harbor's regrade reads every row whatever its provenance, so dropping them
-    # would no longer predict the refusal; the user pays either way.
+    # Rows without `provenance` still count: Harbor's regrade reads every row whatever
+    # its provenance, so dropping them would no longer predict the refusal.
     for unit in recorded_units(trial_dir).values():
         try:
             rows = json.loads((unit / "artifacts" / "manifest.json").read_bytes())
