@@ -306,7 +306,6 @@ def test_aggregate_rejects_failed_prerequisite(dependency):
             {"api-1", "api-2", "api-3", "core", "tools"},
             True,
         ),
-        (["cli/src/ge_cli/main.py"], {"api-1", "api-2", "api-3", "tools"}, False),
         # A doc's code blocks are read by the temp-folder guard in cli/tests.
         (["README.md"], {"tools"}, False),
         ([".gitignore"], set(), False),
@@ -318,11 +317,65 @@ def test_pr_selects_only_owned_surfaces(paths, surfaces, web):
     assert selected["web"] == web
     assert selected["python"] == bool(surfaces)
     assert ("lint-web" in selected["lint_targets"]) == web
-    if paths == ["cli/src/ge_cli/main.py"]:
-        # ge-okf's CLI tests import ge_cli, so they run beside the CLI suite.
-        rows = selected["matrix"]["include"]
-        tools = next(row for row in rows if row["surface"] == "tools")["paths"]
-        assert tools == "packages/ge-okf cli"
+
+
+@pytest.mark.parametrize(
+    ("okf_reader", "tools_paths"),
+    [(False, "cli"), (True, "packages/ge-okf cli")],
+)
+def test_cli_source_selects_exactly_the_surfaces_of_chosen_readers(
+    monkeypatch, okf_reader, tools_paths
+):
+    """A ge-okf test contributes its surface only when the map chooses it."""
+    path = "cli/src/ge_cli/main.py"
+    readers = {
+        "cli/tests/test_ci_gate.py": "linked",
+        "services/api/tests/test_cli.py": "linked",
+    }
+    if okf_reader:
+        readers["packages/ge-okf/tests/test_cli.py"] = "linked"
+    picked = run_touched_tests.surface_map.Picked(
+        run_touched_tests.surface_map.NO_MAP, [], {path: readers}, 0, 0.0
+    )
+    monkeypatch.setattr(run_touched_tests.surface_map, "pick", lambda *_args: picked)
+    monkeypatch.setattr(run_touched_tests, "_shared_guard_readers", lambda _path: [])
+    monkeypatch.setattr(run_touched_tests, "_tree_owners", lambda _path: [])
+    monkeypatch.setattr(run_touched_tests, "_suites_naming", lambda _path: [])
+    monkeypatch.setattr(run_touched_tests, "launchers_starting", lambda _path: [])
+    monkeypatch.setattr(run_touched_tests, "_module_present", lambda *_args: True)
+    monkeypatch.setattr(run_touched_tests, "_pytest_plugin_importers", lambda _tree: {})
+
+    selected = plan([path])
+    assert selected == {
+        "matrix": {
+            "include": [
+                {
+                    "surface": "api-1",
+                    "paths": "services/api",
+                    "shard": 0,
+                    "shard_count": 3,
+                },
+                {
+                    "surface": "api-2",
+                    "paths": "services/api",
+                    "shard": 1,
+                    "shard_count": 3,
+                },
+                {
+                    "surface": "api-3",
+                    "paths": "services/api",
+                    "shard": 2,
+                    "shard_count": 3,
+                },
+                {"surface": "tools", "paths": tools_paths},
+            ]
+        },
+        "python": True,
+        "web": False,
+        "lint_targets": "contracts lint-py type-py",
+        "mode": "touched PR surfaces",
+        "unmapped": [],
+    }
 
 
 def test_shared_python_configuration_selects_its_readers_but_not_web():

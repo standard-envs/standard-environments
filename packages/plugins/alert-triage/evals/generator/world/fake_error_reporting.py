@@ -26,9 +26,9 @@ RFC3339 = re.compile(
 )
 
 
-def _instant(stamp: str) -> tuple[datetime, Decimal]:
+def _instant(stamp: object) -> tuple[datetime, Decimal]:
     """An RFC 3339 time as a sort key: its whole second, then its exact fraction. Seconds 00-59 only."""
-    found = RFC3339.fullmatch(stamp.upper())
+    found = RFC3339.fullmatch(stamp.upper()) if isinstance(stamp, str) else None
     if found is None:
         raise ValueError(f"eventTime is not an RFC 3339 time with seconds 00-59: {stamp!r}")
     return datetime.fromisoformat(found["second"] + found["zone"]), Decimal(f"0.{found['fraction'] or '0'}")
