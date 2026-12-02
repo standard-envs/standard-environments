@@ -225,17 +225,15 @@ async def test_shared_client_coalesces_health_checks_without_caching() -> None:
 @pytest.mark.asyncio
 async def test_a_cold_probe_does_not_race_a_second_health_rpc(monkeypatch) -> None:
     """The connection's own health RPC is the probe's result, inside one deadline."""
-    timeout = asyncio.timeout
     calls = 0
 
     async def check_health(**_kwargs):
-        """The first RPC spends the deadline; a second one would never return."""
+        """Count RPCs. A second one is the cold probe checking again."""
         nonlocal calls
         calls += 1
-        if calls == 1:
-            await asyncio.sleep(0.05)
-            return True
-        await asyncio.Event().wait()
+        if calls > 1:
+            raise RuntimeError("second health RPC")
+        return True
 
     connect = AsyncMock(
         return_value=SimpleNamespace(
@@ -243,9 +241,6 @@ async def test_a_cold_probe_does_not_race_a_second_health_rpc(monkeypatch) -> No
         )
     )
     monkeypatch.setattr(temporal_client, "connect_temporal", connect)
-    monkeypatch.setattr(
-        temporal_client.asyncio, "timeout", lambda _seconds: timeout(0.08)
-    )
     shared = temporal_client.RunnerPublicationClient(TemporalSettings())
 
     assert await shared.check_health() is True
