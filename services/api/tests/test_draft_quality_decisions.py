@@ -201,25 +201,29 @@ async def test_a_check_needs_exactly_one_of_task_or_revision() -> None:
 
 async def test_an_existing_check_returns_its_job_without_a_second_one() -> None:
     """The same oracle queues one check; a repeat returns that job."""
-    existing = _check()
+    oracle = _oracle()
+    existing = _check(predecessor_oracle_job_id=oracle.job_id)
     job = _job(job_id=existing.job_id)
+    session = _Reads(scalar=existing, gets={(JobSubmission, existing.job_id): job})
     result = await enqueue_draft_quality_check(
-        _session(scalar=existing, gets={(JobSubmission, existing.job_id): job}),
-        _oracle(),
+        _session_of(session),
+        oracle,
         _job(),
         meter=_meter(allow=1.25),
     )
     assert result.created is False
     assert result.job.job_id == existing.job_id
+    assert session.added == []
 
 
 async def test_an_existing_check_without_its_job_is_refused() -> None:
     """A check row whose job is gone is not treated as a new queue."""
-    existing = _check()
+    oracle = _oracle()
+    existing = _check(predecessor_oracle_job_id=oracle.job_id)
     with pytest.raises(GateRunRefused, match="lost its durable job"):
         await enqueue_draft_quality_check(
             _session(scalar=existing),
-            _oracle(),
+            oracle,
             _job(),
             meter=_meter(allow=1.25),
         )
@@ -256,9 +260,9 @@ async def test_a_check_uses_the_runs_quality_credential_ahead_of_the_jobs() -> N
     assert result.job.credentials[0].credential_id == quality_id
 
 
-# Review note: _session builds a throwaway fake and _session_of wraps one the
-# test still holds, so the built check row stays readable. These are not two
-# registries of the same fact (Code rule 3).
+# Review note: the review asked to fold _session and _session_of. _session
+# builds a throwaway fake and _session_of wraps one the test still holds, so
+# the built row stays readable. These are not two registries (Code rule 3).
 def _session_of(session: _Reads) -> AsyncSession:
     """Expose one read fake as the session type."""
     return cast(AsyncSession, session)
@@ -872,9 +876,9 @@ async def test_a_reward_set_other_than_reward_and_quality_is_refused() -> None:
         )
 
 
-# Review note: an errored reward stores a null value (trial_rewards.outcome_shape),
-# so value != 1.0 already refuses it. A status other than scored or errored is
-# not a row production writes, so it cannot pin the status clause on its own.
+# Review note: Gitar asked for status pending so the status clause is pinned.
+# An errored reward stores a null value (trial_rewards.outcome_shape), so
+# value != 1.0 already refuses it, and pending is not a stored status.
 async def test_an_unscored_structural_reward_is_refused() -> None:
     """The structural reward has to be a scored 1.0."""
     quality = _check(wrapper_digest=DIGEST)

@@ -267,7 +267,13 @@ def test_a_hidden_sibling_does_not_emit_a_fallback_choice() -> None:
     hidden = _row(
         status=RunStatus.FAILED,
         run_id=visible["run_id"],
+        created_at=visible["created_at"],
         job_id=visible["job_id"],
+        task_id=visible["task_id"],
+        task_org=visible["task_org"],
+        task_name=visible["task_name"],
+        task_version=visible["task_version"],
+        job_task_digest=visible["job_task_digest"],
         trial_visible=False,
         job_config=visible["job_config"],
     )
