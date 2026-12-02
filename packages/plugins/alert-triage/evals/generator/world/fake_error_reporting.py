@@ -17,9 +17,12 @@ from exchange import Answer, Call, Log, google_refusal
 PATH = re.compile(r"/v1beta1/(?:projects/([^/]+)/(groupStats|events)|(projects/[^/]+/groups/[^/]+))")
 #: The only field a status update may change; every other field is held to the GET's bytes.
 RESOLVED = "RESOLVED"
-#: An RFC 3339 time: its whole second, its fraction at any length, and its zone.
+#: An RFC 3339 time in ASCII digits: its whole second, its fraction at any length, and its zone.
+#: The offset is bounded to hours 00-23 and minutes 00-59, since fromisoformat normalizes +05:75.
 RFC3339 = re.compile(
-    r"(?P<second>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(?P<fraction>\d+))?(?P<zone>Z|[+-]\d{2}:\d{2})"
+    r"(?P<second>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(?P<fraction>\d+))?"
+    r"(?P<zone>Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)",
+    re.ASCII,
 )
 
 

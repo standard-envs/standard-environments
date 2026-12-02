@@ -230,7 +230,14 @@ def test_first_and_last_seen_compare_instants_across_offsets(wired):
 
 @pytest.mark.parametrize(
     "stamp",
-    ["2026-11-05T19:30:60Z", "2026-11-05 19:30:00Z", "2026-11-05T19:30:00", "2026-11-05T19:30:00١Z"],
+    [
+        "2026-11-05T19:30:60Z",
+        "2026-11-05 19:30:00Z",
+        "2026-11-05T19:30:00",
+        "2026-11-05T19:30:00١Z",
+        "2026-11-05T19:30:00.١Z",
+        "2026-11-05T19:30:00+05:75",
+    ],
 )
 def test_a_seeded_event_time_that_is_not_rfc3339_fails_when_the_fake_is_built(tmp_path, stamp):
     """A bad seed is refused when the fake is built, not as a failed request later."""
