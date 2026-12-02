@@ -165,6 +165,19 @@ class UserCredential(Base):
     #: The day the owner read `stated_balance`; Check usage subtracts spend after it.
     stated_balance_on: Mapped[date | None] = mapped_column(sa.Date)
 
+    #: Private input generation captured before a Check usage provider request.
+    usage_version: Mapped[UUID] = mapped_column(
+        sa.Uuid, nullable=False, server_default=sa.text("gen_random_uuid()")
+    )
+    #: Legacy writers have no version; their check must begin after the last edit.
+    usage_changed_at: Mapped[datetime] = mapped_column(
+        Timestamp, nullable=False, server_default=sa.func.clock_timestamp()
+    )
+    #: Safe replica answer, cleared by the same transaction that changes its inputs.
+    vault_usage: Mapped[dict | None] = mapped_column(JSONB)
+    #: Exact decimal and calendar date, preserved through JSON for the replica.
+    vault_stated_balance: Mapped[dict[str, str] | None] = mapped_column(JSONB)
+
     @property
     def is_live(self) -> bool:
         return self.revoked_at is None
@@ -182,6 +195,8 @@ class StoredCredentialUsage(Base):
     )
     #: The credential's fingerprint when read; a replaced secret hides the read.
     fingerprint: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: Private version of the credential whose allowance this check measured.
+    usage_version: Mapped[UUID | None] = mapped_column(sa.Uuid)
     status: Mapped[str] = mapped_column(sa.Text, nullable=False)
     detail: Mapped[str] = mapped_column(sa.Text, nullable=False)
     windows: Mapped[list[dict[str, object]]] = mapped_column(

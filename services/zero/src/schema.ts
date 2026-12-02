@@ -23,6 +23,19 @@ const apiKeys = table('apiKeys').from('api_keys').columns({
   createdAt: number().from('created_at'), lastUsedAt: number().from('last_used_at').optional(),
   expiresAt: number().from('expires_at').optional(), revokedAt: number().from('revoked_at').optional(),
 }).primaryKey('prefix');
+// Owner-visible metadata and prepared allowance only; private guards and vault references are never replicated.
+const userCredentials = table('userCredentials').from('user_credentials').columns({
+  credentialId: string().from('credential_id'), userId: string().from('user_id'), provider: string(), kind: string(), label: string(), hint: string(),
+  isDefault: boolean().from('is_default'), createdAt: number().from('created_at'), lastUsedAt: number().from('last_used_at').optional(),
+  expiresAt: number().from('expires_at').optional(), revokedAt: number().from('revoked_at').optional(),
+  displayHealth: string().from('display_health').optional(), displayUnusableReason: string().from('display_unusable_reason').optional(),
+  adminCredentialId: string().from('admin_credential_id').optional(), vaultStatedBalance: json().from('vault_stated_balance').optional(),
+  vaultUsage: json().from('vault_usage').optional(),
+}).primaryKey('credentialId');
+// One deployment's registry-derived options and display facts, containing only public format and setting values.
+const credentialVaultOptions = table('credentialVaultOptions').from('credential_vault_options').columns({
+  id: string(), options: json(), displayFacts: json().from('display_facts'),
+}).primaryKey('id');
 // One repository its owner connected through the GitHub App; its eval-set links follow it.
 const repoSources = table('repoSources').from('repo_sources').columns({
   sourceId: string().from('source_id'), ownerId: string().from('owner_id'),
@@ -284,7 +297,7 @@ const customBenchmarkRelations = relationships(customBenchmarks, /** A custom be
   behindForks: one({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarkBehindForks}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, accountProfile, apiKeys, repoSources, orgs, orgMembers, githubInstallationGrants, datasets, repoBenchmarks, customBenchmarks, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, accountProfile, apiKeys, userCredentials, credentialVaultOptions, repoSources, orgs, orgMembers, githubInstallationGrants, datasets, repoBenchmarks, customBenchmarks, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
   relationships: [taskDisplayRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, repoBenchmarkRelations, customBenchmarkRelations]});
 export type Schema = typeof schema;
 /** `keys` is the viewer's stored permission list (`users.permissions`); a client evaluating a query has none. */

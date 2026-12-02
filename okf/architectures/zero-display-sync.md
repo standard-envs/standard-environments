@@ -96,6 +96,16 @@ trades one `read_fallback` line per read and reason when it answers from REST in
 the Repositories page's per-source manifest and import reads are GitHub-backed and
 stay REST (`okf/architectures/repo-sources.md`).
 
+Settings Credentials, Plugins, run setup and the benchmark run launcher read the
+owner's live credentials through `vault.credentials` (STA-223). The server takes
+the owner from the verified Zero token. Named columns expose credential metadata,
+stored health and reason, entered balance and the current safe usage answer.
+Fingerprints, usage versions, display generations and secret references remain
+in PostgreSQL. `vault.options` reads the deployment's option list and display
+facts from one row built by the API from the same settings and registries as
+REST. The credential, options and usage GETs stay available when Zero cannot
+answer. Endpoint and roster reads stay on their existing REST paths.
+
 Model-group leaderboards read their setup's stored page as Standard's group pages are
 read (2026-11-02): `leaderboards.modelPage({settingsId})` over `modelLeaderboardPages`
 (`analyze_model_stats`) for a benchmark, `leaderboards.datasetModelPage({settingsId})`

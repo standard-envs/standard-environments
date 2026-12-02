@@ -1,0 +1,72 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-223"
+  at: "2026-12-02T09:07:36.418477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the linked notes on doc live subjects and seeded guide maintenance. Searched the note links, the docs and docs_drafts subjects, and the guide seed references against the diff. This change adds one Credentials guide paragraph and updates the Vault browser read path. Doc notification, target binding and import behavior were outside the read; the rest of the notes was not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-223"
+  at: "2026-12-02T09:07:36.418477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the linked notes on doc live subjects and seeded guide maintenance. Searched the note links, the docs and docs_drafts subjects, and the guide seed references against the diff. This change adds one Credentials guide paragraph and updates the Vault browser read path. Doc notification, target binding and import behavior were outside the read; the rest of the notes was not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-223"
+  at: "2026-12-02T09:07:38.715833Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the Zero and live-events links, credential selection sections and dataset schema references. Checked the scoped Vault query and browser resource changes against those hits. Campaign, comparison, run outcome and dataset publication logic was outside the change and the notes were not otherwise re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-223"
+  at: "2026-12-02T09:07:38.715833Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the Zero and live-events links, credential selection sections and dataset schema references. Checked the scoped Vault query and browser resource changes against those hits. Campaign, comparison, run outcome and dataset publication logic was outside the change and the notes were not otherwise re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-223"
+  at: "2026-12-02T09:07:38.715833Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the Zero and live-events links, credential selection sections and dataset schema references. Checked the scoped Vault query and browser resource changes against those hits. Campaign, comparison, run outcome and dataset publication logic was outside the change and the notes were not otherwise re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-223"
+  at: "2026-12-02T09:07:38.715833Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the Zero and live-events links, credential selection sections and dataset schema references. Checked the scoped Vault query and browser resource changes against those hits. Campaign, comparison, run outcome and dataset publication logic was outside the change and the notes were not otherwise re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-223"
+  at: "2026-12-02T09:07:38.715833Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the Zero and live-events links, credential selection sections and dataset schema references. Checked the scoped Vault query and browser resource changes against those hits. Campaign, comparison, run outcome and dataset publication logic was outside the change and the notes were not otherwise re-read."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/sta-223"
+  at: "2026-12-02T09:07:40.446942Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the shared Settings router, API table registry, endpoint useVault handlers, and credential-options references. Compared their surrounding sections with the Vault options and usage diff. The provider choices retain the Settings registry source. API key issuance, incident response, Task QA, runner admission and endpoint behavior were outside this review and the rest of the notes was not re-read."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/sta-223"
+  at: "2026-12-02T09:07:40.446942Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the shared Settings router, API table registry, endpoint useVault handlers, and credential-options references. Compared their surrounding sections with the Vault options and usage diff. The provider choices retain the Settings registry source. API key issuance, incident response, Task QA, runner admission and endpoint behavior were outside this review and the rest of the notes was not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-223"
+  at: "2026-12-02T09:07:40.446942Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the shared Settings router, API table registry, endpoint useVault handlers, and credential-options references. Compared their surrounding sections with the Vault options and usage diff. The provider choices retain the Settings registry source. API key issuance, incident response, Task QA, runner admission and endpoint behavior were outside this review and the rest of the notes was not re-read."
+- note: "okf/runbooks/incident-response.md"
+  by: "codex/sta-223"
+  at: "2026-12-02T09:07:40.446942Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the shared Settings router, API table registry, endpoint useVault handlers, and credential-options references. Compared their surrounding sections with the Vault options and usage diff. The provider choices retain the Settings registry source. API key issuance, incident response, Task QA, runner admission and endpoint behavior were outside this review and the rest of the notes was not re-read."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/sta-223"
+  at: "2026-12-02T09:07:40.446942Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the shared Settings router, API table registry, endpoint useVault handlers, and credential-options references. Compared their surrounding sections with the Vault options and usage diff. The provider choices retain the Settings registry source. API key issuance, incident response, Task QA, runner admission and endpoint behavior were outside this review and the rest of the notes was not re-read."

@@ -151,12 +151,12 @@ export interface Credential {
   /** The user's own name for it. Two keys from one provider are otherwise
    *  indistinguishable in a list. */
   readonly label: string;
-  /** Salted digest. Identity, not material. */
-  readonly fingerprint: string;
+  /** Salted digest on the REST metadata response only. */
+  readonly fingerprint?: string;
   /** `sk-ant-…4f2a`, or `auth.json` for a blob with no useful prefix. */
   readonly hint: string;
   readonly credentialSource: CredentialSource;
-  /** The server's six-state read, recomputed on every request. Separate from
+  /** The server's six-state display answer. Separate from
    *  `usable` because `expiring_soon` is runnable *and* worth saying. */
   readonly health: CredentialHealth;
   /** False when revoked, expired, or of a provider/kind pair with no verified

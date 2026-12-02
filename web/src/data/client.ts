@@ -1769,14 +1769,14 @@ export async function setGroundTruth(
  * path the browser is on.
  */
 export function credentialFromWire(
-  wire: z.infer<typeof credentialWireSchema>,
+  wire: Omit<z.infer<typeof credentialWireSchema>, "fingerprint"> & { fingerprint?: string },
 ): Credential {
   return {
     id: wire.credential_id,
     provider: wire.provider,
     kind: wire.kind,
     label: wire.label,
-    fingerprint: wire.fingerprint,
+    ...(wire.fingerprint ? { fingerprint: wire.fingerprint } : {}),
     hint: wire.hint,
     credentialSource: wire.credential_source,
     health: wire.health,
@@ -1843,6 +1843,11 @@ const credentialOptionWireSchema = z
     taskSecretEnv: task_secret_env,
   }));
 
+/** Convert the same credential option payload on the REST and replica paths. */
+export function credentialOptionsFromWire(payload: unknown): readonly CredentialOption[] {
+  return z.array(credentialOptionWireSchema).parse(payload);
+}
+
 export async function fetchCredentialOptions(
   signal?: AbortSignal,
 ): Promise<readonly CredentialOption[]> {
@@ -1857,7 +1862,7 @@ export async function fetchCredentialOptions(
       response.status,
     );
   }
-  return z.array(credentialOptionWireSchema).parse(payload);
+  return credentialOptionsFromWire(payload);
 }
 
 function refuseShortSecret(secret: string): void {
@@ -2002,6 +2007,11 @@ async function credentialUsageResponse(
       response.status,
     );
   }
+  return credentialUsageFromWire(payload);
+}
+
+/** Convert stored usage answers from either REST or Zero. */
+export function credentialUsageFromWire(payload: unknown): readonly CredentialUsage[] {
   return z.array(credentialUsageWireSchema).parse(payload).map((wire) => ({
     credentialId: wire.credential_id,
     status: wire.status,

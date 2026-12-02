@@ -106,6 +106,19 @@ test('the owner account tables publish only the columns the browser reads, and n
   }
 });
 
+test('the vault publishes only owner metadata, prepared usage and deployment options', /** Pin every Vault column and keep secret-bearing source tables private. */ () => {
+  const columns = /** One table's published columns. */ (name: string) => committed.tables.find((entry: {table: string}) => entry.table === name)?.columns;
+  assert.deepEqual(columns('user_credentials'), [
+    'admin_credential_id', 'created_at', 'credential_id', 'display_health', 'display_unusable_reason', 'expires_at',
+    'hint', 'is_default', 'kind', 'label', 'last_used_at', 'provider', 'revoked_at', 'user_id', 'vault_stated_balance', 'vault_usage',
+  ]);
+  assert.deepEqual(columns('credential_vault_options'), ['display_facts', 'id', 'options']);
+  for (const name of ['user_credentials', 'credential_vault_options']) {
+    for (const column of columns(name)) assert.doesNotMatch(column, /secret|fingerprint|generation|connector|token|usage_version/);
+  }
+  for (const name of ['credential_usage_reads', 'model_endpoints', 'endpoint_models', 'relay_slots']) assert.equal(columns(name), undefined);
+});
+
 // Review finding (docstrings sit inline before the callbacks), shown invalid: Code rule 2 asks a docstring of every function, an inline callback included.
 test('accounts replicate their id, name, role and two counters, and the permission list and role stay a server read', /** Pin the accounts allowlist: of a profile only the display name and role reach a browser, never email or the permission list; the query server reads the stored list and role. */ () => {
   const columns = committed.tables.find(/** Locate the accounts table. */ (entry: {table: string}) => entry.table === 'users')?.columns;

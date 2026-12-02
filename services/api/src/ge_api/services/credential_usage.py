@@ -56,6 +56,8 @@ class CredentialUsageReport:
     fingerprint: str
     #: The entered balance the estimate used; a later balance does not inherit it.
     stated: StatedBalance | None = None
+    #: Captured before provider I/O; the database refuses a later input generation.
+    usage_version: UUID | None = None
 
 
 def usage_http_client() -> httpx.AsyncClient:
@@ -130,6 +132,7 @@ async def check_credential_usage(
     every = list(await list_credentials(session, user_id=user_id, include_revoked=True))
     credentials = [credential for credential in every if credential.revoked_at is None]
     fingerprints = {c.credential_id: c.fingerprint for c in credentials}
+    versions = {c.credential_id: c.usage_version for c in credentials}
     stated = {
         c.credential_id: StatedBalance(c.stated_balance, c.stated_balance_on)
         for c in credentials
@@ -239,6 +242,7 @@ async def check_credential_usage(
                             moment,
                             fingerprints[credential_id],
                             stated.get(credential_id),
+                            versions[credential_id],
                         )
                     secret = loaded
                 assert secret is not None
@@ -258,6 +262,7 @@ async def check_credential_usage(
             moment,
             fingerprints[credential_id],
             stated.get(credential_id),
+            versions[credential_id],
         )
 
     reports = list(await asyncio.gather(*(one(item) for item in prepared)))
@@ -361,6 +366,7 @@ async def store_usage_reports(
         {
             "credential_id": report.credential_id,
             "fingerprint": report.fingerprint,
+            "usage_version": report.usage_version,
             "status": report.read.status.value,
             "detail": report.read.detail,
             "windows": [
@@ -390,6 +396,7 @@ async def store_usage_reports(
                 column: statement.excluded[column]
                 for column in (
                     "fingerprint",
+                    "usage_version",
                     "status",
                     "detail",
                     "windows",
@@ -421,6 +428,7 @@ async def stored_usage_reports(
         .where(
             UserCredential.user_id == user_id,
             UserCredential.revoked_at.is_(None),
+            UserCredential.usage_version == StoredCredentialUsage.usage_version,
             UserCredential.fingerprint == StoredCredentialUsage.fingerprint,
             UserCredential.stated_balance.is_not_distinct_from(
                 StoredCredentialUsage.stated_balance
@@ -446,6 +454,7 @@ async def stored_usage_reports(
             row.checked_at,
             row.fingerprint,
             _stated_from(row.stated_balance, row.stated_balance_on),
+            row.usage_version,
         )
         for row in rows
     ]

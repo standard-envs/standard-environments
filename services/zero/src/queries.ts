@@ -125,6 +125,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'runGroups.reviewEvents': groupArgs, 'runGroups.forSource': groupListArgs, 'runGroups.idsForSource': groupListArgs,
   'runGroups.ownForSource': groupListArgs, 'tasks.display': taskId, 'trials.display': trialDisplayArgs, 'viewer.generation': viewerArgs,
   'viewer.profile': viewerArgs, 'apiKeys.own': viewerArgs, 'repoSources.own': viewerArgs, 'campaigns.list': viewerArgs, 'organizations.named': viewerArgs, 'organizations.github': viewerArgs, 'githubOrganizations.own': viewerArgs,
+  'vault.credentials': viewerArgs, 'vault.options': viewerArgs,
   'analyzeBoards.parts': boardArgs, 'leaderboards.page': leaderboardPageArgs, 'leaderboards.datasetPage': datasetPageArgs,
   'leaderboards.modelPage': modelPageArgs, 'leaderboards.datasetModelPage': modelPageArgs, 'leaderboards.evidence': evidenceArgs,
   'campaigns.get': campaignArgs, 'campaigns.viewport': campaignViewportArgs, 'campaigns.tasks': campaignArgs, 'campaigns.comparison': campaignArgs, 'people.names': personNamesArgs,
@@ -410,6 +411,13 @@ export const queries = defineQueries({
     // The viewer's own keys, newest first as REST lists them; the hash and salt are in no published column.
     own: defineQuery(viewerArgs, ({ctx}) => zql.apiKeys.where('userId', ctx.userId)
       .orderBy('createdAt', 'desc').orderBy('prefix', 'asc')),
+  },
+  vault: {
+    // The token's owner alone reads these live credentials and their prepared usage.
+    credentials: defineQuery(viewerArgs, ({ctx}) => zql.userCredentials.where('userId', ctx.userId).where('revokedAt', 'IS', null)
+      .orderBy('createdAt', 'desc').orderBy('credentialId', 'asc')),
+    // Authentication is required by the named-query handler before deployment options are served.
+    options: defineQuery(viewerArgs, () => zql.credentialVaultOptions.where('id', 'deployment').one()),
   },
   repoSources: {
     // The viewer's connected repositories, newest first, each with its eval-set links; no limit, since the

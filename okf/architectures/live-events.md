@@ -525,8 +525,8 @@ sends nothing; the pass's upsert always names it, so a rewrite with the same dig
 too (Postgres's `UPDATE OF` rule, read from the migration and not tested).
 
 Credential inserts, deletes and changes to displayed metadata send
-`credentials:<owner id>` at commit. The owner's open vault, agent roster and
-judge catalog re-read, and other users cannot subscribe. A legacy insert or change
+`credentials:<owner id>` at commit. The owner's Vault REST fallback, agent roster
+and judge catalog re-read, and other users cannot subscribe. A legacy insert or change
 to a health input also schedules display repair and sends the internal
 `queue:credential-display` wake at commit. Last-used-only and unchanged writes
 send neither subject.
