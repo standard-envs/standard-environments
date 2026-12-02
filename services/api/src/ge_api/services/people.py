@@ -264,6 +264,9 @@ async def store_directory_state(
     if replace_epoch is not None and state.invitation_epoch != replace_epoch:
         return
     # A fetch that started earlier does not put its list back over a later one.
+    # Review finding (page reads should take a snapshot token too), left as is:
+    # the approved condition is that only a sync that calls WorkOS issues one.
+    # A page read stays unversioned so it cannot advance snapshot_issued.
     stored = int(state.snapshot_stored or 0)
     if snapshot_token is not None and snapshot_token < stored:
         return
