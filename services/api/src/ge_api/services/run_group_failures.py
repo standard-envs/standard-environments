@@ -107,6 +107,9 @@ async def viewer_failure_trials(
 ) -> dict[UUID, UUID]:
     """`failure_trials` matched over every trial, minus any match *visible* does not
     admit; a hidden match is dropped, never replaced by a visible trial."""
+    # Review: "fold the viewer clause into the one failure query" was shown invalid:
+    # `run_list_rows` and `run_groups` read that query and match over every trial, and
+    # this read runs only for ids a match named, by primary key.
     matched = await failure_trials(session, failures)
     if not matched:
         return {}

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
+import sqlalchemy as sa
 from run_group_summary_support import _migration
 
 from ge_api.services.run_group_failures import (
@@ -216,21 +217,23 @@ class _ViewerSession:
     def __init__(self, rows: list[tuple[object, ...]], shown: list[UUID]) -> None:
         """Hold the stored attempt text and the trial ids the viewer may open."""
         self.rows, self.shown = rows, shown
+        self.viewer_reads: list[object] = []
 
     async def execute(self, statement: object) -> SimpleNamespace:
         """Answer the failure query with the stored attempt text."""
         return SimpleNamespace(tuples=lambda: self.rows)
 
     async def scalars(self, statement: object) -> list[UUID]:
-        """Answer the viewer's trial read with the ids the viewer may open."""
+        """Record the viewer's trial read; answer with the ids the viewer may open."""
+        self.viewer_reads.append(statement)
         return self.shown
 
 
 async def _runs_page_failure_id(
     monkeypatch, *, viewer_opens_failed: bool
-) -> tuple[UUID | None, UUID]:
+) -> tuple[UUID | None, UUID, _ViewerSession]:
     """`failure_trial_id` `GET /runs` gives a failed run of two trials, the second one
-    holding the failure text, and that trial's id."""
+    holding the failure text, that trial's id and the session the page read through."""
     from ge_api.routers import runs as runs_router
     from ge_api.schemas import RunRead
     from ge_api.services.run_list_reads import RunFilters
@@ -255,18 +258,36 @@ async def _runs_page_failure_id(
         SimpleNamespace(max_page_size=100),  # type: ignore[arg-type]
         RunFilters(),
     )
-    return page.items[0].failure_trial_id, failed
+    return page.items[0].failure_trial_id, failed, session
 
 
 async def test_runs_page_leaves_out_a_failure_trial_the_viewer_cannot_open(
     monkeypatch,
 ) -> None:
     """The fallback match never names a trial `_visible_failure_trial_id` withheld."""
-    named, _failed = await _runs_page_failure_id(monkeypatch, viewer_opens_failed=False)
+    named, _failed, _session = await _runs_page_failure_id(
+        monkeypatch, viewer_opens_failed=False
+    )
     assert named is None
 
 
 async def test_runs_page_names_a_failure_trial_the_viewer_can_open(monkeypatch) -> None:
     """A matched trial the viewer can open keeps its id on the page."""
-    named, failed = await _runs_page_failure_id(monkeypatch, viewer_opens_failed=True)
+    named, failed, _session = await _runs_page_failure_id(
+        monkeypatch, viewer_opens_failed=True
+    )
     assert named == failed
+
+
+async def test_runs_page_checks_the_match_under_the_viewer_clause(monkeypatch) -> None:
+    """The page's visibility read applies the clause the route builds for the viewer."""
+    from ge_api.routers import runs as runs_router
+
+    clause = sa.literal_column("viewer_clause", sa.Boolean)
+    monkeypatch.setattr(runs_router, "viewer_trial_clause", lambda _principal: clause)
+    _named, _failed, session = await _runs_page_failure_id(
+        monkeypatch, viewer_opens_failed=True
+    )
+    [read] = session.viewer_reads
+    assert "trials.trial_id IN" in str(read)
+    assert "AND viewer_clause" in str(read)
