@@ -3,12 +3,19 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+from sqlalchemy.dialects import postgresql
+
 from ge_api.cli import _ensure_user
 from ge_api.db.tables.identity import User
 from ge_api.profile_schemas import ProfileWrite
 from ge_api.routers.settings import write_gateway_calls
 from ge_api.schemas import GatewayCallsSetting
-from ge_api.services.identity import _create_identity, apply_workos_profile
+from ge_api.services.identity import (
+    _create_identity,
+    _session_revoked,
+    apply_workos_profile,
+)
 from ge_api.services.profile import save_profile
 from ge_api.services.workos_users import WorkOSUser
 from ge_core.ports.identity import Role
@@ -66,6 +73,45 @@ async def test_a_workos_name_fill_writes_the_stored_names_and_link() -> None:
         last_name="Lovelace",
         linkedin_url=LINKEDIN,
     )
+
+
+@pytest.mark.parametrize(
+    ("lookup_email", "lookup_sql"),
+    [(None, "NULL"), ("lookup@example.com", "'lookup@example.com'")],
+)
+async def test_workos_email_recovery_keeps_an_email_changed_after_lookup(
+    lookup_email: str | None, lookup_sql: str
+) -> None:
+    """Recover email on its own when the stored value still matches the lookup."""
+    session = AsyncMock()
+    result = MagicMock()
+    result.one_or_none.return_value = ("Ada", "Lovelace", LINKEDIN, False, False)
+    session.execute.return_value = result
+    profile = WorkOSUser(id="w", email="workos@example.com")
+
+    assert await apply_workos_profile(
+        session,
+        "user-1",
+        profile,
+        token_email=None,
+        lookup_email=lookup_email,
+        session_revoked=_session_revoked("oidc:x", "session-a"),
+    )
+
+    session.execute.assert_awaited_once()
+    query = session.execute.await_args.args[0].compile(
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+    )
+    sql = " ".join(str(query).split())
+    email_change = (
+        f"users.email IS NOT DISTINCT FROM {lookup_sql} "
+        "AND users.email IS DISTINCT FROM 'workos@example.com'"
+    )
+    assert (
+        f"email=CASE WHEN ({email_change}) THEN 'workos@example.com' "
+        "ELSE users.email END"
+    ) in sql
+    assert f"OR {email_change}) RETURNING" in sql
 
 
 async def test_the_record_switch_writes_its_row_before_the_commit() -> None:
