@@ -75,6 +75,8 @@ for a saved key says a gateway launch includes the token bound plus a request
 fee once for each trial when that key's catalog price has one, and that model
 calls inside a trial sit outside that bound. Its CLI route says that same fee
 is in the gateway quote for those redirected orders.
+The Automatic retries row in Run setup explains how older retries with no stored judge
+share count against the spend limit.
 Run setup's Execution section explains when GCP Batch readiness refreshes. It points
 to Recheck readiness in the launcher and workbenches after a Local Docker daemon change.
 Retry and rerun explains the same action beside the grading lane picker, both

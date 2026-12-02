@@ -351,7 +351,8 @@ agent key drops its token (`_forget_agent_token_without_judge_key`), so the rela
 both again under that lock. It saves the token in `judge_token_id` and passes the key to
 the verifier as `judge_gateway_runtime`. Ingest reads that key's logged spend, or an own-key
 judge's route key's (below), and stores it in `jobs.judge_cost_usd`, never in the agent's
-`cost_usd` (`_judge_usage`, `_judge_cost_values`). A failed read records nothing:
+`cost_usd` (`_judge_usage`, `_judge_cost_values`). The worker looks up an own-key judge
+route only when the job has a JUDGE binding and no gateway judge key. A failed read records nothing:
 a first ingest leaves it unset, a re-ingest keeps the stored value, and ingest goes on. A
 re-ingest that reads less also keeps the stored value, as `cost_usd` does. A matching
 receipt's replay keeps the agent's costs but still takes a larger judge reading
