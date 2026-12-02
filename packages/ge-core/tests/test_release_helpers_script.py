@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from retry_stub_support import write_stub_dir
 
 ROOT = Path(__file__).resolve().parents[3]
 LAST_RELEASE = ROOT / "infra" / "main-vm" / "last-release.sh"
@@ -990,20 +991,20 @@ case "$*" in *statuses*) echo success ;; *) echo "2:$NEW" ;; esac
 """
 
 
-def test_a_network_blip_on_a_lookup_is_retried_not_failed(tmp_path: Path) -> None:
+@pytest.fixture(scope="module")
+def lookup_gh_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The `sha` lookup's canned `gh`, written once for the module."""
+    return write_stub_dir(tmp_path_factory.mktemp("lookup"), "gh", CANNED_GH)
+
+
+def test_a_network_blip_on_a_lookup_is_retried_not_failed(
+    tmp_path: Path, lookup_gh_dir: Path
+) -> None:
     """Deploy 46799254696 attempt 2 died on one `error connecting to api.github.com`
     in the skip check's lookup; the lookup now reads again and answers."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    for name, body in (
-        ("gh", CANNED_GH),
-        ("sleep", "#!/usr/bin/env bash\n"),
-    ):
-        (bin_dir / name).write_text(body)
-        (bin_dir / name).chmod(0o755)
     env = {
         **os.environ,
-        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "PATH": f"{lookup_gh_dir}:{os.environ['PATH']}",
         "GITHUB_REPOSITORY": "davidbzyk/general-environments",
         "STATE": str(tmp_path),
         "NEW": NEW,
@@ -1018,39 +1019,42 @@ def test_a_network_blip_on_a_lookup_is_retried_not_failed(tmp_path: Path) -> Non
     )
 
 
-# Fails the first single-deployment read of deployment 3 on a network error, then
-# answers as the fixture's fake `gh` does.
-BLIP_ONCE_GH = """#!/usr/bin/env bash
-case " $* " in *"/deployments/3 "*)
-  if [[ ! -f "$STATE/blipped" ]]; then
-    touch "$STATE/blipped"; echo "error connecting to api.github.com" >&2; exit 1
-  fi ;;
+# A `gh` for `commit_head`: Deployment 3 is a failed attempt of $FAILED that recorded
+# $RECORDED (empty: a 404), and its first single read fails on a network error.
+CANNED_HEAD_GH = """#!/usr/bin/env bash
+case "$*" in
+  *deployments/3/statuses*) echo failure ;;
+  *deployments/3*)
+    if [[ ! -f "$STATE/blipped" ]]; then
+      touch "$STATE/blipped"; echo "error connecting to api.github.com" >&2; exit 1
+    fi
+    [[ -n "$RECORDED" ]] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    echo "$RECORDED" ;;
+  *) echo "3:$FAILED" ;;
 esac
-exec "$REAL_GH" "$@"
 """
 
 
-@pytest.mark.parametrize("recorded", [True, False])
+@pytest.fixture(scope="module")
+def head_gh_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The `commit_head` test's canned `gh`, written once for the module."""
+    return write_stub_dir(tmp_path_factory.mktemp("head"), "gh", CANNED_HEAD_GH)
+
+
+@pytest.mark.parametrize("recorded", ["head-absent", ""])
 def test_a_retried_head_read_still_reports_its_network_retry(
-    github: dict[str, str], tmp_path: Path, recorded: bool
+    tmp_path: Path, head_gh_dir: Path, recorded: str
 ) -> None:
     """`commit_head` keeps the single-deployment read's stderr in a file, so a retry
     notice never reads as a head; the notice still reaches the log when the head is
     recorded and when the read is a 404."""
-    repo = "repos/davidbzyk/general-environments"
-    if recorded:
-        payload = _payload(FAILED, "head-absent")
-        _api(tmp_path, f"{repo}/deployments/3", {"id": 3, "payload": payload})
-    blip_dir = tmp_path / "blip"
-    blip_dir.mkdir()
-    for name, body in (("gh", BLIP_ONCE_GH), ("sleep", "#!/usr/bin/env bash\n")):
-        (blip_dir / name).write_text(body)
-        (blip_dir / name).chmod(0o755)
     env = {
-        **github,
-        "PATH": f"{blip_dir}:{github['PATH']}",
-        "REAL_GH": str(tmp_path / "bin" / "gh"),
+        **os.environ,
+        "PATH": f"{head_gh_dir}:{os.environ['PATH']}",
+        "GITHUB_REPOSITORY": "davidbzyk/general-environments",
         "STATE": str(tmp_path),
+        "RECORDED": recorded,
+        "FAILED": FAILED,
     }
 
     done = _last(env, "billing-digest", FAILED)

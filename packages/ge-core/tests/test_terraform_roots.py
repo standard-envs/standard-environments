@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 import pytest
 import yaml
+from retry_stub_support import link_instant_sleep
 from test_release_helpers_script import _api, _github, _last
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -472,9 +473,7 @@ def _fake_terraform(
     when None), and fails the first *blips*[sub] calls of a subcommand as a blip."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    # A sleep that returns at once, so the retry's pauses cost nothing.
-    (bin_dir / "sleep").write_text("#!/usr/bin/env bash\n")
-    (bin_dir / "sleep").chmod(0o755)
+    link_instant_sleep(bin_dir)
     for sub, left in (blips or {}).items():
         (tmp_path / f"blip-{sub}").write_text(f"{left}\n")
     plan_codes = tmp_path / "plans"

@@ -34,8 +34,23 @@ echo result
 """
 
 
+@pytest.fixture(scope="module")
+def stubs(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """`flaky` and a `sleep` that records its argument, written once for the module
+    (a new stub script costs about 200 ms to first run on macOS)."""
+    bin_dir = tmp_path_factory.mktemp("stubs")
+    for name, body in (
+        ("flaky", FLAKY),
+        ("sleep", '#!/usr/bin/env bash\necho "$1" >> "$STATE/sleeps"\n'),
+    ):
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod((bin_dir / name).stat().st_mode | stat.S_IEXEC)
+    return bin_dir
+
+
 def _run(
     tmp_path: Path,
+    stubs: Path,
     fails: int,
     error: str,
     *flags: str,
@@ -44,18 +59,11 @@ def _run(
 ) -> tuple[subprocess.CompletedProcess[str], int, list[str]]:
     """Run `flaky` through the helper with a `sleep` that only records its argument;
     return the result, the tries `flaky` saw and the pauses asked for."""
-    bin_dir, state = tmp_path / "bin", tmp_path / "state"
-    bin_dir.mkdir(parents=True)
+    state = tmp_path / "state"
     state.mkdir()
-    for name, body in (
-        ("flaky", FLAKY),
-        ("sleep", '#!/usr/bin/env bash\necho "$1" >> "$STATE/sleeps"\n'),
-    ):
-        (bin_dir / name).write_text(body)
-        (bin_dir / name).chmod((bin_dir / name).stat().st_mode | stat.S_IEXEC)
     env = {
         **os.environ,
-        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "PATH": f"{stubs}:{os.environ['PATH']}",
         "STATE": str(state),
         "FLAKY_FAILS": str(fails),
         "FLAKY_ERROR": error,
@@ -78,10 +86,10 @@ def _run(
 
 @pytest.mark.parametrize("error", SEEN)
 def test_a_blip_seen_on_2026_12_02_is_retried_until_the_command_passes(
-    tmp_path: Path, error: str
+    tmp_path: Path, stubs: Path, error: str
 ) -> None:
     """Two blips then a pass: exit 0, one result, the pauses 2 and 4, a notice each."""
-    done, tries, sleeps = _run(tmp_path, 2, error)
+    done, tries, sleeps = _run(tmp_path, stubs, 2, error)
 
     assert done.returncode == 0, done.stderr
     assert tries == 3
@@ -95,16 +103,20 @@ def test_a_blip_seen_on_2026_12_02_is_retried_until_the_command_passes(
     "error",
     ["i/o timeout", "TLS handshake timeout", "read: connection reset by peer"],
 )
-def test_the_rest_of_the_class_is_retried_too(tmp_path: Path, error: str) -> None:
+def test_the_rest_of_the_class_is_retried_too(
+    tmp_path: Path, stubs: Path, error: str
+) -> None:
     """Timeouts and resets are the same failure as the three seen."""
-    done, tries, _ = _run(tmp_path, 1, error)
+    done, tries, _ = _run(tmp_path, stubs, 1, error)
 
     assert (done.returncode, tries) == (0, 2)
 
 
-def test_a_failure_that_names_no_network_error_ends_at_once(tmp_path: Path) -> None:
+def test_a_failure_that_names_no_network_error_ends_at_once(
+    tmp_path: Path, stubs: Path
+) -> None:
     """A 404 keeps its own exit code and is tried once, with no pause."""
-    done, tries, sleeps = _run(tmp_path, 5, "gh: HTTP 404 Not Found", code=22)
+    done, tries, sleeps = _run(tmp_path, stubs, 5, "gh: HTTP 404 Not Found", code=22)
 
     assert done.returncode == 22
     assert (tries, sleeps) == (1, [])
@@ -112,9 +124,11 @@ def test_a_failure_that_names_no_network_error_ends_at_once(tmp_path: Path) -> N
     assert "::warning" not in done.stderr
 
 
-def test_a_blip_that_never_clears_fails_after_the_last_retry(tmp_path: Path) -> None:
+def test_a_blip_that_never_clears_fails_after_the_last_retry(
+    tmp_path: Path, stubs: Path
+) -> None:
     """Three retries after the first try (pauses 2, 4, 8), then the command's code."""
-    done, tries, sleeps = _run(tmp_path, 99, SEEN[0], code=7)
+    done, tries, sleeps = _run(tmp_path, stubs, 99, SEEN[0], code=7)
 
     assert done.returncode == 7
     assert (tries, sleeps) == (4, ["2", "4", "8"])
@@ -122,23 +136,27 @@ def test_a_blip_that_never_clears_fails_after_the_last_retry(tmp_path: Path) -> 
     assert done.stdout == "partial 4\n"
 
 
-def test_a_network_error_printed_on_stdout_alone_is_not_retried(tmp_path: Path) -> None:
+def test_a_network_error_printed_on_stdout_alone_is_not_retried(
+    tmp_path: Path, stubs: Path
+) -> None:
     """Only stderr is read for the signature, so output that mentions one is data."""
-    done, tries, _ = _run(tmp_path, 1, SEEN[0], on="out")
+    done, tries, _ = _run(tmp_path, stubs, 1, SEEN[0], on="out")
 
     assert (done.returncode, tries) == (1, 1)
 
 
-def test_output_of_a_failed_try_is_dropped(tmp_path: Path) -> None:
+def test_output_of_a_failed_try_is_dropped(tmp_path: Path, stubs: Path) -> None:
     """A retried `gh --paginate` must not print its pages twice."""
-    done, _, _ = _run(tmp_path, 1, SEEN[1])
+    done, _, _ = _run(tmp_path, stubs, 1, SEEN[1])
 
     assert done.stdout == "result\n"
 
 
-def test_output_of_a_failed_try_is_shown_when_it_streams(tmp_path: Path) -> None:
+def test_output_of_a_failed_try_is_shown_when_it_streams(
+    tmp_path: Path, stubs: Path
+) -> None:
     """--stream, for terraform and buildx logs, shows every try as it runs."""
-    done, _, _ = _run(tmp_path, 1, SEEN[1], "--stream")
+    done, _, _ = _run(tmp_path, stubs, 1, SEEN[1], "--stream")
 
     assert done.stdout == "partial 1\nresult\n"
 

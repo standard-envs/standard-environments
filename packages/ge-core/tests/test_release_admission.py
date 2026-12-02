@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from retry_stub_support import write_stub_dir
 from test_deploy_workflow_script import (
     ROOT,
     WORKFLOWS,
@@ -264,26 +265,38 @@ def test_only_the_newest_build_supersedes_older_runs(
 # The first call to each endpoint fails on a network error; its retry gets the answer
 # below (a 409 for the cancel, which admission already treats as "conflicted").
 BLIPPING_GH = """#!/bin/sh
-key=$(printf '%s' "$*" | tr -c 'a-z0-9' _)
+case "$*" in
+  *git/ref/heads/main*) key=tip ;;
+  */cancel*) key=cancel ;;
+  */jobs?filter=latest*) key=jobs ;;
+  *) key=runs ;;
+esac
 echo "$key" >> "$STUBS/calls"
 if [ ! -e "$STUBS/seen_$key" ]; then
   : > "$STUBS/seen_$key"
   echo "error connecting to api.github.com" >&2
   exit 1
 fi
-case "$*" in
-  *git/ref/heads/main*) echo "$LATEST" ;;
-  */cancel*) echo "gh: Conflict (HTTP 409)" >&2; exit 1 ;;
-  */jobs?filter=latest*) echo '[{"jobs":[{"name":"build","status":"queued"}]}]' ;;
+case "$key" in
+  tip) echo "$LATEST" ;;
+  cancel) echo "gh: Conflict (HTTP 409)" >&2; exit 1 ;;
+  jobs) echo '[{"jobs":[{"name":"build","status":"queued"}]}]' ;;
   *) echo '[{"workflow_runs":[{"id":11,"display_title":"Build images '"$OLDER"'",'\
 '"status":"queued","event":"workflow_run","head_branch":"main"}]}]' ;;
 esac
 """
 
 
+@pytest.fixture(scope="module")
+def blipping_gh_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The admission blip test's `gh`, written once for the module."""
+    return write_stub_dir(tmp_path_factory.mktemp("blipping"), "gh", BLIPPING_GH)
+
+
 def test_a_network_blip_on_each_admission_call_is_retried_not_failed(
     repo: Path,
     tmp_path_factory: pytest.TempPathFactory,
+    blipping_gh_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Build admission reads main's tip, the queued runs and their jobs, then cancels
@@ -292,10 +305,7 @@ def test_a_network_blip_on_each_admission_call_is_retried_not_failed(
     older = _commit(repo, "services/a.py")
     latest = _commit(repo, "services/b.py")
     stubs = tmp_path_factory.mktemp("stubs")
-    for name, body in (("gh", BLIPPING_GH), ("sleep", "#!/bin/sh\n")):
-        (stubs / name).write_text(body)
-        (stubs / name).chmod(0o755)
-    monkeypatch.setenv("PATH", f"{stubs}:{os.environ['PATH']}")
+    monkeypatch.setenv("PATH", f"{blipping_gh_dir}:{os.environ['PATH']}")
     monkeypatch.setenv("STUBS", str(stubs))
     monkeypatch.setenv("OLDER", older)
     monkeypatch.setenv("LATEST", latest)
