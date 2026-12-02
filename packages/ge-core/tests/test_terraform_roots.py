@@ -439,6 +439,32 @@ def test_the_link_check_stops_at_the_first_link(
         assert _roots()._through_link(tmp_path, "infra/app/conf", pattern)
 
 
+@pytest.mark.parametrize("pattern", [None, "*.json", "**/*.json"])
+def test_the_link_check_runs_on_the_oldest_python_the_project_allows(
+    tmp_path: Path, pattern: str | None
+) -> None:
+    """requires-python is 3.12, whose Path.glob and rglob take no `recurse_symlinks`, so
+    each pattern kind is checked through 3.12's signatures (mypy targets 3.13)."""
+    _write(tmp_path, {"infra/app/conf/a.json": ""})
+    glob = Path.glob
+
+    def glob_312(
+        self: Path, pattern: str, *, case_sensitive: bool | None = None
+    ) -> Iterator[Path]:
+        """Path.glob as Python 3.12 declares it."""
+        return glob(self, pattern, case_sensitive=case_sensitive)
+
+    def rglob_312(
+        self: Path, pattern: str, *, case_sensitive: bool | None = None
+    ) -> Iterator[Path]:
+        """Path.rglob as Python 3.12 declares it; 3.13's own rglob calls self.glob
+        with `recurse_symlinks`, so this one goes to the real glob directly."""
+        return glob(self, f"**/{pattern}", case_sensitive=case_sensitive)
+
+    with patch.object(Path, "glob", glob_312), patch.object(Path, "rglob", rglob_312):
+        assert not _roots()._through_link(tmp_path, "infra/app/conf", pattern)
+
+
 def test_a_read_inside_a_template_is_refused(tmp_path: Path) -> None:
     """A templatefile template can call file() itself, where no `${path.module}` anchors
     the path, so `check` names each read in its interpolations and none in its text."""
