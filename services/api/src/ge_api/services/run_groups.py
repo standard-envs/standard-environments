@@ -1863,17 +1863,16 @@ async def cancel_run_group(
         session, group, cancel_unstarted_graders=group.campaign_id is None
     )
     if group.campaign_id is not None:
-        # Settle the cancellation's own jobs before taking the campaign stage; then
-        # the campaign lock waits out a join so the starter's answer is current.
-        await lock_campaigns(session, {group.campaign_id}, ending=True)
-    if group.campaign_id is not None:
-        # The group row outlives its cells, but the viewer's facts and the starter's
-        # may-end answer are rewritten by this event all the same.
         from ge_api.services.campaigns import (
             store_campaign_viewer,
             store_starter_may_end,
         )
+        from ge_api.services.score_projection import project_before_locks
 
+        # Settle the cancellation's own jobs before the campaign stage, then lock the
+        # campaign so the starter's answer is computed from the committed group set.
+        await project_before_locks(session)
+        await lock_campaigns(session, {group.campaign_id}, ending=True)
         await store_starter_may_end(session, group.campaign_id)
         await store_campaign_viewer(
             session, group.campaign_id, group.submitted_by

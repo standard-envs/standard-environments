@@ -85,6 +85,8 @@ async def test_cancel_run_group_rewrites_the_starter_then_the_viewer(monkeypatch
     session.scalar.return_value = group
     monkeypatch.setattr(run_groups, "can_read_run_group", lambda *_: True)
     monkeypatch.setattr(run_groups, "lock_campaigns", AsyncMock())
+    from ge_api.services import score_projection
+    monkeypatch.setattr(score_projection, "project_before_locks", AsyncMock())
     monkeypatch.setattr(run_groups, "request_group_cancel", AsyncMock())
     starter = AsyncMock()
     viewer = AsyncMock()

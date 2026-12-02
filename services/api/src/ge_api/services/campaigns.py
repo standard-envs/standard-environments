@@ -2324,7 +2324,10 @@ async def store_campaign_viewer(
     merged_groups: sa.ColumnElement[Any] = sa.literal_column(
         "(SELECT jsonb_agg(DISTINCT value) "
         "FROM jsonb_array_elements_text("
-        "campaign_viewers.group_ids || excluded.group_ids) AS value)"
+        "campaign_viewers.group_ids || excluded.group_ids) AS value "
+        "WHERE value::uuid IN (SELECT group_id FROM run_groups "
+        "WHERE campaign_id = campaign_viewers.campaign_id "
+        "AND submitted_by = campaign_viewers.user_id))"
     )
     await session.execute(
         statement.on_conflict_do_update(
