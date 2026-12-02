@@ -115,11 +115,12 @@ async def _launch_rates(
                 ComputePrice.sku,
                 ComputePrice.effective_from.desc(),
                 ComputePrice.recorded_at.desc(),
+                ComputePrice.price_id.desc(),
             )
         )
     )
-    # Oldest recorded first: `_price_for` gives a same-day tie to the later row.
-    rows.sort(key=lambda row: row.recorded_at)
+    # Oldest recorded first (tie-broken by price_id): `_price_for` picks the later row.
+    rows.sort(key=lambda row: (row.recorded_at, row.price_id))
     prices = [
         PriceRow(p.price_id, p.sku, p.region, p.unit, p.unit_price, p.effective_from)
         for p in rows

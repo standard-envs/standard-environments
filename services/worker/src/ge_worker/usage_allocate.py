@@ -172,9 +172,11 @@ async def write_estimates(session: AsyncSession) -> int:
             PriceRow(
                 p.price_id, p.sku, p.region, p.unit, p.unit_price, p.effective_from
             )
-            # Oldest recorded first: `_price_for` gives a same-day tie to the later row.
+            # Oldest recorded first (tie-broken by price_id): `_price_for` picks later.
             for p in await session.scalars(
-                sa.select(ComputePrice).order_by(ComputePrice.recorded_at)
+                sa.select(ComputePrice).order_by(
+                    ComputePrice.recorded_at, ComputePrice.price_id
+                )
             )
         ]
         if any(a.row.cost_micros_per_second is None for a in pending)

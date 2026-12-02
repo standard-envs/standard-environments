@@ -307,8 +307,8 @@ async def test_record_launch_skips_existing_key_and_uses_distinct_on_sku() -> No
     assert len(price_sqls) == 1
     assert "SELECT DISTINCT ON (compute_prices.sku)" in price_sqls[0]
     assert (
-        "ORDER BY compute_prices.sku, compute_prices.effective_from DESC"
-        in (price_sqls[0])
+        "ORDER BY compute_prices.sku, compute_prices.effective_from DESC, "
+        "compute_prices.recorded_at DESC, compute_prices.price_id DESC" in price_sqls[0]
     )
 
 
