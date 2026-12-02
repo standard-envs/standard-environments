@@ -18,7 +18,7 @@ covers:
   - "packages/plugins/benchmark-builder/evals/generator/rubric/*.py"
   - "packages/plugins/benchmark-builder/evals/generator/rubric/*.toml"
   - "packages/plugins/benchmark-builder/tests/test_builder_evals.py"
-  - "services/api/tests/test_benchmark_builder_eval_world.py"
+
 ---
 
 # Benchmark builder evals
@@ -48,7 +48,7 @@ as in the app. The MCP layer's own argument check is off, so an operation the ag
 reaches the log. A trial whose simulated user or judge failed writes no reward, so it comes back void
 rather than as a zero. `RewardFileNotFoundError` is not retried automatically, and Retry failed reruns it.
 
-`services/api/tests/test_benchmark_builder_eval_world.py` freezes a catalog from real rows and holds
+`services/api/tests/test_benchmark_builder_eval_world.py` (deleted in STA-107) froze a catalog from real rows and held
 both sides to the same answers for every filter, form refusal and the build outcomes the world reaches:
 it has no deletes, archives, publishes, task versions or taken names, so those refusals cannot arise there.
 

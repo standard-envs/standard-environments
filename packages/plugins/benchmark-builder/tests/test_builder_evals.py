@@ -1,6 +1,6 @@
 """The benchmark-builder evals: the generated tasks, the sidecar's faults, and the grade.
 
-services/api/tests/test_benchmark_builder_eval_world.py holds the sidecar to the app itself.
+services/api/tests/test_benchmark_builder_eval_world.py (deleted in STA-107) held the sidecar to the app itself.
 """
 
 from __future__ import annotations

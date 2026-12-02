@@ -18,7 +18,6 @@ covers:
   - "services/api/src/ge_api/docs_seed/*.json"
   - "services/api/src/ge_api/docs_seed/media/*"
   - "services/api/src/ge_api/services/docs_seed.py"
-  - "services/api/tests/test_docs_seed.py"
   - "services/api/tests/test_docs_seed_content.py"
 ---
 

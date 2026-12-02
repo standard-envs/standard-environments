@@ -43,7 +43,6 @@ implements:
 supersedes: []
 covers:
   - "services/api/src/ge_api/services/task_tree.py"
-  - "services/api/tests/test_task_tree_pool.py"
   - "web/src/app/(app)/tasks/[[]id]/workbench.tsx"
   - "web/src/app/(app)/trials/[[]id]/trial-review.tsx"
   - "web/src/data/trial-stream.ts"
