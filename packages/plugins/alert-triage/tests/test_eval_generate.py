@@ -333,12 +333,16 @@ def test_a_link_or_a_path_out_of_the_repo_is_not_copied(tmp_path: Path, monkeypa
 
 
 def test_an_aikido_template_mail_writes_case_ref_and_package() -> None:
-    """An Aikido template case rewrites the recorded mail's ref and package, while a non-digit ref is still refused."""
+    """An Aikido template case rewrites the recorded mail's ref and package, while bad or missing fields are refused."""
     case = tomllib.loads((generate.CASES / "aikido-cross-spawn" / "case.toml").read_text())
     assert generate.mail_refusal(generate.found(), case) is None
     case["alert"]["ref"] = "sta-259-cross-spawn"
     why = generate.mail_refusal(generate.found(), case)
     assert why is not None and "does not carry the case's ref sta-259-cross-spawn" in why
+    case["alert"]["ref"] = "90000259"
+    del case["alert"]["package"]
+    missing = generate.mail_refusal(generate.found(), case)
+    assert missing is not None and "missing required package" in missing
 
 
 def test_a_gcp_template_mail_writes_case_ref_policy_and_logger() -> None:

@@ -509,21 +509,25 @@ def test_a_template_mail_is_delivered_with_the_cases_fields(tmp_path: Path, monk
     rows = senders.load_senders(PLUGIN / "src" / "intake" / "senders.toml")
 
     def read_delivered(case_dir: Path, slug: str):
-        """Build `case_dir`'s world and read its single delivered message through GmailClient."""
+        """Build `case_dir`'s world and read its delivered message over the fake Gmail HTTP route."""
         built = world_builder.build(case_dir, tmp_path / slug, REPO_ROOT)
         mail_id = next(iter(built.fakes["gmail"].state()["messages"]))
-        raw = built.fakes["gmail"]._messages[mail_id]
-        transport = httpx.MockTransport(lambda _request: httpx.Response(200, json=raw))
+        token = built.fakes["google_sign_in"].issue("recipient@example.com", [world_builder.GMAIL])
+        call = Call(
+            "GET",
+            "gmail.googleapis.com",
+            f"/gmail/v1/users/me/messages/{mail_id}",
+            {"authorization": f"Bearer {token}"},
+            b"",
+            "format=full",
+        )
+        answered = built.router.answer(call)
+        assert answered.status == 200
+        transport = httpx.MockTransport(lambda _request: httpx.Response(200, json=answered.body))
         with gmail_mod.GmailClient(token=lambda: "", transport=transport) as client:
             return client.message(mail_id)
 
-    aikido_dir = tmp_path / "aikido-template"
-    aikido_dir.mkdir()
-    aikido_toml = (CASES / "dependency-bump" / "case.toml").read_text()
-    aikido_toml = aikido_toml.replace('ref = "52083655"', 'ref = "90000259"\ntemplate = true')
-    aikido_toml = aikido_toml.replace('package = "undici"', 'package = "cross-spawn"')
-    (aikido_dir / "case.toml").write_text(aikido_toml)
-    aikido_msg = read_delivered(aikido_dir, "w-aikido")
+    aikido_msg = read_delivered(CASES / "aikido-cross-spawn", "w-aikido")
     aikido_verdict = senders.check(aikido_msg, rows)
     assert aikido_verdict.passed and aikido_verdict.sender is not None
     assert senders.alert_ref(aikido_msg, aikido_verdict.sender) == "90000259"
@@ -532,10 +536,30 @@ def test_a_template_mail_is_delivered_with_the_cases_fields(tmp_path: Path, monk
 
     gcp_dir = tmp_path / "gcp-template"
     gcp_dir.mkdir()
-    gcp_toml = (CASE / "case.toml").read_text()
-    gcp_toml = gcp_toml.replace('ref = "0.oex726qkyyoz"', 'ref = "0.oex80nt0th5v"\ntemplate = true')
-    gcp_toml = gcp_toml.replace('policy = "GE error log lines"', 'policy = "GE missed job events"')
-    (gcp_dir / "case.toml").write_text(gcp_toml)
+    gcp_case = """
+origin = "test"
+goal = "ready"
+[alert]
+source = "gcp"
+ref = "0.oex80nt0th5v"
+email = "tests/data/gmail/message-google-cloud-error-messages.json"
+policy = "GE missed job events"
+logger = "ge_worker.cli_model_listing"
+template = true
+[repository]
+commit = "0f05f4ec5e940162259ee23a7239eada5a1c9556"
+[world]
+gate = "passes"
+codex = "finishes"
+policy = "tests/data/iam/project-policy.json"
+[world.secrets]
+slack_bot_token = "alert-triage-slack-bot-token"
+github_app = "alert-triage-github-app"
+gmail_client = "alert-triage-gmail-oauth-client"
+gmail_refresh_token = "alert-triage-gmail-refresh-token"
+github_oauth_token = "alert-triage-github-oauth-token"
+"""
+    (gcp_dir / "case.toml").write_text(gcp_case)
     gcp_msg = read_delivered(gcp_dir, "w-gcp")
     gcp_verdict = senders.check(gcp_msg, rows)
     assert gcp_verdict.passed and gcp_verdict.sender is not None

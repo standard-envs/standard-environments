@@ -119,8 +119,10 @@ def mail_refusal(plugin_: Plugin, case: dict[str, Any]) -> str | None:
         return f"{alert['email']} is not a passing mail from the {alert['source']} sender"
     wanted: dict[str, tuple[bool, Any]] = {}
     for field in world.MAIL_FIELDS.get(alert["source"], ()):
-        if field.optional and field.key not in alert:
-            continue
+        if field.key not in alert:
+            if field.optional:
+                continue
+            return f"{alert['email']}: case alert is missing required {field.key} for {alert['source']}"
         if field.key == "ref":
             ref = senders.alert_ref(message, verdict.sender)
             wanted["ref"] = (ref == alert["ref"], ref)

@@ -362,7 +362,7 @@ def test_an_app_assertion_sent_with_the_token_scheme_mints_nothing(wired):
 
 
 def test_issue_search_answers_from_pulls_in_the_recorded_shape(wired):
-    """`GET /search/issues` searches the world's pulls by ref and repo in the recorded search-aikido shape."""
+    """`GET /search/issues` searches pulls by ref, repo, qualifiers and quoted text with ISO timestamps."""
     recorded = json.loads((DATA / "github" / "search-aikido-52083655.json").read_text())
     token = wired.app().token(REPO, READ)
     headers = {"authorization": f"Bearer {token}"}
@@ -373,14 +373,37 @@ def test_issue_search_answers_from_pulls_in_the_recorded_shape(wired):
     assert empty.status == 200 and set(empty.body) == set(recorded)
     assert empty.body["total_count"] == 0 and empty.body["items"] == []
 
-    wired.fake.open_pull(REPO, 10, head="bot/aikido-90000259", title="Fix cross-spawn (aikido 90000259)", author="octo")
-    wired.fake.open_pull(REPO, 11, head="bot/aikido-52083655", title="Fix undici (aikido 52083655)", author="octo")
+    wired.fake.open_pull(
+        REPO, 10, head="bot/aikido-90000259", title="fix: cross-spawn (aikido 90000259)", author="octo"
+    )
+    wired.fake.open_pull(REPO, 11, head="bot/aikido-52083655", title="Fix undici (aikido 52083655)", author="other")
+    wired.fake.close_pull(REPO, 11, merged=True)
     hit = wired.fake.answer(
-        Call("GET", "api.github.com", "/api/v3/search/issues", headers, b"", f"q=90000259+repo:{REPO}+is:pr")
+        Call(
+            "GET",
+            "api.github.com",
+            "/api/v3/search/issues",
+            headers,
+            b"",
+            f"q=90000259+repo:other/repo+repo:{REPO}+is:pr+-is:merged+author:octo",
+        )
     )
     assert hit.status == 200 and [item["number"] for item in hit.body["items"]] == [10]
-    assert set(hit.body["items"][0]) <= set(recorded["items"][0])
-    assert set(hit.body["items"][0]["pull_request"]) == set(recorded["items"][0]["pull_request"])
+    item = hit.body["items"][0]
+    assert set(item) <= set(recorded["items"][0])
+    assert set(item["pull_request"]) == set(recorded["items"][0]["pull_request"])
+    assert isinstance(item["created_at"], str) and item["created_at"].endswith("Z")
+    assert isinstance(item["updated_at"], str) and item["updated_at"].endswith("Z")
+    assert item["closed_at"] is None and item["pull_request"]["merged_at"] is None
+
+    quoted = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", headers, b"", f'q="fix:+cross-spawn"+repo:{REPO}')
+    )
+    assert quoted.status == 200 and [row["number"] for row in quoted.body["items"]] == [10]
+    merged = wired.fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", "q=52083655+is:merged"))
+    assert merged.status == 200 and [row["number"] for row in merged.body["items"]] == [11]
+    assert isinstance(merged.body["items"][0]["closed_at"], str)
+    assert isinstance(merged.body["items"][0]["pull_request"]["merged_at"], str)
 
     no_auth = wired.fake.answer(Call("GET", "api.github.com", "/search/issues", {}, b"", "q=90000259"))
     no_perm = wired.app().token(REPO, {"contents": "read"})

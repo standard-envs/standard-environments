@@ -338,41 +338,73 @@ class GithubRest:
         return entry, Answer(200, body)
 
 
+def _tokenize_query(query: str) -> list[tuple[str, bool]]:
+    """Split a GitHub search query into `(token, quoted)` pairs so quoted colons stay free text."""
+    lexer = shlex.shlex(query, posix=False)
+    lexer.whitespace_split = True
+    try:
+        raw = list(lexer)
+    except ValueError:
+        raw = query.split()
+    tokens: list[tuple[str, bool]] = []
+    for part in raw:
+        quoted = len(part) >= 2 and part[0] == part[-1] and part[0] in ("'", '"')
+        tokens.append((part[1:-1] if quoted else part, quoted))
+    return tokens
+
+
+def _match_qualifier(key: str, val: str, row: Mapping[str, Any]) -> bool | None:
+    """Evaluate one non-`repo` GitHub PR search qualifier, or None when unknown."""
+    low_val = val.lower()
+    if (key, low_val) in {("is", "pr"), ("type", "pr")}:
+        return True
+    if (key, low_val) in {("is", "issue"), ("type", "issue")}:
+        return False
+    if (key, low_val) in {("is", "open"), ("state", "open")}:
+        return row["state"] == "open"
+    if (key, low_val) in {("is", "closed"), ("state", "closed")}:
+        return row["state"] == "closed"
+    if (key, low_val) == ("is", "merged"):
+        return bool(row["merged"])
+    if (key, low_val) == ("is", "unmerged"):
+        return not row["merged"]
+    if (key, low_val) == ("is", "draft"):
+        return bool(row["draft"])
+    if key == "author":
+        return str(row["author"]).lower() == low_val
+    if key == "head":
+        return row["head"] == val
+    if key == "base":
+        return row["base"] == val
+    return None
+
+
 def _matches_query(repo: str, row: Mapping[str, Any], query: str) -> bool:
     """Whether pull request `row` in `repo` matches GitHub search query `query`."""
-    try:
-        tokens = shlex.split(query)
-    except ValueError:
-        tokens = query.split()
     haystack = f"{row['title']}\n{row['body']}\n{row['head']}".lower()
-    for token in tokens:
-        if ":" in token:
-            key, _, val = token.partition(":")
-            low_key, low_val = key.lower(), val.lower()
-            if low_key == "repo" and repo.lower() != low_val:
-                return False
-            if (low_key, low_val) in {("is", "issue"), ("type", "issue")}:
-                return False
-            if (low_key, low_val) in {("is", "open"), ("state", "open")} and row["state"] != "open":
-                return False
-            if (low_key, low_val) in {("is", "closed"), ("state", "closed")} and row["state"] != "closed":
-                return False
-            if (low_key, low_val) == ("is", "merged") and not row["merged"]:
-                return False
-            if (low_key, low_val) == ("is", "unmerged") and row["merged"]:
-                return False
-            if low_key == "head" and row["head"] != val:
-                return False
-            if low_key == "base" and row["base"] != val:
+    repos: set[str] = set()
+    excluded_repos: set[str] = set()
+    for token, quoted in _tokenize_query(query):
+        if not quoted and ":" in token:
+            negated = token.startswith("-")
+            body = token[1:] if negated else token
+            key, _, val = body.partition(":")
+            low_key = key.lower()
+            if low_key == "repo":
+                (excluded_repos if negated else repos).add(val.lower())
+                continue
+            matched = _match_qualifier(low_key, val, row)
+            if matched is not None and (matched if negated else not matched):
                 return False
         elif token.lower() not in haystack:
             return False
-    return True
+    low_repo = repo.lower()
+    return (not repos or low_repo in repos) and low_repo not in excluded_repos
 
 
 def _search_item(repo: str, number: int, row: Mapping[str, Any]) -> dict[str, Any]:
     """One pull request formatted as a `/search/issues` item, matching the recorded search body."""
-    created = row["created"]
+    created = stamp(row["created"])
     return {
         "url": f"https://api.github.com/repos/{repo}/issues/{number}",
         "repository_url": f"https://api.github.com/repos/{repo}",

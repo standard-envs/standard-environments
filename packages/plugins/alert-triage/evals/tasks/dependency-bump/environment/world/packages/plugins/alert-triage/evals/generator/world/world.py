@@ -138,8 +138,10 @@ def render_mail(mail: Mapping[str, Any], alert: Mapping[str, Any]) -> dict[str, 
     texts = [(part, part.get("mimeType") == "text/html", _decode_body(part["body"]["data"])) for part in parts]
     snippet = rendered.get("snippet")
     for field in fields:
-        if field.optional and field.key not in alert:
-            continue
+        if field.key not in alert:
+            if field.optional:
+                continue
+            raise ValueError(f"case alert is missing required {field.key} for {source}")
         value = str(alert[field.key])
         hits = 0
         for index, (part, is_html, text) in enumerate(texts):
