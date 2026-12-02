@@ -29,6 +29,8 @@ def test_the_backfill_seeds_the_same_viewers_and_starter_rule_rest_uses() -> Non
     assert "submitted_by" in executed and "contributor_user_id" in executed
     assert "started_by" in executed
     assert "sha256" in executed and "ON CONFLICT" in executed
+    assert "jsonb_agg" in executed and "ORDER BY" in executed
+    assert "claimed_at IS NULL" in executed
     assert "UPDATE campaigns" in executed
     assert "starter_may_end" in executed
     assert "status = 'filling'" in executed

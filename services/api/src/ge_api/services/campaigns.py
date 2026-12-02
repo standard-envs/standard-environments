@@ -858,11 +858,11 @@ async def _claim_launch_bind(
             await session.commit()
         raise refusal
     await session.commit()
-    # The claim is visible now; update the starter's answer with it so a slow launch
-    # does not leave a stale End control on the board.
-    await store_starter_may_end(session, join.campaign_id)
-    await session.commit()
     try:
+        # The claim is visible now; update the starter's answer with it so a slow
+        # launch does not leave a stale End control, and release the claims on error.
+        await store_starter_may_end(session, join.campaign_id)
+        await session.commit()
         group = await launch(
             RunGroupSubmitRequest(
                 **join.source.launch_fields(),
@@ -2340,6 +2340,7 @@ async def store_campaign_viewer(
 
 async def store_starter_may_end(session: AsyncSession, campaign_id: UUID) -> None:
     """Write `_may_end`'s answer for the starter as the campaign stands now."""
+    await lock_campaigns(session, {campaign_id}, ending=True)
     campaign = await session.get(Campaign, campaign_id)
     if campaign is None:
         return

@@ -38,9 +38,10 @@ async def test_store_campaign_viewer_upserts_the_hash_groups_and_starter_flag() 
 
 
 @pytest.mark.anyio
-async def test_store_starter_may_end_writes_the_starter_rule() -> None:
+async def test_store_starter_may_end_writes_the_starter_rule(monkeypatch) -> None:
     """The column holds `_may_end`'s answer for the starter, through the same function."""
     session = AsyncMock()
+    monkeypatch.setattr(campaigns, "lock_campaigns", AsyncMock())
     session.get.return_value = SimpleNamespace(
         campaign_id=CAMPAIGN, started_by="alice", status="open"
     )
@@ -130,18 +131,29 @@ async def test_status_recount_uses_the_shared_starter_predicate(monkeypatch) -> 
     rows.all.return_value = [(False, CAMPAIGN, "open", None)]
     session = AsyncMock()
     session.execute.side_effect = [rows, None]
-    predicate = Mock(return_value=sa.literal_column("other_contributor"))
-    monkeypatch.setattr(campaign_cells, "someone_else_in", predicate)
     monkeypatch.setattr(score_projection, "project_before_locks", AsyncMock())
     monkeypatch.setattr(campaign_cells, "lock_campaigns", AsyncMock())
 
     await campaign_cells.recount_campaigns(session, {CAMPAIGN})
 
-    predicate.assert_called_once()
     statement = session.execute.await_args_list[1].args[0]
     sql = str(statement.compile(compile_kwargs={"literal_binds": True}))
     assert "starter_may_end=CASE" in sql
     assert "campaigns.status = 'filling'" in sql
     assert "campaigns.status = 'open'" in sql
-    assert "NOT other_contributor" in sql
+    assert "EXISTS" in sql
+    assert "run_groups.submitted_by" in sql
+    assert "campaign_tasks.contributor_user_id" in sql
+    assert "campaign_tasks.claimed_at IS NULL" in sql
     assert "ELSE false END" in sql
+
+
+async def test_store_campaign_viewer_defaults_a_participant_to_not_starter() -> None:
+    """A join or cancel that omits the flag is classified from `started_by`."""
+    session = AsyncMock()
+    session.scalar.return_value = "bob"
+    session.scalars.return_value = []
+    await store_campaign_viewer(session, CAMPAIGN, "alice")
+
+    compiled = session.execute.await_args.args[0].compile()
+    assert compiled.params["is_starter"] is False

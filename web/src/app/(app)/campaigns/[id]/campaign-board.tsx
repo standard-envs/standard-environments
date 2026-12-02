@@ -21,7 +21,7 @@ import { sourceHref } from "@/data/run-groups-client";
 import { FIRST_RANGE, nextOpenRange, type CampaignRange } from "@/lib/campaign-range";
 import { campaignStanding, type CampaignStanding } from "@/lib/campaign-standing";
 import { campaignBenchmarkName, campaignSource } from "@/lib/campaign-target";
-import { useIdentity } from "@/lib/identity";
+import { capabilitiesFor, useIdentity } from "@/lib/identity";
 import { useMarkContent } from "@/lib/page-reads";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { useZeroCampaign, useZeroCampaignComparison, useZeroCampaignTasks, useZeroConnected, useZeroReadClient, type ZeroCampaignDetail } from "@/lib/zero-reads";
@@ -218,7 +218,13 @@ export function CampaignBoard({
           ...zeroBase,
           viewerRef: stored.data.viewerRef,
           viewerGroupIds: stored.data.viewerGroupIds,
-          viewerCanEnd: stored.data.viewerCanEnd,
+          // The replica's starter answer is newer than a cached REST viewer row;
+          // an admin still ends regardless of the starter's answer.
+          viewerCanEnd: capabilitiesFor(identity).isAdmin
+            ? true
+            : zeroDetail?.starterMayEnd === false
+              ? false
+              : stored.data.viewerCanEnd,
         }
       : zeroBase;
   } else if (stored.data && liveFields) {

@@ -1859,13 +1859,13 @@ async def cancel_run_group(
     )
     if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
-    if group.campaign_id is not None:
-        # Lock groups before campaigns, the order `_end` uses; the campaign lock then
-        # waits out a join so the starter's answer is computed from the committed set.
-        await lock_campaigns(session, {group.campaign_id}, ending=True)
     await request_group_cancel(
         session, group, cancel_unstarted_graders=group.campaign_id is None
     )
+    if group.campaign_id is not None:
+        # Settle the cancellation's own jobs before taking the campaign stage; then
+        # the campaign lock waits out a join so the starter's answer is current.
+        await lock_campaigns(session, {group.campaign_id}, ending=True)
     if group.campaign_id is not None:
         # The group row outlives its cells, but the viewer's facts and the starter's
         # may-end answer are rewritten by this event all the same.

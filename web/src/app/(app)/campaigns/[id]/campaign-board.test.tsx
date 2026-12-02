@@ -522,6 +522,17 @@ describe("a filling campaign", () => {
     await waitFor(() => expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(1));
   });
 
+  it("hides End for a legacy starter when the replica says another contributor joined", /** The live starter answer beats a cached REST viewer row. */ async () => {
+    zero.campaign = {
+      ...campaign({ status: "open" }), starterMayEnd: false, viewers: [],
+      dataset: { datasetId: campaign().datasetId, name: "from-zero", org: "mercor" },
+    };
+    renderBoard(campaign({ status: "open", viewerCanEnd: true }), []);
+
+    await waitFor(() => expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("button", { name: "End campaign" })).not.toBeInTheDocument();
+  });
+
   it("shows a participant no end control from the replica row", /** Only the starter or an admin may end it. */ async () => {
     zero.campaign = {
       ...campaign({ status: "open" }),
