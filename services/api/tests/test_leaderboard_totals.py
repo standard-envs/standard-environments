@@ -515,7 +515,7 @@ async def _project(plan: score_projection._Plan) -> None:
 async def test_a_held_mid_run_score_writes_totals(monkeypatch):
     """A score held while its run goes still moves its owners' totals."""
     stored = _drain(monkeypatch, [{OWNER: {FAMILY}}])
-    await _project(_plan(holds=True, going=True))
+    await _project(_plan(holds=True, going=True, marks={FAMILY}))
     stored.assert_awaited_once_with(
         SimpleNamespace(sync_session=None), {OWNER: {FAMILY}}, {FAMILY}
     )
@@ -526,7 +526,7 @@ async def test_a_family_change_writes_totals_for_every_marked_owner(monkeypatch)
     ended runs', whatever other family an ended run's owner holds."""
     dataset = ("dataset", uuid4())
     stored = _drain(monkeypatch, [{OWNER: {FAMILY}}, {dataset: {SIBLING}}])
-    await _project(_plan(holds=True, marks_family=True))
+    await _project(_plan(holds=True, marks_family=True, marks={FAMILY}))
     assert stored.await_args.args[1:] == (
         {OWNER: {FAMILY}, dataset: {FAMILY}},
         {FAMILY},
@@ -544,6 +544,14 @@ async def test_a_closed_runs_marked_owners_get_their_totals(monkeypatch):
         {OWNER: {FAMILY}, dataset: {FAMILY}},
         {FAMILY},
     )
+
+
+async def test_a_launch_asks_no_totals(monkeypatch):
+    """A launch holds no trial and closes no run, so it marks nothing and asks totals of
+    no family: no lock took its holders before an earlier family's marks."""
+    stored = _drain(monkeypatch, [])
+    await _project(_plan())
+    assert stored.await_args.args[1:] == ({}, set())
 
 
 def _skipping(monkeypatch) -> AsyncMock:
@@ -651,7 +659,10 @@ async def test_the_drain_laps_its_totals_apart_from_its_marks(monkeypatch):
     stored.side_effect = lambda *args: now.__setitem__(0, now[0] + 3.0)
     tally = SimpleNamespace(laps={}, line=None)
     await score_projection._project_and_mark(
-        SimpleNamespace(sync_session=None), *FAMILY, _plan(holds=True), tally
+        SimpleNamespace(sync_session=None),
+        *FAMILY,
+        _plan(holds=True, marks={FAMILY}),
+        tally,
     )
     assert tally.laps["totals"] == 3.0
     looped = score_projection._Tally(

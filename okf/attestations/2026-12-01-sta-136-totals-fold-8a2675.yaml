@@ -39,3 +39,10 @@
   status: pass
   method: "After rebasing onto main 332e43d9c9 (STA-107), re-read the Leaderboard totals section's fold paragraph against test_leaderboard_totals.py, which now holds only mocked tests: the column test is the one fold test left. The rest of the note was not re-read beyond the drain paragraph attested earlier today."
   details: "STA-107 removed the test database, so the fold's read-back and scorer-parity tests are gone; the note now says only the column test remains and no test runs the fold's SQL."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent1/sta-136-totals-fold"
+  at: "2026-12-02T11:46:25.678751Z"
+  kind: reread
+  status: pass
+  method: "After the pre-push review, re-read the Leaderboard totals section's drain and start-pass paragraphs against score_projection._decide and _project_and_mark (plan.marks, the scored families), analyze_stats.mark_family_boards (_rounds_owners, which owners it returns), lock_family_owners, stored_dataset_rounds.create_dataset_headers and leaderboard_totals.backfill_task_totals; test_a_launch_asks_no_totals covers the launch claim. The rest of the note was not re-read."
+  details: "A plan that marks nothing, such as a launch, now scores no family; the start pass finds datasets through their rounds header rows and leaves a benchmark with no board row to the first drain that returns it."

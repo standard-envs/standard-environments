@@ -1494,12 +1494,13 @@ async def _project_and_mark(
                 causes.setdefault(owner, set()).add(
                     "run_completion" if plan.closed else "score_data"
                 )
-    # Totals move with every score, held mid-run or not, in the projection's commit.
+    # Totals move with every score, held mid-run or not, in the projection's commit; a
+    # plan marking nothing (a launch) changed no evidence and locked no holder.
     with _lap(tally.laps, "totals"):
         await store_task_totals(
             session,
             {owner: {(org, name)} for owner in [*held, *owners]},
-            {(org, name)},
+            {(org, name)} if plan.marks else set(),
         )
     # Review (PR 1381), kept: a start that fails after this commit loses the ask until
     # the next event. Production logged none in the 30 days to 2026-11-01, and holding

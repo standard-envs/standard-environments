@@ -35,6 +35,9 @@ def upgrade() -> None:
     """Empty the table, which nothing reads yet, for the start pass to refill with every
     attempt; key it by creator too."""
     op.execute("DELETE FROM leaderboard_task_totals")
+    # Review finding (#3118, look the key's name up) does not hold: `db/base.py` names
+    # every primary key `pk_%(table_name)s`, so 20261130's `op.f` and `create_all` both
+    # give this one.
     op.drop_constraint("pk_leaderboard_task_totals", "leaderboard_task_totals")
     op.add_column(
         "leaderboard_task_totals",

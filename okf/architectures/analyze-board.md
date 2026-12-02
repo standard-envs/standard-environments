@@ -927,9 +927,11 @@ builds onto it and STA-156 the reads.
 The score drain writes the table in the projection's commit
 (`score_projection._project_and_mark`, `leaderboard_totals.store_task_totals`). Each call
 takes the owners `mark_family_boards` returned, the held score's owners included, each with
-its families, and the families it scores. It reads `analyze_stats.returned_parents` once over
-all of them, so an owner's filled families are its own plus the parent of each returned fork
-of them. Each custom group or setup creator on a dataset among the owners or holding one of
+its families, and the families it scores; a plan that marks nothing, such as a launch,
+scores none, since it changed no evidence and the drain locked none of its holders. It reads
+`analyze_stats.returned_parents` once over all of them, so an owner's filled families are its
+own plus the parent of each returned fork of them. Each custom group or setup creator on a
+dataset among the owners or holding one of
 those families gets its own pool rewritten too (`with_creators`), over only the families its
 dataset holds: a creator's own run marks no board where no group of theirs compares the
 family, yet their pool counts it. The drain has locked every dataset holding the family. An
@@ -960,7 +962,10 @@ runs `leaderboard_totals.backfill_task_totals`: every owner holding a row in any
 board tables, and each creator on those datasets, that has no totals row is stored whole, each
 in its own commit under the owner lock the drain takes (`lock_order.lock_owners`), re-checked
 under that lock. Two starts or a start and a drain therefore store an owner once, and a crash
-leaves the rest for the next start. A failure is logged per owner and the pass goes on; it logs
+leaves the rest for the next start. Every published dataset has a rounds header row by then
+(`backfill_dataset_headers` runs first). A benchmark with no board row yet is skipped, and is
+stored whole once a drain's `mark_family_boards` returns it (a setup or a `/rounds` change).
+A failure is logged per owner and the pass goes on; it logs
 `leaderboard totals backfill owners= stored= ms=`. The migration to these columns empties the
 table, which nothing read, so the first start pass after it refills every owner.
 

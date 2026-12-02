@@ -143,6 +143,9 @@ def totals_select(evidence: sa.CTE, owner: Owner) -> sa.Select[Any]:
         sa.literal(0).label("match_order"),
     ).cte("totals_samples")
     keys = ("round_pool", "config_digest", "task_key")
+    # Review finding (#3118, partition by task_key too) does not hold: a root is one run
+    # and its regrades, all of one task, so it sits in one slot family; `score_samples`
+    # partitions the same way, and the totals keep what it keeps.
     kept = kept_samples(
         samples, samples.c.round_pool, samples.c.config_digest, name="totals_root"
     )
@@ -189,6 +192,9 @@ def totals_select(evidence: sa.CTE, owner: Owner) -> sa.Select[Any]:
 def stored_evidence(totals: sa.FromClause) -> sa.CTE:
     """The attempts *totals* rows hold, numbered in sample order, with the columns of
     `group_evidence` a reader reads, so it scores them as it scores live evidence."""
+    # Review finding (#3118, nothing calls this) does not hold: STA-155 moves the builds
+    # and STA-156 the reads onto it (analyze-board.md); it leaves out `UNREAD_EVIDENCE`,
+    # the columns no reader selects, as the fold test checks.
     table = LeaderboardTaskTotals.__table__.c
     attempt = (
         sa.func.unnest(*(totals.c[stored] for stored, _ in ATTEMPTS))
@@ -211,6 +217,9 @@ def stored_evidence(totals: sa.FromClause) -> sa.CTE:
             totals.c.config,
             *(attempt.c[name] for _, name in ATTEMPTS),
             judge.label("judge"),
+            # Review finding (#3118, partition this rank) does not hold: live evidence
+            # ranks by the same unpartitioned `row_number` (`dataset_leaderboard`), and
+            # `kept_samples` and `score_samples` order by it only in partitions.
             sa.func.row_number()
             .over(order_by=tuple(attempt.c[name] for name in SAMPLE_ORDER))
             .label("sample_rank"),
@@ -336,6 +345,10 @@ async def store_task_totals(
     }
     # A creator's own run marks no board where no group of theirs compares the family,
     # yet their pool counts it; the drain has locked every dataset holding it already.
+    # Review finding (#3118, a dataset newly holding the family raises here) does not
+    # hold: publishing a dataset task drains its families under their family locks
+    # (`project_then_mark`), which this drain holds; a fork's parent has the window each
+    # later family's `mark_family_boards` lock already has.
     datasets = next(board for board in BOARD_OWNERS if board.kind == "dataset")
     every = {*asked, *(p for f in asked for p in parents.get(f, ()))}
     pools = await datasets.holdings(session, every, None)
@@ -351,6 +364,9 @@ async def store_task_totals(
         families = set(filled.get((kind, owner_id), ()))
         if creator:
             families |= pools.get(owner_id, set())
+        # Review finding (#3118, an empty owner is read whole each time) does not hold:
+        # a whole store leaves an owner rowless only when its scope has no attempt, so
+        # that read returns nothing; telling it from unstored needs a new marker column.
         await store_owner_totals(session, owner, families if owner in stored else None)
 
 
@@ -358,6 +374,9 @@ async def backfill_task_totals(sessions: async_sessionmaker[AsyncSession]) -> in
     """Store whole each board owner with no totals, each in its own commit under the
     owner lock the drain takes, so two starts or a crash leave none half stored."""
     started = time.monotonic()
+    # Review finding (#3118, catch a failed owner read) does not hold: `project_queued`
+    # retries the whole start pass when a step raises, as for `backfill_stored_pages`'
+    # unguarded owner read, and a caught failure would retry nothing.
     async with sessions() as session:
         held: set[tuple[str, UUID]] = set()
         for board in BOARD_OWNERS:
