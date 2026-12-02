@@ -372,8 +372,8 @@ def test_a_seeded_directory_keeps_its_cursor_check_time() -> None:
     upgrade = path.read_text().split("def upgrade", 1)[1].split("def downgrade", 1)[0]
     assert "SET configured = false" not in upgrade
     assert "SET checked_at = cursor.checked_at" in upgrade
-    assert "FROM (SELECT checked_at FROM identity_event_cursors" in upgrade
-    assert "ORDER BY checked_at DESC NULLS LAST LIMIT 1" in upgrade
+    assert "HAVING count(*) = 1" in upgrade
+    assert "ORDER BY checked_at DESC" not in upgrade
     assert "state.checked_at IS NULL" in upgrade
     assert "cursor.checked_at IS NOT NULL" in upgrade
     assert upgrade.index("SET checked_at = cursor.checked_at") < upgrade.index(

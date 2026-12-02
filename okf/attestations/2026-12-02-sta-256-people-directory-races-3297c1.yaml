@@ -100,3 +100,17 @@
   status: pass
   method: "Read the People seed sentence against the upgrade: it copies the cursor check time and does not clear configured. The rest of each note was not re-read."
   details: "The seeded directory keeps configured and takes the cursor's check time."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent8"
+  at: "2026-12-02T22:50:27.441032Z"
+  kind: reread
+  status: pass
+  method: "Read the People seed sentence against the upgrade: it copies checked_at only when identity_event_cursors has one row. The rest of each note was not re-read."
+  details: "The seeded check time is copied only when one identity cursor exists."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "agent8"
+  at: "2026-12-02T22:50:27.441032Z"
+  kind: reread
+  status: pass
+  method: "Read the People seed sentence against the upgrade: it copies checked_at only when identity_event_cursors has one row. The rest of each note was not re-read."
+  details: "The seeded check time is copied only when one identity cursor exists."

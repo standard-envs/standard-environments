@@ -63,8 +63,8 @@ $$"""
 def upgrade() -> None:
     """Issue snapshot tokens and leave `has_identity` to the identity trigger.
 
-    A seeded check time comes from the cursor, and a cleared has_identity
-    is repaired.
+    A seeded check time comes from the one cursor, and a cleared
+    has_identity is repaired.
     """
     op.add_column(
         "people_directory_state",
@@ -75,10 +75,12 @@ def upgrade() -> None:
         sa.Column("snapshot_stored", sa.Integer(), nullable=False, server_default="0"),
     )
     op.execute(_ROW_SYNC)
+    # A second provider cursor is a rotation; its time is not this sync.
+    # checked_at only moves forward, so the newer old time would stick.
     op.execute(
         "UPDATE people_directory_state AS state SET checked_at = cursor.checked_at "
-        "FROM (SELECT checked_at FROM identity_event_cursors "
-        "ORDER BY checked_at DESC NULLS LAST LIMIT 1) AS cursor "
+        "FROM (SELECT max(checked_at) AS checked_at FROM identity_event_cursors "
+        "HAVING count(*) = 1) AS cursor "
         "WHERE state.state_id = 'directory' AND state.checked_at IS NULL "
         "AND cursor.checked_at IS NOT NULL"
     )
