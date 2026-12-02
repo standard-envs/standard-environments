@@ -645,10 +645,19 @@ class OKFValidator:
         bundle_root: str | Path,
     ) -> list[ValidationErrorItem]:
         """Validate the reserved index.md and log.md structures."""
+        return self._reserved_findings(file_path, bundle_root)[0]
+
+    def _reserved_findings(
+        self,
+        file_path: str | Path,
+        bundle_root: str | Path,
+    ) -> tuple[list[ValidationErrorItem], list[InlineLink]]:
+        """Validate a reserved file and return its findings with its inline links."""
         path_obj = Path(file_path).resolve()
         root = Path(bundle_root).resolve()
         rel_path = self._bookkeeping_path(path_obj, bundle_root=root)
         items: list[ValidationErrorItem] = []
+        links: list[InlineLink] = []
 
         def error(rule_id: str, message: str, line: int = 1) -> None:
             items.append(
@@ -665,7 +674,7 @@ class OKFValidator:
             content = path_obj.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             error("VAL-S01", f"Cannot read reserved file: {exc}")
-            return items
+            return items, links
 
         normalized_content = content.removeprefix("\ufeff")
         has_frontmatter = normalized_content.startswith(("---\n", "---\r\n"))
@@ -674,7 +683,8 @@ class OKFValidator:
                 parsed_index = parse_okf_index_file(path_obj, bundle_root=root)
             except (ParserError, OSError) as exc:
                 error("VAL-I01", str(exc))
-                return items
+                return items, links
+            links = parsed_index.inline_links
             if not any(heading.text.strip() for heading in parsed_index.headings):
                 error("VAL-I01", "index.md must contain at least one section")
             if not self._index_has_list_link(parsed_index.body):
@@ -689,7 +699,7 @@ class OKFValidator:
                     fm_data = yaml.load(raw_fm, Loader=yaml.SafeLoader) or {}
                 except (ParserError, yaml.YAMLError, ValueError) as exc:
                     error("VAL-I01", f"Invalid index frontmatter: {exc}")
-                    return items
+                    return items, links
                 if path_obj.parent != root:
                     error(
                         "VAL-I01", "Only the bundle-root index.md may have frontmatter"
@@ -708,16 +718,17 @@ class OKFValidator:
                     rel_path,
                 )
             )
-            return items
+            return items, links
 
         if has_frontmatter:
             error("VAL-L01", "Reserved log.md must not contain frontmatter")
-            return items
+            return items, links
         try:
             parsed_log = parse_okf_log_file(path_obj)
         except (ParserError, OSError) as exc:
             error("VAL-L01", str(exc))
-            return items
+            return items, links
+        links = parsed_log.inline_links
         log_sections = self._log_sections(parsed_log.body)
         if not log_sections:
             error("VAL-L01", "log.md must contain at least one YYYY-MM-DD section")
@@ -751,7 +762,7 @@ class OKFValidator:
                 rel_path,
             )
         )
-        return items
+        return items, links
 
     def _resolve_reference_path(
         self,
@@ -1098,21 +1109,13 @@ class OKFValidator:
         )
 
     def _reserved_entry(
-        self, path: Path, bundle_root: Path
+        self, path: Path, bundle_root: Path, links: list[InlineLink]
     ) -> tuple[str, Path, list[InlineLink]]:
-        """Return a reserved file's bundle path, its path and its inline links."""
+        """Return a reserved file's bundle path, its path and its parsed links."""
         # Invalid review note: both callers pass the same bundle root to this entry
         # and to link integrity (a file's directory, or the directory itself).
         resolved = path.resolve()
         root = bundle_root.resolve()
-        try:
-            if resolved.name.lower() == "index.md":
-                links = parse_okf_index_file(resolved, bundle_root=root).inline_links
-            else:
-                links = parse_okf_log_file(resolved).inline_links
-        except (ParserError, OSError, UnicodeDecodeError):
-            # validate_reserved_file already reports an unreadable file as VAL-S01.
-            links = []
         return self._bookkeeping_path(resolved, bundle_root=root), resolved, links
 
     def _reserved_gitignored_items(
@@ -1547,8 +1550,10 @@ class OKFValidator:
                 and target_obj.name.lower() in {"index.md", "log.md"}
             ):
                 doc = None
-                items = self.validate_reserved_file(target_obj, target_obj.parent)
-                reserved.append(self._reserved_entry(target_obj, target_obj.parent))
+                items, links = self._reserved_findings(target_obj, target_obj.parent)
+                reserved.append(
+                    self._reserved_entry(target_obj, target_obj.parent, links)
+                )
             else:
                 doc, items = self.validate_file_schema(
                     target_obj,
@@ -1577,8 +1582,8 @@ class OKFValidator:
                     self.profile == ValidationProfile.OKF_V02
                     and md_file.name.lower() in {"index.md", "log.md"}
                 ):
-                    items = self.validate_reserved_file(md_file, target_obj)
-                    reserved.append(self._reserved_entry(md_file, target_obj))
+                    items, links = self._reserved_findings(md_file, target_obj)
+                    reserved.append(self._reserved_entry(md_file, target_obj, links))
                     checked_files.append(str(md_file))
                     for it in items:
                         if it.severity == ValidationSeverity.ERROR:

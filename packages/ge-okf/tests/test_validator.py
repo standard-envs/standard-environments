@@ -1175,6 +1175,42 @@ def test_reserved_files_with_bad_encoding_keep_the_report(tmp_path, monkeypatch)
     assert len([item for item in report.errors if item.rule_id == "VAL-S01"]) == 2
 
 
+def test_reserved_files_are_parsed_once(tmp_path, monkeypatch):
+    """Each reserved index.md and log.md is parsed once, and its links are kept."""
+    _ignore_dot_notes(monkeypatch)
+    (tmp_path / ".notes").mkdir()
+    (tmp_path / ".notes" / "x.jsonl").write_text("{}\n", encoding="utf-8")
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    (okf_dir / "index.md").write_text(
+        "# Index\n\n## Planning\n\n- [X](../.notes/x.jsonl)\n", encoding="utf-8"
+    )
+    (okf_dir / "log.md").write_text(
+        "# Log\n\n## 2026-12-01\n\n- Read [x](../.notes/x.jsonl)\n", encoding="utf-8"
+    )
+    parses: list[str] = []
+
+    def counting(name: str):
+        """Wrap a parser so each call is recorded by name."""
+        real = getattr(validator_module, name)
+
+        def counted(*args, **kwargs):
+            parses.append(name)
+            return real(*args, **kwargs)
+
+        return counted
+
+    for name in ("parse_okf_index_file", "parse_okf_log_file"):
+        monkeypatch.setattr(validator_module, name, counting(name))
+
+    report = validate_directory(
+        okf_dir, repo_root=tmp_path, profile=ValidationProfile.OKF_V02
+    )
+
+    assert sorted(parses) == ["parse_okf_index_file", "parse_okf_log_file"]
+    assert len([item for item in report.warnings if item.rule_id == "LNK-007"]) == 2
+
+
 def test_gitignored_check_judges_nothing_when_git_cannot_answer(tmp_path, monkeypatch):
     """When git cannot answer, no path is judged as ignored."""
     completed = subprocess.CompletedProcess(
