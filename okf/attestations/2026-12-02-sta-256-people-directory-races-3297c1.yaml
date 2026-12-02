@@ -58,3 +58,17 @@
   kind: reread
   status: pass
   method: "Read the new STA-256 sentences against useInvitations and 20261202_people_snapshot_order.py: an unconfigured directory stays on REST, and a seed with checked_at null is stored unconfigured. The snapshot-token and checked_at sentences still match begin_invitation_snapshot and store_directory_state. The rest of each note was not re-read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent8"
+  at: "2026-12-02T16:49:57.530121Z"
+  kind: reread
+  status: pass
+  method: "Read the downgrade sentence against downgrade() in 20261202_people_snapshot_order.py: an unchecked directory stays unconfigured. The earlier snapshot and seed sentences still match. The rest of each note was not re-read."
+  details: "Downgrade no longer sets configured true when checked_at is null."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "agent8"
+  at: "2026-12-02T16:49:57.530121Z"
+  kind: reread
+  status: pass
+  method: "Read the downgrade sentence against downgrade() in 20261202_people_snapshot_order.py: an unchecked directory stays unconfigured. The earlier snapshot and seed sentences still match. The rest of each note was not re-read."
+  details: "Downgrade no longer sets configured true when checked_at is null."

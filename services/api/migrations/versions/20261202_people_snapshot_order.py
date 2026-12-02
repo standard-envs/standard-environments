@@ -83,12 +83,8 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Restore the user-row trigger and drop the snapshot tokens.
 
-    A never-run seed is configured again.
+    An unchecked directory stays unconfigured; its old flag was not kept.
     """
-    op.execute(
-        "UPDATE people_directory_state SET configured = true "
-        "WHERE state_id = 'directory' AND checked_at IS NULL"
-    )
     op.execute(_PREVIOUS_ROW_SYNC)
     op.drop_column("people_directory_state", "snapshot_stored")
     op.drop_column("people_directory_state", "snapshot_issued")

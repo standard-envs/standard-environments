@@ -93,16 +93,28 @@ function invitationFromZero(row: ZeroPersonInvitation): Invitation {
 /** Whether this account's replica role moved after the expired write's baseline. */
 function roleMoved(userId: string, previous: unknown, replica: unknown): boolean {
   if (!Array.isArray(previous) || !Array.isArray(replica)) return false;
-  const before = previous.find((row) => (row as ZeroPersonAccount).userId === userId) as ZeroPersonAccount | undefined;
-  const after = replica.find((row) => (row as ZeroPersonAccount).userId === userId) as ZeroPersonAccount | undefined;
+  const before = previous.find(
+    /** This account's row in the expiry baseline. */ (row) =>
+      (row as ZeroPersonAccount).userId === userId,
+  ) as ZeroPersonAccount | undefined;
+  const after = replica.find(
+    /** This account's row in the later replica. */ (row) =>
+      (row as ZeroPersonAccount).userId === userId,
+  ) as ZeroPersonAccount | undefined;
   return before !== undefined && (after === undefined || before.role !== after.role);
 }
 
 /** Whether this invitation's replica row moved after the expired write's baseline. */
 function invitationMoved(id: string, previous: unknown, replica: unknown): boolean {
   if (!Array.isArray(previous) || !Array.isArray(replica)) return false;
-  const before = previous.find((row) => (row as ZeroPersonInvitation).invitationId === id) as ZeroPersonInvitation | undefined;
-  const after = replica.find((row) => (row as ZeroPersonInvitation).invitationId === id) as ZeroPersonInvitation | undefined;
+  const before = previous.find(
+    /** This invitation's row in the expiry baseline. */ (row) =>
+      (row as ZeroPersonInvitation).invitationId === id,
+  ) as ZeroPersonInvitation | undefined;
+  const after = replica.find(
+    /** This invitation's row in the later replica. */ (row) =>
+      (row as ZeroPersonInvitation).invitationId === id,
+  ) as ZeroPersonInvitation | undefined;
   if (before === undefined || after === undefined) return before !== after;
   return before.expiresAt !== after.expiresAt || before.state !== after.state;
 }
@@ -174,6 +186,10 @@ export function useSetPersonRole() {
         matches: /** The replica shows this account in the role the request stored. */ (replica) => Array.isArray(replica) && replica.some(
           (row) => (row as ZeroPersonAccount).userId === person.userId && (row as ZeroPersonAccount).role === person.role,
         ),
+        // Review finding (a change during the pending window should supersede), left as is:
+        // the shared baseline is the replica at expiry, not at the write.
+        // pending-writes.test.ts: a change before the one shot does not supersede.
+        // A later change after that snapshot still clears the REST fallback.
         supersedes: /** A later replica role for this account, so the expired write is no longer the answer. */ (previous, replica) =>
           roleMoved(person.userId, previous, replica),
       });

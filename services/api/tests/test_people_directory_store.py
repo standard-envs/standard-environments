@@ -367,6 +367,21 @@ def test_a_seeded_directory_without_a_check_is_not_configured() -> None:
     assert "checked_at IS NULL" in upgrade
 
 
+def test_a_downgrade_does_not_mark_an_unchecked_directory_configured() -> None:
+    """A page read can store an unconfigured directory with no check time.
+
+    Downgrade must not turn that row into a never-run deletion warning.
+    """
+    path = (
+        Path(__file__).parents[1]
+        / "migrations"
+        / "versions"
+        / "20261202_people_snapshot_order.py"
+    )
+    downgrade = path.read_text().split("def downgrade", 1)[1]
+    assert "SET configured = true" not in downgrade
+
+
 async def test_a_page_read_does_not_issue_a_snapshot_token(monkeypatch) -> None:
     """Opening the invitation list does not advance the sync's snapshot token."""
     issued: list[object] = []

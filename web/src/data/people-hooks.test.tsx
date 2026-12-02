@@ -60,7 +60,7 @@ afterEach(/** Drop pending writes and restore real timers. */ () => {
   vi.useRealTimers();
 });
 
-it("treats a completed empty invitation list as the owner's answer", () => {
+it("treats a completed empty invitation list as the owner's answer", /** An empty stored list is the owner's answer. */ () => {
   replica.accounts = [ACCOUNT];
   replica.invitations = [];
   replica.state = [state(Date.now())];
@@ -171,7 +171,7 @@ it("drops a revoked invitation from the held replica", async () => {
   await waitFor(() => expect(pendingWrites(INVITE_WRITES)).toEqual([]));
 });
 
-it("marks a configured deletion sync that has never run as stale", () => {
+it("marks a configured deletion sync that has never run as stale", /** A configured directory that has never checked is stale. */ () => {
   replica.accounts = [ACCOUNT];
   replica.state = [{ ...state(NOW), checkedAt: null, invitationsAt: null }];
   const fetchMock = vi.fn();
@@ -182,7 +182,7 @@ it("marks a configured deletion sync that has never run as stale", () => {
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
-it("reads invitations from REST when the directory is not configured", async () => {
+it("reads invitations from REST when the directory is not configured", /** An unconfigured directory does not freeze the stored list. */ async () => {
   replica.accounts = [ACCOUNT];
   replica.invitations = [INVITE];
   replica.state = [{ ...state(NOW), configured: false }];
@@ -193,7 +193,7 @@ it("reads invitations from REST when the directory is not configured", async () 
   expect(fetchMock).toHaveBeenCalled();
 });
 
-it("drops the role overlay once the replica shows the stored role", async () => {
+it("drops the role overlay once the replica shows the stored role", /** The overlay leaves once the replica shows the stored role. */ async () => {
   replica.accounts = [{ ...ACCOUNT, userId: "user_dev", role: "contributor" }];
   replica.state = [state(Date.now())];
   vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
@@ -215,7 +215,7 @@ it("drops the role overlay once the replica shows the stored role", async () => 
   expect(result.current.people.data?.people[0]?.role).toBe("dev");
 });
 
-it("shows a sent invitation until the replica lists it", async () => {
+it("shows a sent invitation until the replica lists it", /** A sent invitation stays until the replica lists it. */ async () => {
   replica.accounts = [ACCOUNT];
   replica.invitations = [];
   replica.state = [state(Date.now())];
@@ -240,7 +240,7 @@ it("shows a sent invitation until the replica lists it", async () => {
   await waitFor(() => expect(pendingWrites(INVITE_WRITES)).toEqual([]));
 });
 
-it("shows a resent invitation until the replica stores its expiry", async () => {
+it("shows a resent invitation until the replica stores its expiry", /** A resent invitation stays until the replica stores its expiry. */ async () => {
   const later = new Date(NOW + 86_400_000).toISOString();
   replica.accounts = [ACCOUNT];
   replica.invitations = [INVITE];
@@ -265,7 +265,7 @@ it("shows a resent invitation until the replica stores its expiry", async () => 
   await waitFor(() => expect(pendingWrites(INVITE_WRITES)).toEqual([]));
 });
 
-it("leaves an expired resend when a later replica expiry is the answer", async () => {
+it("leaves an expired resend when a later replica expiry is the answer", /** An expired resend yields to a later replica expiry. */ async () => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
   const sent = new Date(NOW + 86_400_000).toISOString();
@@ -301,7 +301,7 @@ it("leaves an expired resend when a later replica expiry is the answer", async (
   expect(result.current.invitations.data?.[0]?.expiresAt).toBe(later);
 });
 
-it("leaves an expired role write when a later replica role is the answer", async () => {
+it("leaves an expired role write when a later replica role is the answer", /** An expired role write yields to a later replica role. */ async () => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
   replica.accounts = [{ ...ACCOUNT, userId: "user_dev", role: "contributor" }];
