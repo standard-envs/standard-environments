@@ -981,7 +981,8 @@ Since STA-255 (2026-12-02) a creator is stored whole when they become one. A cus
 dataset calls `leaderboard_totals.unstore_new_creator` in the save's transaction, after its
 flush: under the dataset's owner lock it deletes that creator's rows, left from an earlier
 spell as a creator, so `stored_owners` never takes them for complete. The save adds one count
-and that delete. The store runs after the commit, as the dataset board rebuild's last step
+and that delete; two overlapping first saves both delete, and each one's rebuild stores the
+rows again. The store runs after the commit, as the dataset board rebuild's last step
 (`analyze_stats._rebuild_creator_totals`, the pass's `totals` lap): `store_new_creators`
 stores whole each of the dataset's creators with no rows through the backfill's loop (its own
 commit, the owner lock, a re-check under it), so a creator a drain stored first is not stored
@@ -1853,9 +1854,10 @@ the time went and do not overlap: the group steps of `_rebuild_marked`, the judg
 `rebuild_model_group_settings`,
 the public listing refresh, which only a `kind=listing` pass has, and the rounds store,
 which `rebuild_benchmark` runs at its end and `rebuild_dataset` runs first, for the
-dataset's rounds header, and `other_ms`, the pass's time less
-the five phases. The listing refresh is one phase and is not split further. Each field is
-rounded to a millisecond on its own, so `total_ms` is logged as the sum of the five logged
+dataset's rounds header, the creator totals step, which only `rebuild_dataset` runs, last
+(STA-255), and `other_ms`, the pass's time less
+the six phases. The listing refresh is one phase and is not split further. Each field is
+rounded to a millisecond on its own, so `total_ms` is logged as the sum of the six logged
 phases and `other_ms`, and the line always adds up; it can differ from the pass's clock time
 by a few ms. The **steps** (`REBUILD_STEPS`) say what kind of work it was. A standard group
 and a model setup run the same code, so a step is summed across both. Before rounding, the

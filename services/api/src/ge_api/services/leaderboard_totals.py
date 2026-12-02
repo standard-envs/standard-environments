@@ -386,6 +386,9 @@ async def unstore_new_creator(
         .scalar_subquery()
         for table in (LeaderboardGroup, LeaderboardModelSettings)
     ]
+    # Review finding (STA-255 pre-push, two overlapping first saves both delete) does
+    # not hold: each save asks its own dataset rebuild after its commit, which stores
+    # the rows again; locking before the count would hold each custom save on drains.
     if await session.scalar(sa.select(counts[0] + counts[1])) != 1:
         return
     await lock_owners(session, [dataset_id])
@@ -399,10 +402,10 @@ async def unstore_new_creator(
 
 
 async def _store_whole(
-    sessions: async_sessionmaker[AsyncSession], pending: Iterable[Owner]
+    sessions: async_sessionmaker[AsyncSession], pending: Iterable[Owner], caller: str
 ) -> tuple[int, Exception | None]:
     """Store whole each of *pending* still rowless under its owner lock, each in its own
-    commit; returns how many were stored and the first failure, after the rest."""
+    commit, failures logged as *caller*'s; returns the stored count, first failure."""
     done = 0
     failed: Exception | None = None
     for owner in pending:
@@ -415,8 +418,9 @@ async def _store_whole(
         except Exception as exc:
             failed = failed or exc
             logger.warning(
-                "leaderboard totals store failed kind=%s owner=%s creator=%s "
+                "leaderboard totals %s failed kind=%s owner=%s creator=%s "
                 "type=%s error=%s",
+                caller,
                 *owner,
                 type(exc).__name__,
                 exc,
@@ -432,7 +436,8 @@ async def store_new_creators(
     async with sessions() as session:
         owners = await with_creators(session, [], [dataset_id])
         stored = await stored_owners(session, owners)
-    _, failed = await _store_whole(sessions, [o for o in owners if o not in stored])
+    pending = [owner for owner in owners if owner not in stored]
+    _, failed = await _store_whole(sessions, pending, "rebuild")
     if failed is not None:
         raise failed
 
@@ -456,7 +461,7 @@ async def backfill_task_totals(sessions: async_sessionmaker[AsyncSession]) -> in
         owners = await with_creators(session, held)
         stored = await stored_owners(session, owners)
         pending = [owner for owner in owners if owner not in stored]
-    done, failed = await _store_whole(sessions, pending)
+    done, failed = await _store_whole(sessions, pending, "backfill")
     logger.info(
         "leaderboard totals backfill owners=%d stored=%d ms=%d",
         len(pending),

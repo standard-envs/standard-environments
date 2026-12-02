@@ -3037,6 +3037,10 @@ async def _rebuild_creator_totals(
     failure fails the pass, so the workflow reruns it."""
     from ge_api.services.leaderboard_totals import store_new_creators
 
+    # Review finding (STA-255 pre-push, each pass re-stores an empty creator) does not
+    # hold as a cost: a creator pool holds the dataset's community pool, so it is empty
+    # only while the dataset has no attempt, when a pass adds a lock and an empty read
+    # per creator; telling empty from unstored needs a marker (`store_task_totals`).
     try:
         await store_new_creators(sessions, dataset_id)
     except Exception as exc:
