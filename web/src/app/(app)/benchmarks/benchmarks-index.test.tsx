@@ -155,6 +155,7 @@ describe("BenchmarksPage", () => {
 
     expect(await screen.findByText("Apex Agents")).toBeInTheDocument();
     expect(screen.getByText("mercor/apex-agents · v1.0.0")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Apex Agents" })).toHaveAttribute("title", "Apex Agents");
   });
 
   it("shows a license chip only when there is something true to say (ticket 134)", async () => {

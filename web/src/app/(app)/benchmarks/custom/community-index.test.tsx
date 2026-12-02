@@ -80,10 +80,9 @@ it("shows a Multiple benchmark's card as two chips and a +N that names the rest"
   expect(card.getByText("330 tasks")).toBeInTheDocument();
   expect(card.getByText("Multiple")).toBeInTheDocument();
   expect(card.getByText(WIDE_CAPABILITIES[0].label)).toBeInTheDocument();
-  expect(card.getByText("+4")).toHaveAttribute(
-    "title",
-    WIDE_CAPABILITIES.slice(1, 5).map((term) => term.label).join(", "),
-  );
+  const hidden = WIDE_CAPABILITIES.slice(1, 5).map((term) => term.label).join(", ");
+  expect(card.getByText("+4")).toHaveAttribute("title", hidden);
+  expect(card.getByText("+4")).toHaveTextContent(`+4 more: ${hidden}`);
   expect(card.queryByText(WIDE_CAPABILITIES[1].label)).not.toBeInTheDocument();
 });
 

@@ -192,6 +192,8 @@ function BenchmarkCard({
     ...(license ? [{ label: license }] : []),
     ...(benchmark.derived ? [{ label: "derived", tone: "warn" as const }] : []),
   ];
+  // Review finding (open card leaves holes) shown invalid: the open card takes its whole row by design (STA-290);
+  // dense flow would pull later cards ahead and reorder the ranking.
   return (
     <article className={cn(
       "surface-card group relative flex flex-col overflow-hidden transition-all before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-gradient-to-b before:from-accent before:to-transparent hover:border-accent/55",
@@ -202,7 +204,7 @@ function BenchmarkCard({
         className="flex flex-1 flex-col gap-1 p-3 pl-4 hover:bg-elev"
       >
       <div className="flex items-start justify-between gap-2">
-        <h2 className="line-clamp-2 min-w-0 text-[14px] font-semibold tracking-[-0.02em] transition-colors group-hover:text-accent">
+        <h2 className="line-clamp-2 min-w-0 text-[14px] font-semibold tracking-[-0.02em] transition-colors group-hover:text-accent" title={prettyBenchmarkName(benchmark)}>
           {prettyBenchmarkName(benchmark)}
         </h2>
         <div className="flex shrink-0 items-center gap-1.5">
