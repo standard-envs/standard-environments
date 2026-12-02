@@ -67,7 +67,7 @@ function qualifiesAfter(after: string): boolean {
       const verb = /\b(?:passes|succeeds|works)\b/i.exec(tail);
       if (
         verb &&
-        !/\b(?:never|not|n't)\b/i.test(tail.slice(0, verb.index))
+        !/(?:\b(?:never|not)\b|n't)/i.test(tail.slice(0, verb.index))
       ) {
         return true;
       }
