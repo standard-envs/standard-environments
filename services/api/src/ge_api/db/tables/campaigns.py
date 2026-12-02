@@ -92,9 +92,7 @@ class Campaign(Base):
     config_digest: Mapped[str | None] = mapped_column(sa.Text)
     #: The starter's may-end answer as it stands now, maintained by the writers that
     #: change it (status, joins and claims); admins end from their verified role.
-    starter_may_end: Mapped[bool] = mapped_column(
-        sa.Boolean, nullable=False, server_default=sa.false()
-    )
+    starter_may_end: Mapped[bool | None] = mapped_column(sa.Boolean)
     publish_error: Mapped[str | None] = mapped_column(sa.Text)
     created_at: Mapped[datetime] = created_at()
     updated_at: Mapped[datetime] = mapped_column(

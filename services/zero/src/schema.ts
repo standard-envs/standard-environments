@@ -187,7 +187,7 @@ const campaigns = table('campaigns').columns({
   campaignId: string().from('campaign_id'), datasetId: string().from('dataset_id').optional(),
   customBenchmarkId: string().from('custom_benchmark_id').optional(), status: string(),
   setup: json(), configDigest: string().from('config_digest').optional(),
-  starterMayEnd: boolean().from('starter_may_end'),
+  starterMayEnd: boolean().from('starter_may_end').optional(),
   harness: string(), harnessVersion: string().from('harness_version'), provider: string(), model: string(),
   reasoningEffort: string().from('reasoning_effort').optional(), taskTotal: number().from('task_total'),
   finishedCount: number().from('finished_count'), runningCount: number().from('running_count'),

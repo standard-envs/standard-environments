@@ -67,9 +67,9 @@ def upgrade() -> None:
     """Add the starter answer and every viewer's board facts, seeded from REST's rule."""
     op.add_column(
         "campaigns",
-        sa.Column(
-            "starter_may_end", sa.Boolean(), nullable=False, server_default=sa.false()
-        ),
+        # No server default: a campaign the old API writes during the rolling deploy
+        # keeps NULL, which the board reads as "not computed" and asks REST instead.
+        sa.Column("starter_may_end", sa.Boolean(), nullable=True),
     )
     op.create_table(
         "campaign_viewers",

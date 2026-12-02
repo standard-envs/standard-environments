@@ -2340,7 +2340,7 @@ async def store_campaign_viewer(
 
 async def store_starter_may_end(session: AsyncSession, campaign_id: UUID) -> None:
     """Write `_may_end`'s answer for the starter as the campaign stands now."""
-    await lock_campaigns(session, {campaign_id}, ending=True)
+    await lock_campaigns(session, {campaign_id})
     campaign = await session.get(Campaign, campaign_id)
     if campaign is None:
         return

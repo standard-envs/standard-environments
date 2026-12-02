@@ -177,7 +177,7 @@ export function CampaignBoard({
     setAuthorization({ userId: identity.userId, campaignId, markers, sequence, withdrawn });
   }
   // A withdrawal must use REST, so the replica detail cannot hide the access error.
-  const zeroDetail = revoked === undefined && liveCampaign && "campaignId" in liveCampaign && Array.isArray(liveCampaign.viewers) ? liveCampaign : undefined;
+  const zeroDetail = revoked === undefined && liveCampaign && "campaignId" in liveCampaign && Array.isArray(liveCampaign.viewers) && liveCampaign.setup != null && liveCampaign.starterMayEnd !== undefined ? liveCampaign : undefined;
   // A viewer row absent (a non-contributor, or a campaign an old API wrote) needs REST
   // for the viewer's own facts, but the campaign and tile facts still come from Zero.
   const needsViewerFacts = zeroDetail !== undefined && zeroDetail.viewers?.length === 0;
@@ -213,20 +213,19 @@ export function CampaignBoard({
   let base = stored.data;
   if (zeroBase) {
     // The replica's viewer row is live; a cached REST row only fills a missing row.
-    base = needsViewerFacts && stored.data
-      ? {
-          ...zeroBase,
-          viewerRef: stored.data.viewerRef,
-          viewerGroupIds: stored.data.viewerGroupIds,
-          // The replica's starter answer is newer than a cached REST viewer row;
-          // an admin still ends regardless of the starter's answer.
-          viewerCanEnd: capabilitiesFor(identity).isAdmin
-            ? true
-            : zeroDetail?.starterMayEnd === false
-              ? false
-              : stored.data.viewerCanEnd,
-        }
-      : zeroBase;
+    if (needsViewerFacts && stored.data) {
+      let canEnd = stored.data.viewerCanEnd;
+      if (capabilitiesFor(identity).isAdmin) canEnd = true;
+      else if (zeroDetail?.starterMayEnd === false) canEnd = false;
+      base = {
+        ...zeroBase,
+        viewerRef: stored.data.viewerRef,
+        viewerGroupIds: stored.data.viewerGroupIds,
+        viewerCanEnd: canEnd,
+      };
+    } else {
+      base = zeroBase;
+    }
   } else if (stored.data && liveFields) {
     base = { ...stored.data, ...withoutRelations(liveFields) };
   }
