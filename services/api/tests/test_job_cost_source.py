@@ -1,0 +1,258 @@
+"""STA-177: a job records where its `cost_usd` came from, so the retry ceiling can tell
+a gateway-metered cost from a harness's. Mocked."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+from sqlalchemy.dialects import postgresql
+
+from ge_api.services import results
+from ge_api.services.cli_run_import import _set_one_trial_stats
+from ge_api.services.retained_job_metrics import (
+    project_retained_job_metrics,
+    summed_cost_source,
+)
+from ge_core.models.trial import CostMeasurementSource
+from ge_core.ports.gateway_route import GatewayUsage
+from ge_core.ports.runner import RunStatus
+
+_HARNESS = CostMeasurementSource.HARBOR_CONTEXT
+_ATIF = CostMeasurementSource.ATIF_FINAL_METRICS
+_GATEWAY = CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+
+
+@pytest.mark.parametrize(
+    ("sources", "expected"),
+    [
+        ([_GATEWAY], _GATEWAY),
+        ([_GATEWAY, _GATEWAY], _GATEWAY),
+        ([_ATIF, _ATIF], _ATIF),
+        ([_GATEWAY, _HARNESS], _HARNESS),
+        ([_ATIF, _HARNESS], _HARNESS),
+        ([_GATEWAY, None], None),
+        ([], None),
+    ],
+)
+def test_summed_trial_costs_have_one_source(
+    sources: list[CostMeasurementSource | None],
+    expected: CostMeasurementSource | None,
+) -> None:
+    """Only an all-gateway sum is gateway-metered; a mix counts as the harness's, and
+    a trial with no cost leaves the sum with none."""
+    assert summed_cost_source(sources) is expected
+
+
+async def _projected(
+    *,
+    job_cost: float | None,
+    job_source: CostMeasurementSource | None,
+    trials: list[tuple[float | None, CostMeasurementSource | None]],
+    gateway_spend: float | None = None,
+) -> dict[str, Any]:
+    """What `project_retained_job_metrics` writes to the job, with every read mocked."""
+    rows = [({"total_trajectories": 1}, 10, 0, 2, cost, src) for cost, src in trials]
+    recorded = SimpleNamespace(cost_usd=job_cost, cost_measurement_source=job_source)
+    session = SimpleNamespace(
+        execute=AsyncMock(
+            side_effect=[
+                SimpleNamespace(all=lambda: rows),
+                SimpleNamespace(one=lambda: recorded),
+                SimpleNamespace(),
+            ]
+        )
+    )
+    candidates = [
+        SimpleNamespace(
+            result={"agent_result": {"cost_usd": cost}},
+            evidence=SimpleNamespace(agent_record=None, retained_metrics=None),
+        )
+        for cost, _ in trials
+    ]
+    await project_retained_job_metrics(
+        session,  # type: ignore[arg-type]
+        uuid4(),
+        n_trials=len(trials),
+        expected_trials=len(trials),
+        n_unreadable=0,
+        quarantined=[],
+        trial_candidates=candidates,  # type: ignore[arg-type]
+        reported_cost=job_cost,
+        previous_cost=None,
+        previous_reported_cost=None,
+        previous_gateway_cost=None,
+        previous_source=None,
+        gateway_usage=(
+            GatewayUsage(
+                requests=3,
+                prompt_tokens=10,
+                completion_tokens=2,
+                spend_usd=gateway_spend,
+            )
+            if gateway_spend is not None
+            else None
+        ),
+        harbor_replay_costs={},
+    )
+    update = session.execute.await_args_list[2].args[0]
+    params = update.compile().params
+    return {
+        "cost_usd": params["cost_usd"],
+        "cost_measurement_source": params["cost_measurement_source"],
+    }
+
+
+async def test_a_harness_cost_stays_the_harnesss_beside_a_gateway_reading() -> None:
+    """The gap: the harness reported the job's cost, so a gateway reading holding the
+    shared-key judge's calls is not the job's cost; the source stays the harness's."""
+    written = await _projected(
+        job_cost=1.0,
+        job_source=_HARNESS,
+        trials=[(1.0, _HARNESS)],
+        gateway_spend=3.0,
+    )
+
+    assert written == {"cost_usd": 1.0, "cost_measurement_source": _HARNESS}
+
+
+async def test_a_gateway_reading_fills_a_cost_the_harness_left_at_zero() -> None:
+    """With no harness cost the job's cost is the gateway's meter, judge calls included,
+    so the source is the gateway."""
+    written = await _projected(
+        job_cost=0.0,
+        job_source=_HARNESS,
+        trials=[(None, None)],
+        gateway_spend=3.0,
+    )
+
+    assert written == {"cost_usd": 3.0, "cost_measurement_source": _GATEWAY}
+
+
+async def test_a_recorded_job_cost_keeps_its_source_over_the_trials() -> None:
+    """A recorded cost above the trials' sum stays, with the source it was recorded with
+    and not the trials'."""
+    written = await _projected(
+        job_cost=1.5,
+        job_source=_GATEWAY,
+        trials=[(0.2, _HARNESS)],
+    )
+
+    assert written == {"cost_usd": 1.5, "cost_measurement_source": _GATEWAY}
+
+
+async def test_summed_trial_costs_take_their_sources() -> None:
+    """With no job-level cost the job sums its trials', and takes their one source."""
+    gateway = await _projected(
+        job_cost=None,
+        job_source=None,
+        trials=[(0.5, _GATEWAY), (0.25, _GATEWAY)],
+    )
+    mixed = await _projected(
+        job_cost=None,
+        job_source=None,
+        trials=[(0.5, _GATEWAY), (0.25, _HARNESS)],
+    )
+
+    assert gateway == {"cost_usd": 0.75, "cost_measurement_source": _GATEWAY}
+    assert mixed == {"cost_usd": 0.75, "cost_measurement_source": _HARNESS}
+
+
+@pytest.mark.parametrize(
+    ("trial_cost", "trial_source"),
+    [(0.5, _GATEWAY), (0.5, _ATIF), (None, None)],
+)
+async def test_an_imported_job_takes_its_trials_cost_source(
+    trial_cost: float | None,
+    trial_source: CostMeasurementSource | None,
+) -> None:
+    """The CLI import replaces the job's cost and source with its one trial's pair, a
+    trial with no cost carrying no source."""
+    job = SimpleNamespace(cost_usd=9.0, cost_measurement_source=_HARNESS)
+    trial = SimpleNamespace(
+        n_input_tokens=10,
+        n_cache_tokens=0,
+        n_output_tokens=2,
+        cost_usd=trial_cost,
+        cost_measurement_source=trial_source,
+        retained_metrics=None,
+        started_at=None,
+        finished_at=None,
+    )
+    session = SimpleNamespace(get=AsyncMock(side_effect=[job, trial]))
+
+    await _set_one_trial_stats(
+        session,  # type: ignore[arg-type]
+        uuid4(),
+        RunStatus.SUCCEEDED,
+        uuid4(),
+    )
+
+    assert (job.cost_usd, job.cost_measurement_source) == (trial_cost, trial_source)
+
+
+class _Upserted(Exception):
+    """Stops `ingest_job_result` once its job upsert is captured."""
+
+
+async def _upserted(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    previous_source: CostMeasurementSource | None,
+    reported: float | None,
+) -> dict[str, Any]:
+    """The cost columns `ingest_job_result` upserts beside a recorded 1.5, mocked."""
+    previous = SimpleNamespace(
+        cost_usd=1.5,
+        cost_measurement_source=previous_source,
+        judge_cost_usd=None,
+        reported_cost=None,
+        gateway_cost=None,
+    )
+    session = SimpleNamespace(
+        scalar=AsyncMock(return_value=SimpleNamespace()),
+        execute=AsyncMock(
+            side_effect=[SimpleNamespace(one_or_none=lambda: previous), _Upserted()]
+        ),
+    )
+    monkeypatch.setattr(
+        results, "_receipt_replay_outcome", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr(results, "prelock_trial_identities", AsyncMock())
+    stats = {} if reported is None else {"cost_usd": reported}
+    with pytest.raises(_Upserted):
+        await results.ingest_job_result(
+            session,  # type: ignore[arg-type]
+            uuid4(),
+            {"n_total_trials": 2, "stats": stats},
+            _trial_candidates=[],
+        )
+    upsert = session.execute.await_args_list[1].args[0]
+    params = upsert.compile(dialect=postgresql.dialect()).params
+    return {key: params.get(key) for key in ("cost_usd", "cost_measurement_source")}
+
+
+@pytest.mark.parametrize(
+    ("previous_source", "reported", "expected"),
+    [
+        (_GATEWAY, 0.4, {"cost_usd": 1.5, "cost_measurement_source": _GATEWAY}),
+        (_ATIF, None, {"cost_usd": 1.5, "cost_measurement_source": _ATIF}),
+        (_GATEWAY, 2.0, {"cost_usd": 2.0, "cost_measurement_source": _HARNESS}),
+    ],
+)
+async def test_a_kept_job_cost_keeps_its_source(
+    monkeypatch: pytest.MonkeyPatch,
+    previous_source: CostMeasurementSource,
+    reported: float | None,
+    expected: dict[str, Any],
+) -> None:
+    """A smaller or missing reported cost leaves the recorded cost and its source; a
+    larger one replaces both with the harness's."""
+    written = await _upserted(
+        monkeypatch, previous_source=previous_source, reported=reported
+    )
+
+    assert written == expected

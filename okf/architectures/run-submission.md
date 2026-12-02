@@ -1596,15 +1596,22 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   before STA-101, or a route a worker from before STA-101 claimed mid-deploy, which has a
   `judge_secret_ref` but never mints its key. Its calls are in that key's metered spend, which
   `project_retained_job_metrics` writes as `cost_usd` when the harness reported no cost
-  of its own, so nothing is added for it. When that `cost_usd` came from the harness
-  instead, such a judge stays uncounted, as before STA-101. A row
+  of its own, so nothing is added for it. A job records where its `cost_usd` came from
+  in `jobs.cost_measurement_source`, the enum its trials use. `ingest_job_result` writes
+  `harbor_context` for Harbor's reported cost. `project_retained_job_metrics` writes
+  `model_gateway_snapshot` for the gateway's reading and otherwise the trials' one source
+  (`summed_cost_source`; a mix counts as the harness's). When `cost_usd` came from the
+  harness, the shared-key judge's calls are in no metered cost, so `_paid_judge_spend`
+  floors it at its share like an own-key judge. A job with no recorded source (written
+  before STA-177) adds nothing, as before. A row
   written before the share column has none: a measured one counts its `judge_cost_usd`
   alone, and an unmeasured retry counts the larger of its estimate and its
   `judge_cost_usd`, since that estimate holds a share of unknown size. Other
   submit paths store no share, but the sum reads only jobs with a run-group execution
   row, which only `submit_task_job` and the three retry builders write.
   A CheaperInference judge's calls therefore count against the ceiling on every lane,
-  since the worker's terminal ingest records them. `judge_cost_usd` also records a
+  since the worker's terminal ingest records them; only a shared-key judge on a job with
+  no recorded cost source stays out. `judge_cost_usd` also records a
   self-hosted judge's key and an own-key judge's route, but no estimate budgets those, so
   the ceiling leaves them out. A judge that calls its provider without a gateway key
   records no `judge_cost_usd` and stays uncounted, as before. `retry-state` still returns `retryable_estimated_usd`: each slot priced as a
