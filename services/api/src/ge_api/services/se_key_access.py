@@ -504,10 +504,7 @@ async def run_gateway_sync(
             if worker_wakes.available:
                 try:
                     worked, failed = await drain_sync_asks(
-                        sessions,
-                        lifecycle,
-                        store,
-                        byok_enabled=byok_enabled,
+                        sessions, lifecycle, store, byok_enabled=byok_enabled
                     )
                     if failed:
                         rest, backoff = backoff, backoff * 2

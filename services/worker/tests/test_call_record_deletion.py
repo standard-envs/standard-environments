@@ -53,6 +53,23 @@ def test_missing_owner_keeps_request_pending() -> None:
     unknown.delete.assert_not_called()
 
 
+def test_an_unattributed_object_fails_the_pass_after_the_owners_objects_go() -> None:
+    """An object with no owner metadata keeps the request pending, but only after
+    every object the owner is shown to own is deleted."""
+    unknown = blob(None, NOW - timedelta(seconds=1))
+    owned = blob("a/b", NOW - timedelta(seconds=1))
+    bucket = Mock()
+    bucket.list_blobs.return_value = [unknown, owned]
+    removed: list[str] = []
+
+    with pytest.raises(ValueError, match="owner"):
+        for name in delete_owner_objects(bucket, "a/b", NOW):
+            removed.append(name)
+    assert removed == [owned.name]
+    owned.delete.assert_called_once_with(if_generation_match=7)
+    unknown.delete.assert_not_called()
+
+
 def test_permission_failure_propagates_and_does_not_delete_next_object() -> None:
     """The durable request remains outstanding on a failed storage operation."""
     first = blob("a/b", NOW - timedelta(seconds=1))
@@ -189,6 +206,53 @@ async def test_post_commit_check_runs_after_index_commit_before_ack() -> None:
         call("commit"),
         call("ack"),
     ]
+
+
+async def test_a_notice_with_no_usable_creation_time_is_stored_and_acked() -> None:
+    """Redelivery repeats the same payload, so a notice whose creation time is missing
+    or naive is stored without one for the backfill to fill, and acked."""
+    import json
+    from unittest.mock import AsyncMock
+
+    from ge_worker.batch_events import (
+        EventConsumer,
+        Received,
+        Route,
+        call_record_notice,
+    )
+
+    meta = {"user_id": "owner", "call_id": "c", "status": "ok", "key_kind": "se"}
+    batch = [
+        Received(
+            ack_id,
+            {"eventType": "OBJECT_FINALIZE", "objectId": f"users/owner/{ack_id}"},
+            json.dumps({"metadata": meta, **time}).encode(),
+        )
+        for ack_id, time in (
+            ("missing", {}),
+            ("naive", {"timeCreated": "2026-12-01T00:00:00"}),
+        )
+    ]
+    session = Mock()
+    session.commit = AsyncMock()
+    session.__aenter__ = AsyncMock(return_value=session)
+    session.__aexit__ = AsyncMock(return_value=None)
+    store = AsyncMock()
+    subscription = Mock()
+    subscription.ack = AsyncMock()
+    subscription.nack = AsyncMock()
+    route = Route("calls", call_record_notice, (), store=store)
+    consumer = EventConsumer(lambda: session, "test", AsyncMock(), [])
+
+    await consumer.handle(route, subscription, batch)
+
+    subscription.ack.assert_awaited_once_with(["missing", "naive"])
+    subscription.nack.assert_not_awaited()
+    stored = store.await_args.args[1]
+    assert {(n.object_name, n.object_created_at) for n in stored} == {
+        ("users/owner/missing", None),
+        ("users/owner/naive", None),
+    }
 
 
 async def test_request_deletion_is_durable_and_cannot_hide_an_account_tombstone() -> (
@@ -531,61 +595,6 @@ def test_expiry_work_uses_object_time_and_durable_asks() -> None:
     assert NOW in statement.compile().params.values()
 
 
-def test_notice_without_creation_time_is_not_acknowledged_as_indexed() -> None:
-    """A malformed finalize notice retries instead of inventing its object's age."""
-    import json
-
-    from ge_worker.batch_events import Received, call_record_notice
-
-    message = Received(
-        "ack",
-        {"eventType": "OBJECT_FINALIZE", "objectId": "users/u/a"},
-        json.dumps(
-            {
-                "metadata": {
-                    "user_id": "u",
-                    "call_id": "c",
-                    "status": "success",
-                    "key_kind": "se",
-                }
-            }
-        ).encode(),
-    )
-    with pytest.raises(ValueError, match="creation time"):
-        call_record_notice(message)
-
-
-async def test_malformed_time_nacks_only_its_notice() -> None:
-    """One bad creation time cannot hold valid call notices in the batch."""
-    import json
-    from unittest.mock import AsyncMock
-
-    from ge_worker.batch_events import GATEWAY_CALL_EVENTS, EventConsumer, Received
-
-    metadata = {"user_id": "u", "call_id": "c", "status": "ok", "key_kind": "saved"}
-    attributes = {"eventType": "OBJECT_FINALIZE", "objectId": "users/u/c"}
-    bad = Received("bad", attributes, json.dumps({"metadata": metadata}).encode())
-    good = Received(
-        "good",
-        attributes,
-        json.dumps({"metadata": metadata, "timeCreated": NOW.isoformat()}).encode(),
-    )
-    sub = Mock(ack=AsyncMock(), nack=AsyncMock())
-    consumer = EventConsumer(Mock(), "test", AsyncMock(), [])
-    consumer._commit = AsyncMock(return_value={})
-
-    await consumer.handle(GATEWAY_CALL_EVENTS, sub, [bad, good])
-
-    sub.ack.assert_awaited_once_with(["good"])
-    sub.nack.assert_awaited_once_with(["bad"])
-    assert len(consumer._commit.await_args.args[1]) == 1
-
-    sub.reset_mock()
-    await consumer.handle(GATEWAY_CALL_EVENTS, sub, [bad])
-    sub.ack.assert_not_awaited()
-    sub.nack.assert_awaited_once_with(["bad"])
-
-
 async def test_expired_notice_is_indexed_and_queued_before_ack(monkeypatch) -> None:
     """An old first notice must leave a durable route to the storage object."""
     from types import SimpleNamespace
@@ -655,8 +664,16 @@ async def test_expiry_deletes_only_the_named_expired_generation() -> None:
     )
 
 
-async def test_expiry_refuses_to_delete_a_replaced_object() -> None:
-    """An object recreated after indexing stays untouched and the ask retries."""
+@pytest.mark.parametrize(
+    ("owner", "created"),
+    [("owner", NOW + timedelta(seconds=1)), ("other", NOW - timedelta(days=20))],
+    ids=["recreated", "another-owner"],
+)
+async def test_expiry_refuses_to_delete_a_replaced_object(
+    owner: str, created: datetime
+) -> None:
+    """An object recreated after indexing, or now owned by someone else, stays
+    untouched and the ask retries."""
     from unittest.mock import AsyncMock
 
     from ge_worker.call_record_deletion import settle_expiry
@@ -667,7 +684,7 @@ async def test_expiry_refuses_to_delete_a_replaced_object() -> None:
         return_value=Mock(user_id="owner", object_created_at=NOW - timedelta(days=20))
     )
     session.execute = AsyncMock()
-    stored = blob("owner", NOW + timedelta(seconds=1))
+    stored = blob(owner, created)
     bucket = Mock()
     stored.name = "users/owner/x"
     bucket.list_blobs.return_value = [stored]

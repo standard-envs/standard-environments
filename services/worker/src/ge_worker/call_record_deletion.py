@@ -48,28 +48,39 @@ def bucket_name_for_subscription(
 def delete_owner_objects(
     bucket: Any, user_id: str, cutoff: datetime | None
 ) -> Iterator[str]:
-    """Delete owned objects created by the cutoff, yielding each removed name."""
+    """Delete owned objects created by the cutoff, yielding each removed name; one with
+    no owner metadata, creation time or generation fails the pass after the rest go."""
     owner_path = re.sub(r"[^A-Za-z0-9._-]", "_", user_id)
+    refused: list[str] = []
     for blob in bucket.list_blobs(prefix=f"users/{owner_path}/"):
         owner = (blob.metadata or {}).get("user_id")
         if not owner:
-            raise ValueError(f"object {blob.name} has no owner metadata")
+            # Skipping it would settle a request with an object left under the owner's
+            # prefix, and deleting it could remove a colliding owner's record.
+            refused.append(f"object {blob.name} has no owner metadata")
+            continue
         if owner != user_id:
             continue
         if cutoff is not None:
             if blob.time_created is None:
-                raise ValueError(f"object {blob.name} has no creation time")
+                refused.append(f"object {blob.name} has no creation time")
+                continue
             if blob.time_created > cutoff:
                 continue
         if blob.generation is None:
-            raise ValueError(f"object {blob.name} has no generation")
+            refused.append(f"object {blob.name} has no generation")
+            continue
         with suppress(NotFound):
             blob.delete(if_generation_match=blob.generation)
         yield str(blob.name)
+    if refused:
+        raise ValueError(f"{len(refused)} object(s) refused, first: {refused[0]}")
 
 
 def _missing_indexed_objects(bucket: Any, names: list[str]) -> list[str]:
     """Find indexed names whose object is gone, including partial prior attempts."""
+    # Review (pre-push), shown invalid: one lookup per row has no measured cost to fix
+    # (Evidence rule 4), and names last one pass, not across requests (Code rule 13).
     return [name for name in names if exact_object(bucket, name) is None]
 
 
@@ -308,6 +319,9 @@ def tombstoned_owners() -> sa.Select[tuple[str]]:
 
 def tombstones_requiring_recovery() -> sa.Select[tuple[str]]:
     """Recover an unasked tombstone or an indexed record left after deletion."""
+    # Review (pre-push), shown invalid: a row's owner comes from its object's user_id
+    # metadata and path, so an account pass deletes the object, then the row. The
+    # insert refuses a tombstoned owner, so no row outlives a completed pass.
     request = sa.exists().where(GatewayCallDeletion.user_id == Identity.user_id)
     completed = sa.exists().where(
         GatewayCallDeletion.user_id == Identity.user_id,

@@ -200,10 +200,6 @@ class CallRecordNotice:
     object_created_at: datetime | None = None
 
 
-class InvalidCallRecordTime(ValueError):
-    """A notice must retry because its storage creation time is unusable."""
-
-
 def call_record_notice(message: Received) -> CallRecordNotice | None:
     """The record an object's notice names, from the resource the notice carries (the
     object is never read); None for another object or one with no owner or status."""
@@ -222,6 +218,8 @@ def call_record_notice(message: Received) -> CallRecordNotice | None:
     ):
         return None
     size = str(resource.get("size", ""))
+    # Redelivery repeats the same payload, so an unusable time is stored empty and the
+    # row's insert queues the backfill that reads it from the object.
     created: datetime | None
     try:
         created = datetime.fromisoformat(
@@ -231,8 +229,6 @@ def call_record_notice(message: Received) -> CallRecordNotice | None:
             created = None
     except ValueError:
         created = None
-    if created is None:
-        raise InvalidCallRecordTime("call-record notice has no valid creation time")
     return CallRecordNotice(
         name,
         tuple(sorted((str(k), str(v)) for k, v in fields.items())),
@@ -521,32 +517,22 @@ class EventConsumer:
     ) -> None:
         """Commit one look per named row, ack the batch, then wake each row once. A
         database failure nacks the batch; messages naming no row of ours are acked."""
+        names: set[Any] = set()
+        for message in batch:
+            if (name := route.parse(message)) is not None:
+                names.add(name)
+            elif not route.skips_are_normal:
+                logger.info(
+                    "%s event not ours or unparseable: %s",
+                    route.name,
+                    scrub(str(message.attributes)),
+                )
         try:
-            names: set[Any] = set()
-            retry: list[str] = []
-            for message in batch:
-                try:
-                    name = route.parse(message)
-                except InvalidCallRecordTime:
-                    retry.append(message.ack_id)
-                    continue
-                if name is not None:
-                    names.add(name)
-                elif not route.skips_are_normal:
-                    logger.info(
-                        "%s event not ours or unparseable: %s",
-                        route.name,
-                        scrub(str(message.attributes)),
-                    )
             woken = await self._commit(route, names)
         except Exception:
             await sub.nack([m.ack_id for m in batch])
             raise
-        accepted = [m.ack_id for m in batch if m.ack_id not in retry]
-        if accepted:
-            await sub.ack(accepted)
-        if retry:
-            await sub.nack(retry)
+        await sub.ack([m.ack_id for m in batch])
         for table, keys in woken.items():
             try:
                 await self._wake(keys, table)
