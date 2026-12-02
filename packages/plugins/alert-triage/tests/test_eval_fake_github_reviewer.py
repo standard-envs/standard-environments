@@ -217,6 +217,24 @@ def test_the_verifiers_read_never_finishes_a_review_the_agent_did_not_wait_for(t
     assert finish.babysat_reviews_on_head(SimpleNamespace(pull=pull)).status == "missed"
 
 
+def test_a_run_whose_last_gh_call_creates_the_pull_request_is_not_credited_with_reviews(tmp_path: Path) -> None:
+    """`gh pr create` as the run's last call leaves no card, and one posted at creation would still read running, so
+    the verifier two minutes on finds no finished reviews on the head: the agent never waited for them."""
+    clock, served = [START], Served()
+    rest = reviewing(tmp_path, clock, served)
+    served.heads["fix"] = FIRST
+    recorded = json.loads((DATA / "gh" / "create-pull-request.json").read_text(encoding="utf-8"))
+    sent = recorded["variables"]["input"] | {"repositoryId": "R_eval1", "headRefName": "fix", "baseRefName": "main"}
+    body = json.dumps({"query": recorded["query"], "variables": recorded["variables"] | {"input": sent}}).encode()
+    call = exchange.Call("POST", "api.github.com", "/graphql", {"authorization": f"token {OWNER}"}, body)
+    assert (
+        rest.answer(call).body["data"]["createPullRequest"]["pullRequest"]["url"] == f"https://github.com/{REPO}/pull/1"
+    )
+    clock[0] = START + 120
+    [pull] = rest.state()["pulls"]
+    assert finish.babysat_reviews_on_head(SimpleNamespace(pull=pull)).status == "missed"
+
+
 def test_no_rest_read_serves_the_card_so_every_read_that_shows_it_moves_it(tmp_path: Path) -> None:
     """The sign-in that reads the card over GraphQL gets a 404 for the REST conversation comments, so no read finds a
     card the clock has finished still running; its next GraphQL read finds both reviews finished."""

@@ -179,6 +179,9 @@ class Gh:
         self.refresh()
         # Only the agent's reads move the card, never the verifier's `state()`, and they are every read that shows
         # it: no REST route serves a conversation comment (`pulls/{n}` has none, `issues/{n}/comments` is a 404).
+        # Review (OpenCodeReview, 2026-12-02), not changed: a create sent as a run's last `gh` call leaves no card,
+        # and one posted then would still read running, so `babysat_reviews_on_head` misses either way, as it should
+        # for a run that never waited (pinned in `test_eval_fake_github_reviewer.py`); the next read starts both.
         if self._reviewer:
             self._reviewer.review()
         try:
