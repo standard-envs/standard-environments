@@ -112,23 +112,27 @@ def _run_isolated_pytest(tmp_path, source, dotenv, *args):
     return result.stdout
 
 
-def test_live_mode_without_a_label_refuses_dev_header(tmp_path):
+def test_live_mode_without_a_label_refuses_dev_header(monkeypatch):
     """A live selection with no label cannot inherit the local opt-in."""
-    output = _run_isolated_pytest(
-        tmp_path,
-        "import pytest\n"
-        "from pydantic import ValidationError\n"
-        "from ge_core.config import Settings\n"
-        "pytestmark = pytest.mark.live\n"
-        "def test_refuses():\n"
-        "    with pytest.raises(ValidationError, "
-        "match='explicit GE_ENVIRONMENT_NAME=local'):\n"
-        "        Settings(identity={'backend': 'dev_header'})\n",
-        "",
-        "-m",
-        "live",
+    for key in list(os.environ):
+        if key.casefold() == "ge_environment_name":
+            monkeypatch.delenv(key, raising=False)
+    configure = runpy.run_path(
+        str(Path(__file__).resolve().parents[3] / "conftest.py")
+    )["_configure_dotenv_isolation"]
+    cleanup = []
+    config = SimpleNamespace(
+        option=SimpleNamespace(markexpr="live"),
+        stash=pytest.Stash(),
+        add_cleanup=cleanup.append,
     )
-    assert "1 passed" in output
+    configure(config)
+    try:
+        with pytest.raises(ValidationError, match="explicit GE_ENVIRONMENT_NAME=local"):
+            Settings(_env_file=None, identity={"backend": "dev_header"})
+    finally:
+        for callback in reversed(cleanup):
+            callback()
 
 
 def test_collection_ignores_invalid_operator_dotenv(tmp_path):
