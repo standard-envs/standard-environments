@@ -162,6 +162,35 @@ def test_a_fold_returns_every_live_evidence_column_a_reader_reads():
     assert "task_key" not in folded.c
 
 
+def test_each_stored_array_folds_back_into_the_column_it_was_written_from():
+    """Each array is written from one evidence column in sample order and unnested back
+    into it, and an attempt's judge is read at its 0-based position in `judges`."""
+    dialect = postgresql.dialect()
+    totals = leaderboard_totals.totals_select(_evidence(_rows()), STORED)
+    written = str(totals.compile(dialect=dialect))
+    fold = leaderboard_totals.stored_evidence(LeaderboardTaskTotals.__table__)
+    folded = str(
+        sa.select(fold).compile(dialect=dialect, compile_kwargs={"literal_binds": True})
+    )
+    aggregates = re.findall(
+        r"(?:array|jsonb)_agg\(totals_samples\.(\w+) ORDER BY (\S+)\) AS (\w+)", written
+    )
+    unnest = re.search(r"unnest\((.*?)\) WITH ORDINALITY AS attempt\((.*?)\)", folded)
+    assert unnest is not None
+    stored = [argument.split(".")[-1] for argument in unnest.group(1).split(", ")]
+    names = unnest.group(2).split(", ")
+    table = LeaderboardTaskTotals.__table__.c
+    arrays = {column.name for column in table if isinstance(column.type, sa.ARRAY)}
+
+    assert {column for _, _, column in aggregates} == arrays | {"judges"}
+    assert {order for _, order, _ in aggregates} == {"totals_samples.sample_rank"}
+    assert dict(zip(stored, names, strict=False)) == {
+        column: source for source, _, column in aggregates if column != "judges"
+    }
+    assert names[len(stored) :] == ["position"]
+    assert "judges -> CAST(attempt.position AS INTEGER) - 1 AS judge" in folded
+
+
 def test_a_root_is_kept_once_per_slot_family():
     """A returned fork's trial fills its own and its parent's slot (`run_family`), so a
     whole read keeps its root in each family, as a family-narrowed rewrite does."""
@@ -543,7 +572,7 @@ async def test_a_family_change_writes_totals_for_every_marked_owner(monkeypatch)
     dataset = ("dataset", uuid4())
     stored = _drain(monkeypatch, [{OWNER: {FAMILY}}, {dataset: {SIBLING}}])
     await _project(_plan(holds=True, marks_family=True, marks={FAMILY}))
-    assert stored.await_args.args[1:] == (
+    assert stored.await_args_list[-1].args[1:] == (
         {OWNER: {FAMILY}, dataset: {FAMILY}},
         {FAMILY},
     )
@@ -567,7 +596,7 @@ async def test_a_launch_asks_no_totals(monkeypatch):
     no family: no lock took its holders before an earlier family's marks."""
     stored = _drain(monkeypatch, [])
     await _project(_plan())
-    assert stored.await_args.args[1:] == ({}, set())
+    assert stored.await_args_list[-1].args[1:] == ({}, set())
 
 
 def _skipping(monkeypatch) -> AsyncMock:
@@ -620,7 +649,7 @@ async def test_marking_names_each_returned_owners_own_families(monkeypatch):
 def _rewrites(stored: AsyncMock) -> tuple:
     """The owners with their families, and the skipped ones, the one totals call got."""
     stored.assert_awaited_once()
-    return stored.await_args.args[1:]
+    return stored.await_args_list[-1].args[1:]
 
 
 async def test_the_families_the_drain_skips_rewrite_their_owners_totals(monkeypatch):

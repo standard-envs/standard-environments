@@ -922,8 +922,10 @@ in sample order (trial id breaks a tie, which the live order leaves open), with 
 `group_evidence` column a reader reads; `UNREAD_EVIDENCE` names the six it does not keep
 (`credential_source`, `contributor_user_id`, `is_outdated`, `finished_at`, `round_number`,
 `task_version`). The fold returns no `task_key`, which `classify_executions` adds. A test
-checks that a fold has every `group_evidence` column a reader reads; with no test database
-since STA-107, no test runs the fold's SQL. No build or read uses it yet: STA-155 moves the
+checks that a fold has every `group_evidence` column a reader reads, and another reads the
+compiled SQL: each array unnests back into the column it was written from, in one order, and
+a judge is read at its 0-based position. With no test database since STA-107, no test runs
+the fold's SQL. No build or read uses it yet: STA-155 moves the
 builds onto it and STA-156 the reads.
 
 The score drain writes the table in the projection's commit
