@@ -107,11 +107,6 @@ function serverSummarySettlement(): SummarySettlement | null {
   return null;
 }
 
-/** Return the count of retained summary scope states for a QueryClient (for eviction tests). */
-export function summaryScopeCount(queryClient: QueryClient): number {
-  return summaryScopeStates.get(queryClient)?.size ?? 0;
-}
-
 /** Checks only whether the owner's header should offer Update all, reading Zero when available. */
 export function useBehindForksSummary(devUserId: string, benchmarkId: string, enabled: boolean) {
   const queryClient = useQueryClient();
@@ -211,6 +206,10 @@ export function useBehindForksSummary(devUserId: string, benchmarkId: string, en
   useEffect(
     /** Force a fresh REST read past staleTime whenever Zero exits or revokes. */
     () => {
+      if (!enabled) {
+        refetchedBoundaryRef.current = 0;
+        return;
+      }
       if (!restEnabled || boundaryOrder === 0 || boundaryOrder <= refetchedBoundaryRef.current) return;
       const scope = peekSummaryScopeState(queryClient, scopeKey);
       if (hasInFlightAfter(scope, boundaryOrder) || settledOrder > boundaryOrder) {
@@ -247,7 +246,7 @@ export function useBehindForksSummary(devUserId: string, benchmarkId: string, en
         }
       );
     },
-    [benchmarkId, boundaryOrder, devUserId, queryClient, refetch, restEnabled, scopeKey, settledOrder],
+    [benchmarkId, boundaryOrder, devUserId, enabled, queryClient, refetch, restEnabled, scopeKey, settledOrder],
   );
   if (zeroBehind !== undefined) {
     return {

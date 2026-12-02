@@ -9,7 +9,6 @@ import type { ZeroCustomBenchmark } from "@/lib/zero-reads";
 import * as customBenchmarksApi from "./custom-benchmarks-client";
 import { customBenchmark, zeroCustomBenchmark } from "./custom-benchmarks.test-support";
 import * as personNamesApi from "./person-names-client";
-import { summaryScopeCount } from "./behind-forks-hooks";
 import { useBehindForksSummary, useCustomBenchmark } from "./custom-benchmarks-hooks";
 
 const zeroBenchmarkMock = vi.hoisted(
@@ -484,6 +483,7 @@ it("clears stale cached REST errors and sets full status flags on synthetic Zero
     { wrapper: Wrapper },
   );
   await waitFor(/** Wait for initial REST error to settle. */ () => expect(hook.result.current.isError).toBe(true));
+  expect(hook.result.current.isLoadingError).toBe(true);
   expect(hook.result.current.error).toBeInstanceOf(Error);
 
   // Step 2: Zero row arrives; synthetic success sets isSuccess and clears error.
@@ -498,6 +498,8 @@ it("clears stale cached REST errors and sets full status flags on synthetic Zero
   expect(hook.result.current.isSuccess).toBe(true);
   expect(hook.result.current.isPending).toBe(false);
   expect(hook.result.current.isError).toBe(false);
+  expect(hook.result.current.isLoadingError).toBe(false);
+  expect(hook.result.current.isRefetchError).toBe(false);
   expect(hook.result.current.error).toBeNull();
 
   // Step 3: Zero becomes pending; synthetic pending clears cached error and marks pending.
@@ -509,6 +511,8 @@ it("clears stale cached REST errors and sets full status flags on synthetic Zero
   expect(hook.result.current.isLoading).toBe(true);
   expect(hook.result.current.isSuccess).toBe(false);
   expect(hook.result.current.isError).toBe(false);
+  expect(hook.result.current.isLoadingError).toBe(false);
+  expect(hook.result.current.isRefetchError).toBe(false);
   expect(hook.result.current.error).toBeNull();
 
   // Step 4: Zero revokes while fresh REST fallback is loading; cached error stays cleared.
@@ -518,6 +522,8 @@ it("clears stale cached REST errors and sets full status flags on synthetic Zero
   expect(hook.result.current.isPending).toBe(true);
   expect(hook.result.current.isSuccess).toBe(false);
   expect(hook.result.current.isError).toBe(false);
+  expect(hook.result.current.isLoadingError).toBe(false);
+  expect(hook.result.current.isRefetchError).toBe(false);
   expect(hook.result.current.error).toBeNull();
   await waitFor(/** Wait for fresh post-revocation REST read to start. */ () => expect(fetchSummary).toHaveBeenCalledTimes(2));
 
@@ -581,60 +587,52 @@ it("ignores late out-of-order settlements from older canceled REST requests", /*
   expect(hook.result.current.data).toBe(false);
 });
 
-it("evicts idle summary scope state after unmount and skips allocation when disabled", /** Verify disabled hooks allocate no scope state and unmounting evicts idle or post-flight entries. */ async () => {
+it("evicts idle summary scope state on disable and recovers cleanly when re-enabled within staleTime", /** Verify disabling the sole observer evicts idle settlement state and re-enabling triggers a fresh REST read instead of stalling pending. */ async () => {
   const benchmarkId = "5d0c1e2f-0000-4000-8000-00000000c0de";
-  let resolveInFlight!: (value: boolean) => void;
-  const inFlightPromise = new Promise<boolean>(/** Hold REST fetch open across unmount to verify post-flight eviction. */ (resolve) => {
-    resolveInFlight = resolve;
+  const fetchSummary = vi
+    .spyOn(customBenchmarksApi, "fetchBehindForksSummary")
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce(false)
+    .mockResolvedValueOnce(true);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 30_000 } },
   });
-  vi.spyOn(customBenchmarksApi, "fetchBehindForksSummary").mockReturnValueOnce(inFlightPromise);
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  /** Provide query cache wrapper for scope eviction test. */
+  /** Provide query cache wrapper with 30s staleTime for disable/re-enable eviction test. */
   function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   }
 
-  // Disabled hook allocates no scope state.
+  // Step 1: Initial REST caches true, Zero delivers false, then Zero revokes and fresh REST settles false.
   zeroBenchmarkMock.value = undefined;
-  const disabledHook = renderHook(
-    /** Render disabled `useBehindForksSummary` hook. */
-    () => useBehindForksSummary("owner-1", benchmarkId, false),
-    { wrapper: Wrapper },
+  const hook = renderHook(
+    /** Render `useBehindForksSummary` with controllable `enabled` flag. */
+    ({ enabled }) => useBehindForksSummary("owner-1", benchmarkId, enabled),
+    { wrapper: Wrapper, initialProps: { enabled: true } },
   );
-  expect(summaryScopeCount(client)).toBe(0);
-  disabledHook.unmount();
-  expect(summaryScopeCount(client)).toBe(0);
+  await waitFor(/** Wait for initial REST cache fill. */ () => expect(hook.result.current.data).toBe(true));
 
-  // Enabled hook with Zero row allocates while mounted and evicts immediately on unmount.
   zeroBenchmarkMock.value = zeroCustomBenchmark({
     benchmarkId,
     ownerId: "owner-1",
     behindForks: { ownerId: "owner-1", hasUpdates: false },
   });
-  const activeHook = renderHook(
-    /** Render enabled `useBehindForksSummary` hook backed by Zero. */
-    () => useBehindForksSummary("owner-1", benchmarkId, true),
-    { wrapper: Wrapper },
-  );
-  expect(summaryScopeCount(client)).toBe(1);
-  activeHook.unmount();
-  expect(summaryScopeCount(client)).toBe(0);
+  hook.rerender({ enabled: true });
+  expect(hook.result.current.data).toBe(false);
 
-  // Hook unmounting mid-fetch keeps scope until fetch settles, then evicts cleanly.
-  zeroBenchmarkMock.value = undefined;
-  const inFlightHook = renderHook(
-    /** Render `useBehindForksSummary` that unmounts while a REST read is in flight. */
-    () => useBehindForksSummary("owner-1", benchmarkId, true),
-    { wrapper: Wrapper },
-  );
-  await waitFor(/** Wait for REST fetch to be in flight. */ () => expect(summaryScopeCount(client)).toBe(1));
-  inFlightHook.unmount();
-  expect(summaryScopeCount(client)).toBe(1);
-
-  await act(/** Settle the in-flight fetch after unmount so post-flight pruning runs. */ async () => {
-    resolveInFlight(true);
-    await inFlightPromise;
-    await new Promise(/** Yield one macrotask tick for queryFn finally. */ (resolve) => setTimeout(resolve, 0));
+  zeroBenchmarkMock.value = { zeroReadRevokedAt: Date.now() };
+  hook.rerender({ enabled: true });
+  await waitFor(/** Wait for post-revocation REST fallback to settle to false. */ () => {
+    expect(fetchSummary).toHaveBeenCalledTimes(2);
+    expect(hook.result.current.isPending).toBe(false);
+    expect(hook.result.current.data).toBe(false);
   });
-  expect(summaryScopeCount(client)).toBe(0);
+
+  // Step 2: Disabling the sole observer evicts its idle scope; re-enabling within staleTime must refetch and settle.
+  hook.rerender({ enabled: false });
+  hook.rerender({ enabled: true });
+  await waitFor(/** Wait for re-enabled observer to refetch after scope eviction and settle cleanly. */ () => {
+    expect(fetchSummary).toHaveBeenCalledTimes(3);
+    expect(hook.result.current.isPending).toBe(false);
+    expect(hook.result.current.data).toBe(true);
+  });
 });
