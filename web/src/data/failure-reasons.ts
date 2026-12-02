@@ -111,12 +111,14 @@ export function referenceFailureMeaning(
       const currentEnvironment = /in (?:this|the) environment/i.test(
         clause + failurePart,
       );
-      if (
-        !NEGATED_REFERENCE.test(clause) &&
-        (currentEnvironment || !qualifiesAfter(after))
-      ) {
-        return true;
-      }
+      const otherEnvironment =
+        /\b(?:under|on|with)\b[^.;]*\b(?:python|version|platform|environment)\b/i.test(
+          after,
+        );
+      const qualified = currentEnvironment
+        ? !otherEnvironment
+        : qualifiesAfter(after);
+      if (!NEGATED_REFERENCE.test(clause) && !qualified) return true;
     }
     return false;
   };

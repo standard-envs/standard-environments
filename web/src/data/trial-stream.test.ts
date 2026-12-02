@@ -1166,6 +1166,7 @@ describe("trial traces", () => {
     expect(agent.filename).toBe(`${TRIAL}-agent-phase-harbor.log`);
   });
 
+  /** A failed download keeps the response status for the caller. */
   it("keeps the HTTP status on a failed download", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 404 })));
 

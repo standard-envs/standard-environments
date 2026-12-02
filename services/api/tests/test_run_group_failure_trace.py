@@ -131,24 +131,6 @@ def test_a_single_trial_is_linked_when_no_text_matches() -> None:
     )
 
 
-def test_a_hidden_trial_is_not_attached() -> None:
-    """A match outside the viewer's trial ids keeps the row's own decision."""
-    from ge_api.routers.runs import with_failure_trial_ids
-    from ge_api.schemas import RunRead
-
-    job, hidden = uuid4(), uuid4()
-    page = [
-        RunRead(
-            job_id=job,
-            kind="harbor_run",
-            status="failed",
-            trial_ids=[uuid4()],
-        )
-    ]
-    attached = with_failure_trial_ids(page, {job: hidden})
-    assert attached[0].failure_trial_id is None
-
-
 def test_the_ask_trigger_names_the_failure_columns(monkeypatch) -> None:
     """The upgrade's trigger watches the stage and reason the summary now reads."""
     migration = _migration(

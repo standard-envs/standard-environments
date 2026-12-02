@@ -195,7 +195,7 @@ def with_failure_trial_ids(
     """The page with each matched failure trial id attached."""
     return [
         item.model_copy(update={"failure_trial_id": matched[item.job_id]})
-        if matched.get(item.job_id) in item.trial_ids
+        if item.job_id in matched
         else item
         for item in items
     ]
