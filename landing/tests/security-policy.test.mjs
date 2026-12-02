@@ -16,6 +16,24 @@ before(/** Builds the public site once for the policy checks. */ () => {
   assert.equal(site.status, 0, site.log);
 });
 
+test("the privacy policy renders its disclosures at /privacy/", /** Checks policy copy in Astro's generated HTML, not just its source. */ () => {
+  const html = readBuilt(site.out, "privacy/index.html");
+  assert.ok(html, "privacy/index.html was not built");
+  assert.match(html, /<h1[^>]*>Privacy policy<\/h1>/);
+  for (const detail of [
+    "Cloudflare Turnstile",
+    "your request IP address",
+    "Google Workspace inbox",
+    "does not store a copy of the submission",
+    "Model calls on the hosted platform run through your subscription",
+    "request as your client sent it, including system prompts and tool definitions",
+    "Provider API keys and SE keys are not written into call records",
+    "records already stored remain",
+  ]) {
+    assert.ok(html.includes(detail), `rendered privacy page is missing: ${detail}`);
+  }
+});
+
 test("the security policy is built at /security-policy/ with its sections and report address", /** Checks the public policy route and its navigation targets. */ () => {
   const html = readBuilt(site.out, "security-policy/index.html");
   assert.ok(html, "security-policy/index.html was not built");
