@@ -13,6 +13,47 @@ from ge_api.services import temporal_control
 from ge_core.config import TemporalSettings
 
 
+def _route_settings(settings: TemporalSettings | None = None):
+    """The settings object the health route reads."""
+    row = settings or TemporalSettings()
+
+    def read() -> SimpleNamespace:
+        """Read the patched Temporal settings."""
+        return SimpleNamespace(job_temporal=row)
+
+    return read
+
+
+def _route_client(client: object):
+    """The shared client the health route calls."""
+
+    def build(_settings: object) -> object:
+        """Return the patched client for any Temporal settings."""
+        return client
+
+    return build
+
+
+def _both_settings(settings: TemporalSettings):
+    """Settings for the route and for the shared client."""
+
+    def read() -> SimpleNamespace:
+        """Read both Temporal settings the probe uses."""
+        return SimpleNamespace(temporal=settings, job_temporal=settings)
+
+    return read
+
+
+def _short_deadline(timeout):
+    """A deadline short enough that a hung probe finishes the test."""
+
+    def limit(_seconds: float):
+        """Use the test deadline instead of the production three seconds."""
+        return timeout(0.01)
+
+    return limit
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("result", "expected"),
@@ -33,13 +74,10 @@ async def test_temporal_probe_reports_health(monkeypatch, result, expected) -> N
     monkeypatch.setattr(
         health,
         "dataset_workflow_client",
-        lambda _settings: SimpleNamespace(check_health=check),
+        _route_client(SimpleNamespace(check_health=check)),
     )
     monkeypatch.setattr(
-        health,
-        "get_settings",
-        lambda: SimpleNamespace(job_temporal=settings),
-        raising=False,
+        health, "get_settings", _route_settings(settings), raising=False
     )
 
     assert await health.temporal_health() == {"status": expected}
@@ -65,14 +103,12 @@ def test_temporal_probe_needs_no_authentication_dependency() -> None:
 @pytest.mark.asyncio
 async def test_temporal_connection_error_is_degraded(monkeypatch) -> None:
     """A failed connection cannot make the probe appear healthy."""
-    monkeypatch.setattr(
-        health, "get_settings", lambda: SimpleNamespace(job_temporal=TemporalSettings())
-    )
+    monkeypatch.setattr(health, "get_settings", _route_settings())
     monkeypatch.setattr(
         health,
         "dataset_workflow_client",
-        lambda _settings: SimpleNamespace(
-            check_health=AsyncMock(side_effect=ConnectionError("down"))
+        _route_client(
+            SimpleNamespace(check_health=AsyncMock(side_effect=ConnectionError("down")))
         ),
     )
     assert await health.temporal_health() == {"status": "degraded"}
@@ -87,15 +123,11 @@ async def test_temporal_connection_is_bounded(monkeypatch) -> None:
         """Stand in for a connection attempt that never completes."""
         await asyncio.Event().wait()
 
-    monkeypatch.setattr(
-        health, "get_settings", lambda: SimpleNamespace(job_temporal=TemporalSettings())
-    )
+    monkeypatch.setattr(health, "get_settings", _route_settings())
     shared = temporal_client.RunnerPublicationClient(TemporalSettings())
     monkeypatch.setattr(shared, "_client", connect_forever)
-    monkeypatch.setattr(health, "dataset_workflow_client", lambda _settings: shared)
-    monkeypatch.setattr(
-        temporal_client.asyncio, "timeout", lambda _seconds: timeout(0.01)
-    )
+    monkeypatch.setattr(health, "dataset_workflow_client", _route_client(shared))
+    monkeypatch.setattr(temporal_client.asyncio, "timeout", _short_deadline(timeout))
     assert await asyncio.wait_for(health.temporal_health(), timeout=0.2) == {
         "status": "degraded"
     }
@@ -111,13 +143,9 @@ async def test_two_temporal_probes_reuse_the_shared_connection(monkeypatch) -> N
     )
     shared = temporal_control.TemporalDatasetWorkflowClient(settings)
     monkeypatch.setattr(temporal_client, "connect_temporal", connect)
+    monkeypatch.setattr(health, "get_settings", _both_settings(settings))
     monkeypatch.setattr(
-        health,
-        "get_settings",
-        lambda: SimpleNamespace(temporal=settings, job_temporal=settings),
-    )
-    monkeypatch.setattr(
-        health, "dataset_workflow_client", lambda _settings: shared, raising=False
+        health, "dataset_workflow_client", _route_client(shared), raising=False
     )
     assert await health.temporal_health() == {"status": "ok"}
     assert await health.temporal_health() == {"status": "ok"}
@@ -141,10 +169,8 @@ async def test_concurrent_probes_share_only_the_inflight_check(monkeypatch) -> N
         TemporalSettings(),
         client=SimpleNamespace(service_client=SimpleNamespace(check_health=check)),
     )
-    monkeypatch.setattr(
-        health, "get_settings", lambda: SimpleNamespace(job_temporal=TemporalSettings())
-    )
-    monkeypatch.setattr(health, "dataset_workflow_client", lambda _settings: shared)
+    monkeypatch.setattr(health, "get_settings", _route_settings())
+    monkeypatch.setattr(health, "dataset_workflow_client", _route_client(shared))
     first = asyncio.create_task(health.temporal_health())
     second = asyncio.create_task(health.temporal_health())
     await asyncio.wait_for(started.wait(), timeout=0.2)
@@ -166,10 +192,8 @@ async def test_temporal_route_uses_the_shared_clients_public_health_operation(
     """The route reports the shared client's health without accessing its SDK client."""
     check = AsyncMock(return_value=True)
     shared = SimpleNamespace(check_health=check)
-    monkeypatch.setattr(
-        health, "get_settings", lambda: SimpleNamespace(job_temporal=TemporalSettings())
-    )
-    monkeypatch.setattr(health, "dataset_workflow_client", lambda _settings: shared)
+    monkeypatch.setattr(health, "get_settings", _route_settings())
+    monkeypatch.setattr(health, "dataset_workflow_client", _route_client(shared))
     assert await health.temporal_health() == {"status": "ok"}
     check.assert_awaited_once_with()
 
@@ -265,9 +289,7 @@ async def test_a_failed_connection_degrades_the_route(monkeypatch) -> None:
         AsyncMock(side_effect=ConnectionError("down")),
     )
     shared = temporal_control.TemporalDatasetWorkflowClient(settings)
-    monkeypatch.setattr(
-        health, "get_settings", lambda: SimpleNamespace(job_temporal=settings)
-    )
-    monkeypatch.setattr(health, "dataset_workflow_client", lambda _settings: shared)
+    monkeypatch.setattr(health, "get_settings", _route_settings(settings))
+    monkeypatch.setattr(health, "dataset_workflow_client", _route_client(shared))
 
     assert await health.temporal_health() == {"status": "degraded"}
