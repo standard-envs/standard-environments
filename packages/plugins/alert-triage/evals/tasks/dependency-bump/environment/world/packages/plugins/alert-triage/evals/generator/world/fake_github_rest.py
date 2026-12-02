@@ -333,12 +333,16 @@ class GithubRest:
             parsed = _parse_query(q)
         except ValueError as error:
             return entry, Answer(422, {**INVALID, "message": str(error)})
-        items = [
-            _search_item(repo, number, row)
+        matches = [
+            (repo, number, row)
             for (repo, number), row in sorted(self._pulls.items())
             if (repo.split("/")[0] == login if login is not None else repo in allowed)
             and _matches_parsed(repo, row, parsed)
         ]
+        if parsed[4] is not None:
+            field, reverse = parsed[4]
+            matches.sort(key=lambda hit: _sort_key(field, hit[2]), reverse=reverse)
+        items = [_search_item(repo, number, row) for repo, number, row in matches]
         body = {"total_count": len(items), "incomplete_results": False, "items": items, "search_type": "lexical"}
         return entry, Answer(200, body)
 
@@ -376,9 +380,9 @@ UNSUPPORTED_QUALIFIERS = frozenset(
         "user",
     }
 )
-#: Supported filter qualifiers and ordering no-ops in `/search/issues`.
+#: Supported filter qualifiers and sort fields in `/search/issues`.
 SUPPORTED_QUALIFIERS = frozenset({"repo", "is", "type", "state", "draft", "author", "head", "base"})
-ORDER_QUALIFIERS = frozenset({"sort", "order"})
+SORT_FIELDS = frozenset({"created", "updated", "comments"})
 
 
 def _unquote(text: str) -> str:
@@ -389,8 +393,9 @@ def _unquote(text: str) -> str:
 
 
 def _tokenize_query(query: str) -> list[tuple[str, bool]]:
-    """Split a GitHub search query into `(token, quoted)` pairs so quoted colons stay free text."""
+    """Split a GitHub search query into `(token, quoted)` pairs so quoted colons and `#` terms stay free text."""
     lexer = shlex.shlex(query, posix=False)
+    lexer.commenters = ""
     lexer.whitespace_split = True
     try:
         raw = list(lexer)
@@ -401,6 +406,25 @@ def _tokenize_query(query: str) -> list[tuple[str, bool]]:
         unquoted = _unquote(part)
         tokens.append((unquoted, unquoted != part))
     return tokens
+
+
+def _parse_sort(val: str) -> tuple[str, bool]:
+    """Parse a `sort:<field>[-asc|-desc]` qualifier into `(field, reverse)` or raise ValueError."""
+    low = val.lower()
+    if low.endswith("-asc"):
+        field, reverse = low[:-4], False
+    elif low.endswith("-desc"):
+        field, reverse = low[:-5], True
+    else:
+        field, reverse = low, True
+    if field not in SORT_FIELDS:
+        raise ValueError(f"unsupported search qualifier sort:{val}")
+    return field, reverse
+
+
+def _sort_key(field: str, row: Mapping[str, Any]) -> float:
+    """Numeric sort key for one pull request row under `sort:<field>`."""
+    return float(len(row["comments"])) if field == "comments" else float(row["created"])
 
 
 def _match_qualifier(key: str, val: str, row: Mapping[str, Any]) -> bool:
@@ -431,21 +455,28 @@ def _match_qualifier(key: str, val: str, row: Mapping[str, Any]) -> bool:
     raise ValueError(f"unsupported search qualifier {key}:{val}")
 
 
-def _parse_query(query: str) -> tuple[set[str], set[str], list[tuple[str, str, bool]], list[str]]:
-    """Parse `/search/issues` `q` into `(repos, excluded_repos, qualifiers, terms)`, refusing unsupported qualifiers."""
+ParsedQuery = tuple[set[str], set[str], list[tuple[str, str, bool]], list[str], tuple[str, bool] | None]
+
+
+def _parse_query(query: str) -> ParsedQuery:
+    """Parse `/search/issues` `q` into `(repos, excluded_repos, qualifiers, terms, sort)`, refusing unsupported keys."""
     repos: set[str] = set()
     excluded_repos: set[str] = set()
     qualifiers: list[tuple[str, str, bool]] = []
     terms: list[str] = []
+    sort_spec: tuple[str, bool] | None = None
     for token, quoted in _tokenize_query(query):
         if not quoted and ":" in token:
             negated = token.startswith("-")
             body = token[1:] if negated else token
             key, _, raw_val = body.partition(":")
             low_key, val = key.lower(), _unquote(raw_val)
-            if low_key in ORDER_QUALIFIERS:
+            if low_key == "sort":
+                if negated:
+                    raise ValueError(f"unsupported search qualifier {token}")
+                sort_spec = _parse_sort(val)
                 continue
-            if low_key in UNSUPPORTED_QUALIFIERS:
+            if low_key == "order" or low_key in UNSUPPORTED_QUALIFIERS:
                 raise ValueError(f"unsupported search qualifier {low_key!r}")
             if low_key == "repo":
                 (excluded_repos if negated else repos).add(val.lower())
@@ -457,16 +488,12 @@ def _parse_query(query: str) -> tuple[set[str], set[str], list[tuple[str, str, b
                 qualifiers.append((low_key, val, negated))
                 continue
         terms.append(token.lower())
-    return repos, excluded_repos, qualifiers, terms
+    return repos, excluded_repos, qualifiers, terms, sort_spec
 
 
-def _matches_parsed(
-    repo: str,
-    row: Mapping[str, Any],
-    parsed: tuple[set[str], set[str], list[tuple[str, str, bool]], list[str]],
-) -> bool:
+def _matches_parsed(repo: str, row: Mapping[str, Any], parsed: ParsedQuery) -> bool:
     """Whether pull request `row` in `repo` matches a parsed `/search/issues` query."""
-    repos, excluded_repos, qualifiers, terms = parsed
+    repos, excluded_repos, qualifiers, terms, _sort = parsed
     low_repo = repo.lower()
     if (repos and low_repo not in repos) or low_repo in excluded_repos:
         return False

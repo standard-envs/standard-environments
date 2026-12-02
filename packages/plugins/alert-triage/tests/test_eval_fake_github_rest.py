@@ -437,3 +437,38 @@ def test_issue_search_scope_quoted_values_and_unsupported_qualifiers(wired):
         Call("GET", "api.github.com", "/search/issues", headers, b"", "q=cross-spawn+label:security")
     )
     assert unsupported.status == 422
+
+
+def test_issue_search_hash_terms_sort_and_oauth_user_scope(wired):
+    """Hash terms stay searchable, `sort:` orders or refuses unknown values, and OAuth tokens see only owner repos."""
+    token = wired.app().token(REPO, READ)
+    headers = {"authorization": f"Bearer {token}"}
+    wired.fake.open_pull(REPO, 20, head="bot/a", title="Fixes #3248 first", author="octo")
+    wired.now += 60
+    wired.fake.open_pull(REPO, 21, head="bot/b", title="Fixes #3248 second", author="octo")
+    wired.fake.open_pull("octo/app", 1, head="bot/c", title="Owner PR #3248", author="octo")
+
+    by_hash = wired.fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", f"q=%233248+repo:{REPO}"))
+    assert by_hash.status == 200 and [row["number"] for row in by_hash.body["items"]] == [20, 21]
+    miss_hash = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", headers, b"", f"q=%239999+repo:{REPO}")
+    )
+    assert miss_hash.status == 200 and miss_hash.body["items"] == []
+
+    desc = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", headers, b"", f"q=%233248+repo:{REPO}+sort:created-desc")
+    )
+    asc = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", headers, b"", f"q=%233248+repo:{REPO}+sort:created-asc")
+    )
+    bad_sort = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", headers, b"", "q=%233248+sort:reactions")
+    )
+    assert [row["number"] for row in desc.body["items"]] == [21, 20]
+    assert [row["number"] for row in asc.body["items"]] == [20, 21]
+    assert bad_sort.status == 422
+
+    oauth_hit = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", {"authorization": f"Bearer {OAUTH}"}, b"", "q=%233248")
+    )
+    assert oauth_hit.status == 200 and [row["number"] for row in oauth_hit.body["items"]] == [1]
