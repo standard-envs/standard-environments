@@ -6120,6 +6120,7 @@ async def test_a_saved_sign_in_keeps_its_token_expiry_over_a_stated_one(
 async def test_refresh_rotates_the_vault_copy_and_its_expiry(
     session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
 ) -> None:
+    """Refresh updates the stored secret, expiry and display deadline."""
     from ge_api.services.credentials import refresh_subscription_credential
 
     soon = int(datetime.now(UTC).timestamp()) + 600

@@ -40,7 +40,11 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
-from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.credential import (
+    CredentialHealth,
+    CredentialKind,
+    CredentialProvider,
+)
 
 
 class UserCredential(Base):
@@ -141,7 +145,9 @@ class UserCredential(Base):
     #: Set on revocation. The row survives; the material does not.
     revoked_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: Stored display answer; NULL means the worker must repair an older write.
-    display_health: Mapped[str | None] = mapped_column(sa.Text)
+    display_health: Mapped[CredentialHealth | None] = mapped_column(
+        pg_enum(CredentialHealth, "credential_display_health"),
+    )
     #: STA-223 reads these fields for Vault. REST still evaluates current health.
     display_unusable_reason: Mapped[str | None] = mapped_column(sa.Text)
     #: The next display transition, or an immediate repair requested by the trigger.

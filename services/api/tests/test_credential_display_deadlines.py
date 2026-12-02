@@ -12,7 +12,11 @@ from ge_api.db.tables import UserCredential
 from ge_api.services import credential_display_deadlines as displays
 from ge_api.services.worker_wakes import WorkerWakes
 from ge_core.credentials import oauth_refresh
-from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.credential import (
+    CredentialHealth,
+    CredentialKind,
+    CredentialProvider,
+)
 
 EXPIRY = datetime(2026, 12, 4, tzinfo=UTC)
 WARNING = EXPIRY - timedelta(days=1)
@@ -26,7 +30,7 @@ def dated_key() -> UserCredential:
         kind=CredentialKind.API_KEY,
         label="dated key",
         expires_at=EXPIRY,
-        display_health="valid",
+        display_health=CredentialHealth.VALID,
         display_next_at=WARNING,
         display_generation=uuid4(),
     )
@@ -174,28 +178,52 @@ async def test_worker_reopens_storage_on_notice_and_waits_without_idle_reads(
     assert session.__aenter__.await_count == 3
 
 
+@pytest.mark.parametrize(
+    ("provider", "kind", "previous", "expected"),
+    [
+        (
+            CredentialProvider.OPENAI,
+            CredentialKind.API_KEY,
+            CredentialHealth.UNSUPPORTED,
+            CredentialHealth.UNKNOWN,
+        ),
+        (
+            CredentialProvider.GOOGLE,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            CredentialHealth.UNKNOWN,
+            CredentialHealth.UNSUPPORTED,
+        ),
+    ],
+)
 @pytest.mark.anyio
 async def test_worker_start_repairs_health_after_support_registry_changes(
     monkeypatch: pytest.MonkeyPatch,
+    provider: CredentialProvider,
+    kind: CredentialKind,
+    previous: CredentialHealth,
+    expected: CredentialHealth,
 ) -> None:
     """Repair support changes once at startup before returning to due rows."""
     credential = dated_key()
+    credential.provider, credential.kind = provider, kind
     credential.expires_at = None
-    credential.display_health = "unsupported"
-    credential.display_unusable_reason = "missing verified mapping"
+    credential.display_health = previous
+    credential.display_unusable_reason = (
+        "missing verified mapping" if previous == "unsupported" else None
+    )
     credential.display_next_at = None
 
     async def matching_ids(statement):
-        """Only a support match can select this row because it has no deadline."""
-        return (
-            [credential.credential_id]
-            if "user_credentials.provider" in str(statement)
-            else []
-        )
+        """Evaluate which stored answers the real startup query selects."""
+        matches = _EvaluatorCompiler(UserCredential).process(statement.whereclause)
+        return [credential.credential_id] if matches(credential) else []
 
     async def row_or_deadline(statement):
-        """Return the locked row and no subsequent scheduled deadline."""
-        return credential if "FOR UPDATE" in str(statement) else None
+        """Recheck the predicate when the worker locks the row."""
+        if "FOR UPDATE" not in str(statement):
+            return None
+        matches = _EvaluatorCompiler(UserCredential).process(statement.whereclause)
+        return credential if matches(credential) else None
 
     session = AsyncMock()
     session.__aenter__.return_value = session
@@ -223,8 +251,10 @@ async def test_worker_start_repairs_health_after_support_registry_changes(
 
     await displays.credential_display_deadlines(Mock(return_value=session), stop)
 
-    assert credential.display_health == "unknown"
-    assert credential.display_unusable_reason is None
+    assert credential.display_health == expected
+    assert (credential.display_unusable_reason is not None) == (
+        expected == "unsupported"
+    )
     assert credential.display_next_at is None
     session.commit.assert_awaited_once()
 

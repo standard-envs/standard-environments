@@ -2,17 +2,30 @@
 
 import sqlalchemy as sa
 from alembic import op
+from sqlalchemy.dialects.postgresql import ENUM
 
 revision = "e6a3f9d12c84"
 down_revision = "3c7f1a9d5e24"
 branch_labels = None
 depends_on = None
 
+_DISPLAY_HEALTH = ENUM(
+    "valid",
+    "expiring_soon",
+    "expired",
+    "revoked",
+    "unsupported",
+    "unknown",
+    name="credential_display_health",
+    create_type=False,
+)
+
 
 def upgrade() -> None:
     """Seed existing rows for repair and recognize writes from older deployments."""
+    _DISPLAY_HEALTH.create(op.get_bind(), checkfirst=True)
     op.add_column(
-        "user_credentials", sa.Column("display_health", sa.Text(), nullable=True)
+        "user_credentials", sa.Column("display_health", _DISPLAY_HEALTH, nullable=True)
     )
     op.add_column(
         "user_credentials",
@@ -98,3 +111,4 @@ def downgrade() -> None:
         "display_health",
     ):
         op.drop_column("user_credentials", column)
+    _DISPLAY_HEALTH.drop(op.get_bind(), checkfirst=True)

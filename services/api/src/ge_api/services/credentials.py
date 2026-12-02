@@ -496,7 +496,7 @@ def store_credential_display(
     """Store current display health and the next boundary that changes that health."""
     moment = now or datetime.now(UTC)
     health = credential_health(credential, now=moment)
-    credential.display_health = health.value
+    credential.display_health = health
     credential.display_unusable_reason = (
         None if health in RUNNABLE_HEALTH else unusable_reason(credential, health)
     )

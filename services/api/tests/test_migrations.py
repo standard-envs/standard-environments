@@ -7086,6 +7086,12 @@ def test_credential_display_trigger_repairs_legacy_writes(
             ).fetchone()
             assert synchronized == ("valid", True)
             assert woke()
+            with pytest.raises(psycopg.errors.InvalidTextRepresentation):
+                writer.execute(
+                    "UPDATE user_credentials SET display_health = 'invalid-health'"
+                    " WHERE credential_id = %s",
+                    (credential_id,),
+                )
 
             with writer.transaction():
                 legacy = writer.execute(

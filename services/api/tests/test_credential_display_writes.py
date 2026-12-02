@@ -13,7 +13,11 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 from ge_api.db.tables import UserCredential
 from ge_api.services.credentials import CredentialUnusable, preflight_probe
 from ge_core.credentials.live_probe import ProbeResult, ProbeVerdict
-from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.credential import (
+    CredentialHealth,
+    CredentialKind,
+    CredentialProvider,
+)
 
 NOW = datetime(2026, 12, 2, 12, tzinfo=UTC)
 
@@ -29,7 +33,7 @@ def credential_row() -> UserCredential:
         secret_ref="secret:synthetic",
         expires_at=NOW + timedelta(days=3),
         revoked_at=None,
-        display_health="valid",
+        display_health=CredentialHealth.VALID,
         display_unusable_reason=None,
         display_next_at=NOW + timedelta(days=2),
         display_generation=uuid4(),
@@ -335,7 +339,7 @@ async def test_reimport_backfills_expiry_and_display_in_the_same_write(
     row = credential_row()
     row.kind = CredentialKind.OAUTH_SUBSCRIPTION
     row.expires_at = None
-    row.display_health = "unknown"
+    row.display_health = CredentialHealth.UNKNOWN
     row.display_next_at = None
     expiry = datetime.now(UTC) + timedelta(days=3)
     candidate = importer.Discovered(
