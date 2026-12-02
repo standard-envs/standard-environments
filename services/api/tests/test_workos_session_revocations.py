@@ -82,6 +82,43 @@ async def test_revocation_query_rides_with_the_existing_principal_lookup():
     session.get.assert_not_awaited()
 
 
+async def test_first_sign_in_refuses_a_revocation_committed_at_the_subject_lock(
+    monkeypatch,
+):
+    """A revoked first sign-in cannot create an account or identity."""
+    sessions, session = mock_database()
+    revoked = False
+
+    async def lock(db, key):
+        """Commit the revocation as the first sign-in acquires its subject lock."""
+        nonlocal revoked
+        assert db is session
+        assert key == f"{PROVIDER}\nuser_alice"
+        revoked = True
+
+    async def execute(statement):
+        """Return the revocation only if the query checks the signed session."""
+        query = statement.compile(dialect=postgresql.dialect())
+        reads_sid = "session_revocations" in str(query) and {
+            "session_a",
+            PROVIDER,
+        } <= set(query.params.values())
+        result = MagicMock()
+        result.one.return_value = (None, revoked and reads_sid)
+        return result
+
+    create = AsyncMock(return_value=None)
+    monkeypatch.setattr(identity_service, "identity_lock", lock)
+    monkeypatch.setattr(identity_service, "_create_identity", create)
+    session.execute.side_effect = execute
+
+    repo = DatabasePrincipalRepository(sessions)
+    assert await repo.resolve(PROVIDER, "user_alice", session_id="session_a") is None
+    assert revoked
+    assert session.execute.await_count == 2
+    create.assert_not_awaited()
+
+
 @pytest.mark.parametrize("stream", [False, True])
 async def test_session_revoked_while_waiting_for_identity_locks_is_refused(
     monkeypatch, stream
