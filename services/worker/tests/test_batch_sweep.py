@@ -794,7 +794,12 @@ async def test_reconcile_isolates_local_recovery_and_remote_lane_failures(
 ) -> None:
     """A failure in one folded recovery step never skips the other."""
     remote = AsyncMock(return_value=None)
-    service = SimpleNamespace(reconcile_remote_lanes=remote)
+    service = SimpleNamespace(
+        prepare_human_reviews=AsyncMock(return_value=0),
+        recover_image_build_progress=AsyncMock(return_value=0),
+        wake_gateway_sync_asks=AsyncMock(return_value=0),
+        reconcile_remote_lanes=remote,
+    )
     activities = JobActivities(
         service,  # type: ignore[arg-type]
         _Client(),

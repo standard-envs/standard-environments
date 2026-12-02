@@ -836,16 +836,18 @@ class JobActivities:
     ) -> tuple[tuple[str, Callable[[], Awaitable[int | None]]], ...]:
         """Isolated recovery steps folded into the deployment's single reconcile."""
         return (
+            ("gateway_sync_asks", self._service.wake_gateway_sync_asks),
             ("local_recovery", self.recover_local),
+            ("image_build_progress", self._service.recover_image_build_progress),
             ("remote_lanes", self._service.reconcile_remote_lanes),
+            ("human_reviews", self._service.prepare_human_reviews),
         )
 
     async def reconcile_remote_lanes(self) -> int:
         """Run the deployment's single bounded reconcile, isolating each folded step."""
-        # Review: "a slow provider pass suppresses later local recovery" shown invalid:
-        # STA-128 folds local-recovery into the single Code rule 10 reconcile row and
-        # narrows remote scans to live-only; adding an unmeasured timeout cap violates
-        # Code rule 12.
+        # Review: "a slow provider pass suppresses later local recovery" & concurrency
+        # shown invalid: STA-128/204 keep one serial loop (transactional tests share
+        # one connection); wake_gateway_sync_asks runs first, human_reviews runs last.
         woken = 0
         for name, step in self._reconcile_steps():
             try:

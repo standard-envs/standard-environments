@@ -1,0 +1,361 @@
+"""Mocked <1s unit tests for STA-204 retired rows, idle bounds, and finish commit."""
+
+from __future__ import annotations
+
+import asyncio
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+from typing import NamedTuple
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy.dialects import postgresql
+
+from ge_api.services import se_key_access
+from ge_core.config import TemporalSettings
+from ge_core.live_trajectory import LiveStreamState
+from ge_core.ports.runner import RunStatus
+from ge_worker import human_reviews
+from ge_worker import image_build as worker_image_build
+from ge_worker import service as worker_service
+from ge_worker.activities import JobActivities
+from ge_worker.image_build import IMAGE_BUILD_KIND
+from ge_worker.service import JobService
+from ge_worker.settings import WorkerSettings
+
+
+def _compile(statement) -> str:
+    """Compile a SQLAlchemy statement with PostgreSQL SQL formatting."""
+    return str(
+        statement.compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+
+
+async def test_claim_and_launch_commits_image_build_terminalized_at_on_finish(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sealing a build at finish commits `image_build_progress_terminalized_at`."""
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        workflow_run_id="run-1",
+        kind=IMAGE_BUILD_KIND,
+        status=RunStatus.SUCCEEDED,
+        output_dir="/tmp/build-1",
+        image_build_progress_terminalized_at=None,
+        submitted_by="owner-1",
+    )
+    committed_markers: list[datetime | None] = []
+
+    async def _record_commit() -> None:
+        """Record the terminalized marker value present at each session commit."""
+        committed_markers.append(job.image_build_progress_terminalized_at)
+
+    session = AsyncMock()
+    session.scalar = AsyncMock(return_value=job)
+    session.commit = AsyncMock(side_effect=_record_commit)
+    service = JobService.__new__(JobService)
+    service._settings = WorkerSettings(_env_file=None, retry_backoff_seconds=10)
+    service._services = SimpleNamespace(
+        settings=SimpleNamespace(runner_work_dir=Path("/tmp"))
+    )
+    service._sessionmaker = AsyncMock()
+    service._trial_watcher = SimpleNamespace()
+    service._stopped_before_launch = AsyncMock(return_value=False)
+    service._owner_suspended = AsyncMock(return_value=False)
+    service._prepare_pledge_quote = AsyncMock(return_value=None)
+    monkeypatch.setattr(worker_service.worker_wakes, "require_available", lambda: None)
+    monkeypatch.setattr(worker_service, "store", SimpleNamespace(StaleRun=RuntimeError))
+    monkeypatch.setattr(
+        worker_service,
+        "process_image_build",
+        AsyncMock(return_value=LiveStreamState.COMPLETE),
+    )
+    monkeypatch.setattr(
+        worker_service, "finish_image_build_progress", lambda *a, **k: True
+    )
+
+    result = await service.claim_and_launch(session, claimed_job=job, run_id="run-1")
+
+    assert result.image_build_progress_terminalized_at is not None
+    assert len(committed_markers) == 2
+    assert committed_markers[-1] == result.image_build_progress_terminalized_at
+
+
+async def test_idle_prepare_reviews_executes_single_bounded_query() -> None:
+    """Idle review repair uses one bounded query with zero extra clock reads/commits."""
+    executed: list[str] = []
+    session = AsyncMock()
+
+    async def execute(statement):
+        """Record each SQL statement and yield no pending review rows."""
+        executed.append(_compile(statement))
+        return SimpleNamespace(all=lambda: [])
+
+    session.execute = execute
+
+    @asynccontextmanager
+    async def sessions():
+        """Yield the mocked async session."""
+        yield session
+
+    prepared = await human_reviews.prepare_reviews(
+        sessions,  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        deployment="local",
+    )
+
+    assert prepared == 0
+    assert len(executed) == 1
+    assert "LIMIT 25" in executed[0]
+    session.commit.assert_not_awaited()
+
+
+async def test_idle_recover_image_build_progress_is_short_circuited_or_indexed() -> (
+    None
+):
+    """Image build recovery skips queries off-kind and uses the partial index idle."""
+    service = JobService.__new__(JobService)
+    service._settings = WorkerSettings(_env_file=None, kinds=("agent",))
+    service._sessionmaker = AsyncMock()
+    service._trial_watcher = SimpleNamespace()
+    assert await service.recover_image_build_progress() == 0
+    service._sessionmaker.assert_not_called()
+
+    queries: list[str] = []
+    session = AsyncMock()
+
+    async def scalars(statement):
+        """Record the partial-indexed recovery query and yield no rows."""
+        queries.append(_compile(statement))
+        return []
+
+    session.scalars = scalars
+    recovered = await worker_image_build.recover_terminal_image_build_progress(
+        session,
+        watcher=SimpleNamespace(),  # type: ignore[arg-type]
+        retry_in_seconds=10,
+        deployment="local",
+    )
+
+    assert recovered == 0
+    assert len(queries) == 1
+    assert "image_build_progress_terminalized_at IS NULL" in queries[0]
+    assert "LIMIT 100" in queries[0]
+
+
+async def test_idle_wake_gateway_sync_asks_checks_exists_without_notify() -> None:
+    """Idle gateway sync wake checks existence with one query and emits no notify."""
+    statements: list[str] = []
+    session = AsyncMock()
+
+    @asynccontextmanager
+    async def begin():
+        """Mock transaction context."""
+        yield
+
+    session.begin = begin
+
+    async def scalar(statement):
+        """Record scalar query and return False for empty gateway ask table."""
+        statements.append(_compile(statement))
+        return False
+
+    session.scalar = scalar
+
+    @asynccontextmanager
+    async def sessions():
+        """Yield the mocked async session."""
+        yield session
+
+    assert await se_key_access.wake_for_waiting_syncs(sessions) is False  # type: ignore[arg-type]
+    assert len(statements) == 1
+    assert "EXISTS (SELECT" in statements[0]
+    session.execute.assert_not_awaited()
+
+
+async def test_reconcile_steps_isolate_individual_recovery_failures() -> None:
+    """A failing folded recovery step logs and never skips later reconcile steps."""
+    ran: list[str] = []
+    service = AsyncMock()
+    service.mark_revoked_runs.return_value = ([], [])
+    service.mark_exited_supervisors.return_value = []
+    service.held_heads.return_value = []
+
+    async def fail_reviews() -> int:
+        """Simulate review-repair failure inside the reconcile loop."""
+        ran.append("human_reviews")
+        raise RuntimeError("reviews down")
+
+    service.prepare_human_reviews.side_effect = fail_reviews
+    service.recover_image_build_progress.side_effect = lambda: (
+        ran.append("image_build_progress") or 2
+    )
+    service.wake_gateway_sync_asks.side_effect = lambda: (
+        ran.append("gateway_sync_asks") or 1
+    )
+    service.reconcile_remote_lanes.side_effect = lambda: ran.append("remote_lanes") or 3
+    client = AsyncMock()
+    client.list_workflows = lambda _query: _empty_iter()
+    activities = JobActivities(service, client, TemporalSettings(), host_queue=None)
+
+    result = await activities.reconcile_remote_lanes()
+
+    assert ran == [
+        "gateway_sync_asks",
+        "image_build_progress",
+        "remote_lanes",
+        "human_reviews",
+    ]
+    assert result == 6
+
+
+async def test_nonempty_prepare_reviews_marks_attempted_commits_and_prepares_scopes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nonempty repair batches stamp attempt times, commit once, and prepare scopes."""
+    rg1, t1, rg2, t2 = uuid4(), uuid4(), uuid4(), uuid4()
+    stamped_at = datetime(2026, 12, 2, 5, 0, tzinfo=UTC)
+    executed: list[str] = []
+    session = AsyncMock()
+    row1 = _CandidateRow(rg1, t1, "owner-1", "scope-a", "org-a", "task-a", stamped_at)
+    row2 = _CandidateRow(rg2, t2, "owner-2", "scope-b", "org-b", "task-b", stamped_at)
+    rows = [row1, row2]
+
+    async def execute(statement):
+        """Return candidate rows on SELECT and record the batch UPDATE."""
+        sql = _compile(statement)
+        executed.append(sql)
+        if len(executed) == 1:
+            return SimpleNamespace(all=lambda: rows)
+        return SimpleNamespace()
+
+    session.execute = execute
+
+    @asynccontextmanager
+    async def sessions():
+        """Yield the mocked async session."""
+        yield session
+
+    prepared_scopes: list[tuple[str, tuple[str, str], list[tuple], object]] = []
+
+    async def fake_prepare_scope(
+        _sessions, _prepare, key, family, candidates, passed_stamped_at
+    ) -> int:
+        """Record each scope invocation and its stamped timestamp."""
+        prepared_scopes.append(
+            (
+                key,
+                family,
+                [(c.group_id, c.task_id, c.submitter) for c in candidates],
+                passed_stamped_at,
+            )
+        )
+        return 1
+
+    monkeypatch.setattr(human_reviews, "_prepare_scope", fake_prepare_scope)
+
+    prepared = await human_reviews.prepare_reviews(
+        sessions,  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        deployment="local",
+    )
+
+    assert prepared == 2
+    assert len(executed) == 2
+    assert "UPDATE run_group_tasks" in executed[1]
+    assert "review_last_attempted_at" in executed[1]
+    session.commit.assert_awaited_once_with()
+    assert prepared_scopes == [
+        ("scope-a", ("org-a", "task-a"), [(rg1, t1, "owner-1")], stamped_at),
+        ("scope-b", ("org-b", "task-b"), [(rg2, t2, "owner-2")], stamped_at),
+    ]
+
+
+class _CandidateRow(NamedTuple):
+    """Row tuple matching SQLAlchemy candidate selection and attribute reads."""
+
+    group_id: UUID
+    task_id: UUID
+    submitter: str
+    scope_key: str
+    org: str
+    name: str
+    stamped_at: datetime
+
+
+async def test_slow_human_reviews_runs_after_gateway_image_and_remote_steps() -> None:
+    """Review prep runs last; gateway wake runs first ahead of local/image/remote."""
+    started: list[str] = []
+    finished: list[str] = []
+    release_reviews = asyncio.Event()
+    reviews_started = asyncio.Event()
+
+    service = AsyncMock()
+    service.mark_revoked_runs.side_effect = lambda: (
+        started.append("local_recovery") or ([], [])
+    )
+    service.mark_exited_supervisors.return_value = []
+    service.held_heads.return_value = []
+
+    async def slow_reviews() -> int:
+        """Record review step start and wait until released by the test."""
+        started.append("human_reviews")
+        reviews_started.set()
+        await release_reviews.wait()
+        finished.append("human_reviews")
+        return 0
+
+    def _make_fast(name: str, count: int):
+        """Return an async step mock that records entry and completion."""
+
+        async def _step() -> int:
+            """Execute the fast mock step."""
+            started.append(name)
+            await asyncio.sleep(0)
+            finished.append(name)
+            return count
+
+        return _step
+
+    service.wake_gateway_sync_asks.side_effect = _make_fast("gateway_sync_asks", 1)
+    service.recover_image_build_progress.side_effect = _make_fast(
+        "image_build_progress", 2
+    )
+    service.prepare_human_reviews.side_effect = slow_reviews
+    service.reconcile_remote_lanes.side_effect = _make_fast("remote_lanes", 3)
+
+    client = AsyncMock()
+    client.list_workflows = lambda _query: _empty_iter()
+    activities = JobActivities(service, client, TemporalSettings(), host_queue=None)
+
+    task = asyncio.create_task(activities.reconcile_remote_lanes())
+    try:
+        await asyncio.wait_for(reviews_started.wait(), timeout=1.0)
+        assert finished == [
+            "gateway_sync_asks",
+            "image_build_progress",
+            "remote_lanes",
+        ]
+    finally:
+        release_reviews.set()
+    assert await asyncio.wait_for(task, timeout=1.0) == 6
+    assert started == [
+        "gateway_sync_asks",
+        "local_recovery",
+        "image_build_progress",
+        "remote_lanes",
+        "human_reviews",
+    ]
+
+
+async def _empty_iter():
+    """Yield zero items for Temporal workflow listing mocks."""
+    if False:
+        yield None

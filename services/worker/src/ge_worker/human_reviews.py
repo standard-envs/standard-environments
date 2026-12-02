@@ -105,49 +105,53 @@ async def prepare_reviews(
         sa.exists().where(same_task),
     )
     async with sessions() as session:
-        stamped_at = (await session.execute(sa.select(sa.func.now()))).scalar_one()
-        selected = list(
-            await session.execute(
-                sa.select(
-                    RunGroup.group_id,
-                    RunGroupTask.task_id,
-                    RunGroup.submitted_by,
-                    scope_key(),
-                    Task.org,
-                    Task.name,
-                )
-                .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
-                .join(Task, Task.task_id == RunGroupTask.task_id)
-                .where(
-                    RunGroupTask.review_snapshot.is_not(None),
-                    finished if job_id else sa.or_(finished, publishing, joining),
-                )
-                .order_by(
-                    sa.func.coalesce(
-                        RunGroupTask.review_last_attempted_at, RunGroup.created_at
-                    ),
-                    RunGroup.group_id,
-                    RunGroupTask.ordinal,
-                )
-                .limit(limit)
-                .with_for_update(of=RunGroupTask, skip_locked=True)
-            )
-        )
-        if selected:
-            await session.execute(
-                sa.update(RunGroupTask)
-                .where(
-                    sa.tuple_(RunGroupTask.group_id, RunGroupTask.task_id).in_(
-                        [(row.group_id, row.task_id) for row in selected]
+        rows = list(
+            (
+                await session.execute(
+                    sa.select(
+                        RunGroup.group_id,
+                        RunGroupTask.task_id,
+                        RunGroup.submitted_by,
+                        scope_key(),
+                        Task.org,
+                        Task.name,
+                        sa.func.now().label("_stamped_at"),
                     )
+                    .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
+                    .join(Task, Task.task_id == RunGroupTask.task_id)
+                    .where(
+                        RunGroupTask.review_snapshot.is_not(None),
+                        finished if job_id else sa.or_(finished, publishing, joining),
+                    )
+                    .order_by(
+                        sa.func.coalesce(
+                            RunGroupTask.review_last_attempted_at, RunGroup.created_at
+                        ),
+                        RunGroup.group_id,
+                        RunGroupTask.ordinal,
+                    )
+                    .limit(limit)
+                    .with_for_update(of=RunGroupTask, skip_locked=True)
                 )
-                .values(review_last_attempted_at=sa.func.now())
+            ).all()
+        )
+        if not rows:
+            return 0
+        stamped_at = rows[0][-1]
+        await session.execute(
+            sa.update(RunGroupTask)
+            .where(
+                sa.tuple_(RunGroupTask.group_id, RunGroupTask.task_id).in_(
+                    [(row.group_id, row.task_id) for row in rows]
+                )
             )
-            await session.commit()
+            .values(review_last_attempted_at=sa.func.now())
+        )
+        await session.commit()
     # Groups in one scope share each task's comparison across its versions, so prepare
     # it once, as the first selected submitter who still has Edit access.
     pending: dict[tuple[str, TaskFamily], list[_Candidate]] = {}
-    for group_id, task_id, owner, key, org, name in selected:
+    for group_id, task_id, owner, key, org, name, _ in rows:
         pending.setdefault((key, (org, name)), []).append(
             _Candidate(group_id, task_id, owner)
         )

@@ -603,8 +603,6 @@ async def test_a_raising_housekeeping_run_still_logs_its_line_and_still_raises(
 OWN_EVENT_ROWS = frozenset(
     {
         "campaign-reconcile",
-        "gateway-sync-asks",
-        "image-build-progress",
         "remote-lane-reconcile",
         "usage-close",
     }
@@ -668,11 +666,20 @@ def test_the_rows_that_are_a_clock_over_our_own_event_are_the_listed_ones() -> N
     )
 
 
-def test_the_human_review_repair_row_waits_on_storage_not_on_our_own_event() -> None:
-    """Files landing in storage send no message, and the row's wait ends on them."""
+def test_retired_review_image_build_and_gateway_sync_rows_are_gone() -> None:
+    """`human-review-repair`, `image-build-progress`, and `gateway-sync-asks` fold
+    into `remote-lane-reconcile` while their `JobService` methods stay callable."""
     rows = {row.schedule_id: row for row in _every_row()}
 
-    assert rows["human-review-repair"].kind == Kind.OUTSIDE_SYSTEM
+    assert rows.keys().isdisjoint(
+        {"human-review-repair", "image-build-progress", "gateway-sync-asks"}
+    )
+    for method in (
+        "prepare_human_reviews",
+        "recover_image_build_progress",
+        "wake_gateway_sync_asks",
+    ):
+        assert inspect.iscoroutinefunction(getattr(JobService, method))
 
 
 def test_local_recovery_is_folded_into_remote_lane_reconcile() -> None:
@@ -710,8 +717,8 @@ def test_live_events_note_matches_the_reconcile_registry_and_revocation_paths() 
     ).read_text()
     note = " ".join(note.split())
 
-    assert len(unconditional) == 7 and gated == 6
-    assert "seven unconditional rows and six settings-gated rows" in note
+    assert len(unconditional) == 4 and gated == 6
+    assert "four unconditional rows and six settings-gated rows" in note
     assert "a settings revoke canceled queued plugin rows" in note
     assert "now it asks after commit even with no chat mark" in note
     assert (
@@ -1188,13 +1195,13 @@ def test_no_row_wakes_the_usage_display_or_listing_consumer_on_a_clock() -> None
     assert not any(hasattr(JobService, method) for method in methods)
 
 
-def test_the_gateway_sync_consumer_keeps_its_one_reconcile_row() -> None:
-    """Its failure wait ignores ask notices on purpose, so only the reconcile's own
-    notice ends it: a 5-minute row naming a `JobService` method that exists."""
+def test_no_row_wakes_gateway_sync_asks_independently() -> None:
+    """`gateway-sync-asks` folds into `remote-lane-reconcile` while preserving the 5 m
+    `wake_gateway_sync_asks` recovery pass inside `_reconcile_steps`."""
     rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
 
-    assert rows["gateway-sync-asks"].every == timedelta(minutes=5)
-    assert rows["gateway-sync-asks"].method == "wake_gateway_sync_asks"
+    assert "gateway-sync-asks" not in rows
+    assert "wake_gateway_sync_asks" not in {row.method for row in rows.values()}
     assert inspect.iscoroutinefunction(JobService.wake_gateway_sync_asks)
 
 
