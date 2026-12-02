@@ -1,15 +1,16 @@
 """Vault usage belongs to the credential inputs that began the provider check."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 from runpy import run_path
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, call
 from uuid import uuid4
 
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from ge_api.db.tables import UserCredential
+from ge_api.db.tables import StoredCredentialUsage, UserCredential
 from ge_api.services import credential_usage as usage
 from ge_core.credentials.usage import UsageRead, UsageStatus
 from ge_core.models.credential import CredentialKind, CredentialProvider
@@ -60,7 +61,7 @@ async def test_stored_write_keeps_the_captured_usage_version() -> None:
     )
     session = AsyncMock()
 
-    await usage.store_usage_reports(session, [report])
+    await usage.store_usage_reports(session, [report], user_id="owner")
 
     statement = session.execute.await_args.args[0]
     compiled = statement.compile(dialect=postgresql.dialect())
@@ -68,23 +69,193 @@ async def test_stored_write_keeps_the_captured_usage_version() -> None:
     assert "usage_version = excluded.usage_version" in str(compiled)
 
 
+@pytest.mark.anyio
+async def test_stored_write_sets_authenticated_owner_before_upsert() -> None:
+    """Scope is transaction-local and installed before any report row can lock."""
+    session = AsyncMock()
+    report = usage.CredentialUsageReport(
+        uuid4(), UsageRead(UsageStatus.OK, "synthetic"), datetime.now(UTC), "fp"
+    )
+
+    await usage.store_usage_reports(session, [report], user_id="owner'quoted")
+
+    assert session.execute.await_count == 2
+    scope, upsert = session.execute.await_args_list
+    assert str(scope.args[0]) == (
+        "SELECT set_config('ge.credential_usage_owner', :user_id, true)"
+    )
+    assert scope.args[1] == {"user_id": "owner'quoted"}
+    assert str(upsert.args[0]).startswith("INSERT INTO credential_usage_reads")
+    session.commit.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_empty_stored_write_does_not_set_transaction_scope() -> None:
+    """An empty click acquires no owner scope or locks."""
+    session = AsyncMock()
+
+    await usage.store_usage_reports(session, [], user_id="owner")
+
+    session.execute.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_usage_endpoint_scopes_write_and_commits_immediately(monkeypatch) -> None:
+    """The authenticated owner reaches SQL, and the endpoint ends that transaction."""
+    from ge_api.routers import settings
+
+    report = usage.CredentialUsageReport(
+        uuid4(), UsageRead(UsageStatus.OK, "synthetic"), datetime.now(UTC), "fp"
+    )
+    read = AsyncMock(return_value=[report])
+    monkeypatch.setattr(settings, "check_credential_usage", read)
+    monkeypatch.setattr(settings, "usage_http_client", Mock(return_value=AsyncMock()))
+    monkeypatch.setattr(settings, "_USAGE_TENANT_SLOTS", {})
+    session = AsyncMock()
+
+    result = await settings.check_user_credential_usage(
+        Mock(user_id="authenticated-owner"), session, Mock()
+    )
+
+    assert read.await_args.kwargs["user_id"] == "authenticated-owner"
+    assert session.execute.await_args_list[0].args[1] == {
+        "user_id": "authenticated-owner"
+    }
+    assert session.mock_calls[-1] == call.commit()
+    session.commit.assert_awaited_once()
+    assert result[0].credential_id == report.credential_id
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("matching_version", [True, False], ids=["current", "stale"])
+async def test_stored_reads_require_the_captured_usage_version(
+    matching_version,
+) -> None:
+    """REST requires the generation even when the secret and balance still match."""
+    version = uuid4()
+    credential = UserCredential(
+        credential_id=uuid4(),
+        user_id="owner",
+        fingerprint="same-fingerprint",
+        usage_version=version,
+        stated_balance=Decimal("12.50"),
+        stated_balance_on=date(2026, 12, 1),
+    )
+    stored = StoredCredentialUsage(
+        credential_id=credential.credential_id,
+        fingerprint=credential.fingerprint,
+        usage_version=version if matching_version else uuid4(),
+        status="ok",
+        detail="saved allowance",
+        windows=[],
+        balance=None,
+        spent=None,
+        checked_at=datetime(2026, 12, 2, tzinfo=UTC),
+        stated_balance=credential.stated_balance,
+        stated_balance_on=credential.stated_balance_on,
+    )
+    assert (stored.usage_version == credential.usage_version) is matching_version
+    session = AsyncMock()
+    session.scalars.return_value = [stored] if matching_version else []
+
+    reports = await usage.stored_usage_reports(session, user_id="owner")
+
+    statement = session.scalars.await_args.args[0]
+    sql = " ".join(str(statement.compile(dialect=postgresql.dialect())).split())
+    assert (
+        "user_credentials.usage_version = credential_usage_reads.usage_version"
+    ) in sql
+    assert "user_credentials.fingerprint = credential_usage_reads.fingerprint" in sql
+    assert (
+        "user_credentials.stated_balance IS NOT DISTINCT FROM"
+        " credential_usage_reads.stated_balance"
+    ) in sql
+    assert (
+        "user_credentials.stated_balance_on IS NOT DISTINCT FROM"
+        " credential_usage_reads.stated_balance_on"
+    ) in sql
+    assert statement.compile().params["user_id_1"] == "owner"
+    if matching_version:
+        assert len(reports) == 1
+        assert reports[0].credential_id == stored.credential_id
+        assert reports[0].usage_version == version
+        assert reports[0].read.detail == "saved allowance"
+        assert reports[0].stated == usage.StatedBalance(
+            Decimal("12.50"), date(2026, 12, 1)
+        )
+    else:
+        assert reports == []
+
+
 @pytest.fixture
 def migration_sql(monkeypatch: pytest.MonkeyPatch) -> str:
     """Capture the upgrade's actual SQL with Alembic operations mocked."""
+    return _migration_sql(monkeypatch, "20261202_credential_vault_zero.py")
+
+
+def _migration_sql(monkeypatch, filename, action="upgrade") -> str:
+    """Capture one revision's SQL without opening a database connection."""
     migration = run_path(
-        str(
-            Path(__file__).parents[1]
-            / "migrations/versions/20261202_credential_vault_zero.py"
-        )
+        str(Path(__file__).parents[1] / "migrations/versions" / filename)
     )
     operations = Mock()
-    upgrade = migration["upgrade"]
-    monkeypatch.setitem(upgrade.__globals__, "op", operations)
-    upgrade()
+    operation = migration[action]
+    monkeypatch.setitem(operation.__globals__, "op", operations)
+    operation()
     return " ".join(
         " ".join(str(call.args[0]).split())
         for call in operations.execute.call_args_list
     )
+
+
+@pytest.fixture
+def effective_migration_sql(migration_sql, monkeypatch) -> str:
+    """Expose the latest installed trigger definitions in revision order."""
+    return (
+        migration_sql
+        + " "
+        + _migration_sql(monkeypatch, "20261202_credential_usage_identity.py")
+    )
+
+
+@pytest.mark.parametrize("column", ["provider", "kind"])
+def test_migration_identity_edit_rotates_and_clears_usage(
+    effective_migration_sql, column
+) -> None:
+    """Either identity edit independently invalidates saved and in-flight usage."""
+    inputs = effective_migration_sql.rsplit(
+        "FUNCTION credential_vault_inputs_changed() RETURNS trigger", 1
+    )[1].split("CREATE TRIGGER credential_vault_inputs", 1)[0]
+    comparison = inputs.split("IS DISTINCT FROM", 1)
+    assert f"OLD.{column}" in comparison[0]
+    assert f"NEW.{column}" in comparison[1].split("THEN", 1)[0]
+    assert (
+        "NEW.usage_version := gen_random_uuid();"
+        " NEW.usage_inputs_edited := true; NEW.vault_usage := NULL;"
+    ) in inputs
+    assert "NEW.vault_stated_balance := CASE" in inputs
+    trigger = effective_migration_sql.rsplit(
+        "CREATE TRIGGER credential_vault_inputs", 1
+    )[1].split("EXECUTE FUNCTION", 1)[0]
+    watched = trigger.split("UPDATE OF", 1)[1].split(" ON ", 1)[0]
+    assert column in {name.strip() for name in watched.split(",")}
+
+
+def test_identity_downgrade_restores_the_original_input_trigger(
+    monkeypatch, migration_sql
+) -> None:
+    """Downgrade restores the issued function and watched columns exactly."""
+    restored = _migration_sql(
+        monkeypatch, "20261202_credential_usage_identity.py", "downgrade"
+    )
+    function_start = "FUNCTION credential_vault_inputs_changed() RETURNS trigger"
+    original_function = migration_sql.split(function_start, 1)[1].split("$$;", 1)[0]
+    restored_function = restored.split(function_start, 1)[1].split("$$;", 1)[0]
+    assert restored_function == original_function
+    trigger_start = "CREATE TRIGGER credential_vault_inputs"
+    original_trigger = migration_sql.split(trigger_start, 1)[1].split(";", 1)[0]
+    restored_trigger = restored.split(trigger_start, 1)[1].split(";", 1)[0]
+    assert restored_trigger == original_trigger
 
 
 def test_migration_backfill_sql_accepts_only_matching_live_reports(
@@ -179,3 +350,59 @@ def test_migration_lock_sql_runs_before_rows_and_skips_parent_cascades(
         "BEFORE INSERT OR UPDATE OR DELETE ON credential_usage_reads"
         " FOR EACH STATEMENT EXECUTE FUNCTION credential_vault_usage_lock();"
     ) in migration_sql
+
+
+def test_scoped_usage_locks_registry_before_owner(effective_migration_sql) -> None:
+    """Scoped UPSERTs share the old registry lock; legacy writes remain exclusive."""
+    lock = effective_migration_sql.rsplit(
+        "FUNCTION credential_vault_usage_lock() RETURNS trigger", 1
+    )[1].split("$$;", 1)[0]
+    cascade = "IF TG_OP = 'DELETE' AND pg_trigger_depth() > 1 THEN RETURN NULL;"
+    assert cascade in lock
+    assert "NULLIF(current_setting('ge.credential_usage_owner', true), '')" in lock
+    scoped = lock.split(
+        "IF TG_OP IN ('INSERT', 'UPDATE') AND owner_id IS NOT NULL THEN", 1
+    )[1]
+    shared, legacy = scoped.split("ELSE", 1)
+    assert shared.index("pg_advisory_xact_lock_shared(") < shared.index(
+        "pg_advisory_xact_lock("
+    )
+    assert "hashtextextended('ge:secret-reference-registry', 0)" in shared
+    assert "hashtextextended('ge:credential-usage-owner:' || owner_id, 0)" in shared
+    assert "pg_advisory_xact_lock_shared" not in legacy
+    assert (
+        "PERFORM pg_advisory_xact_lock("
+        " hashtextextended('ge:secret-reference-registry', 0));"
+    ) in legacy
+    assert lock.index(cascade) < lock.index("PERFORM pg_advisory_xact_lock")
+
+
+def test_scoped_usage_filters_parent_owner_before_lock(
+    effective_migration_sql, migration_sql
+) -> None:
+    """A foreign report cannot lock another owner, and freshness guards remain."""
+    start = "FUNCTION credential_vault_usage_guard() RETURNS trigger"
+    guard = effective_migration_sql.rsplit(start, 1)[1].split("$$;", 1)[0]
+    parent = guard.split("SELECT * INTO credential FROM user_credentials", 1)[1]
+    predicate = parent.split("FOR UPDATE;", 1)[0]
+    assert "credential_id = NEW.credential_id" in predicate
+    assert (
+        "AND (NULLIF(current_setting('ge.credential_usage_owner', true), '') IS NULL"
+        " OR user_id = current_setting('ge.credential_usage_owner', true))"
+    ) in predicate
+    original = migration_sql.split(start, 1)[1].split("$$;", 1)[0]
+    assert guard.split("IF NOT FOUND", 1)[1] == original.split("IF NOT FOUND", 1)[1]
+
+
+@pytest.mark.parametrize("function", ["lock", "guard"])
+def test_usage_downgrade_restores_original_lock_and_guard(
+    monkeypatch, migration_sql, function
+) -> None:
+    """Downgrade restores issued lock and row guard bodies exactly."""
+    restored = _migration_sql(
+        monkeypatch, "20261202_credential_usage_identity.py", "downgrade"
+    )
+    start = f"FUNCTION credential_vault_usage_{function}() RETURNS trigger"
+    original_body = migration_sql.split(start, 1)[1].split("$$;", 1)[0]
+    restored_body = restored.split(start, 1)[1].split("$$;", 1)[0]
+    assert restored_body == original_body

@@ -263,9 +263,9 @@ check the format before sending.
 route shows its `export` lines under "call models on this key with an SE key", and under them a
 button, "How to call models", that opens the API keys guide at its Call models section. The module asks
 its host through the `ui.openGuide` action (`web/src/modules/types.ts`) and the settings host opens the
-reader with `docs.select`, so the page is not reloaded. The how-to
-itself (address, header, model and level, one `curl` per protocol, each refusal) lives in that guide,
-not on the page.
+reader with `docs.select`, so the page is not reloaded. REST and Zero omit the
+gateway environment lines when the configured URL has an invalid explicit port. The guide
+covers the address, header, model and level, one `curl` per protocol, and each refusal.
 
 Because an edit can swap the blob mid-run, the worker's live-preview and
 terminal scrubbers also include the job's captured redaction values (the
@@ -351,12 +351,18 @@ The handler loads the caller's live credentials, reads allowance for the pairs
 that have a reader, returns that allowance, and upserts it into
 `credential_usage_reads`. In Settings, Zero reads the current safe usage answer
 beside the owner's credential. The REST fallback uses the same private usage
-version guard. A replacement or entered-balance change clears the old answer,
-including a check already in flight. Restoring an earlier entered balance
-requires another check. Within one input version, the stored answer keeps the
-latest recorded check start time. A platform OAuth refresh keeps the fingerprint
-and the answer. Revoked rows are skipped. A provider that fails stays in the list
-as `unavailable` and does not drop the others.
+version guard. A replacement, entered-balance change, or maintenance edit to
+the provider or kind clears the old answer and fences a check already in flight.
+Restoring an earlier entered balance requires another check. Within one input
+version, the stored answer keeps the latest recorded check start time. A platform
+OAuth refresh keeps the fingerprint and the answer. Revoked rows are skipped.
+A provider that fails stays in the list as `unavailable` and does not drop the others.
+
+An allowance save takes the secret registry lock in shared mode, then the
+authenticated owner's usage lock, then its credential rows. Saves for different
+owners can proceed together. Credential edits and unscoped usage writes take the
+registry lock in exclusive mode before credential rows. A cascaded usage delete
+already holds its parent row and skips the registry lock.
 
 During a rolling deployment, if a credential's inputs changed, a result from an
 older API appears only in the immediate check response. Check again once the

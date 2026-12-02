@@ -481,7 +481,7 @@ async def check_user_credential_usage(
             user_id=principal.user_id,
             http=http,
         )
-    await store_usage_reports(session, reports)
+    await store_usage_reports(session, reports, user_id=principal.user_id)
     await session.commit()
     return [_usage(report) for report in reports]
 
