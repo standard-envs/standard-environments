@@ -2,20 +2,41 @@
   by: "claude/sta-182-run-groups-unused-imports"
   at: "2026-12-02T00:35:47.745486Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read every sentence in each note that names run_groups.py (run-outcome-classification: the resource, the regrade method line, the void row citing its trial-outcome query, and the counted_evidence sentence; run-submission: its resource and the run_groups lines; custom-benchmarks: its resource and the run_groups lines) against run_groups.py at this head. The functions they name still exist there (launch_record, _select_custom_tasks, finalize_run_group, with_task_drafts, stockout_read, benchmark_snapshot_digest, launch_request), submit_group and submit_comparison are in routers/run_groups.py, and the trial-outcome query is in run_groups.py. The diff only removes three unused failure_evidence imports, which no note names. The rest of each note was not re-read."
-  details: "Import-only change to run_groups.py: removed three unused imports from ge_api.services.failure_evidence (STA-182). No note text changed; no note states what those imports do."
+  details: "Import-only change to run_groups.py: removed three unused imports from ge_api.services.failure_evidence (STA-182). No note text changed; no note states what those imports do.\nRetraction: Retracted the reread record made at 00:35:47: it was a partial read of the run_groups sentences, not a full reread of each note, so it cannot stand as a passed reread. Replaced by the dependency-only records below."
 - note: "okf/architectures/run-submission.md"
   by: "claude/sta-182-run-groups-unused-imports"
   at: "2026-12-02T00:35:47.745486Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read every sentence in each note that names run_groups.py (run-outcome-classification: the resource, the regrade method line, the void row citing its trial-outcome query, and the counted_evidence sentence; run-submission: its resource and the run_groups lines; custom-benchmarks: its resource and the run_groups lines) against run_groups.py at this head. The functions they name still exist there (launch_record, _select_custom_tasks, finalize_run_group, with_task_drafts, stockout_read, benchmark_snapshot_digest, launch_request), submit_group and submit_comparison are in routers/run_groups.py, and the trial-outcome query is in run_groups.py. The diff only removes three unused failure_evidence imports, which no note names. The rest of each note was not re-read."
-  details: "Import-only change to run_groups.py: removed three unused imports from ge_api.services.failure_evidence (STA-182). No note text changed; no note states what those imports do."
+  details: "Import-only change to run_groups.py: removed three unused imports from ge_api.services.failure_evidence (STA-182). No note text changed; no note states what those imports do.\nRetraction: Retracted the reread record made at 00:35:47: it was a partial read of the run_groups sentences, not a full reread of each note, so it cannot stand as a passed reread. Replaced by the dependency-only records below."
 - note: "okf/datasets/custom-benchmarks.md"
   by: "claude/sta-182-run-groups-unused-imports"
   at: "2026-12-02T00:35:47.745486Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read every sentence in each note that names run_groups.py (run-outcome-classification: the resource, the regrade method line, the void row citing its trial-outcome query, and the counted_evidence sentence; run-submission: its resource and the run_groups lines; custom-benchmarks: its resource and the run_groups lines) against run_groups.py at this head. The functions they name still exist there (launch_record, _select_custom_tasks, finalize_run_group, with_task_drafts, stockout_read, benchmark_snapshot_digest, launch_request), submit_group and submit_comparison are in routers/run_groups.py, and the trial-outcome query is in run_groups.py. The diff only removes three unused failure_evidence imports, which no note names. The rest of each note was not re-read."
-  details: "Import-only change to run_groups.py: removed three unused imports from ge_api.services.failure_evidence (STA-182). No note text changed; no note states what those imports do."
+  details: "Import-only change to run_groups.py: removed three unused imports from ge_api.services.failure_evidence (STA-182). No note text changed; no note states what those imports do.\nRetraction: Retracted the reread record made at 00:35:47: it was a partial read of the run_groups sentences, not a full reread of each note, so it cannot stand as a passed reread. Replaced by the dependency-only records below."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-182-run-groups-unused-imports"
+  at: "2026-12-02T00:54:08.862222Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named, not re-read: each note lists run_groups.py as a resource and that file changed (three unused failure_evidence imports removed). Searched each note for FailureTrialEvidence, failure_evidence_columns and matching_failure_trial: 0 hits. The notes' run_groups sentences were not re-read in full for this record."
+  details: "Import-only change to run_groups.py (STA-182). No note text changed; no note states what those imports do."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-182-run-groups-unused-imports"
+  at: "2026-12-02T00:54:08.862222Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named, not re-read: each note lists run_groups.py as a resource and that file changed (three unused failure_evidence imports removed). Searched each note for FailureTrialEvidence, failure_evidence_columns and matching_failure_trial: 0 hits. The notes' run_groups sentences were not re-read in full for this record."
+  details: "Import-only change to run_groups.py (STA-182). No note text changed; no note states what those imports do."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-182-run-groups-unused-imports"
+  at: "2026-12-02T00:54:08.862222Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named, not re-read: each note lists run_groups.py as a resource and that file changed (three unused failure_evidence imports removed). Searched each note for FailureTrialEvidence, failure_evidence_columns and matching_failure_trial: 0 hits. The notes' run_groups sentences were not re-read in full for this record."
+  details: "Import-only change to run_groups.py (STA-182). No note text changed; no note states what those imports do."
