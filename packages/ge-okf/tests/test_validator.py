@@ -1499,6 +1499,22 @@ def test_lnk007_flags_an_ignored_symlink_in_the_middle_of_a_link_chain(
     assert len(_lnk007(report)) == 1
 
 
+def test_lnk007_flags_an_ignored_symlink_after_a_tracked_link_in_the_same_path(
+    tmp_path, monkeypatch
+):
+    """A tracked dir link, then an ignored symlink inside it, gets LNK-007."""
+    (tmp_path / "real").mkdir()
+    (tmp_path / "real" / "tracked.txt").write_text("x")
+    (tmp_path / "real" / "ignored-alias").symlink_to("tracked.txt")
+    (tmp_path / "linked").symlink_to("real")
+    _ignoring(monkeypatch, "real/ignored-alias")
+    okf_dir = _concept(tmp_path, 'resource: "linked/ignored-alias"\n')
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert len(_lnk007(report)) == 1
+
+
 def test_lnk007_judges_every_hop_of_a_symlink_loop_once(tmp_path, monkeypatch):
     """A loop of links ends the walk, and an ignored hop in it still gets LNK-007."""
     (tmp_path / "a").symlink_to("b")
