@@ -86,8 +86,8 @@ class ErrorReporting:
         # Parse every seeded stamp now, so a bad seed fails at build rather than on a request.
         for rows in self._events.values():
             for row in rows:
-                if row.get("eventTime"):
-                    _instant(row["eventTime"])
+                # A missing, null or empty eventTime is refused too: first and last seen would skip the event.
+                _instant(row.get("eventTime") or "")
         self._lock = threading.Lock()
 
     def state(self) -> dict[str, Any]:

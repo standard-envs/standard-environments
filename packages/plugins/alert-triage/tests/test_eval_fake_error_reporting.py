@@ -237,6 +237,7 @@ def test_first_and_last_seen_compare_instants_across_offsets(wired):
         "2026-11-05T19:30:00١Z",
         "2026-11-05T19:30:00.١Z",
         "2026-11-05T19:30:00+05:75",
+        "",
     ],
 )
 def test_a_seeded_event_time_that_is_not_rfc3339_fails_when_the_fake_is_built(tmp_path, stamp):
@@ -248,4 +249,17 @@ def test_a_seeded_event_time_that_is_not_rfc3339_fails_when_the_fake_is_built(tm
             authorized=lambda token: True,
             groups=[{"name": GROUP, "groupId": "abc123"}],
             events={GROUP: [{**EVENTS[0], "eventTime": stamp}]},
+        )
+
+
+def test_a_seeded_event_with_no_event_time_fails_when_the_fake_is_built(tmp_path):
+    """An event with no eventTime is refused at build too, as an empty one is: the API always sets one."""
+    row = {key: value for key, value in EVENTS[0].items() if key != "eventTime"}
+    with pytest.raises(ValueError):
+        FakeErrorReporting(
+            Log(tmp_path / "calls.jsonl"),
+            project=PROJECT,
+            authorized=lambda token: True,
+            groups=[{"name": GROUP, "groupId": "abc123"}],
+            events={GROUP: [row]},
         )
