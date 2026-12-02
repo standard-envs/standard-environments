@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { HarnessVersionRequestError } from "./client";
+import { ApiRequestError, HarnessVersionRequestError } from "./client";
 import {
   CampaignDuplicateError,
   CampaignHeldError,
@@ -73,6 +73,16 @@ it("reads the Building response and decodes the saved campaign comparison", asyn
   });
   const request = [`/api/ge/campaigns/${CAMPAIGN}/comparison`, { cache: "no-store", signal }];
   expect(fetcher.mock.calls).toEqual([request, request]);
+});
+
+/** The board's refusal handling depends on the error type and status surviving HTTP decoding. */
+it.each([401, 403, 404])("rejects comparison HTTP %i with a typed refusal", async (status) => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ detail: "Comparison refused" }, { status })));
+
+  const read = fetchCampaignComparison(CAMPAIGN);
+
+  await expect(read).rejects.toBeInstanceOf(ApiRequestError);
+  await expect(read).rejects.toMatchObject({ status, message: "Comparison refused" });
 });
 
 describe("launchCampaignRange", () => {

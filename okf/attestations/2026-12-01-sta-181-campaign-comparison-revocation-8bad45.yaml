@@ -1,0 +1,35 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-181-campaign-comparison-revocation"
+  at: "2026-12-01T23:59:19.706230Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign comparison refusal and withdrawal clauses against the board and HTTP regressions."
+  details: "Record that a late REST refusal takes precedence over Zero and that every withdrawal requires fresh authorization."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-181-campaign-comparison-revocation"
+  at: "2026-12-02T00:14:09.838130Z"
+  kind: reread
+  status: pass
+  method: "Read the refusal lifetime clause against the tab-scoped cache and expiration regression."
+  details: "An unresolved refusal outlives ordinary board entries and clears on fresh authorization."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-181-campaign-comparison-revocation"
+  at: "2026-12-02T00:37:39.103233Z"
+  kind: reread
+  status: pass
+  method: "Read campaign comparison refusal lifetime and scope against the two-campaign test."
+  details: "Authorizing the second campaign preserves the first campaign\u2019s outstanding refusal."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-181-campaign-comparison-revocation"
+  at: "2026-12-02T01:05:23.657199Z"
+  kind: reread
+  status: pass
+  method: "Read the withdrawal and reopen paragraphs against the revised scope key and regression cases."
+  details: "Check that a continuing marker and a separate withdrawal each start a fresh scope."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-181-campaign-comparison-revocation"
+  at: "2026-12-02T01:27:17.807285Z"
+  kind: reread
+  status: pass
+  method: "Read the comparison refusal contract against deferred REST requests that settle out of order."
+  details: "An older success keeps a newer denial in place until a fresh authorized read succeeds."
