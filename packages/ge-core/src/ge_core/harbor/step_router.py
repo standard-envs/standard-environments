@@ -53,7 +53,8 @@ class StepRouterAgent(BaseAgent):
             step: spec.pop("instruction_file", None) for step, spec in specs.items()
         }
         # Children share `logs_dir` on purpose: Harbor reads `trajectory.json` from
-        # it, and one child runs per step.
+        # it, one child runs per step, and Harbor moves it into `steps/<step>/agent`
+        # after each step (unless the next step resumes), so no step overwrites another.
         self.children = {
             step: AgentFactory.create_agent_from_config(
                 AgentConfig(**spec), logs_dir=logs_dir, logger=self.logger, **shared

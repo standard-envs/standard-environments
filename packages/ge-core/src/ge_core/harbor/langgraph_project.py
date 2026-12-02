@@ -33,6 +33,8 @@ def stage_project(graph_dir: Path, dest: Path) -> dict[str, Any]:
     # stages a graph over itself.
     shutil.rmtree(dest, ignore_errors=True)
     shutil.copytree(graph_dir, dest)
+    # A graph that ships its own `ge_core/` fails here on purpose; `exist_ok` would
+    # lay the pinned files over that package unannounced. No plugin graph has one.
     (dest / "ge_core").mkdir()
     for name in GE_CORE_FILES:
         (dest / "ge_core" / name).write_bytes(
