@@ -1527,6 +1527,9 @@ def _ignoring(monkeypatch, *names: str) -> None:
     )
 
 
+# Review note (ej3_, invalid): these LNK-007 tests use helpers defined in this file.
+# Splitting the file is a refactor, not a defect: test_validator.py was 1,716 lines
+# at 59b2bf5e3f, before this PR.
 def test_lnk007_flags_an_ignored_symlink_in_the_middle_of_a_link_chain(
     tmp_path, monkeypatch
 ):
