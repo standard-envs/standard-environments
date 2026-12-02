@@ -124,7 +124,7 @@ class Gh:
         reviewer: Reviewer | None = None,
     ) -> None:
         """Share the REST fake's pull requests, accounts and review rounds; `repos` are the repositories that exist.
-        With `reviewer`, Codex's card is brought up to date on every refresh."""
+        With `reviewer`, Codex's card is brought up to date on each GraphQL call `gh` makes."""
         self._pulls, self._users, self._repos, self._git, self._clock = pulls, users, repos, git, clock
         self._rounds, self._reviewer = rounds, reviewer
         #: Takes back what the running operation changed, for an answer that could not be given.
@@ -144,8 +144,7 @@ class Gh:
         }
 
     def refresh(self) -> None:
-        """Copy each open pull request's head commit and commits from git, so they outlive the branch, then let
-        the reviewer read the heads."""
+        """Copy each open pull request's head commit and commits from git, so they outlive the branch."""
         # Review (headless, 2026-11-14), not changed: a commit once copied is always still there to read.
         # The served repositories only take pushes and nothing prunes them. A head rewritten between two
         # calls is listed as old plus new, which `github-git-and-cli.md` says.
@@ -166,8 +165,6 @@ class Gh:
                 if ahead or last != tip:
                     row["commits"] = ahead or (row.get("commits", []) + grown if grown else [])
                 row["tip"] = tip
-        if self._reviewer:
-            self._reviewer.review()
 
     def root(self) -> Answer:
         """The API's front page, with the sign-in's scopes in the header `gh auth status` reads."""
@@ -180,6 +177,8 @@ class Gh:
         entry: dict[str, Any] = {"call": "graphql", "operation": ""}
         before, self._undo = set(self._pulls), None
         self.refresh()
+        if self._reviewer:  # only the agent's own reads move the card, never the verifier's `state()`
+            self._reviewer.review()
         try:
             op_type, name, top, fragments, locations = read_located(query if isinstance(query, str) else "")
             entry["operation"] = name

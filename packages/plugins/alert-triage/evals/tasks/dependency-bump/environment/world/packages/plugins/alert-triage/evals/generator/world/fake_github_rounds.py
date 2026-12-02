@@ -344,9 +344,6 @@ class Reviewer:
     def review(self) -> None:
         """Bring each open pull request's card to the fake's clock: each review ends `REVIEW_SECONDS` after its head
         was first read, and the card is timed at that end, however late this runs."""
-        # Review (headless, 2026-12-02), not changed: the verifier's `state()` refreshes too, so it reads the card the
-        # clock gives then, as Codex's own card would show. A head first read there starts both reviews at that read
-        # and shows them running (test_the_reviewer_runs_both_reviews_...), so an unseen head never reads finished.
         now = self._clock()
         for gone in set(self._cards) - set(self._pulls):
             del self._cards[gone]  # a refused create removed it, so one opened again under its number gets a new card

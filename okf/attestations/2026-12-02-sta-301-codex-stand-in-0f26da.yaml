@@ -5,3 +5,10 @@
   status: pass
   method: "Read the eval section's four changed sentences (world comments and Codex card, put_on_top, the open gap, the generator's refusals) against fake_github_rounds.py Reviewer/card, fake_github_gh.py refresh, fake_github_rest.py reviews, world.py put_on_top/build, generate.py refusal and the new tests; the note's other sections were not re-read."
   details: "STA-301: the world's Codex posts and rewrites its summary card per pushed head (recorded #3210 wording, 30 s/60 s fake times); put_on_top serves dependency-bump's receipt checker from PR 1773 on top of its case commit; the generator refuses codex = quota; the no-Codex-review gap is replaced."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-301-codex-stand-in"
+  at: "2026-12-02T21:30:50.767581Z"
+  kind: reread
+  status: pass
+  method: "Re-read the eval section's Codex-card sentence against fake_github_gh.py (graphql now runs the reviewer; refresh only copies commits), fake_github_rest.py state(), and test_the_verifiers_read_never_finishes_a_review_the_agent_did_not_wait_for; other sections not re-read."
+  details: "STA-301 stop-2 condition: only the agent's gh GraphQL calls move Codex's card; the verifier's state() read leaves it as the agent last saw it, so a run that quits early is not credited with the reviews."

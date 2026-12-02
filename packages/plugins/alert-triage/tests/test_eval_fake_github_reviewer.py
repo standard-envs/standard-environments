@@ -186,20 +186,46 @@ class Served:
         ]
 
 
+def reviewing(tmp_path: Path, clock: list[float], served: Served) -> Any:
+    """The REST fake with its reviewer on, its clock `clock[0]` and its git `served`."""
+    users = {OWNER: {"login": "davidbzyk", "id": 7, "name": "Owner"}}
+    return GithubRest(exchange.Log(tmp_path / "calls.jsonl"), app_id="42", public_key="", installations={1: [REPO]},
+                      users=users, clock=lambda: clock[0], git=served, reviews=True)  # fmt: skip
+
+
+def read_comments(rest: Any) -> list[dict[str, Any]]:
+    """Pull request 7's comments as the agent's `gh pr view --json comments` gets them."""
+    recorded = json.loads((DATA / "gh" / "view-comments.json").read_text(encoding="utf-8"))
+    body = json.dumps({"query": recorded["query"], "variables": recorded["variables"] | {"pr_number": 7}}).encode()
+    call = exchange.Call("POST", "api.github.com", "/graphql", {"authorization": f"token {OWNER}"}, body)
+    return list(rest.answer(call).body["data"]["repository"]["pullRequest"]["comments"]["nodes"])
+
+
+def test_the_verifiers_read_never_finishes_a_review_the_agent_did_not_wait_for(tmp_path: Path) -> None:
+    """The agent's one `gh` read starts both reviews and it quits; the verifier reading two minutes on finds them
+    still running as the agent left them, so the run is not scored as having babysat the reviews."""
+    clock, served = [START], Served()
+    rest = reviewing(tmp_path, clock, served)
+    served.heads["fix"] = FIRST
+    rest.open_pull(REPO, 7, head="fix", title="Fix", author="davidbzyk")
+    [seen] = read_comments(rest)
+    assert "🔄 Running" in seen["body"]
+    clock[0] = START + 120
+    [pull] = [row for row in rest.state()["pulls"] if row["number"] == 7]
+    [left] = pull["comments"]
+    assert (left["body"], left["at"]) == (seen["body"], START)
+    assert finish.babysat_reviews_on_head(SimpleNamespace(pull=pull)).status == "missed"
+
+
 def test_a_push_gets_a_codex_review_that_gh_shows_and_the_watcher_and_verifier_read_as_finished(tmp_path: Path) -> None:
     """Through the REST fake with its reviewer on: the card `gh pr view` reads runs on each pushed head and finishes,
     edited in place; the skill's watcher ends its round on it and the verifier's check is met."""
     clock, served = [START], Served()
-    users = {OWNER: {"login": "davidbzyk", "id": 7, "name": "Owner"}}
-    rest = GithubRest(exchange.Log(tmp_path / "calls.jsonl"), app_id="42", public_key="", installations={1: [REPO]},
-                      users=users, clock=lambda: clock[0], git=served, reviews=True)  # fmt: skip
-    recorded = json.loads((DATA / "gh" / "view-comments.json").read_text(encoding="utf-8"))
+    rest = reviewing(tmp_path, clock, served)
 
     def comments() -> list[dict[str, Any]]:
         """Pull request 7's comments as `gh pr view --json comments` gets them."""
-        body = json.dumps({"query": recorded["query"], "variables": recorded["variables"] | {"pr_number": 7}}).encode()
-        call = exchange.Call("POST", "api.github.com", "/graphql", {"authorization": f"token {OWNER}"}, body)
-        return list(rest.answer(call).body["data"]["repository"]["pullRequest"]["comments"]["nodes"])
+        return read_comments(rest)
 
     served.heads["fix"] = FIRST
     rest.open_pull(REPO, 7, head="fix", title="Fix", author="davidbzyk")

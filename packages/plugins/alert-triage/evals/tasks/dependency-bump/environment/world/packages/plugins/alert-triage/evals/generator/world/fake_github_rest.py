@@ -108,7 +108,7 @@ class GithubRest:
 
     def _comment(self, pull: tuple[str, int], author: str, body: str, at: float) -> dict[str, Any]:
         """Add a comment made at `at` to a pull request's conversation and return its row. The caller holds the
-        lock: `add_comment` takes it, and so does every refresh, which is where the reviewer posts."""
+        lock: `add_comment` takes it, and so does each `gh` GraphQL call, which is where the reviewer posts."""
         self._comments += 1
         row = {"id": self._comments, "author": author, "body": body, "created": stamp(at), "at": at}
         self._pulls[pull]["comments"].append(row)
