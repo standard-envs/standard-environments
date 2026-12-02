@@ -87,6 +87,28 @@ it("shows a Multiple benchmark's card as two chips and a +N that names the rest"
   expect(card.queryByText(WIDE_CAPABILITIES[1].label)).not.toBeInTheDocument();
 });
 
+it("lets a chip truncate its label and keeps the label whole in a title (STA-290)", async () => {
+  vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(BENCHMARK_TAXONOMY);
+  vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([
+    customBenchmark({
+      name: "RandomBench",
+      visibility: "public",
+      domainKeys: ["multiple"],
+      capabilityKeys: WIDE_CAPABILITIES.slice(0, 1).map((term) => term.key),
+    }),
+  ]);
+
+  renderPage();
+
+  const card = within(await screen.findByRole("link", { name: /RandomBench/ }));
+  for (const text of ["Multiple", WIDE_CAPABILITIES[0].label]) {
+    const label = card.getByText(text);
+    expect(label).toHaveClass("truncate");
+    expect(label.parentElement).toHaveAttribute("title", text);
+    expect(label.parentElement).toHaveClass("min-w-0");
+  }
+});
+
 it("keeps a description the card clips to two lines whole in its title", async () => {
   const long = "A broad suite of long-horizon, multi-step tasks that ask an autonomous agent to plan, call tools, read documents and produce a finished deliverable, graded against a hidden rubric.";
   vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(BENCHMARK_TAXONOMY);

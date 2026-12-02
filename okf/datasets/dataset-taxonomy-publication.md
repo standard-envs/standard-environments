@@ -153,7 +153,8 @@ The benchmark index is titled “Benchmark Library” and omits the internal SPE
 from the `lg` breakpoint, two from `sm`, one below (`BENCHMARK_CARD_GRID`, shared with the Community cards). A card
 keeps its name, license and derived chips, source line, task and scored-run counts, publication date and Start A
 Campaign. The name and description clamp to two lines and the source line to one; each keeps its full text in its
-`title`. The leaderboard is not on the card: it is the Leaderboard tab of the benchmark's own page (`?view=leaderboard`,
+`title`. A license or derived chip wider than the row truncates, keeping its whole label in its `title` (the chips
+sit beside the name, which takes the rest of the row). The leaderboard is not on the card: it is the Leaderboard tab of the benchmark's own page (`?view=leaderboard`,
 between Tasks and Runs), as on the Community page (2026-12-02, STA-290). The derived `benchmark` corpus has no
 leaderboard read, so `catalogViews` (`benchmarks/[id]/catalog-views.ts`) leaves the tab off its page and opens
 `?view=leaderboard` there on Tasks.

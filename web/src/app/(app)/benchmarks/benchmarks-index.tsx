@@ -173,6 +173,7 @@ function BenchmarkCard({
   startHeld: boolean;
 }) {
   const license = knownLicense(benchmark.licenseExpression);
+  const hasMatchingCount = benchmark.matchingTaskCount !== null && benchmark.matchingTaskCount !== undefined;
   const chips = [
     ...(license ? [{ label: license }] : []),
     ...(benchmark.derived ? [{ label: "derived", tone: "warn" as const }] : []),
@@ -186,10 +187,10 @@ function BenchmarkCard({
         className="flex flex-1 flex-col gap-1 p-3 pl-4 hover:bg-elev"
       >
       <div className="flex items-start justify-between gap-2">
-        <h2 className="line-clamp-2 min-w-0 break-words text-[14px] font-semibold tracking-[-0.02em] transition-colors group-hover:text-accent" title={prettyBenchmarkName(benchmark)}>
+        <h2 className="line-clamp-2 min-w-0 flex-1 break-words text-[14px] font-semibold tracking-[-0.02em] transition-colors group-hover:text-accent" title={prettyBenchmarkName(benchmark)}>
           {prettyBenchmarkName(benchmark)}
         </h2>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex min-w-0 items-center gap-1.5">
           <CappedChips chips={chips} />
         </div>
       </div>
@@ -200,7 +201,7 @@ function BenchmarkCard({
 
       <div className="flex flex-wrap gap-x-3 font-mono text-[11px] font-medium">
         <span className="text-muted">
-          {benchmark.matchingTaskCount != null ? `${benchmark.matchingTaskCount} matching tasks · ` : ""}{benchmark.taskCount} tasks{benchmark.matchingTaskCount != null ? " total" : ""}
+          {hasMatchingCount ? `${benchmark.matchingTaskCount} matching tasks · ` : ""}{benchmark.taskCount} tasks{hasMatchingCount ? " total" : ""}
         </span>
         <span className="text-accent">
           {benchmark.scoredRunCount} scored runs

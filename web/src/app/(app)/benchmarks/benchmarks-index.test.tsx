@@ -154,6 +154,21 @@ describe("BenchmarksPage", () => {
     expect(screen.queryByText("UNKNOWN")).not.toBeInTheDocument();
   });
 
+  it("lets a long license truncate inside its chip and keeps the whole text in a title (STA-290)", async () => {
+    const license = `LicenseRef-${"long-license-text-".repeat(6)}end`;
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection({ ...AGENCY_BENCH, licenseExpression: license }));
+
+    renderPage();
+
+    const label = await screen.findByText(license);
+    const chip = label.parentElement as HTMLElement;
+    expect(label).toHaveClass("truncate");
+    expect(chip).toHaveAttribute("title", license);
+    expect(chip).toHaveClass("min-w-0");
+    expect(chip.parentElement).toHaveClass("min-w-0");
+    expect(chip.parentElement).not.toHaveClass("shrink-0");
+  });
+
   it("shows each benchmark's own total task count, never another's", async () => {
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(
       APEX_AGENTS,

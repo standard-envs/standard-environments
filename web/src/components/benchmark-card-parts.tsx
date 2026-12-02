@@ -12,7 +12,8 @@ export interface CardChip {
   readonly tone?: ChipProps["tone"];
 }
 
-/** The first chips of a card, then a "+N" chip whose title names the others. */
+/** The first chips of a card, each truncating to its row with its whole label as a title,
+ * then a "+N" chip whose title names the others. */
 export function CappedChips({ chips }: { chips: readonly CardChip[] }) {
   const hidden = chips.slice(CARD_CHIP_LIMIT);
   const names = hidden.map((chip) => chip.label).join(", ");
@@ -20,7 +21,9 @@ export function CappedChips({ chips }: { chips: readonly CardChip[] }) {
     <>
       {/* Keys are labels: a benchmark's keys are deduped by `_axis_keys` and the registry's term labels are unique. */}
       {chips.slice(0, CARD_CHIP_LIMIT).map((chip) => (
-        <Chip key={chip.label} tone={chip.tone}>{chip.label}</Chip>
+        <Chip key={chip.label} tone={chip.tone} className="min-w-0 max-w-full" title={chip.label}>
+          <span className="truncate">{chip.label}</span>
+        </Chip>
       ))}
       {hidden.length ? (
         <Chip title={names}>{`+${hidden.length}`}<span className="sr-only">{` more: ${names}`}</span></Chip>

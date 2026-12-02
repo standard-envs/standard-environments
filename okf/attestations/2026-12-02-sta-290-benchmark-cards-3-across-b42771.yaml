@@ -103,3 +103,17 @@
   status: pass
   method: "Read the changed sentence (catalogViews leaves the Leaderboard tab off the derived corpus page) against web/src/app/(app)/benchmarks/[id]/catalog-views.ts, page.tsx and benchmark-detail.tsx, which now import it from there; benchmark-views.ts no longer holds it. Not read: the rest of the note."
   details: "Review round 3 on STA-290 (2026-12-02): catalogViews moved out of the shared lib/benchmark-views.ts into the catalog page's own catalog-views.ts, so the custom benchmark pages no longer load the dataset client through url-view."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T23:04:34.960606Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence (a license or derived chip wider than the row truncates, whole label in its title; the name takes the rest of the row) against web/src/components/benchmark-card-parts.tsx (CappedChips: min-w-0 max-w-full chip, truncate label, title) and the Library card header in benchmarks-index.tsx (name flex-1, chip group min-w-0). Not read: the rest of the note."
+  details: "Review round 4 on STA-290 (2026-12-02): the Library card's chips truncate with a title instead of overflowing the card."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T23:04:36.493322Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence (a chip wider than its row truncates its label and keeps it whole in its title) against CappedChips in benchmark-card-parts.tsx, which the Community, My benchmarks and /tasks cards share through CustomBenchmarkCards. Not read: the rest of the note."
+  details: "Review round 4 on STA-290 (2026-12-02): shared card chips truncate with a title."
