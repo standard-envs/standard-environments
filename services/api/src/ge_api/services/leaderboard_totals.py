@@ -1,35 +1,96 @@
 """Leaderboard totals per (owner, pool, configuration, task), rewritten in the score
-drain's commit for each owner whose boards hold the scored family (STA-125)."""
+drain's commit (STA-125) and folded back into the evidence they hold (STA-136)."""
 
-from collections.abc import Collection, Mapping
+import logging
+import time
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import replace
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import aggregate_order_by
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import aliased
 
 from ge_api.db.base import text_array
-from ge_api.db.tables import CustomBenchmark, LeaderboardTaskTotals, Task
-from ge_api.services.analyze_stats import Family, returned_parents
-from ge_api.services.dataset_leaderboard import RoundScope, community_scope
+from ge_api.db.tables import (
+    CustomBenchmark,
+    LeaderboardGroup,
+    LeaderboardModelSettings,
+    LeaderboardTaskTotals,
+    Task,
+    Trial,
+    TrialOutcome,
+)
+from ge_api.services.analyze_stats import BOARD_OWNERS, Family, returned_parents
+from ge_api.services.dataset_leaderboard import (
+    RoundScope,
+    community_scope,
+    creator_scope,
+)
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import group_evidence, private_group_scope
 from ge_api.services.leaderboard_scoring import kept_samples
+from ge_api.services.lock_order import lock_owners
+
+logger = logging.getLogger(__name__)
+
+#: A totals owner: its kind, its id, and a dataset creator's id ("" for its own scope).
+Owner = tuple[str, UUID, str]
+
+#: Each per-attempt array and the evidence column it holds, in `TOTALS_COLUMNS` order.
+ATTEMPTS = (
+    ("rewards", "reward"),
+    ("solved", "solved"),
+    ("trial_ids", "trial_id"),
+    ("root_trial_ids", "root_trial_id"),
+    ("order_started_at", "order_started_at"),
+    ("root_agent_job_ids", "root_agent_job_id"),
+    ("root_finished_at", "root_finished_at"),
+    ("task_ids", "task_id"),
+    ("ran_task_ids", "ran_task_id"),
+    ("task_orgs", "task_org"),
+    ("family_names", "family_name"),
+    ("executed_versions", "executed_version"),
+    ("task_digests", "task_digest"),
+    ("task_names", "task_name"),
+    ("job_ids", "job_id"),
+)
+
+#: Attempts in sample order, as `numbered_stored_trials` ranks them, trial id last.
+SAMPLE_ORDER = (
+    "order_started_at",
+    "root_agent_job_id",
+    "root_finished_at",
+    "root_trial_id",
+    "trial_id",
+)
+
+#: `group_evidence` columns no reader reads, which the totals do not keep.
+UNREAD_EVIDENCE = frozenset(
+    {
+        "credential_source",
+        "contributor_user_id",
+        "is_outdated",
+        "finished_at",
+        "round_number",
+        "task_version",
+    }
+)
 
 #: The columns `totals_select` returns, in its order.
 TOTALS_COLUMNS = (
     "owner_kind",
     "owner_id",
+    "creator",
     "round_pool",
     "config_digest",
     "task_key",
+    "config",
     "attempts",
     "successes",
-    "rewards",
-    "trial_ids",
-    "root_trial_ids",
+    *(stored for stored, _ in ATTEMPTS),
     "judges",
 )
 
@@ -52,88 +113,283 @@ def family_slots(scope: RoundScope, family: Family) -> RoundScope:
     return replace(scope, restrict_rounds=rounds)
 
 
-def totals_select(
-    evidence: sa.CTE, owner: tuple[str, UUID], family: Family
-) -> sa.Select[Any]:
-    """*family*'s totals per pool and configuration digest over its slots' *evidence*,
-    each kept attempt listed in round order, as `TOTALS_COLUMNS`."""
-    samples = sa.select(evidence, sa.literal(0).label("match_order")).cte(
-        "totals_samples"
+def keyed_evidence(evidence: sa.CTE) -> sa.CTE:
+    """*evidence* with each attempt's sample order, the task it ran, and its slot's
+    family as `task_key` (`family_key` in SQL)."""
+    slot = aliased(Task, name="totals_slot_task")
+    return (
+        sa.select(
+            evidence,
+            TrialOutcome.order_started_at,
+            TrialOutcome.root_agent_job_id,
+            TrialOutcome.root_finished_at,
+            Trial.task_id.label("ran_task_id"),
+            sa.func.concat(slot.org, "/", slot.name).label("task_key"),
+        )
+        .join(TrialOutcome, TrialOutcome.trial_id == evidence.c.trial_id)
+        .join(Trial, Trial.trial_id == evidence.c.trial_id)
+        .join(slot, slot.task_id == evidence.c.task_id)
+        .cte("totals_evidence")
     )
-    kept = kept_samples(samples, samples.c.round_pool, samples.c.config_digest)
-    order = (kept.c.sample_rank, kept.c.match_order)
+
+
+def totals_select(evidence: sa.CTE, owner: Owner) -> sa.Select[Any]:
+    """Each pool, configuration and slot family's eligible attempts in *evidence*
+    (`keyed_evidence` rows) in sample order, with its kept and solved counts."""
+    order = tuple(evidence.c[name] for name in SAMPLE_ORDER)
+    samples = sa.select(
+        *(column for column in evidence.c if column.name != "sample_rank"),
+        sa.func.row_number().over(order_by=order).label("sample_rank"),
+        sa.literal(0).label("match_order"),
+    ).cte("totals_samples")
+    keys = ("round_pool", "config_digest", "task_key")
+    kept = kept_samples(
+        samples, samples.c.round_pool, samples.c.config_digest, name="totals_root"
+    )
+    counted = (
+        sa.select(
+            *(kept.c[key] for key in keys),
+            sa.func.count().label("attempts"),
+            sa.func.count().filter(kept.c.solved.is_(True)).label("successes"),
+        )
+        .group_by(*(kept.c[key] for key in keys))
+        .cte("totals_kept")
+    )
+    ranked = samples.c.sample_rank
 
     def in_order(column: Any) -> Any:
-        """*column* over the kept attempts, in round order."""
-        return sa.func.array_agg(aggregate_order_by(column, *order))
+        """*column* over the attempts, in sample order."""
+        return sa.func.array_agg(aggregate_order_by(column, ranked))
 
+    listed = (
+        sa.select(
+            *(samples.c[key] for key in keys),
+            samples.c.config,
+            *(in_order(samples.c[source]).label(stored) for stored, source in ATTEMPTS),
+            sa.func.jsonb_agg(aggregate_order_by(samples.c.judge, ranked)).label(
+                "judges"
+            ),
+        )
+        .group_by(*(samples.c[key] for key in keys), samples.c.config)
+        .cte("totals_listed")
+    )
     return sa.select(
-        sa.literal(owner[0], sa.Text),
-        sa.literal(owner[1], sa.Uuid),
-        kept.c.round_pool,
-        kept.c.config_digest,
-        sa.literal(family_key(*family), sa.Text),
-        sa.func.count(),
-        sa.func.count().filter(kept.c.solved.is_(True)),
-        in_order(kept.c.reward),
-        in_order(kept.c.trial_id),
-        in_order(kept.c.root_trial_id),
-        sa.func.jsonb_agg(aggregate_order_by(kept.c.judge, *order)),
-    ).group_by(kept.c.round_pool, kept.c.config_digest)
+        sa.literal(owner[0], sa.Text).label("owner_kind"),
+        sa.literal(owner[1], sa.Uuid).label("owner_id"),
+        sa.literal(owner[2], sa.Text).label("creator"),
+        *(listed.c[key] for key in keys),
+        listed.c.config,
+        counted.c.attempts,
+        counted.c.successes,
+        *(listed.c[stored] for stored, _ in ATTEMPTS),
+        listed.c.judges,
+    ).join(counted, sa.and_(*(listed.c[key] == counted.c[key] for key in keys)))
 
 
-async def owner_scope(
-    session: AsyncSession, kind: str, owner_id: UUID
-) -> RoundScope | None:
+def stored_evidence(totals: sa.FromClause) -> sa.CTE:
+    """The attempts *totals* rows hold, numbered in sample order, with the columns of
+    `group_evidence` a reader reads, so it scores them as it scores live evidence."""
+    table = LeaderboardTaskTotals.__table__.c
+    attempt = (
+        sa.func.unnest(*(totals.c[stored] for stored, _ in ATTEMPTS))
+        .table_valued(
+            *(
+                sa.column(name, cast(sa.ARRAY[Any], table[stored].type).item_type)
+                for stored, name in ATTEMPTS
+            ),
+            with_ordinality="position",
+        )
+        .render_derived(name="attempt")
+    )
+    judge = totals.c.judges.op("->", return_type=JSONB)(
+        sa.cast(attempt.c.position, sa.Integer) - 1
+    )
+    return (
+        sa.select(
+            totals.c.round_pool,
+            totals.c.config_digest,
+            totals.c.config,
+            *(attempt.c[name] for _, name in ATTEMPTS),
+            judge.label("judge"),
+            sa.func.row_number()
+            .over(order_by=tuple(attempt.c[name] for name in SAMPLE_ORDER))
+            .label("sample_rank"),
+        )
+        .select_from(totals)
+        .join(attempt, sa.true())
+        .cte("stored_evidence")
+    )
+
+
+async def owner_scope(session: AsyncSession, owner: Owner) -> RoundScope | None:
     """The rounds an owner's builder reads: a benchmark's as its owner, a dataset's
-    community pool; None once the benchmark or its owner left."""
+    pool or a creator's own pool; None once the benchmark or its owner left."""
+    kind, owner_id, creator = owner
     if kind == "dataset":
-        return community_scope(owner_id)
+        return (
+            creator_scope(owner_id, creator) if creator else community_scope(owner_id)
+        )
     benchmark = await session.get(CustomBenchmark, owner_id)
     if benchmark is None:
         return None
-    owner = await DatabasePrincipalRepository.read_principal(
+    principal = await DatabasePrincipalRepository.read_principal(
         session, benchmark.owner_id
     )
-    if owner is None:
+    if principal is None:
         return None
-    return private_group_scope(benchmark.benchmark_id, benchmark.owner_id, owner)
+    return private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal)
+
+
+async def with_creators(
+    session: AsyncSession,
+    owners: Iterable[tuple[str, UUID]],
+    pools: Iterable[UUID] = (),
+) -> list[Owner]:
+    """*owners* in their own scope, and the creator of each custom group or setup on a
+    dataset among them or *pools* in that creator's pool (`creator_scope`), sorted."""
+    held = set(owners)
+    datasets = sorted(
+        {*pools, *(owner_id for kind, owner_id in held if kind == "dataset")}
+    )
+    creators: set[tuple[UUID, str]] = set()
+    for table in (LeaderboardGroup, LeaderboardModelSettings) if datasets else ():
+        creators |= {
+            (dataset_id, creator)
+            for dataset_id, creator in await session.execute(
+                sa.select(table.dataset_id, table.created_by)
+                .where(
+                    table.dataset_id.in_(datasets),
+                    table.kind == "custom",
+                    table.created_by.is_not(None),
+                )
+                .distinct()
+            )
+        }
+    return sorted(
+        {(kind, owner_id, "") for kind, owner_id in held}
+        | {("dataset", dataset_id, creator) for dataset_id, creator in creators}
+    )
+
+
+async def stored_owners(session: AsyncSession, owners: Iterable[Owner]) -> set[Owner]:
+    """Those of *owners* with any totals row."""
+    key = (
+        LeaderboardTaskTotals.owner_kind,
+        LeaderboardTaskTotals.owner_id,
+        LeaderboardTaskTotals.creator,
+    )
+    wanted = sorted(set(owners))
+    if not wanted:
+        return set()
+    return {
+        (kind, owner_id, creator)
+        for kind, owner_id, creator in await session.execute(
+            sa.select(*key).where(sa.tuple_(*key).in_(wanted)).distinct()
+        )
+    }
+
+
+async def store_owner_totals(
+    session: AsyncSession, owner: Owner, families: Collection[Family] | None
+) -> None:
+    """Rewrite *owner*'s totals of *families* in one delete and a read of its scope,
+    or of every family when it is None."""
+    kind, owner_id, creator = owner
+    held = [
+        LeaderboardTaskTotals.owner_kind == kind,
+        LeaderboardTaskTotals.owner_id == owner_id,
+        LeaderboardTaskTotals.creator == creator,
+    ]
+    if families is not None:
+        keys = text_array(family_key(*family) for family in sorted(families))
+        held.append(LeaderboardTaskTotals.task_key == sa.any_(keys))
+    await session.execute(sa.delete(LeaderboardTaskTotals).where(*held))
+    # Review finding (#3077, a member edit leaves these stale) does not hold: the
+    # scope reads the benchmark's run groups, never its member list, and `_holdings`
+    # names a benchmark by its run groups too, so the drain keeps every family.
+    scope = await owner_scope(session, owner)
+    if scope is None:
+        return
+    slots: list[Family | None] = [None] if families is None else sorted(families)
+    for slot in slots:
+        narrowed = scope if slot is None else family_slots(scope, slot)
+        totals = totals_select(keyed_evidence(group_evidence(narrowed)), owner)
+        await session.execute(
+            sa.insert(LeaderboardTaskTotals).from_select(TOTALS_COLUMNS, totals)
+        )
 
 
 async def store_task_totals(
-    session: AsyncSession, held: Mapping[tuple[str, UUID], Collection[Family]]
+    session: AsyncSession,
+    held: Mapping[tuple[str, UUID], Collection[Family]],
+    scored: Collection[Family] = (),
 ) -> None:
-    """Rewrite each owner's totals of its *held* families and their returned forks'
-    parents, so a regrade, a removal and a fork's round land as a full read counts."""
-    if not held:
+    """Rewrite each owner's *held* families and their forks' parents, and those and
+    *scored* in each holding dataset's creator pools; an unstored owner goes whole."""
+    asked = {*scored, *(f for fams in held.values() for f in fams)}
+    if not asked:
         return
-    parents = await returned_parents(
-        session, {f for fams in held.values() for f in fams}
-    )
+    parents = await returned_parents(session, asked)
+    filled = {
+        owner: {*fams, *(p for f in fams for p in parents.get(f, ()))}
+        for owner, fams in held.items()
+    }
+    # A creator's own run marks no board where no group of theirs compares the family,
+    # yet their pool counts it; the drain has locked every dataset holding it already.
+    datasets = next(board for board in BOARD_OWNERS if board.kind == "dataset")
+    every = {*asked, *(p for f in asked for p in parents.get(f, ()))}
+    pools = await datasets.holdings(session, every, None)
+    await lock_owners(session, sorted(pools))
+    owners = await with_creators(session, held, pools)
+    stored = await stored_owners(session, owners)
     # Review finding (PR 3077, bound this per-owner loop) stands as decided: the drain
     # already locks, reads and asks a rebuild of each owner here (`mark_family_boards`);
     # this adds one delete and one family-narrowed insert each, `totals_ms` times it,
     # and a work budget is a cap Code rule 12 allows only after a recorded incident.
-    for kind, owner_id in sorted(held):
-        families = held[kind, owner_id]
-        filled = sorted({*families, *(p for f in families for p in parents.get(f, ()))})
-        await session.execute(
-            sa.delete(LeaderboardTaskTotals).where(
-                LeaderboardTaskTotals.owner_kind == kind,
-                LeaderboardTaskTotals.owner_id == owner_id,
-                LeaderboardTaskTotals.task_key
-                == sa.any_(text_array(family_key(*f) for f in filled)),
+    for owner in owners:
+        kind, owner_id, creator = owner
+        families = set(filled.get((kind, owner_id), ()))
+        if creator:
+            families |= pools.get(owner_id, set())
+        await store_owner_totals(session, owner, families if owner in stored else None)
+
+
+async def backfill_task_totals(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Store whole each board owner with no totals, each in its own commit under the
+    owner lock the drain takes, so two starts or a crash leave none half stored."""
+    started = time.monotonic()
+    async with sessions() as session:
+        held: set[tuple[str, UUID]] = set()
+        for board in BOARD_OWNERS:
+            for table in board.tables:
+                column = getattr(table, board.owner_column)
+                held |= {
+                    (board.kind, owner_id)
+                    for owner_id in await session.scalars(sa.select(column).distinct())
+                }
+        owners = await with_creators(session, held)
+        stored = await stored_owners(session, owners)
+        pending = [owner for owner in owners if owner not in stored]
+    done = 0
+    for owner in pending:
+        try:
+            async with sessions() as session, session.begin():
+                await lock_owners(session, [owner[1]])
+                if not await stored_owners(session, [owner]):
+                    await store_owner_totals(session, owner, None)
+                    done += 1
+        except Exception as exc:
+            logger.warning(
+                "leaderboard totals backfill failed kind=%s owner=%s creator=%s "
+                "type=%s error=%s",
+                *owner,
+                type(exc).__name__,
+                exc,
             )
-        )
-        # Review finding (#3077, a member edit leaves these stale) does not hold: the
-        # scope reads the benchmark's run groups, never its member list, and `_holdings`
-        # names a benchmark by its run groups too, so the drain keeps every family.
-        scope = await owner_scope(session, kind, owner_id)
-        if scope is None:
-            continue
-        for slot_family in filled:
-            evidence = group_evidence(family_slots(scope, slot_family))
-            totals = totals_select(evidence, (kind, owner_id), slot_family)
-            await session.execute(
-                sa.insert(LeaderboardTaskTotals).from_select(TOTALS_COLUMNS, totals)
-            )
+    logger.info(
+        "leaderboard totals backfill owners=%d stored=%d ms=%d",
+        len(pending),
+        done,
+        (time.monotonic() - started) * 1000,
+    )
+    return done

@@ -1,0 +1,41 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-136-totals-fold"
+  at: "2026-12-01T11:24:52.988146Z"
+  kind: reread
+  status: pass
+  method: "Read the Leaderboard totals section line by line against leaderboard_totals.py (TOTALS_COLUMNS, ATTEMPTS, SAMPLE_ORDER, UNREAD_EVIDENCE, keyed_evidence, totals_select, stored_evidence, owner_evidence, with_creators, store_task_totals, backfill_task_totals), db/tables/leaderboard_totals.py, the 22fbb6d84e19 migration and score_projection._project_queued; test_leaderboard_totals.py covers each claim. The rest of the note was not re-read."
+  details: "STA-136: the totals section now lists the creator key, the round document and every per-attempt array in sample order, the stored_evidence fold and its unread columns, the whole-owner store for an owner with no rows, creator pools, and the start pass backfill under the owner lock; the migration empties the table for that pass to refill."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-136-totals-fold"
+  at: "2026-12-01T12:18:35.485027Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Leaderboard totals section's drain paragraph against leaderboard_totals.store_task_totals and with_creators (holding datasets' creators via the dataset BOARD_OWNERS holdings, lock_owners) and analyze_stats.mark_family_boards (which locks every holder); test_a_creators_own_run_rewrites_their_pool_with_no_board_marked covers it. The rest of the note was not re-read."
+  details: "STA-136 pre-push review: the drain also rewrites the creator pools of every dataset holding the scored family, since a creator's own run marks no board where no group of theirs compares it."
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/sta-136-totals-fold"
+  at: "2026-12-02T01:13:42.788975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched campaigns.md for analyze-board, totals, run end and stored board. Its one link is the 'Round completion on a Standard saved group' passage (analyze-board.md line 1107), which 136a does not change; 136a edits the totals paragraph under 'What is stored' (lines 886-944). Did not read campaigns.md."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent1/sta-136-totals-fold"
+  at: "2026-12-02T01:13:44.155337Z"
+  kind: reread
+  status: pass
+  method: "Read the two passages naming leaderboard_scoring.py (partition scoring shared with legacy comparisons, and score_samples counting rounds in SQL) against 136a's change there: kept_samples gains a name parameter that prefixes its CTE names, default 'leaderboard', so every existing caller builds the same SQL. Nothing those passages say changed. Did not read the rest of the note."
+  details: "STA-136 136a: kept_samples takes a CTE-name prefix so the totals fold can use it beside the leaderboard's; no documented behavior changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent1/sta-136-totals-fold"
+  at: "2026-12-02T11:23:42.614546Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Leaderboard totals section after the rebase onto main 00bdabdede against the merged leaderboard_totals.py (owner_scope with creator_scope, with_creators, stored_owners, store_owner_totals, store_task_totals with its scored families, backfill_task_totals), score_projection's three store_task_totals calls, analyze_stats.returned_parents and mark_family_boards, lock_order.lock_owners and benchmark_deletion.delete_benchmark; test_leaderboard_totals.py covers each claim. The rest of the note was not re-read."
+  details: "STA-136 rebased onto STA-148 and STA-188: the drain paragraph merges main's one returned_parents read per call, one delete and one scope read per owner, the skip paths' owner-to-families mapping and the hard delete, with 136a's creator pools (now only the families each dataset holds), the scored families a call passes for them, and the whole-owner store."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent1/sta-136-totals-fold"
+  at: "2026-12-02T11:28:00.812593Z"
+  kind: reread
+  status: pass
+  method: "After rebasing onto main 332e43d9c9 (STA-107), re-read the Leaderboard totals section's fold paragraph against test_leaderboard_totals.py, which now holds only mocked tests: the column test is the one fold test left. The rest of the note was not re-read beyond the drain paragraph attested earlier today."
+  details: "STA-107 removed the test database, so the fold's read-back and scorer-parity tests are gone; the note now says only the column test remains and no test runs the fold's SQL."
