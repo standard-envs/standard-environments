@@ -12,3 +12,10 @@
   status: pass
   method: "Reread the note's 'The eval' section sentences on [fix] notes and the verifier's change check against _is_note, ATTESTATION and ready_change_is_the_fix after the review fixes; did not re-read the note's other sections."
   details: "A * in a [fix] notes row matches within one folder and every other character is literal; any okf/attestations/*.yaml passes, since the changed-file list gives names only."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-240-ready-change-notes"
+  at: "2026-12-02T08:11:18.898400Z"
+  kind: reread
+  status: pass
+  method: "Reread the note's verifier sentence on okf files against ready_change_is_the_fix and _is_note after the review round: an okf path counts as other unless the case names it or it is an attestation file, even under a tests folder; did not re-read the note's other sections."
+  details: "An unlisted okf note under a tests folder (okf/tests/unrelated.md) was dropped from the other-files list by the tests-folder rule; it now counts as other."

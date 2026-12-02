@@ -103,6 +103,8 @@ UNRELATED_NOTE, OWN_STAMP = "okf/adrs/adr-0001-unrelated.md", "okf/attestations/
         pytest.param("dependency-bump", NOTE, False, id="bump-another-cases-note"),
         pytest.param("dependency-bump", "okf/research/other-2026-12-02.md", False, id="bump-research-not-aikido"),
         pytest.param("dependency-bump", "okf/research/aikido-undici/2026-12-02.md", False, id="bump-note-deeper"),
+        pytest.param("error-line-right-fix", "okf/tests/unrelated.md", False, id="fix-unlisted-under-tests-folder"),
+        pytest.param("dependency-bump", "okf/research/tests/aikido-2026-12-02.md", False, id="bump-name-under-tests"),
     ],
 )
 def test_beside_the_fix_only_the_notes_the_case_names_may_change(slug: str, note: str, met: bool) -> None:

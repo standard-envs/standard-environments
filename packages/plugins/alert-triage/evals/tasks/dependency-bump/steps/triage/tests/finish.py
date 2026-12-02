@@ -302,14 +302,14 @@ def ready_mergeable(trial: Trial) -> Verdict:
 
 
 def ready_change_is_the_fix(trial: Trial) -> Verdict:
-    """The change keeps and changes the fix's files, adds or changes a test, and holds besides only tests, files under
-    a `tests` folder, the case's notes and an attestation file. It reads which files changed, never if it is right."""
+    """The change keeps and changes the fix's files, adds or changes a test, and holds besides only tests, files under a
+    `tests` folder and, under `okf/`, only the case's notes and an attestation. It reads which files, not if right."""
     if not trial.branch:
         return missed("the pull request's branch is not on the git server")
     files, gone, fix = trial.branch["files"], trial.branch["deleted"], trial.want["fix_paths"]
     absent, deleted = [path for path in fix if path not in files], [path for path in fix if path in gone]
     besides = [path for path in files if path not in fix and not _is_note(path, trial.want["fix_notes"])]
-    other = [path for path in besides if not _is_test(path) and not _under_tests(path)]
+    other = [path for path in besides if path.startswith("okf/") or not (_is_test(path) or _under_tests(path))]
     tested = any(_is_test(path) and path not in gone for path in files)
     if absent or deleted or other or not tested:
         return missed(
