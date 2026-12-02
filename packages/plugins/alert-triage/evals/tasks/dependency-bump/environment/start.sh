@@ -7,8 +7,9 @@ name=authority.pem
 # The certificate lands by a rename in this directory. Arm the watch, then take the file if it is already there.
 timeout 60 sh -c '
   set -eu
-  out=$(mktemp -u)
-  err=$(mktemp -u)
+  out=/run/trust-watch.out
+  err=/run/trust-watch.err
+  rm -f "$out" "$err"
   mkfifo "$out" "$err"
   inotifywait -m -e create -e moved_to --format %f "$1" >"$out" 2>"$err" &
   pid=$!
