@@ -384,6 +384,11 @@ def test_a_file_nested_under_a_file_is_refused() -> None:
         _validate_candidate_entries([_file("tests/a"), _file("tests/a/b")])
 
 
+def test_a_file_under_a_directory_is_accepted() -> None:
+    """A directory may hold a file. That is not a nested-file collision."""
+    _validate_candidate_entries([_file("tests", directory=True), _file("tests/a")])
+
+
 def test_a_tree_with_too_many_entries_is_refused() -> None:
     """The tree cap is the entry count, whatever the paths are."""
     entries = [_file(f"tests/f{index}") for index in range(MAX_TREE_ENTRIES + 1)]
