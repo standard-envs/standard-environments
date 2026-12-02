@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/sta-309"
+  at: "2026-12-02T22:55:54.601936Z"
+  kind: reread
+  status: pass
+  method: "Read selection step 5 against surface_map.select, _importers and _pick, and its focused tests; other sections were not reread."
+  details: "Document whole-file direct-importer selection and the retained scaffolding exclusion."

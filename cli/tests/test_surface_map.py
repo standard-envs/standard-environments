@@ -174,6 +174,8 @@ def test_a_file_most_tests_link_to_is_scaffolding_unless_a_test_is_named_for_it(
     current = _map({hub: "VALUE = 1\n"}, tests)
     change = sm.Change(hub, frozenset({"VALUE"}), behaves_differently=True)
     assert _chosen(current, change) == {"services/api/tests/test_settings.py"}
+    whole = sm.Change(hub, frozenset(), behaves_differently=True, whole=True)
+    assert _chosen(current, whole) == {"services/api/tests/test_settings.py"}
 
 
 def test_a_named_source_stays_in_aim_beside_three_rarer_links() -> None:
@@ -221,6 +223,26 @@ def test_a_test_importing_the_file_itself_runs_beside_three_rarer_links() -> Non
     assert _chosen(current, _names("count")) == {direct, *common}
     # A change that names nothing adds no importer outside the tests' aim.
     assert _chosen(current, _names()) == common
+
+
+@pytest.mark.parametrize(("base", "moved"), [(None, ()), ("HEAD", (SOURCE,))])
+def test_whole_file_change_selects_direct_importer_beyond_its_aim(
+    monkeypatch: pytest.MonkeyPatch, base: str | None, moved: tuple[str, ...]
+) -> None:
+    """An unknown whole-file change can affect an importer outside its rarest links."""
+    rare = {f"services/api/src/ge_api/r{n}.py": "VALUE = 1\n" for n in range(3)}
+    imports = "".join(f"from ge_api.r{n} import VALUE\n" for n in range(3))
+    test = "services/api/tests/test_consumer.py"
+    common = "services/api/tests/test_other.py"
+    importing = "from ge_api.visibility import count\n"
+    current = _map(
+        {SOURCE: "def count(): ...\n", **rare},
+        {test: imports + importing, common: importing},
+    )
+    monkeypatch.setattr(sm, "read_facts", lambda *_: ({}, 0))
+    monkeypatch.setattr(sm, "build", lambda *_: current)
+    assert SOURCE not in current.aimed()[test]
+    assert test in sm.pick(Path.cwd(), base, [SOURCE], moved).chosen[SOURCE]
 
 
 def test_an_importer_leaves_the_fallback_when_no_test_is_aimed_at_the_file() -> None:
