@@ -58,6 +58,10 @@ commit_head() {
     elif grep -q 'HTTP 404' "${err}"; then
       head=""
     else
+      # Review note (STA-198), finding shown invalid: any other failure, exhausted retries
+      # included, ends here with its error and status 1. A 500 on this read is tested in
+      # test_release_helpers_script.py and exhausted retries in test_retry_network.py; the
+      # branch is the same for both, so no test joins them.
       cat "${err}" >&2
       rm -f "${err}"
       return 1
