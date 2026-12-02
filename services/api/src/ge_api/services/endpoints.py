@@ -1222,7 +1222,6 @@ async def refresh_endpoint(
     # writes longer than before, since this refresh always rewrites `probed_at` and
     # flushes the row before `_register_models`; that UPDATE held the row to commit.
     settled = False
-    was_connected = endpoint.status is EndpointStatus.CONNECTED
     if endpoint.access is EndpointAccess.RELAY:
         await session.refresh(
             endpoint,
