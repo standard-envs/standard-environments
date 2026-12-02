@@ -19,7 +19,7 @@ REBUILD_LINE = re.compile(
     r" partitions=(\d+) held=(\d+) setups=(\d+)"
     r" mark_score=\d+ mark_data=\d+ mark_definition=\d+"
     r" listing_hold_analysis=\d+ listing_hold_measures=\d+ groups_ms=\d+ judge_ms=\d+"
-    r" setups_ms=\d+ listing_ms=\d+ rounds_ms=\d+ other_ms=\d+"
+    r" setups_ms=\d+ listing_ms=\d+ rounds_ms=\d+ totals_ms=\d+ other_ms=\d+"
     r" total_ms=\d+"
     r" lock_ms=\d+ leaderboard_ms=\d+ selection_ms=\d+ descriptive_ms=\d+"
     r" statistics_ms=\d+ sectors_ms=\d+ clean_ms=\d+ page_ms=\d+ parts_ms=\d+"

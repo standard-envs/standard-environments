@@ -520,6 +520,12 @@ async def write_model_settings(
         )
         session.add(row)
         await session.flush()
+        if row.dataset_id is not None and row.kind == "custom":
+            from ge_api.services.leaderboard_totals import unstore_new_creator
+
+            await unstore_new_creator(
+                session, row.dataset_id, context.owner.principal.user_id
+            )
     row.definition = definition
     row.updated_at = datetime.now(UTC)
     existing = {

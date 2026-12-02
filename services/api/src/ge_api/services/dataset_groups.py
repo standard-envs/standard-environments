@@ -281,6 +281,10 @@ async def create_dataset_group(
     )
     session.add(row)
     await session.flush()
+    if body.kind == "custom":
+        from ge_api.services.leaderboard_totals import unstore_new_creator
+
+        await unstore_new_creator(session, dataset_id, principal.user_id)
     await _notify_definition(session, row)
     return _read(row, principal, await _members(session, dataset_id, principal))
 

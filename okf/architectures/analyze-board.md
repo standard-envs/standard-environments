@@ -975,6 +975,25 @@ A failure is logged per owner and the pass goes on; it logs
 migration to these columns empties the table, which nothing read, so the first start pass
 after it refills every owner.
 
+Since STA-255 (2026-12-02) a creator is stored whole when they become one. A custom group
+(`dataset_groups.create_dataset_group`) or a dataset's new custom setup
+(`leaderboard_model_groups.write_model_settings`) that is the creator's only one on the
+dataset calls `leaderboard_totals.unstore_new_creator` in the save's transaction, after its
+flush: under the dataset's owner lock it deletes that creator's rows, left from an earlier
+spell as a creator, so `stored_owners` never takes them for complete. The save adds one count
+and that delete. The store runs after the commit, as the dataset board rebuild's last step
+(`analyze_stats._rebuild_creator_totals`, the pass's `totals` lap): `store_new_creators`
+stores whole each of the dataset's creators with no rows through the backfill's loop (its own
+commit, the owner lock, a re-check under it), so a creator a drain stored first is not stored
+again, and the dataset's community pool is left to the drain. A failed creator fails the pass
+after the rest, logged as step `totals`, and the workflow reruns it; a crash is recovered by
+the next start pass. Between the save and that step the creator has no rows, which STA-155's
+readers treat as unstored, never as zero totals. A creator whose last group or setup goes
+keeps their rows: every reader names owners through `with_creators`, which no longer lists
+them, and their return replaces the rows. A benchmark is not stored when created, since it
+gains attempts only through its own run groups, whose scoring drains it and stores it whole;
+a dataset's community pool fills through publishing, which drains its families.
+
 ## Tool names, judges and sectors (2026-11-04)
 
 The board build adds three sections to the document, and the status read adds one.
@@ -1812,7 +1831,8 @@ does or writes.
 The line opens `analyze rebuild kind=` and `owner=` (the kind and the owner's id), then the
 counts `again`, `groups`, `partitions`, `held`, `setups`, `mark_score`, `mark_data`,
 `mark_definition`, `listing_hold_analysis` and `listing_hold_measures`, then `groups_ms`, `judge_ms`,
-`setups_ms`, `listing_ms`, `rounds_ms`, `other_ms` and `total_ms`, then `lock_ms`,
+`setups_ms`, `listing_ms`, `rounds_ms`, `totals_ms` (a dataset pass's creator totals step,
+0 on a benchmark pass), `other_ms` and `total_ms`, then `lock_ms`,
 `leaderboard_ms`, `selection_ms`, `descriptive_ms`, `statistics_ms`, `sectors_ms`,
 `clean_ms`, `page_ms`, `parts_ms`, `inputs_ms`, `keys_ms` and `setup_wait_ms`, each as `name=value`.
 

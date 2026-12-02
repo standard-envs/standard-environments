@@ -36,7 +36,7 @@ MARK_COUNTS: dict[str, Count] = {
     "definition": "mark_definition",
 }
 #: The phases of a pass, in order, which with `other` sum to its total.
-Phase = Literal["groups", "judge", "setups", "listing", "rounds"]
+Phase = Literal["groups", "judge", "setups", "listing", "rounds", "totals"]
 #: The kinds of work inside the phases, summed across standard groups and setups.
 Step = Literal[
     "lock",
