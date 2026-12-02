@@ -12,3 +12,10 @@
   status: pass
   method: "Read the OWNED_TREES paragraph against scripts/run_touched_tests.py OWNED_TREES and _tree_owners; ran cli/tests/test_prepush_scope.py::test_each_plugins_eval_tasks_are_owned_by_its_own_generator_test (3 passed, and 2 failed with the alert-triage row removed). The rest of the runbook was not re-read."
   details: "The alert-triage eval tasks are an OWNED_TREES row owned by test_eval_generate.py (STA-191)."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane1/sta-191-eval-generator"
+  at: "2026-12-02T03:57:00.046456Z"
+  kind: reread
+  status: pass
+  method: "Read the generator/generate.py bullet's opening sentences against generate.py's generate() and _alone(); ran tests/test_eval_generate.py (17 passed, the new refusal test failed before the lock with exit 0). The rest of the note was not re-read."
+  details: "The generator takes its output folder for itself; a second run on it is refused by name, since each task's stage beside it has one name (review of PR 3185)."

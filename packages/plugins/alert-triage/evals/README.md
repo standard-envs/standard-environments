@@ -255,6 +255,8 @@ exits 1 with no traceback. It refuses:
 - a world package, or one it depends on, that `uv.lock` holds no row of or more than one,
   naming the package and the count;
 - with `--source`, a repository `shallow_copy` cannot fetch the case's commit from.
+- a run while another is writing the same `--out`, by name: each task's stage beside its folder
+  has one name, so two runs at once would delete each other's work.
 
 A task is `task.toml`, `environment/`, and one step, `triage`, under `steps/triage/`.
 `environment/` outside `environment/world/` is `main`'s build context and holds nothing of the

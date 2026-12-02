@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import shutil
@@ -214,3 +215,20 @@ def test_a_refusal_leaves_an_earlier_task_as_it_was(tmp_path: Path) -> None:
     subprocess.run(["git", "init", "-q", str(empty)], check=True)
     assert generate.main(["--source", str(empty), "--out", str(out)]) == 1
     assert _tree(out) == before and sorted(p.name for p in out.iterdir()) == [SLUG]
+
+
+def test_a_run_while_another_writes_the_folder_is_refused(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """While another run holds `--out`, a second exits 1 by name and touches neither its stage nor its task."""
+    out = tmp_path / "out"
+    shutil.copytree(COMMITTED, out / SLUG, ignore=shutil.ignore_patterns("case-commit.git"))
+    (out / f".{SLUG}.new").mkdir()
+    before = _tree(out)
+    held = os.open(out, os.O_RDONLY)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        assert generate.main(["--case", SLUG, "--out", str(out)]) == 1
+    finally:
+        os.close(held)
+    err = capsys.readouterr().err
+    assert err.startswith("generate: ") and "another generate run" in err, err
+    assert _tree(out) == before and sorted(p.name for p in out.iterdir()) == [f".{SLUG}.new", SLUG]

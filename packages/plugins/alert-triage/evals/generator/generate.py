@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import importlib
 import json
 import os
@@ -12,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 from types import ModuleType
 from typing import Any
@@ -448,8 +451,23 @@ def _holds(copy: Path, slug: str) -> bool:
     return done.returncode == 0 and done.stdout.strip() == commit
 
 
+@contextlib.contextmanager
+def _alone(out: Path) -> Iterator[None]:
+    """Hold `out` for one run, so two runs never share a stage; another run writing it is refused by name."""
+    held = os.open(out, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise GenerationError(f"another generate run is writing {out}") from None
+        yield
+    finally:
+        os.close(held)
+
+
 def generate(slugs: list[str], out: Path, source: Path | None) -> list[Path]:
-    """Check every case, stage each task beside its folder, then swap them in; a refusal leaves `out` as it was."""
+    """Check every case, then, alone on `out`, stage each task beside its folder and swap them in; a refusal leaves
+    `out` as it was."""
     b = tomllib.loads(BUNDLE.read_text(encoding="utf-8"))
     if unknown := sorted(set(slugs) - set(b["tasks"])):
         raise GenerationError(f"bundle.toml's tasks do not name {', '.join(unknown)}")
@@ -457,25 +475,28 @@ def generate(slugs: list[str], out: Path, source: Path | None) -> list[Path]:
     for slug in slugs:
         if why := refusal(plugin_, slug):
             raise GenerationError(why)
-    created, staged, swapped = not out.exists(), {slug: out / f".{slug}.new" for slug in slugs}, False
-    try:
-        for slug, stage in staged.items():
-            shutil.rmtree(stage, ignore_errors=True)
-            _stage(b, plugin_, slug, stage, source)
-        # Review (headless, 2026-11-16), not changed: the swap is not atomic across slugs. Each stage sits beside
-        # its task on one filesystem, and the next run writes every file of a task again, its copy with --source.
-        for slug, stage in staged.items():
-            task, copy = out / slug, Path("environment") / "world" / sidecar.SOURCE.name
-            if source is None and _holds(task / copy, slug):
-                (task / copy).rename(stage / copy)  # without --source, a copy of the case's own commit stays
-            shutil.rmtree(task, ignore_errors=True)
-            stage.rename(task)
-        swapped = True
-    finally:
-        for stage in staged.values():
-            shutil.rmtree(stage, ignore_errors=True)
-        if created and not swapped:
-            shutil.rmtree(out, ignore_errors=True)
+    created = not out.exists()
+    out.mkdir(parents=True, exist_ok=True)
+    with _alone(out):
+        staged, swapped = {slug: out / f".{slug}.new" for slug in slugs}, False
+        try:
+            for slug, stage in staged.items():
+                shutil.rmtree(stage, ignore_errors=True)
+                _stage(b, plugin_, slug, stage, source)
+            # Review (headless, 2026-11-16), not changed: the swap is not atomic across slugs. Each stage sits beside
+            # its task on one filesystem, and the next run writes every file of a task again, its copy with --source.
+            for slug, stage in staged.items():
+                task, copy = out / slug, Path("environment") / "world" / sidecar.SOURCE.name
+                if source is None and _holds(task / copy, slug):
+                    (task / copy).rename(stage / copy)  # without --source, a copy of the case's own commit stays
+                shutil.rmtree(task, ignore_errors=True)
+                stage.rename(task)
+            swapped = True
+        finally:
+            for stage in staged.values():
+                shutil.rmtree(stage, ignore_errors=True)
+            if created and not swapped:
+                shutil.rmtree(out, ignore_errors=True)
     return [out / slug for slug in slugs]
 
 
