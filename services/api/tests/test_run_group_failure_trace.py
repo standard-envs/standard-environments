@@ -13,6 +13,7 @@ from run_group_summary_support import _migration
 from ge_api.services.run_group_failures import (
     ChildJobState,
     FailureTrialEvidence,
+    _first_matching_trial,
     failed_execution,
     failure_trials,
     matching_failure_trial,
@@ -116,7 +117,7 @@ def test_identical_failure_text_links_the_first_attempt() -> None:
         FailureTrialEvidence(first, "grader refused", None, None),
         FailureTrialEvidence(second, "grader refused", None, None),
     ]
-    assert matching_failure_trial(rows, "grader refused") == first
+    assert _first_matching_trial(rows, "grader refused") == first
 
 
 def test_a_single_trial_is_linked_when_no_text_matches() -> None:
@@ -128,6 +129,24 @@ def test_a_single_trial_is_linked_when_no_text_matches() -> None:
         )
         == only
     )
+
+
+def test_a_hidden_trial_is_not_attached() -> None:
+    """A match outside the viewer's trial ids keeps the row's own decision."""
+    from ge_api.routers.runs import with_failure_trial_ids
+    from ge_api.schemas import RunRead
+
+    job, hidden = uuid4(), uuid4()
+    page = [
+        RunRead(
+            job_id=job,
+            kind="harbor_run",
+            status="failed",
+            trial_ids=[uuid4()],
+        )
+    ]
+    attached = with_failure_trial_ids(page, {job: hidden})
+    assert attached[0].failure_trial_id is None
 
 
 def test_the_ask_trigger_names_the_failure_columns(monkeypatch) -> None:
@@ -181,7 +200,12 @@ def test_a_page_attaches_only_the_matched_failure_trial() -> None:
     failed, other = uuid4(), uuid4()
     matched = uuid4()
     page = [
-        RunRead(job_id=failed, kind="harbor_run", status="failed"),
+        RunRead(
+            job_id=failed,
+            kind="harbor_run",
+            status="failed",
+            trial_ids=[matched],
+        ),
         RunRead(job_id=other, kind="harbor_run", status="succeeded"),
     ]
     attached = with_failure_trial_ids(page, {failed: matched})
