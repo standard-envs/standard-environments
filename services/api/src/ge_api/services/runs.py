@@ -576,6 +576,9 @@ def run_public_read(row: RunRow) -> RunRead:
     """What every viewer of a run reads, the owner part withheld; the viewer-dependent
     fields are the ones *row* was hydrated for."""
     job = row.job
+    result = (
+        row.stats if row.stats is not None and row.stats.has_ingested_result else None
+    )
     agents, models = config_agents(job.harbor_job_config)
     return RunRead(
         job_id=job.job_id,
@@ -635,12 +638,12 @@ def run_public_read(row: RunRow) -> RunRead:
         n_input_tokens=row.stats.n_input_tokens if row.stats else None,
         n_cache_tokens=row.stats.n_cache_tokens if row.stats else None,
         n_output_tokens=row.stats.n_output_tokens if row.stats else None,
-        n_total_trials=row.stats.n_total_trials if row.stats else None,
-        n_completed_trials=row.stats.n_completed_trials if row.stats else None,
-        n_errored_trials=row.stats.n_errored_trials if row.stats else None,
-        n_running_trials=row.stats.n_running_trials if row.stats else None,
-        n_pending_trials=row.stats.n_pending_trials if row.stats else None,
-        n_cancelled_trials=row.stats.n_cancelled_trials if row.stats else None,
+        n_total_trials=result.n_total_trials if result else None,
+        n_completed_trials=result.n_completed_trials if result else None,
+        n_errored_trials=result.n_errored_trials if result else None,
+        n_running_trials=result.n_running_trials if result else None,
+        n_pending_trials=result.n_pending_trials if result else None,
+        n_cancelled_trials=result.n_cancelled_trials if result else None,
         best_reward=row.best_reward,
         solved=row.solved,
         human_preference=row.human_preference,

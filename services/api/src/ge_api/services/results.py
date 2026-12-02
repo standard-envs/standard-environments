@@ -1418,6 +1418,8 @@ async def ingest_job_result(
             else atif_number({"cost": previous_job.gateway_cost}, "cost")
         )
     reported_cost = atif_number(values, "cost_usd")
+    # Review note: positive Harbor cost can be real even after a metered zero.
+    # Retained projection checks for copied estimates using trial evidence.
     if (
         previous_cost is not None
         and previous_cost > 0

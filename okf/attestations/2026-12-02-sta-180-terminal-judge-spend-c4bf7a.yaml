@@ -201,3 +201,10 @@
   status: pass
   method: "Read terminal and retry accounting passages against the preserved zero projection, bookkeeping retry and mock cases. Other sections were outside this read."
   details: "A prior gateway-sourced zero survives recovery. A retry retains sampled agent and judge usage when pre-commit bookkeeping rolls back result ingest."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-02T12:28:04.267863Z"
+  kind: reread
+  status: pass
+  method: "Read the result-recovery and stored-run-read sections against Job.has_ingested_result, runs.run_public_read and run_list_rows.calculate_runs."
+  details: "Live and stored run reads carry spend and leave result trial counters unset until ingest."

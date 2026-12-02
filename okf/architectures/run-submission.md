@@ -1730,6 +1730,8 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   a second press finds nothing. `retry-state` reports `recoverable_count`.
   A `jobs` row carrying only gateway spend remains eligible for collection in both
   the recovery selector and the worker. A real ingest replaces its spend-only marker.
+  Live and stored run reads across every lane keep measured agent cost visible and
+  leave the six result trial counters unset until a Harbor result is ingested.
   Earlier recorded agent spend survives a matching copied harness estimate in a
   recovered result, and a larger gateway reading raises that spend.
   `GcpBatchRunner.collect` reads `result.json` from the shipped grader manifest
