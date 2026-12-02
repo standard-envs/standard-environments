@@ -1,23 +1,5 @@
-"""Configuration -- the local/cloud switch.
-
-Every port has exactly one setting choosing its implementation, and
-`ge_core.adapters.factory` is the only module that reads them. That pairing is
-what makes SPEC 2's "everything runnable locally" real: a laptop reproduces the
-whole loop with an explicit `GE_ENVIRONMENT_NAME=local` (the launcher supplies
-it), because every other default -- filesystem blobs, Postgres, and Docker
-only where Harbor actually needs it (running task containers).
-
-Defaults are deliberately not "safe but useless". `GE_RUNNER__ENVIRONMENT` is
-`docker` because that is what a contributor's laptop has; the GKE move is the
-same flag with a different value (D12), which is the entire promised cost of
-the cloud migration.
-
-Nested settings use a double underscore:
-
-    GE_STORAGE__BACKEND=gcs
-    GE_RUNNER__ENVIRONMENT=gke
-    GE_METER__DEFAULT_MAX_JOB_USD=25
-"""
+"""Configuration -- the local/cloud switch; every port's implementation choice lives
+in one setting, and every default is local except an explicit local label."""
 
 from __future__ import annotations
 
