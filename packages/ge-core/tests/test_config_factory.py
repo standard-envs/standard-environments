@@ -97,6 +97,17 @@ def test_explicit_local_environment_allows_dev_header_identity(
     assert settings.identity.backend is IdentityBackend.DEV_HEADER
 
 
+def test_dotenv_local_environment_allows_dev_header_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dotenv GE_ENVIRONMENT_NAME=local marks the opt-in explicitly."""
+    monkeypatch.delenv("GE_ENVIRONMENT_NAME", raising=False)
+    dotenv = tmp_path / ".env"
+    dotenv.write_text("GE_ENVIRONMENT_NAME=local\nGE_IDENTITY__BACKEND=dev_header\n")
+    settings = Settings(_env_file=dotenv)
+    assert settings.identity.backend is IdentityBackend.DEV_HEADER
+
+
 def test_oidc_does_not_require_the_dev_environment_opt_in(hermetic: Path) -> None:
     """An OIDC stack can keep the default logging and deployment label."""
     settings = Settings(data_dir=hermetic, identity={"backend": "oidc"})
