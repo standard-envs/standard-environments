@@ -454,8 +454,9 @@ function BenchmarkRunLauncherIntent({
     studioLoadRefusal(roster, targets, vault.resources.endpoints, activeStudioLoads) ??
     samplingPendingRefusal(targets, pendingSampling) ??
     judge.judgeCatalogRefusal ??
-    // Review finding shown invalid: a loaded catalog is never empty (see the seeding effect below),
-    // so that effect always runs and this wait ends.
+    // Review findings shown invalid: a loaded catalog is never empty (see the seeding effect below), so that
+    // effect always runs and this wait ends; the text is the refusal that shipped in cd298abb1e, so the
+    // in-app guide gains no new check.
     (judgeRestored ? null : "Wait for the judge catalog to load.") ??
     judgeConfigurationRefusal(
       judge.judgeSources,

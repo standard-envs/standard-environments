@@ -396,6 +396,8 @@ describe("a join's locked launcher", () => {
     const join = await screen.findByRole("button", { name: "Join campaign" });
     let judgeWhenEnabled: string | undefined;
 
+    // Review finding shown invalid: the judge is read in the first render where Join is enabled, so an
+    // enabled render before the seeding effect fails below with an empty judge (red without the gate).
     await waitFor(() => {
       expect(join).toBeEnabled();
       const judge = within(screen.getByRole("group", { name: "Judge configuration" })).getAllByRole("combobox")[0];
