@@ -6,7 +6,8 @@ export const BENCHMARK_CARD_GRID = "grid gap-3 sm:grid-cols-2 lg:grid-cols-3";
 /** Chips a card shows before "+N" names the rest: STA-290 (2026-12-02) asked for compact cards three across. */
 const CARD_CHIP_LIMIT = 2;
 
-/** One chip a card offers: its `label`, an `id` when two chips may share a label, and a `tone` when it is not a plain tag. */
+/** One chip a card offers: its `label` and, when it is not a plain tag, its `tone`.
+ * Chips that may share a label carry an `id`, which keys them. */
 export interface CardChip {
   readonly id?: string;
   readonly label: string;

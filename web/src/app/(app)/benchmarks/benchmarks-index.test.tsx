@@ -163,6 +163,19 @@ describe("BenchmarksPage", () => {
     expect(grid).toHaveClass("grid", "sm:grid-cols-2", "lg:grid-cols-3");
   });
 
+  it("keys the license and derived chips apart when a license reads \"derived\" (STA-290)", async () => {
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(
+      collection({ ...AGENCY_BENCH, licenseExpression: "derived", derived: true }),
+    );
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    renderPage();
+
+    const card = within(await screen.findByRole("article"));
+    expect(card.getAllByText("derived")).toHaveLength(2);
+    expect(errors.mock.calls.flat().join(" ")).not.toMatch(/same key/);
+  });
+
   it("lets a long license truncate inside its chip and keeps the whole text in a title (STA-290)", async () => {
     const license = `LicenseRef-${"long-license-text-".repeat(6)}end`;
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection({ ...AGENCY_BENCH, licenseExpression: license }));

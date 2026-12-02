@@ -175,8 +175,8 @@ function BenchmarkCard({
   const license = knownLicense(benchmark.licenseExpression);
   const hasMatchingCount = benchmark.matchingTaskCount !== null && benchmark.matchingTaskCount !== undefined;
   const chips = [
-    ...(license ? [{ label: license }] : []),
-    ...(benchmark.derived ? [{ label: "derived", tone: "warn" as const }] : []),
+    ...(license ? [{ id: "license", label: license }] : []),
+    ...(benchmark.derived ? [{ id: "derived", label: "derived", tone: "warn" as const }] : []),
   ];
   return (
     <article className="surface-card group relative flex flex-col overflow-hidden transition-all before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-gradient-to-b before:from-accent before:to-transparent hover:border-accent/55">
