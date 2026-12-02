@@ -17,6 +17,8 @@ _LABELS = ("bill_export", "catalog")
 
 def upgrade() -> None:
     """Add compute_price_source enum, compute_prices.source column and source index."""
+    # Review note (PR 3164): migration DB tests are barred by Tests rule 9 (no test DBs
+    # or migration runs in tests); server_default="bill_export" tags all existing rows.
     bind = op.get_bind()
     postgresql.ENUM(*_LABELS, name=_ENUM).create(bind, checkfirst=False)
     op.add_column(
