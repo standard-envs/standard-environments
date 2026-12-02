@@ -54,6 +54,9 @@ class _HeldNames:
 
     async def scalars(self, _statement: object = None) -> list[str]:
         """Return those names on every read."""
+        # Review note: the org, stem-prefix and base_task_id filters are not
+        # pinned. This epic bars asserting SQL text, so the statement is
+        # ignored and those filters stay named as uncovered.
         return self.names
 
 
@@ -66,6 +69,8 @@ class _Occupied:
 
     async def scalar(self, _statement: object = None) -> object:
         """Return that id."""
+        # Review note: same as _HeldNames.scalars. The occupied-name lookup's
+        # org and name filters are not pinned, and the SQL is not asserted.
         return self.task_id
 
 

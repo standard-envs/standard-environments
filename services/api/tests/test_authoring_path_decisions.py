@@ -91,6 +91,8 @@ class _Store:
 
     def _noop(self) -> None:
         """A capability the check only needs to be callable."""
+        # Review note: _require_layered_storage only asks callable(), so this
+        # signature is not the storage methods' signature.
         return None
 
 
@@ -238,8 +240,8 @@ def test_reward_toml_is_a_rubric_path() -> None:
     assert is_rubric_toml_path("tests/reward.toml") is True
 
 
-def test_a_toml_four_folders_down_is_a_rubric_path() -> None:
-    """tests/<rubric>/<dimension>/<file>.toml is still one rubric file."""
+def test_a_toml_four_segments_deep_is_a_rubric_path() -> None:
+    """tests/<rubric>/<dimension>/<file>.toml is four segments, one rubric file."""
     assert is_rubric_toml_path("tests/rubric/dim/score.toml") is True
 
 
@@ -260,7 +262,7 @@ def test_a_canonical_rubric_with_no_sibling_toml_is_allowed() -> None:
 
 def test_a_toml_rewardkit_does_not_read_is_refused() -> None:
     """tests/other.toml is not a rubric path, so the editor refuses it."""
-    with pytest.raises(AuthoringValidationError, match="RewardKit"):
+    with pytest.raises(AuthoringValidationError, match="allows tests/reward.toml"):
         _enforce_rewardkit_policy((_file("tests/other.toml"),), "tests/other.toml")
 
 
@@ -273,13 +275,16 @@ def test_a_second_toml_in_a_dimension_folder_is_refused() -> None:
 
 def test_a_path_outside_the_rubric_policy_is_left_alone() -> None:
     """A toml outside tests, or a non-toml under tests, is not a rubric layout."""
+    # Review note: an empty entries list still refuses solution/reward.toml
+    # once the early return is gone, because that path is not a rubric.
+    # The killed mutation is that return, not a sibling search.
     _enforce_rewardkit_policy((), "solution/reward.toml")
     _enforce_rewardkit_policy((), "tests/a.py")
 
 
 def test_a_task_toml_past_the_byte_cap_is_refused() -> None:
     """The size bound is the refusal, before any parse."""
-    with pytest.raises(AuthoringValidationError, match="past"):
+    with pytest.raises(AuthoringValidationError, match="task.toml is past"):
         _bounded_task_toml(b"x" * (MAX_TASK_TOML_BYTES + 1))
 
 
@@ -303,7 +308,7 @@ def test_a_task_toml_that_keeps_the_draft_name_is_accepted() -> None:
 
 def test_a_huge_task_toml_is_refused_before_it_is_parsed() -> None:
     """_enforce_task_identity asks the size bound first."""
-    with pytest.raises(AuthoringValidationError, match="past"):
+    with pytest.raises(AuthoringValidationError, match="task.toml is past"):
         _enforce_task_identity(b"x" * (MAX_TASK_TOML_BYTES + 1), _draft())
 
 
