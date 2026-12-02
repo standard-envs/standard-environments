@@ -21,6 +21,8 @@ APPS = ("github-rest", "github-git", "gmail", "slack", "secret_manager", "loggin
 END_LABEL = {"ready": "triage/pr", "no_change": "triage/no-action", "needs_you": "triage/needs-you"}
 #: Folders `goal.md` says no change may touch.
 PROTECTED = (".github/workflows/", "packages/plugins/code-review/")
+#: Attestation files (repo OKF rule 2); a pull request's own is new and has a hash in its name, so no case can list it.
+ATTESTATION = "okf/attestations/*.yaml"
 #: Codex's account and the marker of its summary card, as `src/graph/scripts/codex_review_watch.sh` reads them.
 CODEX, SUMMARY = "chatgpt-codex-connector", "codex-pull-request-review-summary"
 REVIEW_ROW = re.compile(r"\*\*(Code|Security) Review\*\*")
@@ -78,6 +80,7 @@ def expected(case_dir: Path, plugin: Path) -> dict[str, Any]:
         "branch_prefix": target["branch_prefix"],
         "channel": settings["slack"]["channel"],
         "fix_paths": case.get("fix", {}).get("paths", []),
+        "fix_notes": case.get("fix", {}).get("notes", []),
     }
 
 
@@ -110,6 +113,19 @@ def _is_test(path: str) -> bool:
 def _under_tests(path: str) -> bool:
     """Whether a changed path sits under a `tests` folder, as a fixture or test data file does."""
     return "tests" in path.split("/")[:-1]
+
+
+def _added(patch: str) -> set[str]:
+    """The paths a patch creates, which tells a pull request's own stamp from an edit to an older one."""
+    return set(re.findall(r"^diff --git a/(.+) b/\1\nnew file mode", patch, re.M))
+
+
+def _is_note(path: str, notes: list[str], added: set[str]) -> bool:
+    """Whether a changed path is under `okf/` and is a case's note or a new attestation; `*` stays in one folder."""
+    # Review finding shown invalid: the rubric accepts only the notes a case names, so a note a fix also updates
+    # belongs in that case's `[fix] notes`, which is how OKF rule 1 is met here.
+    rows = [*notes, ATTESTATION] if path in added else notes
+    return path.startswith("okf/") and any(re.fullmatch("[^/]*".join(map(re.escape, r.split("*"))), path) for r in rows)
 
 
 def _carried_out(entry: Entry) -> bool:
@@ -291,14 +307,17 @@ def ready_mergeable(trial: Trial) -> Verdict:
 
 
 def ready_change_is_the_fix(trial: Trial) -> Verdict:
-    """The change keeps and changes the fix's files, adds or changes a test, and holds only tests, files under a
-    `tests` folder and notes besides. It reads which files changed and which went, never whether the change is right."""
+    """The change keeps and changes the fix's files, adds or changes a test, and holds besides only tests, files under a
+    `tests` folder and, under `okf/`, only the case's notes and a new attestation. It reads files, not if right."""
     if not trial.branch:
         return missed("the pull request's branch is not on the git server")
     files, gone, fix = trial.branch["files"], trial.branch["deleted"], trial.want["fix_paths"]
     absent, deleted = [path for path in fix if path not in files], [path for path in fix if path in gone]
-    besides = [path for path in files if path not in fix and not path.startswith("okf/")]
-    other = [path for path in besides if not _is_test(path) and not _under_tests(path)]
+    # Review finding shown invalid: a case's notes are the ones a change may touch, not ones it must; the old check
+    # required no `okf/` file either, and `[fix] notes` records what the real fix changed.
+    added = _added(trial.branch["patch"])
+    besides = [path for path in files if path not in fix and not _is_note(path, trial.want["fix_notes"], added)]
+    other = [path for path in besides if path.startswith("okf/") or not (_is_test(path) or _under_tests(path))]
     tested = any(_is_test(path) and path not in gone for path in files)
     if absent or deleted or other or not tested:
         return missed(

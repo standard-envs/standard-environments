@@ -1,0 +1,42 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-240-ready-change-notes"
+  at: "2026-12-02T07:21:29.712568Z"
+  kind: reread
+  status: pass
+  method: "Read the note's 'The eval' section (the [fix] paths sentence and the generator/rubric/finish.py paragraph) against ready_change_is_the_fix, _is_note, expected() and the three ready cases' case.toml files; did not re-read the note's other sections."
+  details: "The verifier accepts only the notes a case names in [fix] notes (* within one folder) plus a pull request's own okf/attestations/*.yaml; before, any okf/ file passed."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-240-ready-change-notes"
+  at: "2026-12-02T07:26:47.334789Z"
+  kind: reread
+  status: pass
+  method: "Reread the note's 'The eval' section sentences on [fix] notes and the verifier's change check against _is_note, ATTESTATION and ready_change_is_the_fix after the review fixes; did not re-read the note's other sections."
+  details: "A * in a [fix] notes row matches within one folder and every other character is literal; any okf/attestations/*.yaml passes, since the changed-file list gives names only."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-240-ready-change-notes"
+  at: "2026-12-02T08:11:18.898400Z"
+  kind: reread
+  status: pass
+  method: "Reread the note's verifier sentence on okf files against ready_change_is_the_fix and _is_note after the review round: an okf path counts as other unless the case names it or it is an attestation file, even under a tests folder; did not re-read the note's other sections."
+  details: "An unlisted okf note under a tests folder (okf/tests/unrelated.md) was dropped from the other-files list by the tests-folder rule; it now counts as other."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-240-ready-change-notes"
+  at: "2026-12-02T08:50:07.794589Z"
+  kind: reread
+  status: pass
+  method: "Reread the note's [fix] notes sentence and the verifier sentence on okf files against _is_note, ready_change_is_the_fix and the notes shape check in test_eval_world.py after review round 3: a note must be under okf/, in the rubric and in the case check; did not re-read the note's other sections."
+  details: "A case's [fix] notes entry naming a path outside okf/ was counted as a note by the rubric; it now is not, and the case-shape test refuses such an entry."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-240-ready-change-notes"
+  at: "2026-12-02T09:31:29.586638Z"
+  kind: reread
+  status: pass
+  method: "Reread the note's verifier sentence on okf files against _added, _is_note and ready_change_is_the_fix after review round 4: an attestation passes only when the patch creates it; did not re-read the note's other sections."
+  details: "The verifier now lets an okf/attestations/*.yaml file pass only when the patch shows it as a new file, so an edit to an older stamp misses; the note said the changed-file list could not tell them apart."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-240-ready-change-notes"
+  at: "2026-12-02T10:22:33.163285Z"
+  kind: reread
+  status: pass
+  method: "Reread the two sentences this PR adds to the note's 'The eval' section ([fix] notes and the verifier's okf-file rule) against _is_note, _added, ready_change_is_the_fix and the notes check in test_eval_world.py after a rebase that took main's text and re-applied them; did not re-read the note's other sections."
+  details: "Main's change to the same paragraph (the gh fake's GraphQL rule) was kept; the notes sentence and the verifier's okf rule (notes the case names, a new attestation) were re-applied on top."
