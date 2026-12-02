@@ -39,6 +39,7 @@ def test_report_rounds_records_ready_on_the_published_pull_request(tmp_path, mon
     def clean(repo, *args, stdin=None):  # noqa: ANN001, ANN202
         """A head with nothing open, which is the only head `report` will call ready."""
         pull = {
+            "state": "OPEN",
             "isDraft": False,
             "mergeStateStatus": "CLEAN",
             "reviewThreads": {"pageInfo": {"hasNextPage": False}, "nodes": []},

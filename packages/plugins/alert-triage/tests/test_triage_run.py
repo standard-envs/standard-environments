@@ -107,6 +107,7 @@ class Run:
             self.seen.setdefault("gh", []).append((args, stdin))
             if args[:2] == ("api", "graphql"):
                 pull = {
+                    "state": "OPEN",
                     "isDraft": False,
                     "mergeStateStatus": "CLEAN",
                     "reviewThreads": {"pageInfo": {"hasNextPage": False}, "nodes": []},
