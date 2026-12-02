@@ -196,6 +196,10 @@ async def project_retained_job_metrics(
     harbor_replay_costs: Mapping[UUID, tuple[float, bool] | None],
 ) -> None:
     """Reconcile retained Job projections while preserving recorded currency."""
+    previous_metered_zero = (
+        previous_cost == 0
+        and previous_source is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+    )
     gateway_cost = (
         atif_number({"cost": gateway_usage.spend_usd}, "cost")
         if gateway_usage is not None
@@ -302,10 +306,6 @@ async def project_retained_job_metrics(
                         abs_tol=1e-12,
                     )
                 )
-                previous_metered_zero = (
-                    previous_cost == 0
-                    and previous_source is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
-                )
                 if copied_partial or (previous_partial_copy and not reported_cost):
                     recorded_source = previous_source
                     recorded_cost = (
@@ -352,6 +352,14 @@ async def project_retained_job_metrics(
                 ):
                     recorded_cost = gateway_cost
                     recorded_source = CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+                if previous_metered_zero and (
+                    recorded_cost is None or recorded_cost == 0
+                ):
+                    positive_trial_cost = any(
+                        row[4] is not None and row[4] > 0 for row in retained_trials
+                    )
+                    recorded_cost = None if positive_trial_cost else 0.0
+                    recorded_source = previous_source
                 if recorded_cost is not None and (
                     recorded_cost > 0
                     or (
@@ -432,4 +440,16 @@ async def project_retained_job_metrics(
             )
         await session.execute(
             sa.update(Job).where(Job.job_id == job_id).values(**values)
+        )
+    elif previous_metered_zero and reported_cost == 0:
+        has_positive_trial_cost = sa.exists().where(
+            Trial.job_id == Job.job_id, Trial.cost_usd > 0
+        )
+        await session.execute(
+            sa.update(Job)
+            .where(Job.job_id == job_id, ~has_positive_trial_cost)
+            .values(
+                cost_usd=0.0,
+                cost_measurement_source=CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT,
+            )
         )

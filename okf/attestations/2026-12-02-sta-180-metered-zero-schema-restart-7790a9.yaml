@@ -19,3 +19,17 @@
   status: pass
   method: "Read recovery and retry accounting against ingest_job_result, copied_harness_estimate_cost and the mocked upsert."
   details: "Keep metered zero and the source of an equal confirmed copied estimate before any trial writes."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-02T14:10:49.337221Z"
+  kind: reread
+  status: pass
+  method: "Read recovery and retry accounting against ingest_job_result and the persisted trial amounts used by project_retained_job_metrics, including the partial fallback."
+  details: "Preserve gateway zero when a reported Harbor zero has no positive stored trial costs. Positive measured trial totals remain authoritative."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-02T14:15:47.080812Z"
+  kind: reread
+  status: pass
+  method: "Read recovery and retry accounting against ingest_job_result, copied_harness_estimate_cost, and persisted trial evaluation in project_retained_job_metrics."
+  details: "Positive measured trial totals take precedence over saved gateway zero, and confirmed copied estimates preserve gateway attribution within the existing tolerance."

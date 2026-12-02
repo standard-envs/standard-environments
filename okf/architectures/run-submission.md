@@ -1622,8 +1622,8 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   An agent cost taken from the meter is recorded as `model_gateway_snapshot`.
   Re-importing a recovered result uses that source to keep the metered amount
   when Harbor repeats an equal estimated amount. A measured zero stays recorded
-  when recovery has no trial cost values and Harbor reports zero or no cost.
-  A later positive meter reading can raise it.
+  when Harbor reports zero or no cost and recovery writes no positive measured
+  trial cost. A positive trial total or a later positive meter reading takes precedence.
   A CheaperInference judge's calls therefore count against the ceiling on every lane,
   since the worker's terminal ingest records them; only a shared-key judge on a job with
   no recorded cost source stays out. `judge_cost_usd` also records a
@@ -1740,8 +1740,9 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   Live and stored run reads across every lane keep measured agent cost visible and
   leave the six result trial counters unset until a Harbor result is ingested.
   When the parsed trials prove Harbor copied an estimate that matches earlier
-  gateway spend, ingest keeps the gateway amount and source even if a trial write
-  later fails. A larger gateway reading can raise that spend.
+  gateway spend within the estimate comparison tolerance, ingest keeps the gateway
+  amount and source even if a trial write later fails. A larger gateway reading
+  can raise that spend.
   A partial result or missing retained summary can refresh an earlier gateway
   amount when the gateway reports a larger total for metered requests and the
   result has neither a higher Harbor cost nor a verified agent record.

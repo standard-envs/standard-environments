@@ -312,14 +312,28 @@ async def test_a_kept_job_cost_keeps_its_source(
 
 
 @pytest.mark.parametrize(
-    ("candidate_count", "classified_estimate", "source"),
-    [(2, True, _GATEWAY), (1, True, _HARNESS), (2, False, _HARNESS)],
-    ids=["proved-copy", "missing-candidate", "unclassified"],
+    ("candidate_count", "classified_estimate", "verified", "reported", "source"),
+    [
+        (2, True, False, 1.5, _GATEWAY),
+        (2, True, False, 1.5000000000000002, _GATEWAY),
+        (1, True, False, 1.5, _HARNESS),
+        (2, False, False, 1.5, _HARNESS),
+        (2, True, True, 1.5000000000000002, _HARNESS),
+    ],
+    ids=[
+        "proved-copy",
+        "rounded-copy",
+        "missing-candidate",
+        "unclassified",
+        "verified",
+    ],
 )
 async def test_upsert_keeps_gateway_source_when_candidates_prove_a_copied_cost(
     monkeypatch: pytest.MonkeyPatch,
     candidate_count: int,
     classified_estimate: bool,
+    verified: bool,
+    reported: float,
     source: CostMeasurementSource,
 ) -> None:
     """Preserve proven provenance before individual trial writes can fail."""
@@ -335,14 +349,18 @@ async def test_upsert_keeps_gateway_source_when_candidates_prove_a_copied_cost(
         results._TrialCandidate(
             {"id": str(uuid4()), "agent_result": {"cost_usd": 0.75}},
             results._TrialEvidence(
-                retained_metrics=retained if classified_estimate else None
+                retained_metrics=retained if classified_estimate else None,
+                agent_record={"cost_usd": 0.75} if verified else None,
             ),
         )
         for _ in range(candidate_count)
     ]
 
     written = await _upserted(
-        monkeypatch, previous_source=_GATEWAY, reported=1.5, candidates=candidates
+        monkeypatch, previous_source=_GATEWAY, reported=reported, candidates=candidates
     )
 
-    assert written == {"cost_usd": 1.5, "cost_measurement_source": source}
+    assert written == {
+        "cost_usd": 1.5 if source is _GATEWAY else reported,
+        "cost_measurement_source": source,
+    }

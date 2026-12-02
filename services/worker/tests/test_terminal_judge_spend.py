@@ -446,15 +446,20 @@ async def test_a_failed_terminal_retry_commits_spend_before_cleanup(
 
 
 @pytest.mark.parametrize(
-    "spend_write_fails", [False, True], ids=["saved", "schema-error"]
+    ("agent_spend", "judge_spend", "spend_write_fails"),
+    [(0.25, 0.07, False), (0.25, 0.07, True), (0.0, 0.0, False)],
+    ids=["saved", "schema-error", "metered-zero"],
 )
 async def test_schema_restart_attempts_sampled_spend_before_restarting(
-    monkeypatch: pytest.MonkeyPatch, spend_write_fails: bool
+    monkeypatch: pytest.MonkeyPatch,
+    agent_spend: float,
+    judge_spend: float,
+    spend_write_fails: bool,
 ) -> None:
     """A failed spend write rolls back its savepoint while restart still proceeds."""
     job_id = uuid4()
     judge_id = role_route_id(job_id, JUDGE_ROLE)
-    gateway = Meter({f"token-{job_id}": 0.25, f"token-{judge_id}": 0.07})
+    gateway = Meter({f"token-{job_id}": agent_spend, f"token-{judge_id}": judge_spend})
     route = _route(gateway, job_id, judge_token_id=f"token-{judge_id}")
     service, job, session, handle = _terminal_case(
         gateway, route, status=RunStatus.SUCCEEDED
@@ -484,8 +489,12 @@ async def test_schema_restart_attempts_sampled_spend_before_restarting(
         """Check both metered amounts at the SQL bind, then simulate a schema fault."""
         values = statement.compile(dialect=postgresql.dialect()).params
         assert values["job_id"] == job_id
-        assert values["cost_usd"] == 0.25
-        assert values["judge_cost_usd"] == 0.07
+        assert values["cost_usd"] == agent_spend
+        assert (
+            values["cost_measurement_source"]
+            is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+        )
+        assert values["judge_cost_usd"] == judge_spend
         events.append("write spend")
         if spend_write_fails:
             raise sa.exc.ProgrammingError(

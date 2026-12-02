@@ -357,12 +357,16 @@ async def test_reimporting_a_recovered_result_keeps_metered_agent_spend(
 
 
 @pytest.mark.parametrize(
-    ("latest_spend", "expected"), [(None, 0.0), (0.0, 0.0), (0.50, 0.50)]
+    ("latest_spend", "trial_cost", "expected"),
+    [(None, None, 0.0), (0.0, None, 0.0), (0.50, None, 0.50), (None, 0.75, 0.75)],
 )
-async def test_recovery_keeps_a_gateway_zero_when_harbor_reports_zero(
-    monkeypatch: pytest.MonkeyPatch, latest_spend: float | None, expected: float
+async def test_recovery_keeps_measured_cost_when_harbor_reports_zero(
+    monkeypatch: pytest.MonkeyPatch,
+    latest_spend: float | None,
+    trial_cost: float | None,
+    expected: float,
 ) -> None:
-    """Harbor's zero leaves a measured zero intact without measured trial cost."""
+    """Harbor's zero leaves the prior meter or a measured ATIF trial cost intact."""
     job_id = uuid4()
     source = CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
     previous = SimpleNamespace(
@@ -379,14 +383,13 @@ async def test_recovery_keeps_a_gateway_zero_when_harbor_reports_zero(
         harbor_job_config={},
         submitted_at=datetime(2026, 12, 2, tzinfo=UTC),
     )
-    retained_trial = (
-        {"total_trajectories": 1, "observed_trajectories": 1},
-        None,
-        None,
-        None,
-        None,
-        None,
+    trial_source = (
+        CostMeasurementSource.ATIF_FINAL_METRICS if trial_cost is not None else None
     )
+    trial_metrics = {"total_trajectories": 1, "observed_trajectories": 1}
+    if trial_cost is not None:
+        trial_metrics.update(known_cost_usd=trial_cost, cost_usd_covered_trajectories=1)
+    retained_trial = (trial_metrics, None, None, None, trial_cost, trial_source)
 
     @asynccontextmanager
     async def savepoint() -> AsyncIterator[None]:
@@ -446,7 +449,7 @@ async def test_recovery_keeps_a_gateway_zero_when_harbor_reports_zero(
     assert summary.n_trials == 1
     written = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
     assert written.params["cost_usd"] == expected
-    assert written.params["cost_measurement_source"] is source
+    assert written.params["cost_measurement_source"] is (trial_source or source)
 
 
 _PARTIAL_TRIAL_SUMMARY = {
@@ -641,6 +644,38 @@ async def test_partial_recovery_keeps_newer_metered_agent_spend(
         assert retained == []
     else:
         session.scalars.assert_not_awaited()
+
+
+async def test_partial_harbor_zero_checks_persisted_trial_costs() -> None:
+    """A partial recovery preserves zero only without a positive persisted trial."""
+    job_id = uuid4()
+    session: Any = SimpleNamespace(execute=AsyncMock())
+    source = CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+    await retained_job_metrics.project_retained_job_metrics(
+        session,
+        job_id,
+        n_trials=1,
+        expected_trials=2,
+        n_unreadable=1,
+        quarantined=[],
+        trial_candidates=[],
+        reported_cost=0.0,
+        previous_cost=0.0,
+        previous_reported_cost=None,
+        previous_gateway_cost=0.0,
+        previous_source=source,
+        gateway_usage=None,
+        harbor_replay_costs={},
+    )
+
+    session.execute.assert_awaited_once()
+    written = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    sql = " ".join(str(written).split())
+    assert "NOT (EXISTS (SELECT * FROM trials WHERE trials.job_id = jobs.job_id" in sql
+    assert "trials.cost_usd >" in sql
+    assert written.params["cost_usd_1"] == 0
+    assert written.params["cost_usd"] == 0.0
+    assert written.params["cost_measurement_source"] is source
 
 
 async def test_a_protected_replay_raises_the_judge_spend_but_never_lowers_it(

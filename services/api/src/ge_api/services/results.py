@@ -1423,12 +1423,11 @@ async def ingest_job_result(
     keep_gateway_source = (
         previous_source is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
         and previous_cost is not None
-        and previous_cost == reported_cost
-        and (
-            previous_cost == 0
-            or copied_harness_estimate_cost(
-                reported_cost, trial_candidates, values["n_total_trials"]
-            )
+        and previous_cost > 0
+        and reported_cost is not None
+        and math.isclose(previous_cost, reported_cost, rel_tol=1e-12, abs_tol=1e-12)
+        and copied_harness_estimate_cost(
+            reported_cost, trial_candidates, values["n_total_trials"]
         )
     )
     if keep_gateway_source or (
