@@ -1,6 +1,6 @@
 """Publish the owner's People directory and grant `audience:owner` (c7d4e1a9b2f6).
 
-Chains on f3a7c9e24b61, the credential vault Zero migration.
+Chains on 22fbb6d84e19, the leaderboard totals migration.
 """
 
 from collections.abc import Sequence
@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "c7d4e1a9b2f6"
-down_revision: str | Sequence[str] | None = "f3a7c9e24b61"
+down_revision: str | Sequence[str] | None = "22fbb6d84e19"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
