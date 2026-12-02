@@ -1,0 +1,254 @@
+"""Operation-type enforcement, parser tokens, and recorded `undefinedField` errors in the `gh` GraphQL fake."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from at_support import DATA, world_module
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+Call, Log = world_module("exchange").Call, world_module("exchange").Log
+GithubRest = world_module("fake_github_rest").GithubRest
+read_graphql = world_module("graphql_cut").read
+
+REPO = "davidbzyk/general-environments"
+OWNER = "gho_eval" + "1" * 28
+HEAD = "alert-triage-eval-fake-github-git"
+RECORDED = DATA / "gh"
+WRITER = {"name": "Owner", "email": "7+davidbzyk@users.noreply.github.com"}
+PUBLIC = (
+    rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    .public_key()
+    .public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+    .decode()
+)
+
+
+def _recorded(name: str) -> dict[str, Any]:
+    """Load one recorded `gh` GraphQL request and answer."""
+    return dict(json.loads((RECORDED / f"{name}.json").read_text()))
+
+
+class _StubGit:
+    """In-memory git stand-in for fast Gh unit tests without spawning git subprocesses."""
+
+    def refs(self, repo: str) -> dict[str, str]:
+        """Return main and a head branch ahead of it."""
+        return {"refs/heads/main": "a" * 40, f"refs/heads/{HEAD}": "b" * 40}
+
+    def holds(self, repo: str) -> bool:
+        """Say the target repository is served."""
+        return repo == REPO
+
+    def default_branch(self, repo: str) -> str:
+        """Return `main` as the opening branch."""
+        return "main"
+
+    def commits(self, repo: str, base: str, head: str) -> list[dict[str, str]]:
+        """Return one commit between main and the head branch."""
+        if base == "a" * 40 and head == "b" * 40:
+            return [
+                {
+                    "oid": "b" * 40,
+                    "headline": "Fix: stub",
+                    "body": "",
+                    "name": WRITER["name"],
+                    "email": WRITER["email"],
+                    "authored": "2026-12-02T00:00:00Z",
+                    "committed": "2026-12-02T00:00:00Z",
+                }
+            ]
+        return []
+
+
+def _fast_rest(tmp_path: Path) -> tuple[Any, Any]:
+    """Build a GithubRest backed by _StubGit so tests run in milliseconds."""
+    log = Log(tmp_path / "calls.jsonl")
+    fake = GithubRest(
+        log,
+        app_id="42",
+        public_key=PUBLIC,
+        installations={1: [REPO]},
+        users={OWNER: {"login": "davidbzyk", "id": 7, "name": "Owner"}},
+        clock=lambda: 1764652800.0,
+        git=_StubGit(),
+    )
+    return fake, log
+
+
+def _ask(fake: Any, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+    """Post one GraphQL request to the fast fake and return its JSON body."""
+    headers = {"authorization": f"token {OWNER}"}
+    body = json.dumps({"query": query, "variables": variables}).encode()
+    answer = fake.answer(Call("POST", "api.github.com", "/graphql", headers, body))
+    assert answer.status == 200
+    return dict(answer.body)
+
+
+def test_graphql_read_keeps_operation_type_and_handles_anonymous_or_shorthand_queries() -> None:
+    """`read` returns the operation keyword alongside name, selection and fragments."""
+    assert read_graphql("query PullRequestCreate { createPullRequest { id } }")[0:2] == ("query", "PullRequestCreate")
+    assert read_graphql("mutation ResolveReviewThread($id: ID!) { resolveReviewThread { thread { id } } }")[0:2] == (
+        "mutation",
+        "ResolveReviewThread",
+    )
+    assert read_graphql("query { repository { id } }")[0:2] == ("query", "")
+    assert read_graphql("{ repository { id } }")[0:2] == ("query", "")
+    assert read_graphql("subscription Foo { bar }")[0:2] == ("subscription", "Foo")
+
+
+def test_a_mutation_field_under_query_is_refused_and_changes_nothing(tmp_path: Path) -> None:
+    """Sending a mutation under `query` returns GitHub's recorded `undefinedField` error and mutates nothing."""
+    fake, log = _fast_rest(tmp_path)
+
+    rec = _recorded("query-mutation-field")
+    recorded_ans = _ask(fake, rec["query"], rec["variables"])
+    assert recorded_ans == rec["answer"]
+    assert "data" not in recorded_ans
+
+    repo_id = _ask(fake, _recorded("repository-info")["query"], _recorded("repository-info")["variables"])["data"][
+        "repository"
+    ]["id"]
+    create_call = _recorded("create-pull-request")
+    create_vars = {"input": create_call["variables"]["input"] | {"repositoryId": repo_id, "baseRefName": "main"}}
+    as_query = _ask(fake, create_call["query"].replace("mutation ", "query ", 1), create_vars)
+    shorthand = _ask(fake, "{ createPullRequest(input: $input) { pullRequest { id } } }", create_vars)
+    assert as_query["errors"][0]["extensions"]["code"] == "undefinedField"
+    assert shorthand["errors"][0]["extensions"]["code"] == "undefinedField"
+    assert (
+        _ask(
+            fake,
+            _recorded("view-pull-request-for-branch")["query"],
+            _recorded("view-pull-request-for-branch")["variables"] | {"headRefName": HEAD},
+        )["data"]["repository"]["pullRequests"]["nodes"]
+        == []
+    )
+
+    fake.open_pull(REPO, 1864, head=HEAD, title="t", author="davidbzyk")
+    thread = fake.add_thread(REPO, 1864, author="gitar-bot", body="x", path="README.md", line=1)
+    resolve_call = _recorded("review-resolve")
+    resolve_as_query = _ask(fake, resolve_call["query"].replace("mutation ", "query ", 1), {"threadId": thread})
+    anon_resolve = _ask(
+        fake,
+        "query ($threadId: ID!) { resolveReviewThread(input: {threadId: $threadId}) { thread { id } } }",
+        {"threadId": thread},
+    )
+    assert resolve_as_query["errors"][0]["extensions"] == {
+        "code": "undefinedField",
+        "typeName": "Query",
+        "fieldName": "resolveReviewThread",
+    }
+    assert anon_resolve["errors"][0]["extensions"]["fieldName"] == "resolveReviewThread"
+    threads = _ask(fake, _recorded("review-threads")["query"], _recorded("review-threads")["variables"] | {"pr": 1864})[
+        "data"
+    ]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
+    assert [node["isResolved"] for node in threads] == [False]
+
+    entries = [json.loads(line) for line in log.path.read_text().splitlines()]
+    assert [e.get("refused") for e in entries[-3:-1]] == ["undefinedField", "undefinedField"]
+    assert entries[-1]["operation"] == "Threads"
+
+
+def test_a_query_field_under_mutation_or_fragment_root_mismatch_is_refused(tmp_path: Path) -> None:
+    """Sending a query field under `mutation`, a fragment-spread mutation under `query`, or an unknown op errors."""
+    fake, _ = _fast_rest(tmp_path)
+
+    repo_call = _recorded("repository-info")
+    as_mutation = _ask(fake, repo_call["query"].replace("query ", "mutation ", 1), repo_call["variables"])
+    assert as_mutation["errors"][0]["extensions"] == {
+        "code": "undefinedField",
+        "typeName": "Mutation",
+        "fieldName": "repository",
+    }
+    assert as_mutation["errors"][0]["message"] == "Field 'repository' doesn't exist on type 'Mutation'"
+    assert "data" not in as_mutation
+
+    inline_frag = _ask(fake, "query { ... on Query { createPullRequest(input: {}) { pullRequest { id } } } }", {})
+    assert inline_frag["errors"][0]["extensions"]["fieldName"] == "createPullRequest"
+
+    named_frag = _ask(
+        fake,
+        "query RepositoryInfo { ...Bad }\n"
+        "fragment Bad on Query { createPullRequest(input: {}) { pullRequest { id } } }",
+        repo_call["variables"],
+    )
+    assert named_frag["errors"][0]["extensions"] == {
+        "code": "undefinedField",
+        "typeName": "Query",
+        "fieldName": "createPullRequest",
+    }
+    assert named_frag["errors"][0]["locations"] == [{"line": 2, "column": 25}]
+
+    wrong_name = _ask(
+        fake, 'query PullRequestCreate { repository(owner: "davidbzyk", name: "general-environments") { id } }', {}
+    )
+    assert wrong_name["errors"][0]["type"] == "NOT_FOUND"
+
+    sub = _ask(fake, "subscription PullRequestCreate { createPullRequest { pullRequest { id } } }", {})
+    assert sub["errors"]
+
+
+def test_comments_and_multiple_operations_cannot_execute_mutations(tmp_path: Path) -> None:
+    """Comments are ignored for both execution and error locations, and extra operations are refused."""
+    fake, _ = _fast_rest(tmp_path)
+    fake.open_pull(REPO, 1864, head=HEAD, title="t", author="davidbzyk")
+    thread = fake.add_thread(REPO, 1864, author="gitar-bot", body="x", path="README.md", line=1)
+
+    commented = _ask(
+        fake,
+        "query ResolveReviewThread($threadId: ID!) {\n"
+        "  # resolveReviewThread comment first\n"
+        "  resolveReviewThread(input: {threadId: $threadId}) { thread { id } }\n"
+        "}\n"
+        "# mutation ResolveReviewThread($threadId: ID!) "
+        "{ resolveReviewThread(input: {threadId: $threadId}) { thread { id } } }",
+        {"threadId": thread},
+    )
+    assert commented["errors"][0]["locations"] == [{"line": 3, "column": 3}]
+
+    multi = _ask(
+        fake,
+        "query RepositoryInfo($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id } }\n"
+        "mutation ResolveReviewThread($threadId: ID!) "
+        "{ resolveReviewThread(input: {threadId: $threadId}) { thread { id } } }",
+        {"owner": "davidbzyk", "name": "general-environments", "threadId": thread},
+    )
+    assert multi["errors"][0]["type"] == "NOT_FOUND"
+
+    threads = _ask(fake, _recorded("review-threads")["query"], _recorded("review-threads")["variables"] | {"pr": 1864})[
+        "data"
+    ]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
+    assert [node["isResolved"] for node in threads] == [False]
+
+
+def test_block_string_escaped_quotes_and_scoped_fragment_locations(tmp_path: Path) -> None:
+    """Escaped triple quotes stay inside block strings and locations ignore other root types."""
+    fake, _ = _fast_rest(tmp_path)
+    repo_id = _ask(fake, _recorded("repository-info")["query"], _recorded("repository-info")["variables"])["data"][
+        "repository"
+    ]["id"]
+
+    create_call = _recorded("create-pull-request")
+    create_vars = {"input": create_call["variables"]["input"] | {"repositoryId": repo_id, "baseRefName": "main"}}
+    block_query = (
+        "mutation PullRequestCreate($input: CreatePullRequestInput!) {\n"
+        '  createPullRequest(input: $input, note: """Fix: \\""" ) repository { id } """) {\n'
+        "    pullRequest { id }\n"
+        "  }\n"
+        "}"
+    )
+    created = _ask(fake, block_query, create_vars)
+    assert "errors" not in created and created["data"]["createPullRequest"]["pullRequest"]["id"] == "PR_eval1"
+
+    scoped = _ask(
+        fake,
+        "fragment M on Mutation { createPullRequest(input: {}) { pullRequest { id } } }\n"
+        "query PullRequestCreate {\n"
+        "  createPullRequest(input: {}) { pullRequest { id } }\n"
+        "}",
+        {},
+    )
+    assert scoped["errors"][0]["locations"] == [{"line": 3, "column": 3}]
