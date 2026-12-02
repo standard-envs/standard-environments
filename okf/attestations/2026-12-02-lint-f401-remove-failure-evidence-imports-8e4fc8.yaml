@@ -1,0 +1,21 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/lint-f401-remove-failure-evidence-imports"
+  at: "2026-12-02T01:16:43.894183Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for FailureTrialEvidence, failure_evidence_columns, matching_failure_trial, and run_groups import patterns. No symbol hits or run_groups imports. Did not read note bodies or unrelated notes."
+  details: "This PR removes the three unused imports from run_groups.py only; note text is unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lint-f401-remove-failure-evidence-imports"
+  at: "2026-12-02T01:16:43.894183Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for FailureTrialEvidence, failure_evidence_columns, matching_failure_trial, and run_groups import patterns. No symbol hits or run_groups imports. Did not read note bodies or unrelated notes."
+  details: "This PR removes the three unused imports from run_groups.py only; note text is unchanged."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/lint-f401-remove-failure-evidence-imports"
+  at: "2026-12-02T01:16:43.894183Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for FailureTrialEvidence, failure_evidence_columns, matching_failure_trial, and run_groups import patterns. No symbol hits or run_groups imports. Did not read note bodies or unrelated notes."
+  details: "This PR removes the three unused imports from run_groups.py only; note text is unchanged."
