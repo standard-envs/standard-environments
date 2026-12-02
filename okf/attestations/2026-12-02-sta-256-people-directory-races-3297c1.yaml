@@ -72,3 +72,10 @@
   status: pass
   method: "Read the downgrade sentence against downgrade() in 20261202_people_snapshot_order.py: an unchecked directory stays unconfigured. The earlier snapshot and seed sentences still match. The rest of each note was not re-read."
   details: "Downgrade no longer sets configured true when checked_at is null."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent8"
+  at: "2026-12-02T16:57:55.625594Z"
+  kind: reread
+  status: pass
+  method: "Read the has_identity sentence against upgrade() in 20261202_people_snapshot_order.py: the upgrade repairs people_directory_rows from identities. The downgrade sentence still matches downgrade(). The rest of the note was not re-read."
+  details: "The upgrade repairs has_identity values the old user-row trigger already cleared."

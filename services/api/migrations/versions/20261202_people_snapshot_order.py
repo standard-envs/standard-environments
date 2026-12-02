@@ -63,7 +63,7 @@ $$"""
 def upgrade() -> None:
     """Issue snapshot tokens and leave `has_identity` to the identity trigger.
 
-    A never-run seed is stored unconfigured.
+    A never-run seed is unconfigured, and a cleared has_identity is repaired.
     """
     op.add_column(
         "people_directory_state",
@@ -77,6 +77,10 @@ def upgrade() -> None:
     op.execute(
         "UPDATE people_directory_state SET configured = false "
         "WHERE state_id = 'directory' AND checked_at IS NULL"
+    )
+    op.execute(
+        "UPDATE people_directory_rows AS row SET has_identity = "
+        "EXISTS (SELECT 1 FROM identities AS i WHERE i.user_id = row.user_id)"
     )
 
 

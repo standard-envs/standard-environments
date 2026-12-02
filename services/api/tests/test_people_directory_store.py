@@ -352,6 +352,9 @@ def test_a_user_row_update_does_not_write_has_identity() -> None:
     update = text.split("ON CONFLICT", 1)[1].split("RETURN NEW", 1)[0]
     assert "has_identity" not in update
     assert "EXISTS" in text.split("ON CONFLICT", 1)[0]
+    upgrade = text.split("def upgrade", 1)[1].split("def downgrade", 1)[0]
+    assert "UPDATE people_directory_rows" in upgrade
+    assert "EXISTS (SELECT 1 FROM identities" in upgrade
 
 
 def test_a_seeded_directory_without_a_check_is_not_configured() -> None:
@@ -428,6 +431,9 @@ async def test_a_sync_that_calls_workos_issues_a_snapshot_token(monkeypatch) -> 
     assert session.state is not None
     assert session.state.snapshot_issued == 1
     assert session.state.snapshot_stored == 1
+    await sync_identities(sessions, IDENTITY, "synthetic", invitations=asked)
+    assert session.state.snapshot_issued == 2
+    assert session.state.snapshot_stored == 2
     skipped = Session(epoch=1)
     holder.__aenter__.return_value = skipped
     skipped.begin = lambda: holder
