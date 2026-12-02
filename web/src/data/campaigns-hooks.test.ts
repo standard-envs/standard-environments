@@ -3,7 +3,9 @@ import { expect, it } from "vitest";
 import type { ZeroCampaignListRow } from "@/lib/zero-reads";
 
 import type { Campaign } from "./campaigns-client";
-import { campaignFromZero, orderCampaigns } from "./campaigns-hooks";
+import type { Identity } from "@/contracts";
+
+import { campaignFromZero, campaignFromZeroDetail, orderCampaigns } from "./campaigns-hooks";
 
 /** One replica campaign row with the fields the list uses. */
 function zeroRow(overrides: Partial<ZeroCampaignListRow> = {}): ZeroCampaignListRow {
@@ -29,4 +31,18 @@ it("orders like REST: filling, running, history, newest first, then id", /** Sec
   const rows = [row("c", "complete", 300), row("b", "filling", 100), row("d", "open", 150), row("a", "filling", 100)];
 
   expect(orderCampaigns(rows).map(/** The campaign id. */ (campaign) => campaign.campaignId)).toEqual(["a", "b", "d", "c"]);
+});
+
+it("maps the replica's snake-case setup to the campaign setup shape", /** The join form reads the same locked fields REST returns. */ () => {
+  const identity: Identity = { userId: "alice", displayName: "Alice", role: "contributor", canReview: false };
+  const row = {
+    ...zeroRow(), dataset: { datasetId: "d1", name: "org/one", org: "org" }, viewers: [], starterMayEnd: true,
+    setup: { harness: "codex", harness_version: "1.2", provider: "openai", model: "m", reasoning_effort: "high",
+      options: { sandbox: "docker" }, n_attempts: 2, judge: { model: "j" }, lane: "docker" },
+  };
+
+  const campaign = campaignFromZeroDetail(row as never, identity);
+
+  expect(campaign.setup).toEqual({ harness: "codex", harnessVersion: "1.2", provider: "openai", model: "m",
+    reasoningEffort: "high", options: { sandbox: "docker" }, nAttempts: 2, judge: { model: "j" }, lane: "docker" });
 });

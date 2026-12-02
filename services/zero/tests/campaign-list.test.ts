@@ -15,15 +15,15 @@ const silent: any = new Proxy(/** The callable the proxy stands in for. */ funct
 /** The campaigns, their keys, the datasets and the custom benchmarks the list joins. */
 function replica(): {db: Database; delegate: QueryDelegate} {
   const db = new Database(silent, ':memory:');
-  db.exec('CREATE TABLE "campaigns" ("campaignId" TEXT PRIMARY KEY, "datasetId" TEXT, "customBenchmarkId" TEXT, "status" TEXT, "harness" TEXT, "harnessVersion" TEXT, "provider" TEXT, "model" TEXT, "reasoningEffort" TEXT, "taskTotal" INTEGER, "finishedCount" INTEGER, "runningCount" INTEGER, "claimedCount" INTEGER, "contributorCount" INTEGER, "scoreSoFar" REAL, "publishError" TEXT, "createdAt" REAL, "firedAt" REAL, "completedAt" REAL, "endedAt" REAL, "publishedAt" REAL, "updatedAt" REAL)');
+  db.exec('CREATE TABLE "campaigns" ("campaignId" TEXT PRIMARY KEY, "datasetId" TEXT, "customBenchmarkId" TEXT, "status" TEXT, "setup" TEXT, "configDigest" TEXT, "starterMayEnd" INTEGER, "harness" TEXT, "harnessVersion" TEXT, "provider" TEXT, "model" TEXT, "reasoningEffort" TEXT, "taskTotal" INTEGER, "finishedCount" INTEGER, "runningCount" INTEGER, "claimedCount" INTEGER, "contributorCount" INTEGER, "scoreSoFar" REAL, "publishError" TEXT, "createdAt" REAL, "firedAt" REAL, "completedAt" REAL, "endedAt" REAL, "publishedAt" REAL, "updatedAt" REAL)');
   db.exec('CREATE TABLE "campaignKeys" ("campaignId" TEXT, "key" TEXT, PRIMARY KEY ("campaignId", "key"))');
   db.exec('CREATE TABLE "datasets" ("datasetId" TEXT PRIMARY KEY, "name" TEXT, "org" TEXT)');
   db.exec('CREATE TABLE "customBenchmarks" ("benchmarkId" TEXT PRIMARY KEY, "ownerId" TEXT, "name" TEXT, "description" TEXT, "visibility" TEXT, "publishedAt" REAL, "domainKeys" TEXT, "capabilityKeys" TEXT, "environmentKeys" TEXT, "taxonomyVersion" TEXT, "tags" TEXT, "approvedTaskCount" INTEGER, "hasPrompts" INTEGER, "deletionStartedAt" REAL, "archivedAt" REAL, "updatedAt" REAL, "createdAt" REAL)');
   db.exec(`INSERT INTO "campaigns" VALUES
-    ('c1', 'd1', NULL, 'filling', 'codex', '1', 'openai', 'm', NULL, 10, 0, 0, 10, 1, NULL, NULL, 100, NULL, NULL, NULL, NULL, 100),
-    ('c2', NULL, 'b1', 'open', 'codex', '1', 'openai', 'm', NULL, 10, 1, 2, 7, 1, 0.5, NULL, 200, 200, NULL, NULL, NULL, 200),
-    ('c3', 'd2', NULL, 'open', 'codex', '1', 'openai', 'm', NULL, 10, 1, 2, 7, 1, 0.5, NULL, 300, 300, NULL, NULL, NULL, 300),
-    ('c4', 'd1', NULL, 'completed', 'codex', '1', 'openai', 'm', NULL, 10, 10, 0, 0, 1, 0.9, NULL, 400, 400, 400, NULL, NULL, 400)`);
+    ('c1', 'd1', NULL, 'filling', '{"harness":"codex"}', NULL, 0, 'codex', '1', 'openai', 'm', NULL, 10, 0, 0, 10, 1, NULL, NULL, 100, NULL, NULL, NULL, NULL, 100),
+    ('c2', NULL, 'b1', 'open', '{"harness":"codex"}', NULL, 0, 'codex', '1', 'openai', 'm', NULL, 10, 1, 2, 7, 1, 0.5, NULL, 200, 200, NULL, NULL, NULL, 200),
+    ('c3', 'd2', NULL, 'open', '{"harness":"codex"}', NULL, 0, 'codex', '1', 'openai', 'm', NULL, 10, 1, 2, 7, 1, 0.5, NULL, 300, 300, NULL, NULL, NULL, 300),
+    ('c4', 'd1', NULL, 'completed', '{"harness":"codex"}', NULL, 0, 'codex', '1', 'openai', 'm', NULL, 10, 10, 0, 0, 1, 0.9, NULL, 400, 400, 400, NULL, NULL, 400)`);
   db.exec(`INSERT INTO "campaignKeys" VALUES ('c1', 'audience:signed_in'), ('c2', 'audience:signed_in'), ('c3', 'user:bob'), ('c4', 'audience:signed_in')`);
   db.exec(`INSERT INTO "datasets" VALUES ('d1', 'public/one', 'public'), ('d2', 'secret/private', 'secret'), ('d3', 'unused/private', 'secret')`);
   db.exec(`INSERT INTO "customBenchmarks" VALUES ('b1', 'alice', 'custom/one', '', 'public', 1, '[]', '[]', '[]', 'v1', '[]', 1, 1, NULL, NULL, 1, 1)`);

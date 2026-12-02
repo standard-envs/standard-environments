@@ -255,10 +255,15 @@ export const queries = defineQueries({
     // serves it; a client has no keys and keeps what the server synced.
     // Review finding shown invalid (2026-11-30): no shared helper for the key test. Every keyed query in this file states
     // it inline on its own row type, and a helper for these three alone would leave the other fifteen as they are.
-    get: defineQuery(campaignArgs, /** One campaign, when it holds one of the viewer's keys. */ ({args, ctx}) => {
+    get: defineQuery(campaignArgs, /** One campaign and this viewer's row, when it holds one of the viewer's keys. */ ({args, ctx}) => {
       const keys = ctx.keys;
       const rows = zql.campaigns.where('campaignId', args.campaignId);
-      return (keys ? rows.whereExists('keys', /** One of the viewer's keys. */ held => held.where('key', 'IN', keys)) : rows).one();
+      const keyed = keys ? rows.whereExists('keys', /** One of the viewer's keys. */ held => held.where('key', 'IN', keys)) : rows;
+      return keyed
+        .related('dataset', /** The dataset's name and org for the board. */ dataset => dataset)
+        .related('benchmark', /** A custom benchmark's name for the board. */ benchmark => benchmark)
+        .related('viewers', /** Only this viewer's row; the campaign's key already gates it. */ viewer => viewer.where('userId', ctx.userId))
+        .one();
     }),
     viewport: defineQuery(campaignViewportArgs, /** The listed campaigns that hold one of the viewer's keys. */ ({args, ctx}) => {
       const keys = ctx.keys;

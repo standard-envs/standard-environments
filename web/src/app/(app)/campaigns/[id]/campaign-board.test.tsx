@@ -495,6 +495,47 @@ describe("a filling campaign", () => {
     expect(screen.queryByRole("button", { name: "End campaign" })).not.toBeInTheDocument();
   });
 
+  it("renders the starter's board from the replica with no detail read", /** The keyed campaign and viewer row are the board. */ async () => {
+    zero.campaign = {
+      ...campaign({ status: "open" }),
+      dataset: { datasetId: campaign().datasetId, name: "apex-agents/apex-agents", org: "mercor" },
+      starterMayEnd: true,
+      viewers: [{ campaignId: ID, userId: identityStore.PRESETS.contributor.userId, contributorRef: "my-ref", groupIds: [], isStarter: true }],
+    };
+    renderBoard(campaign({ status: "open" }), []);
+
+    expect(await screen.findByRole("button", { name: "End campaign" })).toBeInTheDocument();
+    expect(campaignsApi.fetchCampaign).not.toHaveBeenCalled();
+  });
+
+  it("shows a participant no end control from the replica row", /** Only the starter or an admin may end it. */ async () => {
+    zero.campaign = {
+      ...campaign({ status: "open" }),
+      dataset: { datasetId: campaign().datasetId, name: "apex-agents/apex-agents", org: "mercor" },
+      starterMayEnd: true,
+      viewers: [{ campaignId: ID, userId: identityStore.PRESETS.contributor.userId, contributorRef: "other-ref", groupIds: [], isStarter: false }],
+    };
+    renderBoard(campaign({ status: "open" }), []);
+
+    await screen.findByRole("region", { name: "Setup" });
+    expect(screen.queryByRole("button", { name: "End campaign" })).not.toBeInTheDocument();
+    expect(campaignsApi.fetchCampaign).not.toHaveBeenCalled();
+  });
+
+  it("shows an admin the end control from the replica row", /** Admin authority comes from the verified identity. */ async () => {
+    identityStore.setIdentity(identityStore.PRESETS.admin);
+    zero.campaign = {
+      ...campaign({ status: "open" }),
+      dataset: { datasetId: campaign().datasetId, name: "apex-agents/apex-agents", org: "mercor" },
+      starterMayEnd: false,
+      viewers: [{ campaignId: ID, userId: identityStore.PRESETS.admin.userId, contributorRef: "other-ref", groupIds: [], isStarter: false }],
+    };
+    renderBoard(campaign({ status: "open" }), []);
+
+    expect(await screen.findByRole("button", { name: "End campaign" })).toBeInTheDocument();
+    expect(campaignsApi.fetchCampaign).not.toHaveBeenCalled();
+  });
+
   it("lets one who may cancel it for everyone after a second click", async () => {
     const end = vi.spyOn(campaignsApi, "endCampaign").mockResolvedValue();
     renderBoard(filling({ viewerCanEnd: true }), []);

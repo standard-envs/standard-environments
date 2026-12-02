@@ -1861,6 +1861,18 @@ async def cancel_run_group(
     await request_group_cancel(
         session, group, cancel_unstarted_graders=group.campaign_id is None
     )
+    if group.campaign_id is not None:
+        # The group row outlives its cells, but the viewer's facts and the starter's
+        # may-end answer are rewritten by this event all the same.
+        from ge_api.services.campaigns import (
+            store_campaign_viewer,
+            store_starter_may_end,
+        )
+
+        await store_campaign_viewer(
+            session, group.campaign_id, group.submitted_by
+        )
+        await store_starter_may_end(session, group.campaign_id)
     await session.commit()
     return await read_run_group(session, group_id, principal)
 

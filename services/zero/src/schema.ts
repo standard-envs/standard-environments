@@ -186,6 +186,8 @@ const analyzePageKeys = table('analyzePageKeys').from('analyze_page_keys').colum
 const campaigns = table('campaigns').columns({
   campaignId: string().from('campaign_id'), datasetId: string().from('dataset_id').optional(),
   customBenchmarkId: string().from('custom_benchmark_id').optional(), status: string(),
+  setup: json(), configDigest: string().from('config_digest').optional(),
+  starterMayEnd: boolean().from('starter_may_end'),
   harness: string(), harnessVersion: string().from('harness_version'), provider: string(), model: string(),
   reasoningEffort: string().from('reasoning_effort').optional(), taskTotal: number().from('task_total'),
   finishedCount: number().from('finished_count'), runningCount: number().from('running_count'),
@@ -198,6 +200,12 @@ const campaigns = table('campaigns').columns({
 const datasets = table('datasets').from('datasets').columns({
   datasetId: string().from('dataset_id'), name: string(), org: string(),
 }).primaryKey('datasetId');
+// One viewer's board facts on one campaign; the relation is expanded only inside a keyed campaign.
+const campaignViewers = table('campaignViewers').from('campaign_viewers').columns({
+  campaignId: string().from('campaign_id'), userId: string().from('user_id'),
+  contributorRef: string().from('contributor_ref'), groupIds: json<string[]>().from('group_ids'),
+  isStarter: boolean().from('is_starter'),
+}).primaryKey('campaignId', 'userId');
 const campaignTasks = table('campaignTasks').from('campaign_tasks').columns({
   campaignId: string().from('campaign_id'), taskId: string().from('task_id'), ordinal: number(),
   taskName: string().from('task_name'), state: string(), contributorRef: string().from('contributor_ref').optional(),
@@ -287,6 +295,7 @@ const campaignRelations = relationships(campaigns, /** A campaign's keys, datase
   keys: many({sourceField: ['campaignId'], destField: ['campaignId'], destSchema: campaignKeys}),
   dataset: one({sourceField: ['datasetId'], destField: ['datasetId'], destSchema: datasets}),
   benchmark: one({sourceField: ['customBenchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarks}),
+  viewers: many({sourceField: ['campaignId'], destField: ['campaignId'], destSchema: campaignViewers}),
 }));
 const campaignComparisonRelations = relationships(campaignComparisons, /** A comparison is read through its campaign's keys. */ ({many}) => ({
   keys: many({sourceField: ['campaignId'], destField: ['campaignId'], destSchema: campaignKeys}),
@@ -335,7 +344,7 @@ const customBenchmarkRelations = relationships(customBenchmarks, /** A custom be
   behindForks: one({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarkBehindForks}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, peopleDirectory, peopleInvitations, peopleDirectoryState, apiKeys, userCredentials, credentialVaultOptions, repoSources, orgs, orgMembers, githubInstallationGrants, datasets, repoBenchmarks, customBenchmarks, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, peopleDirectory, peopleInvitations, peopleDirectoryState, apiKeys, userCredentials, credentialVaultOptions, repoSources, orgs, orgMembers, githubInstallationGrants, datasets, repoBenchmarks, customBenchmarks, campaignViewers, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
   relationships: [taskDisplayRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, repoBenchmarkRelations, customBenchmarkRelations]});
 export type Schema = typeof schema;
 /** `keys` is the viewer's stored permission list (`users.permissions`); a client evaluating a query has none. */

@@ -676,6 +676,15 @@ export function useZeroBoardParts(boardId: string | undefined, enabled: boolean)
 
 /** One replicated campaign row: the board's header and counts. */
 export type ZeroCampaign = { campaignId: string; datasetId: string | null; customBenchmarkId: string | null; status: string; harness: string; harnessVersion: string; provider: string; model: string; reasoningEffort: string | null; taskTotal: number; finishedCount: number; runningCount: number; claimedCount: number; contributorCount: number; scoreSoFar: number | null; publishError: string | null; createdAt: number; firedAt: number | null; completedAt: number | null; endedAt: number | null; publishedAt: number | null; updatedAt: number };
+/** One viewer's board facts on a campaign; the board takes only the token's row. */
+export type ZeroCampaignViewer = { campaignId: string; userId: string; contributorRef: string; groupIds: string[]; isStarter: boolean };
+/** One campaign and this viewer's board facts, as `campaigns.get` returns them. */
+export type ZeroCampaignDetail = ZeroCampaign & {
+  setup?: Record<string, unknown> | null; configDigest?: string | null; starterMayEnd?: boolean;
+  dataset?: { datasetId: string; name: string; org: string } | null;
+  benchmark?: { benchmarkId: string; name: string } | null;
+  viewers?: ZeroCampaignViewer[];
+};
 /** One campaign as the list query returns it, with the benchmark its card names. */
 export type ZeroCampaignListRow = ZeroCampaign & {
   dataset?: { datasetId: string; name: string; org: string } | null;
@@ -685,9 +694,9 @@ export type ZeroCampaignListRow = ZeroCampaign & {
 export type ZeroCampaignTask = CampaignTask;
 
 /** A campaign's live row; a missing or revoked replica leaves REST to answer. */
-export function useZeroCampaign(campaignId: string | undefined, enabled: boolean): ZeroCampaign | { zeroReadRevokedAt: number } | undefined {
+export function useZeroCampaign(campaignId: string | undefined, enabled: boolean): ZeroCampaignDetail | { zeroReadRevokedAt: number } | undefined {
   const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.campaigns.get({ campaignId: campaignId as string }), { ttl: 60 }), [campaignId]);
-  return settled(useZeroDisplay(campaignId, materialize, enabled)) as ZeroCampaign | { zeroReadRevokedAt: number } | undefined;
+  return settled(useZeroDisplay(campaignId, materialize, enabled)) as ZeroCampaignDetail | { zeroReadRevokedAt: number } | undefined;
 }
 
 /** Every campaign the viewer's keys open, with the benchmark its card names; an empty list is an answer. */

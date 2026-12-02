@@ -145,3 +145,10 @@ test('campaign datasets publish their id, name and org only', /** Pin the campai
 function columnsOf(name: string): string[] | undefined {
   return committed.tables.find((entry: {table: string}) => entry.table === name)?.columns;
 }
+
+test('campaign boards publish the viewer rows and the starter answer', /** Pin the board's shared and viewer columns. */ () => {
+  const columns = /** One table's published columns. */ (name: string) => committed.tables.find(/** The table of that name. */ (entry: {table: string}) => entry.table === name)?.columns;
+  assert.deepEqual(columns('campaign_viewers'), ['campaign_id', 'contributor_ref', 'group_ids', 'is_starter', 'user_id']);
+  const campaigns = columns('campaigns');
+  for (const column of ['setup', 'config_digest', 'starter_may_end']) assert.ok(campaigns.includes(column), column);
+});

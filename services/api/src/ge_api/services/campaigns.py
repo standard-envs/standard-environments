@@ -20,6 +20,7 @@ from ge_api.db.clock import database_now
 from ge_api.db.tables import (
     Campaign,
     CampaignTask,
+    CampaignViewer,
     CanonicalDatasetTask,
     CustomBenchmark,
     CustomBenchmarkTask,
@@ -110,7 +111,7 @@ from ge_core.models.model_shapes import (
     is_self_hosted_alias,
     is_self_hosted_model,
 )
-from ge_core.ports.identity import Principal
+from ge_core.ports.identity import Principal, Role
 
 if TYPE_CHECKING:
     from ge_api.services.round_completion import RoundGap
@@ -679,6 +680,11 @@ async def _claim(
         )
     if restored:
         await recount_campaigns(session, restored)
+    if tasks:
+        await store_campaign_viewer(
+            session, join.campaign_id, principal.user_id
+        )
+        await store_starter_may_end(session, join.campaign_id)
     return sorted(tasks, key=lambda r: r[1]), generations, restored
 
 
@@ -2000,6 +2006,10 @@ async def start_campaign(
         from ge_api.services.campaign_comparison import mark_campaign_comparisons
 
         await mark_campaign_comparisons(session, campaigns={campaign_id})
+        await store_campaign_viewer(
+            session, campaign_id, principal.user_id, is_starter=True
+        )
+        await store_starter_may_end(session, campaign_id)
         await session.commit()
     except Exception:
         await session.rollback()
@@ -2113,6 +2123,8 @@ async def join_campaign(
     result, _ = await _claim_launch_bind(
         session, join, principal, launch, campaign.setup
     )
+    await store_campaign_viewer(session, campaign_id, principal.user_id)
+    await store_starter_may_end(session, campaign_id)
     await session.commit()
     return result
 
@@ -2202,6 +2214,7 @@ async def _end(
         campaign.status = "ended"
         campaign.ended_at = now
         campaign.updated_at = now
+        campaign.starter_may_end = False
     return live
 
 
@@ -2278,6 +2291,67 @@ def _read(
                 else None
             ),
         }
+    )
+
+
+async def store_campaign_viewer(
+    session: AsyncSession,
+    campaign_id: UUID,
+    user_id: str,
+    *,
+    is_starter: bool | None = None,
+) -> None:
+    """Upsert one viewer's board row from the campaign and their run groups."""
+    if is_starter is None:
+        started_by = await session.scalar(
+            sa.select(Campaign.started_by).where(Campaign.campaign_id == campaign_id)
+        )
+        is_starter = started_by == user_id
+    groups = await session.scalars(
+        sa.select(RunGroup.group_id)
+        .where(
+            RunGroup.campaign_id == campaign_id, RunGroup.submitted_by == user_id
+        )
+        .order_by(RunGroup.group_id)
+    )
+    values = {
+        "campaign_id": campaign_id,
+        "user_id": user_id,
+        "contributor_ref": contributor_ref(campaign_id, user_id),
+        "group_ids": [str(group_id) for group_id in groups],
+        "is_starter": is_starter,
+    }
+    statement = insert(CampaignViewer).values(**values)
+    await session.execute(
+        statement.on_conflict_do_update(
+            index_elements=[CampaignViewer.campaign_id, CampaignViewer.user_id],
+            set_={
+                "contributor_ref": statement.excluded.contributor_ref,
+                "group_ids": statement.excluded.group_ids,
+                "is_starter": statement.excluded.is_starter,
+            },
+        )
+    )
+
+
+async def store_starter_may_end(session: AsyncSession, campaign_id: UUID) -> None:
+    """Write `_may_end`'s answer for the starter as the campaign stands now."""
+    campaign = await session.get(Campaign, campaign_id)
+    if campaign is None:
+        return
+    role = await session.scalar(
+        sa.select(User.role).where(User.user_id == campaign.started_by)
+    )
+    # The column is the starter's structural rule; an admin's authority comes from the
+    # verified role, so an admin starter is evaluated as a non-admin here.
+    starter = Principal(user_id=campaign.started_by, role=Role.CONTRIBUTOR)
+    may_end = campaign.status in LIVE_STATUSES and await _may_end(
+        session, campaign, starter
+    )
+    await session.execute(
+        sa.update(Campaign)
+        .where(Campaign.campaign_id == campaign_id)
+        .values(starter_may_end=may_end)
     )
 
 

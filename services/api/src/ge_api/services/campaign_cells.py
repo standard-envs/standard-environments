@@ -1329,6 +1329,37 @@ async def recount_campaigns(
         )
     rows = await session.execute(statement.execution_options(synchronize_session=False))
     results = rows.all()
+    changed = [campaign_id for _, campaign_id, _, _ in results]
+    if changed:
+        # `_may_end` for the starter after this status/count change: filling always,
+        # open while no other group or non-carried claim exists.
+        await session.execute(
+            sa.update(Campaign)
+            .where(Campaign.campaign_id.in_(changed))
+            .values(
+                starter_may_end=sa.case(
+                    (Campaign.status == "filling", sa.true()),
+                    (
+                        sa.and_(
+                            Campaign.status == "open",
+                            ~sa.exists().where(
+                                RunGroup.campaign_id == Campaign.campaign_id,
+                                RunGroup.submitted_by != Campaign.started_by,
+                            ),
+                            ~sa.exists().where(
+                                CampaignTask.campaign_id == Campaign.campaign_id,
+                                CampaignTask.contributor_user_id.is_not(None),
+                                CampaignTask.contributor_user_id
+                                != Campaign.started_by,
+                                ~carried_tile(),
+                            ),
+                        ),
+                        sa.true(),
+                    ),
+                    else_=sa.false(),
+                )
+            )
+        )
     # The held jobs wait on admission, so the commit that fires asks for a pass.
     if any(fired for fired, _, _, _ in results):
         wake_dispatcher_on_commit(session.sync_session)
