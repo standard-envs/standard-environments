@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.sql.elements import BindParameter, ColumnElement
-from sqlalchemy.sql.selectable import CTE, CompoundSelect, Subquery
+from sqlalchemy.sql.selectable import CTE, CompoundSelect, Select, Subquery
 
 from ge_api.db.tables import (
     CanonicalDatasetTask,
@@ -98,6 +98,14 @@ def _run_counts_cte(statement: object) -> CTE | None:
     return None
 
 
+def _count_branches(counts: CTE) -> list[Select]:
+    """The stored and member branches whose counts one publication sums."""
+    for node in _walk(counts.element):
+        if isinstance(node, CompoundSelect):
+            return list(node.selects)
+    raise AssertionError("the counts must union a stored and a member branch")
+
+
 async def _ranked(
     monkeypatch: pytest.MonkeyPatch, stored_shape: str = SHAPE
 ) -> tuple[sa.Executable, object]:
@@ -137,7 +145,7 @@ async def test_keyword_counts_read_the_stored_dataset_keys(
 
     keyed = [
         node
-        for node in counts.element.selects
+        for node in _count_branches(counts)
         if _contains_column(node, RunListKey.key)
         and _contains_value(node, DATASET_KEY)
         and _contains_value(node, matched_publication_id)
@@ -175,13 +183,10 @@ async def test_unstored_runs_are_counted_through_their_members(
     ranked, _ = await _ranked(monkeypatch)
     counts = _run_counts_cte(ranked)
     assert counts is not None
-    assert isinstance(counts.element, CompoundSelect), (
-        "stored rows and runs with no row of this shape are counted in one union"
-    )
 
     members = [
         branch
-        for branch in counts.element.selects
+        for branch in _count_branches(counts)
         if _contains_column(branch, CanonicalDatasetTask.task_id)
     ]
     assert members, (
@@ -211,4 +216,46 @@ async def test_a_stale_projection_ranks_from_the_member_probe(
     assert not any(
         isinstance(node, CTE) and node.name == "catalog_unstored_runs"
         for node in _walk(counts.element)
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_publication_in_both_branches_keeps_one_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A publication with stored and unstored runs appears once, its counts summed."""
+    ranked, _ = await _ranked(monkeypatch)
+    counts = _run_counts_cte(ranked)
+    assert counts is not None
+
+    grouped = [clause for clause in counts.element._group_by_clauses]
+    assert grouped, "the union's rows must be grouped, or a publication appears twice"
+    assert "sum(" in str(counts.element).lower(), (
+        "a publication with runs in both branches must sum their counts, not keep "
+        "two rows the ranking would join twice"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_run_awaiting_a_rewrite_counts_from_its_member(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A queued rewrite sends its run to the member branch, never its stale keys."""
+    ranked, _ = await _ranked(monkeypatch)
+    counts = _run_counts_cte(ranked)
+    assert counts is not None
+
+    keyed, _ = _count_branches(counts)
+    joins_skip_asked = "run_list_asks" in str(keyed.compile())
+    assert joins_skip_asked, (
+        "a run the projection queued for a rewrite still carries the keys of the "
+        "publications it used to belong to, so the stored branch must skip it"
+    )
+    pending = next(
+        node
+        for node in _walk(counts.element)
+        if isinstance(node, CTE) and node.name == "catalog_unstored_runs"
+    )
+    assert "run_list_asks" in str(pending.element.compile()), (
+        "the member branch is what counts that run, once, under its pinned member"
     )

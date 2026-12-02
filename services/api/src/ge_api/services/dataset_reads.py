@@ -545,7 +545,7 @@ def _matched_publication_run_counts(
     """Count a keyword search's runs from their stored `dataset:` keys, or a member.
 
     A stored key names a publication once, so no member task is probed for it; a run
-    with no row of this shape counts through the pinned member that list reads.
+    awaiting a rewrite, or with no row of this shape, counts through its pinned member.
     """
     from ge_api.services.run_list_rows import SHAPE
 
@@ -557,13 +557,17 @@ def _matched_publication_run_counts(
         ).label("key"),
         publications.c.dataset_id.label("dataset_id"),
     ).subquery("catalog_matched_keys")
+    # `_ranking_row_current` for this join: a row of this shape with no rewrite queued.
+    current = sa.and_(
+        RunListRow.shape == SHAPE,
+        RunListRow.job_id.not_in(sa.select(RunListAsk.job_id)),
+    )
     stored = (
         sa.select(keys.c.dataset_id, sa.func.count().label("run_count"))
         .select_from(jobs)
-        .join(RunListRow, RunListRow.job_id == jobs.c.job_id)
+        .join(RunListRow, sa.and_(RunListRow.job_id == jobs.c.job_id, current))
         .join(RunListKey, RunListKey.job_id == jobs.c.job_id)
         .join(keys, keys.c.key == RunListKey.key)
-        .where(RunListRow.shape == SHAPE)
         .group_by(keys.c.dataset_id)
     )
     pending = (
@@ -571,7 +575,7 @@ def _matched_publication_run_counts(
         .where(
             ~sa.exists(
                 sa.select(sa.literal(1)).where(
-                    RunListRow.job_id == jobs.c.job_id, RunListRow.shape == SHAPE
+                    RunListRow.job_id == jobs.c.job_id, current
                 )
             )
         )
@@ -592,7 +596,15 @@ def _matched_publication_run_counts(
         .where(CanonicalDatasetTask.dataset_id.in_(matched))
         .group_by(CanonicalDatasetTask.dataset_id)
     )
-    return sa.union_all(stored, unstored).cte("catalog_run_counts")
+    both = sa.union_all(stored, unstored).subquery("catalog_count_rows")
+    return (
+        sa.select(
+            both.c.dataset_id,
+            sa.cast(sa.func.sum(both.c.run_count), sa.BigInteger).label("run_count"),
+        )
+        .group_by(both.c.dataset_id)
+        .cte("catalog_run_counts")
+    )
 
 
 def _scored_run_count(principal: Principal | None) -> sa.ScalarSelect[int]:
