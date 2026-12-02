@@ -16,9 +16,8 @@ depends_on: str | Sequence[str] | None = None
 _SIGNED_IN_CHECK = "ck_canonical_dataset_publications_signed_in_runs_nonnegative"
 _PUBLIC_CHECK = "ck_canonical_dataset_publications_public_runs_nonnegative"
 
-# Compiled from `dataset_reads.publication_shared_counts_select()` so the backfill
-# matches `AUDIENCES["signed_in"]` and `AUDIENCES["public"]` exactly and stays
-# independent of future ORM column changes.
+# Compiled from `publication_ranking.publication_shared_counts_select()` so the
+# backfill matches `AUDIENCES["signed_in"]` and `AUDIENCES["public"]` without ORM drift.
 _BACKFILL_SQL = """
 WITH RECURSIVE ranked_target_tasks AS (
     SELECT DISTINCT target_members.dataset_id AS dataset_id, ran.task_id AS task_id
@@ -394,9 +393,8 @@ def upgrade() -> None:
         EXECUTE FUNCTION validate_canonical_dataset_membership();
         """
     )
-    # Narrow `catalog_search_changed` on publications to the columns the search index
-    # builder actually reads (`dataset_id`, `name`, `created_at`) so count updates never
-    # trigger full catalog search rebuilds.
+    # Narrow `catalog_search_changed` to the columns `catalog_search_build` reads
+    # (`dataset_id`, `name`, `created_at`) so count updates never rebuild search.
     op.execute("DROP TRIGGER catalog_search_changed ON canonical_dataset_publications")
     op.execute(
         """

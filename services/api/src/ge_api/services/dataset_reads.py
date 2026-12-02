@@ -26,26 +26,20 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
-from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     CanonicalDatasetComponent,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     Dataset,
-    JobSubmission,
     Task,
-    TaskRunReturn,
 )
-from ge_api.services.agent_receipts import replaced_by_retry
 from ge_api.services.dataset_filters import (
     PublicationFilters,
     matching_members,
@@ -53,14 +47,10 @@ from ge_api.services.dataset_filters import (
     with_text_counts,
 )
 from ge_api.services.run_visibility import (
-    AUDIENCES,
-    HARBOR_RUN_KIND,
     graded_counts,
     pinned_version_of,
     run_family,
-    visitor_task_clause,
 )
-from ge_api.services.trial_policy import completed_graded_run
 from ge_api.services.visibility import visible_to
 from ge_core.ports.identity import Principal
 
@@ -128,147 +118,12 @@ def _stored_count_column(
     )
 
 
-def shared_scored_run_conditions() -> tuple[sa.ColumnElement[bool], ...]:
-    """Shared signed-in audience eligibility for stored Library run counts."""
-    return (
-        JobSubmission.kind == HARBOR_RUN_KIND,
-        completed_graded_run(),
-        ~replaced_by_retry(),
-        JobSubmission.purged_at.is_(None),
-        AUDIENCES["signed_in"](),
-    )
-
-
-def publication_shared_counts_select(
-    target_dataset_ids: sa.ColumnElement[Any] | None = None,
-) -> sa.Select[tuple[UUID, int, int]]:
-    """Compute (dataset_id, signed_in_count, public_count) in one statement."""
-    members = sa.select(
-        CanonicalDatasetTask.dataset_id, CanonicalDatasetTask.task_id
-    ).distinct()
-    if target_dataset_ids is not None:
-        members = members.where(
-            CanonicalDatasetTask.dataset_id == sa.any_(target_dataset_ids)
-        )
-    members_sq = members.subquery("target_members")
-    ran = run_family("ran")
-    pinned = sa.orm.aliased(Task)
-    matched_tasks = (
-        sa.select(members_sq.c.dataset_id, ran.c.task_id)
-        .select_from(members_sq)
-        .join(pinned, pinned.task_id == members_sq.c.task_id)
-        .join(ran, pinned_version_of(ran.c, pinned))
-        .distinct()
-        .subquery("ranked_target_tasks")
-    )
-    return (
-        sa.select(
-            matched_tasks.c.dataset_id,
-            sa.func.count(sa.distinct(JobSubmission.job_id)).label("signed_in_count"),
-            sa.func.count(sa.distinct(JobSubmission.job_id))
-            .filter(visitor_task_clause())
-            .label("public_count"),
-        )
-        .select_from(matched_tasks)
-        .join(JobSubmission, JobSubmission.task_id == matched_tasks.c.task_id)
-        .where(*shared_scored_run_conditions())
-        .group_by(matched_tasks.c.dataset_id)
-    )
-
-
-async def refresh_publication_run_counts(
-    session: AsyncSession,
-    *,
-    families: Iterable[tuple[str, str]] = (),
-    task_ids: Iterable[UUID] = (),
-    dataset_ids: Iterable[UUID] = (),
+def _stored_count_value(
+    publication: CanonicalDatasetPublication,
+    principal: Principal | None,
 ) -> int:
-    """Recompute and store both shared counts for affected publications in one pass."""
-    target_ids: set[UUID] = set(dataset_ids)
-    family_set: set[tuple[str, str]] = set(families)
-    task_id_list = sorted(set(task_ids))
-    if task_id_list:
-        resolved = await session.execute(
-            sa.select(Task.org, Task.name)
-            .where(Task.task_id == sa.any_(uuid_array(task_id_list)))
-            .distinct()
-        )
-        family_set.update((org, name) for org, name in resolved.all())
-    if family_set:
-        family_pairs = sorted(family_set)
-        touched_families = sa.union(
-            sa.select(Task.org.label("org"), Task.name.label("name")).where(
-                sa.tuple_(Task.org, Task.name).in_(family_pairs)
-            ),
-            sa.select(
-                TaskRunReturn.parent_org.label("org"),
-                TaskRunReturn.parent_name.label("name"),
-            )
-            .join(Task, Task.task_id == TaskRunReturn.fork_task_id)
-            .where(sa.tuple_(Task.org, Task.name).in_(family_pairs)),
-        ).subquery("touched_families")
-        found = await session.scalars(
-            sa.select(CanonicalDatasetTask.dataset_id)
-            .join(Task, Task.task_id == CanonicalDatasetTask.task_id)
-            .join(
-                touched_families,
-                sa.and_(
-                    Task.org == touched_families.c.org,
-                    Task.name == touched_families.c.name,
-                ),
-            )
-            .distinct()
-        )
-        target_ids.update(found)
-    if not target_ids:
-        return 0
-    locked = list(
-        await session.scalars(
-            sa.select(CanonicalDatasetPublication.dataset_id)
-            .where(
-                CanonicalDatasetPublication.dataset_id
-                == sa.any_(uuid_array(sorted(target_ids)))
-            )
-            .order_by(CanonicalDatasetPublication.dataset_id)
-            .with_for_update()
-        )
-    )
-    if not locked:
-        return 0
-    counts_rows = (
-        await session.execute(publication_shared_counts_select(uuid_array(locked)))
-    ).all()
-    counts_by_id = {
-        dataset_id: (int(signed_in_count), int(public_count))
-        for dataset_id, signed_in_count, public_count in counts_rows
-    }
-    updates = sa.values(
-        sa.column("dataset_id", sa.Uuid),
-        sa.column("signed_in_count", sa.BigInteger),
-        sa.column("public_count", sa.BigInteger),
-        name="publication_count_updates",
-    ).data(
-        [(dataset_id, *counts_by_id.get(dataset_id, (0, 0))) for dataset_id in locked]
-    )
-    changed = await session.execute(
-        sa.update(CanonicalDatasetPublication)
-        .where(
-            CanonicalDatasetPublication.dataset_id == updates.c.dataset_id,
-            sa.or_(
-                CanonicalDatasetPublication.signed_in_scored_run_count.is_distinct_from(
-                    updates.c.signed_in_count
-                ),
-                CanonicalDatasetPublication.public_scored_run_count.is_distinct_from(
-                    updates.c.public_count
-                ),
-            ),
-        )
-        .values(
-            signed_in_scored_run_count=updates.c.signed_in_count,
-            public_scored_run_count=updates.c.public_count,
-        )
-    )
-    return int(getattr(changed, "rowcount", 0) or 0)
+    """Read the publication's stored count through `_stored_count_column`."""
+    return int(getattr(publication, _stored_count_column(principal).key))
 
 
 async def list_publications(
@@ -363,11 +218,7 @@ async def get_publication(
     if row is None:
         return None
     publication, dataset = row
-    scored_run_count = (
-        publication.public_scored_run_count
-        if principal is None
-        else publication.signed_in_scored_run_count
-    )
+    scored_run_count = _stored_count_value(publication, principal)
     components = await session.scalars(
         sa.select(CanonicalDatasetComponent)
         .where(CanonicalDatasetComponent.dataset_id == dataset_id)

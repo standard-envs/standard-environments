@@ -1058,8 +1058,8 @@ async def skip_unscored(
     from ge_api.services.analyze_stats import mark_family_boards
     from ge_api.services.campaign_cells import follow_queued_jobs
     from ge_api.services.completed_rounds import mark_round_registry
-    from ge_api.services.dataset_reads import refresh_publication_run_counts
     from ge_api.services.leaderboard_totals import store_task_totals
+    from ge_api.services.publication_ranking import refresh_publication_run_counts
 
     try:
         async with session.begin_nested():
@@ -1443,8 +1443,8 @@ async def _project_and_mark(
     from ge_api.services.analyze_rebuild import note_held_scores, request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
     from ge_api.services.completed_rounds import mark_round_registry
-    from ge_api.services.dataset_reads import refresh_publication_run_counts
     from ge_api.services.leaderboard_totals import store_task_totals
+    from ge_api.services.publication_ranking import refresh_publication_run_counts
 
     rows, jobs = plan.rows, plan.jobs
     with _lap(tally.laps, "projection"):
@@ -1524,8 +1524,8 @@ async def _mark_skipped(
     from ge_api.services.analyze_rebuild import request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
     from ge_api.services.completed_rounds import mark_round_registry
-    from ge_api.services.dataset_reads import refresh_publication_run_counts
     from ge_api.services.leaderboard_totals import store_task_totals
+    from ge_api.services.publication_ranking import refresh_publication_run_counts
 
     ids = [queue_id for found in skipped.values() for queue_id in found]
 
@@ -1859,9 +1859,11 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     # Review: "each restart re-registers every dataset" was shown invalid: marks of
     # workers starting together coalesce into one pass, replacing twelve passes an hour.
     from ge_api.services.completed_rounds import mark_every_round_registry
+    from ge_api.services.publication_ranking import refresh_all_publication_run_counts
 
     async with sessions() as session:
         await mark_every_round_registry(session)
+        await refresh_all_publication_run_counts(session)
         await session.commit()
     # Boards stored before pages, pages stored before attempt times or roundless usage,
     # and setups saved before they were stored are each marked once, no score change.

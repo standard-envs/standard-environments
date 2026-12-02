@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     DraftRevisionRun,
     JobSubmission,
     RunGroup,
+    ScoreRefreshQueue,
     Task,
     TaskShare,
     Trial,
@@ -365,10 +366,9 @@ async def set_visibility(
     if visibility is not TaskVisibility.PRIVATE:
         await _require_security_approval(session, task.task_id)
     task.visibility = visibility
+    # Queue family projection so score-family locks precede publication count locks.
+    session.add(ScoreRefreshQueue(task_org=task.org, task_name=task.name))
     await session.flush()
-    from ge_api.services.dataset_reads import refresh_publication_run_counts
-
-    await refresh_publication_run_counts(session, families=[(task.org, task.name)])
     return task
 
 

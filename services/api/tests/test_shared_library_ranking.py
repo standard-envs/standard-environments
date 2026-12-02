@@ -17,9 +17,17 @@ from ge_api.db.tables import (
     JobSubmission,
     RunListKey,
     RunListRow,
+    ScoreRefreshQueue,
     TaskRunReturn,
 )
-from ge_api.services import dataset_reads, review, score_projection, visibility
+from ge_api.services import (
+    cli_run_import,
+    dataset_reads,
+    publication_ranking,
+    review,
+    score_projection,
+    visibility,
+)
 from ge_api.services.dataset_filters import PublicationFilters
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
@@ -106,7 +114,7 @@ def test_publication_model_has_both_stored_count_columns() -> None:
 def test_shared_recount_sql_scopes_to_targets_and_computes_both_audiences() -> None:
     """One recount statement computes signed-in and public counts without full scans."""
     target_id = uuid4()
-    stmt = dataset_reads.publication_shared_counts_select(
+    stmt = publication_ranking.publication_shared_counts_select(
         sa.literal([target_id], sa.ARRAY(sa.Uuid))
     )
     sql = _compile(stmt)
@@ -259,15 +267,16 @@ async def test_refresh_publication_run_counts_locks_only_affected_rows_in_order(
         ]
     )
 
-    updated = await dataset_reads.refresh_publication_run_counts(
-        session, families=[("bench", "task-a")]
+    updated = await publication_ranking.refresh_publication_run_counts(
+        session, families=[("bench", "task-a"), ("bench", "task-b")]
     )
     assert updated == 2
 
-    # 1. Family lookup checks both direct members and TaskRunReturn parents.
+    # 1. Family lookup binds arrays (never expanded tuple IN) across members and forks.
     resolve_sql = _compile(session.scalars.await_args_list[0].args[0])
     assert CanonicalDatasetTask.__tablename__ in resolve_sql
     assert TaskRunReturn.__tablename__ in resolve_sql
+    assert "unnest(" in resolve_sql
 
     # 2. FOR UPDATE locks ONLY the affected publication rows in deterministic order.
     lock_sql = _compile(session.scalars.await_args_list[1].args[0])
@@ -275,10 +284,13 @@ async def test_refresh_publication_run_counts_locks_only_affected_rows_in_order(
     assert "ORDER BY canonical_dataset_publications.dataset_id" in lock_sql
     assert "canonical_dataset_publications.dataset_id = ANY" in lock_sql
 
-    # 3. UPDATE guards with IS DISTINCT FROM so unchanged rows do not churn WAL.
-    update_sql = _compile(session.execute.await_args_list[1].args[0])
+    # 3. UPDATE binds exact counts for both rows (d2 resets to 0, 0) with IS DISTINCT.
+    update_stmt = session.execute.await_args_list[1].args[0]
+    compiled_update = update_stmt.compile(dialect=postgresql.dialect())
+    update_sql = str(compiled_update)
     assert "UPDATE canonical_dataset_publications" in update_sql
     assert "IS DISTINCT FROM" in update_sql
+    assert list(compiled_update.params.values()) == [d1, 5, 3, d2, 0, 0]
 
 
 @pytest.mark.asyncio
@@ -291,7 +303,7 @@ async def test_refresh_publication_run_counts_noops_when_no_publications_match()
     session.execute = AsyncMock()
 
     assert (
-        await dataset_reads.refresh_publication_run_counts(
+        await publication_ranking.refresh_publication_run_counts(
             session, families=[("private", "non-member")]
         )
         == 0
@@ -301,14 +313,33 @@ async def test_refresh_publication_run_counts_noops_when_no_publications_match()
 
 
 @pytest.mark.asyncio
-async def test_visibility_and_review_writers_refresh_publication_counts(
+async def test_refresh_all_publication_run_counts_reconciles_every_publication() -> (
+    None
+):
+    """Startup reconciliation locks all publications in order and updates diffs."""
+    d1, d2 = sorted((uuid4(), uuid4()))
+    session = Mock()
+    session.scalars = AsyncMock(return_value=_Rows([d1, d2]))
+    session.execute = AsyncMock(
+        side_effect=[_Rows([(d1, 4, 2)]), _Rows([], rowcount=1)]
+    )
+
+    assert await publication_ranking.refresh_all_publication_run_counts(session) == 1
+    lock_sql = _compile(session.scalars.await_args.args[0])
+    assert "ORDER BY canonical_dataset_publications.dataset_id" in lock_sql
+    assert "FOR UPDATE" in lock_sql
+    compiled_update = (
+        session.execute.await_args_list[1].args[0].compile(dialect=postgresql.dialect())
+    )
+    assert list(compiled_update.params.values()) == [d1, 4, 2, d2, 0, 0]
+
+
+@pytest.mark.asyncio
+async def test_visibility_and_review_writers_queue_score_refresh_for_lock_order(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Task visibility and review transitions refresh touched families' counts."""
-    refresh = AsyncMock(return_value=1)
-    monkeypatch.setattr(dataset_reads, "refresh_publication_run_counts", refresh)
-
-    # 1. visibility.set_visibility refreshes (task.org, task.name).
+    """Visibility and review writers enqueue ScoreRefreshQueue for lock order."""
+    # 1. visibility.set_visibility queues (task.org, task.name) cleanly.
     task = SimpleNamespace(
         task_id=uuid4(),
         org="bench",
@@ -318,17 +349,20 @@ async def test_visibility_and_review_writers_refresh_publication_counts(
     )
     monkeypatch.setattr(visibility, "_locked_task", AsyncMock(return_value=task))
     monkeypatch.setattr(visibility, "_require_security_approval", AsyncMock())
-    vis_session = SimpleNamespace(flush=AsyncMock())
+    added: list[object] = []
+    vis_session = SimpleNamespace(add=added.append, flush=AsyncMock())
     await visibility.set_visibility(
         vis_session,  # type: ignore[arg-type]
         task,  # type: ignore[arg-type]
         Principal(user_id="author-1", role=Role.CONTRIBUTOR),
         TaskVisibility.PRIVATE,
     )
-    refresh.assert_awaited_once_with(vis_session, families=[("bench", "task-a")])
+    assert len(added) == 1
+    queued = added[0]
+    assert isinstance(queued, ScoreRefreshQueue)
+    assert (queued.task_org, queued.task_name) == ("bench", "task-a")
 
-    # 2. review.transition refreshes submission.task_id when moving to/from ACCEPTED.
-    refresh.reset_mock()
+    # 2. review.transition queues submission.task_id when moving to/from ACCEPTED.
     task_id = uuid4()
     submission = SimpleNamespace(
         submission_id=uuid4(),
@@ -342,7 +376,97 @@ async def test_visibility_and_review_writers_refresh_publication_counts(
         submission,  # type: ignore[arg-type]
         ReviewState.ACCEPTED,
     )
-    refresh.assert_awaited_once_with(rev_session, task_ids=[task_id])
+    assert rev_session.execute.await_count == 2
+    queue_sql = _compile(rev_session.execute.await_args_list[1].args[0])
+    assert "INSERT INTO score_refresh_queue (task_org, task_name)" in queue_sql
+    assert str(task_id) in queue_sql
+
+
+@pytest.mark.asyncio
+async def test_cli_run_import_refreshes_publication_counts_on_replay_repair(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Replay repairs refresh publication counts through project_then_mark."""
+    from contextlib import asynccontextmanager
+    from pathlib import Path
+
+    pub_id = uuid4()
+    item = SimpleNamespace(
+        run_exists=True,
+        analysis_exists=True,
+        run_job_id=uuid4(),
+        analysis_job_id=uuid4(),
+        target=SimpleNamespace(task=SimpleNamespace(org="bench", name="task-1")),
+        artifact=SimpleNamespace(
+            source_trial_id=uuid4(),
+            trial_name="t-1",
+            source_job_dir="/tmp/job",
+            source_trial_dir="/tmp/trial",
+            trial_digest="sha256:" + "a" * 64,
+            job_digest="sha256:" + "b" * 64,
+            analysis=SimpleNamespace(
+                source_analysis_trial_id=uuid4(),
+                source_job_dir="/tmp/ajob",
+                source_trial_dir="/tmp/atrial",
+                trial_digest="sha256:" + "c" * 64,
+                job_digest="sha256:" + "d" * 64,
+                report={},
+                source_report_path="/tmp/report",
+                report_digest="sha256:" + "e" * 64,
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        cli_run_import, "_resolve_evidence_policy", lambda inv, pol: pol
+    )
+    monkeypatch.setattr(
+        cli_run_import, "_plan", AsyncMock(return_value=([item], 1, pub_id, ()))
+    )
+    monkeypatch.setattr(cli_run_import, "prelock_trial_identities", AsyncMock())
+    monkeypatch.setattr(cli_run_import, "_ingest_run", AsyncMock())
+    monkeypatch.setattr(cli_run_import, "_ingest_analysis", AsyncMock())
+    monkeypatch.setattr(
+        cli_run_import, "_preserve_artifacts", AsyncMock(return_value=False)
+    )
+    monkeypatch.setattr(cli_run_import, "_candidate_payload", lambda _: {})
+    monkeypatch.setattr(
+        cli_run_import, "_safe_job_config", lambda _: {"agents": [{"name": "a"}]}
+    )
+    monkeypatch.setattr(
+        cli_run_import, "_validate_typed_call_source", lambda *a, **k: None
+    )
+    monkeypatch.setattr(cli_run_import, "_batch_pre_upload_validation", lambda _: None)
+    monkeypatch.setattr(cli_run_import, "_observed_count", AsyncMock(return_value=3))
+    monkeypatch.setattr(
+        cli_run_import, "_report", lambda *a, **k: SimpleNamespace(ok=True)
+    )
+
+    refresh = AsyncMock(return_value=1)
+    monkeypatch.setattr(publication_ranking, "refresh_publication_run_counts", refresh)
+
+    async def fake_project_then_mark(_session, mark):
+        """Run the mark callback inline without touching Postgres."""
+        await mark()
+
+    monkeypatch.setattr(score_projection, "project_then_mark", fake_project_then_mark)
+
+    @asynccontextmanager
+    async def nested():
+        """No-op savepoint context manager for unit testing."""
+        yield
+
+    session = SimpleNamespace(begin_nested=nested)
+    await cli_run_import.apply_cli_run_import(
+        session,  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        Principal(user_id="u1", role=Role.ADMIN),
+        storage=Mock(),
+        private_storage=Mock(),
+        snapshot_root=Path("/tmp"),
+    )
+    refresh.assert_awaited_once_with(
+        session, families=[("bench", "task-1")], dataset_ids=[pub_id]
+    )
 
 
 @pytest.mark.asyncio
@@ -351,7 +475,7 @@ async def test_score_projection_mark_skipped_refreshes_publication_counts(
 ) -> None:
     """_mark_skipped refreshes stored publication counts for dequeued families."""
     refresh = AsyncMock(return_value=1)
-    monkeypatch.setattr(dataset_reads, "refresh_publication_run_counts", refresh)
+    monkeypatch.setattr(publication_ranking, "refresh_publication_run_counts", refresh)
     monkeypatch.setattr(score_projection, "_dequeue", AsyncMock())
     monkeypatch.setattr(
         "ge_api.services.completed_rounds.mark_round_registry", AsyncMock()
@@ -382,7 +506,7 @@ async def test_score_projection_project_and_mark_refreshes_publication_counts(
 ) -> None:
     """_project_and_mark refreshes stored counts for projected and ended families."""
     refresh = AsyncMock(return_value=1)
-    monkeypatch.setattr(dataset_reads, "refresh_publication_run_counts", refresh)
+    monkeypatch.setattr(publication_ranking, "refresh_publication_run_counts", refresh)
     monkeypatch.setattr(score_projection, "project_changes", AsyncMock(return_value={}))
     monkeypatch.setattr(score_projection, "_note_projection", Mock())
     monkeypatch.setattr(score_projection, "_dequeue", AsyncMock())
@@ -424,18 +548,19 @@ async def test_score_projection_project_and_mark_refreshes_publication_counts(
     )
 
 
-def test_publication_triggers_watch_exact_required_columns_and_skip_counts() -> None:
-    """Condition 4: every publication trigger watches its exact needed columns only."""
+def test_publication_triggers_and_backfill_sql_match_contract() -> None:
+    """Condition 4 + backfill parity: triggers watch needed columns and backfill."""
     from pathlib import Path
 
     from sqlalchemy.sql import visitors
 
-    from ge_api.services import catalog_search_build
+    from ge_api.services import catalog_search_build, harbor_dataset_publish
 
     migrations = Path(__file__).resolve().parents[1] / "migrations" / "versions"
     shared_mig = (migrations / "20261202_shared_library_ranking.py").read_text()
     site_counts_mig = (migrations / "20261102_site_counts.py").read_text()
     run_list_mig = (migrations / "20261114_run_list_rows.py").read_text()
+    publish_src = Path(harbor_dataset_publish.__file__).read_text()
 
     # 1. Membership constraint trigger: needs INSERT + UPDATE of dataset_id only.
     assert "AFTER INSERT ON canonical_dataset_publications" in shared_mig
@@ -461,9 +586,17 @@ def test_publication_triggers_watch_exact_required_columns_and_skip_counts() -> 
     assert "signed_in_scored_run_count" not in search_pub_cols
     assert "public_scored_run_count" not in search_pub_cols
 
-    # 3. Existing subscribers keep their watched columns untouched:
-    #    - site_counts_publications: name, created_at
-    #    - run_list_ask_canonical_dataset_publications: dataset_id (PK), name
+    # 3. Existing subscribers keep their watched columns (`name`, `created_at`, PK).
     assert "UPDATE OF name, created_at" in site_counts_mig
     assert '"canonical_dataset_publications",\n        _MEMBER_RUNS' in run_list_mig
     assert '("name",)' in run_list_mig
+
+    # 4. Backfill SQL covers both audiences, forks, zero-reset, and publisher wiring.
+    assert "count(DISTINCT job_id)::bigint AS signed_in_count" in shared_mig
+    assert "FILTER (WHERE is_public)::bigint AS public_count" in shared_mig
+    assert "coalesce(c.signed_in_count, 0)" in shared_mig
+    assert "coalesce(c.public_count, 0)" in shared_mig
+    assert (
+        "refresh_publication_run_counts(session, dataset_ids=[dataset.dataset_id])"
+        in publish_src
+    )

@@ -964,16 +964,20 @@ viewers and admins see identical counts and order) and by `public_scored_run_cou
 for signed-out visitors, with zero `job_submissions` or `run_list_rows` reads on
 `GET /datasets` and `GET /datasets/{id}`. Which publications a viewer may list under
 task filters stays filtered by `publication_conditions(principal, filters)`.
-`refresh_publication_run_counts` keeps both columns exact by locking only the
-affected publication rows in `dataset_id` order (`FOR UPDATE`) and recomputing both
-distinct counts in one statement from `score_projection` (`_project_and_mark`,
-`_mark_skipped`, `skip_unscored` — covering scoring, regrade, purge, retry, and
-returned forks), `harbor_dataset_publish`, `cli_run_import`, `visibility.set_visibility`,
-and `review.transition`. Narrowing `trg_canonical_dataset_membership_publication` to
-`INSERT` plus `UPDATE WHEN (OLD.dataset_id IS DISTINCT FROM NEW.dataset_id)` keeps
-membership validation on publication creation and id changes without rescanning
-`canonical_dataset_tasks` on count updates. Ordering digests and filtered totals
-retain their existing meaning.
+`publication_ranking.refresh_publication_run_counts` keeps both columns exact by
+locking only the affected publication rows in `dataset_id` order (`FOR UPDATE`) and
+recomputing both distinct counts in one statement from `score_projection`
+(`_project_and_mark`, `_mark_skipped`, `skip_unscored` — covering scoring, regrade,
+purge, retry, returned forks, and `ScoreRefreshQueue` entries queued by
+`visibility.set_visibility` and `review.transition`), `harbor_dataset_publish`, and
+`cli_run_import` (via `project_then_mark`); `refresh_all_publication_run_counts`
+reconciles every publication once at process startup alongside
+`mark_every_round_registry`. Narrowing `trg_canonical_dataset_membership_publication`
+(`INSERT` plus `UPDATE WHEN (OLD.dataset_id IS DISTINCT FROM NEW.dataset_id)`) and
+`catalog_search_changed` (`UPDATE OF dataset_id, name, created_at`) keeps validation
+and search index notifications intact without rescanning membership or rebuilding
+search on count updates. Ordering digests and filtered totals retain their existing
+meaning.
 
 The browser reads completed rounds from `GET /datasets/{id}/leaderboard/snapshot`,
 which returns at most 1,000 rows and a generation timestamp. Progress is a separate
