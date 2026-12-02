@@ -6,17 +6,18 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.sql import operators
-from sqlalchemy.sql.elements import BinaryExpression, BindParameter, ColumnElement
-from sqlalchemy.sql.selectable import CTE, Select, Subquery
+from sqlalchemy.sql.elements import BindParameter, ColumnElement
+from sqlalchemy.sql.selectable import CTE, CompoundSelect, Select, Subquery
 
 from ge_api.db.tables import (
-    CanonicalDatasetPublication,
     CanonicalDatasetTask,
-    JobSubmission,
+    RunListKey,
 )
 from ge_api.services import dataset_reads
 from ge_api.services.dataset_filters import PublicationFilters
+
+#: The key a stored run carries for each publication it counts toward.
+DATASET_KEY = "dataset:"
 
 
 class _Rows:
@@ -30,13 +31,15 @@ class _Rows:
 class _Session:
     """Capture SQLAlchemy statements without connecting to a database."""
 
-    # The mock checks keyword scoping. STA-68 records read-only PostgreSQL parity
-    # for exact run counts and ranking under operator and contributor visibility.
+    # The mock checks what the statement reads. STA-68 records read-only PostgreSQL
+    # parity for exact run counts and ranking under operator and contributor visibility.
     def __init__(self) -> None:
         """Initialize the captured statement list."""
         self.statements: list[sa.Executable] = []
 
-    async def execute(self, statement: sa.Executable) -> _Rows:
+    async def execute(
+        self, statement: sa.Executable, parameters: object = None
+    ) -> _Rows:
         """Record a statement and return an empty fake result."""
         self.statements.append(statement)
         return _Rows()
@@ -70,9 +73,10 @@ def _contains_column(statement: object, column: ColumnElement[object]) -> bool:
 
 
 def _projects_column(statement: Select, column: ColumnElement[object]) -> bool:
-    """Whether a select projects a column or a proxy with its lineage."""
+    """Whether a select projects an expression built on a base table column."""
     return any(
-        _shares_column(projected, column) for projected in statement.selected_columns
+        any(_shares_column(node, column) for node in _walk(projected))
+        for projected in statement.selected_columns
     )
 
 
@@ -88,44 +92,16 @@ def _contains_value(statement: object, value: object) -> bool:
     return False
 
 
-def _selects_membership_pins(statement: object) -> bool:
-    """Whether a select projects task and publication IDs from memberships."""
-    return any(
-        isinstance(node, Select)
-        and _projects_column(node, CanonicalDatasetTask.task_id)
-        and _projects_column(node, CanonicalDatasetTask.dataset_id)
-        for node in _walk(statement)
-    )
+def _run_counts_cte(statement: object) -> CTE | None:
+    """The counts CTE the ranking statement joins its publications to."""
+    for node in _walk(statement):
+        if isinstance(node, CTE) and node.name == "catalog_run_counts":
+            return node
+    return None
 
 
-def _has_keyword_scoped_membership(statement: object, publication_id: object) -> bool:
-    """Whether membership pins depend on the keyword's matched publication."""
-    return any(
-        _selects_membership_pins(node)
-        and _contains_column(node, CanonicalDatasetPublication.dataset_id)
-        and _contains_value(node, publication_id)
-        for node in _walk(statement)
-        if isinstance(node, (Select, CTE, Subquery))
-    )
-
-
-def _is_scoped_job_gate(node: object, publication_id: object) -> bool:
-    """Whether an eligible-job task predicate receives matched membership task IDs."""
-    if not isinstance(node, BinaryExpression):
-        return False
-    return (
-        node.operator is operators.in_op
-        and _shares_column(node.left, JobSubmission.task_id)
-        and _contains_column(node.right, CanonicalDatasetTask.task_id)
-        and _has_keyword_scoped_membership(node.right, publication_id)
-    )
-
-
-@pytest.mark.asyncio
-async def test_keyword_publication_scope_reaches_scored_run_eligibility(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A keyword's matched publications constrain the jobs counted for their ranking."""
+async def _ranked(monkeypatch: pytest.MonkeyPatch) -> tuple[sa.Executable, object]:
+    """Rank one keyword search whose only matched publication is the returned id."""
     matched_publication_id = uuid4()
     filters = PublicationFilters(
         q="needle",
@@ -144,16 +120,71 @@ async def test_keyword_publication_scope_reaches_scored_run_eligibility(
     await dataset_reads.list_publications(
         session, None, limit=1, offset=0, filters=filters
     )
-
     assert len(session.statements) == 1
-    ranked_publications = session.statements[0]
-    scoped_job_gates = [
-        node
-        for node in _walk(ranked_publications)
-        if _is_scoped_job_gate(node, matched_publication_id)
-    ]
+    return session.statements[0], matched_publication_id
 
-    assert scoped_job_gates, (
-        "keyword-matched publication IDs must flow through publication memberships "
-        "to JobSubmission.task_id eligibility before scored runs are counted"
+
+@pytest.mark.asyncio
+async def test_keyword_counts_read_the_stored_dataset_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A keyword search counts runs from the stored keys naming its own publications."""
+    ranked, matched_publication_id = await _ranked(monkeypatch)
+    counts = _run_counts_cte(ranked)
+    assert counts is not None, (
+        "the ranking statement must join a catalog_run_counts CTE"
+    )
+
+    keyed = [
+        node
+        for node in counts.element.selects
+        if _projects_column(node, RunListKey.key)
+        and _contains_value(node, DATASET_KEY)
+        and _contains_value(node, matched_publication_id)
+    ]
+    assert keyed, (
+        "the keyword's matched publication must narrow the stored `dataset:` keys "
+        "the counts read, so no member task is probed one at a time"
+    )
+
+
+@pytest.mark.asyncio
+async def test_counted_runs_come_from_the_viewer_scoped_stored_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A viewer counts only runs their own access keys open."""
+    ranked, _ = await _ranked(monkeypatch)
+    counts = _run_counts_cte(ranked)
+    assert counts is not None
+
+    scoped = any(
+        isinstance(node, CTE) and node.name == "catalog_ranked_jobs"
+        for node in _walk(counts.element)
+    )
+    assert scoped, (
+        "the counts must read catalog_ranked_jobs, whose readable gate is the "
+        "viewer's run_list_keys rows, so an unopenable run is never counted"
+    )
+
+
+@pytest.mark.asyncio
+async def test_unstored_runs_are_counted_through_their_members(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A run the projection has not written yet still counts under its member."""
+    ranked, _ = await _ranked(monkeypatch)
+    counts = _run_counts_cte(ranked)
+    assert counts is not None
+    assert isinstance(counts.element, CompoundSelect), (
+        "stored rows and runs with no row of this shape are counted in one union"
+    )
+
+    members = [
+        branch
+        for branch in counts.element.selects
+        if _contains_column(branch, CanonicalDatasetTask.task_id)
+    ]
+    assert members, (
+        "a run with no stored row must fall back to its pinned member, as the "
+        "unfiltered list counts it"
     )

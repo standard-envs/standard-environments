@@ -958,9 +958,9 @@ has the section and its rules.
 The publication list evaluates completed, visible, unpurged run eligibility once
 per request, groups counts by dataset, then applies the existing global ordering
 and page slicing. Keyword searches first select the current publications that
-match the filters, then evaluate eligibility only for jobs that can count toward
-their pinned task members. A run can count under each distinct pinned member it
-matches. Duplicate memberships of one task do not multiply its run count.
+match the filters, then count the runs whose stored `dataset:` keys name one of
+them (below). A run counts once in each publication it matches. Duplicate
+memberships of one task do not multiply its run count.
 Unfiltered lists use the stored graded flag and run access keys from a current
 run projection. They still check evidence access and live sharing.
 The API reuses the unfiltered ranking SQL expression for each access shape.
@@ -971,6 +971,25 @@ a projection shape rebuild, or when only task facets are selected, the list uses
 live ranking for all jobs.
 The list and detail apply the same eligibility policy. Ordering digests and
 filtered totals retain their existing meaning.
+
+## Keyword run counts read the stored keys (2026-12-02, STA-258)
+
+A keyword search used to evaluate eligibility once per member task of every matched
+publication: on the shared catalog a search matching five publications probed
+`job_submissions` 11,534 times and took 0.56 s, and one matching 141 publications probed
+234,775 member tasks and took 4.7 to 9.1 s. The count now reads each eligible run's
+`dataset:` keys — written by `_keys` from `run_datasets`, so they hold the same
+pinned-member mapping the search used — and narrows them to the matched publications:
+the same searches take 0.36 and 0.37 s with the identical per-publication counts (348
+publications, 0 differing rows, measured read-only on the shared database).
+
+The count reads `catalog_ranked_jobs`, so its source is only the runs the viewer's
+`run_list_keys` open; a run a viewer cannot open carries no key and is never counted. A
+run with no row of this build's shape still counts through its pinned member, as the
+unfiltered list counts it (77 such jobs on the measured catalog). Because the keys name
+a publication once per run, a run counts once in a publication that pins two versions of
+one family, where the member probe counted it twice; no publication pins two versions
+today, and that is the rule this note now states. The unfiltered list is unchanged.
 
 The browser reads completed rounds from `GET /datasets/{id}/leaderboard/snapshot`,
 which returns at most 1,000 rows and a generation timestamp. Progress is a separate
