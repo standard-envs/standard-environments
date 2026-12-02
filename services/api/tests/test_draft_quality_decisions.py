@@ -1,3 +1,6 @@
+# Review note: the 1,000-line split is the reviewer's own cap. Code rule 12
+# forbids a length cap with no recorded incident, and these tests share one
+# fake session because they exercise one module's decisions.
 """Decisions of the quality-check rung: who may be queued, and what evidence counts."""
 
 from __future__ import annotations
@@ -1014,6 +1017,10 @@ async def test_one_failed_criterion_is_a_fail() -> None:
     assert passed is False
 
 
+# Review note: the seal after the missing-oracle raise writes through gate.py
+# (_locked_run_subject, _read_rungs, _record_passing_gate_history). A mock that
+# returns the pass would be the helper the assertion depends on, so that path
+# stays on the needs-pure-logic list until those writes are a decision.
 async def test_a_job_that_is_not_a_check_records_nothing() -> None:
     """record_gate_result uses None to mean this job is some other rung."""
     assert (

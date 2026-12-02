@@ -208,6 +208,23 @@ def test_an_unrecorded_effort_matches_an_explicit_pin() -> None:
     assert _matches_configuration(observed, configured) is False
 
 
+def test_a_different_model_on_the_same_harness_does_not_match() -> None:
+    """Model name and provider are part of the match, not just the harness."""
+    configured = _configured_agents(
+        {"agents": [{"name": "codex", "model_name": "gpt-6-luna"}]}
+    )[0]
+    other_name = {**configured["model_identity"], "model_name": "gpt-6-terra"}
+    observed = {
+        "harness": "codex",
+        "harness_version": None,
+        "model_identity": other_name,
+    }
+    assert _matches_configuration(observed, configured) is False
+    other_provider = {**configured["model_identity"], "model_provider": "other"}
+    observed["model_identity"] = other_provider
+    assert _matches_configuration(observed, configured) is False
+
+
 def test_a_different_harness_does_not_match() -> None:
     """The harness name is part of the identity, not just the model."""
     configured = _configured_agents(
@@ -234,6 +251,28 @@ def test_configuration_keys_keep_a_different_pin_apart() -> None:
 def test_a_batch_whose_only_trial_is_hidden_yields_no_choice() -> None:
     """A hidden trial is not a choice, and it leaves no empty job behind."""
     assert _execution_choices(_as_rows([_row(trial_visible=False)])) == []
+
+
+def test_a_hidden_sibling_does_not_emit_a_fallback_choice() -> None:
+    """A hidden trial beside a visible one suppresses unmatched fallback choices."""
+    visible = _row(
+        status=RunStatus.FAILED,
+        job_config={
+            "agents": [
+                {"name": "codex", "model_name": "gpt-6-luna"},
+                {"name": "claude-code", "model_name": "claude-sonnet-4-6"},
+            ]
+        },
+    )
+    hidden = _row(
+        status=RunStatus.FAILED,
+        run_id=visible["run_id"],
+        job_id=visible["job_id"],
+        trial_visible=False,
+        job_config=visible["job_config"],
+    )
+    choices = _execution_choices(_as_rows([visible, hidden]))
+    assert [choice["trial_id"] for choice in choices] == [str(visible["trial_id"])]
 
 
 def test_a_job_that_is_still_running_yields_no_choice() -> None:
