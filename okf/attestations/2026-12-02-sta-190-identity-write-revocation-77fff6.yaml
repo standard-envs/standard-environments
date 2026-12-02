@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: Searched TM-32 and the revocation precedence row for claims about durable identity writes. Those rows describe principal access, while the lifecycle runbook supplies the statement cutoff. Did not read the remaining risks or their sources."
   details: "Dependency update to the lifecycle note records when sign-in writes stop."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/sta-190"
+  at: "2026-12-02T10:32:12.728317Z"
+  kind: reread
+  status: pass
+  method: "Read the lookup claim revocation rule against the guarded claim statement, its blocked result in resolve, and the regression asserting no principal is returned. Other sections were outside this read."
+  details: "Recorded that the lookup claim can refuse the session using its own snapshot."

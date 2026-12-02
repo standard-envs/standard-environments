@@ -320,11 +320,18 @@ async def test_revocation_blocks_signed_email_and_profile_lookup_writes(monkeypa
     def write(statement):
         """Record any mutation whose own SQL fails to check the revoked session."""
         query = statement.compile(dialect=postgresql.dialect())
-        if "NOT (EXISTS" not in str(query) or not {
+        sql = str(query)
+        guard = "NOT (EXISTS"
+        table = statement.table.name if statement.is_update else "identities"
+        if statement.is_select:
+            assert "UPDATE identities" in sql
+            assert "THEN NULL" in sql
+            guard = "NOT (SELECT profile_lookup_session.revoked"
+        if guard not in sql or not {
             PROVIDER,
             "session_a",
         } <= set(query.params.values()):
-            stored_writes.append(statement.table.name)
+            stored_writes.append(table)
 
     async def execute(statement):
         """The session is revoked immediately after the principal query's snapshot."""
@@ -338,11 +345,12 @@ async def test_revocation_blocks_signed_email_and_profile_lookup_writes(monkeypa
     monkeypatch.setattr(identity_service, "lock_user_identities", AsyncMock())
 
     repo = DatabasePrincipalRepository(sessions, workos_users=workos)
-    await repo.resolve(
+    principal = await repo.resolve(
         PROVIDER, "user_alice", email="signed@example.com", session_id="session_a"
     )
 
     assert stored_writes == []
+    assert principal is None
     workos.get.assert_not_awaited()
 
 

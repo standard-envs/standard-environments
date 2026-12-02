@@ -287,8 +287,9 @@ The first-account insert, signed-email update, lookup claim and fetched-profile 
 check the provider and session ID in the write statement. A revocation committed before the
 statement's PostgreSQL Read Committed snapshot prevents the write. A statement whose snapshot
 predates that commit can finish with its dependent account or profile writes in the same
-transaction. A later principal query sees the revocation and refuses the session. Fetched
-profile recovery also checks that the identity still maps to the account before applying it.
+transaction. A lookup claim that sees a revocation refuses the session immediately. A later
+principal query sees the revocation and refuses the session. Fetched profile recovery also
+checks that the identity still maps to the account before applying it.
 The hosted credential lifetimes and session-to-API-key policy are tracked on STA-102.
 
 ## User CLI model lists schema (2026-10-02)

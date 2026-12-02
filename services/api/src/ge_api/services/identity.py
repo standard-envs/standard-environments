@@ -190,8 +190,8 @@ async def claim_profile_lookup(
     now: datetime,
     *,
     session_revoked: sa.Exists | None = None,
-) -> bool:
-    """Claim the WorkOS lookup for an allowed session with no recent claim."""
+) -> bool | None:
+    """Claim the WorkOS lookup. Return None for revocation or False for no claim."""
     statement = (
         sa.update(Identity)
         .where(
@@ -205,9 +205,17 @@ async def claim_profile_lookup(
         .values(profile_lookup_at=now)
         .returning(Identity.subject)
     )
-    if session_revoked is not None:
-        statement = statement.where(~session_revoked)
-    return await session.scalar(statement) is not None
+    if session_revoked is None:
+        return await session.scalar(statement) is not None
+    state = sa.select(session_revoked.label("revoked")).cte("profile_lookup_session")
+    claim = statement.where(~sa.select(state.c.revoked).scalar_subquery()).cte(
+        "profile_lookup_claim"
+    )
+    return await session.scalar(
+        sa.select(
+            sa.case((state.c.revoked, None), else_=sa.select(claim.c.subject).exists())
+        )
+    )
 
 
 async def apply_workos_profile(
@@ -365,6 +373,8 @@ class DatabasePrincipalRepository:
                     session_revoked=revoked,
                 )
             )
+            if lookup_due is None:
+                return None
             if principal is not None and not lookup_due:
                 return principal
         profile = (
