@@ -37,6 +37,10 @@ async def test_worker_refuses_before_verifier_checks_or_polling(monkeypatch) -> 
 
     monkeypatch.setattr(worker_main, "assert_database_schema_current", refuse_schema)
     monkeypatch.setattr(worker_main, "assert_verifier_parity", inspect_verifier)
+    # Settings need a URL; the replaced schema check means nothing connects to it.
+    monkeypatch.setenv(
+        "GE_API_DATABASE_URL", "postgresql+asyncpg://ge:ge@localhost:1/ge"
+    )
 
     with pytest.raises(DatabaseSchemaMismatch):
         await worker_main.run()

@@ -70,6 +70,7 @@ from ge_core.adapters.local_runner import LOCAL_TASK_INPUTS_SUBDIR, LocalHarborR
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import task_reference
 from ge_core.config import Settings
+from ge_core.layer_manifest import EXECUTABLE_MODE, REGULAR_MODE
 from ge_core.models.task import GateRung
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import CeilingDecision
@@ -380,7 +381,9 @@ async def test_a_gate_launch_uses_its_pinned_bundle_then_discards_it(
     )
     assert launched.name == shared.name
     assert (launched / "task.toml").read_bytes() == (source / "task.toml").read_bytes()
-    assert S_IMODE((launched / "tests" / "test.sh").stat().st_mode) == pinned_mode
+    # The layer manifest records only the executable bit, so the umask never shows.
+    recorded = EXECUTABLE_MODE if pinned_mode & 0o111 else REGULAR_MODE
+    assert S_IMODE((launched / "tests" / "test.sh").stat().st_mode) == recorded
     assert job.harbor_job_config["tasks"] == [{"path": reference}]
 
     assert (await service._discard_run_secrets(job)).complete
