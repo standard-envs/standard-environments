@@ -1,0 +1,363 @@
+"""Who a dataset's creators are, and how an owner with no totals is stored whole:
+the start pass, a creator's first group or setup, and the dataset rebuild (STA-255)."""
+
+import logging
+import re
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
+
+import pytest
+from sqlalchemy.dialects import postgresql
+
+from ge_api.db.tables import LeaderboardTaskTotals
+from ge_api.services import (
+    analyze_rebuild,
+    analyze_stats,
+    dataset_groups,
+    leaderboard_model_groups,
+    leaderboard_model_refresh,
+    leaderboard_totals,
+    live_changes,
+)
+from ge_core.ports.identity import Principal, Role
+
+#: A benchmark owner as the drain names it, and as its totals rows key it.
+OWNER = ("benchmark", uuid4())
+STORED = (*OWNER, "")
+
+
+async def test_a_datasets_creators_get_their_own_pools():
+    """A dataset's custom groups and setups add one owner per creator, sorted; a
+    benchmark adds none and asks nothing."""
+    dataset, other = sorted([uuid4(), uuid4()])
+    rows = [[(dataset, "u2"), (dataset, "u1")], [(dataset, "u1"), (other, "u3")]]
+    session = SimpleNamespace(execute=AsyncMock(side_effect=rows))
+    owners = [("dataset", dataset), ("dataset", other), OWNER]
+
+    found = await leaderboard_totals.with_creators(session, owners)
+    tables = ("leaderboard_groups", "leaderboard_model_settings")
+    for call, table in zip(session.execute.await_args_list, tables, strict=True):
+        assert _filters(_sql(call.args[0]), table) == {
+            f"{table}.dataset_id IN ('{dataset}', '{other}')",
+            f"{table}.kind = 'custom'",
+            f"{table}.created_by IS NOT NULL",
+        }
+    assert found == sorted(
+        [
+            STORED,
+            ("dataset", dataset, ""),
+            ("dataset", dataset, "u1"),
+            ("dataset", dataset, "u2"),
+            ("dataset", other, ""),
+            ("dataset", other, "u3"),
+        ]
+    )
+    session = SimpleNamespace(execute=AsyncMock())
+    assert await leaderboard_totals.with_creators(session, [OWNER]) == [STORED]
+    session.execute.assert_not_called()
+
+
+def _sessions(owners: set, stored: set, fail: tuple | None = None):
+    """A session factory over a store holding *stored*; board owners are *owners*, and
+    storing *fail* raises; returns the factory and the (locked, stored) logs."""
+    log: dict[str, list] = {"locked": [], "stored": []}
+
+    @asynccontextmanager
+    async def begin():
+        """No transaction."""
+        yield
+
+    @asynccontextmanager
+    async def sessions():
+        """One stub session."""
+        yield SimpleNamespace(
+            scalars=AsyncMock(return_value=[owner_id for _, owner_id in owners]),
+            begin=begin,
+        )
+
+    async def stored_owners(session, wanted):
+        """Those of *wanted* already stored."""
+        return set(wanted) & stored
+
+    async def store(session, owner, family):
+        """Record a whole-owner store, or fail for *fail*."""
+        assert family is None
+        if owner == fail:
+            raise RuntimeError("boom")
+        log["stored"].append(owner)
+        stored.add(owner)
+
+    async def lock(session, owner_ids):
+        """Record the lock."""
+        log["locked"].extend(owner_ids)
+
+    return sessions, log, stored_owners, store, lock
+
+
+async def test_the_start_pass_stores_each_unstored_owner_whole(monkeypatch, caplog):
+    """Each board owner with no totals is stored whole under its owner lock; one
+    already stored is skipped, and one that fails fails the pass after the rest."""
+    first, second, third = sorted([uuid4(), uuid4(), uuid4()])
+    owners = {("benchmark", first), ("benchmark", second), ("benchmark", third)}
+    sessions, log, stored_owners, store, lock = _sessions(
+        owners, {("benchmark", second, "")}, fail=("benchmark", first, "")
+    )
+    monkeypatch.setattr(
+        leaderboard_totals,
+        "BOARD_OWNERS",
+        [
+            SimpleNamespace(
+                kind="benchmark",
+                tables=[LeaderboardTaskTotals],
+                owner_column="owner_id",
+            )
+        ],
+    )
+    monkeypatch.setattr(leaderboard_totals, "stored_owners", stored_owners)
+    monkeypatch.setattr(leaderboard_totals, "store_owner_totals", store)
+    monkeypatch.setattr(leaderboard_totals, "lock_owners", lock)
+
+    with (
+        caplog.at_level(logging.WARNING, logger=leaderboard_totals.logger.name),
+        pytest.raises(RuntimeError, match="boom"),
+    ):
+        await leaderboard_totals.backfill_task_totals(sessions)
+    assert log == {"locked": [first, third], "stored": [("benchmark", third, "")]}
+    assert (
+        f"leaderboard totals backfill failed kind=benchmark owner={first} creator= "
+        "type=RuntimeError error=boom"
+    ) in caplog.messages
+
+
+async def test_the_start_pass_skips_an_owner_a_drain_stored_first(monkeypatch):
+    """An owner stored by a drain between the pass's listing and its lock is not
+    stored again: the re-check under the lock sees its rows."""
+    owner = uuid4()
+    sessions, log, stored_owners, store, lock = _sessions({("benchmark", owner)}, set())
+    listed = AsyncMock(side_effect=[set(), {("benchmark", owner, "")}])
+    monkeypatch.setattr(
+        leaderboard_totals,
+        "BOARD_OWNERS",
+        [
+            SimpleNamespace(
+                kind="benchmark",
+                tables=[LeaderboardTaskTotals],
+                owner_column="owner_id",
+            )
+        ],
+    )
+    monkeypatch.setattr(leaderboard_totals, "stored_owners", listed)
+    monkeypatch.setattr(leaderboard_totals, "store_owner_totals", store)
+    monkeypatch.setattr(leaderboard_totals, "lock_owners", lock)
+
+    assert await leaderboard_totals.backfill_task_totals(sessions) == 0
+    assert log == {"locked": [owner], "stored": []}
+
+
+def _sql(statement) -> str:
+    """*statement*'s Postgres SQL with its values inlined."""
+    return str(
+        statement.compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+
+
+def _filters(sql: str, table: str) -> set[str]:
+    """The AND-ed conditions of the WHERE that follows *table* in *sql*."""
+    held = re.search(
+        rf"FROM {table}\s+WHERE (.+?)(?:\) \+ .*|\) AS anon_\d+)?\s*$", sql, re.M
+    )
+    assert held, sql
+    return {part.strip() for part in held.group(1).split(" AND ")}
+
+
+async def test_a_creators_first_custom_group_or_setup_unstores_them(monkeypatch):
+    """A creator's only custom group or setup on a dataset deletes their totals under
+    the owner lock, so the rebuild stores them whole; a second one leaves them."""
+    dataset = uuid4()
+    order: list[str] = []
+    lock = AsyncMock(side_effect=lambda *args: order.append("lock"))
+    monkeypatch.setattr(leaderboard_totals, "lock_owners", lock)
+    first = SimpleNamespace(
+        scalar=AsyncMock(return_value=1),
+        execute=AsyncMock(side_effect=lambda *args: order.append("delete")),
+    )
+
+    await leaderboard_totals.unstore_new_creator(first, dataset, "u1")
+
+    counted = _sql(first.scalar.await_args.args[0])
+    for table in ("leaderboard_groups", "leaderboard_model_settings"):
+        assert _filters(counted, table) == {
+            f"{table}.dataset_id = '{dataset}'",
+            f"{table}.kind = 'custom'",
+            f"{table}.created_by = 'u1'",
+        }
+    lock.assert_awaited_once_with(first, [dataset])
+    assert order == ["lock", "delete"]
+    assert _filters(
+        _sql(first.execute.await_args.args[0]), "leaderboard_task_totals"
+    ) == {
+        "leaderboard_task_totals.owner_kind = 'dataset'",
+        f"leaderboard_task_totals.owner_id = '{dataset}'",
+        "leaderboard_task_totals.creator = 'u1'",
+    }
+
+    second = SimpleNamespace(scalar=AsyncMock(return_value=2), execute=AsyncMock())
+    lock.reset_mock()
+    await leaderboard_totals.unstore_new_creator(second, dataset, "u1")
+    lock.assert_not_awaited()
+    second.execute.assert_not_awaited()
+
+
+async def test_a_board_rebuild_stores_its_datasets_unstored_creators_whole(
+    monkeypatch, caplog
+):
+    """The dataset rebuild's totals step stores whole each of its creator pools with no
+    rows, under the owner lock, and fails once the rest are stored; stored ones stay."""
+    dataset = uuid4()
+    broken, new, kept = (("dataset", dataset, user) for user in ("u1", "u2", "u3"))
+    sessions, log, stored_owners, store, lock = _sessions(set(), {kept}, fail=broken)
+    creators = AsyncMock(return_value=[broken, new, kept])
+    monkeypatch.setattr(leaderboard_totals, "with_creators", creators)
+    monkeypatch.setattr(leaderboard_totals, "stored_owners", stored_owners)
+    monkeypatch.setattr(leaderboard_totals, "store_owner_totals", store)
+    monkeypatch.setattr(leaderboard_totals, "lock_owners", lock)
+
+    with (
+        caplog.at_level(logging.WARNING, logger=leaderboard_totals.logger.name),
+        pytest.raises(RuntimeError, match="boom"),
+    ):
+        await leaderboard_totals.store_new_creators(sessions, dataset)
+
+    # No board owner is named, so the dataset's community pool is not stored here.
+    assert creators.await_args.args[1:] == ([], [dataset])
+    assert log == {"locked": [dataset, dataset], "stored": [new]}
+    assert (
+        f"leaderboard totals rebuild failed kind=dataset owner={dataset} creator=u1 "
+        "type=RuntimeError error=boom"
+    ) in caplog.messages
+
+
+def _dataset_rebuild(monkeypatch) -> tuple[Any, AsyncMock]:
+    """A published dataset whose other rebuild steps pass; returns the session factory
+    and the stubbed totals step."""
+
+    @asynccontextmanager
+    async def sessions():
+        """One stub session that finds the publication."""
+        yield SimpleNamespace(get=AsyncMock(return_value=object()))
+
+    passed = AsyncMock(return_value=analyze_rebuild.RebuildPass())
+    for step in ("_rebuild_rounds_header", "_rebuild_marked"):
+        monkeypatch.setattr(analyze_stats, step, passed)
+    monkeypatch.setattr(analyze_stats, "rebuild_model_group_settings", passed)
+    totals = AsyncMock()
+    monkeypatch.setattr(leaderboard_totals, "store_new_creators", totals)
+    return sessions, totals
+
+
+async def test_a_dataset_rebuild_stores_its_new_creators(monkeypatch, caplog):
+    """Each dataset rebuild runs the totals step, and a failed step fails the pass, so
+    the workflow reruns it, with the step named in the log."""
+    dataset = uuid4()
+    sessions, totals = _dataset_rebuild(monkeypatch)
+
+    assert (
+        await analyze_stats.rebuild_dataset(sessions, dataset)
+        == analyze_rebuild.RebuildPass()
+    )
+    totals.assert_awaited_once_with(sessions, dataset)
+
+    totals.side_effect = RuntimeError("boom")
+    with caplog.at_level(logging.WARNING, logger=analyze_stats.logger.name):
+        done = await analyze_stats.rebuild_dataset(sessions, dataset)
+    assert done == analyze_rebuild.RebuildPass(failed=True)
+    assert (
+        f"analyze board rebuild failed kind=dataset owner={dataset} step=totals "
+        "type=RuntimeError error=boom"
+    ) in caplog.messages
+
+
+def _unstore(monkeypatch, order: list[str]) -> AsyncMock:
+    """Stub the save's creator unstore, recording it in *order*."""
+    unstore = AsyncMock(side_effect=lambda *args: order.append("unstore"))
+    monkeypatch.setattr(leaderboard_totals, "unstore_new_creator", unstore)
+    return unstore
+
+
+@pytest.mark.parametrize("kind", ["custom", "public"])
+async def test_a_saved_custom_group_unstores_its_creator(monkeypatch, kind):
+    """A new custom group asks its creator unstored once its row is flushed, so their
+    count includes it; a public group asks nothing."""
+    dataset, order = uuid4(), []
+    for name in ("lock_dataset_groups", "_notify_definition", "_members"):
+        monkeypatch.setattr(dataset_groups, name, AsyncMock())
+    current = SimpleNamespace(groups=[], tasks=[])
+    monkeypatch.setattr(
+        dataset_groups, "read_dataset_groups", AsyncMock(return_value=current)
+    )
+    for name in ("_validate", "stored_definition", "_read"):
+        monkeypatch.setattr(dataset_groups, name, Mock(return_value={}))
+    unstore = _unstore(monkeypatch, order)
+    session = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[0, None]),
+        add=Mock(),
+        flush=AsyncMock(side_effect=lambda: order.append("flush")),
+    )
+    body = SimpleNamespace(kind=kind, group=SimpleNamespace(group_id=uuid4()))
+    principal = Principal(user_id="u1", role=Role.ADMIN)
+
+    await dataset_groups.create_dataset_group(session, dataset, principal, body)
+
+    if kind == "custom":
+        unstore.assert_awaited_once_with(session, dataset, "u1")
+        assert order == ["flush", "unstore"]
+    else:
+        unstore.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("kind", "benchmark", "asked"),
+    [("custom", None, True), ("public", None, False), ("custom", object(), False)],
+)
+async def test_a_new_custom_dataset_setup_unstores_its_creator(
+    monkeypatch, kind, benchmark, asked
+):
+    """A dataset's new custom setup asks its creator unstored after its row is flushed
+    and before its setup is marked; a public or benchmark setup asks nothing."""
+    owner_id, order = uuid4(), []
+    monkeypatch.setattr(leaderboard_model_groups, "_version", Mock(return_value="v"))
+    monkeypatch.setattr(
+        leaderboard_model_groups, "validate_model_settings", Mock(return_value={})
+    )
+    monkeypatch.setattr(live_changes, "notify_comparison_definition", AsyncMock())
+    monkeypatch.setattr(
+        leaderboard_model_refresh,
+        "mark_setups",
+        AsyncMock(side_effect=lambda *args: order.append("mark")),
+    )
+    monkeypatch.setattr(analyze_rebuild, "request_rebuilds", Mock())
+    unstore = _unstore(monkeypatch, order)
+    session = SimpleNamespace(
+        add=Mock(),
+        flush=AsyncMock(side_effect=lambda: order.append("flush")),
+        scalars=AsyncMock(return_value=[]),
+    )
+    owner = leaderboard_model_groups.ModelGroupOwner(
+        owner_id, Principal(user_id="u1", role=Role.ADMIN), benchmark, kind
+    )
+    context = leaderboard_model_groups.ModelGroupContext(owner, Mock(), [], None, [])
+
+    await leaderboard_model_groups.write_model_settings(
+        session, context, SimpleNamespace(version="v", groups=[])
+    )
+
+    if asked:
+        unstore.assert_awaited_once_with(session, owner_id, "u1")
+        assert order.index("flush") < order.index("unstore") < order.index("mark")
+    else:
+        unstore.assert_not_awaited()

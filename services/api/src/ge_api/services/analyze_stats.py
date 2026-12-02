@@ -3035,6 +3035,10 @@ async def _rebuild_creator_totals(
 ) -> RebuildPass:
     """Store whole the dataset's creators with no totals, after their save commits; a
     failure fails the pass, so the workflow reruns it."""
+    # Review finding (#3247, this import closes a cycle with leaderboard_totals) does
+    # not hold as a defect: a deferred import is this module's way across that edge
+    # (`mark_family_boards` defers score_projection), and moving BOARD_OWNERS out is a
+    # move of its own under Git rule 3, as the #2716 note at `mark_family_boards` says.
     from ge_api.services.leaderboard_totals import store_new_creators
 
     # Review finding (STA-255 pre-push, each pass re-stores an empty creator) does not

@@ -56,6 +56,7 @@ covers:
   - "services/api/src/ge_api/db/tables/leaderboard_totals.py"
   - "services/api/migrations/versions/20261130_leaderboard_task_totals.py"
   - "services/api/tests/test_leaderboard_totals.py"
+  - "services/api/tests/test_leaderboard_totals_stored_whole.py"
   - "services/api/tests/test_leaderboard_store_only.py"
   - "web/src/data/leaderboard-group-owners.ts"
   - "services/api/src/ge_api/services/board_keys.py"
