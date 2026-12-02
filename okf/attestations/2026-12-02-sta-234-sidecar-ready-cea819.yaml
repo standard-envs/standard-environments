@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/sta-234-sidecar-ready"
+  at: "2026-12-02T06:05:47.391880Z"
+  kind: reread
+  status: pass
+  method: "Read the generator bullet's start.sh sentence and its Compose sentence against generate.py start_sh() and compose(), bundle.toml ready_timeout_sec, and the regenerated start.sh and docker-compose.yaml. The rest of the note was not re-read."
+  details: "start.sh waits on the trust directory for the sidecar's rename of authority.pem, under ready_timeout_sec. Compose no longer waits on the sidecar's health (STA-234)."

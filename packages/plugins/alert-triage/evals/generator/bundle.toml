@@ -45,6 +45,8 @@ start = "/opt/replay/start.sh"
 opened = "/run/opened"
 
 # Harbor's check on `main` only. It stops at its first success; the sidecar is not probed.
+# Review (local, 2026-12-02), not changed: this check stops at its first success. The sidecar's probe was the one
+# that kept running, and this ticket removes that probe and leaves Harbor's check.
 [healthcheck]
 interval_sec = 2
 # Review (STA-191), not changed: how long `main`'s opening driver takes is not measured, so whether 120 s fits it is
