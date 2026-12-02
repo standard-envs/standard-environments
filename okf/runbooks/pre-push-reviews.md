@@ -265,6 +265,8 @@ running every API, worker or web test. Push through the hook. Before any test ru
 remaps the pushed tree from the code (`scripts/surface_map.py`, under a second warm):
 only tracked Python files whose bytes changed are read again, into
 `ge-surface-map.json` in the git common directory.
+The CI planner test supplies chosen readers and checks the exact matrix both with and
+without a ge-okf reader, so an import alone does not force that suite into the plan.
 
 Each changed source file is then compared with the push's base. A comment,
 docstring, `__all__`, new function, new constant or new class changes no behaviour

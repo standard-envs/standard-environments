@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/sta-308-main-test-failures"
+  at: "2026-12-02T22:46:29.515907Z"
+  kind: reread
+  status: pass
+  method: "Read the CI planner selection section against scripts/ci_test_plan.py, scripts/run_touched_tests.py and the changed selector test; other sections were not reverified."
+  details: "Documented exact matrix checks for chosen readers with and without a ge-okf reader."
