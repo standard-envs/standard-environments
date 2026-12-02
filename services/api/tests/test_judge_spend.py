@@ -20,7 +20,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import make_transient_to_detached
 
 from ge_api.db.tables import Job, JobSubmission, RunGroupAttemptSlot, Trial
-from ge_api.services import results, retained_job_metrics
+from ge_api.services import results, retained_job_metrics, run_group_retries
 from ge_api.services.results import _judge_cost_values
 from ge_api.services.run_group_retries import (
     HARBOR_RUN_KIND,
@@ -73,6 +73,36 @@ def test_recovery_only_excludes_jobs_with_ingested_results() -> None:
     assert {"_ge_terminal_spend_only": True} in selected.params.values()
     assert Job(harbor_payload={}).has_ingested_result
     assert not Job(harbor_payload={"_ge_terminal_spend_only": True}).has_ingested_result
+
+
+async def test_recovery_excludes_ingested_jobs_only_for_the_current_submission(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Compile the recovery entry point's correlated PostgreSQL subquery."""
+    session: Any = SimpleNamespace(
+        scalars=AsyncMock(return_value=()),
+        flush=AsyncMock(),
+    )
+    principal: Any = SimpleNamespace()
+    monkeypatch.setattr(
+        run_group_retries, "_locked_run_group", AsyncMock(return_value=object())
+    )
+    monkeypatch.setattr(
+        run_group_retries, "can_read_run_group", Mock(return_value=True)
+    )
+
+    outcome = await run_group_retries.recover_run_group_results(
+        session, uuid4(), principal
+    )
+
+    assert outcome.recovered_job_ids == ()
+    selected = session.scalars.await_args.args[0].compile(dialect=postgresql.dialect())
+    sql = " ".join(str(selected).split())
+    assert (
+        "NOT (EXISTS (SELECT * FROM jobs WHERE jobs.job_id = job_submissions.job_id "
+        "AND jobs.harbor_payload !=" in sql
+    )
+    assert {"_ge_terminal_spend_only": True} in selected.params.values()
 
 
 def test_platform_spend_marker_stays_out_of_the_ingested_result() -> None:

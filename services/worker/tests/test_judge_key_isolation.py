@@ -871,6 +871,34 @@ async def test_resultless_spend_survives_later_bookkeeping_rollback(
     assert committed == {"cost_usd": 0.25, "judge_cost_usd": 0.07}
 
 
+@pytest.mark.parametrize("commit_before_loss", [False, True], ids=["before", "after"])
+async def test_resultless_spend_stops_when_terminal_ownership_is_lost(
+    monkeypatch: pytest.MonkeyPatch, commit_before_loss: bool
+) -> None:
+    """Only the owner can write spend or continue terminal bookkeeping."""
+    job_id = uuid4()
+    gateway = Meter({f"token-{job_id}": 0.25})
+    route = _route(gateway, job_id, judge_key=False)
+    service, job, session, handle = _terminal_case(
+        gateway, route, status=RunStatus.FAILED, missing_result=True
+    )
+    service._relock_owned.side_effect = [job, None] if commit_before_loss else [None]
+    serving_providers = AsyncMock()
+    monkeypatch.setattr(
+        worker_service, "record_job_serving_providers", serving_providers
+    )
+
+    outcome = await service._finish_terminal(session, job, handle, handle)
+
+    assert outcome.status is RunStatus.RUNNING
+    assert outcome.job_id == job_id
+    assert session.execute.await_count == int(commit_before_loss)
+    assert session.commit.await_count == int(commit_before_loss)
+    service._reconcile_model_usage.assert_not_awaited()
+    serving_providers.assert_not_awaited()
+    service._cleanup_and_ack_terminal.assert_not_awaited()
+
+
 @pytest.mark.parametrize(
     "status", [RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED]
 )
