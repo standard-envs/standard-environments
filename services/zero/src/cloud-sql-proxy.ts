@@ -35,10 +35,13 @@ export async function serveCloudSql(path: string, connect: () => Duplex): Promis
     }
     open.add(client).add(upstream);
     // The connector's pipe() pairing rethrew a peer's reset and ended the launcher (STA-233).
+    // A peer closing without an error is a routine end, which pipeline reports as premature (STA-247).
     pipeline(client, upstream, client, /** End only this pair, and say why. */ error => {
       open.delete(client);
       open.delete(upstream);
-      if (error && !closing) console.error(`cloud sql proxy: a connection ended: ${error.message}`);
+      if (error && !closing && error.code !== 'ERR_STREAM_PREMATURE_CLOSE') {
+        console.error(`cloud sql proxy: a connection ended: ${error.message}`);
+      }
     });
   });
   server.listen(path);

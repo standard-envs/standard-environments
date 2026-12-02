@@ -1,0 +1,19 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-247-premature-close"
+  at: "2026-12-02T13:32:32.940765Z"
+  kind: reread
+  status: pass
+  method: "Re-read the launcher connector sentences in the pinned Zero image paragraph against services/zero/src/cloud-sql-proxy.ts (serveCloudSql's pipeline callback, shuttingDown, close) and a probe of which closes reach that callback; the rest of the note was not re-read."
+  details: "Added that a pair whose peer closes without an error ends without a log, since pipeline reports that routine end as ERR_STREAM_PREMATURE_CLOSE (STA-247)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-247-premature-close"
+  at: "2026-12-02T13:33:09.613574Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because zero-display-sync.md changed. Searched both for premature, pipeline, launcher, connector, ECONNRESET and proxy: campaigns.md's 'launcher' is the web campaign launcher component, and the research note's 'Cloud SQL connector' is the Python connector config of a 2026-10-20 measurement; neither states the Zero launcher's proxy or its logging. Not otherwise read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-247-premature-close"
+  at: "2026-12-02T13:33:09.613574Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because zero-display-sync.md changed. Searched both for premature, pipeline, launcher, connector, ECONNRESET and proxy: campaigns.md's 'launcher' is the web campaign launcher component, and the research note's 'Cloud SQL connector' is the Python connector config of a 2026-10-20 measurement; neither states the Zero launcher's proxy or its logging. Not otherwise read."

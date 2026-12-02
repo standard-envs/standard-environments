@@ -65,6 +65,22 @@ async function relays(socket: Socket, upstream: Duplex): Promise<void> {
   assert.equal(String((await echoed)[0]), 'pong');
 }
 
+/** Resolve when `stream` closes, whether or not an error came first. */
+function shut(stream: Duplex): Promise<unknown> {
+  return new Promise(resolve => stream.once('close', resolve));
+}
+
+/** Open a pair, end it with `close`, and wait until the proxy has closed both its sides. */
+async function endPair(path: string, served: Awaited<ReturnType<typeof serveCloudSql>>, upstreams: Duplex[],
+  close: (socket: Socket, upstream: Duplex) => void): Promise<void> {
+  const [socket, proxied] = await client(path, served);
+  const upstream = upstreams.at(-1)!;
+  const sides = Promise.all([shut(proxied), shut(upstream)]);
+  close(socket, upstream);
+  await sides;
+  socket.destroy();
+}
+
 /** Whether launcher source serves Zero's socket through serveConnector and never the connector's own proxy. */
 function servesThroughPipelineProxy(source: string): boolean {
   const tree = ts.createSourceFile('launcher.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
@@ -162,6 +178,19 @@ test('once shutdown starts, a reset is not reported and the other pairs stay ope
   await Promise.all([upstreamEnded, clientClosed]);
   assert.equal(logged.mock.callCount(), 0);
   await relays(second, upstreams[1]!);
+});
+
+test('a pair that closes without an error is not logged, and a reset still is', {timeout: 1000},
+  /** End three pairs without an error, then reset a fourth, and read the error log. */ async t => {
+  const {path, served, upstreams} = await proxy(t);
+  const logged = t.mock.method(console, 'error', /** Record instead of printing. */ () => undefined);
+  await endPair(path, served, upstreams, /** Zero destroys its socket. */ socket => socket.destroy());
+  await endPair(path, served, upstreams, /** Zero ends its socket. */ socket => socket.end());
+  await endPair(path, served, upstreams, /** Cloud SQL closes its stream. */ (_socket, upstream) => upstream.destroy());
+  assert.equal(logged.mock.callCount(), 0);
+  await endPair(path, served, upstreams, /** Cloud SQL resets its stream. */ (_socket, upstream) => upstream.destroy(reset()));
+  assert.equal(logged.mock.callCount(), 1);
+  assert.deepEqual(logged.mock.calls[0]!.arguments, ['cloud sql proxy: a connection ended: read ECONNRESET']);
 });
 
 test('the launcher quiets the proxy before it stops the Zero children and closes it only after they exit',
