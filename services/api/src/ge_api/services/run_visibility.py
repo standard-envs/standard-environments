@@ -42,7 +42,7 @@ from ge_api.services.benchmark_access import (
     shared_job,
     unapproved_group,
 )
-from ge_api.services.task_access import public_benchmark, visible_to
+from ge_api.services.task_access import QueryViewer, public_benchmark, visible_to
 from ge_api.services.trial_policy import (
     authoritative_trial,
     completed_graded_run,
@@ -141,7 +141,7 @@ def viewer_audience(principal: Principal | None) -> Audience:
 
 
 def job_visible_to(
-    principal: Principal | None, *, benchmark_id: Any | None = None
+    principal: QueryViewer | None, *, benchmark_id: Any | None = None
 ) -> sa.ColumnElement[bool]:
     """Jobs their audience reaches (`AUDIENCES`), their own, or shared with them through
     a benchmark, in the statement shape the hot count and list reads were tuned on."""
@@ -390,7 +390,7 @@ def stored_live_checks() -> sa.Select:
 
 
 def live_shared_runs(
-    principal: Principal, lineage: sa.CTE | None = None, *, stored: bool = False
+    principal: QueryViewer, lineage: sa.CTE | None = None, *, stored: bool = False
 ) -> sa.ColumnElement[bool]:
     """Live-checked jobs (`run_live_checks`, or the *stored* flag) that allow evidence
     and that `shared_job` lends *principal*: the reader-dependent clause, no key."""

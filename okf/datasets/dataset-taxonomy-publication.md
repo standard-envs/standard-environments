@@ -962,6 +962,9 @@ their pinned task members. A run can count under each distinct pinned member it
 matches. Duplicate memberships of one task do not multiply its run count.
 Unfiltered lists use the stored graded flag and run access keys from a current
 run projection. They still check evidence access and live sharing.
+The API reuses the unfiltered ranking SQL expression for each access shape.
+Each execution supplies the current viewer ID and fallback keys as separate
+parameters and reads permissions, shares and ranking rows from one SQL snapshot.
 Missing rows, older rows and jobs awaiting a rebuild use live eligibility. During
 a projection shape rebuild, or when only task facets are selected, the list uses
 live ranking for all jobs.

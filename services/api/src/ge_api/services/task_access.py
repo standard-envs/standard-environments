@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Protocol
 
 import sqlalchemy as sa
 from sqlalchemy.orm import aliased
@@ -19,8 +19,27 @@ from ge_core.models.task import SHARE_SCOPED, TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 
+class QueryViewer(Protocol):
+    """Viewer fields used by SQL access predicates."""
+
+    @property
+    def user_id(self) -> str | sa.ColumnElement[str]:
+        """Return the viewer identifier or its SQL binding."""
+        ...
+
+    @property
+    def role(self) -> Role:
+        """Return the access role that selects the predicate branch."""
+        ...
+
+    @property
+    def is_admin(self) -> bool:
+        """Whether the viewer takes the operator branch."""
+        ...
+
+
 def benchmark_grant(
-    principal: Principal, benchmark_id: Any, *, edit: bool = False
+    principal: QueryViewer, benchmark_id: Any, *, edit: bool = False
 ) -> sa.ColumnElement[bool]:
     """Match a live grant for this exact account and benchmark."""
     clauses = [
@@ -92,7 +111,7 @@ def public_member(task_id: Any = Task.task_id) -> sa.ColumnElement[bool]:
 
 
 def shared_task(
-    principal: Principal, task_id: Any = Task.task_id, *, edit: bool = False
+    principal: QueryViewer, task_id: Any = Task.task_id, *, edit: bool = False
 ) -> sa.ColumnElement[bool]:
     """Grant member reads; edits also require contributor or operator authority."""
     if edit and not (principal.is_admin or principal.role is Role.CONTRIBUTOR):
@@ -131,7 +150,7 @@ def may_run_task(principal: Principal, task: Task) -> bool:
 
 
 def visible_to(
-    principal: Principal | None, *, benchmark_id: Any | None = None
+    principal: QueryViewer | None, *, benchmark_id: Any | None = None
 ) -> sa.ColumnElement[bool]:
     """Return task access for *principal*, or an identity-free benchmark audience."""
     return _task_access(principal, benchmark_edit=False, benchmark_id=benchmark_id)
@@ -144,7 +163,7 @@ def runnable_to(principal: Principal) -> sa.ColumnElement[bool]:
 
 
 def _task_access(
-    principal: Principal | None,
+    principal: QueryViewer | None,
     *,
     benchmark_edit: bool,
     benchmark_id: Any | None = None,

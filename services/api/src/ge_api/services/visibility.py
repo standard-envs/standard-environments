@@ -25,6 +25,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.benchmark_access import shared_job
 from ge_api.services.task_access import (
+    QueryViewer,
     public_benchmark,
     public_member,
     shared_task,
@@ -56,7 +57,7 @@ def private_job(job: JobSubmission) -> bool:
     )
 
 
-def job_evidence_allowed(principal: Principal | None) -> sa.ColumnElement[bool]:
+def job_evidence_allowed(principal: QueryViewer | None) -> sa.ColumnElement[bool]:
     """Private skill execution evidence stays with its submitter."""
     private = sa.or_(
         sa.func.coalesce(
