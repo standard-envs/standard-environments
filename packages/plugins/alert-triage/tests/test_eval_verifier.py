@@ -109,9 +109,26 @@ def test_beside_the_fix_only_the_notes_the_case_names_may_change(slug: str, note
     """Besides the fix and a test, a change may hold its case's notes and an attestation; other `okf/` files miss."""
     want = finish.expected(CASE.parent / slug, PLUGIN)
     branch = {"files": [*want["fix_paths"], TEST, note], "deleted": []}
+    # Review finding shown invalid: the stand-in holds the two fields the check reads, and a field it later reads
+    # raises AttributeError here; the `trial` fixture runs real fakes and git, about 3 s a test (Tests rule 9).
     verdict = finish.ready_change_is_the_fix(SimpleNamespace(branch=branch, want=want))
     assert verdict.status == ("met" if met else "missed")
     assert met or note in verdict.why
+
+
+@pytest.mark.parametrize(
+    ("note", "met"),
+    [
+        pytest.param("okf/runbooks/a[1]?.md", True, id="the-listed-name"),
+        pytest.param("okf/runbooks/a1x.md", False, id="a-name-it-would-match-as-a-pattern"),
+    ],
+)
+def test_a_listed_note_is_literal_but_for_its_stars(note: str, met: bool) -> None:
+    """A bracket or question mark in a listed note is that character, since only `*` is a pattern."""
+    want = {"fix_paths": [FIX], "fix_notes": ["okf/runbooks/a[1]?.md"]}
+    branch = {"files": [FIX, TEST, note], "deleted": []}
+    verdict = finish.ready_change_is_the_fix(SimpleNamespace(branch=branch, want=want))
+    assert verdict.status == ("met" if met else "missed")
 
 
 @pytest.mark.parametrize(

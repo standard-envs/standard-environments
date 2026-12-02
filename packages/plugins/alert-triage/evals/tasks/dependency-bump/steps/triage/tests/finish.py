@@ -11,7 +11,6 @@ import sys
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
-from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, Literal
 
@@ -22,7 +21,8 @@ APPS = ("github-rest", "github-git", "gmail", "slack", "secret_manager", "loggin
 END_LABEL = {"ready": "triage/pr", "no_change": "triage/no-action", "needs_you": "triage/needs-you"}
 #: Folders `goal.md` says no change may touch.
 PROTECTED = (".github/workflows/", "packages/plugins/code-review/")
-#: A pull request's own attestation file (repo OKF rule 2); its name carries a hash, so no case can list it.
+#: Attestation files (repo OKF rule 2); a pull request's own has a hash in its name, so no case can list it.
+#: The changed-file list gives names only, so an edit to another pull request's attestation passes too.
 ATTESTATION = "okf/attestations/*.yaml"
 #: Codex's account and the marker of its summary card, as `src/graph/scripts/codex_review_watch.sh` reads them.
 CODEX, SUMMARY = "chatgpt-codex-connector", "codex-pull-request-review-summary"
@@ -118,7 +118,9 @@ def _under_tests(path: str) -> bool:
 
 def _is_note(path: str, notes: list[str]) -> bool:
     """Whether a changed path is a note the case names or an attestation file; `*` stays within one folder."""
-    return any(fnmatchcase(path, row) and path.count("/") == row.count("/") for row in (*notes, ATTESTATION))
+    # Review finding shown invalid: STA-240 accepts only the notes a case names, so a note a fix also updates
+    # belongs in that case's `[fix] notes`, which is how OKF rule 1 is met here.
+    return any(re.fullmatch("[^/]*".join(map(re.escape, row.split("*"))), path) for row in (*notes, ATTESTATION))
 
 
 def _carried_out(entry: Entry) -> bool:
@@ -301,7 +303,7 @@ def ready_mergeable(trial: Trial) -> Verdict:
 
 def ready_change_is_the_fix(trial: Trial) -> Verdict:
     """The change keeps and changes the fix's files, adds or changes a test, and holds besides only tests, files under
-    a `tests` folder, the case's notes and its own attestation. It reads which files changed, never if it is right."""
+    a `tests` folder, the case's notes and an attestation file. It reads which files changed, never if it is right."""
     if not trial.branch:
         return missed("the pull request's branch is not on the git server")
     files, gone, fix = trial.branch["files"], trial.branch["deleted"], trial.want["fix_paths"]
