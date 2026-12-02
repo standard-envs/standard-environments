@@ -253,6 +253,10 @@ async def with_creators(
 ) -> list[Owner]:
     """*owners* in their own scope, and the creator of each custom group or setup on a
     dataset among them or *pools* in that creator's pool (`creator_scope`), sorted."""
+    # Review finding (#3118, each creator pool rewrites the family's whole history)
+    # stands by ruling: a creator pool is the community numbered with the creator's
+    # runs, so a community score changes every pool; STA-254 stores the community once
+    # with creator deltas, before or with STA-155.
     held = set(owners)
     datasets = sorted(
         {*pools, *(owner_id for kind, owner_id in held if kind == "dataset")}
