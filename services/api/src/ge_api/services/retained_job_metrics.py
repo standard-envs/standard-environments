@@ -161,6 +161,9 @@ def summed_cost_source(
     """The one source of the trial costs a job sums; a mix counts as the harness's,
     since only a wholly gateway-metered cost holds a shared-key judge's calls."""
     distinct = set(sources)
+    # Review finding shown invalid: a trial has a source exactly when it has a cost
+    # (ck_trials_cost_measurement_source_shape), so None here means the sum has no cost
+    # either, and the retry ceiling reads a source only beside a cost.
     if not distinct or None in distinct:
         return None
     if len(distinct) == 1:
