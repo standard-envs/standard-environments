@@ -1,4 +1,4 @@
-"""The trial's closing driver, run after the agent exits: the outcome the runner would build from triage's report
+"""The trial's closing driver, run once the agent run ends: the outcome the runner would build from triage's report
 folder goes to the plugin's `after`, and what it returns is printed as JSON."""
 
 from __future__ import annotations
@@ -37,8 +37,8 @@ def unfinished(plugin: Plugin, kind: str) -> tuple[int, str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Build triage's outcome as `run_plugin` does once the first role's agent exited, call `after` and print its
-    return; an exception from `after` ends the process non-zero."""
+    """Build triage's outcome as `run_plugin` does once the first role's agent run ended, call `after` and print
+    its return; an exception from `after` ends the process non-zero."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--settings", type=Path, required=True)
     replay = Replay.read(parser.parse_args(argv).settings)

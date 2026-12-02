@@ -960,24 +960,64 @@ def test_pinned_harbor_muse_code_accepts_a_task_s_mcp_servers() -> None:
     assert MuseCode.capabilities.mcp_servers is True
 
 
-async def test_pinned_harbor_tells_a_collect_hook_the_agent_error() -> None:
-    """A collect hook gets the type of the agent run's recorded error, which the
-    alert-triage closing driver reads to withhold the report (harbor-patches#114)."""
+@pytest.mark.parametrize("failed", [True, False])
+async def test_pinned_harbor_tells_a_collect_hook_the_agent_error(
+    failed: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Single- and multi-step trials hand each hook the agent run's recorded error type,
+    or none, through Harbor's own collect pass, as `closing.py` reads it (#114)."""
+    from functools import partial
     from unittest.mock import AsyncMock, Mock
 
     from harbor.models.task.config import VerifierCollectConfig
     from harbor.models.trial.result import ExceptionInfo
+    from harbor.trial import multi_step
     from harbor.trial.errors import AgentTimeoutError
+    from harbor.trial.multi_step import MultiStepTrial
+    from harbor.trial.single_step import SingleStepTrial
     from harbor.trial.trial import Trial
 
-    run = AsyncMock(return_value=Mock(return_code=0))
-    trial = Mock(agent_environment=Mock(service_exec=run))
-    error = ExceptionInfo.from_exception(AgentTimeoutError("ran past the timeout"))
-    hook = VerifierCollectConfig(command="close", service="main")
-    await Trial._run_collect_hooks(trial, [hook], agent_exception=error)
+    timeout = AgentTimeoutError("ran past the timeout")
+    error = ExceptionInfo.from_exception(timeout) if failed else None
 
-    run.assert_awaited_once()
-    assert run.await_args is not None
-    assert run.await_args.kwargs["env"] == {
-        "HARBOR_AGENT_EXCEPTION": "AgentTimeoutError"
-    }
+    def trial() -> Mock:
+        """A trial whose collect pass is Harbor's own, run on a mocked environment."""
+        run = AsyncMock(return_value=Mock(return_code=0))
+        made = Mock(agent_environment=Mock(service_exec=run))
+        made._are_artifacts_collected = False
+        hook = VerifierCollectConfig(command="close", service="main")
+        made._collect_hooks_for.return_value = [hook]
+        made._artifact_handler = Mock(
+            download_artifacts=AsyncMock(), sidecar_services=Mock(return_value=set())
+        )
+        made._run_collect_hooks = partial(Trial._run_collect_hooks, made)
+        made._collect_artifacts_phased = partial(Trial._collect_artifacts_phased, made)
+        return made
+
+    single = trial()
+    single.result.exception_info = error
+    await SingleStepTrial._collect_artifacts(single)
+
+    multi = trial()
+    step_result = Mock(exception_info=None, agent_skipped=False)
+
+    async def run_agent(*_args: object, **_kwargs: object) -> None:
+        """Record the agent's error on its step, as `_run_step_agent` does."""
+        step_result.exception_info = error
+
+    awaited = ("_prepare_step", "_upload_agent_logs", "_record_container_state")
+    for name in (*awaited, "_run_step_verifier"):
+        setattr(multi, name, AsyncMock())
+    multi._run_step_agent = run_agent
+    multi._collect_step_artifacts = partial(
+        MultiStepTrial._collect_step_artifacts, multi
+    )
+    monkeypatch.setattr(
+        multi_step, "resolve_step_verifier_mode", Mock(return_value=None)
+    )
+    await MultiStepTrial._run_step(multi, Mock(), step_result, index=1, total=1)
+
+    expected = {"HARBOR_AGENT_EXCEPTION": "AgentTimeoutError"} if failed else None
+    for made in (single, multi):
+        made.agent_environment.service_exec.assert_awaited_once()
+        assert made.agent_environment.service_exec.await_args.kwargs["env"] == expected
