@@ -1,0 +1,56 @@
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent9/sta-67-run-failure-trial"
+  at: "2026-12-01T12:00:23.123293Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 7 notes with rg 'failure_trial_id|soleTrialId|RunFailure|DERIVED_RUN_FIELDS' (0 matches) and confirmed the diff only adds optional RunRead.failure_trial_id and threads it through runs.py/runs-client.ts/runs-table.tsx; full note bodies outside those search terms were not re-read."
+  details: "Added RunRead.failure_trial_id and Runs-page verifier log correlation; directly affected run-outcome-classification.md and run-submission.md were updated."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent9/sta-67-run-failure-trial"
+  at: "2026-12-01T12:00:23.123293Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 7 notes with rg 'failure_trial_id|soleTrialId|RunFailure|DERIVED_RUN_FIELDS' (0 matches) and confirmed the diff only adds optional RunRead.failure_trial_id and threads it through runs.py/runs-client.ts/runs-table.tsx; full note bodies outside those search terms were not re-read."
+  details: "Added RunRead.failure_trial_id and Runs-page verifier log correlation; directly affected run-outcome-classification.md and run-submission.md were updated."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/sta-67-run-failure-trial"
+  at: "2026-12-01T12:00:23.123293Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 7 notes with rg 'failure_trial_id|soleTrialId|RunFailure|DERIVED_RUN_FIELDS' (0 matches) and confirmed the diff only adds optional RunRead.failure_trial_id and threads it through runs.py/runs-client.ts/runs-table.tsx; full note bodies outside those search terms were not re-read."
+  details: "Added RunRead.failure_trial_id and Runs-page verifier log correlation; directly affected run-outcome-classification.md and run-submission.md were updated."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent9/sta-67-run-failure-trial"
+  at: "2026-12-01T12:00:23.123293Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 7 notes with rg 'failure_trial_id|soleTrialId|RunFailure|DERIVED_RUN_FIELDS' (0 matches) and confirmed the diff only adds optional RunRead.failure_trial_id and threads it through runs.py/runs-client.ts/runs-table.tsx; full note bodies outside those search terms were not re-read."
+  details: "Added RunRead.failure_trial_id and Runs-page verifier log correlation; directly affected run-outcome-classification.md and run-submission.md were updated."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent9/sta-67-run-failure-trial"
+  at: "2026-12-01T12:00:23.123293Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 7 notes with rg 'failure_trial_id|soleTrialId|RunFailure|DERIVED_RUN_FIELDS' (0 matches) and confirmed the diff only adds optional RunRead.failure_trial_id and threads it through runs.py/runs-client.ts/runs-table.tsx; full note bodies outside those search terms were not re-read."
+  details: "Added RunRead.failure_trial_id and Runs-page verifier log correlation; directly affected run-outcome-classification.md and run-submission.md were updated."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent9/sta-67-run-failure-trial"
+  at: "2026-12-01T12:00:23.123293Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 7 notes with rg 'failure_trial_id|soleTrialId|RunFailure|DERIVED_RUN_FIELDS' (0 matches) and confirmed the diff only adds optional RunRead.failure_trial_id and threads it through runs.py/runs-client.ts/runs-table.tsx; full note bodies outside those search terms were not re-read."
+  details: "Added RunRead.failure_trial_id and Runs-page verifier log correlation; directly affected run-outcome-classification.md and run-submission.md were updated."
+- note: "okf/schemas/agent-roster.md"
+  by: "agent9/sta-67-run-failure-trial"
+  at: "2026-12-01T12:00:23.123293Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 7 notes with rg 'failure_trial_id|soleTrialId|RunFailure|DERIVED_RUN_FIELDS' (0 matches) and confirmed the diff only adds optional RunRead.failure_trial_id and threads it through runs.py/runs-client.ts/runs-table.tsx; full note bodies outside those search terms were not re-read."
+  details: "Added RunRead.failure_trial_id and Runs-page verifier log correlation; directly affected run-outcome-classification.md and run-submission.md were updated."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "agent9/sta-67-run-failure-trial"
+  at: "2026-12-01T12:01:13.673162Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/research/reward-scoring-survey-2026-11-11.md with rg 'failure_trial_id|soleTrialId|RunFailure|DERIVED_RUN_FIELDS' (0 matches) and confirmed run-outcome-classification.md only adds RunRead.failure_trial_id display/backfill behavior, no reward scoring change; full survey body was not re-read."
+  details: "Transitive dependency of run-outcome-classification.md; no reward scoring change."

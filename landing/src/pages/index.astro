@@ -24,6 +24,8 @@ const counts = [
 const devCounts: Record<string, string> = import.meta.env.DEV
   ? { benchmarks: "306", tasks: "183,375", harnesses: "72" }
   : {};
+/** The as-of line shown only during local astro dev; builds ship it empty for the Worker to fill. */
+const devAsOf = import.meta.env.DEV ? "As of Nov 28, 2026" : "";
 ---
 <Base
   title={`${SITE_NAME} · Evaluate and refine agentic workflows`}
@@ -50,6 +52,9 @@ const devCounts: Record<string, string> = import.meta.env.DEV
         <div role="listitem"><strong data-count={key}>{devCounts[key] ?? ""}</strong><span>{label}</span></div>
       ))}
     </div>
+    {/* No in-app guide: docs_seed covers the signed-in app; the counts live in landing/README.md.
+        The dated line is the text STA-169 item 1 asks for, so UI rule 3 allows it. */}
+    <p class="countsAsOf" data-as-of>{devAsOf}</p>
 
     <section id="problem" class="block" aria-labelledby="problem-title">
       <p class="eyebrow">The problem</p>
@@ -74,7 +79,7 @@ const devCounts: Record<string, string> = import.meta.env.DEV
             <h3>Build realistic business environments from your repo, or fork open benchmarks</h3>
             {/* Review (PR 2300, empty benchmarks count span), shown invalid: HTML collapses the adjacent spaces
                 around an empty <span></span> into one normal space ("fork tasks from open benchmarks"), while
-                worker/counts.ts:14 and landing-build.test.mjs:36,42,45 require this empty data-count slot. */}
+                the SLOT regex in worker/counts.ts and landing-build.test.mjs:36,42,45 require this empty data-count slot. */}
             <p>Reproduce your own apps, data, MCP tools, and recorded API replicas in containers synced from your repo with the <code>se</code> CLI, or work with our forward-deployed engineering on complex enterprise workflows. To start in minutes with nothing to write, fork tasks from <span data-count="benchmarks">{devCounts.benchmarks ?? ""}</span> open benchmarks through <b>Benchmark builder</b> on your own model and key. Every evaluation is checked before it counts: an idle agent must score zero, the reference solution must score full marks, and <b>Harbor checks</b> screen for leaked answers, spec gaps, and reward hacking.</p>
             <p class="next"><b>Next</b> Guided environment builder turning traces into skills (<code>trace-to-skill</code>) and skills into runnable environments (<code>skill-to-env</code>).</p>
           </div>

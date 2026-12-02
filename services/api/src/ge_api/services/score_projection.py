@@ -120,7 +120,7 @@ class _DrainLine:
         held = 0.0 if projected_at is None else self.clock() - projected_at
         _drain_line.info(
             "score drain families=%d jobs=%d statements=%d skip_ms=%d "
-            "projection_ms=%d run_lock_ms=%d marks_ms=%d campaign_ms=%d "
+            "projection_ms=%d run_lock_ms=%d marks_ms=%d totals_ms=%d campaign_ms=%d "
             "comparisons_ms=%d total_ms=%d family_lock_ms=%d turn_lock_ms=%d "
             "owner_lock_ms=%d holdings_ms=%d mark_select_ms=%d mark_write_ms=%d "
             "owners=%d setup_rows=%d db_ms=%d projection_to_commit_ms=%d",
@@ -1304,17 +1304,27 @@ class _Tally:
     looped: float | None = None
 
     def marks(self) -> float:
-        """The family loop's time less its projection and run-end reads, up to now when
-        the loop raised; derived, not lapped, so the loop keeps its indentation."""
+        """The loop's time less its projection, run-end reads and totals, to now if it
+        raised; derived, not lapped, so the loop keeps its indentation."""
         if self.looping is None:
             return 0.0
         end = time.monotonic() if self.looped is None else self.looped
-        spent = self.laps.get("projection", 0.0) + self.laps.get("run_lock", 0.0)
+        spent = sum(
+            self.laps.get(step, 0.0) for step in ("projection", "run_lock", "totals")
+        )
         return end - self.looping - spent
 
 
 #: The steps `drain` times, in the order its line logs them.
-DRAIN_STEPS = ("skip", "projection", "run_lock", "marks", "campaign", "comparisons")
+DRAIN_STEPS = (
+    "skip",
+    "projection",
+    "run_lock",
+    "marks",
+    "totals",
+    "campaign",
+    "comparisons",
+)
 
 
 @dataclass
@@ -1428,6 +1438,7 @@ async def _project_and_mark(
     from ge_api.services.analyze_rebuild import note_held_scores, request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
     from ge_api.services.completed_rounds import mark_round_registry
+    from ge_api.services.leaderboard_totals import store_task_totals
 
     rows, jobs = plan.rows, plan.jobs
     with _lap(tally.laps, "projection"):
@@ -1439,6 +1450,7 @@ async def _project_and_mark(
     await mark_round_registry(session, {(org, name)})
     _note_projection(session.sync_session, tally.line)
     owners: list[tuple[str, UUID]] = []
+    held: list[tuple[str, UUID]] = []
     causes: dict[tuple[str, UUID], set[str]] = {}
     # Review (a run end that skips the drain strands a held mark) does not hold: a
     # status change drains, a retry decision asks, a cancel asks at its commit, a
@@ -1451,12 +1463,10 @@ async def _project_and_mark(
         # Review (name a returned fork's parent in the change) does not hold: a board
         # files a fork's trial under the fork's own family (843 of 843 on the
         # 2026-11-10 copy), and those are the cells this recalculates.
-        note_held_scores(
-            session,
-            await mark_family_boards(
-                session, {(org, name)}, SCORE, [(org, name, scored)], jobs=jobs
-            ),
+        held = await mark_family_boards(
+            session, {(org, name)}, SCORE, [(org, name, scored)], jobs=jobs
         )
+        note_held_scores(session, held)
     elif plan.holds or plan.closed:
         # Review (#1830, skip the run-end call when no run closed) does not hold:
         # `ended` is then empty and each kind's `holdings` returns before any read.
@@ -1481,6 +1491,9 @@ async def _project_and_mark(
                 causes.setdefault(owner, set()).add(
                     "run_completion" if plan.closed else "score_data"
                 )
+    # Totals move with every score, held mid-run or not, in the projection's commit.
+    with _lap(tally.laps, "totals"):
+        await store_task_totals(session, (org, name), [*held, *owners])
     # Review (PR 1381), kept: a start that fails after this commit loses the ask until
     # the next event. Production logged none in the 30 days to 2026-11-01, and holding
     # the row until Temporal answers needs a second commit.

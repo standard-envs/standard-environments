@@ -1356,8 +1356,8 @@ async def follow_queued_jobs(
     withdrawing: bool = False,
     adding: bool = False,
 ) -> bool:
-    """Follow queued jobs in savepoints, writing an ask on failure; *extra* campaigns
-    lock FOR UPDATE, others FOR NO KEY UPDATE on recount; *adding* appends (True)."""
+    """Follow queued jobs from shared candidates; failure saves an ask.
+    Lock extra campaigns FOR UPDATE, others FOR NO KEY UPDATE before recount."""
     if not job_ids and not extra and not families:
         return False
     campaigns: set[UUID] = set()

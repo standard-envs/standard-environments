@@ -11,18 +11,23 @@ vi.mock("@/data/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/data/client")>()),
   fetchApiTrial: vi.fn(),
 }));
-vi.mock("@/data/trial-stream", () => ({ fetchTrialFileDownload: vi.fn() }));
+vi.mock("@/data/trial-stream", () => ({
+  fetchTrialFileDownload: vi.fn(),
+  fetchTrialFiles: vi.fn(),
+}));
 vi.mock("@/lib/download", () => ({ saveBlob: vi.fn() }));
 
 beforeEach(() => {
   vi.mocked(client.fetchApiTrial).mockReset();
   vi.mocked(trialStream.fetchTrialFileDownload).mockReset();
+  vi.mocked(trialStream.fetchTrialFiles).mockReset();
   vi.mocked(saveBlob).mockReset();
 });
 
 const TRIAL = "589eafc6-6cfd-4a09-9be4-0d2a4e0c2f11";
 const TRIAL_FOLDER = "sha256-1ba43482fd460a649cb67fb94__k8htxN3";
 
+/** The grader log downloads from the failed trial's own run folder. */
 it("downloads the grader's stored stdout from the failed trial's run folder", async () => {
   const file = {
     filename: "verifier-test-stdout.txt",
@@ -56,7 +61,59 @@ it("downloads the grader's stored stdout from the failed trial's run folder", as
   expect(saveBlob).toHaveBeenCalledWith(file.filename, file.blob);
 });
 
-it("falls back to the failed step's verifier log folder", async () => {
+/** Two step logs cannot be attributed to one failure; the download fails instead. */
+it("refuses to pick between two step verifier logs", async () => {
+  vi.mocked(client.fetchApiTrial).mockResolvedValue({
+    trial_name: TRIAL_FOLDER,
+  } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
+  vi.mocked(trialStream.fetchTrialFileDownload).mockRejectedValue(
+    new Error("404"),
+  );
+  vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
+    /** Serve the step folder; its listing names the verifier log file. */
+    async (_trialId, directory) => ({
+      files: directory.endsWith("/verifier")
+        ? [
+            {
+              path: `${directory}/test-stdout.txt`,
+              mediaType: "text/plain",
+              sizeBytes: 12,
+              modifiedAt: null,
+              previewable: true,
+              downloadable: true,
+            },
+          ]
+        : [],
+      truncated: false,
+      directories:
+        directory === `${TRIAL_FOLDER}/steps`
+          ? [`${TRIAL_FOLDER}/steps/one`, `${TRIAL_FOLDER}/steps/two`]
+          : directory.endsWith("/verifier")
+            ? []
+            : [`${directory}/verifier`],
+    }),
+  );
+  render(
+    <FailureTrace
+      stage="grader"
+      reason="verifier_not_scored"
+      message="the verifier refused"
+      trialId={TRIAL}
+      devUserId="dev-contributor"
+      canReadRunFolder
+    />,
+  );
+
+  await userEvent.click(
+    screen.getByRole("button", { name: "Download verifier log" }),
+  );
+
+  expect(await screen.findByText("Download failed")).toBeVisible();
+  expect(saveBlob).not.toHaveBeenCalled();
+});
+
+/** A step-only log is found from the run folder listing, not guessed from text. */
+it("finds a failed step's verifier log from the folder listing", async () => {
   const file = {
     filename: "verifier-test-stdout.txt",
     blob: new Blob(["step refused"]),
@@ -65,16 +122,41 @@ it("falls back to the failed step's verifier log folder", async () => {
     trial_name: TRIAL_FOLDER,
   } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
   vi.mocked(trialStream.fetchTrialFileDownload).mockImplementation(
+    /** Serve only the step log; the root call fails. */
     async (_trialId, path) => {
-      if (path.includes("/steps/tests/")) return file;
+      if (path.includes("/steps/tests:unit/verifier/test-stdout.txt")) return file;
       throw new Error("404");
     },
+  );
+  vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
+    /** Serve the step folder; its listing names the verifier log file. */
+    async (_trialId, directory) => ({
+      files: directory.endsWith("/verifier")
+        ? [
+            {
+              path: `${directory}/test-stdout.txt`,
+              mediaType: "text/plain",
+              sizeBytes: 12,
+              modifiedAt: null,
+              previewable: true,
+              downloadable: true,
+            },
+          ]
+        : [],
+      truncated: false,
+      directories:
+        directory === `${TRIAL_FOLDER}/steps`
+          ? [`${TRIAL_FOLDER}/steps/tests:unit`]
+          : directory === `${TRIAL_FOLDER}/steps/tests:unit`
+            ? [`${directory}/verifier`]
+            : [],
+    }),
   );
   render(
     <FailureTrace
       stage="grader"
       reason="verifier_not_scored"
-      message="step tests: [verifier] NOT SCORED: the check broke"
+      message="step tests:unit: [verifier] NOT SCORED: the check broke"
       trialId={TRIAL}
       devUserId="dev-contributor"
       canReadRunFolder
@@ -88,12 +170,49 @@ it("falls back to the failed step's verifier log folder", async () => {
   await waitFor(() =>
     expect(trialStream.fetchTrialFileDownload).toHaveBeenLastCalledWith(
       TRIAL,
-      `${TRIAL_FOLDER}/steps/tests/verifier/test-stdout.txt`,
+      `${TRIAL_FOLDER}/steps/tests:unit/verifier/test-stdout.txt`,
     ),
   );
   expect(saveBlob).toHaveBeenCalledWith(file.filename, file.blob);
 });
 
+/** A grader exception keeps its retained verifier log available. */
+it("offers the verifier log for any grader failure with a linked trial", () => {
+  render(
+    <FailureTrace
+      stage="grader"
+      reason="grader_exception"
+      message="RuntimeError: the grader could not prepare its evidence"
+      trialId={TRIAL}
+      devUserId="dev-contributor"
+      canReadRunFolder
+    />,
+  );
+
+  expect(
+    screen.getByRole("button", { name: "Download verifier log" }),
+  ).toBeVisible();
+});
+
+/** An agent failure never offers the verifier log, even with a linked trial. */
+it("withholds the verifier log from an agent failure", () => {
+  render(
+    <FailureTrace
+      stage="agent"
+      reason="runner_transport"
+      message="the runner dropped the stream"
+      trialId={TRIAL}
+      devUserId="dev-contributor"
+      canReadRunFolder
+    />,
+  );
+
+  expect(
+    screen.queryByRole("button", { name: "Download verifier log" }),
+  ).toBeNull();
+});
+
+/** Only a grading-stage refusal claims the reference solution is defective. */
 it("reads a reference refusal as a task defect only at the grader stage", () => {
   const { rerender } = render(
     <FailureTrace
@@ -121,6 +240,7 @@ it("reads a reference refusal as a task defect only at the grader stage", () => 
   expect(screen.getByText("The model provider rate-limited the run.")).toBeVisible();
 });
 
+/** A viewer without the run folder gets no download control. */
 it("offers no verifier log to a viewer without the run folder", () => {
   vi.mocked(client.fetchApiTrial).mockClear();
   render(
@@ -140,6 +260,7 @@ it("offers no verifier log to a viewer without the run folder", () => {
   expect(client.fetchApiTrial).not.toHaveBeenCalled();
 });
 
+/** A stage-and-reason failure keeps its meaning without stored text. */
 it("still explains a failed execution that stored no error text", () => {
   render(
     <FailureTrace

@@ -1,5 +1,6 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryStatus } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
+import { useState } from "react";
 
 import {
   CampaignDuplicateError,
@@ -19,6 +20,8 @@ export const campaignKeys = {
   list: (userId: string, offset: number) => ["campaigns", userId, "list", offset] as const,
   /** One campaign and every read under it. */
   detail: (userId: string, campaignId: string) => ["campaigns", userId, campaignId] as const,
+  /** Fresh detail reads started by a replica revocation. */
+  authorization: (userId: string, campaignId: string) => [...campaignKeys.detail(userId, campaignId), "reauthorize"] as const,
   /** A campaign's stored tiles. */
   tasks: (userId: string, campaignId: string) => ["campaigns", userId, campaignId, "tasks"] as const,
   /** The run groups a campaign's ladder ranks against. */
@@ -34,9 +37,10 @@ export function useCampaigns(userId: string, offset: number) {
 }
 
 /** One campaign with this viewer's own fields, which the replica never carries. */
-export function useCampaign(userId: string, campaignId: string) {
+export function useCampaign(userId: string, campaignId: string, revokedAt?: number) {
+  const detail = campaignKeys.detail(userId, campaignId);
   return useQuery({
-    queryKey: campaignKeys.detail(userId, campaignId),
+    queryKey: revokedAt === undefined ? detail : [...campaignKeys.authorization(userId, campaignId), revokedAt],
     queryFn: ({ signal }) => fetchCampaign(campaignId, signal),
   });
 }
@@ -50,13 +54,29 @@ export function useCampaignTasks(userId: string, campaignId: string, enabled: bo
   });
 }
 
-/** The shared comparison when the replica cannot serve it. */
-export function useCampaignComparison(userId: string, campaignId: string, status: Campaign["status"] | undefined, enabled: boolean) {
-  return useQuery({
-    queryKey: [...campaignKeys.comparison(userId, campaignId), status],
+/** Read shared standings, with a separate cache entry after a revocation. */
+export function useCampaignComparison(
+  userId: string, campaignId: string, status: Campaign["status"] | undefined,
+  { canRead, fallbackNeeded, revokedAt }: { canRead: boolean; fallbackNeeded: boolean; revokedAt?: number },
+) {
+  const key = [...campaignKeys.comparison(userId, campaignId), status];
+  // Status changes refresh a REST fallback without opening a new revocation scope.
+  const [confirmation, setConfirmation] = useState<{ userId: string; campaignId: string; revokedAt: number }>();
+  const confirmed = confirmation?.userId === userId && confirmation.campaignId === campaignId && confirmation.revokedAt === revokedAt;
+  /** A returning replica waits for its scoped REST comparison to succeed. */
+  const needsRest = (status: QueryStatus) => fallbackNeeded ||
+    (revokedAt !== undefined && status !== "success" && (!confirmed || status === "error"));
+  const comparison = useQuery({
+    queryKey: revokedAt === undefined ? key : [...key, revokedAt],
     queryFn: ({ signal }) => fetchCampaignComparison(campaignId, signal),
-    enabled: enabled && status !== undefined,
+    enabled: (query) => canRead && status !== undefined && needsRest(query.state.status),
   });
+  if (revokedAt !== undefined && comparison.isSuccess && !confirmed) {
+    setConfirmation({ userId, campaignId, revokedAt });
+  } else if (confirmed && comparison.isError) {
+    setConfirmation(undefined);
+  }
+  return { comparison, usesRest: needsRest(comparison.status) };
 }
 
 /** Start a campaign's range and land on its board: a duplicate lands on the live one, and

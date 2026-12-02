@@ -236,6 +236,8 @@ const runWireSchema = z.object({
   last_error: z.string().nullable().default(null),
   failure_stage: z.enum(["agent", "grader"]).nullable().default(null),
   failure_reason: z.string().nullable().default(null),
+  // Omitted only on pre-backfill rows; explicit null means no safe correlated trial.
+  failure_trial_id: z.string().uuid().nullable().optional(),
   failure_retryable: z.boolean().nullable().default(null),
   can_retry_agent: z.boolean().optional(),
   retry_of_job_id: z.string().uuid().nullable().default(null),
@@ -334,6 +336,7 @@ export interface Run {
   readonly lastError: string | null;
   readonly failureStage: "agent" | "grader" | null;
   readonly failureReason: string | null;
+  readonly failureTrialId?: string | null;
   readonly failureRetryable: boolean | null;
   readonly canRetryAgent?: boolean;
   readonly retryOfJobId: string | null;
@@ -602,6 +605,7 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     lastError: wire.last_error,
     failureStage: wire.failure_stage,
     failureReason: wire.failure_reason,
+    failureTrialId: wire.failure_trial_id,
     failureRetryable: wire.failure_retryable,
     canRetryAgent: wire.can_retry_agent,
     retryOfJobId: wire.retry_of_job_id,

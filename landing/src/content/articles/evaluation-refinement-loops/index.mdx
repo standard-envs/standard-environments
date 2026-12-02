@@ -65,7 +65,10 @@ import diagramLoop from "./diagram-se-toml-loop.png";
   The terms these use are explained just below the four parts. To try it yourself, start at [Reproduce it](#reproduce-it).
 </Aside>
 
-Standard Environments (SE) is the application I have been building to evaluate and refine AI agents and workflows for specific outcomes, whether they support a business process or an individual's work. That includes agents for coding, research, computer use, conversation and other knowledge-work tasks. SE ships 258 open-source benchmarks across 12 domains, including software, cybersecurity, finance, law and medicine. It answers whether a change of model, prompt or harness made an agent better or worse, and what the change costs.
+{/* The 258 is the benchmark count at the start of 2026-10-30 UTC, the publish day; the date and the homepage
+   link are STA-169 item 1 and its ruling, so neither is an unrequested note on a figure (UI rule 3). */}
+
+Standard Environments (SE) is the application I have been building to evaluate and refine AI agents and workflows for specific outcomes, whether they support a business process or an individual's work. That includes agents for coding, research, computer use, conversation and other knowledge-work tasks. SE shipped 258 open-source benchmarks as of Oct 30, 2026, across 12 domains including software, cybersecurity, finance, law and medicine. It answers whether a change of model, prompt or harness made an agent better or worse, and what the change costs. The <a class="button" href="/">homepage</a> shows the current benchmark count.
 
 Building SE quickly meant reviewing every change for code and security regressions. Paid review bots helped, but their subscriptions include only a handful of reviews, and usage-based overflow gets expensive. After I hit my monthly cap, I built a code-review pipeline for the platform.
 
@@ -793,7 +796,7 @@ The rest of Opus's report is five habits for the reviewers. Each recurred on at 
 
 The habits belong in the seven specialist skills, the files `se.toml` lists as the benchmark's prompts. The app offers two ways to make the edit.
 
-**With Task QA.** Open Task QA on the benchmark and attach the Opus report as evidence, with the run group it read. Choose Refine skills, tick the seven specialist skills, and give the five habits as the objective. Task QA prepares a proposal: a diff for each file it changes, written by the `trace-to-skill` plugin from the report and the runs behind it. Open each diff, write your review, and Apply to Prompts saves the candidates as drafts.
+**With Task QA.** Open Task QA on the benchmark and attach the Opus report as evidence, with the run group it read. Choose Refine skills, tick the seven specialist skills, and give the five habits as the objective. Task QA prepares a proposal: a diff for each file it changes, written by the `skill-refinement` plugin from the report and the runs behind it. Open each diff, write your review, and Apply to Prompts saves the candidates as drafts.
 
 **By hand in Prompts.** Open the benchmark's Prompts tab, edit the seven skill files, and save. The edits stay on the platform until you open a pull request.
 

@@ -34,7 +34,7 @@ import time
 from argparse import Namespace
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from contextlib import asynccontextmanager, contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -1368,6 +1368,106 @@ def _reset_settings_cache() -> Iterator[None]:
     yield
     get_api_settings.cache_clear()
     get_settings.cache_clear()
+
+
+#: `shutil.which` as first imported, so a test that stubs it cannot break the guard.
+_which = shutil.which
+#: The audit events that start a program, each carrying its path, argv and env.
+_SPAWNS = frozenset({"subprocess.Popen", "os.posix_spawn", "os.exec"})
+
+
+class RealCredentialRead(AssertionError):
+    """Raised when a test reaches a real credentials file or the real `security`, before
+    the file opens or the process starts, so nothing is read (STA-141)."""
+
+
+# Review (code quality), shown invalid: the guard stays in this shared fixture module,
+# beside `recorded_disk_writes`, the other audit hook both suites import from here.
+@dataclass
+class CredentialGuard:
+    """What the credentials guard refuses while a test runs, and what it refused."""
+
+    #: The folders the credentials import reads, each ending in a separator.
+    dirs: tuple[str, ...]
+    #: The resolved `security` the import runs to read the login keychain, if any.
+    security: str | None
+    armed: bool = False
+    refused: list[str] = field(default_factory=list)
+
+    def take(self) -> list[str]:
+        """Return what was refused since the last call and empty the list."""
+        refused, self.refused = self.refused, []
+        return refused
+
+    def audit(self, event: str, args: tuple[Any, ...]) -> None:
+        """Audit hook: while armed, refuse opening a file whose path names or resolves
+        under `dirs`, or starting the `security` named by `self.security`."""
+        if not self.armed:
+            return
+        if event == "open" and not isinstance(args[0], int):
+            reached = os.path.abspath(os.fsdecode(args[0]))
+            paths = (reached, os.path.realpath(reached))
+            if not any((path + os.sep).startswith(self.dirs) for path in paths):
+                return
+        elif event in _SPAWNS and self.security is not None:
+            # Review (STA-141), shown invalid: a shell or `os.system` runs `security`
+            # in a child process this hook never sees, and refusing every command
+            # naming it would also refuse `grep security`; the import passes an argv.
+            executable, argv, env = args[:2] + args[-1:]
+            whole = isinstance(argv, str | bytes | os.PathLike)
+            program = os.fsdecode(executable or (argv if whole else argv[0]))
+            found: str | None = program
+            if os.sep not in program:
+                # Found as the spawn finds it: Popen on the child's PATH or the default
+                # path, posix_spawnp on this process's own PATH.
+                child = env if event == "subprocess.Popen" else None
+                found = _which(program, path=os.pathsep.join(os.get_exec_path(child)))
+            if found is None or os.path.realpath(found) != self.security:
+                return
+            reached = self.security
+        else:
+            return
+        self.refused.append(reached)
+        raise RealCredentialRead(f"a test reached a real credential source: {reached}")
+
+
+def _credential_guard() -> CredentialGuard:
+    """The guard over the folders (as named and resolved) and keychain the credentials
+    import reads, built at import, before any test patches the import's paths."""
+    from ge_api.services import credential_import as reads
+
+    # Review (STA-141), shown invalid: whole folders are guarded on purpose, as no test
+    # should read a real home's Claude or Codex files; they come from the import's own
+    # `Path.home()`, so a run under another HOME points both at that HOME.
+    files = (reads.CLAUDE_CREDENTIALS_FILE, reads.CODEX_AUTH_FILE, reads.CODEX_KEY_FILE)
+    named = [str(path.parent) for path in files]
+    folders = dict.fromkeys(named + [os.path.realpath(folder) for folder in named])
+    security = _which("security")
+    return CredentialGuard(
+        dirs=tuple(f"{folder}{os.sep}" for folder in folders),
+        security=None if security is None else os.path.realpath(security),
+    )
+
+
+#: One audit hook per process; the fixture below only arms it and reads its refusals.
+CREDENTIAL_GUARD = _credential_guard()
+sys.addaudithook(CREDENTIAL_GUARD.audit)
+
+
+@pytest.fixture(autouse=True)
+def credential_guard() -> Iterator[CredentialGuard]:
+    """Fail a test that opens a real credentials file or runs the real `security`, even
+    when the code under test swallows the refusal (STA-141: a test printed a token)."""
+    CREDENTIAL_GUARD.refused.clear()
+    CREDENTIAL_GUARD.armed = True
+    try:
+        yield CREDENTIAL_GUARD
+    finally:
+        CREDENTIAL_GUARD.armed = False
+    if refused := CREDENTIAL_GUARD.take():
+        pytest.fail(
+            f"a test reached a real credential source: {refused}", pytrace=False
+        )
 
 
 async def seed_cli_listing(

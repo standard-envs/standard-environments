@@ -600,24 +600,6 @@ async def test_dataset_model_board_is_not_granted_over_a_task_the_reader_cannot_
     assert await zero_readable_boards(session, stranger, board) == set()
 
 
-async def test_a_setup_whose_build_stores_no_page_reads_live_and_stays_unmarked(
-    session, users
-):
-    """A rebuild that stores nothing (here the benchmark owner left) is not marked
-    again by the next read, so reads do not write a mark and rebuild it each time."""
-    _, context = await _setup(session, "benchmark")
-    (await session.get(User, OWNER)).is_active = False
-    await build_setup(session, context.row)
-    await session.flush()
-    assert await stored_setup(session, context.row) is None
-    assert not context.row.dirty and context.row.computed_at is not None
-    assert (await groups.model_group_page(session, context)).total == 2
-    await session.flush()
-    await session.refresh(context.row)
-    assert not context.row.dirty
-    assert await stored_setup(session, context.row) is None
-
-
 @pytest.mark.parametrize(
     ("audience", "table"),
     [("benchmark", AnalyzeModelStats), ("public", AnalyzeDatasetModelStats)],

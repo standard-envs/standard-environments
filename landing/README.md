@@ -13,6 +13,9 @@ The landing's three counts (open benchmarks, tasks you can fork, harnesses) are 
 build. `index.astro` ships the strip hidden with empty `data-count` slots. On every request
 for `/`, the Worker reads the `site-counts` key from its `COUNTS` KV binding (namespace
 `ge-landing-counts`) and writes the numbers in (`worker/counts.ts`); it never calls the app.
+It also writes the stored `updated_at`, the UTC day a count last moved, as "As of Nov 28, 2026"
+into the empty `data-as-of` line under the strip, and leaves that line empty when the value has
+no usable date.
 The API writes that key. A change to a publication, a membership or a task's `benchmark`
 visibility sends a Postgres notification; the API recounts its `site_counts` row once per
 burst and pushes the row to KV when a count moved, and once at each start, when it also

@@ -202,17 +202,6 @@ async def test_shared_viewer_reads_the_stored_page_only_when_nothing_is_hidden(
     assert _body(partial) != _body(full)
 
 
-async def test_a_revision_or_a_missing_page_reads_live(client, session, users):
-    """A named revision and a row stored before pages are answered by the live read."""
-    benchmark, group_id, _runs = await _saved(client, session)
-    await session.execute(sa.update(AnalyzeGroupStats).values(page=sa.null()))
-    with statement_log(session) as statements:
-        response = await _read(client, benchmark, group_id=group_id)
-    assert response.status_code == 200, response.text
-    assert [s for s in statements if EVIDENCE in s]
-    assert response.json()["computed_at"] is None
-
-
 async def test_a_freshly_saved_group_answers_building_until_its_pass_runs(
     client, session, users
 ):
@@ -244,26 +233,6 @@ async def test_a_freshly_saved_group_answers_building_until_its_pass_runs(
     built = (await _read(client, benchmark, group_id=group_id)).json()
     assert built["building"] is False
     assert built["computed_at"] is not None
-
-
-async def test_a_group_its_rebuild_left_no_row_reads_live_and_asks_nothing(
-    client, session, users
-):
-    """A group with no row at all reads live and asks for no rebuild, never Building: an
-    available group is answered, an unavailable one gets its actionable 404."""
-    from ge_api.services.analyze_rebuild import REBUILD_KEY
-
-    benchmark, group_id, _runs = await _saved(client, session)
-    await session.execute(
-        sa.delete(AnalyzeGroupStats).where(AnalyzeGroupStats.group_id == group_id)
-    )
-    session.sync_session.info.pop(REBUILD_KEY, None)
-    with statement_log(session) as statements:
-        response = await _read(client, benchmark, group_id=group_id)
-    assert response.status_code == 200, response.text
-    assert [s for s in statements if EVIDENCE in s]
-    assert response.json()["building"] is False
-    assert not session.sync_session.info.get(REBUILD_KEY)
 
 
 async def _unavailable(client, session, **overrides):
@@ -970,21 +939,20 @@ async def test_changed_coverage_does_not_reuse_authorization(
                     )
                 )
                 await store_evidence(writer, board, new_parts)
-            assert (
-                await answer_from_store(
-                    reader,
-                    old,
-                    True,
-                    model,
-                    ("benchmark", owner_id),
-                    (False, False),
-                    sort=[],
-                    offset=0,
-                    limit=50,
-                    table=table,
-                )
-                is None
+            moved = await answer_from_store(
+                reader,
+                old,
+                True,
+                model,
+                ("benchmark", owner_id),
+                (False, False),
+                sort=[],
+                offset=0,
+                limit=50,
+                table=table,
             )
+            # STA-125: Building, serving none of the coverage it never authorized.
+            assert moved is not None and moved.building and moved.items == []
 
 
 @pytest.mark.parametrize("score", [0.0, 0.5])

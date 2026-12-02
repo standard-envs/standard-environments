@@ -282,7 +282,7 @@ async def install_candidate(session, storage, row_id):
     analysis = Analysis(
         analysis_id=uuid4(),
         target_kind="refinement",
-        producer="trace-to-skill@0.1.0",
+        producer="skill-refinement@0.1.0",
         file_count=1,
         unpacked_bytes=len(payload),
         public_inputs=False,
@@ -632,7 +632,7 @@ async def test_induction_admission_checks_baseline_but_reuses_queued_execution(
     }
     await session.commit()
     saved = await client.put(
-        "/settings/plugins/trace-to-skill",
+        "/settings/plugins/skill-refinement",
         headers=as_user(ADMIN),
         json={
             "launch": "admins",
@@ -689,7 +689,7 @@ async def test_launch_uses_shared_plugin_settings_and_reuses_execution(
     stored = await session.get(SkillRefinement, UUID(record["refinement_id"]))
     conversation = await session.get(TaskQaSession, stored.session_id)
     saved = await client.put(
-        "/settings/plugins/trace-to-skill",
+        "/settings/plugins/skill-refinement",
         headers=as_user(ADMIN),
         json={
             "launch": "admins",
@@ -708,7 +708,8 @@ async def test_launch_uses_shared_plugin_settings_and_reuses_execution(
     target = await staging_target(session, analysis)
     assert str(target.spec.refinement_id) == record["refinement_id"]
     assert (
-        analysis.producer == f"trace-to-skill@{load_plugin('trace-to-skill').version}"
+        analysis.producer
+        == f"skill-refinement@{load_plugin('skill-refinement').version}"
     )
     assert not analysis.public_inputs
     analysis.status = terminal
@@ -771,7 +772,7 @@ async def test_staged_inputs_include_complete_baseline(
     original = await read_manifest(bundle_storage, baseline.manifest_digest)
     assert any(e.directory for e in original)
     assert any(e.path.startswith("analyze-runs/scripts/") for e in original)
-    found = plugin("trace-to-skill", plugins_root())
+    found = plugin("skill-refinement", plugins_root())
     overlay_id = None
     if override:
         reference = await publish_skill(found, bundle_storage)
@@ -807,7 +808,7 @@ async def test_staged_inputs_include_complete_baseline(
     by_path = {entry.path: entry for entry in staged}
     assert len(by_path) == len(staged)
     for entry in original:
-        retained = by_path[f"trace-to-skill/inputs/baseline/{entry.path}"]
+        retained = by_path[f"skill-refinement/inputs/baseline/{entry.path}"]
         assert (retained.digest, retained.size, retained.mode, retained.directory) == (
             entry.digest,
             entry.size,
@@ -2338,7 +2339,7 @@ async def test_analysis_inputs_retain_executed_bundle_separately_from_baseline(
     assert len({e.path for e in entries}) == len(entries)
     instructions = (
         service.plugins_root()
-        / "trace-to-skill/src/plugin/skills/trace-to-skill/SKILL.md"
+        / "skill-refinement/src/plugin/skills/skill-refinement/SKILL.md"
     ).read_text()
     assert ("inputs/" + receipt_entry.path).replace(
         str(analysis.analysis_id), "<analysis_id>"
@@ -2400,7 +2401,7 @@ async def test_refinement_diagnostics_enforce_private_source_access(
     row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
     analysis = await session.get(Analysis, row.analysis_id)
     analysis.agent = "codex"
-    plugin_name = "trace-to-skill"
+    plugin_name = "skill-refinement"
     if private_kind.endswith("overlay"):
         await service.collect_candidate(
             session, bundle_storage, Principal(user_id=ADMIN, role=Role.ADMIN), row
@@ -2475,7 +2476,7 @@ async def test_diagnostics_limit_counts_authorized_rows(client, session, users):
     readable = Analysis(
         analysis_id=uuid4(),
         target_kind="jobs",
-        producer="trace-to-skill@0.1.0",
+        producer="skill-refinement@0.1.0",
         submitted_by=ADMIN,
         status="failed",
         agent="codex",
@@ -2488,7 +2489,7 @@ async def test_diagnostics_limit_counts_authorized_rows(client, session, users):
             Analysis(
                 analysis_id=uuid4(),
                 target_kind="refinement",
-                producer="trace-to-skill@0.1.0",
+                producer="skill-refinement@0.1.0",
                 submitted_by=ADMIN,
                 status="failed",
                 agent="codex",
@@ -2500,7 +2501,7 @@ async def test_diagnostics_limit_counts_authorized_rows(client, session, users):
     )
     await session.commit()
     response = await client.get(
-        "/settings/plugins/trace-to-skill/runs?limit=1", headers=as_user(ADMIN)
+        "/settings/plugins/skill-refinement/runs?limit=1", headers=as_user(ADMIN)
     )
     assert response.status_code == 200, response.text
     assert [item["analysis_id"] for item in response.json()] == [
@@ -3025,7 +3026,7 @@ async def test_evaluation_admission_serializes_with_rejection(
         """Replace only provider queueing after the real admission route's guards."""
         analysis = Analysis(
             target_kind="refinement",
-            producer="trace-to-skill@0.1.0",
+            producer="skill-refinement@0.1.0",
             status="queued",
             public_inputs=False,
             owner_only=True,

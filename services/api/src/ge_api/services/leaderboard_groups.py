@@ -75,6 +75,12 @@ from ge_api.services.visibility import (
 from ge_core.ports.identity import Principal
 
 LEGACY_GROUP_ID = UUID(int=0)
+#: Why a saved group has no page: its build and the stored read both refuse it.
+GROUP_UNAVAILABLE = (
+    "saved tasks or runs are unavailable; edit the group to choose evidence"
+)
+#: A partition id the group no longer has: its build and the stored read refuse it.
+UNKNOWN_PARTITION = "unknown comparison partition; reload group settings"
 
 
 TaskVersionVector = dict[str, list[tuple[int, str]]]
@@ -1195,9 +1201,7 @@ async def group_page(
     if group_unavailable(
         group, chosen_families, visible_families, {r[0].group_id for r in runs}
     ):
-        raise BenchmarkRevisionNotFound(
-            "saved tasks or runs are unavailable; edit the group to choose evidence"
-        )
+        raise BenchmarkRevisionNotFound(GROUP_UNAVAILABLE)
     aliases = _visible_aliases(chosen_families, source.visible_tasks, chosen)
     # In saved order, for custom and dataset groups alike, so the keys, a round's
     # missing tasks and each row's evidence come out in the same order on every build.
@@ -1257,9 +1261,7 @@ async def group_page(
     )
     selected = partition_id or (options[0].partition_id if options else None)
     if partition_id and partition_id not in {o.partition_id for o in options}:
-        raise BenchmarkRevisionNotFound(
-            "unknown comparison partition; reload group settings"
-        )
+        raise BenchmarkRevisionNotFound(UNKNOWN_PARTITION)
     config = filtered.c.config
     samples = (
         sa.select(

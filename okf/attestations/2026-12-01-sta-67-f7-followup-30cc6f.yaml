@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-submission.md"
+  by: "agent8/sta-67-f7-followup"
+  at: "2026-12-01T23:22:12.597292Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched run-submission.md for failure_trial_id and CALCULATION_VERSION. Read the failure-trial sentence and the version-5 trial_outcomes sentence against run_list_rows.CALCULATION_VERSION and the stored-row path. The rest of the note was not read."
+  details: "Run-list calculation version 6 refills stored rows after the whitespace clip."

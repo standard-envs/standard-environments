@@ -133,6 +133,18 @@ describe("runQueryString", () => {
 });
 
 describe("fetchRuns", () => {
+  /** A matched failure trial id survives the wire-to-camel mapping. */
+  it("maps a matched failure trial id", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      page([runWire({ failure_trial_id: TRIAL_ID })]),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await fetchRuns({ status: "failed" });
+
+    expect(result?.items[0]?.failureTrialId).toBe(TRIAL_ID);
+  });
+
   it("maps the wire row to camel case", async () => {
     const fetchMock = vi.fn().mockResolvedValue(page([runWire()]));
     vi.stubGlobal("fetch", fetchMock);
@@ -162,7 +174,16 @@ describe("fetchRuns", () => {
       lastError: null,
       failureStage: null,
       failureReason: null,
+      failureTrialId: undefined,
       failureRetryable: null,
+      canRetryAgent: undefined,
+      continuation: undefined,
+      modelLoadSettings: undefined,
+      modelParallelSlots: undefined,
+      modelQuantization: undefined,
+      modelReasoning: undefined,
+      modelSampling: undefined,
+      skillOverlay: undefined,
       retryOfJobId: null,
       retryOfTrialId: null,
       replacedByJobId: null,
@@ -189,6 +210,53 @@ describe("fetchRuns", () => {
     })])));
     const result = await fetchRuns();
     expect(result?.items[0]?.humanPreference).toEqual({ role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1, leading: true });
+  });
+
+  /** Verifies failure_trial_id preserves UUID, explicit null, and omitted states. */
+  it("maps failure_trial_id on REST and Zero stored rows (STA-67)", async () => {
+    const failedTrialId = "44444444-4444-4444-8444-444444444444";
+    const wire = runWire({
+      status: "failed",
+      last_error: "RewardFileNotFoundError: missing reward.txt",
+      failure_stage: "grader",
+      failure_reason: "verifier_not_scored",
+      failure_retryable: false,
+      failure_trial_id: failedTrialId,
+      trial_ids: [TRIAL_ID, failedTrialId],
+    });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([wire])));
+    const result = await fetchRuns();
+    expect(result?.items[0]?.failureTrialId).toBe(failedTrialId);
+
+    const zeroRun = runFromZeroRow({
+      jobId: JOB_ID,
+      submittedAt: Date.parse("2026-08-27T02:15:00Z"),
+      statusRank: 3,
+      hasReward: false,
+      bestReward: null,
+      row: wire,
+    });
+    expect(zeroRun.failureTrialId).toBe(failedTrialId);
+
+    const nullZero = runFromZeroRow({
+      jobId: JOB_ID,
+      submittedAt: Date.parse("2026-08-27T02:15:00Z"),
+      statusRank: 3,
+      hasReward: false,
+      bestReward: null,
+      row: runWire({ failure_trial_id: null }),
+    });
+    expect(nullZero.failureTrialId).toBeNull();
+
+    const omittedZero = runFromZeroRow({
+      jobId: JOB_ID,
+      submittedAt: Date.parse("2026-08-27T02:15:00Z"),
+      statusRank: 3,
+      hasReward: false,
+      bestReward: null,
+      row: runWire(),
+    });
+    expect(omittedZero.failureTrialId).toBeUndefined();
   });
 
   it("maps each populated trial score including zero and unknown", async () => {

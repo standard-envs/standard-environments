@@ -516,7 +516,7 @@ async def test_a_launch_reads_the_secret_an_edit_replaced_after_its_first_transa
 
 async def test_refinement_launch_renders_execution_identity(sessions, store, tmp_path):
     """The refinement manifest receives the execution ID through the launch order."""
-    found = plugin("trace-to-skill", Path(__file__).parents[3] / "packages/plugins")
+    found = plugin("skill-refinement", Path(__file__).parents[3] / "packages/plugins")
     analysis_id = await _seed(sessions, store)
     async with sessions() as session, session.begin():
         analysis = await session.get(Analysis, analysis_id)
@@ -536,7 +536,7 @@ async def test_refinement_launch_renders_execution_identity(sessions, store, tmp
     jobs, secrets = FakeJobs(), FakeSecrets()
     activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
     await activities.launch(
-        str(analysis_id), "cas:sha256:" + "b" * 64 + "/trace-to-skill"
+        str(analysis_id), "cas:sha256:" + "b" * 64 + "/skill-refinement"
     )
     ((env, _),) = jobs.runs
     order = PluginOrder.model_validate_json(env[ORDER_ENV])

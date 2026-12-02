@@ -574,6 +574,7 @@ async def serve(settings: WorkerSettings) -> None:
         await dispose_engine()
         raise
 
+    from ge_api.services.behind_fork_state import behind_fork_asks
     from ge_api.services.board_keys import page_key_asks
     from ge_api.services.campaign_expiry import campaign_expiries
     from ge_api.services.campaign_follow_asks import campaign_follows
@@ -640,6 +641,11 @@ async def serve(settings: WorkerSettings) -> None:
             )
             page_keys = (
                 asyncio.create_task(page_key_asks(sessionmaker, stop))
+                if "control" in queues
+                else None
+            )
+            behind_forks = (
+                asyncio.create_task(behind_fork_asks(sessionmaker, stop))
                 if "control" in queues
                 else None
             )
@@ -815,6 +821,7 @@ async def serve(settings: WorkerSettings) -> None:
                     ("campaign follow", follows),
                     ("comparison ask", measures),
                     ("page key ask", page_keys),
+                    ("behind fork ask", behind_forks),
                     ("campaign expiry", expiries),
                     ("compute usage", usage),
                     ("run list rows", run_rows),

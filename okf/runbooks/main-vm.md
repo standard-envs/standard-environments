@@ -292,7 +292,7 @@ re-mints every client.
   to sign in. That secret and the API's `GE_API_BLOG_DRAFT_SIGNING_SECRET` hold one value, and
   until both are set drafts answer 503 and comments cannot be posted ("Drafts" in `landing/README.md`). Draft
   reviews and the public comments on published posts make the Worker call the app; the landing's counts
-  do not (the Worker reads them from KV, which the API writes: "Counts" in `landing/README.md`). Reviewer pages and
+  do not (the Worker reads them, with the date they last moved, from KV, which the API writes: "Counts" in `landing/README.md`). Reviewer pages and
   saves, the author's review panel and every comment section reach
   `APP_ORIGIN/api/blog/*`, which is `dev.standardenvs.com` through this tunnel. That web
   route is outside the AuthKit sign-in and forwards only the API's `/blog/review*`,
@@ -303,10 +303,11 @@ re-mints every client.
   Public comments have request-size, posting-rate and
   thread-capacity limits; public and moderation reads page through retained comments
   (limits, legacy compatibility and exceptional oversized rows: "Comments" in `landing/README.md`). While the tunnel or
-  the VM is down, the landing page keeps the last counts the API stored, reviewer pages and the panel
+  the VM is down, the landing page keeps the last counts and "As of" date the API stored, reviewer pages and the panel
   answer 503 and comment sections say comments are unavailable. A draft already unlocked by its `ge_drafts` cookie still opens ("Review
   rounds" and "Comments" in `landing/README.md`). The evaluation/refinement loops article is
-  published at `/blog/evaluation-refinement-loops/`; its draft route no longer serves the post.
+  published at `/blog/evaluation-refinement-loops/`; its draft route no longer serves the post. The
+  article dates its 258-benchmark figure (Oct 30, 2026) and links the homepage for the current count.
   Article and chart-data edits reach the public page or live draft, according to the post's
   status, in the next landing deploy. When a draft is shared, the Worker sends that
   build to the app, which stores it as a numbered version in the database. A reviewer's page and

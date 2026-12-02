@@ -1,0 +1,42 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/rename-skill-refinement-plugin"
+  at: "2026-12-01T21:02:37.651373Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a source it depends on changed in a plugin rename (trace-to-skill to skill-refinement). Searched each note for trace-to-skill, skill-refinement and packages/plugins/: no mention of this plugin; the plugin-path hits in main-vm.md and benchmark-builder.md name other plugins. The notes were not otherwise re-read."
+  details: "Plugin folder, manifest name and producer strings renamed; no behaviour these notes describe changed."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/rename-skill-refinement-plugin"
+  at: "2026-12-01T21:02:37.651373Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a source it depends on changed in a plugin rename (trace-to-skill to skill-refinement). Searched each note for trace-to-skill, skill-refinement and packages/plugins/: no mention of this plugin; the plugin-path hits in main-vm.md and benchmark-builder.md name other plugins. The notes were not otherwise re-read."
+  details: "Plugin folder, manifest name and producer strings renamed; no behaviour these notes describe changed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/rename-skill-refinement-plugin"
+  at: "2026-12-01T21:02:37.651373Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a source it depends on changed in a plugin rename (trace-to-skill to skill-refinement). Searched each note for trace-to-skill, skill-refinement and packages/plugins/: no mention of this plugin; the plugin-path hits in main-vm.md and benchmark-builder.md name other plugins. The notes were not otherwise re-read."
+  details: "Plugin folder, manifest name and producer strings renamed; no behaviour these notes describe changed."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/rename-skill-refinement-plugin"
+  at: "2026-12-01T21:02:37.651373Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a source it depends on changed in a plugin rename (trace-to-skill to skill-refinement). Searched each note for trace-to-skill, skill-refinement and packages/plugins/: no mention of this plugin; the plugin-path hits in main-vm.md and benchmark-builder.md name other plugins. The notes were not otherwise re-read."
+  details: "Plugin folder, manifest name and producer strings renamed; no behaviour these notes describe changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/rename-skill-refinement-plugin"
+  at: "2026-12-01T21:02:37.651373Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a source it depends on changed in a plugin rename (trace-to-skill to skill-refinement). Searched each note for trace-to-skill, skill-refinement and packages/plugins/: no mention of this plugin; the plugin-path hits in main-vm.md and benchmark-builder.md name other plugins. The notes were not otherwise re-read."
+  details: "Plugin folder, manifest name and producer strings renamed; no behaviour these notes describe changed."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/rename-skill-refinement-plugin"
+  at: "2026-12-01T21:02:37.651373Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a source it depends on changed in a plugin rename (trace-to-skill to skill-refinement). Searched each note for trace-to-skill, skill-refinement and packages/plugins/: no mention of this plugin; the plugin-path hits in main-vm.md and benchmark-builder.md name other plugins. The notes were not otherwise re-read."
+  details: "Plugin folder, manifest name and producer strings renamed; no behaviour these notes describe changed."

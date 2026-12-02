@@ -186,3 +186,28 @@ class CustomBenchmarkUnapprovedCount(Base):
     benchmark_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
     key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     task_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+
+
+class CustomBenchmarkBehindForks(Base):
+    """Stored owner-only flag telling Zero whether a member fork can update."""
+
+    __tablename__ = "custom_benchmark_behind_forks"
+
+    # No foreign key on custom_benchmarks: trigger and worker writes avoid FOR KEY SHARE
+    # locks on custom_benchmarks; an AFTER DELETE trigger prunes orphan rows.
+    benchmark_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    owner_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    has_updates: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, default=False, server_default=sa.false()
+    )
+
+
+class BehindForkAsk(Base):
+    """Queued benchmark whose stored behind-forks flag needs recomputation."""
+
+    __tablename__ = "behind_fork_asks"
+
+    ask_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    benchmark_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)

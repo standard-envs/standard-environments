@@ -45,8 +45,9 @@ test('custom benchmark header tables replicate approved columns and keep private
   assert.deepEqual(columns('custom_benchmark_keys'), ['benchmark_id', 'key']);
   assert.deepEqual(columns('custom_benchmark_shares'), ['benchmark_id', 'can_edit', 'user_id']);
   assert.deepEqual(columns('custom_benchmark_unapproved_counts'), ['benchmark_id', 'key', 'task_count']);
+  assert.deepEqual(columns('custom_benchmark_behind_forks'), ['benchmark_id', 'has_updates', 'owner_id']);
   assert.equal(columns('custom_benchmark_tasks'), undefined);
-  assert.equal(columns('custom_benchmark_behind_forks'), undefined);
+  assert.equal(columns('behind_fork_asks'), undefined);
 });
 
 test('run list rows and their preference and outcome parts replicate approved columns only', /** Pin the run-list allowlist, so a widened schema fails here. */ () => {

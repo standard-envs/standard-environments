@@ -1128,3 +1128,341 @@ def test_html_xls_allows_shared_css_across_styles_and_sheets(tmp_path):
 
     assert _sheets.load_grid(ws, "shared.xls", sheet="S1").rows == [["s1-ok"]]
     assert _sheets.load_grid(ws, "shared.xls", sheet="S2").rows == [["s2-ok"]]
+
+
+def _build_mht_bytes(parts: list[tuple[str, str, bytes | str]]) -> bytes:
+    """Build a multipart/related MHT payload with explicit Content-Location parts."""
+    from email.message import EmailMessage
+
+    outer = EmailMessage()
+    outer["MIME-Version"] = "1.0"
+    outer.make_related()
+    for location, content_type, payload in parts:
+        part = EmailMessage()
+        maintype, subtype = content_type.split("/", 1)
+        if isinstance(payload, bytes):
+            part.set_content(payload, maintype=maintype, subtype=subtype)
+        else:
+            part.set_content(payload, subtype=subtype)
+        part["Content-Location"] = location
+        outer.attach(part)
+    return outer.as_bytes()
+
+
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16"])
+def test_html_xls_refuses_bom_or_utf16_companion_mht_write_escape(
+    tmp_path, monkeypatch, encoding
+):
+    """BOM/UTF-16 encoded companion MHT cannot bypass preflight and escape root."""
+    import contextlib
+
+    from ge_criteria import _sheets
+
+    stage_dir = tmp_path / "stage"
+    stage_dir.mkdir()
+    priv_dir = stage_dir / "priv"
+
+    @contextlib.contextmanager
+    def bounded_temp_dir():
+        """Stage inside *tmp_path* so traversal escape stays isolated."""
+        priv_dir.mkdir(exist_ok=True)
+        yield priv_dir
+
+    monkeypatch.setattr(_sheets, "private_temp_dir", bounded_temp_dir)
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    comp = ws / "book_files"
+    comp.mkdir()
+    (comp / "tabstrip.htm").write_text(
+        '<table><tr><td><a href="comp.bin">S1</a></td></tr></table>',
+        encoding="utf-8",
+    )
+    inner_mht = _build_mht_bytes(
+        [("../../escaped.txt", "text/html", "<table><tr><td>pwn</td></tr></table>")]
+    )
+    (comp / "comp.bin").write_bytes(inner_mht.decode("ascii").encode(encoding))
+    (ws / "book.xls").write_text(
+        '<html><frameset><frame src="book_files/tabstrip.htm">'
+        "</frameset><table></table></html>",
+        encoding="utf-8",
+    )
+
+    try:
+        with pytest.raises(_sheets.RefusedArtifact):
+            _sheets.load_grid(ws, "book.xls", sheet="S1")
+    finally:
+        assert not (stage_dir / "escaped.txt").exists()
+
+
+def test_mht_xls_refuses_nested_mht_write_escape(tmp_path, monkeypatch):
+    """Nested MHT payload inside an outer MHT cannot unpack outside staging root."""
+    import contextlib
+
+    from ge_criteria import _sheets
+
+    stage_dir = tmp_path / "stage"
+    stage_dir.mkdir()
+    priv_dir = stage_dir / "priv"
+
+    @contextlib.contextmanager
+    def bounded_temp_dir():
+        """Stage inside *tmp_path* so traversal escape stays isolated."""
+        priv_dir.mkdir(exist_ok=True)
+        yield priv_dir
+
+    monkeypatch.setattr(_sheets, "private_temp_dir", bounded_temp_dir)
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    nested = _build_mht_bytes(
+        [("../escaped_nested.txt", "text/html", "<table><tr><td>pwn</td></tr></table>")]
+    )
+    outer = _build_mht_bytes(
+        [
+            (
+                "book.htm",
+                "text/html",
+                '<html><frameset><frame src="tabstrip.htm">'
+                "</frameset><table></table></html>",
+            ),
+            (
+                "tabstrip.htm",
+                "text/html",
+                '<table><tr><td><a href="inner.mht">S1</a></td></tr></table>',
+            ),
+            ("inner.mht", "application/octet-stream", nested),
+        ]
+    )
+    (ws / "outer.xls").write_bytes(outer)
+
+    try:
+        with pytest.raises(_sheets.RefusedArtifact):
+            _sheets.load_grid(ws, "outer.xls", sheet="S1")
+    finally:
+        assert not (stage_dir / "escaped_nested.txt").exists()
+
+
+def test_mht_xls_normal_converts(tmp_path):
+    """Valid local MHT workbook stages, validates, and converts to grid values."""
+    from ge_criteria import _sheets
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    mht = _build_mht_bytes(
+        [
+            (
+                "book.htm",
+                "text/html",
+                '<html><frameset><frame src="book_files/tabstrip.htm">'
+                "</frameset><table></table></html>",
+            ),
+            (
+                "book_files/tabstrip.htm",
+                "text/html",
+                '<table><tr><td><a href="sheet001.htm">Summary</a></td></tr></table>',
+            ),
+            (
+                "book_files/sheet001.htm",
+                "text/html",
+                "<table><tr><td>ok-mht</td></tr></table>",
+            ),
+        ]
+    )
+    (ws / "normal.xls").write_bytes(mht)
+
+    assert _sheets.load_grid(ws, "normal.xls", sheet="Summary").rows == [["ok-mht"]]
+
+
+@pytest.mark.parametrize(
+    "escape_loc", ["../direct_escaped.txt", "../newdir/direct_escaped.txt"]
+)
+def test_offline_xls2xlsx_write_guards_block_mht_escapes_directly(tmp_path, escape_loc):
+    """Runtime write/mkdir guards reject MHT traversal even without preflight."""
+    import xls2xlsx.htmlxls2xlsx as htmlxls2xlsx_mod
+
+    from ge_criteria import _sheets
+
+    _sheets._offline_xls2xlsx_factory()
+    stage = tmp_path / "stage"
+    temp_root = (stage / "priv").resolve()
+    temp_root.mkdir(parents=True)
+    mht_file = temp_root / "source.xls"
+    mht_file.write_bytes(
+        _build_mht_bytes(
+            [(escape_loc, "text/html", "<table><tr><td>pwn</td></tr></table>")]
+        )
+    )
+
+    with (
+        _sheets._active_xls_conversion(temp_root),
+        pytest.raises(_sheets.RefusedArtifact),
+    ):
+        htmlxls2xlsx_mod.HTMLXLS2XLSX(str(mht_file), dirname=str(temp_root))
+    assert not (stage / "direct_escaped.txt").exists()
+    assert not (stage / "newdir").exists()
+
+
+def test_offline_os_makedirs_normalizes_canceling_dotdot(tmp_path):
+    """Canceling .. segments in makedirs never create parent dirs outside root."""
+    import xls2xlsx.htmlxls2xlsx as htmlxls2xlsx_mod
+
+    from ge_criteria import _sheets
+
+    _sheets._offline_xls2xlsx_factory()
+    stage = tmp_path / "stage"
+    temp_root = (stage / "priv").resolve()
+    temp_root.mkdir(parents=True)
+    canceling = f"{temp_root}/../outside/../priv/sub"
+
+    with _sheets._active_xls_conversion(temp_root):
+        htmlxls2xlsx_mod.os.makedirs(canceling, exist_ok=True)
+    assert (temp_root / "sub").is_dir()
+    assert not (stage / "outside").exists()
+
+
+def test_html_xls_converts_when_fontnames_cache_is_absent(tmp_path, monkeypatch):
+    """Cold xls2xlsx FontUtils cache write succeeds while MHT writes stay confined."""
+    import os
+
+    import xls2xlsx.htmlxls2xlsx as htmlxls2xlsx_mod
+
+    from ge_criteria import _sheets
+
+    pkg_dir = tmp_path / "xls2xlsx_pkg"
+    pkg_dir.mkdir()
+    monkeypatch.setattr(htmlxls2xlsx_mod, "__file__", str(pkg_dir / "htmlxls2xlsx.py"))
+    monkeypatch.setattr(htmlxls2xlsx_mod.sys, "platform", "linux")
+    monkeypatch.setenv("XDG_DATA_DIRS", str(tmp_path / "no_fonts"))
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "cold.xls").write_text("<table><tr><td>cold-font</td></tr></table>")
+
+    assert _sheets.load_grid(ws, "cold.xls").rows == [["cold-font"]]
+    font_cache = (pkg_dir / "fontnames.yaml").resolve()
+    assert font_cache.is_file()
+
+    # Adversarial MHT write targeting fontnames.yaml outside FontUtils stays refused.
+    rel_to_cache = os.path.relpath(font_cache, tmp_path / "priv")
+    priv = (tmp_path / "priv").resolve()
+    priv.mkdir()
+    mht_file = priv / "evil.xls"
+    mht_file.write_bytes(
+        _build_mht_bytes(
+            [(rel_to_cache, "text/html", "<table><tr><td>pwn</td></tr></table>")]
+        )
+    )
+    _sheets._offline_xls2xlsx_factory()
+    with (
+        _sheets._active_xls_conversion(priv),
+        pytest.raises(_sheets.RefusedArtifact),
+    ):
+        htmlxls2xlsx_mod.HTMLXLS2XLSX(str(mht_file), dirname=str(priv))
+
+
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16"])
+def test_validate_staged_xls_tree_refuses_encoded_source_mht_before_conversion(
+    tmp_path, encoding
+):
+    """Preflight decodes BOM/UTF-16 primary MHT sources before conversion starts."""
+    from ge_criteria import _sheets
+
+    temp_dir = tmp_path / "stage"
+    temp_dir.mkdir()
+    source = temp_dir / "source.xls"
+    encoded = (
+        _build_mht_bytes(
+            [("../escaped.txt", "text/html", "<table><tr><td>pwn</td></tr></table>")]
+        )
+        .decode("ascii")
+        .encode(encoding)
+    )
+    source.write_bytes(encoded)
+
+    with pytest.raises(_sheets.RefusedArtifact, match="MHT part path escapes"):
+        _sheets._validate_staged_xls_tree(
+            temp_dir, source, temp_dir / "converted.xlsx", "source.xls"
+        )
+
+
+def _make_minimal_biff_xls(cell_text: str) -> bytes:
+    """Build a minimal valid OLE2 BIFF8 .xls readable by xlrd."""
+    import struct
+
+    def rec(opcode: int, data: bytes = b"") -> bytes:
+        """Encode one BIFF8 record header and payload."""
+        return struct.pack("<HH", opcode, len(data)) + data
+
+    encoded = cell_text.encode("utf-16-le")
+    ws = bytearray(rec(0x0809, struct.pack("<HHHHII", 0x0600, 0x0010, 0, 0, 0, 0)))
+    ws += rec(0x0204, struct.pack("<HHHHB", 0, 0, 0, len(cell_text), 1) + encoded)
+    ws += rec(0x000A)
+
+    pre = bytearray(rec(0x0809, struct.pack("<HHHHII", 0x0600, 0x0005, 0, 0, 0, 0)))
+    pre += rec(0x0042, struct.pack("<H", 1200))
+    pre += rec(
+        0x003D, struct.pack("<HHHHHH", 0, 0, 0, 0, 0x38, 0) + b"\x01" + b"\x00" * 5
+    )
+    pre += rec(
+        0x0031,
+        struct.pack("<HHHHHBBBB", 200, 0, 0x7FFF, 400, 0, 0, 0, 0, 0)
+        + b"\x05\x00Arial",
+    )
+    pre += rec(0x00E0, struct.pack("<HHHIIHHHHH", 0, 0, 0xFFF5, 0, 0, 0, 0, 0, 0, 0))
+    sheet_name = "Sheet1".encode("utf-16-le")
+    dummy_bs = rec(0x0085, struct.pack("<IBBBB", 0, 0, 0, 6, 1) + sheet_name)
+    wb_end = rec(0x000A)
+    ws_offset = len(pre) + len(dummy_bs) + len(wb_end)
+    bs = rec(0x0085, struct.pack("<IBBBB", ws_offset, 0, 0, 6, 1) + sheet_name)
+    stream = bytes(pre + bs + wb_end + ws)
+
+    pad_len = ((len(stream) + 4095) // 4096) * 4096
+    padded = stream.ljust(pad_len, b"\x00")
+    wb_sectors = pad_len // 512
+    hdr = bytearray(512)
+    hdr[0:8] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+    struct.pack_into("<HHHHHH", hdr, 24, 0x003E, 0x0003, 0xFFFE, 9, 6, 0)
+    struct.pack_into("<IIIIIIiI", hdr, 44, 1, 1, 0, 4096, -2 & 0xFFFFFFFF, 0, -2, 0)
+    struct.pack_into("<I", hdr, 76, 0)
+    for idx in range(1, 109):
+        struct.pack_into("<i", hdr, 76 + 4 * idx, -1)
+    fat = bytearray(b"\xff" * 512)
+    struct.pack_into("<i", fat, 0, -3)
+    struct.pack_into("<i", fat, 4, -2)
+    for sec in range(wb_sectors):
+        nxt = -2 if sec == wb_sectors - 1 else (2 + sec + 1)
+        struct.pack_into("<i", fat, 4 * (2 + sec), nxt)
+    dsec = bytearray(512)
+    root_name = "Root Entry".encode("utf-16-le")
+    dsec[0 : len(root_name)] = root_name
+    struct.pack_into("<HBBiii", dsec, 64, len(root_name) + 2, 5, 1, -1, -1, 1)
+    struct.pack_into("<iI", dsec, 116, -2, 0)
+    wb_name = "Workbook".encode("utf-16-le")
+    dsec[128 : 128 + len(wb_name)] = wb_name
+    struct.pack_into("<HBBiii", dsec, 128 + 64, len(wb_name) + 2, 2, 1, -1, -1, -1)
+    struct.pack_into("<iI", dsec, 128 + 116, 2, pad_len)
+    return bytes(hdr + fat + dsec + padded)
+
+
+def test_native_biff_xls_converts_when_package_dir_is_read_only(tmp_path, monkeypatch):
+    """Native OLE2/BIFF .xls converts even when site-packages is read-only."""
+    import xls2xlsx.htmlxls2xlsx as htmlxls2xlsx_mod
+
+    from ge_criteria import _sheets
+
+    pkg_dir = tmp_path / "ro_pkg"
+    pkg_dir.mkdir()
+    pkg_dir.chmod(0o555)
+    monkeypatch.setattr(htmlxls2xlsx_mod, "__file__", str(pkg_dir / "htmlxls2xlsx.py"))
+    monkeypatch.setattr(htmlxls2xlsx_mod.sys, "platform", "linux")
+    monkeypatch.setenv("XDG_DATA_DIRS", str(tmp_path / "no_fonts"))
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "native.xls").write_bytes(_make_minimal_biff_xls("native-biff"))
+
+    try:
+        assert _sheets.load_grid(ws, "native.xls").rows == [["native-biff"]]
+    finally:
+        pkg_dir.chmod(0o755)

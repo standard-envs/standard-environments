@@ -121,7 +121,9 @@ from ge_api.db.tables.configuration_efforts import ConfigurationObservedEfforts
 from ge_api.db.tables.content_scans import ContentScan
 from ge_api.db.tables.credentials import StoredCredentialUsage, UserCredential
 from ge_api.db.tables.custom_benchmarks import (
+    BehindForkAsk,
     CustomBenchmark,
+    CustomBenchmarkBehindForks,
     CustomBenchmarkKey,
     CustomBenchmarkTask,
     CustomBenchmarkUnapprovedCount,
@@ -238,6 +240,7 @@ from ge_api.db.tables.jobs import (
     RunnerHandle,
 )
 from ge_api.db.tables.leaderboard_groups import LeaderboardGroup
+from ge_api.db.tables.leaderboard_totals import LeaderboardTaskTotals
 from ge_api.db.tables.ledger import (
     LEDGER_APPEND_ONLY_TRIGGER,
     CostAttribution,
@@ -420,7 +423,9 @@ __all__ = [
     "CanonicalDatasetPrivateComponent",
     "CanonicalDatasetPublication",
     "CanonicalDatasetTask",
+    "BehindForkAsk",
     "CustomBenchmark",
+    "CustomBenchmarkBehindForks",
     "CustomBenchmarkKey",
     "CustomBenchmarkTask",
     "CustomBenchmarkUnapprovedCount",
@@ -517,6 +522,7 @@ __all__ = [
     "JobSandboxImage",
     "JobSubmission",
     "LeaderboardGroup",
+    "LeaderboardTaskTotals",
     "LeaderboardModelGroup",
     "LeaderboardModelSettings",
     "LedgerEntry",

@@ -1,0 +1,112 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-125-leaderboard-totals"
+  at: "2026-12-01T04:52:18.797014Z"
+  kind: reread
+  status: pass
+  method: "Read the Model-group refresh paragraph, the dataset stored-page and Building paragraphs and the new totals section against stored_leaderboard.answer_from_store, stored_leaderboard_page, stored_dataset_page, leaderboard_model_groups.model_group_page, analyze_stats._blank_board and _refresh_group, leaderboard_totals.py and score_projection._project_and_mark; test_leaderboard_store_only.py and test_leaderboard_totals.py cover each claim. The rest of the note was not re-read."
+  details: "STA-125: added the Leaderboard totals section (leaderboard_task_totals, written by the score drain per owner, pool, digest and family); the stored-read paragraphs now say coverage, evidence and schema answer Building, a blank unavailable custom group answers its 404 from the store, the current revision reads the store, a setup whose build stored nothing answers Building, and name the reads still computed live (viewer, older revision, preview, no_group, dataset unstored, default)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-125-leaderboard-totals"
+  at: "2026-12-01T04:52:20.219976Z"
+  kind: reread
+  status: pass
+  method: "Read that paragraph against stored_leaderboard.stored_leaderboard_page and answer_from_store and custom_benchmark_leaderboard.read_leaderboard; searched the note for stored page, reads live and Building, and the model-groups follows_members sentence still holds (viewer reason kept live). The rest of the note was not re-read."
+  details: "STA-125: the Zero leaderboard paragraph now says the REST read answers from the stored page and computes live only for a narrower viewer or an older revision, that an older-schema or evidence-less page answers Building, and that an unavailable group's 404 comes from the store."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-125-leaderboard-totals"
+  at: "2026-12-01T04:52:22.184283Z"
+  kind: reread
+  status: pass
+  method: "Read the handoff Building sentence against stored_leaderboard.answer_from_store's Building returns; searched the note for building, live read and leaderboard. The rest of the note was not re-read."
+  details: "STA-125: the Building refusal now names the stored pages that answer Building until their next build (older schema, missing evidence parts, a page replaced between reads)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-125-leaderboard-totals"
+  at: "2026-12-01T04:52:31.843902Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md for reads live, live read, leaderboard_live_read, Building, unavailable and totals: no hits. The campaign comparison's community live read (dataset_leaderboard) is untouched by this diff. The note was not re-read."
+  details: "STA-125: named because analyze-board.md changed; nothing this note describes changed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-125-leaderboard-totals"
+  at: "2026-12-01T04:52:33.246440Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for tables/__init__, LeaderboardTaskTotals, leaderboard_task_totals, reads live and Building; the hits are a covers entry and unrelated uses of totals and live. Neither note was re-read."
+  details: "STA-125: named because db/tables/__init__.py exports the new LeaderboardTaskTotals table; nothing these notes describe changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-125-leaderboard-totals"
+  at: "2026-12-01T04:52:33.246440Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for tables/__init__, LeaderboardTaskTotals, leaderboard_task_totals, reads live and Building; the hits are a covers entry and unrelated uses of totals and live. Neither note was re-read."
+  details: "STA-125: named because db/tables/__init__.py exports the new LeaderboardTaskTotals table; nothing these notes describe changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-125-leaderboard-totals"
+  at: "2026-12-01T04:52:34.503292Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched docs-authoring.md for analyze.json, building and live read: no hits; the edit is text inside one existing quote block and the file still parses as JSON. The note was not re-read."
+  details: "STA-125: named because docs_seed/analyze.json gained two sentences in the Analyze metrics note; the guide's format and authoring path did not change."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-125-leaderboard-totals"
+  at: "2026-12-01T04:53:12.412285Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for building, live read, reads live and still building; the two benchmark-builder hits are its own build status (remaining, started building), and task-qa-comparisons has none. Neither note was re-read."
+  details: "STA-125: named because task-qa.md's Building sentence changed; nothing these notes describe changed."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/sta-125-leaderboard-totals"
+  at: "2026-12-01T04:53:12.412285Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for building, live read, reads live and still building; the two benchmark-builder hits are its own build status (remaining, started building), and task-qa-comparisons has none. Neither note was re-read."
+  details: "STA-125: named because task-qa.md's Building sentence changed; nothing these notes describe changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-125-leaderboard-totals"
+  at: "2026-12-01T05:12:47.932512Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stored-page Building and kept-live paragraphs, the unavailable-group 404 paragraph, the drain line paragraph and the Leaderboard totals section against stored_leaderboard.answer_from_store, stored_leaderboard_page, _no_page_coming, leaderboard_groups.UNKNOWN_PARTITION, leaderboard_totals.family_slots and store_task_totals, analyze_stats.with_returned_parents and score_projection (_project_and_mark totals lap, _Tally.marks, DRAIN_STEPS, the drain line format). The rest of the note was not re-read."
+  details: "STA-125 review fixes, superseding the 04:52 record: evidence and schema read live again (logged), only a page replaced between reads answers Building; a dropped partition keeps its own 404 and a build landing between the reads is served; totals are narrowed to the family's slots before numbering, keyed by slot family and rewritten for a returned fork's parent; totals_ms lap; the table starts empty so STA-136 needs a backfill."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-125-leaderboard-totals"
+  at: "2026-12-01T05:12:49.618873Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Zero leaderboard REST-read paragraph against stored_leaderboard.stored_leaderboard_page and answer_from_store after the review fixes; searched the note for Building, reads live and unavailable. The rest of the note was not re-read."
+  details: "STA-125 review fixes, superseding the 04:52 record: damaged evidence parts and an older page schema read live again; only a page replaced between the two looks answers Building."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-125-leaderboard-totals"
+  at: "2026-12-01T05:12:51.347140Z"
+  kind: reread
+  status: pass
+  method: "Re-read the handoff Building sentence against answer_from_store's one remaining Building return (coverage); searched the note for building and leaderboard. The rest of the note was not re-read."
+  details: "STA-125 review fixes, superseding the 04:52 record: the Building refusal now names only a page a build replaced between the leaderboard's two reads."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-125-leaderboard-totals"
+  at: "2026-12-01T05:47:29.791699Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Building and store-only 404 paragraph against stored_leaderboard_page, _no_page_coming and viewer_sees_no_extra_run after the PR 3077 review round; the rest of the note was not re-read."
+  details: "A viewer whose own owner-only or draft run the owner cannot see reads live (logged viewer) where the store has no page, instead of either 404."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-125-leaderboard-totals"
+  at: "2026-12-01T05:51:15.675342Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Building sentence against stored_leaderboard_page's pending check and _blank_board after the Greptile round; the rest of the note was not re-read."
+  details: "A custom group's read is Building while any of its boards is marked, whichever partition it names, so a blanked group's marked row (partition \"\") covers its old partitions."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-125-leaderboard-totals"
+  at: "2026-12-01T12:55:52.996074Z"
+  kind: reread
+  status: pass
+  method: "Read the stored-read paragraph on a saved custom group with no stored page against stored_leaderboard.stored_leaderboard_page (default-row read, viewer_may_read_stored_page, reads_live reasons), leaderboard_groups.group_page (GROUP_UNAVAILABLE before scoring), _visible_aliases and _partitions, analyze_stats._blank_board and migration 20261126_heal_holed_group_boards; test_leaderboard_store_only.py covers each case. The rest of the note was not re-read."
+  details: "STA-148 items 11-12 fixed in STA-125: a group with no stored page and no build coming reads live (unstored) as before STA-125, since a heal placeholder looks like a blanked row; only a partition missing from a stored page the viewer may read answers UNKNOWN_PARTITION from the store; a narrower viewer's missing partition reads live (viewer)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-125-leaderboard-totals"
+  at: "2026-12-01T12:55:54.262052Z"
+  kind: reread
+  status: pass
+  method: "Read the Zero leaderboard paragraph's STA-125 sentence against stored_leaderboard.stored_leaderboard_page; the rest of the note was not re-read."
+  details: "STA-148 items 11-12 fixed in STA-125: only a dropped partition answers its 404 from the store; a group with no stored page and no build coming reads live."

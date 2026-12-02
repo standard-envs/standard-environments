@@ -1,5 +1,5 @@
 ---
-name: trace-to-skill
+name: skill-refinement
 description: Refine an existing skill from frozen trajectories, reports and human corrections inside GE Task QA.
 ---
 

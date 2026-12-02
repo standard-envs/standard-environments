@@ -1,5 +1,4 @@
 // The landing page, 404 page and shared assets survive the move into Astro.
-// Test and hook callbacks (test, before) take no docstring: the test title, or the hook, says what they do.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -39,12 +38,29 @@ test("the built page carries no count: the strip ships hidden with empty slots",
 });
 
 test("the Worker fills every slot in the built page and shows the strip", () => {
-  const filled = fillCounts(readBuilt(site.out, "index.html"), { benchmarks: 271, tasks: 140046, harnesses: 57 });
+  const filled = fillCounts(readBuilt(site.out, "index.html"), { benchmarks: 271, tasks: 140046, harnesses: 57, asOf: null });
   assert.doesNotMatch(filled, /<div[^>]*\bdata-counts\b[^>]*\shidden[\s>]/, "the strip stays hidden");
   assert.equal(filled.match(/data-count="benchmarks">271</g)?.length, 2, "the strip and the Create step do not both show 271");
   assert.match(filled, /data-count="tasks">140,046</);
   assert.match(filled, /data-count="harnesses">57</);
   assert.match(filled, /fork tasks from <span data-count="benchmarks">271<\/span> open benchmarks/);
+});
+
+/** Checks the built page ships an empty as-of line and the Worker's fill writes the stored date into it. */
+test("the built page ships an empty as-of line, which the Worker fills with the stored date", () => {
+  const html = readBuilt(site.out, "index.html");
+  assert.match(html, /<p[^>]*\bdata-as-of\b[^>]*><\/p>/, "the as-of line is missing or not empty");
+  const filled = fillCounts(html, { benchmarks: 271, tasks: 140046, harnesses: 57, asOf: "As of Nov 28, 2026" });
+  assert.match(filled, /<p[^>]*\bdata-as-of\b[^>]*>As of Nov 28, 2026<\/p>/);
+});
+
+/** Checks the empty as-of line carries the class the built stylesheet hides while empty, so a missing date leaves no gap. */
+test("the built stylesheet hides the as-of line while it is empty", () => {
+  const html = readBuilt(site.out, "index.html");
+  const slot = parseHTML(html).document.querySelector("[data-as-of]");
+  assert.ok(slot.classList.contains("countsAsOf"), "the as-of line lost the class its hiding rule selects");
+  assert.equal(slot.textContent, "", "the built as-of line is not empty");
+  assert.match(readAssets(site.out, ".css") + html, /\.countsAsOf:empty\s*\{\s*display:\s*none/, "no built rule hides the empty as-of line");
 });
 
 test("the early-access form stays folded behind its heading until asked for", () => {

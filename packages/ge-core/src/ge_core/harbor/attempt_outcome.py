@@ -80,6 +80,12 @@ _MAX_VERIFIER_STDOUT_BYTES = 256 * 1024
 USAGE_FIELDS = ("n_input_tokens", "n_cache_tokens", "n_output_tokens")
 #: Detail shown inline to the operator; bounded before it is persisted.
 MAX_MESSAGE_CHARS = 500
+# Characters `str.split` folds. PostgreSQL `\s` is locale POSIX and misses the rest.
+EXCEPTION_MESSAGE_WHITESPACE = (
+    "\t\n\v\f\r\x1c\x1d\x1e\x1f \x85\xa0\u1680"
+    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000"
+)
 _ELISION = " … "
 # Match the platform's authoritative ATIF readers. Real sealed trajectories are
 # commonly larger than 8 MiB; the 64 MiB cap is still a strict read bound.
@@ -690,6 +696,8 @@ def classify_grader_refusal(
         for leaf in leaves:
             reason = leaf.get(UNSCORED_KEY)
             if isinstance(reason, str) and reason.strip():
+                # No step prefix: a reward key may be a root dimension with `/` or a
+                # step with `:` and spaces, so free-form keys cannot name a step.
                 message = bounded_message(" ".join(reason.split()))
                 return AttemptFailure("verifier", VERIFIER_NOT_SCORED, message, True)
     return None

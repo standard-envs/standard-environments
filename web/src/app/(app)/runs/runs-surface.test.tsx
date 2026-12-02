@@ -542,6 +542,79 @@ describe("RunsSurface table", () => {
     ).toBeVisible();
   });
 
+  /** Verifies multi-trial failed runs download the correlated failed trial's log. */
+  it("opens the correlated failed trial's verifier log on a multi-trial run (STA-67)", async () => {
+    const passingTrialId = "11111111-1111-4111-8111-111111111111";
+    const failedTrialId = "22222222-2222-4222-8222-222222222222";
+    const clientApi = await import("@/data/client");
+    const trialStream = await import("@/data/trial-stream");
+    const trialSpy = vi.spyOn(clientApi, "fetchApiTrial").mockResolvedValue({
+      trial_name: "task__failed",
+    } as never);
+    const fileSpy = vi
+      .spyOn(trialStream, "fetchTrialFileDownload")
+      .mockResolvedValue({
+        blob: new Blob(["verifier traceback"]),
+        filename: "test-stdout.txt",
+      } as never);
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+      pageOf([
+        run({
+          status: "failed",
+          failureStage: "grader",
+          failureReason: "verifier_not_scored",
+          failureRetryable: false,
+          failureTrialId: failedTrialId,
+          trialIds: [passingTrialId, failedTrialId],
+          lastError: "RewardFileNotFoundError: missing reward.txt",
+        }),
+      ]),
+    );
+
+    renderRuns();
+
+    const button = await screen.findByRole("button", {
+      name: "Download verifier log",
+    });
+    expect(button).toBeVisible();
+    await userEvent.click(button);
+    await waitFor(() => {
+      expect(trialSpy).toHaveBeenCalledWith(failedTrialId, expect.any(String));
+      expect(fileSpy).toHaveBeenCalledWith(
+        failedTrialId,
+        "task__failed/verifier/test-stdout.txt",
+      );
+    });
+  });
+
+  /** Verifies explicit null failureTrialId does not fall back to soleTrialId. */
+  it("honors explicit null failureTrialId instead of falling back to a lone visible trial (STA-67)", async () => {
+    const visibleTrialId = "11111111-1111-4111-8111-111111111111";
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+      pageOf([
+        run({
+          status: "failed",
+          failureStage: "grader",
+          failureReason: "verifier_not_scored",
+          failureRetryable: false,
+          failureTrialId: null,
+          trialIds: [visibleTrialId],
+          lastError: "RewardFileNotFoundError: missing reward.txt",
+        }),
+      ]),
+    );
+
+    renderRuns();
+
+    expect(
+      await screen.findByText(/RewardFileNotFoundError: missing reward\.txt/),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Download verifier log" }),
+    ).not.toBeInTheDocument();
+  });
+
+  /** An agent-stage failure keeps its own label apart from a grader trace. */
   it("labels a failed trial's stored files for an agent-stage failure (STA-67)", async () => {
     vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
       pageOf([

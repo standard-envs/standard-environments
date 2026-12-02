@@ -62,24 +62,28 @@ class ScoredConfiguration:
     observed: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
+def kept_samples(samples: sa.CTE, *configuration: Any) -> sa.CTE:
+    """One sample per run root and *configuration* columns, its earliest by
+    (sample_rank, match_order) as Harbor rounds it; leaderboards and totals share it."""
+    ranked = sa.select(
+        samples,
+        sa.func.row_number()
+        .over(
+            partition_by=(*configuration, samples.c.root_trial_id),
+            order_by=(samples.c.sample_rank, samples.c.match_order),
+        )
+        .label("root_rank"),
+    ).cte("leaderboard_ranked_samples")
+    return sa.select(ranked).where(ranked.c.root_rank == 1).cte("leaderboard_kept")
+
+
 async def score_samples(
     session: AsyncSession, samples: sa.CTE, task_keys: Sequence[str]
 ) -> dict[str, ScoredConfiguration]:
     """Balanced complete rounds per `config_key` over `samples` (config_key, task_key,
     sample_rank, match_order, root_trial_id, reward, judge, plus evidence columns)."""
     keys = sa.literal(list(task_keys), ARRAY(sa.Text))
-    sample_order = (samples.c.sample_rank, samples.c.match_order)
-    ranked = sa.select(
-        samples,
-        sa.func.row_number()
-        .over(
-            partition_by=(samples.c.config_key, samples.c.root_trial_id),
-            order_by=sample_order,
-        )
-        .label("root_rank"),
-    ).cte("leaderboard_ranked_samples")
-    # One sample per run root and configuration: its earliest, as Harbor rounds it.
-    kept = sa.select(ranked).where(ranked.c.root_rank == 1).cte("leaderboard_kept")
+    kept = kept_samples(samples, samples.c.config_key)
     indexed = sa.select(
         kept,
         sa.func.row_number()

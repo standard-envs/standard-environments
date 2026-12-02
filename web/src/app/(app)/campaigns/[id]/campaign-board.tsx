@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { CampaignSetupFields, CampaignStatusChip } from "@/components/campaign-board/campaign-setup";
 import { CampaignLiveFeed } from "@/components/campaign-board/live-feed";
@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { campaignComparisonFromWire, endCampaign, type Campaign } from "@/data/campaigns-client";
 import { campaignKeys, useCampaign, useCampaignComparison, useCampaignTasks } from "@/data/campaigns-hooks";
+import { ApiRequestError } from "@/data/client";
 import { sourceHref } from "@/data/run-groups-client";
 import { FIRST_RANGE, nextOpenRange, type CampaignRange } from "@/lib/campaign-range";
 import { campaignStanding, type CampaignStanding } from "@/lib/campaign-standing";
@@ -36,8 +37,8 @@ const LOCKED_FIELD: Readonly<Record<string, string>> = {
 };
 
 /** When a replica read was taken away, if it was: its viewer may have lost access. */
-function revokedAt(read: object | null | undefined): number | undefined {
-  return read && "zeroReadRevokedAt" in read ? Number(read.zeroReadRevokedAt) : undefined;
+function revokedAt(read: unknown): number | undefined {
+  return read && typeof read === "object" && "zeroReadRevokedAt" in read ? Number(read.zeroReadRevokedAt) : undefined;
 }
 
 /** Whether the replica has no comparison payload yet. */
@@ -145,16 +146,43 @@ export function CampaignBoard({
 }) {
   const { identity } = useIdentity();
   const queryClient = useQueryClient();
-  const stored = useCampaign(identity.userId, campaignId);
   const replica = useZeroReadClient();
   const liveCampaign = useZeroCampaign(campaignId, true);
   const liveTiles = useZeroCampaignTasks(campaignId, true);
+  const liveComparison = useZeroCampaignComparison(campaignId, true);
   const live = Array.isArray(liveTiles);
-  const revoked = revokedAt(liveCampaign) ?? revokedAt(liveTiles === ZERO_PENDING ? undefined : liveTiles);
+  const observedRevocation = Math.max(revokedAt(liveCampaign) ?? 0, revokedAt(liveTiles) ?? 0, revokedAt(liveComparison) ?? 0) || undefined;
+  const [authorization, setAuthorization] = useState({ userId: identity.userId, campaignId, revokedAt: observedRevocation });
+  const sameBoard = authorization.userId === identity.userId && authorization.campaignId === campaignId;
+  const priorRevocation = sameBoard ? authorization.revokedAt : undefined;
+  // A replica row can return before REST reauthorizes the viewer's fields.
+  const revoked = Math.max(priorRevocation ?? 0, observedRevocation ?? 0) || undefined;
+  if (!sameBoard || authorization.revokedAt !== revoked) {
+    setAuthorization({ userId: identity.userId, campaignId, revokedAt: revoked });
+  }
+  // A new key starts a fresh authorized read even when the old key has a request in flight.
+  const stored = useCampaign(identity.userId, campaignId, revoked);
   const { refetch: reread } = stored;
+  const reauthorizing = revoked !== undefined && stored.data === undefined;
+  const retriedAuthorization = useRef<typeof authorization>(undefined);
+  const revocationCleared = revoked !== undefined && observedRevocation === undefined;
   useEffect(() => {
-    if (revoked !== undefined) void reread({ cancelRefetch: false });
-  }, [revoked, reread]);
+    if (!revocationCleared || !stored.isError || retriedAuthorization.current === authorization) return;
+    // Returning replica reads get one fresh attempt after a refusal.
+    retriedAuthorization.current = authorization;
+    void reread({ cancelRefetch: false });
+  }, [authorization, reread, revocationCleared, stored.isError]);
+  useEffect(() => {
+    if (revoked === undefined) return;
+    // Drop pre-revocation entries so reopening the board cannot reuse them.
+    queryClient.removeQueries({ queryKey: campaignKeys.detail(identity.userId, campaignId), exact: true });
+    for (const queryKey of [campaignKeys.authorization(identity.userId, campaignId), campaignKeys.comparison(identity.userId, campaignId)]) {
+      queryClient.removeQueries({
+        queryKey,
+        predicate: /** Keep data fetched under the current revocation marker. */ query => query.queryKey.at(-1) !== revoked,
+      });
+    }
+  }, [queryClient, identity.userId, campaignId, revoked]);
   // Review finding shown invalid: stored tiles carry no notice while a connected replica warms
   // up, since that view is moments old and the notice would flash on every load. A join claims
   // at most the count the form showed, and a claim skips taken tasks.
@@ -166,20 +194,23 @@ export function CampaignBoard({
   useEffect(() => {
     if (storedStatus === "filling" && liveStatus === "open") void reread({ cancelRefetch: false });
   }, [liveStatus, storedStatus, reread]);
-  const liveComparison = useZeroCampaignComparison(campaignId, true);
   const pendingWhileOffline = Array.isArray(liveComparison) && isPendingComparisonPayload(liveComparison[0]?.payload) && !connected;
   const paused = !replica || pendingWhileOffline || (liveTiles !== undefined && liveTiles !== ZERO_PENDING && !live);
-  const comparisonUsesRest = liveComparison === undefined || pendingWhileOffline;
-  const comparison = useCampaignComparison(
-    identity.userId, campaignId, liveStatus ?? storedStatus, comparisonUsesRest && revoked === undefined,
+  const comparisonFallback = observedRevocation !== undefined || liveComparison === undefined || pendingWhileOffline;
+  const { comparison, usesRest: comparisonUsesRest } = useCampaignComparison(
+    identity.userId, campaignId, liveStatus ?? storedStatus,
+    { canRead: !reauthorizing && !stored.error, fallbackNeeded: comparisonFallback, revokedAt: revoked },
   );
+  // A campaign hidden from this viewer returns 404 from the comparison endpoint.
+  const comparisonRefused = comparison.error instanceof ApiRequestError && [401, 403, 404].includes(comparison.error.status);
   const comparisonData = useMemo(() => {
+    if (comparisonUsesRest && (comparisonRefused || (revoked !== undefined && comparison.isError))) return undefined;
     if (pendingWhileOffline && (comparison.isFetching || comparison.isError)) return null;
     if (comparisonUsesRest) return comparison.data;
     if (!Array.isArray(liveComparison)) return undefined;
     const payload = liveComparison[0]?.payload;
     return isPendingComparisonPayload(payload) ? null : campaignComparisonFromWire(payload);
-  }, [liveComparison, comparison.data, comparison.isFetching, comparison.isError, pendingWhileOffline, comparisonUsesRest]);
+  }, [liveComparison, comparison.data, comparison.isFetching, comparison.isError, comparisonRefused, pendingWhileOffline, comparisonUsesRest, revoked]);
   const tiles = useMemo(() => (live ? liveTiles : (storedTiles.data ?? [])), [live, liveTiles, storedTiles.data]);
   const tilesLoaded = live || storedTiles.data !== undefined;
   const rows = comparisonData?.rows;
@@ -189,10 +220,6 @@ export function CampaignBoard({
   const [started, setStarted] = useState<CampaignRange | null>(null);
   const joining = moving || started !== null;
 
-  // Review finding shown invalid: a read landing in a revocation's millisecond ran while the
-  // viewer still had access, and the reread follows at once. Every replica read compares with
-  // `<`, and `<=` could hold this page on loading after a reread in that same millisecond.
-  const reauthorizing = revoked !== undefined && stored.dataUpdatedAt < revoked;
   // A board with no tiles has nothing true to say, so a failed read replaces it whole.
   const failure = stored.error ?? (tilesLoaded ? null : storedTiles.error);
   useMarkContent(!failure && !!stored.data && !reauthorizing && tilesLoaded);
@@ -210,6 +237,9 @@ export function CampaignBoard({
   const { status, taskTotal, viewerCanEnd, viewerRef } = campaign;
   const filling = status === "filling";
   const isLive = filling || status === "open";
+  const showPauseNotice = (paused && isLive) || (comparisonUsesRest && comparisonData === null && !comparison.isError);
+  const comparisonCanRefresh = comparisonUsesRest &&
+    (comparison.isError || (status === "complete" && comparisonData !== undefined));
   // A join's own claims move the automatic range, so a running join keeps the one it started on.
   // Review finding shown invalid: a rerun alone launches nothing that captured a selection, so the
   // automatic range may follow its claims; a join clicked during it holds the range from its start.
@@ -238,8 +268,9 @@ export function CampaignBoard({
         <section aria-label="Setup" className="rounded-lg border border-border-soft bg-panel px-4 py-3">
           <CampaignSetupFields campaign={campaign} />
         </section>
-        {(paused && isLive) || (comparisonUsesRest && comparisonData === null) ? (
+        {showPauseNotice || comparisonCanRefresh ? (
           <LivePaused
+            showNotice={showPauseNotice}
             onRefresh={() => void refresh()}
             refreshing={stored.isFetching || storedTiles.isFetching || comparison.isFetching}
           />

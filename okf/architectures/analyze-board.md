@@ -53,6 +53,11 @@ covers:
   - "web/src/data/analyze-board.test.ts"
   - "services/api/src/ge_api/services/dataset_groups.py"
   - "services/api/src/ge_api/services/stored_leaderboard.py"
+  - "services/api/src/ge_api/services/leaderboard_totals.py"
+  - "services/api/src/ge_api/db/tables/leaderboard_totals.py"
+  - "services/api/migrations/versions/20261130_leaderboard_task_totals.py"
+  - "services/api/tests/test_leaderboard_totals.py"
+  - "services/api/tests/test_leaderboard_store_only.py"
   - "web/src/data/leaderboard-group-owners.ts"
   - "services/api/src/ge_api/services/board_keys.py"
   - "services/api/migrations/versions/20261130_analyze_board_keys.py"
@@ -119,7 +124,9 @@ board, or when a read finds no page for a setup that is marked or was never buil
 or the score worker's start-up backfill marked it), it answers Building and scores nothing
 (2026-11-07), and since 2026-11-16 it writes and asks nothing: before then it marked a
 never-built setup itself and asked for the rebuild. One whose build stored nothing (no active owner, or a saved task its
-owner cannot see) reads live and unmarked until a change marks it. Previews do neither. A reader who cannot see one of the saved tasks gets
+owner cannot see) answers Building too, logged `reason=unstored`, and stays unmarked until a change marks it; until STA-125
+(2026-11-30) it scored live. A benchmark or dataset with no saved setup scores its default groups live, logged
+`leaderboard_live_read reason=default`, until STA-136 folds them from totals. Previews do neither. A reader who cannot see one of the saved tasks gets
 409 before the stored page is consulted.
 
 A custom benchmark's rounds are stored once, in the owner's principal, at the end of
@@ -175,7 +182,7 @@ the commit (see "Marks and the rebuild"). The writers:
   read and its planner and savepoint statements are gone, folded into the family read), and the milliseconds of the
   unscored skip, the projection, the run-end reads
   (`run_lock_ms`, every `runs_ended` call with its lock wait), the rest of the family loop
-  (`marks_ms`), `follow_queued_jobs` (`campaign_ms`), the comparisons and the whole drain. A
+  (`marks_ms`), the leaderboard totals (`totals_ms`), `follow_queued_jobs` (`campaign_ms`), the comparisons and the whole drain. A
   failed or retried attempt counts in its step. `family_lock_ms` measures initial
   acquisition of the score-family locks before the marks loop begins.
 
@@ -553,20 +560,41 @@ dataset has no run rule because its pool is the same for everyone, and a custom 
 reaches only its creator (`readable_group`). A reader refused by that rule reads live: this
 rule affects public and custom dataset groups on every lane, and it hides nothing, since the
 live read shows that reader what they may see. When a public group's saved task becomes
-private, the live read returns 404 while the old page awaits its rebuild. A page of an
-older schema also reads live. Each live read logs `leaderboard_live_read kind= owner= reason=`
-with reason `viewer`, `schema`, `revision`, `preview`, `no_group` or `unstored`, on Standard's
-and model setups' reads too (`stored_leaderboard.answer_from_store`, the one path all three
-share, and `reads_live` beside it).
+private, the live read returns 404 while the old page awaits its rebuild. Since STA-125
+(2026-11-30) a page a build replaced between the two reads answers Building instead of reading live, on
+custom Standard, dataset group and model setup pages alike (`answer_from_store`, the one path
+all three share), logged `leaderboard_building reason=coverage`; that build's wake re-reads it. Each read still
+computed live logs `leaderboard_live_read kind= owner= reason=` (`reads_live`): `viewer` (a
+reader narrower than the stored page), `revision` (a custom group's retained older revision;
+`revision=` naming the stored page's own revision reads the store), `preview` (an unsaved
+group), `no_group` (a custom benchmark read naming no group), `unstored` (a dataset group with
+no row, as a new one has until the dataset's next build) and `default` (model groups with no
+saved setup), plus `evidence` (a stored page whose evidence parts are missing or damaged) and
+`schema` (a page of an older page schema), which no build is coming to replace. STA-136 folds
+these from the stored totals (below).
 
-Building (2026-11-07, KD2 of the zero-first-reads plan): a mark on a board of the group (a
-definition mark, or the marked placeholder a save writes, which is not the default partition),
+Building (2026-11-07, KD2 of the zero-first-reads plan): a mark on any board of the group,
+whichever partition the read names (a definition mark, the marked placeholder a save writes,
+which is not the default partition, or a blanked group's row, whose partition is `""`),
 or a model setup never built, answers an empty page with `building: true` and reads no evidence (`stored_leaderboard.building_page`, logged
-`leaderboard_building kind= owner= reason=definition|missing`). A Standard or dataset group
-with no row at all reads live, and so does a custom benchmark's group whose row is blank (no
-page, no parts, no mark). A rebuild that finds a custom group's tasks or runs unavailable
-empties its row in place (`_blank_board`) and keeps its `board_id`, so the live read gives
-the unavailable answer. A dataset group's or model setup's rebuild still deletes its rows.
+`leaderboard_building kind= owner= reason=definition|missing`). A dataset group with no row
+at all reads live. A saved custom group with no stored page and no build coming also reads
+live, logged `unstored`, as before STA-125: a blank row its last build left (no page, no
+parts, no mark) looks like the unmarked placeholder `20261126_heal_holed_group_boards`
+inserted for a group never built, so only the live read can answer it, with the group's page
+or its 404, "saved tasks or runs are unavailable; edit the group to choose evidence"
+(`leaderboard_groups.GROUP_UNAVAILABLE`), which `group_page` raises before it scores. A
+named partition missing from a stored default page the viewer may read is one the group's
+last build dropped, so since STA-125 it answers its 404 from the store, "unknown comparison
+partition; reload group settings" (`UNKNOWN_PARTITION`). A viewer the stored page is too
+wide for (`viewer_may_read_stored_page`) names partitions by their own family aliases
+(`leaderboard_groups._visible_aliases`, which a separate-versions partition id hashes), so
+their missing partition reads live, logged `viewer`. A build that stores the page and clears
+its mark between the read's two looks is re-read once and served (`stored_leaderboard_page`).
+The 404 never reaches a viewer whose own owner-only or
+draft run the owner cannot see (`viewer_sees_no_extra_run`): the owner's build cannot store
+a partition or evidence only that run adds, so that viewer reads live, logged `viewer`. A rebuild that finds a custom group's tasks or runs unavailable
+empties its row in place (`_blank_board`) and keeps its `board_id`. A dataset group's or model setup's rebuild still deletes its rows.
 The REST board, status and new-trials reads count a row only when it holds a built board or
 a mark (`_partition_rows`, `holding`), so a blank row answers "no statistics stored for this
 group yet" as no row does, while a marked placeholder still reads Building. This hides the
@@ -578,7 +606,7 @@ it appears here when the build finishes." and reads its page once more when the 
 (`20261107_live_leaderboard_pages`): when the build clears the board's mark, in the commit
 that stores its page, whether or not the page changed, or when it deletes the row because it
 stores nothing (a dataset group, a model setup) or blanks it (a custom group left
-unavailable), so a Building page then reads live and gets the unavailable answer. Clearing a
+unavailable), so a Building page then reads again and gets the unavailable answer. Clearing a
 blanked row's mark fires the live subject too, and the subject finds the owner through the
 kept row. A dataset's rounds header (`stored_dataset_rounds`) is one more owner source
 since `20261127_live_rounds_header_built`. A lap that clears the header's mark sends the
@@ -857,6 +885,33 @@ from the `cells` and `task_field` parts, from the `["board"]` part's `configs`, 
 `metric_field` rows, and from `analyze_board_cells` and `trial_metric_values`.
 Wherever the board prints a p-value inline beside another number, it is written `p = x`, or `p < 0.001` below the printed precision.
 For example, the omnibus card shows `χ² = 13.839, p = 0.031`, never a dot that reads as times.
+
+## Leaderboard totals (STA-125, 2026-11-30)
+
+<!-- Review finding declined (PR 3077): dated notes are this note's convention on main;
+the "timeless language" line is a plugin checklist, not a repo rule. -->
+
+`leaderboard_task_totals` holds one row per owner (`owner_kind` `benchmark` or `dataset`,
+`owner_id`), round pool, configuration digest and task family (`task_key`, `org/name`):
+`attempts`, `successes`, and the kept attempts' `rewards`, `trial_ids`, `root_trial_ids` and
+`judges` in round order. An attempt is kept as the leaderboards keep it: the earliest of
+each run root by `(sample_rank, match_order)` (`leaderboard_scoring.kept_samples`, which
+`score_samples` uses too). The score drain writes it in the projection's commit
+(`score_projection._project_and_mark`, `leaderboard_totals.store_task_totals`): for each owner
+`mark_family_boards` returned for the family, the held score's owners included, it deletes the
+rows of each family whose slots the scored family fills (itself, and the parent of each
+returned fork of it, `analyze_stats.with_returned_parents`) and inserts them again from the
+owner's evidence (`group_evidence` over a benchmark's private group scope as its owner reads
+it, or a dataset's community pool), narrowed to that family's slots before rounds are
+numbered (`leaderboard_totals.family_slots`), so a regrade that changes the kept attempt, a
+removal and a fork's round land as a full read counts them. Rows are keyed by the slot's
+family, as the boards count a fork's round in its parent's slot. The drain line times this
+step as `totals_ms`, which `marks_ms` leaves out. A
+benchmark or owner gone since leaves no rows. Zero does not publish the table, and nothing
+reads it yet: STA-136 folds it into the run-end build and the reads still computed live. The
+table starts empty at this deploy and fills only for families scored since, so STA-136 needs
+a backfill of every owner's families before any read relies on it.
+A dataset group's creator-scope pool and orphaned rows of a deleted owner are left to STA-136.
 
 ## Tool names, judges and sectors (2026-11-04)
 

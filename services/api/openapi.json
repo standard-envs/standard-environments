@@ -27748,6 +27748,18 @@
             ],
             "title": "Failure Stage"
           },
+          "failure_trial_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Trial Id"
+          },
           "finished_at": {
             "anyOf": [
               {

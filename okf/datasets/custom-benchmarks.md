@@ -1343,8 +1343,15 @@ existing lock. Stable-revision duplicate task IDs are refused before opening the
 list read stops further pages. This bounds each request before
 origin enrichment and avoids full task/membership objects. The header's menu
 (`RowMenu label="Benchmark actions"`) shows "Update all to latest version" only when the benchmark is
-the caller's, `editable` (live, and unpublished unless the caller is an admin), and
-`GET /custom-benchmarks/{id}/behind-forks/summary` returns `{has_updates: true}`. The summary uses
+the caller's, `editable` (live, and unpublished unless the caller is an admin), and the behind-forks
+summary reports `has_updates: true`. Since 2026-12-01 (STA-139), `useBehindForksSummary` reads the
+owner's stored `custom_benchmark_behind_forks` row over Zero (`customBenchmarks.get`, scoped to
+`owner_id = ctx.userId` matching `fork_updates._fork_candidates`'s `Task.contributor_id == principal.user_id`
+guard) with no REST read on load; when Zero is absent, revoked, or lacks the owner's row, it falls
+back to `GET /custom-benchmarks/{id}/behind-forks/summary`. The stored row is kept current by
+statement-trigger asks (`behind_fork_asks`, `queue:behind-forks`) and the control worker's
+`behind_fork_asks` drain (`services/behind_fork_state.py`), with an `AFTER DELETE` prune trigger
+instead of a foreign key on `custom_benchmarks`. The REST summary route uses
 the same member and origin eligibility rules and returns one SQL existence result, without collecting
 the complete member list. It is read on every tab under those conditions only; a failed summary shows
 an error with Retry while keeping the benchmark available. Opening the action fetches a fresh complete
@@ -1671,10 +1678,14 @@ from its `computed_at` (hidden for a live computation). The groups summary is re
 beside it; the REST page waits on the
 summary only when no group is named. A named revision, a sort of two or more keys, a
 removed row, a viewer who does not see everything the page covers, or a page while no
-replica will answer read over REST, which computes live behind admission; a disconnect keeps
+replica will answer read over REST; that read answers from the stored page and computes live
+only for a narrower viewer, a retained older revision, or a stored page with damaged evidence
+parts or an older page schema (STA-125, 2026-11-30), behind
+admission; a disconnect keeps
 the page on screen until Zero reconnects (2026-11-06). A saved group with no stored page yet,
 or one whose definition just changed, answers Building and computes nothing until its build
-lands (2026-11-07, `okf/architectures/analyze-board.md`). A two-key or unstored-column sort re-reads
+lands (2026-11-07, `okf/architectures/analyze-board.md`). Since STA-125 a page a build replaced between the read's two looks answers Building, and a
+named partition the group's last build dropped answers its 404 from the store without computing; a group with no stored page and no build coming, unavailable or never built, still reads live. A two-key or unstored-column sort re-reads
 it each time the stored row changes; revocation and identity changes drop the
 replica result and require a fresh authorized REST read. Background detail reads still
 authorize editing. Off-page Metrics, CSV exports, analysis history, public catalogs and
@@ -1683,6 +1694,9 @@ guarantee instant cold navigation or offline reloads. The
 [Zero contract](../architectures/zero-display-sync.md) records the stored-key rule, the
 measured cost of one page row and the separate publication/image rollout required before
 live use.
+
+<!-- Review finding declined (PR 3077): dated notes are this note's convention on main;
+the "timeless language" line is a plugin checklist, not a repo rule. -->
 
 
 Sorting (2026-10-25): every leaderboard column but Details is a button. A click cycles

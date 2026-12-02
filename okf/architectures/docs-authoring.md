@@ -64,6 +64,8 @@ and when that task returns to the board. Its Start or join section also gives th
 15-minute recovery window for interrupted starts and claims without a run.
 Its rules table has a Tasks added later row: a task added to a Community benchmark joins its live
 campaigns at the end of the board, and a removed or reordered one stays where it was (2026-11-25).
+Reading the board explains where Refresh appears and how it updates saved standings
+or retries a failed read on a completed campaign.
 The Run setup guide's who-pays row
 for a saved key says a gateway launch includes the token bound plus a request
 fee once for each trial when that key's catalog price has one, and that model
@@ -123,6 +125,7 @@ the order `AUDIENCES` lists them in, and the admin row naming each role in `ADMI
 every lane in `EXECUTION_LANES`, and the report location.
 The Runs guide explains why a quota-paced agent or grader can show acquiring capacity after
 an unused Google Cloud reservation has been released and where to find the quota limit.
+Its Failure traces paragraph (`runs-section-0-failure-trace`, STA-67) says a Runs-list submitter or admin can download the verifier log for the trial whose stored failure matches the run's error, or for the lone trial when the run has one, and offers no download when several trials disagree or the matching trial is hidden from the viewer.
 It also says Retry agent never shows on a regrade, which runs no agent, and that its trial
 page grades that answer again; the trial guide says a regrade that failed at any stage can
 offer Regrade. The Retry and rerun guide says a Regrade's replacement limit also bounds

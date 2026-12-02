@@ -1,6 +1,7 @@
-"""The campaign comparison endpoint serves only persisted, shared standings."""
+"""Stored comparison reads and the campaign changes that queue standings builds."""
 
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock
 from uuid import UUID
@@ -14,12 +15,21 @@ from sqlalchemy.dialects import postgresql
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import Campaign, JobSubmission
 from ge_api.routers.campaigns import read_campaign_comparison_route
-from ge_api.schemas import CampaignComparisonRead
+from ge_api.schemas import (
+    CampaignComparisonRead,
+    CampaignJoinRead,
+    CampaignJoinRequest,
+    CampaignStartRequest,
+    RunGroupLaunchRequest,
+    SandboxSelection,
+)
 from ge_api.services import (
     benchmark_publishing,
     campaign_cells,
     campaign_comparison,
     campaign_follow_asks,
+    campaign_reconcile,
+    campaigns,
     leaderboard_groups,
     score_projection,
 )
@@ -32,6 +42,7 @@ from ge_api.services.campaign_comparison import (
     seed_campaign_comparisons,
 )
 from ge_api.services.effective_effort import record_observed_efforts
+from ge_api.services.evaluation_config import judge_identity
 from ge_api.services.visibility import campaign_readable
 from ge_core.ports.identity import Principal, Role
 
@@ -131,6 +142,27 @@ def test_campaign_pool_discovery_includes_returns_and_credited_attempts():
     sql = str(query.compile(dialect=postgresql.dialect()))
     assert "task_run_returns.parent_name" in sql
     assert "run_group_attempt_executions" in sql
+
+
+def test_a_family_change_reaches_community_pools_through_historical_group_slots():
+    """A generated slot can change eligibility for a pool without a job or open pin."""
+    query = comparison_campaign_targets(sa.false(), {("history", "generated")})
+    statement = query.compile(
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+    )
+    _, _, pool_match = str(statement).partition("campaigns.custom_benchmark_id IN (")
+    pool_match = pool_match.split(" OR campaigns.campaign_id IN", 1)[0]
+
+    assert "WHERE false" in pool_match
+    assert "SELECT run_groups.custom_benchmark_id" in pool_match
+    assert (
+        "FROM run_groups JOIN run_group_tasks ON "
+        "run_group_tasks.group_id = run_groups.group_id "
+        "JOIN tasks ON tasks.task_id = run_group_tasks.task_id"
+    ) in pool_match
+    assert ("(tasks.org, tasks.name) IN (SELECT unnest(ARRAY['history'])") in pool_match
+    assert "unnest(ARRAY['generated'])" in pool_match
+    assert "campaign_tasks" not in pool_match
 
 
 async def test_failed_follow_leaves_pool_discovery_to_its_durable_ask(monkeypatch):
@@ -343,19 +375,206 @@ async def test_republication_rebuilds_by_source_even_after_all_pins_change(monke
     assert [UUID(int=9)] in statement.params.values()
 
 
-async def test_recount_after_adopting_a_trial_queues_the_comparison(monkeypatch):
-    """Adopting an outside trial changes standings before the campaign completes."""
-    monkeypatch.setattr(score_projection, "project_before_locks", AsyncMock())
-    monkeypatch.setattr(campaign_cells, "lock_campaigns", AsyncMock())
+async def test_the_sweep_marks_comparisons_after_freeing_and_refollowing_carries(
+    monkeypatch,
+):
+    """An orphaned carry and a refollowed score each queue their own campaign."""
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+    refollowed_campaign_id = UUID(int=3)
     session = AsyncMock()
-    session.execute.return_value.all = Mock(return_value=[])
+    session.execute.return_value = [(CAMPAIGN_ID, UUID(int=2))]
+    session.scalars.return_value = [CAMPAIGN_ID, refollowed_campaign_id]
+    monkeypatch.setattr(campaign_reconcile, "database_now", AsyncMock(return_value=now))
+    monkeypatch.setattr(score_projection, "project_before_locks", AsyncMock())
+    monkeypatch.setattr(campaign_reconcile, "hold_campaigns", AsyncMock())
+    monkeypatch.setattr(campaign_reconcile, "expire_due_campaigns", AsyncMock())
+    monkeypatch.setattr(
+        campaign_reconcile, "follow_new_versions", AsyncMock(return_value={})
+    )
+    for operation in (
+        "readopt_open_returned",
+        "_repair_cells",
+        "adopt_scored",
+    ):
+        monkeypatch.setattr(
+            campaign_reconcile, operation, AsyncMock(return_value=set())
+        )
+    monkeypatch.setattr(
+        campaign_reconcile,
+        "_refollow_carried",
+        AsyncMock(return_value={refollowed_campaign_id}),
+    )
+    recount = AsyncMock()
+    monkeypatch.setattr(campaign_reconcile, "recount_campaigns", recount)
+    monkeypatch.setattr(campaign_reconcile, "_publish", AsyncMock(return_value=0))
 
-    await campaign_cells.recount_campaigns(
-        session, {CAMPAIGN_ID}, comparison_changed={CAMPAIGN_ID}
+    assert await campaign_reconcile.reconcile_campaigns(session) == 0
+
+    session.execute.assert_awaited_once()
+    assert "campaign_tasks.trial_id IS NULL" in str(session.execute.await_args.args[0])
+    changed_campaigns = {CAMPAIGN_ID, refollowed_campaign_id}
+    recount.assert_awaited_once_with(
+        session, changed_campaigns, comparison_changed=changed_campaigns
     )
 
-    assert session.execute.await_count == 2
-    assert "INSERT INTO campaign_comparisons" in str(session.execute.await_args.args[0])
+
+@pytest.fixture
+def campaign_launch():
+    """A Library campaign launch, its locked setup, and one claimed task."""
+    run = RunGroupLaunchRequest(
+        agents=["codex"], models=["openai/gpt-5.5"], sandbox=SandboxSelection()
+    )
+    setup = {
+        "harness": "codex",
+        "harness_version": "1.0.0",
+        "provider": "openai",
+        "model": "gpt-5.5",
+        "reasoning_effort": None,
+        "options": {},
+        "n_attempts": 1,
+        "judge": run.env.as_mapping(),
+        "lane": "docker",
+    }
+    reply = CampaignJoinRead(
+        campaign_id=CAMPAIGN_ID, group_id=UUID(int=3), claimed=1, last_ordinal=0
+    )
+    return run, setup, reply
+
+
+async def test_start_queues_the_new_campaign_comparison_after_it_becomes_readable(
+    monkeypatch, campaign_launch
+):
+    """The first mark is written after the new campaign leaves starting."""
+    run, setup, reply = campaign_launch
+    body = CampaignStartRequest(
+        dataset_id=UUID(int=2),
+        from_ordinal=0,
+        to_ordinal=0,
+        idempotency_key="start",
+        run=run,
+    )
+    session = AsyncMock()
+    session.execute.return_value.all = Mock(return_value=[])
+    monkeypatch.setattr(campaigns, "_refuse_unsupported", AsyncMock())
+    monkeypatch.setattr(campaigns, "_task_total", AsyncMock(return_value=2))
+    monkeypatch.setattr(
+        campaigns, "freeze_launch_versions", AsyncMock(return_value={"codex": "1.0.0"})
+    )
+    monkeypatch.setattr(campaigns, "_reserve", AsyncMock(return_value=CAMPAIGN_ID))
+    monkeypatch.setattr(campaigns, "adopt_scored", AsyncMock(return_value=set()))
+    monkeypatch.setattr(
+        campaigns, "_claim_launch_bind", AsyncMock(return_value=(reply, setup))
+    )
+    monkeypatch.setattr(score_projection, "project_before_locks", AsyncMock())
+    monkeypatch.setattr(campaign_cells, "lock_campaigns", AsyncMock())
+
+    started = await campaigns.start_campaign(
+        session,
+        VIEWER,
+        body,
+        harness_versions_enabled=True,
+        launch=AsyncMock(),
+        prime=AsyncMock(return_value=None),
+    )
+
+    assert started == reply
+    assert session.execute.await_count == 3
+    update, recount, mark = [
+        call.args[0].compile(dialect=postgresql.dialect())
+        for call in session.execute.await_args_list
+    ]
+    assert "UPDATE campaigns SET status=" in str(update)
+    assert update.params["status"] == "filling"
+    assert CAMPAIGN_ID in update.params.values()
+    assert "UPDATE campaigns" in str(recount)
+    assert "INSERT INTO campaign_comparisons" in str(mark)
+    assert [CAMPAIGN_ID] in mark.params.values()
+    assert [
+        call[0] for call in session.mock_calls if call[0] in {"execute", "commit"}
+    ] == ["execute", "execute", "execute", "commit"]
+
+
+async def test_join_queues_the_comparison_after_adopting_an_outside_trial(
+    monkeypatch, campaign_launch
+):
+    """A join carries a scored tile and marks its comparison before claiming work."""
+    run, setup, reply = campaign_launch
+    body = CampaignJoinRequest(
+        from_ordinal=0, to_ordinal=1, idempotency_key="join", run=run
+    )
+    campaign = Campaign(
+        campaign_id=CAMPAIGN_ID,
+        dataset_id=UUID(int=2),
+        status="open",
+        task_total=2,
+        harness="codex",
+        harness_version="1.0.0",
+        provider="openai",
+        model="gpt-5.5",
+        setup=setup,
+    )
+    task, trial = UUID(int=4), UUID(int=5)
+    direct = [
+        (
+            campaign,
+            task,
+            trial,
+            1,
+            datetime(2026, 12, 1, tzinfo=UTC),
+            "gpt-5.5",
+            {},
+            judge_identity(setup["judge"]),
+            "org",
+            "task",
+        )
+    ]
+    session = AsyncMock()
+    session.scalar.return_value = campaign
+    recounted = Mock()
+    recounted.all.return_value = []
+    session.execute.side_effect = [direct, [], recounted, None]
+    monkeypatch.setattr(campaigns, "_replay", AsyncMock(return_value=None))
+    monkeypatch.setattr(campaigns, "_refuse_unsupported", AsyncMock())
+    monkeypatch.setattr(campaigns, "hold_campaigns", AsyncMock(return_value=sa.true()))
+    monkeypatch.setattr(
+        campaigns, "readopt_open_returned", AsyncMock(return_value=set())
+    )
+    monkeypatch.setattr(score_projection, "project_before_locks", AsyncMock())
+    monkeypatch.setattr(campaign_cells, "lock_campaigns", AsyncMock())
+    carry = AsyncMock(return_value=True)
+    claim = AsyncMock(return_value=(reply, setup))
+    monkeypatch.setattr(campaigns, "_carry", carry)
+    monkeypatch.setattr(campaigns, "_claim_launch_bind", claim)
+    operations = Mock()
+    operations.attach_mock(session.execute, "sql")
+    operations.attach_mock(carry, "carry")
+    operations.attach_mock(claim, "claim")
+
+    assert (
+        await campaigns.join_campaign(
+            session, VIEWER, CAMPAIGN_ID, body, launch=AsyncMock()
+        )
+        == reply
+    )
+
+    carry.assert_awaited_once()
+    assert carry.await_args.args[1] == CAMPAIGN_ID
+    assert carry.await_args.args[3] == [(task, trial)]
+    assert [call[0] for call in operations.mock_calls] == [
+        "sql",
+        "sql",
+        "carry",
+        "sql",
+        "sql",
+        "claim",
+    ]
+    recount, mark = [
+        call.args[0].compile(dialect=postgresql.dialect())
+        for call in session.execute.await_args_list[-2:]
+    ]
+    assert "UPDATE campaigns" in str(recount)
+    assert "INSERT INTO campaign_comparisons" in str(mark)
+    assert [CAMPAIGN_ID] in mark.params.values()
 
 
 async def test_version_follow_defers_comparison_until_its_ask_recounts(monkeypatch):

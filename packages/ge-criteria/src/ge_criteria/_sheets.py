@@ -16,6 +16,7 @@ them.
 
 from __future__ import annotations
 
+import builtins
 import contextlib
 import contextvars
 import csv
@@ -708,7 +709,13 @@ def _validate_mht_payload(
     """Validate MHT MIME part destinations and payloads stay inside *temp_root*."""
     from bs4 import UnicodeDammit
 
-    msg = email.message_from_bytes(raw)
+    msg = (
+        email.message_from_bytes(raw)
+        if raw.lstrip().startswith(b"MIME-Version:")
+        else email.message_from_string(
+            UnicodeDammit(raw, is_html=False).unicode_markup or ""
+        )
+    )
     html_parts: list[tuple[Path, Path, str]] = []
     frame_targets: set[Path] = set()
     for part in msg.walk():
@@ -745,6 +752,11 @@ def _validate_mht_payload(
                 _check_css_refs(css_text, part_dir, temp_root, label)
             else:
                 html_part = UnicodeDammit(payload, is_html=True).unicode_markup or ""
+                if html_part.lstrip().startswith("MIME-Version:"):
+                    raise RefusedArtifact(
+                        f"agent artifact {label!r} refused: "
+                        "nested MHT payloads are not allowed"
+                    )
                 html_parts.append((part_path, part_dir, html_part))
                 frame_targets.update(
                     _validate_html_resources(html_part, part_dir, temp_root, label)
@@ -756,13 +768,20 @@ def _validate_mht_payload(
 
 def _should_inspect_staged_file(file_path: Path, is_source: bool) -> bool:
     """Peek a staged file header and skip obvious binary assets cleanly."""
+    from bs4 import UnicodeDammit
+
     with file_path.open("rb") as handle:
         head = handle.read(64)
     if is_source and head.startswith(_OLE2_MAGIC):
         return False
     if not is_source and file_path.suffix.lower() not in _TEXT_PREFLIGHT_SUFFIXES:
         trimmed = head.lstrip()
-        if not trimmed.startswith((b"MIME-Version:", b"<", b"@import")):
+        if trimmed.startswith((b"MIME-Version:", b"<", b"@import")):
+            return True
+        decoded_head = (
+            UnicodeDammit(head, is_html=False).unicode_markup or ""
+        ).lstrip()
+        if not decoded_head.startswith(("MIME-Version:", "<", "@import")):
             return False
     return True
 
@@ -955,11 +974,63 @@ def _offline_xls2xlsx_factory():
                     raise blocked[0]
                 return sheet
 
+        def _guard_write_dest(dest: Any) -> Path:
+            """Return canonical write target after verifying staging confinement."""
+            resolved = Path(os.fsdecode(dest)).resolve(strict=False)
+            state = _ACTIVE_XLS_STATE.get()
+            if state is None:
+                return resolved
+            if not resolved.is_relative_to(state.root):
+                raise state.refuse(
+                    RefusedArtifact(
+                        "agent artifact 'xls' refused: "
+                        "MHT part path escapes conversion directory"
+                    )
+                )
+            return resolved
+
+        class _OfflineOS:
+            """Confine ``htmlxls2xlsx`` folder creation to the active temp root."""
+
+            def __getattr__(self, name: str) -> Any:
+                """Delegate unchanged ``os`` attributes to the stdlib module."""
+                return getattr(os, name)
+
+            @staticmethod
+            def makedirs(name: Any, mode: int = 0o777, exist_ok: bool = False) -> None:
+                """Refuse ``os.makedirs`` calls targeting paths outside staging root."""
+                safe_name = _guard_write_dest(name)
+                return os.makedirs(safe_name, mode=mode, exist_ok=exist_ok)
+
+        def _offline_open(file: Any, mode: str = "r", *args: Any, **kwargs: Any):
+            """Confine ``htmlxls2xlsx`` file writes to the active staging root."""
+            target: Any = file
+            if (
+                isinstance(mode, str)
+                and any(flag in mode for flag in ("w", "a", "x", "+"))
+                and not isinstance(file, int)
+            ):
+                target = _guard_write_dest(file)
+            return builtins.open(target, mode, *args, **kwargs)
+
         css_sheet_cls._setCssTextWithEncodingOverride = _track_css_import_stack
         htmlxls2xlsx_mod.CSSStyle.read = staticmethod(_offline_css_read)
         xls2xlsx_mod.XLS2XLSX.read = staticmethod(_offline_xls_read)
         htmlxls2xlsx_mod.cssutils = _OfflineCSSUtils
+        htmlxls2xlsx_mod.os = _OfflineOS()
+        htmlxls2xlsx_mod.open = _offline_open
         htmlxls2xlsx_mod._ge_offline_hardened = True
+
+    raw_mod_file = getattr(htmlxls2xlsx_mod, "__file__", None)
+    if (
+        _ACTIVE_XLS_STATE.get() is None
+        and isinstance(raw_mod_file, str)
+        and not Path(raw_mod_file).with_name("fontnames.yaml").is_file()
+    ):
+        # Warm fontnames.yaml before _active_xls_conversion locks writes to temp root.
+        # Tolerate read-only site-packages so native BIFF .xls still converts cleanly.
+        with contextlib.suppress(OSError):
+            htmlxls2xlsx_mod.FontUtils()
 
     return xls2xlsx_mod.XLS2XLSX
 

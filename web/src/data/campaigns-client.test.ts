@@ -7,6 +7,7 @@ import {
   CampaignRangeError,
   endCampaign,
   fetchCampaign,
+  fetchCampaignComparison,
   fetchCampaignTasks,
   launchCampaignRange,
 } from "./campaigns-client";
@@ -35,6 +36,44 @@ function claimingFetch() {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+/** The client distinguishes an owed snapshot from stored standings at the HTTP boundary. */
+it("reads the Building response and decodes the saved campaign comparison", async () => {
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ status: "building" }, { status: 202 }))
+    .mockResolvedValueOnce(Response.json({
+      outside_trials: 3,
+      rows: [{
+        config_digest: "other-setup",
+        harness: "codex",
+        harness_version: "1",
+        model_provider: "openai",
+        model_name: "other-model",
+        reasoning_effort: "high",
+        effective_reasoning_effort: "high",
+        task_means: { 2: 0.75 },
+      }],
+    }));
+  vi.stubGlobal("fetch", fetcher);
+  const signal = new AbortController().signal;
+
+  await expect(fetchCampaignComparison(CAMPAIGN, signal)).resolves.toBeNull();
+  await expect(fetchCampaignComparison(CAMPAIGN, signal)).resolves.toEqual({
+    outsideTrials: 3,
+    rows: [{
+      configDigest: "other-setup",
+      harness: "codex",
+      harnessVersion: "1",
+      modelProvider: "openai",
+      modelName: "other-model",
+      reasoningEffort: "high",
+      effectiveReasoningEffort: "high",
+      taskMeans: { 2: 0.75 },
+    }],
+  });
+  const request = [`/api/ge/campaigns/${CAMPAIGN}/comparison`, { cache: "no-store", signal }];
+  expect(fetcher.mock.calls).toEqual([request, request]);
+});
 
 describe("launchCampaignRange", () => {
   it("carries a refused release from the campaign start response to its picker", async () => {

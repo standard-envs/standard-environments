@@ -361,9 +361,14 @@ export const queries = defineQueries({
       visibleCustomBenchmarks(zql.customBenchmarks.where('visibility', 'public')
         .where('archivedAt', 'IS', null).where('deletionStartedAt', 'IS', null)
         .orderBy('publishedAt', 'desc').orderBy('benchmarkId', 'asc'), ctx)),
-    // Read through `custom_benchmark_keys`; viewer share and admin listing timestamps stay scoped per viewer.
-    get: defineQuery(benchmarkArgs, /** One custom benchmark with viewer-scoped share and admin listing timestamps. */ ({args, ctx}) =>
-      visibleCustomBenchmarks(zql.customBenchmarks.where('benchmarkId', args.benchmarkId), ctx).one()),
+    // Read through `custom_benchmark_keys`; viewer share, behind-forks flag, and admin listing timestamps stay scoped per viewer.
+    get: defineQuery(benchmarkArgs, /** One custom benchmark with viewer-scoped share, owner behind-forks flag, and admin listing timestamps. */ ({args, ctx}) => {
+      const keys = ctx?.keys;
+      const userId = ctx?.userId;
+      let row = visibleCustomBenchmarks(zql.customBenchmarks.where('benchmarkId', args.benchmarkId), ctx);
+      if (!keys || userId) row = row.related('behindForks', /** Only the benchmark owner's behind-forks row. */ behind => userId ? behind.where('ownerId', userId) : behind);
+      return row.one();
+    }),
   },
   viewer: {
     // The viewer's own counter row: `permissionsGeneration` moves when their stored list does, and the tab then asks for a fresh token.
