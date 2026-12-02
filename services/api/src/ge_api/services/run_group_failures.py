@@ -100,6 +100,26 @@ async def failure_trials(
     }
 
 
+async def viewer_failure_trials(
+    session: AsyncSession,
+    failures: Mapping[UUID, str],
+    visible: sa.ColumnElement[bool],
+) -> dict[UUID, UUID]:
+    """`failure_trials` matched over every trial, minus any match *visible* does not
+    admit; a hidden match is dropped, never replaced by a visible trial."""
+    matched = await failure_trials(session, failures)
+    if not matched:
+        return {}
+    shown = set(
+        await session.scalars(
+            sa.select(Trial.trial_id).where(
+                Trial.trial_id.in_(set(matched.values())), visible
+            )
+        )
+    )
+    return {job_id: trial for job_id, trial in matched.items() if trial in shown}
+
+
 class ChildJobState(NamedTuple):
     """One current execution of a child: its status, error and that error's trace."""
 

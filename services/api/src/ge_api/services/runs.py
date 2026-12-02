@@ -1262,6 +1262,11 @@ def _measured_trial_cost() -> sa.ColumnElement[float | None]:
     )
 
 
+def viewer_trial_clause(principal: Principal | None) -> sa.ColumnElement[bool]:
+    """The trials a run read shows *principal*; a visitor sees those of public tasks."""
+    return trial_visible_to(principal) if principal else public_task_trial_clause()
+
+
 async def read_trial_summaries(
     session: AsyncSession, trial_ids: Sequence[UUID], principal: Principal | None
 ) -> dict[UUID, RunTrialSummaryRead]:
@@ -1297,7 +1302,7 @@ async def read_trial_summaries(
                 )
             ),
             authoritative_trial(Trial),
-            trial_visible_to(principal) if principal else public_task_trial_clause(),
+            viewer_trial_clause(principal),
         )
     )
     summaries = {}
@@ -1558,13 +1563,7 @@ async def _hydrate_run_rows(
         or row.job.failure_stage is not None
         or row.job.failure_reason is not None
     )
-    visible = (
-        None
-        if all_trials
-        else trial_visible_to(principal)
-        if principal
-        else public_task_trial_clause()
-    )
+    visible = None if all_trials else viewer_trial_clause(principal)
     evidence = await _trial_evidence_by_job(
         session, job_ids, visible, failed_job_ids=failed_job_ids
     )
@@ -1576,9 +1575,7 @@ async def _hydrate_run_rows(
                 sa.select(Trial.trial_id).where(
                     Trial.job_id.in_(job_ids),
                     authoritative_trial(Trial),
-                    trial_visible_to(principal)
-                    if principal
-                    else public_task_trial_clause(),
+                    viewer_trial_clause(principal),
                 )
             )
         ).all()

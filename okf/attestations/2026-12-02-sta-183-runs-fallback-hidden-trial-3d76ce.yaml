@@ -1,0 +1,42 @@
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "lane2/sta-183-runs-fallback-hidden-trial"
+  at: "2026-12-02T00:41:49.645375Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each of the six notes for failure_trial_id, failure_trials, viewer_failure_trials, _visible_failure_trial_id, failure_candidates, viewer_trial_clause, trial_visible_to and public_task_trial_clause. Five have no match. campaigns.md names public_task_trial_clause twice for campaign matching, a clause this change calls but does not alter. The rest of each note was not read."
+  details: "GET /runs fallback keeps a matched failure trial only when the viewer's trial clause admits it (STA-183); no behavior these notes describe changed."
+- note: "okf/architectures/campaigns.md"
+  by: "lane2/sta-183-runs-fallback-hidden-trial"
+  at: "2026-12-02T00:41:49.645375Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each of the six notes for failure_trial_id, failure_trials, viewer_failure_trials, _visible_failure_trial_id, failure_candidates, viewer_trial_clause, trial_visible_to and public_task_trial_clause. Five have no match. campaigns.md names public_task_trial_clause twice for campaign matching, a clause this change calls but does not alter. The rest of each note was not read."
+  details: "GET /runs fallback keeps a matched failure trial only when the viewer's trial clause admits it (STA-183); no behavior these notes describe changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "lane2/sta-183-runs-fallback-hidden-trial"
+  at: "2026-12-02T00:41:49.645375Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each of the six notes for failure_trial_id, failure_trials, viewer_failure_trials, _visible_failure_trial_id, failure_candidates, viewer_trial_clause, trial_visible_to and public_task_trial_clause. Five have no match. campaigns.md names public_task_trial_clause twice for campaign matching, a clause this change calls but does not alter. The rest of each note was not read."
+  details: "GET /runs fallback keeps a matched failure trial only when the viewer's trial clause admits it (STA-183); no behavior these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "lane2/sta-183-runs-fallback-hidden-trial"
+  at: "2026-12-02T00:41:49.645375Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each of the six notes for failure_trial_id, failure_trials, viewer_failure_trials, _visible_failure_trial_id, failure_candidates, viewer_trial_clause, trial_visible_to and public_task_trial_clause. Five have no match. campaigns.md names public_task_trial_clause twice for campaign matching, a clause this change calls but does not alter. The rest of each note was not read."
+  details: "GET /runs fallback keeps a matched failure trial only when the viewer's trial clause admits it (STA-183); no behavior these notes describe changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "lane2/sta-183-runs-fallback-hidden-trial"
+  at: "2026-12-02T00:41:49.645375Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each of the six notes for failure_trial_id, failure_trials, viewer_failure_trials, _visible_failure_trial_id, failure_candidates, viewer_trial_clause, trial_visible_to and public_task_trial_clause. Five have no match. campaigns.md names public_task_trial_clause twice for campaign matching, a clause this change calls but does not alter. The rest of each note was not read."
+  details: "GET /runs fallback keeps a matched failure trial only when the viewer's trial clause admits it (STA-183); no behavior these notes describe changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "lane2/sta-183-runs-fallback-hidden-trial"
+  at: "2026-12-02T00:41:49.645375Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each of the six notes for failure_trial_id, failure_trials, viewer_failure_trials, _visible_failure_trial_id, failure_candidates, viewer_trial_clause, trial_visible_to and public_task_trial_clause. Five have no match. campaigns.md names public_task_trial_clause twice for campaign matching, a clause this change calls but does not alter. The rest of each note was not read."
+  details: "GET /runs fallback keeps a matched failure trial only when the viewer's trial clause admits it (STA-183); no behavior these notes describe changed."
