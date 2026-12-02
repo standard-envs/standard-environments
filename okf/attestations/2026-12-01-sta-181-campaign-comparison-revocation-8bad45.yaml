@@ -1,0 +1,7 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-181-campaign-comparison-revocation"
+  at: "2026-12-01T23:59:19.706230Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign comparison refusal and withdrawal clauses against the board and HTTP regressions."
+  details: "Record that a late REST refusal takes precedence over Zero and that every withdrawal requires fresh authorization."

@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient, type QueryStatus } from "@tanstack/react-query";
+import { skipToken, useQuery, useQueryClient, type QueryStatus } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -12,6 +12,7 @@ import {
   launchCampaignRange,
   type Campaign,
 } from "./campaigns-client";
+import { ApiRequestError } from "./client";
 
 export const campaignKeys = {
   /** Everything this viewer has read about campaigns. */
@@ -26,6 +27,8 @@ export const campaignKeys = {
   tasks: (userId: string, campaignId: string) => ["campaigns", userId, campaignId, "tasks"] as const,
   /** The run groups a campaign's ladder ranks against. */
   comparison: (userId: string, campaignId: string) => ["campaigns", userId, campaignId, "comparison"] as const,
+  /** A viewer's latest comparison refusal, independent of campaign status. */
+  comparisonRefusal: (userId: string, campaignId: string) => [...campaignKeys.detail(userId, campaignId), "comparison-refusal"] as const,
 };
 
 /** One page of campaign cards; the replica keeps the ones on screen moving. */
@@ -37,10 +40,10 @@ export function useCampaigns(userId: string, offset: number) {
 }
 
 /** One campaign with this viewer's own fields, which the replica never carries. */
-export function useCampaign(userId: string, campaignId: string, revokedAt?: number) {
+export function useCampaign(userId: string, campaignId: string, revocation?: string) {
   const detail = campaignKeys.detail(userId, campaignId);
   return useQuery({
-    queryKey: revokedAt === undefined ? detail : [...campaignKeys.authorization(userId, campaignId), revokedAt],
+    queryKey: revocation === undefined ? detail : [...campaignKeys.authorization(userId, campaignId), revocation],
     queryFn: ({ signal }) => fetchCampaign(campaignId, signal),
   });
 }
@@ -57,26 +60,44 @@ export function useCampaignTasks(userId: string, campaignId: string, enabled: bo
 /** Read shared standings, with a separate cache entry after a revocation. */
 export function useCampaignComparison(
   userId: string, campaignId: string, status: Campaign["status"] | undefined,
-  { canRead, fallbackNeeded, revokedAt }: { canRead: boolean; fallbackNeeded: boolean; revokedAt?: number },
+  { canRead, fallbackNeeded, revocation }: { canRead: boolean; fallbackNeeded: boolean; revocation?: string },
 ) {
+  const queryClient = useQueryClient();
   const key = [...campaignKeys.comparison(userId, campaignId), status];
+  const refusalKey = campaignKeys.comparisonRefusal(userId, campaignId);
+  const { data: refusal } = useQuery<ApiRequestError | null>({ queryKey: refusalKey, queryFn: skipToken });
   // Status changes refresh a REST fallback without opening a new revocation scope.
-  const [confirmation, setConfirmation] = useState<{ userId: string; campaignId: string; revokedAt: number }>();
-  const confirmed = confirmation?.userId === userId && confirmation.campaignId === campaignId && confirmation.revokedAt === revokedAt;
+  const [confirmation, setConfirmation] = useState<{ userId: string; campaignId: string; revocation: string }>();
+  const confirmed = confirmation?.userId === userId && confirmation.campaignId === campaignId && confirmation.revocation === revocation;
   /** A returning replica waits for its scoped REST comparison to succeed. */
   const needsRest = (status: QueryStatus) => fallbackNeeded ||
-    (revokedAt !== undefined && status !== "success" && (!confirmed || status === "error"));
+    (revocation !== undefined && status !== "success" && (!confirmed || status === "error"));
   const comparison = useQuery({
-    queryKey: revokedAt === undefined ? key : [...key, revokedAt],
-    queryFn: ({ signal }) => fetchCampaignComparison(campaignId, signal),
-    enabled: (query) => canRead && status !== undefined && needsRest(query.state.status),
+    queryKey: revocation === undefined ? key : [...key, revocation],
+    queryFn: /** A refusal survives source changes until a read that started after it succeeds. */ async ({ signal }) => {
+      const refusedBeforeRead = queryClient.getQueryData<ApiRequestError | null>(refusalKey);
+      try {
+        const result = await fetchCampaignComparison(campaignId, signal);
+        if (refusedBeforeRead && !signal.aborted && queryClient.getQueryData(refusalKey) === refusedBeforeRead) {
+          queryClient.setQueryData(refusalKey, null);
+        }
+        return result;
+      } catch (error) {
+        // The comparison route also returns 404 for an unreadable campaign.
+        if (!signal.aborted && error instanceof ApiRequestError && [401, 403, 404].includes(error.status)) {
+          queryClient.setQueryData(refusalKey, error);
+        }
+        throw error;
+      }
+    },
+    enabled: (query) => canRead && !refusal && status !== undefined && needsRest(query.state.status),
   });
-  if (revokedAt !== undefined && comparison.isSuccess && !confirmed) {
-    setConfirmation({ userId, campaignId, revokedAt });
+  if (revocation !== undefined && comparison.isSuccess && !confirmed) {
+    setConfirmation({ userId, campaignId, revocation });
   } else if (confirmed && comparison.isError) {
     setConfirmation(undefined);
   }
-  return { comparison, usesRest: needsRest(comparison.status) };
+  return { comparison, refusal, usesRest: !!refusal || needsRest(comparison.status) };
 }
 
 /** Start a campaign's range and land on its board: a duplicate lands on the live one, and

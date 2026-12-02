@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { CampaignSetupFields, CampaignStatusChip } from "@/components/campaign-board/campaign-setup";
 import { CampaignLiveFeed } from "@/components/campaign-board/live-feed";
@@ -16,7 +16,6 @@ import { Button } from "@/components/ui/button";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { campaignComparisonFromWire, endCampaign, type Campaign } from "@/data/campaigns-client";
 import { campaignKeys, useCampaign, useCampaignComparison, useCampaignTasks } from "@/data/campaigns-hooks";
-import { ApiRequestError } from "@/data/client";
 import { sourceHref } from "@/data/run-groups-client";
 import { FIRST_RANGE, nextOpenRange, type CampaignRange } from "@/lib/campaign-range";
 import { campaignStanding, type CampaignStanding } from "@/lib/campaign-standing";
@@ -38,7 +37,8 @@ const LOCKED_FIELD: Readonly<Record<string, string>> = {
 
 /** When a replica read was taken away, if it was: its viewer may have lost access. */
 function revokedAt(read: unknown): number | undefined {
-  return read && typeof read === "object" && "zeroReadRevokedAt" in read ? Number(read.zeroReadRevokedAt) : undefined;
+  const marker = read && typeof read === "object" && "zeroReadRevokedAt" in read ? read.zeroReadRevokedAt : undefined;
+  return typeof marker === "number" && Number.isFinite(marker) ? marker : undefined;
 }
 
 /** Whether the replica has no comparison payload yet. */
@@ -151,27 +151,32 @@ export function CampaignBoard({
   const liveTiles = useZeroCampaignTasks(campaignId, true);
   const liveComparison = useZeroCampaignComparison(campaignId, true);
   const live = Array.isArray(liveTiles);
-  const observedRevocation = Math.max(revokedAt(liveCampaign) ?? 0, revokedAt(liveTiles) ?? 0, revokedAt(liveComparison) ?? 0) || undefined;
-  const [authorization, setAuthorization] = useState({ userId: identity.userId, campaignId, revokedAt: observedRevocation });
+  const boardInstance = useId();
+  const markers = [revokedAt(liveCampaign), revokedAt(liveTiles), revokedAt(liveComparison)];
+  const observedRevocation = markers.some(marker => marker !== undefined);
+  const [authorization, setAuthorization] = useState({
+    userId: identity.userId, campaignId, markers: [undefined, undefined, undefined] as typeof markers,
+    sequence: 0, revocation: undefined as string | undefined,
+  });
   const sameBoard = authorization.userId === identity.userId && authorization.campaignId === campaignId;
-  const priorRevocation = sameBoard ? authorization.revokedAt : undefined;
-  // A replica row can return before REST reauthorizes the viewer's fields.
-  const revoked = Math.max(priorRevocation ?? 0, observedRevocation ?? 0) || undefined;
-  if (!sameBoard || authorization.revokedAt !== revoked) {
-    setAuthorization({ userId: identity.userId, campaignId, revokedAt: revoked });
+  const newWithdrawal = markers.some((marker, index) => marker !== undefined && (!sameBoard || marker !== authorization.markers[index]));
+  const sequence = authorization.sequence + Number(newWithdrawal);
+  // Equal timestamps can mark successive withdrawals. Reopening the board starts a separate scope.
+  const revoked = newWithdrawal ? `${boardInstance}:${sequence}` : sameBoard ? authorization.revocation : undefined;
+  if (!sameBoard || markers.some((marker, index) => marker !== authorization.markers[index])) {
+    setAuthorization({ userId: identity.userId, campaignId, markers, sequence, revocation: revoked });
   }
   // A new key starts a fresh authorized read even when the old key has a request in flight.
   const stored = useCampaign(identity.userId, campaignId, revoked);
   const { refetch: reread } = stored;
   const reauthorizing = revoked !== undefined && stored.data === undefined;
-  const retriedAuthorization = useRef<typeof authorization>(undefined);
-  const revocationCleared = revoked !== undefined && observedRevocation === undefined;
+  const retriedAuthorization = useRef<string>(undefined);
   useEffect(() => {
-    if (!revocationCleared || !stored.isError || retriedAuthorization.current === authorization) return;
+    if (revoked === undefined || observedRevocation || !stored.isError || retriedAuthorization.current === revoked) return;
     // Returning replica reads get one fresh attempt after a refusal.
-    retriedAuthorization.current = authorization;
+    retriedAuthorization.current = revoked;
     void reread({ cancelRefetch: false });
-  }, [authorization, reread, revocationCleared, stored.isError]);
+  }, [observedRevocation, reread, revoked, stored.isError]);
   useEffect(() => {
     if (revoked === undefined) return;
     // Drop pre-revocation entries so reopening the board cannot reuse them.
@@ -179,7 +184,7 @@ export function CampaignBoard({
     for (const queryKey of [campaignKeys.authorization(identity.userId, campaignId), campaignKeys.comparison(identity.userId, campaignId)]) {
       queryClient.removeQueries({
         queryKey,
-        predicate: /** Keep data fetched under the current revocation marker. */ query => query.queryKey.at(-1) !== revoked,
+        predicate: /** Keep data fetched for the current withdrawal. */ query => query.queryKey.at(-1) !== revoked,
       });
     }
   }, [queryClient, identity.userId, campaignId, revoked]);
@@ -196,21 +201,20 @@ export function CampaignBoard({
   }, [liveStatus, storedStatus, reread]);
   const pendingWhileOffline = Array.isArray(liveComparison) && isPendingComparisonPayload(liveComparison[0]?.payload) && !connected;
   const paused = !replica || pendingWhileOffline || (liveTiles !== undefined && liveTiles !== ZERO_PENDING && !live);
-  const comparisonFallback = observedRevocation !== undefined || liveComparison === undefined || pendingWhileOffline;
-  const { comparison, usesRest: comparisonUsesRest } = useCampaignComparison(
+  const comparisonFallback = observedRevocation || liveComparison === undefined || pendingWhileOffline;
+  const { comparison, refusal, usesRest: comparisonUsesRest } = useCampaignComparison(
     identity.userId, campaignId, liveStatus ?? storedStatus,
-    { canRead: !reauthorizing && !stored.error, fallbackNeeded: comparisonFallback, revokedAt: revoked },
+    { canRead: !reauthorizing && !stored.error, fallbackNeeded: comparisonFallback, revocation: revoked },
   );
-  // A campaign hidden from this viewer returns 404 from the comparison endpoint.
-  const comparisonRefused = comparison.error instanceof ApiRequestError && [401, 403, 404].includes(comparison.error.status);
+  const comparisonError = comparisonUsesRest ? refusal ?? comparison.error : null;
   const comparisonData = useMemo(() => {
-    if (comparisonUsesRest && (comparisonRefused || (revoked !== undefined && comparison.isError))) return undefined;
+    if (refusal || (comparisonUsesRest && revoked !== undefined && comparison.isError)) return undefined;
     if (pendingWhileOffline && (comparison.isFetching || comparison.isError)) return null;
     if (comparisonUsesRest) return comparison.data;
     if (!Array.isArray(liveComparison)) return undefined;
     const payload = liveComparison[0]?.payload;
     return isPendingComparisonPayload(payload) ? null : campaignComparisonFromWire(payload);
-  }, [liveComparison, comparison.data, comparison.isFetching, comparison.isError, comparisonRefused, pendingWhileOffline, comparisonUsesRest, revoked]);
+  }, [liveComparison, comparison.data, comparison.isFetching, comparison.isError, refusal, pendingWhileOffline, comparisonUsesRest, revoked]);
   const tiles = useMemo(() => (live ? liveTiles : (storedTiles.data ?? [])), [live, liveTiles, storedTiles.data]);
   const tilesLoaded = live || storedTiles.data !== undefined;
   const rows = comparisonData?.rows;
@@ -239,7 +243,7 @@ export function CampaignBoard({
   const isLive = filling || status === "open";
   const showPauseNotice = (paused && isLive) || (comparisonUsesRest && comparisonData === null && !comparison.isError);
   const comparisonCanRefresh = comparisonUsesRest &&
-    (comparison.isError || (status === "complete" && comparisonData !== undefined));
+    (!!comparisonError || (status === "complete" && comparisonData !== undefined));
   // A join's own claims move the automatic range, so a running join keeps the one it started on.
   // Review finding shown invalid: a rerun alone launches nothing that captured a selection, so the
   // automatic range may follow its claims; a join clicked during it holds the range from its start.
@@ -251,7 +255,12 @@ export function CampaignBoard({
   const outside = comparisonData?.outsideTrials ?? 0;
 
   /** Reread everything this viewer sees from the stored rows. */
-  const refresh = () => queryClient.invalidateQueries({ queryKey: campaignKeys.detail(identity.userId, campaignId) });
+  const refresh = async () => {
+    const rereadBoard = queryClient.invalidateQueries({ queryKey: campaignKeys.detail(identity.userId, campaignId) });
+    // Invalidation only refetches active reads. A refusal leaves the comparison on manual Refresh.
+    if (refusal) await comparison.refetch({ cancelRefetch: false });
+    await rereadBoard;
+  };
 
   return (
     <div className="h-full overflow-y-auto">
@@ -309,7 +318,7 @@ export function CampaignBoard({
             />
           </section>
           <div className="flex min-w-0 flex-col gap-2 lg:col-span-2">
-            {comparisonUsesRest && comparison.error && !rows ? null : (
+            {comparisonError && !rows ? null : (
               <CampaignStandings
                 standing={standing}
                 provisional={provisional}
@@ -326,8 +335,8 @@ export function CampaignBoard({
                 ) : null}
               </CampaignStandings>
             )}
-            {comparisonUsesRest && comparison.error ? (
-              <p role="alert" className="font-mono text-[11px] text-err">{comparison.error.message}</p>
+            {comparisonError ? (
+              <p role="alert" className="font-mono text-[11px] text-err">{comparisonError.message}</p>
             ) : null}
           </div>
           {isLive ? (
