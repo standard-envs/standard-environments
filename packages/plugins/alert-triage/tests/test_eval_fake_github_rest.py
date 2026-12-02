@@ -472,3 +472,21 @@ def test_issue_search_hash_terms_sort_and_oauth_user_scope(wired):
         Call("GET", "api.github.com", "/search/issues", {"authorization": f"Bearer {OAUTH}"}, b"", "q=%233248")
     )
     assert oauth_hit.status == 200 and [row["number"] for row in oauth_hit.body["items"]] == [1]
+
+    wired.now += 60
+    wired.fake.add_comment(REPO, 20, author="octo", body="Updated older PR")
+    by_upd_comment = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", headers, b"", f"q=%233248+repo:{REPO}+sort:updated-desc")
+    )
+    assert [row["number"] for row in by_upd_comment.body["items"]] == [20, 21]
+    assert by_upd_comment.body["items"][0]["updated_at"] > by_upd_comment.body["items"][0]["created_at"]
+
+    wired.now += 60
+    wired.fake.close_pull(REPO, 21, merged=True)
+    by_upd_close = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", headers, b"", f"q=%233248+repo:{REPO}+sort:updated-desc")
+    )
+    assert [row["number"] for row in by_upd_close.body["items"]] == [21, 20]
+    closed_item = by_upd_close.body["items"][0]
+    assert closed_item["closed_at"] == closed_item["pull_request"]["merged_at"] == closed_item["updated_at"]
+    assert closed_item["closed_at"] > closed_item["created_at"]

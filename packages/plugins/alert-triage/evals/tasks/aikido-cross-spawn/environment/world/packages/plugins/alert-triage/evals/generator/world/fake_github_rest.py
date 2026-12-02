@@ -145,7 +145,10 @@ class GithubRest:
                 raise ValueError(f"{repo} pull request {number} is already closed")
             if self._gh:
                 self._gh.refresh()  # a closed pull request keeps what its branch held at the close
-            self._pulls[(repo, number)].update(state="closed", merged=merged)
+            now = self._clock()
+            self._pulls[(repo, number)].update(
+                state="closed", merged=merged, closed_at=now, merged_at=now if merged else None
+            )
 
     def state(self) -> dict[str, Any]:
         """What a verifier reads: every pull request with its comments, threads, reviews and commits, never a token.
@@ -422,9 +425,22 @@ def _parse_sort(val: str) -> tuple[str, bool]:
     return field, reverse
 
 
+def _updated_at(row: Mapping[str, Any]) -> float:
+    """Latest activity timestamp on pull request `row`: creation, close, comments, reviews, or thread comments."""
+    times = [float(row["created"])]
+    if row.get("closed_at") is not None:
+        times.append(float(row["closed_at"]))
+    times.extend(float(c["at"]) for c in row["comments"])
+    times.extend(float(r["at"]) for r in row["reviews"])
+    times.extend(float(c["at"]) for t in row["threads"] for c in t["comments"])
+    return max(times)
+
+
 def _sort_key(field: str, row: Mapping[str, Any]) -> float:
     """Numeric sort key for one pull request row under `sort:<field>`."""
-    return float(len(row["comments"])) if field == "comments" else float(row["created"])
+    if field == "comments":
+        return float(len(row["comments"]))
+    return _updated_at(row) if field == "updated" else float(row["created"])
 
 
 def _match_qualifier(key: str, val: str, row: Mapping[str, Any]) -> bool:
@@ -511,6 +527,9 @@ def _matches_parsed(repo: str, row: Mapping[str, Any], parsed: ParsedQuery) -> b
 def _search_item(repo: str, number: int, row: Mapping[str, Any]) -> dict[str, Any]:
     """One pull request formatted as a `/search/issues` item, matching the recorded search body."""
     created = stamp(row["created"])
+    updated = stamp(_updated_at(row))
+    closed_at = stamp(row["closed_at"]) if row.get("closed_at") is not None else None
+    merged_at = stamp(row["merged_at"]) if row.get("merged_at") is not None else None
     return {
         "url": f"https://api.github.com/repos/{repo}/issues/{number}",
         "repository_url": f"https://api.github.com/repos/{repo}",
@@ -523,13 +542,13 @@ def _search_item(repo: str, number: int, row: Mapping[str, Any]) -> dict[str, An
         "body": row["body"],
         "comments": len(row["comments"]),
         "created_at": created,
-        "updated_at": created,
-        "closed_at": created if row["state"] == "closed" else None,
+        "updated_at": updated,
+        "closed_at": closed_at,
         "pull_request": {
             "url": f"https://api.github.com/repos/{repo}/pulls/{number}",
             "html_url": f"https://github.com/{repo}/pull/{number}",
             "diff_url": f"https://github.com/{repo}/pull/{number}.diff",
             "patch_url": f"https://github.com/{repo}/pull/{number}.patch",
-            "merged_at": created if row["merged"] else None,
+            "merged_at": merged_at,
         },
     }
