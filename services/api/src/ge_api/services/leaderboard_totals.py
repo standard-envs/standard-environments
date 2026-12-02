@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import text_array
 from ge_api.db.tables import CustomBenchmark, LeaderboardTaskTotals, Task
 from ge_api.services.analyze_stats import Family, with_returned_parents
 from ge_api.services.dataset_leaderboard import RoundScope, community_scope
@@ -119,7 +120,8 @@ async def store_task_totals(
             sa.delete(LeaderboardTaskTotals).where(
                 LeaderboardTaskTotals.owner_kind == kind,
                 LeaderboardTaskTotals.owner_id == owner_id,
-                LeaderboardTaskTotals.task_key.in_(family_key(*f) for f in filled),
+                LeaderboardTaskTotals.task_key
+                == sa.any_(text_array(family_key(*f) for f in filled)),
             )
         )
         # Review finding (#3077, a member edit leaves these stale) does not hold: the

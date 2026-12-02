@@ -522,8 +522,13 @@ async def test_an_owner_is_read_once_for_every_family_it_rewrites(scopes, monkey
     read.assert_awaited_once()
     session.get.assert_awaited_once()
     assert session.execute.await_count == 3
-    cleared = session.execute.await_args_list[0].args[0].compile().params
-    assert sorted(cleared["task_key_1"]) == ["org/task", "org/task-fork"]
+    cleared = (
+        session.execute.await_args_list[0].args[0].compile(dialect=postgresql.dialect())
+    )
+    # A skip batch's keys go as one array bind, never one bind per family key.
+    keys = [value for value in cleared.params.values() if isinstance(value, list)]
+    assert [sorted(k) for k in keys] == [["org/task", "org/task-fork"]]
+    assert not any(b.expanding for b in cleared.binds.values())
 
 
 async def test_no_owner_reads_no_returned_parents(monkeypatch):
