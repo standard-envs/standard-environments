@@ -59,6 +59,7 @@ distill the cited OKF notes in application navigation order and are maintained m
 Each navigation section has a top-level guide (`tasks` is titled `Evaluations`, `credentials`
 is titled `Settings`), and its detail guides are children by `parent_slug`. Section-level
 context targets bind to the guide that explains them, and `DOCS_TARGETS` names that guide's slug.
+The Custom benchmarks guide explains how Community search and filters narrow published cards.
 The Campaigns guide explains when an expired pledge quote is checked again,
 that the quote includes the token bound plus one request fee for each trial and
 that model calls inside a trial sit outside that bound, that an older pledge

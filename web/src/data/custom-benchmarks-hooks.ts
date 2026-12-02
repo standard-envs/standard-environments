@@ -7,7 +7,7 @@ import { benchmarkFlags, isAdminRole } from "../../../services/zero/src/benchmar
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { isZeroRevoked, useZeroCustomBenchmark, type ZeroCustomBenchmark } from "@/lib/zero-reads";
+import { isZeroRevoked, useZeroCommunityBenchmarks, useZeroCustomBenchmark, type ZeroCustomBenchmark } from "@/lib/zero-reads";
 
 import { behindForksKeys, useBehindForksSummary } from "./behind-forks-hooks";
 import {
@@ -958,13 +958,35 @@ export function useSharedBenchmarks(userId: string) {
   });
 }
 
-/** Published Community benchmarks matching the filters; they re-read when an admin
- *  publishes, changes or unpublishes one. */
+/** Published benchmarks from one live list, with REST matching PostgreSQL search. */
 export function useCommunityBenchmarks(userId: string, filters: CommunityFilters = {}) {
-  const queryKey = customBenchmarkKeys.community(userId, filters);
-  useLiveSubjects([liveSubject.community], queryKey);
-  return useQuery({
+  const { identity } = useIdentity();
+  const zero = useZeroCommunityBenchmarks(true);
+  const rows = Array.isArray(zero) ? zero : undefined;
+  const ownerIds = useMemo(/** Gather the published owners. */ () => rows ? rows.map(/** Select the owner. */ (row) => row.ownerId) : [], [rows]);
+  const names = usePersonNames(ownerIds);
+  const search = filters.q?.trim() ?? "";
+  const queryKey = customBenchmarkKeys.community(userId, rows ? { q: search } : filters);
+  useLiveSubjects(zero !== ZERO_PENDING && (!rows || search) ? [liveSubject.community] : [], queryKey);
+  const query = useQuery({
     queryKey,
-    queryFn: ({ signal }) => fetchCommunityBenchmarks(filters, signal),
+    enabled: zero !== ZERO_PENDING && (!rows || Boolean(search)),
+    staleTime: 0,
+    queryFn: /** Search over REST or read the fallback list. */ ({ signal }) => fetchCommunityBenchmarks(rows ? { q: search } : filters, signal),
   });
+  const data = useMemo(/** Keep a card list stable until its source or filters change. */ () => {
+    const found = search && rows && query.data ? new Set(query.data.map(/** Select a matching benchmark id. */ (row) => row.benchmarkId)) : undefined;
+    // Review finding (all rows appear while search waits) is invalid: without a search answer, `found` is undefined and this guard returns no data.
+    return rows && (!search || found)
+      ? rows.filter(/** Apply the search and taxonomy filters. */ (row) => (!found || found.has(row.benchmarkId))
+          && (!filters.domain || row.domainKeys.includes(filters.domain))
+          && (!filters.capability || row.capabilityKeys.includes(filters.capability)))
+        .map(/** Build the viewer's card fields. */ (row) => customBenchmarkFromZero(row, userId, identity.role, names.data?.get(row.ownerId)?.name ?? null))
+      : undefined;
+  }, [rows, search, query.data, filters.domain, filters.capability, userId, identity.role, names.data]);
+  // A failed search refresh leaves cached ids unreliable after the live list changes.
+  if (search && query.isError && zero !== ZERO_PENDING) return { ...query, data: undefined };
+  if (data) return { ...query, data, isPending: false as const, isLoading: false as const, isError: false as const, error: null, status: "success" as const };
+  if (zero === ZERO_PENDING || (rows && search && query.isPending)) return { ...query, data: undefined, error: null, status: "pending" as const, isError: false as const, isSuccess: false as const, isPending: true as const, isLoading: true as const };
+  return query;
 }

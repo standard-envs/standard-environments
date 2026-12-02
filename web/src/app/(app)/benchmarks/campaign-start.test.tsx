@@ -5,7 +5,7 @@ import { useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as campaignsApi from "@/data/campaigns-client";
-import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
+import { TEST_TAXONOMY, customBenchmark, zeroCustomBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import * as datasetApi from "@/data/dataset-client";
 import type { DatasetSummary } from "@/data/dataset-client";
@@ -15,6 +15,11 @@ import { CampaignStart } from "./campaign-start";
 import BenchmarksPage from "./page";
 
 const push = vi.hoisted(() => vi.fn());
+const communityReplica = vi.hoisted(/** Control the Community replica answer. */ () => ({ rows: undefined as unknown }));
+vi.mock("@/lib/zero-reads", /** Control Community while leaving other reads intact. */ async (original) => ({
+  ...await original<typeof import("@/lib/zero-reads")>(),
+  useZeroCommunityBenchmarks: /** Return the controlled answer. */ () => communityReplica.rows,
+}));
 const RUN = { agents: ["codex"], nAttempts: 1, sandbox: "docker" };
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
@@ -97,7 +102,8 @@ function renderStart(initialDatasetId = APEX.id) {
   return render(<StartForm initialDatasetId={initialDatasetId} />, { wrapper: Wrapper });
 }
 
-beforeEach(() => {
+beforeEach(/** Reset the replica, viewer and Community fallback. */ () => {
+  communityReplica.rows = undefined;
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   push.mockClear();
   vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([RANDOM]);
@@ -108,6 +114,12 @@ afterEach(() => {
 });
 
 describe("CampaignStart", () => {
+  it("opens a selected replicated Community benchmark without rerendering indefinitely", /** A selection must survive the form's own state updates. */ () => {
+    communityReplica.rows = [zeroCustomBenchmark({ benchmarkId: RANDOM.benchmarkId, name: RANDOM.name, visibility: "public", publishedAt: 10, approvedTaskCount: 275 })];
+    const view = render(<StartForm initialSection="community" initialDatasetId={RANDOM.benchmarkId} />, { wrapper: Wrapper });
+    view.rerender(<StartForm initialSection="community" initialDatasetId={RANDOM.benchmarkId} />);
+    expect(screen.getByText("10 of 275 open")).toBeInTheDocument();
+  });
   it("starts on the first ten tasks, as a join does, and lands on the new board", async () => {
     const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: "c1", claimed: 63 });
     renderStart();

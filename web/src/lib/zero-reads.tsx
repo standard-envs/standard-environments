@@ -371,6 +371,7 @@ export function useZeroReplica(): boolean {
  *  `read` names a read whose REST fallback is reported; an overlay that REST always answers beside leaves it out.
  *  Review finding shown invalid: names are free strings declared beside their query (ticket 02), so a lane adding a read edits no shared list. */
 type ZeroRowsOptions = { readonly keepWhilePending?: boolean | ((fromId: string, toId: string) => boolean); readonly read?: string;
+  /** A list with an event-backed fallback must re-read after its replica disconnects. */ readonly fallbackOnDisconnect?: boolean;
   /** Held rows run the deadline too, for a read whose caller cannot show them as the asked id's answer. */ readonly heldExpires?: boolean } & (
   | { readonly emptyIsPending?: boolean; readonly emptyIsAnswer?: false }
   | { readonly emptyIsPending?: false; readonly emptyIsAnswer: true }
@@ -380,6 +381,18 @@ type ZeroRowsOptions = { readonly keepWhilePending?: boolean | ((fromId: string,
  *  when none will, it answers none (pending with `emptyIsPending`) or it has shown no rows for the deadline. With `emptyIsAnswer` an empty answer is `[]`; otherwise it is a revocation once shown rows go. */
 export function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, options: ZeroRowsOptions = {}): Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   return useZeroRowsHeld(id, open, pick, enabled, options).rows;
+}
+
+/** Open the shared published benchmark list in the replica. */
+const openCommunityBenchmarks = (zero: Zero<Schema>) => zero.materialize(queries.customBenchmarks.community({}), { ttl: 60 }) as FileView;
+/** Copy the related viewer rows while the replica view is live. */
+const pickCommunityBenchmark = (row: ZeroCustomBenchmark): ZeroCustomBenchmark => ({
+  ...row, viewerShare: [...(row.viewerShare ?? [])], unapprovedCounts: [...(row.unapprovedCounts ?? [])],
+});
+/** Read all published benchmarks once, with a complete empty list as an answer. */
+export function useZeroCommunityBenchmarks(enabled: boolean) {
+  return useZeroRows("community", openCommunityBenchmarks, pickCommunityBenchmark, enabled,
+    { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "customBenchmarks.community" });
 }
 
 /** `useZeroRows`' answer, and whether its rows are held by `keepWhilePending` while this id waits rather than this id's complete answer. */
@@ -406,7 +419,7 @@ function heldRowsFor<Row>(read: { zero: Zero<Schema>; id: string; rows?: Row[]; 
 }
 
 /** The rows' answer before the deadline ends a pending one (rows, a revocation marker, pending or undefined), and whether its rows are held. */
-function useZeroRowsAnswer<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, { emptyIsPending = false, keepWhilePending = false, emptyIsAnswer = false, read: readName }: ZeroRowsOptions): { answer: Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; held: boolean } {
+function useZeroRowsAnswer<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, { emptyIsPending = false, keepWhilePending = false, emptyIsAnswer = false, fallbackOnDisconnect = false, read: readName }: ZeroRowsOptions): { answer: Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; held: boolean } {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
   const { wait, connected, epoch } = useZeroConnectionWait(zero);
@@ -442,6 +455,8 @@ function useZeroRowsAnswer<Row>(id: string | undefined, open: (zero: Zero<Schema
     if (providerRevokedAt !== undefined && (!zero || read?.zero !== zero || !read.rows)) return { answer: { zeroReadRevokedAt: providerRevokedAt }, reason: "revoked" };
     if (!zero) return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: noClient };
     const mine = read?.zero === zero && read.id === id;
+    // An event-backed fallback remains current while disconnected and through the new epoch's partial re-sync.
+    if (fallbackOnDisconnect && mine && read.rows && (!connected || read.epoch !== epoch)) return { answer: undefined, reason: "not-answering" };
     // Rows shown stay through a disconnect and the reconnect's re-sync, until a complete answer replaces them.
     if (mine && read.rows) return { answer: read.rows };
     const heldRows = heldRowsFor(read, zero, id, keepWhilePending);

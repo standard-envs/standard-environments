@@ -108,13 +108,31 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'analyzeBoards.parts': boardArgs, 'leaderboards.page': leaderboardPageArgs, 'leaderboards.datasetPage': datasetPageArgs,
   'leaderboards.modelPage': modelPageArgs, 'leaderboards.datasetModelPage': modelPageArgs, 'leaderboards.evidence': evidenceArgs,
   'campaigns.get': campaignArgs, 'campaigns.viewport': campaignViewportArgs, 'campaigns.tasks': campaignArgs, 'campaigns.comparison': campaignArgs, 'people.names': personNamesArgs,
-  'customBenchmarks.get': benchmarkArgs,
+  'customBenchmarks.get': benchmarkArgs, 'customBenchmarks.community': viewerArgs,
 };
 // Review finding (RUN_WINDOW is a cap with no incident) does not hold: a page size refuses nothing, and every later page starts after its cursor row.
 // `GET /runs` pages with `limit` the same way: default 50 and no server maximum (routers/runs.py); the Runs table asks for 50 (PAGE_SIZE in
 // runs-table.tsx) and its client clamps at 200 (MAX_RUN_PAGE in runs-client.ts), so 51 is that page and the one row that says a next page exists.
 /** Rows a page holds: the 50 the table shows and one that tells it a next page exists. */
 export const RUN_WINDOW = 51;
+// Review finding (a five-second authorization check bounds revocation), shown invalid: permission-generation events
+// refresh the token; zero-cache retains its own 300-second check (`config.ts` and `zero-display-sync.md`).
+// Review finding (public benchmark keys do not match the viewer) is invalid: custom_benchmark_keys.py uses
+// OPEN_BENCHMARK_KEY (`bench:open`), which user_permissions.py grants signed-in viewers.
+/** Scope benchmark rows and their access metadata identically for lists and detail. */
+function visibleCustomBenchmarks(rows: Query<'customBenchmarks', Schema>, ctx: SyncContext | undefined) {
+  const keys = ctx?.keys;
+  const userId = ctx?.userId;
+  const isAdmin = keys?.includes('audience:evidence') ?? false;
+  if (keys) rows = rows.whereExists('keys', /** Keep rows open to the viewer. */ held => held.where('key', 'IN', keys));
+  const countKeys = isAdmin ? ['audience:evidence'] : keys;
+  rows = rows.related('unapprovedCounts', /** Limit counts to the viewer's keys. */ counts =>
+    countKeys ? counts.where('key', 'IN', countKeys) : counts);
+  if (!keys || userId) rows = rows.related('viewerShare', /** Limit shares to the viewer. */ share => userId ? share.where('userId', userId) : share);
+  if (!keys || isAdmin) rows = rows.related('publicListing');
+  return rows;
+}
+
 type RunRows = Query<'runList', Schema>;
 /** The rows holding one key, which is how a run is filtered by a value a column cannot hold. */
 const keyed = (rows: RunRows, key: string): RunRows => rows.whereExists('keys', held => held.where('key', key));
@@ -339,21 +357,17 @@ export const queries = defineQueries({
     }),
   },
   customBenchmarks: {
+    /** Published, live benchmarks with only the viewer's access metadata. */
+    community: defineQuery(viewerArgs, /** Filter the list and related rows by the viewer's keys. */ ({ctx}) =>
+      visibleCustomBenchmarks(zql.customBenchmarks.where('visibility', 'public')
+        .where('archivedAt', 'IS', null).where('deletionStartedAt', 'IS', null)
+        .orderBy('publishedAt', 'desc').orderBy('benchmarkId', 'asc'), ctx)),
     // Read through `custom_benchmark_keys`; viewer share, behind-forks flag, and admin listing timestamps stay scoped per viewer.
     get: defineQuery(benchmarkArgs, /** One custom benchmark with viewer-scoped share, owner behind-forks flag, and admin listing timestamps. */ ({args, ctx}) => {
       const keys = ctx?.keys;
       const userId = ctx?.userId;
-      let row = zql.customBenchmarks.where('benchmarkId', args.benchmarkId);
-      if (keys) row = row.whereExists('keys', /** One of the viewer's keys. */ held => held.where('key', 'IN', keys));
-      const isAdmin = keys?.includes('audience:evidence') ?? false;
-      row = row.related('unapprovedCounts', /** Only the viewer's own unapproved task count keys. */ counts =>
-        keys ? counts.where('key', 'IN', isAdmin ? ['audience:evidence'] : keys) : counts,
-      );
-      if (!keys || userId) {
-        row = row.related('viewerShare', /** Only the viewer's own grant row. */ share => userId ? share.where('userId', userId) : share);
-        row = row.related('behindForks', /** Only the benchmark owner's behind-forks row. */ behind => userId ? behind.where('ownerId', userId) : behind);
-      }
-      if (!keys || isAdmin) row = row.related('publicListing');
+      let row = visibleCustomBenchmarks(zql.customBenchmarks.where('benchmarkId', args.benchmarkId), ctx);
+      if (!keys || userId) row = row.related('behindForks', /** Only the benchmark owner's behind-forks row. */ behind => userId ? behind.where('ownerId', userId) : behind);
       return row.one();
     }),
   },
