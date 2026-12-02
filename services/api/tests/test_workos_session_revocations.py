@@ -218,6 +218,8 @@ async def test_identity_write_uses_its_own_revocation_snapshot(
     monkeypatch, write, revocation
 ):
     """Accept or refuse both writes using their own snapshots."""
+    # A PostgreSQL 18 probe checked persistence on both sides of the revocation commit.
+    # Tests rule 9 requires mocked interleavings in this suite.
     sessions, session = mock_database()
     session.flush = AsyncMock()
     session.scalar.return_value = True
