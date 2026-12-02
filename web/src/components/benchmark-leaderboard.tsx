@@ -13,7 +13,7 @@ import { leaderboardRetainedCostLabel } from "@/lib/retained-metrics";
 import Link from "next/link";
 import { useRef, useState } from "react";
 
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { AnalyzeButton } from "@/components/analyze-control";
 import { IncompleteRoundProgress, contributorsText, heldRound, progressActionKey } from "@/components/round-completion";
@@ -187,7 +187,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                     <td className="whitespace-nowrap px-2 py-2">{formatViewerDate(row.completedAt)}</td>
                     <td className="whitespace-nowrap px-2 py-2">
                       {row.latestAnalysisId ? (
-                        <Link className="text-accent underline-offset-2 hover:underline" href={`/benchmarks/analyses/${row.latestAnalysisId}`}>
+                        <Link className={buttonVariants({ size: "sm" })} href={`/benchmarks/analyses/${row.latestAnalysisId}`}>
                           View analysis
                         </Link>
                       ) : noAnalysis}
@@ -208,7 +208,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
       )}
       </section>
       {leaderboard.progressPending && <p role="status">Loading round progress…</p>}
-      {leaderboard.progressError && <p role="status">Could not refresh round progress. <button onClick={() => void leaderboard.refreshProgress()}>Retry progress</button></p>}
+      {leaderboard.progressError && <p role="status">Could not refresh round progress. <Button type="button" size="sm" onClick={() => void leaderboard.refreshProgress()}>Retry progress</Button></p>}
       {shownRound ? (
         <IncompleteRoundProgress
           datasetId={datasetId}

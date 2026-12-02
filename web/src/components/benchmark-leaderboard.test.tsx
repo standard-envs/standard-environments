@@ -9,6 +9,7 @@ import type { Credential } from "@/contracts";
 import * as analysesApi from "@/data/analyses-client";
 import * as clientApi from "@/data/client";
 import type { JudgeSourceCatalog } from "@/data/client";
+import { buttonVariants } from "@/components/ui/button";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import * as datasetApi from "@/data/dataset-client";
 import * as modelGroupsApi from "@/data/leaderboard-model-groups";
@@ -19,8 +20,12 @@ import * as identityStore from "@/lib/identity-store";
 import { emitChange, FakeSource, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
+import { openWithRetainedFailure } from "@/test/retained-failure";
 
 import { BenchmarkLeaderboard } from "./benchmark-leaderboard";
+
+/** The classes the shared small button carries, so a clickable without them reads as text (UI rule 1). */
+const BUTTON_CLASSES = buttonVariants({ size: "sm" }).split(" ");
 
 /** Provide independent score/progress endpoints from the same benchmark fixture. */
 function mockLeaderboard() {
@@ -285,10 +290,9 @@ describe("BenchmarkLeaderboard", () => {
       "Contributors: Ada · 300, Contributor · 179",
     );
     expect(screen.getByText("Ada · 480")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "View analysis" })).toHaveAttribute(
-      "href",
-      "/benchmarks/analyses/8b0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10",
-    );
+    const analysis = screen.getByRole("link", { name: "View analysis" });
+    expect(analysis).toHaveAttribute("href", "/benchmarks/analyses/8b0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10");
+    expect(analysis).toHaveClass(...BUTTON_CLASSES);
     // A contributor may also launch a fresh analysis of the round in the app.
     expect(await screen.findByRole("button", { name: "SE analyze" })).toBeEnabled();
     expect(screen.getByText("1–1 of 1 missing tasks")).toBeInTheDocument();
@@ -388,6 +392,7 @@ describe("BenchmarkLeaderboard", () => {
 
     renderLeaderboard();
     const retry = await screen.findByRole("button", { name: "Retry progress" });
+    expect(retry).toHaveClass(...BUTTON_CLASSES);
     expect(screen.getByRole("status")).toHaveTextContent("Could not refresh round progress.");
     expect(within(screen.getByRole("table", { name: "Benchmark leaderboard" })).getByText("0.730")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -641,7 +646,6 @@ describe("BenchmarkLeaderboard", () => {
       missingTasks: [],
     });
     const showRound = async (
-      user: ReturnType<typeof userEvent.setup>,
       progress: datasetApi.DatasetLeaderboardProgress = completionProgress(),
     ) => {
       const read = mockLeaderboard();
@@ -697,8 +701,7 @@ describe("BenchmarkLeaderboard", () => {
     };
 
     it("shows completion as the round's primary action beside its progress", async () => {
-      const user = userEvent.setup();
-      await showRound(user);
+      await showRound();
 
       const action = await screen.findByRole("button", { name: "Complete this round (4 tasks)" });
       const progress = screen.getByText("236/240 tasks complete · 4 remaining");
@@ -714,7 +717,7 @@ describe("BenchmarkLeaderboard", () => {
         requests: [{ idempotency_key: "complete-round:mixed", run: { max_concurrency: 2 } }],
       });
       const progress = completionProgress();
-      await showRound(user, {
+      await showRound({
         ...progress,
         configuration: { ...progress.configuration, credentialSource: null },
       });
@@ -737,7 +740,7 @@ describe("BenchmarkLeaderboard", () => {
       const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
         { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
       );
-      await showRound(user);
+      await showRound();
       await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
 
       const cap = await screen.findByRole("spinbutton", { name: "Tasks at a time" });
@@ -758,7 +761,7 @@ describe("BenchmarkLeaderboard", () => {
       const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
         { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
       );
-      await showRound(user);
+      await showRound();
       await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
 
       await user.clear(await screen.findByRole("spinbutton", { name: "Tasks at a time" }));
@@ -779,7 +782,7 @@ describe("BenchmarkLeaderboard", () => {
       const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
         { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
       );
-      await showRound(user);
+      await showRound();
       await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
 
       expect(await screen.findByRole("spinbutton", { name: "Tasks at a time" })).toHaveValue(null);
@@ -795,7 +798,7 @@ describe("BenchmarkLeaderboard", () => {
         kind: "ready", missingTaskCount: 4, requests: [{ run: { max_concurrency: null } }], regrades: [],
       });
       const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody");
-      await showRound(user);
+      await showRound();
       await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
 
       await user.type(await screen.findByRole("spinbutton", { name: "Tasks at a time" }), "0");
@@ -818,7 +821,7 @@ describe("BenchmarkLeaderboard", () => {
       const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
         { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
       );
-      await showRound(user);
+      await showRound();
 
       await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
 
@@ -849,7 +852,7 @@ describe("BenchmarkLeaderboard", () => {
         kind: "ready", missingTaskCount: 4, regrades: [],
         requests: [{ idempotency_key: "complete-round:held", run: { max_concurrency: 2 } }],
       });
-      const page = await showRound(user, keyedProgress(1, 236));
+      const page = await showRound(keyedProgress(1, 236));
       await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
       const cap = await screen.findByRole("spinbutton", { name: "Tasks at a time" });
       await user.clear(cap);
@@ -876,7 +879,7 @@ describe("BenchmarkLeaderboard", () => {
       const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockImplementation(
         () => new Promise((resolve) => { accept = resolve; }),
       );
-      const page = await showRound(user, keyedProgress(1, 236));
+      const page = await showRound(keyedProgress(1, 236));
       await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
       await user.click(await screen.findByRole("button", { name: "Launch 4 tasks" }));
       await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
@@ -913,7 +916,7 @@ describe("BenchmarkLeaderboard", () => {
       vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
         { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
       );
-      const page = await showRound(user, keyedProgress(1, 236));
+      const page = await showRound(keyedProgress(1, 236));
       await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
       await screen.findByRole("group", { name: "Confirm round completion" });
 
@@ -929,7 +932,7 @@ describe("BenchmarkLeaderboard", () => {
     it("pages a held round's missing tasks after a wake moves it", async () => {
       const user = userEvent.setup();
       vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue(subsetPlan("complete-round:paged"));
-      const page = await showRound(user, keyedProgress(1, 216));
+      const page = await showRound(keyedProgress(1, 216));
       await user.click(await screen.findByRole("button", { name: "Complete this round (24 tasks)" }));
       await screen.findByRole("group", { name: "Confirm round completion" });
 
@@ -945,7 +948,7 @@ describe("BenchmarkLeaderboard", () => {
     it("returns to the closest round on Cancel after paging a held round's missing tasks", /** Confirm releasing via Cancel skips stale placeholder offset reconcile. */ async () => {
       const user = userEvent.setup();
       vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue(subsetPlan("complete-round:cancelled"));
-      const page = await showRound(user, keyedProgress(1, 216));
+      const page = await showRound(keyedProgress(1, 216));
       await user.click(await screen.findByRole("button", { name: "Complete this round (24 tasks)" }));
       await screen.findByRole("group", { name: "Confirm round completion" });
       // After the wake round 2 is closest; each read answers the round at its key or the place it asks for.
@@ -977,7 +980,7 @@ describe("BenchmarkLeaderboard", () => {
       vi.spyOn(datasetApi, "fetchRoundCompletion")
         .mockResolvedValueOnce(subsetPlan("complete-round:refused"))
         .mockResolvedValue({ kind: "refused", reason: "A live campaign already holds this round.", judgeReplaceable: false });
-      const page = await showRound(user, keyedProgress(1, 236));
+      const page = await showRound(keyedProgress(1, 236));
       await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
       await screen.findByRole("group", { name: "Confirm round completion" });
 
@@ -999,7 +1002,7 @@ describe("BenchmarkLeaderboard", () => {
       const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockImplementation(
         () => new Promise((_resolve, reject) => { fail = reject; }),
       );
-      const page = await showRound(user, keyedProgress(1, 236));
+      const page = await showRound(keyedProgress(1, 236));
       await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
       await user.click(await screen.findByRole("button", { name: "Launch 4 tasks" }));
       await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
@@ -1021,7 +1024,7 @@ describe("BenchmarkLeaderboard", () => {
       vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
         { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
       );
-      const page = await showRound(user, keyedProgress(1, 236));
+      const page = await showRound(keyedProgress(1, 236));
       await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
       await user.click(await screen.findByRole("button", { name: "Launch 4 tasks" }));
       await within(screen.getByRole("region", { name: "Incomplete benchmark round" })).findByRole("status");
@@ -1047,7 +1050,7 @@ describe("BenchmarkLeaderboard", () => {
     it("offers the new first incomplete round on Next when a wake completes a held round", /** Advancing past a completed held round at offset 0 must not skip the round that shifted into offset 0. */ async () => {
       const user = userEvent.setup();
       vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue(subsetPlan("complete-round:completed-next"));
-      const page = await showRound(user, keyedProgress(1, 236));
+      const page = await showRound(keyedProgress(1, 236));
       await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
       await screen.findByRole("group", { name: "Confirm round completion" });
 
@@ -1284,7 +1287,7 @@ describe("BenchmarkLeaderboard", () => {
         requests: [{ run: { gateway: "litellm", credential_id: null } }],
         regrades: [],
       });
-      await showRound(user);
+      await showRound();
 
       await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
 
@@ -1308,7 +1311,7 @@ describe("BenchmarkLeaderboard", () => {
         }],
         regrades: [],
       });
-      await showRound(user);
+      await showRound();
 
       await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
 
@@ -1328,7 +1331,7 @@ describe("BenchmarkLeaderboard", () => {
       const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody")
         .mockResolvedValueOnce({ groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup)
         .mockRejectedValueOnce(new Error("spend ceiling reached"));
-      await showRound(user);
+      await showRound();
 
       await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
       await user.click(await screen.findByRole("button", { name: "Launch 4 tasks" }));
@@ -1345,7 +1348,7 @@ describe("BenchmarkLeaderboard", () => {
         .mockResolvedValueOnce({ kind: "ready", missingTaskCount: 4, requests: [{ idempotency_key: "k:4" }], regrades: [] })
         .mockResolvedValueOnce({ kind: "ready", missingTaskCount: 3, requests: [{ idempotency_key: "k:3" }], regrades: [] });
       const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody");
-      await showRound(user);
+      await showRound();
 
       await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
       await user.click(await screen.findByRole("button", { name: "Launch 4 tasks" }));
@@ -1390,7 +1393,7 @@ describe("BenchmarkLeaderboard", () => {
         { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
       );
       const regrade = vi.spyOn(trialStreamApi, "retryTrialGrading").mockResolvedValue("job");
-      await showRound(user, twoMissing());
+      await showRound(twoMissing());
 
       await user.click(await screen.findByRole("button", { name: "Complete this round (2 tasks)" }));
       const tasks = await screen.findByRole("list", { name: "Tasks to complete" });
@@ -1422,7 +1425,7 @@ describe("BenchmarkLeaderboard", () => {
       vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
         { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
       );
-      await showRound(user);
+      await showRound();
 
       await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
       await user.click(await screen.findByRole("button", { name: "Launch 4 tasks" }));
@@ -1441,7 +1444,7 @@ describe("BenchmarkLeaderboard", () => {
       vi.spyOn(trialStreamApi, "retryTrialGrading").mockRejectedValue(
         new Error("retained agent outputs are invalid"),
       );
-      await showRound(user, twoMissing());
+      await showRound(twoMissing());
 
       await user.click(await screen.findByRole("button", { name: /Complete this round/ }));
       await user.click(await screen.findByRole("button", { name: "Launch 1 task" }));
@@ -1498,7 +1501,7 @@ describe("BenchmarkLeaderboard", () => {
       const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
         { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
       );
-      await showRound(user, twoMissing());
+      await showRound(twoMissing());
 
       await user.click(await screen.findByRole("button", { name: "Complete this round (2 tasks)" }));
       const confirm = await screen.findByRole("group", { name: "Confirm round completion" });
@@ -1527,7 +1530,7 @@ describe("BenchmarkLeaderboard", () => {
         reason: "completing this round needs your own anthropic subscription credential for the judge; add one in Settings",
         judgeReplaceable: true,
       });
-      await showRound(user, twoMissing());
+      await showRound(twoMissing());
 
       await user.click(await screen.findByRole("button", { name: "Complete this round (2 tasks)" }));
 
@@ -1545,7 +1548,7 @@ describe("BenchmarkLeaderboard", () => {
           ? { kind: "refused", reason: "the chosen judge credential is not one of your live credentials", judgeReplaceable: false }
           : { kind: "ready", missingTaskCount: 2, requests: [{ idempotency_key: judge ? "with-judge" : "round-judge" }], regrades: [] },
       );
-      await showRound(user, twoMissing());
+      await showRound(twoMissing());
 
       await user.click(await screen.findByRole("button", { name: "Complete this round (2 tasks)" }));
       await user.click(await screen.findByRole("radio", { name: "Choose another judge" }));
@@ -1576,7 +1579,7 @@ describe("BenchmarkLeaderboard", () => {
         { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
       );
       const regrade = vi.spyOn(trialStreamApi, "retryTrialGrading").mockResolvedValue("job");
-      await showRound(user, twoMissing());
+      await showRound(twoMissing());
 
       await user.click(await screen.findByRole("button", { name: "Complete this round (2 tasks)" }));
       await user.click(await screen.findByRole("radio", { name: "Choose another judge" }));
@@ -1621,7 +1624,7 @@ describe("BenchmarkLeaderboard", () => {
         judgeReplaceable: false,
       });
       const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody");
-      await showRound(user);
+      await showRound();
 
       await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
 
@@ -1814,6 +1817,20 @@ function settledBoard(over: Partial<datasetApi.DatasetLeaderboardPage> = {}): da
   };
 }
 
+/** Open the leaderboard with its board cached and the reread failing with *status*, as a fresh page view. */
+async function openRetained(status: number, message: string): Promise<void> {
+  mockLeaderboard().mockResolvedValueOnce(settledBoard()).mockRejectedValue(Object.assign(new Error(message), { status }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await openWithRetainedFailure({
+    ui: <QueryClientProvider client={client}><BenchmarkLeaderboard datasetId={APEX_AGENTS.id} /></QueryClientProvider>,
+    client,
+    key: ["datasets"],
+    url: `/benchmarks/${APEX_AGENTS.id}?view=leaderboard`,
+    loaded: () => screen.findByText("No completed benchmark rounds yet."),
+    failed: () => screen.findByRole("alert"),
+  });
+}
+
 /** How each row of the mark table is arranged: the completed-rounds read answers as the row names. */
 const MARK_STATES: Record<string, () => Promise<void>> = {
   "leaderboard pending": async () => {
@@ -1836,6 +1853,8 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
     renderLeaderboard();
     await screen.findByText("No completed benchmark rounds yet.");
   },
+  "leaderboard cached with a retained access failure": () => openRetained(403, "Not allowed"),
+  "leaderboard cached with a retained ordinary failure": () => openRetained(500, "Server error"),
 };
 
 it("has an arrangement for every benchmark-leaderboard row of the mark table", () => {

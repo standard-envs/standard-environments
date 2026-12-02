@@ -89,3 +89,10 @@
   status: unknown
   method: "Dependency-only: searched both notes for benchmark-leaderboard, catalog leaderboard, leaderboard tab, useMarkContent, page_load, view=leaderboard, catalogViews and CATALOG_BENCHMARK_VIEWS. The only hit is compute-usage-metering's page_load sentence for the Compute usage month list, which this change does not touch. Neither note was read in full."
   details: "gcp-control-plane.md gained the catalog Leaderboard tab in its page_load list; no statement in these notes changed."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T21:31:48.839025Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence (the pages where only a 401, 403 or 404 replaces cached data) against benchmark-leaderboard.tsx (useMarkContent with queryView and keepsData: !accessFailure) and the two retained-failure rows of the benchmark-leaderboard mark table; broke the predicate each way and watched the matching row fail. Not read: the rest of the note."
+  details: "Review round 2 on STA-290 (2026-12-02): the catalog Leaderboard tab joins the pages where a cached board survives an ordinary failed reread and marks page_load, and only a 401, 403 or 404 replaces it."

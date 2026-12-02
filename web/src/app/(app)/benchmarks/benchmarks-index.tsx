@@ -162,7 +162,7 @@ export function publishedLine(value: string, timeZone?: string): string {
   }).format(date)}`;
 }
 
-/** One benchmark's card: its summary and Start A Campaign unless it is derived; its leaderboard is a tab on its page. */
+/** One benchmark's card: its summary and Start A Campaign unless it is derived; a benchmark with a leaderboard shows it as a tab on its page. */
 function BenchmarkCard({
   benchmark,
   onStartCampaign,

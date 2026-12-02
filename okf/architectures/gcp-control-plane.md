@@ -492,7 +492,8 @@ line tags, the page and view shapes, and every fallback reason.
   A page marks when the view rendered for this viewer is on screen: its main branch's data is present and no
   loading or failure branch is showing. `queryView` (`page-reads.ts`) reads a query as `loading`, `failed` or
   `content`, and a failed read replaces the cached data unless the page keeps it beside its notice (a 401, 403
-  or 404 alone replaces it on the Benchmarks library, the custom benchmark's Tasks and the Standard leaderboard).
+  or 404 alone replaces it on the Benchmarks library, the custom benchmark's Tasks, the Standard leaderboard and the
+  catalog Leaderboard tab).
   The Benchmarks library, Campaigns list, campaign board, runs table, catalog Tasks view and catalog Leaderboard
   tab, the custom benchmark's Tasks, Run scores and Standard leaderboard, Dataset imports, the Settings Plugins list, a restored Task QA
   conversation and the Model groups leaderboard mark by it. A page whose failed read replaced its cached rows, a
