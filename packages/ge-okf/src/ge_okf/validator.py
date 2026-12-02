@@ -917,12 +917,12 @@ class OKFValidator:
         else:
             candidates = [root / clean, source.parent / clean]
         paths = [Path(os.path.normpath(candidate)) for candidate in candidates]
-        # The resolver reads the first existing candidate; a missing one is judged
-        # at the first spelling that stays inside the repository.
-        inside = next((path for path in paths if path.is_relative_to(root)), paths[0])
-        chosen = next((path for path in paths if path.exists()), inside)
-        if not chosen.is_relative_to(root):
+        # The resolver reads only candidates inside the repository: the first that
+        # exists, else the first spelling, which is what a missing link is judged at.
+        inside = [path for path in paths if path.is_relative_to(root)]
+        if not inside:
             return None
+        chosen = next((path for path in inside if path.exists()), inside[0])
         return chosen.relative_to(root).as_posix()
 
     def _points_into_gitignored(

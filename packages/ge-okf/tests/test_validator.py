@@ -1223,3 +1223,20 @@ def test_gitignored_check_probes_git_once_when_it_cannot_use_the_repo(
 
     assert ignored == set()
     assert len(calls) == 2
+
+
+def test_gitignore_spelling_judges_the_in_repo_candidate_the_resolver_reads(tmp_path):
+    """Judge the in-repository spelling even when a sibling outside the repo exists."""
+    repo = tmp_path / "repo"
+    (repo / "okf").mkdir(parents=True)
+    (repo / ".notes").mkdir()
+    (repo / ".notes" / "x.md").write_text("# X\n", encoding="utf-8")
+    (tmp_path / ".notes").mkdir()
+    (tmp_path / ".notes" / "x.md").write_text("# X\n", encoding="utf-8")
+    validator = OKFValidator(repo_root=repo)
+
+    spelling = validator._gitignore_spelling(
+        repo / "okf" / "concept.md", "../.notes/x.md", repo
+    )
+
+    assert spelling == ".notes/x.md"
