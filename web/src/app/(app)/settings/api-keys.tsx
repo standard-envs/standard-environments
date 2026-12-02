@@ -8,6 +8,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { useApiKeys, useCreateApiKey, useRevokeApiKey } from "@/data/api-keys-hooks";
 import { API_KEYS_GUIDE, guideHref } from "@/lib/guide-links";
 import { capabilitiesFor, useIdentity } from "@/lib/identity";
+import { MAX_TIMEOUT_MS } from "@/lib/timers";
 import { formatViewerDate } from "@/lib/utils";
 
 import { settingsSectionHref } from "./settings-sections";
@@ -33,13 +34,18 @@ export function ApiKeys() {
   const parsedDays = Number(days);
   const validDays = days.trim() !== "" && Number.isInteger(parsedDays) && parsedDays >= 1 && parsedDays <= 365;
   const [now, setNow] = useState(() => Date.now());
-  // A key that expires while the page is open leaves the active list within half a minute.
+  // One wait at the nearest key expiry, re-armed when the rows change (Code rule 11).
   useEffect(() => {
-    // A local clock that reads nothing from the server, so it is not a poll (Code rule 10).
-    // eslint-disable-next-line no-restricted-syntax
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
+    const current = Date.now();
+    const deadlines = (keys.data ?? [])
+      .flatMap(/** A live key's expiry time, if it has one. */ (key) =>
+        key.revokedAt === null && key.expiresAt !== null ? [Date.parse(key.expiresAt)] : [])
+      .filter(/** A deadline the shown clock already passed needs no wait. */ (at) => at > now);
+    if (deadlines.length === 0) return;
+    const delay = Math.min(...deadlines) - current;
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, Math.min(delay, MAX_TIMEOUT_MS)));
+    return () => clearTimeout(timer);
+  }, [keys.data, now]);
   // A revoked or expired key no longer counts as live.
   const live = (keys.data ?? []).filter(
     (key) => key.revokedAt === null && (key.expiresAt === null || Date.parse(key.expiresAt) > now),

@@ -229,17 +229,100 @@ describe("ApiKeys", () => {
     expect(await screen.findByText("ge-sk-0123456789ab.SECRET")).toBeInTheDocument();
   });
 
-  it("drops a key from the active list when it expires while the page is open", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+  it("drops only the expired key at its deadline and re-arms for the next", async () => {
+    vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date("2026-10-08T12:00:00Z"));
-      const soon = { ...LAPTOP, expires_at: "2026-10-08T12:01:00Z" };
-      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response([soon])));
+      const soon = { ...LAPTOP, prefix: "aaaaaaaaaaaa", starts_with: "acme-key-aaaaaaaaaaaa", label: "soon", expires_at: "2026-10-08T12:00:05Z" };
+      const later = { ...LAPTOP, prefix: "bbbbbbbbbbbb", starts_with: "acme-key-bbbbbbbbbbbb", label: "later", expires_at: "2026-10-08T12:10:00Z" };
+      const fetchMock = vi.fn().mockResolvedValue(response([soon, later]));
+      vi.stubGlobal("fetch", fetchMock);
       mount();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
 
-      expect(await screen.findByText("acme-key-0123456789ab…")).toBeInTheDocument();
-      await act(async () => { vi.advanceTimersByTime(120_000); });
+      expect(screen.getByText("acme-key-aaaaaaaaaaaa…")).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(4_999); });
+      expect(screen.queryByText("acme-key-aaaaaaaaaaaa…")).not.toBeInTheDocument();
+      expect(screen.getByText("acme-key-bbbbbbbbbbbb…")).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(595_000); });
+      expect(screen.queryByText("acme-key-bbbbbbbbbbbb…")).not.toBeInTheDocument();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a key 40 days out until its deadline after the longest timer", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-10-08T12:00:00Z"));
+      const far = { ...LAPTOP, expires_at: "2026-11-17T12:00:00Z" };
+      const fetchMock = vi.fn().mockResolvedValue(response([far]));
+      vi.stubGlobal("fetch", fetchMock);
+      mount();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+
+      const longest = 2_147_483_647;
+      const fortyDays = 40 * 24 * 60 * 60 * 1000;
+      expect(screen.getByText("acme-key-0123456789ab…")).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(longest); });
+      expect(screen.getByText("acme-key-0123456789ab…")).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(fortyDays - longest); });
       expect(screen.queryByText("acme-key-0123456789ab…")).not.toBeInTheDocument();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("arms a nearer deadline when the key list gains one", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-10-08T12:00:00Z"));
+      const later = { ...LAPTOP, expires_at: "2026-10-08T12:10:00Z" };
+      const fetchMock = vi.fn().mockResolvedValue(response([later]));
+      vi.stubGlobal("fetch", fetchMock);
+      const page = open();
+      render(page.ui);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+
+      expect(screen.getByText("acme-key-0123456789ab…")).toBeInTheDocument();
+      const soon = { ...LAPTOP, prefix: "aaaaaaaaaaaa", starts_with: "acme-key-aaaaaaaaaaaa", label: "soon", expires_at: "2026-10-08T12:00:05Z" };
+      fetchMock.mockResolvedValueOnce(response([later, soon]));
+      await act(async () => { await page.client.refetchQueries({ queryKey: apiKeyKeys.own(identityStore.PRESETS.contributor.userId) }); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(screen.getByText("acme-key-aaaaaaaaaaaa…")).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(screen.queryByText("acme-key-aaaaaaaaaaaa…")).not.toBeInTheDocument();
+      expect(screen.getByText("acme-key-0123456789ab…")).toBeInTheDocument();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("arms a new deadline from the clock when the list changes later", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-10-08T12:00:00Z"));
+      const far = { ...LAPTOP, expires_at: "2026-10-08T12:10:00Z" };
+      const fetchMock = vi.fn().mockResolvedValue(response([far]));
+      vi.stubGlobal("fetch", fetchMock);
+      const page = open();
+      render(page.ui);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+
+      expect(screen.getByText("acme-key-0123456789ab…")).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      const soon = { ...LAPTOP, prefix: "aaaaaaaaaaaa", starts_with: "acme-key-aaaaaaaaaaaa", label: "soon", expires_at: "2026-10-08T12:01:05Z" };
+      fetchMock.mockResolvedValueOnce(response([far, soon]));
+      await act(async () => { await page.client.refetchQueries({ queryKey: apiKeyKeys.own(identityStore.PRESETS.contributor.userId) }); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(screen.getByText("acme-key-aaaaaaaaaaaa…")).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(screen.queryByText("acme-key-aaaaaaaaaaaa…")).not.toBeInTheDocument();
+      expect(screen.getByText("acme-key-0123456789ab…")).toBeInTheDocument();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }
