@@ -1052,11 +1052,10 @@ export async function fetchTrialFile(
 async function attachment(path: string, filename: string) {
   const response = await fetch(`${API_BASE_URL}${path}`, { method: "GET" });
   if (!response.ok) {
-    const error = new Error(
+    throw new ApiRequestError(
       `Download failed with HTTP ${response.status}`,
-    ) as Error & { status: number };
-    error.status = response.status;
-    throw error;
+      response.status,
+    );
   }
   return { filename, blob: await response.blob() };
 }

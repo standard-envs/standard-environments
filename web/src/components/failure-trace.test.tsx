@@ -67,7 +67,7 @@ it("does not fall back to a step log after a server error", async () => {
     trial_name: TRIAL_FOLDER,
   } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
   vi.mocked(trialStream.fetchTrialFileDownload).mockRejectedValue(
-    Object.assign(new Error("server"), { status: 500 }),
+    new client.ApiRequestError("server", 500),
   );
   render(
     <FailureTrace
@@ -102,7 +102,7 @@ it("finds a verifier log after the first listing batch", async () => {
     /** Serve only the fifth step's log; the root call fails. */
     async (_trialId, path) => {
       if (path.endsWith("/five/verifier/test-stdout.txt")) return file;
-      throw Object.assign(new Error("missing"), { status: 404 });
+      throw new client.ApiRequestError("missing", 404);
     },
   );
   vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
@@ -171,7 +171,7 @@ it("refuses a step log when its listing is truncated", async () => {
     trial_name: TRIAL_FOLDER,
   } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
   vi.mocked(trialStream.fetchTrialFileDownload).mockRejectedValue(
-    Object.assign(new Error("missing"), { status: 404 }),
+    new client.ApiRequestError("missing", 404),
   );
   vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
     /** A truncated step listing hides a possible second verifier. */
@@ -216,7 +216,7 @@ it("stops sibling listings after a step listing fails", async () => {
     trial_name: TRIAL_FOLDER,
   } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
   vi.mocked(trialStream.fetchTrialFileDownload).mockRejectedValue(
-    Object.assign(new Error("missing"), { status: 404 }),
+    new client.ApiRequestError("missing", 404),
   );
   vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
     /** Fail one step listing and record the rest. */
@@ -266,7 +266,7 @@ it("stops listing steps after the second verifier log", async () => {
     trial_name: TRIAL_FOLDER,
   } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
   vi.mocked(trialStream.fetchTrialFileDownload).mockRejectedValue(
-    Object.assign(new Error("missing"), { status: 404 }),
+    new client.ApiRequestError("missing", 404),
   );
   vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
     /** Record every listing and give the first two steps a stdout file. */
@@ -333,7 +333,7 @@ it("refuses to pick between two step verifier logs", async () => {
     trial_name: TRIAL_FOLDER,
   } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
   vi.mocked(trialStream.fetchTrialFileDownload).mockRejectedValue(
-    Object.assign(new Error("missing"), { status: 404 }),
+    new client.ApiRequestError("missing", 404),
   );
   vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
     /** Serve the step folder; its listing names the verifier log file. */
@@ -396,7 +396,7 @@ it("finds a failed step's verifier log from the folder listing", async () => {
     /** Serve only the step log; the root call fails. */
     async (_trialId, path) => {
       if (path.includes("/steps/tests:unit/verifier/test-stdout.txt")) return file;
-      throw Object.assign(new Error("missing"), { status: 404 });
+      throw new client.ApiRequestError("missing", 404);
     },
   );
   vi.mocked(trialStream.fetchTrialFiles).mockImplementation(

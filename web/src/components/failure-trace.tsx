@@ -1,7 +1,7 @@
 "use client";
 
 import { Download } from "@/components/run-folder";
-import { fetchApiTrial } from "@/data/client";
+import { ApiRequestError, fetchApiTrial } from "@/data/client";
 import {
   failureReasonSentence,
   referenceFailureMeaning,
@@ -9,8 +9,8 @@ import {
 import { fetchTrialFileDownload, fetchTrialFiles } from "@/data/trial-stream";
 import { cn } from "@/lib/utils";
 
-//: 2026-12-01, STA-67: a 1,025-step trial issues 2,050 listings; four workers
-//: bound the fan-out without serializing every step.
+//: A 1,025-step trial issues 2,050 listings; four workers bound the fan-out
+//: without serializing every step.
 const STEP_LISTING_BATCH = 4;
 
 /** Find a step's verifier log from the run folder, refusing an ambiguous scan. */
@@ -24,6 +24,7 @@ async function findStepVerifierLog(
   const withStdout: string[] = [];
   let stop = false;
   let incomplete = false;
+  /** Take and check one step folder from the queue. */
   const worker = async () => {
     try {
       while (!stop) {
@@ -129,11 +130,9 @@ export function FailureTrace({
               } catch (error) {
                 // Only a missing root log falls back; a 5xx or network error must
                 // not substitute a differently scoped step log.
-                const status =
-                  error instanceof Error
-                    ? (error as Error & { status?: number }).status
-                    : undefined;
-                if (status !== 404) throw error;
+                if (!(error instanceof ApiRequestError) || error.status !== 404) {
+                  throw error;
+                }
                 const path = await findStepVerifierLog(trialId, trial.trial_name);
                 if (path === null) throw error;
                 return fetchTrialFileDownload(trialId, path);
