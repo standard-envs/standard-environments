@@ -32,14 +32,17 @@ test("the privacy policy renders its disclosures at /privacy/", /** Checks polic
     "does not store a copy of the submission",
     "Model calls on the hosted platform run through your subscription",
     "request as your client sent it, including system prompts and tool definitions",
-    "The callback replaces occurrences of the active provider API-key value in the serialized record",
+    "The callback JSON-serializes each record, then replaces literal occurrences of the active provider API-key value",
     "&lt;redacted&gt;",
     "only if that value is a string of at least eight characters",
+    "A value that JSON serialization escapes may not be replaced",
     "does not search request or response content for other credentials",
     "those may remain in the record",
     "For an SE key, record metadata stores its public prefix, not its full credential",
+    "The call-record bucket has no configured retention period",
+    "the app has no self-service way to view or delete these records",
+    "records already stored remain until deleted",
     "A failed call can also include an error class and message",
-    "records already stored remain",
   ]) {
     assert.ok(html.includes(detail), `rendered privacy page is missing: ${detail}`);
   }

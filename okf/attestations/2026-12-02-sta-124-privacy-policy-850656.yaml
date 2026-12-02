@@ -61,3 +61,10 @@
   status: pass
   method: "Re-read the /privacy/ route against its Astro page, Header.astro and landing.css; checked ge_call_records.py key redaction, request/response construction, owner and object metadata mapping against mint_se_key, GatewayCallRecord and the worker indexer; checked the API keys guide; other main-vm claims were not re-read."
   details: "Records the current privacy disclosures and button-styled main navigation in the runbook."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/agent6"
+  at: "2026-12-02T13:33:11.076261Z"
+  kind: reread
+  status: pass
+  method: "Re-read the /privacy/ paragraphs against the Astro page, Header.astro, landing.css, ge_call_records.py and call_records.tf; checked GatewayCallRecord, the worker indexer and settings.py switch route, confirmed no user-facing record view/delete route, and checked the API keys guide; other main-vm claims were not re-read."
+  details: "Documents post-serialization literal replacement limits and the current call-record retention and self-service state."
