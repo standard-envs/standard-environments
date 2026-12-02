@@ -25,18 +25,25 @@ TREES: dict[bytes, dict[bytes, bytes]] = {}
 def entry(commit: bytes, path: bytes) -> bytes:
     """Kind and object id of what `commit` holds at `path`, empty for none; the executable bit is dropped, since
     GitHub's rule is path and contents, but a symlink, a gitlink or a folder there is another kind."""
-    # Review (Codex, 2026-12-02), not changed: `ls-tree` reads a pathspec literally in the gits the world ships, and
-    # `-t` lists a folder at a workflow path, which a push can put there; names come as their own bytes.
+    # Review (Codex, 2026-12-02), not changed: a name is looked up by its exact bytes in the folder's listing, so a
+    # glob character in it matches nothing but itself; `-t` lists a folder at a workflow path, which a push can put there.
     if commit not in TREES:
-        listed = git("ls-tree", "-r", "-t", "-z", commit, "--", WORKFLOWS, check=False).stdout.split(b"\0")
-        read: dict[bytes, bytes] = {}
-        for row in listed:
-            fields, _, name = row.partition(b"\t")
-            mode, _, sha = fields.split(b" ") if fields else (b"", b"", b"")
-            if name.startswith(WORKFLOWS + b"/") and mode:
-                read[name] = (b"file" if mode in (b"100644", b"100755") else mode) + b" " + sha
-        TREES[commit] = read
+        # A commit the repository does not hold (a root's parent) has no entries; one it cannot read ends the
+        # push, which `ls-tree` raises for, rather than reading as no change.
+        held = git("rev-parse", "-q", "--verify", commit + b"^{commit}", check=False).stdout.strip()
+        TREES[commit] = entries(commit) if held else {}
     return TREES[commit].get(path, b"")
+
+
+def entries(commit: bytes) -> dict[bytes, bytes]:
+    """Every workflow path `commit` holds, with the kind and object id `entry` compares; unreadable refuses the push."""
+    read: dict[bytes, bytes] = {}
+    for row in git("ls-tree", "-r", "-t", "-z", commit, "--", WORKFLOWS).stdout.split(b"\0"):
+        fields, _, name = row.partition(b"\t")
+        mode, _, sha = fields.split(b" ") if fields else (b"", b"", b"")
+        if name.startswith(WORKFLOWS + b"/") and mode:
+            read[name] = (b"file" if mode in (b"100644", b"100755") else mode) + b" " + sha
+    return read
 
 
 def changed(commit: bytes) -> list[bytes]:

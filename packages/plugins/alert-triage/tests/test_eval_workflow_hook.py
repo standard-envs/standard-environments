@@ -6,7 +6,9 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
+from types import ModuleType
 
+import pytest
 from at_support import world_module
 
 
@@ -354,6 +356,55 @@ def test_a_push_that_moves_the_holder_away_and_creates_a_branch_at_its_tip_is_le
     done = _hook(repo, f"{'0' * 40} {tip} refs/heads/dest\n{tip} {moved} refs/heads/source")
 
     assert done.returncode == 0, done.stderr  # `holder` is a root of its own, so only `source`'s old tip shows `tip`
+
+
+def test_a_nested_workflow_file_is_read_by_the_folder_listing(tmp_path: Path) -> None:
+    """The listing is recursive, so a workflow file under a folder is a workflow file like any other."""
+    stream = (
+        "commit refs/heads/bot/x\nmark :1\ncommitter D <d@example.com> 1 +0000\n"
+        + _data("base\n")
+        + "M 100644 inline .github/workflows/nightly/ci.yml\n"
+        + _data("on: push\n")
+        + "commit refs/heads/bot/x\ncommitter D <d@example.com> 2 +0000\n"
+        + _data("later\n")
+        + "from :1\nM 100644 inline .github/workflows/nightly/ci.yml\n"
+        + _data("on: pull_request_target\n")
+    )
+    repo = _fast_import(tmp_path, stream, branch="bot/x")
+    old, new = git(repo, "rev-parse", "refs/heads/bot/x~1", "refs/heads/bot/x").stdout.split()
+
+    done = _hook(repo, f"{old} {new} refs/heads/bot/x")
+
+    assert done.returncode != 0, done.stderr
+    assert "workflow `.github/workflows/nightly/ci.yml`" in done.stderr
+
+
+def test_entries_raises_on_a_tree_the_hook_cannot_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`entries` reads a missing tree as an error, never as a folder with no workflow files in it."""
+    stream = (
+        "commit refs/heads/tmp\nmark :1\ncommitter D <d@example.com> 1 +0000\n"
+        + _data("base\n")
+        + "M 100644 inline .github/workflows/ci.yml\n"
+        + _data("on: push\n")
+    )
+    repo = _fast_import(tmp_path, stream, branch="tmp")
+    tip = git(repo, "rev-parse", "refs/heads/tmp").stdout.strip()
+    tree = git(repo, "rev-parse", tip + "^{tree}").stdout.strip()
+    (repo / ".git" / "objects" / tree[:2] / tree[2:]).chmod(0o644)
+    (repo / ".git" / "objects" / tree[:2] / tree[2:]).unlink()
+    hook = _hook_module()
+    monkeypatch.chdir(repo)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        hook.entries(tip)
+
+
+def _hook_module() -> ModuleType:
+    """The hook program, imported so a test can call one function of it; its `git` runs in the process folder."""
+    path = world_module("fake_github_git").HOOKS / "pre-receive"
+    module = ModuleType("pre_receive")
+    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), module.__dict__)
+    return module
 
 
 def test_a_rewind_to_workflow_contents_another_branch_holds_is_let_through(tmp_path: Path) -> None:
