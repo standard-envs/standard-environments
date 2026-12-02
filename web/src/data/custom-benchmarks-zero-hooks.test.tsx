@@ -9,6 +9,7 @@ import type { ZeroCustomBenchmark } from "@/lib/zero-reads";
 import * as customBenchmarksApi from "./custom-benchmarks-client";
 import { customBenchmark, zeroCustomBenchmark } from "./custom-benchmarks.test-support";
 import * as personNamesApi from "./person-names-client";
+import { summaryScopeCount } from "./behind-forks-hooks";
 import { useBehindForksSummary, useCustomBenchmark } from "./custom-benchmarks-hooks";
 
 const zeroBenchmarkMock = vi.hoisted(
@@ -203,6 +204,27 @@ it("serves useBehindForksSummary from Zero for the owner and falls back to REST 
   hook.rerender();
   await waitFor(/** Wait for REST fallback when Zero row lacks behindForks. */ () => expect(hook.result.current.data).toBe(true));
   expect(fetchSummary).toHaveBeenCalledTimes(1);
+
+  // Non-null behindForks row owned by a different user is ignored and falls back to REST.
+  const mismatchClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Provide isolated query cache wrapper for mismatched owner fallback check. */
+  function MismatchWrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={mismatchClient}>{children}</QueryClientProvider>;
+  }
+  zeroBenchmarkMock.value = zeroCustomBenchmark({
+    benchmarkId,
+    ownerId: "other-owner",
+    behindForks: { ownerId: "other-owner", hasUpdates: false },
+  });
+  const mismatch = renderHook(
+    /** Render `useBehindForksSummary` with a non-null other-owner Zero row. */
+    () => useBehindForksSummary("owner-1", benchmarkId, true),
+    { wrapper: MismatchWrapper },
+  );
+  await waitFor(/** Wait for REST fallback when Zero row ownerId does not match devUserId. */ () =>
+    expect(mismatch.result.current.data).toBe(true),
+  );
+  expect(fetchSummary).toHaveBeenCalledTimes(2);
 });
 
 it("hides stale cached REST summary and forces a fresh fetch when Zero disconnects or revokes within staleTime", /** Verify Zero exit/revocation hides pre-Zero cached REST state and bypasses staleTime. */ async () => {
@@ -434,4 +456,185 @@ it("unblocks all mounted useBehindForksSummary observers sharing a deduplicated 
     expect(hook.result.current.second.isPending).toBe(false);
   });
   expect(fetchSummary).toHaveBeenCalledTimes(2);
+});
+
+it("clears stale cached REST errors and sets full status flags on synthetic Zero states", /** Verify synthetic Zero success and pending states set complete status flags and clear prior REST errors. */ async () => {
+  const benchmarkId = "5d0c1e2f-0000-4000-8000-00000000c0de";
+  let resolveFresh!: (value: boolean) => void;
+  const freshPromise = new Promise<boolean>(/** Hold post-revocation REST fetch pending while checking loading flags. */ (resolve) => {
+    resolveFresh = resolve;
+  });
+  const fetchSummary = vi
+    .spyOn(customBenchmarksApi, "fetchBehindForksSummary")
+    .mockRejectedValueOnce(new Error("prior rest failure"))
+    .mockReturnValueOnce(freshPromise);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 30_000 } },
+  });
+  /** Provide query cache wrapper for synthetic Zero status flags test. */
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  }
+
+  // Step 1: Initial REST fetch errors and caches the failure on the query.
+  zeroBenchmarkMock.value = undefined;
+  const hook = renderHook(
+    /** Render `useBehindForksSummary` across REST error -> Zero success -> Zero pending -> revoked loading. */
+    () => useBehindForksSummary("owner-1", benchmarkId, true),
+    { wrapper: Wrapper },
+  );
+  await waitFor(/** Wait for initial REST error to settle. */ () => expect(hook.result.current.isError).toBe(true));
+  expect(hook.result.current.error).toBeInstanceOf(Error);
+
+  // Step 2: Zero row arrives; synthetic success sets isSuccess and clears error.
+  zeroBenchmarkMock.value = zeroCustomBenchmark({
+    benchmarkId,
+    ownerId: "owner-1",
+    behindForks: { ownerId: "owner-1", hasUpdates: false },
+  });
+  hook.rerender();
+  expect(hook.result.current.data).toBe(false);
+  expect(hook.result.current.status).toBe("success");
+  expect(hook.result.current.isSuccess).toBe(true);
+  expect(hook.result.current.isPending).toBe(false);
+  expect(hook.result.current.isError).toBe(false);
+  expect(hook.result.current.error).toBeNull();
+
+  // Step 3: Zero becomes pending; synthetic pending clears cached error and marks pending.
+  zeroBenchmarkMock.value = ZERO_PENDING;
+  hook.rerender();
+  expect(hook.result.current.data).toBeUndefined();
+  expect(hook.result.current.status).toBe("pending");
+  expect(hook.result.current.isPending).toBe(true);
+  expect(hook.result.current.isLoading).toBe(true);
+  expect(hook.result.current.isSuccess).toBe(false);
+  expect(hook.result.current.isError).toBe(false);
+  expect(hook.result.current.error).toBeNull();
+
+  // Step 4: Zero revokes while fresh REST fallback is loading; cached error stays cleared.
+  zeroBenchmarkMock.value = { zeroReadRevokedAt: Date.now() };
+  hook.rerender();
+  expect(hook.result.current.status).toBe("pending");
+  expect(hook.result.current.isPending).toBe(true);
+  expect(hook.result.current.isSuccess).toBe(false);
+  expect(hook.result.current.isError).toBe(false);
+  expect(hook.result.current.error).toBeNull();
+  await waitFor(/** Wait for fresh post-revocation REST read to start. */ () => expect(fetchSummary).toHaveBeenCalledTimes(2));
+
+  await act(/** Resolve the fresh post-revocation REST read. */ async () => {
+    resolveFresh(true);
+    await freshPromise;
+  });
+  await waitFor(/** Wait for fresh REST answer to settle cleanly. */ () => expect(hook.result.current.data).toBe(true));
+  expect(hook.result.current.isError).toBe(false);
+  expect(hook.result.current.error).toBeNull();
+});
+
+it("ignores late out-of-order settlements from older canceled REST requests", /** Verify a late pre-boundary REST response cannot overwrite a newer post-boundary settlement. */ async () => {
+  const benchmarkId = "5d0c1e2f-0000-4000-8000-00000000c0de";
+  let resolveOld!: (value: boolean) => void;
+  const oldPromise = new Promise<boolean>(/** Hold first pre-boundary REST fetch open past a newer post-Zero fetch. */ (resolve) => {
+    resolveOld = resolve;
+  });
+  const fetchSummary = vi
+    .spyOn(customBenchmarksApi, "fetchBehindForksSummary")
+    .mockReturnValueOnce(oldPromise)
+    .mockResolvedValueOnce(false);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 30_000 } },
+  });
+  /** Provide query cache wrapper for out-of-order settlement test. */
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  }
+
+  // Step 1: Start slow pre-boundary REST request (order 1).
+  zeroBenchmarkMock.value = undefined;
+  const hook = renderHook(
+    /** Render `useBehindForksSummary` across overlapping old and new REST fetches. */
+    () => useBehindForksSummary("owner-1", benchmarkId, true),
+    { wrapper: Wrapper },
+  );
+  await waitFor(/** Wait for pre-boundary REST fetch to start. */ () => expect(fetchSummary).toHaveBeenCalledTimes(1));
+
+  // Step 2: Zero answers, then revokes; post-revocation REST request (order 3) finishes first.
+  zeroBenchmarkMock.value = zeroCustomBenchmark({
+    benchmarkId,
+    ownerId: "owner-1",
+    behindForks: { ownerId: "owner-1", hasUpdates: true },
+  });
+  hook.rerender();
+  zeroBenchmarkMock.value = { zeroReadRevokedAt: Date.now() };
+  hook.rerender();
+  await waitFor(/** Wait for post-revocation REST request to settle to false. */ () => {
+    expect(fetchSummary).toHaveBeenCalledTimes(2);
+    expect(hook.result.current.isPending).toBe(false);
+    expect(hook.result.current.data).toBe(false);
+  });
+
+  // Step 3: Late pre-boundary request resolves after the newer fetch; hook must not regress to pending.
+  await act(/** Resolve the older pre-boundary request after the newer one already settled. */ async () => {
+    resolveOld(true);
+    await oldPromise;
+  });
+  expect(hook.result.current.isPending).toBe(false);
+  expect(hook.result.current.data).toBe(false);
+});
+
+it("evicts idle summary scope state after unmount and skips allocation when disabled", /** Verify disabled hooks allocate no scope state and unmounting evicts idle or post-flight entries. */ async () => {
+  const benchmarkId = "5d0c1e2f-0000-4000-8000-00000000c0de";
+  let resolveInFlight!: (value: boolean) => void;
+  const inFlightPromise = new Promise<boolean>(/** Hold REST fetch open across unmount to verify post-flight eviction. */ (resolve) => {
+    resolveInFlight = resolve;
+  });
+  vi.spyOn(customBenchmarksApi, "fetchBehindForksSummary").mockReturnValueOnce(inFlightPromise);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Provide query cache wrapper for scope eviction test. */
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  }
+
+  // Disabled hook allocates no scope state.
+  zeroBenchmarkMock.value = undefined;
+  const disabledHook = renderHook(
+    /** Render disabled `useBehindForksSummary` hook. */
+    () => useBehindForksSummary("owner-1", benchmarkId, false),
+    { wrapper: Wrapper },
+  );
+  expect(summaryScopeCount(client)).toBe(0);
+  disabledHook.unmount();
+  expect(summaryScopeCount(client)).toBe(0);
+
+  // Enabled hook with Zero row allocates while mounted and evicts immediately on unmount.
+  zeroBenchmarkMock.value = zeroCustomBenchmark({
+    benchmarkId,
+    ownerId: "owner-1",
+    behindForks: { ownerId: "owner-1", hasUpdates: false },
+  });
+  const activeHook = renderHook(
+    /** Render enabled `useBehindForksSummary` hook backed by Zero. */
+    () => useBehindForksSummary("owner-1", benchmarkId, true),
+    { wrapper: Wrapper },
+  );
+  expect(summaryScopeCount(client)).toBe(1);
+  activeHook.unmount();
+  expect(summaryScopeCount(client)).toBe(0);
+
+  // Hook unmounting mid-fetch keeps scope until fetch settles, then evicts cleanly.
+  zeroBenchmarkMock.value = undefined;
+  const inFlightHook = renderHook(
+    /** Render `useBehindForksSummary` that unmounts while a REST read is in flight. */
+    () => useBehindForksSummary("owner-1", benchmarkId, true),
+    { wrapper: Wrapper },
+  );
+  await waitFor(/** Wait for REST fetch to be in flight. */ () => expect(summaryScopeCount(client)).toBe(1));
+  inFlightHook.unmount();
+  expect(summaryScopeCount(client)).toBe(1);
+
+  await act(/** Settle the in-flight fetch after unmount so post-flight pruning runs. */ async () => {
+    resolveInFlight(true);
+    await inFlightPromise;
+    await new Promise(/** Yield one macrotask tick for queryFn finally. */ (resolve) => setTimeout(resolve, 0));
+  });
+  expect(summaryScopeCount(client)).toBe(0);
 });
