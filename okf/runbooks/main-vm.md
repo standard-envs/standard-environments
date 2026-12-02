@@ -279,7 +279,9 @@ re-mints every client.
   band and folded early-access form that posts to the contact endpoint, no signup), `/about/`, the blog under `/blog/` once a post is published,
   `/benchmarks/` (the listed benchmark, read over a signed-out socket to `ZERO_ORIGIN`, a
   `wrangler.jsonc` var; its Analysis See more Ranked and By task tiles switch among Input, Output, Cached and Reasoning tokens and Cost), `/contact/`, `/security-policy/` and `/terms/` (the terms of service; its contact address is the Worker's `CONTACT_TO`, read through `landing/src/lib/brand.ts`). Every page renders the same footer, `landing/src/components/SiteFooter.astro`: its link registry lists Blog (only once a post is public), About, Contact, Security, Terms and Built on Harbor, each styled as a button. A test fails if any other source renders a `<footer>`. The header shows the brand mark on its dark tile in both themes; the blog
-  features the agent illustration and keeps its RSS feed available without displaying RSS links. Its script answers
+  features the agent illustration and keeps its RSS feed available without displaying RSS links. `/robots.txt` lets
+  every crawler read every page and names `/sitemap.xml`, a copy of the sitemap index the build writes; the index
+  lists `sitemap-0.xml`, which leaves out blog drafts. Both are static files, so the Worker does not run for them. Its script answers
   `POST /api/contact`, which verifies Turnstile and sends one email over SMTP through the
   `dave@standardenvs.com` Google mailbox, whose alias `info@` is the sender and inbox
   (an alias cannot sign in; `landing/worker/smtp.ts`), storing nothing, and

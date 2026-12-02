@@ -1,5 +1,5 @@
 // Static build of the public site: the landing page and the blog.
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import mdx from "@astrojs/mdx";
@@ -22,13 +22,27 @@ const reviewAssets = {
   },
 };
 
+/** Copies the sitemap index to `/sitemap.xml`, the address robots.txt names; the sitemap integration writes no `sitemap.xml` itself. */
+const sitemapAlias = {
+  name: "sitemap-alias",
+  hooks: {
+    /** Copies the built index once the sitemap integration, listed before this one, has written it. */
+    "astro:build:done": async ({ dir }) => {
+      // Review findings shown invalid: with no index written, or this hook listed before the sitemap one, copyFile throws
+      // ENOENT naming sitemap-index.xml and fails the build, so a build without /sitemap.xml cannot ship. `filenameBase`
+      // only renames the `-index.xml` pair, so it cannot write /sitemap.xml.
+      await copyFile(new URL("sitemap-index.xml", dir), new URL("sitemap.xml", dir));
+    },
+  },
+};
+
 export default defineConfig({
   site: SITE_ORIGIN,
   output: "static",
   // Tests build each fixture case with its own cache so content stores never mix.
   cacheDir: process.env.GE_ASTRO_CACHE ?? "./node_modules/.astro",
   // Drafts are built but private, so the sitemap leaves them out.
-  integrations: [mdx(), sitemap({ filter: (page) => !new URL(page).pathname.startsWith("/blog/drafts/") }), reviewAssets],
+  integrations: [mdx(), sitemap({ filter: (page) => !new URL(page).pathname.startsWith("/blog/drafts/") }), sitemapAlias, reviewAssets],
   markdown: {
     shikiConfig: {
       themes: { light: "github-light", dark: "github-dark" },
