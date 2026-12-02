@@ -10,6 +10,8 @@ readonly storage="${GE_STORAGE_URL:-https://storage.googleapis.com}"
 readonly poll="${GE_ZERO_RELEASE_POLL_SECONDS:-30}"
 readonly nft_bin="${GE_NFT_BIN:-$(command -v nft 2>/dev/null || echo /usr/sbin/nft)}"
 readonly lock_file="${GE_ZERO_LOCK_FILE:-$([ "$config_dir" = /etc/ge-zero ] && echo /run/ge-zero-swap.lock || echo "${config_dir%/*}/ge-zero-swap.lock")}"
+readonly stale_marker="$(dirname "$lock_file")/ge-zero-stale-standby"
+stale_marker_checked=0
 
 # Acquire an exclusive advisory lock on open file descriptor 9.
 acquire_lock() {
@@ -123,7 +125,7 @@ prune_lineages() {
   [ -n "$verified_new" ] || return 0
   keep_active="$(cat "$config_dir/active-lineage" 2>/dev/null || true)"
   keep_retired="$(cat "$config_dir/previous-lineage" 2>/dev/null || true)"
-  [ -n "$keep_active" ] && [ "$keep_active" != unknown ] && [ "$keep_retired" != unknown ] || return 0
+  [ -n "$keep_active" ] && [ "$keep_active" != unknown ] && [ -n "$keep_retired" ] && [ "$keep_retired" != unknown ] || return 0
   python3 - "$data_dir" "$keep_active" "$keep_retired" "$keep_lineages" <<'PY'
 import os, sys
 
@@ -170,10 +172,21 @@ finally:
 PY
 }
 
-# Print the slot port currently targeted by nftables table ge_zero_redirect, if present.
+# Print the slot port targeted by nftables; exit 1 if nft is missing or listing fails.
 redirected_port() {
-  "$nft_bin" list table inet ge_zero_redirect 2>/dev/null \
-    | sed -n 's/.*tcp dport 4848 redirect to :\([0-9][0-9]*\).*/\1/p' | head -n 1
+  local out="" rc=0
+  command -v "$nft_bin" >/dev/null 2>&1 || [ -x "$nft_bin" ] || {
+    echo "ge-zero-release: nft binary missing: $nft_bin" >&2
+    return 1
+  }
+  out="$("$nft_bin" list table inet ge_zero_redirect 2>&1)" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    case "$out" in
+      *"Error: No such file or directory"*) return 0 ;;
+      *) echo "ge-zero-release: nft list failed: $out" >&2; return 1 ;;
+    esac
+  fi
+  printf '%s\n' "$out" | sed -n 's/.*tcp dport 4848 redirect to :\([0-9][0-9]*\).*/\1/p' | head -n 1
 }
 
 # Restore nftables redirect back to active (or delete table for legacy) before standby teardown.
@@ -202,7 +215,7 @@ table inet ge_zero_redirect {
   }
   chain output {
     type nat hook output priority -100; policy accept;
-    tcp dport 4848 redirect to :$1
+    fib daddr type local tcp dport 4848 redirect to :$1
   }
 }
 EOF
@@ -312,7 +325,7 @@ swap_to_standby() {
   local live_port="" standby_port="" running_standby=""
   verified_new_lineage=""
   standby_port="$(slot_port "$standby")"
-  live_port="$(redirected_port)"
+  live_port="$(redirected_port)" || return 2
   prev_lineage="$(cat "$config_dir/active-lineage" 2>/dev/null || true)"
   if [ "$live_port" = "$standby_port" ]; then
     running_standby="$(compose_with_images "$standby" "$new_image" "$keep_image" ps --status running --format '{{.Image}}|{{.Health}}' "zero-$standby" 2>/dev/null || true)"
@@ -333,8 +346,10 @@ swap_to_standby() {
         else
           echo "ge-zero-release: redirect rollback failed; keeping serving zero-$standby" >&2
         fi
+        rm -f "$stale_marker" 2>/dev/null || true
         return 1
       fi
+      rm -f "$stale_marker" 2>/dev/null || true
       return 0
     fi
     if [ "$active" = legacy ]; then
@@ -355,14 +370,21 @@ swap_to_standby() {
     rm -rf "$data_dir/$standby"
   fi
   ensure_slot_dir "$data_dir/litestream" && ensure_slot_dir "$data_dir/$standby" || return 1
+  stale_marker_checked=0
+  [ ! -L "$stale_marker" ] && [ ! -L "$stale_marker.new" ] \
+    && printf '%s\n' "$standby" >"$stale_marker.new" \
+    && mv "$stale_marker.new" "$stale_marker" \
+    || { rm -f "$stale_marker.new"; return 1; }
   pre_lineages="$(list_lineages)"
   # Twice: on 2026-12-01 one exit, which Docker restarted, rolled back a good image.
   if ! wait_healthy "$standby" "$new_image" "$keep_image" && ! wait_healthy "$standby" "$new_image" "$keep_image"; then
     teardown_slot "$standby" "$new_image" "$keep_image" || true
+    rm -f "$stale_marker" 2>/dev/null || true
     return 1
   fi
   if ! apply_redirect "$standby_port"; then
     teardown_slot "$standby" "$new_image" "$keep_image" || true
+    rm -f "$stale_marker" 2>/dev/null || true
     return 1
   fi
   verified_new_lineage="$(resolve_new_lineage "$pre_lineages")"
@@ -372,9 +394,12 @@ swap_to_standby() {
     else
       echo "ge-zero-release: redirect rollback failed; keeping serving zero-$standby" >&2
     fi
+    rm -f "$stale_marker" 2>/dev/null || true
     verified_new_lineage=""
     return 1
   fi
+  rm -f "$stale_marker" 2>/dev/null || true
+  return 0
 }
 
 # Stop and delete the retired container and its slot working directory.
@@ -394,11 +419,28 @@ retire_active_slot() {
   fi
 }
 
+# Consume the pre-redirect crash marker before tearing down standby so cleanup never repeats across polls or crashes.
+cleanup_stale_standby() {
+  local target_standby="$1" current="$2" recorded=""
+  [ "$stale_marker_checked" -eq 0 ] && [ ! -s "$config_dir/pending-retire" ] || return 0
+  stale_marker_checked=1
+  [ -s "$stale_marker" ] && [ ! -L "$stale_marker" ] || return 0
+  recorded="$(cat "$stale_marker" 2>/dev/null || true)"
+  if ! rm -f "$stale_marker" 2>/dev/null || [ -e "$stale_marker" ]; then
+    echo "ge-zero-release: cannot remove ge-zero-stale-standby marker; skipping teardown" >&2
+    return 0
+  fi
+  [ "$recorded" = "$target_standby" ] || return 0
+  if ! teardown_slot "$target_standby" "$current" "$current"; then
+    echo "ge-zero-release: stale standby $target_standby teardown failed; marker consumed" >&2
+  fi
+}
+
 # Reconcile traffic redirect and one bounded deferred retirement when active slot runs the target image.
 reconcile_active_slot() {
   local active_slot="$1" standby="$2" current="$3" running="$4"
   local live_port="" active_port="" retire_entry="" target_slot="" old_slot="" old_image="" verified_new_lineage=""
-  live_port="$(redirected_port)"
+  live_port="$(redirected_port)" || return 0
   if [ "$active_slot" = legacy ]; then
     if [ "$live_port" = "$(slot_port green)" ]; then
       rollback_redirect legacy || return 0
@@ -420,6 +462,7 @@ reconcile_active_slot() {
       fi
     fi
   fi
+  cleanup_stale_standby "$standby" "$current"
   if [ -s "$config_dir/pending-retire" ]; then
     retire_entry="$(cat "$config_dir/pending-retire" 2>/dev/null || true)"
     IFS='|' read -r target_slot old_slot old_image verified_new_lineage <<<"$retire_entry"
@@ -439,8 +482,8 @@ reconcile_active_slot() {
 
 # Apply a parsed zero.json release while holding the exclusive swap lock.
 apply_locked() {
-  local image="$1" attempt="$2" commit="$3" release="$4" running="$5" token="$6" registry="$7"
-  local active_slot current standby verified_new_lineage=""
+  local image="$1" release="$2" running="$3" token="$4" registry="$5"
+  local active_slot current standby verified_new_lineage="" live_port=""
   active_slot="$(cat "$config_dir/active-slot" 2>/dev/null || true)"
   case "$active_slot" in
     blue) current="$(read_env_var GE_ZERO_BLUE_IMAGE)"; standby="green" ;;
@@ -452,14 +495,17 @@ apply_locked() {
     reconcile_active_slot "$active_slot" "$standby" "$current" "$running"
     return 0
   fi
-  if [ "$release" = "$(cat "$config_dir/failed-image" 2>/dev/null)" ] && [ "$(redirected_port)" != "$(slot_port "$standby")" ]; then
-    return 0
+  if [ "$release" = "$(cat "$config_dir/failed-image" 2>/dev/null)" ]; then
+    live_port="$(redirected_port)" || return 0
+    [ "$live_port" = "$(slot_port "$standby")" ] || return 0
   fi
   printf '%s' "$token" | docker login -u oauth2accesstoken --password-stdin "$registry" >/dev/null 2>&1 \
     || { report "registry login failed; keeping $current"; return 0; }
 
   prune_images
-  if swap_to_standby "$active_slot" "$standby" "$image" "$current"; then
+  local swap_rc=0
+  swap_to_standby "$active_slot" "$standby" "$image" "$current" || swap_rc=$?
+  if [ "$swap_rc" -eq 0 ]; then
     # Redirect now points at the standby slot; report before draining the old slot and pruning.
     report "$running"
     if retire_active_slot "$active_slot" "$current" "$image"; then
@@ -467,8 +513,12 @@ apply_locked() {
     fi
     prune_images
     prune_lineages "$verified_new_lineage"
+  elif [ "$swap_rc" -eq 2 ]; then
+    echo "ge-zero-release: transient nftables probe failure; will retry $image" >&2
   else
-    [ "$(redirected_port)" = "$(slot_port "$standby")" ] || printf '%s\n' "$release" >"$config_dir/failed-image"
+    if live_port="$(redirected_port)" && [ "$live_port" != "$(slot_port "$standby")" ]; then
+      printf '%s\n' "$release" >"$config_dir/failed-image"
+    fi
     if [ -n "$current" ]; then
       report "could not start $image; keeping $current"
     else
@@ -497,7 +547,7 @@ apply_once() {
 
   exec 9>"$lock_file"
   if acquire_lock; then
-    GE_ZERO_LOCK_HELD=1 apply_locked "$image" "$attempt" "$commit" "$release" "$running" "$token" "$registry"
+    GE_ZERO_LOCK_HELD=1 apply_locked "$image" "$release" "$running" "$token" "$registry"
   fi
   exec 9>&-
   return 0

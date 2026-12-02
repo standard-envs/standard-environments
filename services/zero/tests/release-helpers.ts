@@ -117,7 +117,8 @@ case "$verb" in
     rm -f "$containers/$service.stopped"
     printf '%s\\n' "$image" >"$containers/$service"
     if [ "$image" = "$(cat "$TEST_STATE/exits-once" 2>/dev/null)" ]; then rm -f "$TEST_STATE/exits-once"; exit 1; fi
-    if [ -f "$TEST_STATE/next-lineage" ]; then mkdir -p "$GE_ZERO_DATA_DIR/litestream/$(cat "$TEST_STATE/next-lineage")"; fi ;;
+    if [ -f "$TEST_STATE/next-lineage" ]; then mkdir -p "$GE_ZERO_DATA_DIR/litestream/$(cat "$TEST_STATE/next-lineage")"; fi
+    if [ -f "$TEST_STATE/kill-after-up-$service" ]; then rm -f "$TEST_STATE/kill-after-up-$service"; kill -KILL "$PPID"; exit 1; fi ;;
 esac
 test -z "${dockerFailsOn ?? ''}" || { grep -q -- "$image" <<<"${dockerFailsOn ?? ''}" && [ "$verb" = up ] && exit 1; }
 exit 0
@@ -138,11 +139,28 @@ exec /bin/mv "$@"
 `);
 }
 
+/** Write the rm stub script allowing tests to fail stale-marker deletion deterministically. */
+function writeRmStub(bin: string): void {
+  writeFileSync(join(bin, 'rm'), `#!/usr/bin/env bash
+if [ -f "$TEST_STATE/rm-stale-fails" ]; then
+  for arg in "$@"; do
+    case "$arg" in
+      *ge-zero-stale-standby)
+        echo "rm failed for $arg" >&2
+        exit 1 ;;
+    esac
+  done
+fi
+exec /bin/rm "$@"
+`);
+}
+
 /** Write the nft stub script modeling atomic table updates, listing, and deletion. */
 function writeNftStub(bin: string): void {
   writeFileSync(join(bin, 'nft'), `#!/usr/bin/env bash
 if [ "\${1:-}" = list ]; then
-  test -f "$TEST_STATE/nft-rule" || exit 1
+  test ! -f "$TEST_STATE/nft-list-fails" || { echo "nft list failed" >&2; exit 1; }
+  test -f "$TEST_STATE/nft-rule" || { echo "Error: No such file or directory" >&2; exit 1; }
   cat "$TEST_STATE/nft-rule"
   exit 0
 fi
@@ -210,8 +228,9 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
   writeDockerStub(bin, dockerFailsOn);
   writeNftStub(bin);
   writeMvStub(bin);
+  writeRmStub(bin);
 
-  for (const name of ['curl', 'docker', 'nft', 'mv']) chmodSync(join(bin, name), 0o700);
+  for (const name of ['curl', 'docker', 'nft', 'mv', 'rm']) chmodSync(join(bin, name), 0o700);
 
   /** One poll of the release script against this VM's stubs. */
   const run = () => spawnSync('bash', [script, '--once'], {encoding: 'utf8',
@@ -288,6 +307,14 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     bootstrap: () => writeFileSync(join(config, 'zero.env'), 'ZERO_UPSTREAM_DB=postgres://zero\n', {mode: 0o600}),
     /** SIGKILL the release poller when docker reaches the named verb. */
     killAt: (verb: string) => writeFileSync(join(directory, 'kill-on'), verb),
+    /** SIGKILL the release poller immediately after compose up starts the named service. */
+    killAfterUp: (service: string) => writeFileSync(join(directory, `kill-after-up-${service}`), ''),
+    /** Fail nftables list probes without blocking rule writes. */
+    failNftList: () => writeFileSync(join(directory, 'nft-list-fails'), ''),
+    /** Restore nftables list probes after testing transient probe failures. */
+    fixNftList: () => rmSync(join(directory, 'nft-list-fails'), {force: true}),
+    /** Fail rm deletions targeting ge-zero-stale-standby independently of user privileges. */
+    failStaleRm: () => writeFileSync(join(directory, 'rm-stale-fails'), ''),
     /** Configure the nft stub to SIGKILL the poller immediately after updating rules. */
     killAtNft: () => writeFileSync(join(directory, 'kill-on-nft'), ''),
     /** Configure the docker stub to fail stop/rm on a specific service container. */
@@ -344,17 +371,33 @@ export function trySwapLock(lockFile: string): number | null {
   ]).status;
 }
 
-/** Wait until a child process emits a marker line on stdout, or fail if it exits early. */
-export function waitStdoutHook(proc: ReturnType<typeof spawn>, marker: string): Promise<void> {
+/** Wait until a child process emits a marker line on stdout, or fail on early exit or timeout. */
+export function waitStdoutHook(proc: ReturnType<typeof spawn>, marker: string, timeoutMs = 5000): Promise<void> {
   return new Promise<void>((resolve, reject) => {
+    let settled = false;
     let out = '';
     let err = '';
-    proc.stdout?.on('data', chunk => {
+    const timer = setTimeout(/** Fail with diagnostic output if the marker never arrives before timeoutMs. */ () => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(`timed out after ${timeoutMs}ms waiting for ${marker}: out=${out} err=${err}`));
+    }, timeoutMs);
+    timer.unref();
+    proc.stdout?.on('data', /** Resolve once accumulated stdout includes marker. */ chunk => {
       out += chunk.toString();
-      if (out.includes(marker)) resolve();
+      if (!settled && out.includes(marker)) {
+        settled = true;
+        clearTimeout(timer);
+        resolve();
+      }
     });
-    proc.stderr?.on('data', chunk => { err += chunk.toString(); });
-    proc.on('close', code => reject(new Error(`process exited (${code}) before ${marker}: ${err}`)));
+    proc.stderr?.on('data', /** Capture child stderr for failure diagnostics. */ chunk => { err += chunk.toString(); });
+    proc.on('close', /** Reject if child exits before emitting marker. */ code => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(new Error(`process exited (${code}) before ${marker}: ${err}`));
+    });
   });
 }
 
