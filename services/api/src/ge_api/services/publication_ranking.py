@@ -265,5 +265,7 @@ async def refresh_all_publication_run_counts(
                     await session.commit()
             return updated
         finally:
+            # Clear any aborted transaction state before releasing the session lock.
+            await conn.rollback()
             await conn.execute(sa.select(sa.func.pg_advisory_unlock(lock_key)))
             await conn.commit()

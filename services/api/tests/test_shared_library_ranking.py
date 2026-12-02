@@ -374,7 +374,7 @@ async def test_refresh_all_publication_run_counts_reconciles_drifted_per_tx(
     assert "pg_try_advisory_lock" in advisory_sql
     unlock_sql = _compile(lock_conn.execute.await_args.args[0])
     assert "pg_advisory_unlock" in unlock_sql
-    assert lock_conn.rollback.await_count == 1
+    assert lock_conn.rollback.await_count == 2
     assert lock_conn.commit.await_count == 1
     drift_sql = _compile(lock_conn.scalars.await_args.args[0])
     assert "FOR UPDATE" not in drift_sql
