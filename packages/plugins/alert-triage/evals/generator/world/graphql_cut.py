@@ -7,7 +7,7 @@ from typing import Any
 
 # Review (headless, 2026-11-14), not changed: an alias or a directive is read as a field and refused
 # as one the fake does not hold. No recorded operation uses either, and the refusal names the word.
-TOKEN = re.compile(r'#[^\n]*|"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|\.\.\.|[A-Za-z_]\w*|[{}()]')
+TOKEN = re.compile(r'#[^\n]*|"""(?:\\"""|(?!""")[\s\S])*"""|"(?:\\.|[^"\\])*"|\.\.\.|[A-Za-z_]\w*|[{}()]')
 #: The object types a fragment may name here; one on any other type is not something this cut can judge.
 OBJECTS = ("Repository", "PullRequest", "User", "Bot", "Organization", "Mannequin", "EnterpriseUserAccount")
 #: One selected field or fragment: ("field", name, selection), ("on", type, selection) or ("spread", name, None).
@@ -25,13 +25,13 @@ def _location(query: str, offset: int) -> dict[str, int]:
 
 def _parse(
     query: str,
-) -> tuple[str, str, list[Pick], dict[str, tuple[str, list[Pick]]], dict[str, int]]:
-    """Parse operation type, name, top selection, fragments, and root field offsets."""
+) -> tuple[str, str, list[Pick], dict[str, tuple[str, list[Pick]]], dict[tuple[str, str], int]]:
+    """Parse operation type, name, top selection, fragments, and scoped root field offsets."""
     pairs = [(m.group(), m.start()) for m in TOKEN.finditer(query) if not m.group().startswith("#")]
     words = [word for word, _ in pairs]
     offsets = [offset for _, offset in pairs]
     at, op_type, name, top, fragments = 0, "", "", [], {}
-    root_offsets: dict[str, int] = {}
+    root_offsets: dict[tuple[str, str], int] = {}
 
     def skip_arguments() -> None:
         """Step over a balanced `( ... )`."""
@@ -43,7 +43,7 @@ def _parse(
             depth += {"(": 1, ")": -1}.get(words[at], 0)
             at += 1
 
-    def selection(record: bool = False) -> list[Pick]:
+    def selection(scope: str | None = None) -> list[Pick]:
         """Read one `{ ... }`."""
         nonlocal at
         at += 1
@@ -52,14 +52,15 @@ def _parse(
             if words[at] == "..." and words[at + 1] == "on":
                 kind = words[at + 2]
                 at += 3
-                picks.append(("on", kind, selection(record and kind in ("Query", "Mutation"))))
+                inner_scope = kind if scope is not None and kind in ("Query", "Mutation") else None
+                picks.append(("on", kind, selection(inner_scope)))
             elif words[at] == "...":
                 picks.append(("spread", words[at + 1], None))
                 at += 2
             else:
                 field = words[at]
-                if record and field not in root_offsets:
-                    root_offsets[field] = offsets[at]
+                if scope is not None and (scope, field) not in root_offsets:
+                    root_offsets[(scope, field)] = offsets[at]
                 at += 1
                 skip_arguments()
                 picks.append(("field", field, selection() if words[at] == "{" else None))
@@ -70,7 +71,7 @@ def _parse(
         if words[at] == "fragment":
             fragment, kind = words[at + 1], words[at + 3]
             at += 4
-            fragments[fragment] = (kind, selection(kind in ("Query", "Mutation")))
+            fragments[fragment] = (kind, selection(kind if kind in ("Query", "Mutation") else None))
         elif words[at] in ("query", "mutation", "subscription"):
             was_set = bool(op_type)
             op_type = "multiple" if was_set else words[at]
@@ -83,12 +84,12 @@ def _parse(
                     name = words[at + 1]
                 at += 2
             skip_arguments()
-            parsed = selection(not was_set)
+            parsed = selection(None if was_set else "top")
             if not was_set:
                 top = parsed
         elif words[at] == "{" and not op_type:
             op_type, name = "query", ""
-            top = selection(True)
+            top = selection("top")
         else:
             at += 1
     return op_type, name, top, fragments, root_offsets
@@ -104,7 +105,10 @@ def read_located(
 ) -> tuple[str, str, list[Pick], dict[str, tuple[str, list[Pick]]], dict[str, dict[str, int]]]:
     """`read(query)` with each root field's 1-based line and column location."""
     op_type, name, top, fragments, offsets = _parse(query)
-    return op_type, name, top, fragments, {field: _location(query, offset) for field, offset in offsets.items()}
+    root_type = {"query": "Query", "mutation": "Mutation"}.get(op_type, "")
+    scoped = {field: off for (scope, field), off in offsets.items() if scope == root_type}
+    scoped |= {field: off for (scope, field), off in offsets.items() if scope == "top"}
+    return op_type, name, top, fragments, {field: _location(query, offset) for field, offset in scoped.items()}
 
 
 def _merged(old: Any, new: Any) -> Any:

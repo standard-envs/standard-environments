@@ -222,3 +222,33 @@ def test_comments_and_multiple_operations_cannot_execute_mutations(tmp_path: Pat
         "data"
     ]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
     assert [node["isResolved"] for node in threads] == [False]
+
+
+def test_block_string_escaped_quotes_and_scoped_fragment_locations(tmp_path: Path) -> None:
+    """Escaped triple quotes stay inside block strings and locations ignore other root types."""
+    fake, _ = _fast_rest(tmp_path)
+    repo_id = _ask(fake, _recorded("repository-info")["query"], _recorded("repository-info")["variables"])["data"][
+        "repository"
+    ]["id"]
+
+    create_call = _recorded("create-pull-request")
+    create_vars = {"input": create_call["variables"]["input"] | {"repositoryId": repo_id, "baseRefName": "main"}}
+    block_query = (
+        "mutation PullRequestCreate($input: CreatePullRequestInput!) {\n"
+        '  createPullRequest(input: $input, note: """Fix: \\""" ) repository { id } """) {\n'
+        "    pullRequest { id }\n"
+        "  }\n"
+        "}"
+    )
+    created = _ask(fake, block_query, create_vars)
+    assert "errors" not in created and created["data"]["createPullRequest"]["pullRequest"]["id"] == "PR_eval1"
+
+    scoped = _ask(
+        fake,
+        "fragment M on Mutation { createPullRequest(input: {}) { pullRequest { id } } }\n"
+        "query PullRequestCreate {\n"
+        "  createPullRequest(input: {}) { pullRequest { id } }\n"
+        "}",
+        {},
+    )
+    assert scoped["errors"][0]["locations"] == [{"line": 3, "column": 3}]
