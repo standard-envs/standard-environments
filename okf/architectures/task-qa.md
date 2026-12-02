@@ -937,8 +937,11 @@ error details; history, exports and the transcript project the reason alongside
 any partial answer without changing usage or evidence records.
 
 Masked native rollouts and Harbor ATIF conversions live in shared CAS. The layered
-checkpoint includes both, rooted by `task_qa_sessions.checkpoint_digest`; restore
-copies only native rollout files matching the pinned CLI trace patterns. Auth files and symlinks are excluded. An ATIF
+checkpoint includes both, rooted by `task_qa_sessions.checkpoint_digest`; restore,
+native digesting, checkpoint staging, trace collection, and optional ATIF sibling/event
+reads open each file through one `O_NOFOLLOW | O_NONBLOCK` `dir_fd`-walked descriptor
+(`pinned_clis.open_plain_file`, STA-246) so auth files, symlinks, and FIFOs are excluded
+without blocking or check-then-read TOCTOU. An ATIF
 conversion failure preserves the native checkpoint and records `atif_status` on
 the native artifact. Generated ATIF is masked again before retention and hashing,
 including text a converter reads from an auxiliary event stream. The chat labels

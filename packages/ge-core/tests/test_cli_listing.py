@@ -1089,3 +1089,88 @@ async def test_muse_lists_each_sign_in_through_the_muse_code_models_api(
         "muse-spark-1.2",
     ]
     assert result.reason is None
+
+
+def test_rotated_signin_opens_once_with_nofollow_nonblock_and_refuses_fifo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """STA-246: `rotated_signin` reads through one `O_NOFOLLOW | O_NONBLOCK` descriptor
+    (never pathname `read_text`), refusing FIFOs and symlink swaps without blocking."""
+    import os
+
+    from ge_core.cli_listing import rotated_signin
+
+    home = tmp_path / "home"
+    codex_dir = home / ".codex"
+    codex_dir.mkdir(parents=True)
+    auth = codex_dir / "auth.json"
+    seeded = _subscription_auth("rt-old")
+    refreshed = _subscription_auth("rt-new")
+    auth.write_text(refreshed, encoding="utf-8")
+
+    def forbid_read_text(self: Path, *args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        """Fail if `rotated_signin` opens by pathname after checking."""
+        raise AssertionError("rotated_signin must not call Path.read_text")
+
+    monkeypatch.setattr(Path, "read_text", forbid_read_text)
+    seen_flags: list[int] = []
+    real_open = os.open
+
+    def record_open(path, flags, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        """Record flags used when opening the leaf sign-in file."""
+        if str(path) == "auth.json" and "dir_fd" in kwargs:
+            seen_flags.append(flags)
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", record_open)
+    assert rotated_signin(CODEX, home, seeded) == refreshed
+    assert len(seen_flags) == 1
+    required = os.O_NOFOLLOW | os.O_NONBLOCK
+    assert (seen_flags[0] & required) == required
+
+    decoy_dir = tmp_path / "decoy-dir"
+    decoy_dir.mkdir()
+    (decoy_dir / "auth.json").write_text(
+        _subscription_auth("rt-decoy"), encoding="utf-8"
+    )
+    moved_dir = tmp_path / "moved-codex"
+    swap_leaf_flags: list[int] = []
+    swapped: list[bool] = []
+
+    def swap_parent_mid_walk(path, flags, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        """Replace `.codex` with a symlink after its `dir_fd` opens."""
+        fd = real_open(path, flags, *args, **kwargs)
+        if str(path) == ".codex" and "dir_fd" in kwargs and not swapped:
+            codex_dir.rename(moved_dir)
+            codex_dir.symlink_to(decoy_dir)
+            swapped.append(True)
+        elif str(path) == "auth.json" and "dir_fd" in kwargs:
+            swap_leaf_flags.append(flags)
+        return fd
+
+    monkeypatch.setattr(os, "open", swap_parent_mid_walk)
+    assert rotated_signin(CODEX, home, seeded) == refreshed
+    assert swapped == [True]
+    assert len(swap_leaf_flags) == 1
+    assert (swap_leaf_flags[0] & required) == required
+    monkeypatch.setattr(os, "open", record_open)
+    codex_dir.unlink()
+    moved_dir.rename(codex_dir)
+
+    auth.unlink()
+    os.mkfifo(auth)
+    assert rotated_signin(CODEX, home, seeded) is None
+
+    auth.unlink()
+    outside = tmp_path / "outside.json"
+    outside.write_text(refreshed, encoding="utf-8")
+    auth.symlink_to(outside)
+    assert rotated_signin(CODEX, home, seeded) is None
+
+    auth.unlink()
+    codex_dir.rmdir()
+    outside_dir = tmp_path / "outside-dir"
+    outside_dir.mkdir()
+    (outside_dir / "auth.json").write_text(refreshed, encoding="utf-8")
+    codex_dir.symlink_to(outside_dir)
+    assert rotated_signin(CODEX, home, seeded) is None

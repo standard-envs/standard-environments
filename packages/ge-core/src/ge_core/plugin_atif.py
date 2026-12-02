@@ -22,18 +22,18 @@ class AtifLimitExceeded(ValueError):
     """ATIF processing exceeded its byte, nesting or structural-token budget."""
 
 
-def atif_bytes(source: Path, identity: tuple[int, int] | None = None) -> bytes:
-    """Bound bytes and JSON complexity from a verified regular descriptor."""
-    flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
-    with os.fdopen(os.open(source, flags), "rb") as incoming:
-        info = os.fstat(incoming.fileno())
-        if not stat.S_ISREG(info.st_mode) or (
-            identity is not None and (info.st_dev, info.st_ino) != identity
-        ):
-            raise ValueError("not the file that was checked")
-        if info.st_size > MAX_ATIF_BYTES:
-            raise AtifLimitExceeded("ATIF source exceeds its byte limit")
-        data = incoming.read(MAX_ATIF_BYTES + 1)
+def atif_bytes_from_stream(
+    incoming: IO[bytes], identity: tuple[int, int] | None = None
+) -> bytes:
+    """Bound bytes and JSON complexity from an already-opened regular descriptor."""
+    info = os.fstat(incoming.fileno())
+    if not stat.S_ISREG(info.st_mode) or (
+        identity is not None and (info.st_dev, info.st_ino) != identity
+    ):
+        raise ValueError("not the file that was checked")
+    if info.st_size > MAX_ATIF_BYTES:
+        raise AtifLimitExceeded("ATIF source exceeds its byte limit")
+    data = incoming.read(MAX_ATIF_BYTES + 1)
     if len(data) > MAX_ATIF_BYTES:
         raise AtifLimitExceeded("ATIF source exceeds its byte limit")
     depth = tokens = 0
@@ -59,6 +59,13 @@ def atif_bytes(source: Path, identity: tuple[int, int] | None = None) -> bytes:
             if depth > MAX_ATIF_DEPTH or tokens > MAX_ATIF_TOKENS:
                 raise AtifLimitExceeded("ATIF source exceeds its structural limit")
     return data
+
+
+def atif_bytes(source: Path, identity: tuple[int, int] | None = None) -> bytes:
+    """Bound bytes and JSON complexity from a verified regular descriptor."""
+    flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(source, flags), "rb") as incoming:
+        return atif_bytes_from_stream(incoming, identity)
 
 
 def mask_trajectory(source: Path, target: IO[str], material: Sequence[str]) -> None:

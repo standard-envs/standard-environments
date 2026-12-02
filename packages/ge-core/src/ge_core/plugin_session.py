@@ -26,8 +26,8 @@ from ge_core.native_trace import mask_text as _masked
 from ge_core.pinned_clis import (
     PinnedCli,
     child_env,
+    open_plain_file,
     pinned_cli,
-    plain_file,
     plugin_binary,
 )
 from ge_core.plugin_atif import mask_trajectory
@@ -252,12 +252,22 @@ def _native_digests(home: Path, cli: str, material: tuple[str, ...]) -> set[str]
     digests = set()
     for pattern in row.run.checkpoint_traces or row.run.traces:
         for source in home.glob(pattern):
-            if not plain_file(home, source):
+            stream = open_plain_file(home, source)
+            if stream is None:
                 continue
-            with tempfile.TemporaryFile(
-                mode="w+", encoding="utf-8", dir=home
-            ) as masked:
-                mask_native(source, masked, material, directory=home.parent)
+            with (
+                stream,
+                tempfile.TemporaryFile(mode="w+", encoding="utf-8", dir=home) as masked,
+            ):
+                info = os.fstat(stream.fileno())
+                mask_native(
+                    source,
+                    masked,
+                    material,
+                    identity=(info.st_dev, info.st_ino),
+                    directory=home.parent,
+                    stream=stream,
+                )
                 masked.flush()
                 masked.seek(0)
                 digest = hashlib.sha256()
@@ -308,13 +318,22 @@ def _stage_checkpoint(
     )
     for pattern in (*row.run.traces, *row.run.checkpoint_traces):
         for source in home.glob(pattern):
-            if not plain_file(home, source):
+            stream = open_plain_file(home, source)
+            if stream is None:
                 continue
             relative = source.relative_to(home)
             target = kept / relative
             target.parent.mkdir(parents=True, exist_ok=True)
-            with target.open("w") as target_file:
-                mask_native(source, target_file, material, directory=scratch)
+            with stream, target.open("w") as target_file:
+                info = os.fstat(stream.fileno())
+                mask_native(
+                    source,
+                    target_file,
+                    material,
+                    identity=(info.st_dev, info.st_ino),
+                    directory=scratch,
+                    stream=stream,
+                )
             artifacts.append(
                 {
                     "path": str(relative),
@@ -492,10 +511,13 @@ async def _restore_checkpoint(
         await storage.materialise_dir(checkpoint_digest, restored)
         for pattern in traces:
             for source in restored.glob(pattern):
-                if plain_file(restored.resolve(), source.absolute()):
-                    target = home / source.relative_to(restored)
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(source, target)
+                stream = open_plain_file(restored, source)
+                if stream is None:
+                    continue
+                target = home / source.relative_to(restored)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with stream, target.open("wb") as out:
+                    shutil.copyfileobj(stream, out)
 
 
 async def _watch_interrupt(

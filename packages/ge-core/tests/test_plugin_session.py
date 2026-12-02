@@ -1292,3 +1292,95 @@ async def test_other_broker_calls_still_retry_a_read_timeout(monkeypatch):
     finally:
         await broker.client.aclose()
     assert len(calls) == 2
+
+
+async def test_checkpoint_readers_skip_fifos_and_linked_parents(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_native_digests`, `_stage_checkpoint`, and `_restore_checkpoint` open via
+    `open_plain_file`, skipping FIFOs/linked parents and ignoring post-open swaps."""
+    import hashlib
+    import os
+
+    home = tmp_path / "home"
+    sessions = home / ".codex/sessions"
+    sessions.mkdir(parents=True)
+    rollout = sessions / "rollout.jsonl"
+    rollout.write_text('{"ok": true}\n', encoding="utf-8")
+    os.mkfifo(sessions / "pipe.jsonl")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret = outside / "secret.jsonl"
+    secret.write_text('{"secret": true}\n', encoding="utf-8")
+    (sessions / "linked").symlink_to(outside)
+
+    real_open_plain = runtime.open_plain_file
+    expected_digest = "sha256:" + hashlib.sha256(b'{"ok": true}\n').hexdigest()
+
+    def arm_swap(target: Path) -> list[bool]:
+        """Swap *target* to `secret` immediately after `open_plain_file` opens it."""
+        swapped: list[bool] = []
+
+        def swap_after_open(root: Path, path: Path):  # noqa: ANN202
+            """Replace *target* with a symlink after its descriptor opens."""
+            stream = real_open_plain(root, path)
+            if stream is not None and path == target and not swapped:
+                target.unlink()
+                target.symlink_to(secret)
+                swapped.append(True)
+            return stream
+
+        monkeypatch.setattr(runtime, "open_plain_file", swap_after_open)
+        return swapped
+
+    digest_swapped = arm_swap(rollout)
+    assert runtime._native_digests(home, "codex", ()) == {expected_digest}
+    assert digest_swapped == [True]
+
+    rollout.unlink()
+    rollout.write_text('{"ok": true}\n', encoding="utf-8")
+    stage_swapped = arm_swap(rollout)
+    monkeypatch.setattr(runtime, "_converter", lambda *args, **kwargs: None)
+    stage_scratch = tmp_path / "stage-scratch"
+    stage_scratch.mkdir()
+    kept = stage_scratch / "kept"
+    artifacts = runtime._stage_checkpoint(
+        kept, home, stage_scratch, "codex", "fixture", ()
+    )
+    assert stage_swapped == [True]
+    assert [a["path"] for a in artifacts] == [".codex/sessions/rollout.jsonl"]
+    assert (kept / ".codex/sessions/rollout.jsonl").read_text() == '{"ok": true}\n'
+
+    scratch = tmp_path / "scratch"
+    restored = scratch / "restore"
+    restored_sessions = restored / ".codex/sessions"
+    restored_sessions.mkdir(parents=True)
+    restored_rollout = restored_sessions / "rollout.jsonl"
+    restored_rollout.write_text('{"ok": true}\n', encoding="utf-8")
+    os.mkfifo(restored_sessions / "pipe.jsonl")
+    (restored_sessions / "linked").symlink_to(outside)
+
+    class _NoopStorage:
+        """Keep the pre-populated restore dir in place for `_restore_checkpoint`."""
+
+        async def materialise_dir(self, digest: str, destination: Path) -> None:
+            """Assert the expected digest without touching pre-populated files."""
+            assert digest == "sha256:test"
+            assert destination == restored
+
+    restore_swapped = arm_swap(restored_rollout)
+    target_home = tmp_path / "restored-home"
+    target_home.mkdir()
+    await runtime._restore_checkpoint(
+        _NoopStorage(),  # type: ignore[arg-type]
+        "sha256:test",
+        target_home,
+        scratch,
+        (".codex/sessions/*.jsonl", ".codex/sessions/*/*.jsonl"),
+    )
+    assert restore_swapped == [True]
+    assert (
+        target_home / ".codex/sessions/rollout.jsonl"
+    ).read_text() == '{"ok": true}\n'
+    assert not (target_home / ".codex/sessions/pipe.jsonl").exists()
+    assert not (target_home / ".codex/sessions/linked/secret.jsonl").exists()

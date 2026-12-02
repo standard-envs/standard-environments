@@ -40,6 +40,7 @@ from ge_core.file_scrub import READ_BYTES, scrubbed_run_file
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
+    REGULAR_MODE,
     LayerEntry,
     decode_layer_manifest,
     encode_layer_manifest,
@@ -53,11 +54,11 @@ from ge_core.pinned_clis import (
     PluginRun,
     child_env,
     make_home,
+    open_plain_file,
     pinned_cli,
-    plain_file,
     plugin_binary,
 )
-from ge_core.plugin_atif import AtifLimitExceeded, atif_bytes
+from ge_core.plugin_atif import AtifLimitExceeded, atif_bytes, atif_bytes_from_stream
 from ge_core.plugin_atif import mask_trajectory as mask_trajectory
 from ge_core.plugin_step import (
     RoleFiles,
@@ -420,19 +421,39 @@ def _token_strings(value: object, key: str = "") -> Iterable[str]:
         yield value
 
 
-def _holds_material(path: Path, material: Sequence[str]) -> bool:
-    """Whether the file at *path* holds any *material* value, read 1 MiB at a time with
-    an overlap as long as the longest value."""
-    pattern = re.compile(b"|".join(re.escape(value.encode()) for value in material))
-    overlap = max(len(value.encode()) for value in material)
+def _scan_and_hash(
+    handle: IO[bytes], material: Sequence[str], limit: int
+) -> tuple[str, int]:
+    """Stream-hash *handle* up to *limit* bytes, refusing any *material* value."""
+    pattern = (
+        re.compile(b"|".join(re.escape(value.encode()) for value in material))
+        if material
+        else None
+    )
+    overlap = max((len(value.encode()) for value in material), default=0)
+    digest = hashlib.sha256()
+    size = 0
     tail = b""
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+    while True:
+        chunk = handle.read(min(1024 * 1024, limit - size + 1))
+        if not chunk:
+            break
+        size += len(chunk)
+        if size > limit:
+            raise ReportTooLarge(
+                "a report file is past the "
+                f"{limit // (1024 * 1024)} MiB "
+                "a reader can open"
+            )
+        if pattern is not None:
             window = tail + chunk
             if pattern.search(window):
-                return True
-            tail = window[-overlap:]
-    return False
+                raise ReportWithheld(
+                    "a report file held the run's credential; none was filed"
+                )
+            tail = window[-overlap:] if overlap else b""
+        digest.update(chunk)
+    return digest.hexdigest(), size
 
 
 def report_folders(paths: Iterable[str]) -> set[str]:
@@ -459,29 +480,35 @@ def _report_files(
     folders: set[str] = set()
     for path in sorted(out.rglob("*")):  # never descends a linked folder
         relative = path.relative_to(out).as_posix()
-        if not (found.records(relative) and plain_file(out, path)):
+        if not found.records(relative):
             continue
-        size = path.stat().st_size
-        if size > report_file_limit(relative):
-            # No path in the message: an agent-chosen name can be key-shaped.
-            raise ReportTooLarge(
-                "a report file is past the "
-                f"{report_file_limit(relative) // (1024 * 1024)} MiB "
-                "a reader can open"
-            )
-        # No report-specific count: every bundle's entry limit, folders included.
-        folders |= report_folders([relative])
-        if len(files) + 1 + len(folders) > MAX_BUNDLE_ENTRIES:
-            raise ReportTooLarge(
-                f"the report holds more than {MAX_BUNDLE_ENTRIES} entries"
-            )
-        # A file's name is shown to readers as well as its bytes.
-        held = any(value in relative for value in material)
-        if material and (held or _holds_material(path, material)):
-            raise ReportWithheld(
-                "a report file held the run's credential; none was filed"
-            )
-        files.append(file_entry(relative, path))
+        stream = open_plain_file(out, path)
+        if stream is None:
+            continue
+        limit = report_file_limit(relative)
+        with stream:
+            if os.fstat(stream.fileno()).st_size > limit:
+                # No path in the message: an agent-chosen name can be key-shaped.
+                raise ReportTooLarge(
+                    "a report file is past the "
+                    f"{limit // (1024 * 1024)} MiB "
+                    "a reader can open"
+                )
+            # No report-specific count: every bundle's entry limit, folders included.
+            folders |= report_folders([relative])
+            if len(files) + 1 + len(folders) > MAX_BUNDLE_ENTRIES:
+                raise ReportTooLarge(
+                    f"the report holds more than {MAX_BUNDLE_ENTRIES} entries"
+                )
+            # A file's name is shown to readers as well as its bytes.
+            if material and any(value in relative for value in material):
+                raise ReportWithheld(
+                    "a report file held the run's credential; none was filed"
+                )
+            hexdigest, size = _scan_and_hash(stream, material, limit)
+        files.append(
+            LayerEntry(relative, f"sha256:{hexdigest}", size, mode=REGULAR_MODE)
+        )
     return files
 
 
@@ -548,23 +575,24 @@ def _trace_files(
 ) -> list[tuple[str, Path, tuple[int, int]]]:
     """Each trace file, the name it is kept under and its identity (device, inode):
     the CLI's own output from *logs*, then each link-free file a row's glob names."""
-    found = [
-        (f"cli/{path.name}", path)
-        for path in sorted(logs.iterdir())
-        if path.is_file() and plain_file(logs, path)
+    candidates: list[tuple[Path, str, Path]] = [
+        (logs, f"cli/{path.name}", path) for path in sorted(logs.iterdir())
     ]
     for pattern in globs:
-        found += [
-            (f"home/{path.relative_to(home).as_posix()}", path)
+        candidates.extend(
+            (home, f"home/{path.relative_to(home).as_posix()}", path)
             for path in sorted(home.glob(pattern))
-            if plain_file(home, path)
-        ]
-    files = []
-    for name, path in found:
+        )
+    files: list[tuple[str, Path, tuple[int, int]]] = []
+    for root, name, path in candidates:
         try:
-            info = path.lstat()
+            stream = open_plain_file(root, path)
+            if stream is None:
+                continue
+            with stream:
+                info = os.fstat(stream.fileno())
         except OSError:
-            continue  # gone since the check: nothing to keep
+            continue
         files.append((name, path, (info.st_dev, info.st_ino)))
     return files
 
@@ -576,6 +604,7 @@ def mask_native(
     *,
     identity: tuple[int, int] | None = None,
     directory: Path | None = None,
+    stream: IO[bytes] | None = None,
 ) -> None:
     """Keep text traces masked and encode supported SQLite state without corruption."""
     if source.suffix == ".db":
@@ -588,9 +617,15 @@ def mask_native(
             identity=identity,
             directory=directory,
         )
+    elif stream is not None:
+        text = io.TextIOWrapper(stream, encoding="utf-8", errors="replace")
+        try:
+            _mask_stream(text, target, material)
+        finally:
+            text.detach()
     else:
-        with source.open(encoding="utf-8", errors="replace") as stream:
-            _mask_stream(stream, target, material)
+        with source.open(encoding="utf-8", errors="replace") as opened:
+            _mask_stream(opened, target, material)
 
 
 #: How much of a trace is read at a time, and the longest line masked whole.
@@ -762,11 +797,12 @@ def _link_siblings(trace: Path, run: PluginRun, logs: Path) -> None:
     """
     for name in run.harbor_siblings:
         sibling = trace.parent / name
-        if not plain_file(trace.parent, sibling):
-            continue
-        info = sibling.lstat()
         try:
-            data = atif_bytes(sibling, (info.st_dev, info.st_ino))
+            stream = open_plain_file(trace.parent, sibling)
+            if stream is None:
+                continue
+            with stream:
+                data = atif_bytes_from_stream(stream)
         except (AtifLimitExceeded, ValueError, OSError) as exc:
             logger.warning("trace sibling %s left out: %s", name, type(exc).__name__)
             continue
@@ -802,19 +838,18 @@ def harbor_conversion(
         linked.parent.mkdir(parents=True, exist_ok=True)
         linked.write_bytes(atif_bytes(path, identity))
         _link_siblings(path, run, linked.parent)
-        if (
-            events is not None
-            and run.harbor_stream
-            and plain_file(events.parent, events)
-        ):
-            stream_info = events.stat()
-            usage_source = (stream_info.st_dev, stream_info.st_ino)
-            try:
-                stream = atif_bytes(events, usage_source)
-            except AtifLimitExceeded:
-                limited_events = events
-            else:
-                (logs / run.harbor_stream).write_bytes(stream)
+        if events is not None and run.harbor_stream:
+            event_stream = open_plain_file(events.parent, events)
+            if event_stream is not None:
+                with event_stream:
+                    stream_info = os.fstat(event_stream.fileno())
+                    usage_source = (stream_info.st_dev, stream_info.st_ino)
+                    try:
+                        stream_data = atif_bytes_from_stream(event_stream)
+                    except AtifLimitExceeded:
+                        limited_events = events
+                    else:
+                        (logs / run.harbor_stream).write_bytes(stream_data)
         made = AgentFactory.get_agent_class(AgentName(run.harbor_agent))(
             logs_dir=logs,
             model_name=model,
@@ -940,13 +975,14 @@ async def store_traces(
     kept = 0
     used: set[str] = set()
     seen: set[tuple[int, int]] = set()
-    for index, (name, path, identity) in enumerate(_trace_files(home, logs, globs)):
+    for index, (raw_name, path, identity) in enumerate(_trace_files(home, logs, globs)):
         if identity in seen:
             continue  # a hard link to a file already kept
         seen.add(identity)
-        safe = _masked(name, material)  # the agent names the files it writes
+        root = logs if raw_name.startswith("cli/") else home
+        safe = _masked(raw_name, material)  # the agent names the files it writes
         # A masked name, or one already taken, gets the file's index until it is unique.
-        name = safe if safe == name else f"{safe}.{index}"
+        name = safe if safe == raw_name else f"{safe}.{index}"
         while name in used:
             name = f"{name}.{index}"
         used.add(name)
@@ -955,14 +991,12 @@ async def store_traces(
             # checked under HOME, and the sandbox sees only HOME, so no outside file
             # can be linked in. A trace the agent spoils is skipped, never the run's
             # failure: the principal's rule that traces never fail a run.
-            flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
-            with open(
-                os.open(path, flags), encoding="utf-8", errors="replace"
-            ) as source:
-                opened = os.fstat(source.fileno())
-                if not stat.S_ISREG(opened.st_mode) or (
-                    (opened.st_dev, opened.st_ino) != identity
-                ):
+            raw = open_plain_file(root, path)
+            if raw is None:
+                raise ValueError("not the file that was checked")
+            with raw:
+                opened = os.fstat(raw.fileno())
+                if (opened.st_dev, opened.st_ino) != identity:
                     raise ValueError("not the file that was checked")
                 # Masked straight into the upload: no second copy in the job's memory.
                 # Review (PR 883), edge case: a stream failing midway leaves its masked
@@ -971,16 +1005,14 @@ async def store_traces(
                 with store.open_write(
                     trace_name(analysis_id, f"{prefix}{name}")
                 ) as target:
-                    if path.suffix == ".db":
-                        mask_native(
-                            path,
-                            target,
-                            material,
-                            identity=identity,
-                            directory=logs.parent,
-                        )
-                    else:
-                        _mask_stream(source, target, material)
+                    mask_native(
+                        path,
+                        target,
+                        material,
+                        identity=identity,
+                        directory=logs.parent,
+                        stream=raw,
+                    )
             kept += 1
         except Exception as exc:
             logger.warning("trace %s not kept: %s", name, type(exc).__name__)
@@ -1635,18 +1667,19 @@ def _prompt_text(out: Path, relative: str, material: Sequence[str]) -> str | Non
     """The text of the plain file *relative* in a report folder, None when absent; one
     past the report limit or holding a *material* value is refused."""
     path = out.joinpath(*PurePosixPath(relative).parts)
-    if not plain_file(out, path):
+    stream = open_plain_file(out, path)
+    if stream is None:
         return None
-    flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
     limit = report_file_limit(relative)
-    with os.fdopen(os.open(path, flags), "rb") as handle:
-        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-            return None
-        data = handle.read(limit + 1)
+    too_large = (
+        f"a prompt file is past the {limit // (1024 * 1024)} MiB a reader can open"
+    )
+    with stream:
+        if os.fstat(stream.fileno()).st_size > limit:
+            raise ReportTooLarge(too_large)
+        data = stream.read(limit + 1)
     if len(data) > limit:
-        raise ReportTooLarge(
-            f"a prompt file is past the {limit // (1024 * 1024)} MiB a reader can open"
-        )
+        raise ReportTooLarge(too_large)
     if _holds_credential([data], material):
         raise ReportWithheld("a prompt file held the run's credential")
     return data.decode("utf-8", errors="replace")

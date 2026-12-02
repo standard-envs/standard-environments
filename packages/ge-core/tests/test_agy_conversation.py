@@ -409,6 +409,7 @@ async def test_native_stream_resume_interrupt_and_usage(tmp_path):
 
 async def test_established_thread_refuses_missing_state_or_changed_native_id(tmp_path):
     """The CLI's silent new-thread fallback cannot replace retained evidence history."""
+    import os
     import sys
 
     import pytest
@@ -419,9 +420,21 @@ async def test_established_thread_refuses_missing_state_or_changed_native_id(tmp
         """Provide no evidence while checking startup failures."""
         return {}
 
-    for identifier, expected in (("missing", "checkpoint"), ("wrong-id", "identity")):
+    conversations = tmp_path / ".gemini/antigravity-cli/conversations"
+    conversations.mkdir(parents=True)
+    outside_db = tmp_path / "outside.db"
+    _create_native_database(outside_db)
+    (conversations / "linked-id.db").symlink_to(outside_db)
+    os.mkfifo(conversations / "fifo-id.db")
+
+    for identifier, expected in (
+        ("missing", "checkpoint"),
+        ("linked-id", "checkpoint"),
+        ("fifo-id", "checkpoint"),
+        ("wrong-id", "identity"),
+    ):
         if identifier == "wrong-id":
-            database = tmp_path / ".gemini/antigravity-cli/conversations/wrong-id.db"
+            database = conversations / "wrong-id.db"
             _create_native_database(database)
         harness = AgyConversation(
             [sys.executable, "-u", "-c", SERVER], tool, cwd=str(tmp_path)
@@ -431,5 +444,7 @@ async def test_established_thread_refuses_missing_state_or_changed_native_id(tmp
                 await harness.open(
                     thread_id=identifier, model="fixture", instructions="", tools=[]
                 )
+            if expected == "checkpoint":
+                assert harness.process is None
         finally:
             await harness.close()

@@ -19,7 +19,7 @@ from ge_core.agy_checkpoint import restore_database
 from ge_core.agy_usage import agy_counters, agy_usage
 from ge_core.conversation_harness import ToolHandler
 from ge_core.native_trace import event_lines
-from ge_core.pinned_clis import plain_file
+from ge_core.pinned_clis import open_plain_file
 from ge_core.thread_work import shielded_thread
 
 MAX_MESSAGE = 4 * 1024 * 1024
@@ -256,8 +256,12 @@ class AgyConversation:
                 }
             )
         )
-        for path in (runtime / "conversations").glob("*.db"):
-            with path.open("rb") as checkpoint:
+        conversations = runtime / "conversations"
+        for path in conversations.glob("*.db"):
+            checkpoint = open_plain_file(conversations, path)
+            if checkpoint is None:
+                continue
+            with checkpoint:
                 native = checkpoint.read(16) == b"SQLite format 3\x00"
             if not native:
                 restore_database(path)
@@ -293,10 +297,14 @@ class AgyConversation:
                 / ".gemini/antigravity-cli/conversations"
                 / f"{thread_id}.db"
             )
-            if not re.fullmatch(r"[A-Za-z0-9-]+", thread_id) or not plain_file(
-                Path(self.cwd), state
-            ):
+            stream = (
+                open_plain_file(Path(self.cwd), state)
+                if re.fullmatch(r"[A-Za-z0-9-]+", thread_id)
+                else None
+            )
+            if stream is None:
                 raise ValueError("Antigravity conversation checkpoint is missing")
+            stream.close()
         self.tools = {
             tool["name"]: {
                 key: tool[key]
