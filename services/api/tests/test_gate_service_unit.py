@@ -563,15 +563,27 @@ async def test_gate_projection_dispatches_on_subject_type() -> None:
     task_gate = ValidityGateResult(
         task_id=task_id,
         digest=DIGEST,
+        nop_reward=0.0,
+        oracle_reward=1.0,
+        nop_exceptions=0,
+        oracle_exceptions=0,
         canary_present=True,
         schema_valid=True,
+        quality_check_passed=True,
+        checked_at=T0,
         passed=True,
     )
     draft_gate = DraftRevisionGateResult(
         revision_id=rev_id,
         digest=DIGEST,
+        nop_reward=0.0,
+        oracle_reward=1.0,
+        nop_exceptions=0,
+        oracle_exceptions=0,
         canary_present=True,
         schema_valid=True,
+        quality_check_passed=True,
+        checked_at=T0,
         passed=True,
     )
     session = _session(
@@ -1303,8 +1315,14 @@ async def test_record_gate_result_short_circuits_and_replay_guards(
     proj = ValidityGateResult(
         task_id=task.task_id,
         digest=task.digest,
+        nop_reward=0.0,
+        oracle_reward=1.0,
+        nop_exceptions=0,
+        oracle_exceptions=0,
         canary_present=True,
         schema_valid=True,
+        quality_check_passed=True,
+        checked_at=T0,
         passed=True,
     )
 
@@ -1398,8 +1416,13 @@ async def test_record_passing_gate_history_guards_nonpassing_and_bad_predecessor
     passed = ValidityGateResult(
         task_id=task_id,
         digest=DIGEST,
+        nop_reward=0.0,
+        oracle_reward=1.0,
+        nop_exceptions=0,
+        oracle_exceptions=0,
         canary_present=True,
         schema_valid=True,
+        quality_check_passed=True,
         checked_at=T0,
         passed=True,
     )

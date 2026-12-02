@@ -73,6 +73,13 @@ def _gate(
     quality_check_passed: bool = True,
 ) -> ValidityGateResult:
     """Construct a real ValidityGateResult projection row."""
+    passed = (
+        (nop_exceptions or 0) == 0
+        and (oracle_exceptions or 0) == 0
+        and nop_reward == 0.0
+        and oracle_reward == 1.0
+        and quality_check_passed
+    )
     return ValidityGateResult(
         task_id=task_id,
         digest=DIGEST,
@@ -84,7 +91,7 @@ def _gate(
         schema_valid=True,
         quality_check_passed=quality_check_passed,
         checked_at=T0,
-        passed=False,
+        passed=passed,
     )
 
 
