@@ -5,3 +5,10 @@
   status: pass
   method: "Reread the TM-30 table row and the acceptance record against execute/finish.py (the STA-241 comment at lines 160-162 says the role's shell already reads HOME's gh login), session_login.py (writes .config/gh/hosts.yml and .gitconfig from the card's OAuth token), evals/generator/world/world.py (build mints a gho_ token for the fake GitHub, near line 339), alert-triage.md (roles and sign-in table), and gh pr view 3268 (merged 2026-12-02). Did not reread other sections of the note."
   details: "Recorded the principal's 2026-12-02 renewal of the TM-30 acceptance: scope now names the alert-triage-resolver token, the executor's and fixer's gh sign-in in HOME, and the eval's trials (a world-minted token for the fake GitHub, no real credential); expiry is 2027-03-01; the lapse sentences and TM-30's entry in the lapsed-acceptances list are removed."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/tm-30-renewal"
+  at: "2026-12-02T23:22:41.432903Z"
+  kind: reread
+  status: pass
+  method: "Reread the TM-30 row's alert-triage clauses against alert-triage.md (the after step pushes nothing and holds no write token; the who-holds-what table gives the executor and fixer the gh sign-in), execute/finish.py:160-162 (no path guard; the principal removed protected_paths), step/session_login.py, intake/github_sign_in.py (scope repo, no workflow) and execute/prompt.py (GitHub refuses a workflow edit). Did not reread other sections."
+  details: "Review round 1: the row's executor-holds-none and after-applies-the-patch clauses were stale since PR 1773 (2026-11-11); they now say the executor and fixer hold the card's gh sign-in, after pushes nothing, no path guard runs, and GitHub refuses a workflow edit."
