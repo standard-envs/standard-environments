@@ -45,9 +45,20 @@ supersedes: []
 Every merge runs `Migrate database` once its `Build images` run succeeds (a merge's
 run is skipped while `DEPLOY_PAUSED` is `true`). Its `pending` job starts the migrate
 job when `services/api/migrations/versions/` (whose scripts name the schema head) or
-`services/zero/publication.json` changed since the last successful deployment to the migration environment, or when the newest such
+`services/zero/publication.json` changed since the last successful `task=database-migration`
+deployment in `production`, or when the newest such
 deployment did not succeed (or none ever has), since the head is then unknown and only a successful run
-clears it. It reads those deployment records, which only real migrate runs create, and
+clears it (no fallback to legacy `database-migration-dev` records, so the first post-merge run migrates
+idempotently to seed the record and `last-release.sh schema-sha` treats the head as unknown until then).
+The `migrate` job keeps `environment: database-migration-dev` for GCP OIDC, environment variables, and
+its `main`-only branch policy, and opens its explicit `task=database-migration` deployment in `production`
+(which has no branch policy, matching `deploy.yml`'s release tasks) pinned to `MIGRATION_SHA` right after
+checking out the migration guard (before the first guard check, so any refusal or failure from the guard
+onward records `failure` and holds releases) and posts its `always()` outcome status; if that final status
+POST fails or the runner is lost, the deployment stays `in_progress` and releases wait until a dispatched
+Migrate succeeds. GitHub Actions also emits a `task=deploy` deployment on `database-migration-dev` stamped
+with `GITHUB_SHA` (`main`'s tip), which `pending` and `schema-sha` ignore (`STA-245`). `pending` reads
+those `task=database-migration` deployment records, which only real migrate runs create, and
 diffs that range with `git` (no file cap) up to the commit it migrates: the commit CI
 tested, read from `Build images`' run name, never `main`'s tip, which another actor may
 have moved. A deployment whose newest status is `inactive` counts as successful, since
@@ -71,7 +82,7 @@ before loading the private
 dependency credential or installing dependencies, again immediately before authenticating
 to GCP, and once more before upgrading. The guard runs from a sparse checkout of the
 workflow's own commit that holds the script and `scripts/retry_network.sh`, so each of its
-GitHub reads (like the `pending` job's deployment scan) runs again after a network blip, at
+GitHub reads (like the `pending` job's deployment scan and the `migrate` job's deployment status POSTs) runs again after a network blip, at
 2, 4 and 8 seconds ([main VM runbook](main-vm.md)), instead of refusing the migration.
 A newer migration on `main` refuses the run and
 is applied by its own commit's run. A merge's release waits on

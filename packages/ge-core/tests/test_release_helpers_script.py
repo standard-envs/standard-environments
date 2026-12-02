@@ -20,8 +20,8 @@ BEAST_RELEASE = ROOT / "infra" / "beast" / "release.sh"
 OLD, NEW, FAILED = "1" * 40, "2" * 40, "3" * 40
 
 # `gh api` over GitHub's Deployments shapes: a list newest first, one status each,
-# and the payload deploy.yml recorded. `--paginate`, `task=` and `--jq` are applied by
-# jq; a raw `contents` read answers the file at `ref`.
+# and the payload deploy.yml recorded. `--paginate`, `environment=`, `task=` and `--jq`
+# are applied by jq; a raw `contents` read answers the file at `ref`.
 FAKE_GH = """#!/usr/bin/env bash
 set -euo pipefail
 echo "$*" >>"$FAKE_API/calls"
@@ -46,10 +46,18 @@ if [[ -f "${file}.err" ]]; then
   exit 1
 fi
 [[ -f "$file" ]] || { echo "gh: HTTP 404 $path" >&2; exit 1; }
+env_name=""
+if [[ "$url" == *environment=* ]]; then
+  env_name="${url##*environment=}"
+  env_name="${env_name%%&*}"
+fi
 task=""
 [[ "$url" == *task=* ]] && task="${url##*task=}" && task="${task%%&*}"
-only='if $task == "" then . else map(select(.task == $task)) end'
-jq --arg task "$task" "$only" "$file" | jq -r "$jq_filter"
+only='if ($env == "" and $task == "") then . else map(select(
+  ($env == "" or (.environment // $env) == $env)
+  and ($task == "" or .task == $task)
+)) end'
+jq --arg env "$env_name" --arg task "$task" "$only" "$file" | jq -r "$jq_filter"
 """
 
 
@@ -451,12 +459,20 @@ def test_a_github_api_error_is_not_read_as_no_release(
 
 
 def _migrations(tmp_path: Path, runs: list[tuple[int, str, str]]) -> None:
-    """The migrate job's Deployments, newest first: (id, sha, state)."""
+    """Explicit database-migration Deployments, newest first: (id, sha, state)."""
     repo = "repos/davidbzyk/general-environments"
     _api(
         tmp_path,
         f"{repo}/deployments",
-        [{"id": id_, "sha": sha, "task": "deploy"} for id_, sha, _ in runs],
+        [
+            {
+                "id": id_,
+                "sha": sha,
+                "environment": "production",
+                "task": "database-migration",
+            }
+            for id_, sha, _ in runs
+        ],
     )
     for id_, _, state in runs:
         _api(tmp_path, f"{repo}/deployments/{id_}/statuses", [{"state": state}])
@@ -488,6 +504,169 @@ def test_after_a_failed_migration_run_the_database_head_is_unknown(
     assert done.stdout == ""
     assert "did not succeed" in done.stderr
     assert "approved-database-migrations.md" in done.stderr
+
+
+def test_schema_sha_reads_explicit_migration_and_ignores_other_tasks(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """STA-245: schema-sha reads production task=database-migration and ignores
+    Actions' task=deploy on main's tip and other production release tasks."""
+    repo = "repos/davidbzyk/general-environments"
+    _api(
+        tmp_path,
+        f"{repo}/deployments",
+        [
+            {
+                "id": 23,
+                "sha": "c" * 40,
+                "environment": "database-migration-dev",
+                "task": "deploy",
+            },
+            {
+                "id": 22,
+                "sha": "d" * 40,
+                "environment": "production",
+                "task": "main-vm-release",
+            },
+            {
+                "id": 21,
+                "sha": "a" * 40,
+                "environment": "production",
+                "task": "database-migration",
+            },
+        ],
+    )
+    for id_ in (23, 22, 21):
+        _api(tmp_path, f"{repo}/deployments/{id_}/statuses", [{"state": "success"}])
+
+    done = _last(github, "schema-sha")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "a" * 40
+
+
+def test_schema_sha_reports_unknown_before_first_explicit_migration_record(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """STA-245 cutover: with no task=database-migration record yet, schema-sha reports
+    unknown instead of falling back to Actions' main-tip deploy record."""
+    repo = "repos/davidbzyk/general-environments"
+    _api(
+        tmp_path,
+        f"{repo}/deployments",
+        [
+            {
+                "id": 22,
+                "sha": "c" * 40,
+                "environment": "database-migration-dev",
+                "task": "deploy",
+            },
+            {
+                "id": 21,
+                "sha": "d" * 40,
+                "environment": "production",
+                "task": "main-vm-release",
+            },
+        ],
+    )
+    for id_ in (22, 21):
+        _api(tmp_path, f"{repo}/deployments/{id_}/statuses", [{"state": "success"}])
+
+    done = _last(github, "schema-sha")
+
+    assert done.returncode == 1
+    assert done.stdout == ""
+    assert "unknown" in done.stderr
+    assert "c" * 40 not in done.stderr
+
+
+def test_schema_sha_fails_on_failed_explicit_migration_despite_newer_deploy(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """STA-245: a newer deploy or release success cannot mask a failed migration."""
+    repo = "repos/davidbzyk/general-environments"
+    _api(
+        tmp_path,
+        f"{repo}/deployments",
+        [
+            {
+                "id": 23,
+                "sha": "c" * 40,
+                "environment": "database-migration-dev",
+                "task": "deploy",
+            },
+            {
+                "id": 22,
+                "sha": "b" * 40,
+                "environment": "production",
+                "task": "database-migration",
+            },
+            {
+                "id": 21,
+                "sha": "a" * 40,
+                "environment": "production",
+                "task": "database-migration",
+            },
+        ],
+    )
+    _api(tmp_path, f"{repo}/deployments/23/statuses", [{"state": "success"}])
+    _api(tmp_path, f"{repo}/deployments/22/statuses", [{"state": "failure"}])
+    _api(tmp_path, f"{repo}/deployments/21/statuses", [{"state": "success"}])
+
+    done = _last(github, "schema-sha")
+
+    assert done.returncode == 1
+    assert done.stdout == ""
+    assert "did not succeed" in done.stderr
+
+
+def test_production_release_readers_ignore_database_migration_deployments(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """STA-245: a database-migration Deployment in production is ignored by every
+    release, gateway, and Terraform lookup."""
+    repo = "repos/davidbzyk/general-environments"
+    mig, rel, gw, tf = "9" * 40, "2" * 40, "7" * 40, "8" * 40
+    _api(
+        tmp_path,
+        f"{repo}/deployments",
+        [
+            {
+                "id": 30,
+                "sha": mig,
+                "environment": "production",
+                "task": "database-migration",
+            },
+            {
+                "id": 29,
+                "sha": tf,
+                "environment": "production",
+                "task": "terraform-release",
+            },
+            {
+                "id": 28,
+                "sha": gw,
+                "environment": "production",
+                "task": "gateway-release",
+            },
+            {
+                "id": 27,
+                "sha": rel,
+                "environment": "production",
+                "task": "main-vm-release",
+            },
+        ],
+    )
+    for id_ in (30, 29, 28, 27):
+        _api(tmp_path, f"{repo}/deployments/{id_}/statuses", [{"state": "success"}])
+
+    assert _last(github, "sha").stdout.strip() == rel
+    assert _last(github, "newest-sha").stdout.strip() == rel
+    assert _last(github, "newest-state").stdout.strip() == "success"
+    assert _last(github, "gateway-sha").stdout.strip() == gw
+    assert _last(github, "gateway-failed").stdout.strip() == ""
+    assert _last(github, "terraform-sha").stdout.strip() == tf
+    assert _last(github, "schema-sha").stdout.strip() == mig
 
 
 def test_with_nothing_on_record_the_last_sha_is_empty(

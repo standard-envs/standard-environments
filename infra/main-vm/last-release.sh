@@ -121,12 +121,16 @@ if [[ "${mode}" == state ]]; then
 fi
 
 if [[ "${mode}" == schema-sha ]]; then
-  # The migrate job's newest Deployment (Actions makes them); its commit's scripts name the head.
-  # A failed run may have committed its upgrade first, so the head is then unknown.
+  # Migrate's explicit database-migration Deployment in production names the migrated commit.
+  # A failed or missing run leaves the database head unknown (STA-245).
   runbook=okf/runbooks/approved-database-migrations.md
-  newest="$("$retry_network" gh api "repos/${repo}/deployments?environment=database-migration-dev&per_page=1" \
+  newest="$("$retry_network" gh api "repos/${repo}/deployments?environment=production&task=database-migration&per_page=1" \
     --jq '.[0] // empty | "\(.id):\(.sha)"')"
-  [[ -n "${newest}" ]] || { echo "last-release: no applied migration on record" >&2; exit 1; }
+  if [[ -z "${newest}" ]]; then
+    echo "last-release: no applied migration on record, so the database head is unknown;" \
+      "get a migration run to success first ($runbook)" >&2
+    exit 1
+  fi
   state="$(state_of "${newest%%:*}")"
   if [[ "${state}" != success ]]; then
     echo "last-release: the newest migration run (${newest#*:}) did not succeed, so the" \

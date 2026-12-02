@@ -1,0 +1,28 @@
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "lane9/sta-245-explicit-migration-deployment"
+  at: "2026-12-02T22:09:28.727744Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Release sequence, schema-sha, Tracing a merge's release, and retry_network passages against .github/workflows/migrate-database.yml, infra/main-vm/last-release.sh, .github/workflows/deploy.yml, .github/workflows/build-images.yml, scripts/release_healer.py, and mocked tests in test_database_migration_workflow.py, test_release_helpers_script.py, and test_retry_network.py (all fail-first red then green); read-only gh api checked live database-migration-dev and production environment branch policies. NOT re-read: the rest of both runbooks. No live workflows were dispatched and no real deployments were modified."
+  details: "STA-245: migrate opens explicit production task=database-migration Deployment on MIGRATION_SHA (keeping database-migration-dev job environment); pending and last-release.sh schema-sha read production task=database-migration with no legacy fallback; updated Tracing a merge's release, schema-sha, and retry helper passages."
+- note: "okf/runbooks/main-vm.md"
+  by: "lane9/sta-245-explicit-migration-deployment"
+  at: "2026-12-02T22:09:28.727744Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Release sequence, schema-sha, Tracing a merge's release, and retry_network passages against .github/workflows/migrate-database.yml, infra/main-vm/last-release.sh, .github/workflows/deploy.yml, .github/workflows/build-images.yml, scripts/release_healer.py, and mocked tests in test_database_migration_workflow.py, test_release_helpers_script.py, and test_retry_network.py (all fail-first red then green); read-only gh api checked live database-migration-dev and production environment branch policies. NOT re-read: the rest of both runbooks. No live workflows were dispatched and no real deployments were modified."
+  details: "STA-245: migrate opens explicit production task=database-migration Deployment on MIGRATION_SHA (keeping database-migration-dev job environment); pending and last-release.sh schema-sha read production task=database-migration with no legacy fallback; updated Tracing a merge's release, schema-sha, and retry helper passages."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "lane9/sta-245-explicit-migration-deployment"
+  at: "2026-12-02T22:09:29.830670Z"
+  kind: reread
+  status: pass
+  method: "Searched both notes for migrate, migration, database-migration, schema-sha, and deployment, and read decision 6 and consequences in adr-0011-main-vm-hosting.md (lines 90-140) and the migration workflow paragraph in gcp-control-plane.md (lines 205-222) against .github/workflows/migrate-database.yml and infra/control-plane/dev/github_migrations.tf: both still hold because the migrate job keeps environment database-migration-dev and its OIDC trust policy unchanged, and neither names the Deployment record task filter. NOT re-read: the rest of both notes."
+  details: "STA-245: attestation only; no text change needed."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "lane9/sta-245-explicit-migration-deployment"
+  at: "2026-12-02T22:09:29.830670Z"
+  kind: reread
+  status: pass
+  method: "Searched both notes for migrate, migration, database-migration, schema-sha, and deployment, and read decision 6 and consequences in adr-0011-main-vm-hosting.md (lines 90-140) and the migration workflow paragraph in gcp-control-plane.md (lines 205-222) against .github/workflows/migrate-database.yml and infra/control-plane/dev/github_migrations.tf: both still hold because the migrate job keeps environment database-migration-dev and its OIDC trust policy unchanged, and neither names the Deployment record task filter. NOT re-read: the rest of both notes."
+  details: "STA-245: attestation only; no text change needed."

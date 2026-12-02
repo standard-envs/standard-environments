@@ -270,8 +270,8 @@ def test_every_gh_call_follows_the_read_or_repeat_safe_classification() -> None:
     wrong = [(f, j, k) for f, j, k, w in calls if w != _expected(k, j)]
     assert wrong == []
     kinds = [kind for _, _, kind, _ in calls]
-    assert kinds.count("create") == 3
-    assert kinds.count("status") >= 6
+    assert kinds.count("create") == 4
+    assert kinds.count("status") >= 8
     assert (
         kinds.count("read") >= 19
     )  # 11 + 5 in the two scripts, 1 in migrate, 2 in deploy

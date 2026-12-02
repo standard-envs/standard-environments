@@ -16,7 +16,6 @@ permissions:
   actions: read
   contents: read
   deployments: read
-  id-token: write
 
 jobs:
   pending:
@@ -52,9 +51,9 @@ jobs:
           set -euo pipefail
           applied=""
           newest=""
-          # Only the migrate job deploys to this environment, newest first, so
-          # no-op runs cost no requests and the scan stays within the rate limit.
-          for deployment in $(scripts/retry_network.sh gh api --paginate "repos/${GITHUB_REPOSITORY}/deployments?environment=database-migration-dev&per_page=100" \
+          # Only migrate creates production task=database-migration Deployments (pinned to
+          # MIGRATION_SHA); Actions' task=deploy in database-migration-dev names main's tip (STA-245).
+          for deployment in $(scripts/retry_network.sh gh api --paginate "repos/${GITHUB_REPOSITORY}/deployments?environment=production&task=database-migration&per_page=100" \
               --jq '.[] | "\(.id):\(.sha)"'); do
             # last-release.sh reads a retired run's `inactive` as the `success` it replaced.
             state="$(infra/main-vm/last-release.sh state "${deployment%%:*}")"
@@ -99,6 +98,11 @@ jobs:
       cancel-in-progress: false
     environment: database-migration-dev
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      deployments: write
+      id-token: write
     env:
       MIGRATION_SHA: ${{ needs.pending.outputs.commit }}
       GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
@@ -135,6 +139,21 @@ jobs:
             scripts/retry_network.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false
+
+      # Record MIGRATION_SHA in production (no branch policy; matches deploy.yml's tasks).
+      # Actions' own database-migration-dev Deployment stamps GITHUB_SHA (main's tip, STA-245).
+      - name: Open the Deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          retry_network="$GITHUB_WORKSPACE/.migration-guard/scripts/retry_network.sh"
+          id="$(jq -n --arg ref "$MIGRATION_SHA" \
+            '{ref: $ref, environment: "production", task: "database-migration", auto_merge: false,
+              required_contexts: [], description: "Database migration"}' \
+            | gh api "repos/${GITHUB_REPOSITORY}/deployments" --input - --jq .id)"
+          echo "DEPLOYMENT_ID=$id" >> "$GITHUB_ENV"
+          "$retry_network" gh api "repos/${GITHUB_REPOSITORY}/deployments/$id/statuses" -f state=in_progress >/dev/null
 
       - name: Require main's migrations and successful CI before setup
         env:
@@ -251,3 +270,15 @@ jobs:
       - name: Stop the migrator proxy
         if: always()
         run: kill "$CLOUD_SQL_PROXY_PID" 2>/dev/null || true
+
+      - name: Record the outcome
+        if: always() && env.DEPLOYMENT_ID != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTCOME: ${{ job.status == 'success' && 'success' || 'failure' }}
+        run: |
+          set -euo pipefail
+          retry_network="$GITHUB_WORKSPACE/.migration-guard/scripts/retry_network.sh"
+          "$retry_network" gh api "repos/${GITHUB_REPOSITORY}/deployments/${DEPLOYMENT_ID}/statuses" \
+            -f state="$OUTCOME" \
+            -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
