@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -97,6 +97,16 @@ it("narrows the list by domain and says when nothing matches", async () => {
     expect(community).toHaveBeenLastCalledWith({ domain: "software_computing" }, expect.anything()),
   );
   expect(await screen.findByText("No Community benchmarks match these filters.")).toBeInTheDocument();
+});
+
+it("asks for a shorter search instead of retrying a validation error", /** Validation needs an edit, not a retry. */ async () => {
+  vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValueOnce([])
+    .mockRejectedValue(new customBenchmarksApi.CustomBenchmarkRequestError("String should have at most 200 characters", 422));
+  renderPage();
+  await screen.findByText("No benchmarks are published yet.");
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search benchmarks" }), { target: { value: "a".repeat(201) } });
+  expect(await screen.findByText("Shorten your search to 200 characters or fewer.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
 });
 
 it("offers Multiple in the domain filter and asks the API for it", async () => {

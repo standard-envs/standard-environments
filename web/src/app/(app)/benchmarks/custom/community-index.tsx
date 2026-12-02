@@ -6,6 +6,7 @@ import { BenchmarkSections } from "@/components/benchmark-sections";
 import { CustomBenchmarkCards } from "@/components/custom-benchmark-cards";
 import { Button } from "@/components/ui/button";
 import { WorkspaceHeader } from "@/components/workspace-header";
+import { isCommunitySearchTooLong } from "@/data/community-search";
 import type { CommunityFilters } from "@/data/custom-benchmarks-client";
 import { useCommunityBenchmarks, useTaxonomyRegistry } from "@/data/custom-benchmarks-hooks";
 import { useDatasets } from "@/data/hooks";
@@ -86,8 +87,10 @@ export function CommunityIndex() {
         </section>
         {benchmarks.error && !rows ? (
           <p role="alert" className="mt-5 font-mono text-[11.5px] text-err">
-            {benchmarks.error.message}{" "}
-            <button type="button" className="underline" onClick={() => void benchmarks.refetch()}>Retry</button>
+            {isCommunitySearchTooLong(benchmarks.error) ? "Shorten your search to 200 characters or fewer." : <>
+              {benchmarks.error.message}{" "}
+              <button type="button" className="underline" onClick={() => void benchmarks.refetch()}>Retry</button>
+            </>}
           </p>
         ) : !rows ? (
           <p className="mt-5 font-mono text-[11.5px] text-faint">loading…</p>

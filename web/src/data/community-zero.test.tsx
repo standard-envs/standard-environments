@@ -192,6 +192,21 @@ it("keeps the REST path's two stages of whitespace trimming", /** Python strips 
   fetch.mockRestore();
 });
 
+it("searches without String.toWellFormed on older browsers", /** URL encoding still replaces unpaired surrogates. */ () => {
+  replica.rows = [zeroCustomBenchmark({ name: "X\uFFFDY", visibility: "public", publishedAt: 10 })];
+  const method = Object.getOwnPropertyDescriptor(String.prototype, "toWellFormed");
+  Object.defineProperty(String.prototype, "toWellFormed", { value: undefined, configurable: true });
+  try {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    /** Provide an isolated query client. */
+    function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
+    const hook = renderHook(/** Search with an unpaired surrogate. */ () => useCommunityBenchmarks("dev-contributor", { q: "x\uD800y" }), { wrapper: Wrapper });
+    expect(hook.result.current.data?.[0]?.name).toBe("X\uFFFDY");
+  } finally {
+    if (method) Object.defineProperty(String.prototype, "toWellFormed", method);
+  }
+});
+
 
 it("passes search and facets to REST when Zero disconnects", /** A disconnected search keeps the fallback contract. */ async () => {
   replica.rows = [zeroCustomBenchmark({ name: "Alpha", visibility: "public", publishedAt: 10, domainKeys: ["finance"], capabilityKeys: ["analysis"] })];

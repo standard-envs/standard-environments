@@ -10,8 +10,8 @@ import { ZERO_PENDING } from "@/lib/zero-connection";
 import { isZeroRevoked, useZeroCommunityBenchmarks, useZeroCustomBenchmark, type ZeroCustomBenchmark } from "@/lib/zero-reads";
 
 import { behindForksKeys, useBehindForksSummary } from "./behind-forks-hooks";
+import { COMMUNITY_SEARCH_TOO_LONG, normalizeCommunitySearch } from "./community-search";
 import {
-  CustomBenchmarkRequestError,
   fetchCommunityBenchmarks,
   fetchCustomBenchmark,
   fetchCustomBenchmarkMembers,
@@ -959,13 +959,6 @@ export function useSharedBenchmarks(userId: string) {
   });
 }
 
-/** The existing REST search limit, counted after the browser trims and encodes the query. */
-const COMMUNITY_SEARCH_LIMIT = 200;
-/** The same validation error the REST endpoint returns for an overlong search. */
-const COMMUNITY_SEARCH_TOO_LONG = new CustomBenchmarkRequestError("String should have at most 200 characters", 422);
-/** Python's `str.strip` whitespace, applied after the browser's own `trim` as the REST service does. */
-const PYTHON_EDGE_WHITESPACE = /^[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/g;
-
 /** Published benchmarks from one live list, searched locally or through the REST fallback. */
 export function useCommunityBenchmarks(userId: string, filters: CommunityFilters = {}) {
   const { identity } = useIdentity();
@@ -973,10 +966,7 @@ export function useCommunityBenchmarks(userId: string, filters: CommunityFilters
   const rows = Array.isArray(zero) ? zero : undefined;
   const ownerIds = useMemo(/** Gather the published owners. */ () => rows ? rows.map(/** Select the owner. */ (row) => row.ownerId) : [], [rows]);
   const names = usePersonNames(ownerIds);
-  // URLSearchParams sends a USVString, replacing unpaired surrogates before REST validates it.
-  const requestSearch = (filters.q?.trim() ?? "").toWellFormed();
-  const search = requestSearch.replace(PYTHON_EDGE_WHITESPACE, "").toLowerCase();
-  const tooLong = Array.from(requestSearch).length > COMMUNITY_SEARCH_LIMIT;
+  const { requestSearch, search, tooLong } = normalizeCommunitySearch(filters.q ?? "");
   const queryKey = customBenchmarkKeys.community(userId, filters);
   useLiveSubjects(zero !== ZERO_PENDING && !rows ? [liveSubject.community] : [], queryKey);
   const query = useQuery({
