@@ -1118,7 +1118,7 @@ def test_open_plain_file_reads_nested_regular_and_refuses_links_and_fifos(
     target.write_bytes(b'{"ok": true}')
 
     assert read_plain_bytes(root, target) == b'{"ok": true}'
-    assert read_plain_bytes(root, Path(".codex/auth.json")) == b'{"ok": true}'
+    assert open_plain_file(root, Path(".codex/auth.json")) is None
     assert read_plain_bytes(root, target, max_bytes=12) == b'{"ok": true}'
     assert read_plain_bytes(root, target, max_bytes=4) is None
 

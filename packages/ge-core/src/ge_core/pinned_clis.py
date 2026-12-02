@@ -760,14 +760,11 @@ _SUPPORTS_DIR_FD = os.open in os.supports_dir_fd
 def open_plain_file(root: Path, path: Path) -> IO[bytes] | None:
     """Open regular *path* under *root* via unfollowed `dir_fd`s and one
     `O_NOFOLLOW | O_NONBLOCK` descriptor; None when absent, a link, or non-regular."""
-    if path.is_absolute() == root.is_absolute():
-        try:
-            rel = path.relative_to(root)
-        except ValueError:
-            return None
-    elif not path.is_absolute():
-        rel = path
-    else:
+    if path.is_absolute() != root.is_absolute():
+        return None
+    try:
+        rel = path.relative_to(root)
+    except ValueError:
         return None
     parts = rel.parts
     if not parts or any(part in ("", ".", "..") for part in parts):

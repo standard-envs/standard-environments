@@ -787,8 +787,11 @@ class Converted:
 
 
 def _link_siblings(trace: Path, run: PluginRun, logs: Path) -> None:
-    """Copy each plain sibling *run* names beside *trace* into *logs*; symlinks and
-    files past the ATIF bounds are left out so conversion continues without them."""
+    """Copy each file the row names beside *trace* into *logs*, as the trace is copied.
+
+    The agent wrote them, so a link, or a file past the ATIF bounds, is left out: the
+    conversion goes on without it, as Harbor's own agent does when a file is absent.
+    """
     for name in run.harbor_siblings:
         sibling = trace.parent / name
         stream = open_plain_file(trace.parent, sibling)
@@ -813,8 +816,9 @@ def harbor_conversion(
     events: Path | None = None,
     project: Path | None = None,
 ) -> Converted | None:
-    """Convert one trace via Harbor's agent; None when *run* selects none.
-    The caller removes a returned trajectory's folder; any other is removed here."""
+    """What Harbor's agent reads from a selected trace; None when its row selects none.
+    *project* is the folder a runner row ran, which Harbor's agent is built over.
+    The caller removes a returned trajectory's folder; any other is gone here."""
     from harbor.agents.factory import AgentFactory
     from harbor.models.agent.context import AgentContext
     from harbor.models.agent.name import AgentName

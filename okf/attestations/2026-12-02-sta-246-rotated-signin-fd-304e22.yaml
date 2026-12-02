@@ -25,3 +25,15 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched live-events.md; it covers live event streams and authorization, not single-descriptor plain-file reads in agy_conversation/plugin_session, so the note was not re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "antigravity/sta-246-rotated-signin-fd"
+  at: "2026-12-02T08:18:01.306899Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff; it updates only single-descriptor file opens in task-qa.md, which this note does not describe, so the note was not re-read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "antigravity/sta-246-rotated-signin-fd"
+  at: "2026-12-02T08:18:01.306899Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff; it updates only single-descriptor file opens in task-qa.md, which this note does not describe, so the note was not re-read."

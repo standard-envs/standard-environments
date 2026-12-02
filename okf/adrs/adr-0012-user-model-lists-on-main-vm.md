@@ -252,8 +252,9 @@ keeps no state on its host and Harbor already installs the picked release per tr
    catalog is refused, never listed.
 5. **With the user's own sign-in only.** Each run gets a fresh 0700 home holding
    only that credential. A due subscription token is refreshed first under the
-   credential's refresh lock (ADR-0008), and a rotated sign-in is written back to
-   the vault. A refused refresh fails that sign-in's attempt with
+   credential's refresh lock (ADR-0008), and a rotated sign-in is read back through
+   one `O_NOFOLLOW | O_NONBLOCK` `dir_fd`-walked descriptor (`pinned_clis.read_plain_bytes`,
+   STA-246) before being written back to the vault. A refused refresh fails that sign-in's attempt with
    `credential_unusable` and cause `refresh_refused`, or `signin_missing` when the
    vault holds no secret for it. Since 2026-11-17 the worker logs one WARNING for
    each sign-in whose attempt failed, including one whose group kept its good list. The

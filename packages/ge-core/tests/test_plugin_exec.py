@@ -3723,14 +3723,17 @@ async def test_live_relay_cancel_during_timeout_stop_cleans_up_pumps(
 
 
 def test_report_prompt_and_trace_readers_refuse_fifos_and_linked_parents(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Migrated `open_plain_file` callers skip FIFOs and linked parent directories
-    without blocking or following links."""
-    from ge_core.plugin_exec import _prompt_text, _report_files, _trace_files
-    from ge_core.run_plugins import plugin, plugins_root
+    without blocking or pathname re-opens."""
+    from types import SimpleNamespace
 
-    found = plugin("run-analysis", plugins_root())
+    from ge_core.plugin_exec import _prompt_text, _report_files, _trace_files
+
+    found = SimpleNamespace(
+        records=lambda rel: rel in {"SUMMARY.md", "results.csv", "sections/nested.md"}
+    )
     out = tmp_path / "out"
     out.mkdir()
     (out / "SUMMARY.md").write_text("clean report\n", encoding="utf-8")
@@ -3740,12 +3743,6 @@ def test_report_prompt_and_trace_readers_refuse_fifos_and_linked_parents(
     (outside / "nested.md").write_text("leaked\n", encoding="utf-8")
     (out / "sections").symlink_to(outside)
 
-    entries = _report_files(found, out)
-    assert [entry.path for entry in entries] == ["SUMMARY.md"]
-    assert _prompt_text(out, "results.csv", ()) is None
-    assert _prompt_text(out, "sections/nested.md", ()) is None
-    assert _prompt_text(out, "SUMMARY.md", ()) == "clean report\n"
-
     home = tmp_path / "home"
     logs = tmp_path / "logs"
     home.mkdir()
@@ -3753,5 +3750,17 @@ def test_report_prompt_and_trace_readers_refuse_fifos_and_linked_parents(
     (logs / "stdout.log").write_text("ok\n", encoding="utf-8")
     os.mkfifo(logs / "pipe.log")
     (home / "linked").symlink_to(outside)
+
+    def forbid_path_open(self: Path, *args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        """Fail if a migrated reader opens a file by pathname."""
+        raise AssertionError("migrated reader must not call Path.open")
+
+    monkeypatch.setattr(Path, "open", forbid_path_open)
+    entries = _report_files(found, out)  # type: ignore[arg-type]
+    assert [entry.path for entry in entries] == ["SUMMARY.md"]
+    assert _prompt_text(out, "results.csv", ()) is None
+    assert _prompt_text(out, "sections/nested.md", ()) is None
+    assert _prompt_text(out, "SUMMARY.md", ()) == "clean report\n"
+
     traces = _trace_files(home, logs, ("linked/*",))
     assert [name for name, _, _ in traces] == ["cli/stdout.log"]
