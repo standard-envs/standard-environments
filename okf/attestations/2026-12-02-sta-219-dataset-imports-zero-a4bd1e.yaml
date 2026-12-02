@@ -1,0 +1,42 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-219"
+  at: "2026-12-02T08:10:49.815312Z"
+  kind: reread
+  status: pass
+  method: "Read the Dataset imports passages against the REST list routes and ordering, Zero publication/schema/named queries/auth, web page sizes/settings gate/transport hooks, and the focused ordering, publication, paging, live-update and fallback tests; other sections were not re-read."
+  details: "STA-219: Zero reads the existing pipeline definition and run display fields with exact counts; REST and Zero share sort keys and unique-id tie-breaks, while locale collation and sub-millisecond timestamp differences are accepted. Signed-in read audience and admin-only Settings/mutations remain unchanged; REST fallback and existing tables remain."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-219"
+  at: "2026-12-02T08:10:49.815312Z"
+  kind: reread
+  status: pass
+  method: "Read the Dataset imports passages against the REST list routes and ordering, Zero publication/schema/named queries/auth, web page sizes/settings gate/transport hooks, and the focused ordering, publication, paging, live-update and fallback tests; other sections were not re-read."
+  details: "STA-219: Zero reads the existing pipeline definition and run display fields with exact counts; REST and Zero share sort keys and unique-id tie-breaks, while locale collation and sub-millisecond timestamp differences are accepted. Signed-in read audience and admin-only Settings/mutations remain unchanged; REST fallback and existing tables remain."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-219"
+  at: "2026-12-02T08:54:37.973311Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for Dataset imports/pipelines, datasetPipelines, dataset_pipeline, and changes to Zero schema, queries or publication. No matching claims were found; neither note was read in full."
+  details: "STA-219 changes only the display sync for dataset pipeline definitions and runs; these dependency notes describe campaign Zero reads and a prepared-comparison experiment, respectively, and do not cover that surface."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-219"
+  at: "2026-12-02T08:54:37.973311Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for Dataset imports/pipelines, datasetPipelines, dataset_pipeline, and changes to Zero schema, queries or publication. No matching claims were found; neither note was read in full."
+  details: "STA-219 changes only the display sync for dataset pipeline definitions and runs; these dependency notes describe campaign Zero reads and a prepared-comparison experiment, respectively, and do not cover that surface."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-219"
+  at: "2026-12-02T10:11:33.467623Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the guide authoring note for Dataset imports and seed update rules; the review adds one sentence and two source references, with no change to guide authoring or target binding behavior. The rest was not re-read."
+  details: "STA-219 adds a live-list sentence to the existing Settings guide; the authoring workflow stays unchanged."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-219"
+  at: "2026-12-02T10:11:40.926635Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Dataset imports paragraph against the revised live prefix and page queries, the shared pending deadline and disconnect fallback, focused web tests, and isolated Chrome live and disconnect checks; other sections were not re-read."
+  details: "A single live prefix preserves deep page boundaries without one query per prior page; the shared deadline permits REST fallback on a stalled read."

@@ -15,6 +15,13 @@ sources:
   - resource: "services/zero/src/queries.ts"
   - resource: "services/zero/src/public-schema.ts"
   - resource: "services/zero/src/handler.ts"
+  - resource: "services/zero/publication.json"
+  - resource: "services/api/src/ge_api/db/tables/dataset_pipelines.py"
+  - resource: "services/api/src/ge_api/routers/dataset_pipelines.py"
+  - resource: "services/api/src/ge_api/services/dataset_pipelines.py"
+  - resource: "web/src/lib/zero-reads.tsx"
+  - resource: "web/src/data/dataset-pipeline-hooks.ts"
+  - resource: "web/src/app/(app)/settings/dataset-imports.tsx"
   - resource: "infra/zero/bootstrap.sql"
   - resource: "infra/zero/compose.yaml"
   - resource: "infra/zero/ge-zero-release.sh"
@@ -45,10 +52,21 @@ covers:
   - "services/api/migrations/versions/20261201_account_profile_rows.py"
   - "services/api/migrations/versions/20261201_drop_account_profile_trigger.py"
   - "services/api/src/ge_api/db/tables/identity.py"
+  - "services/api/src/ge_api/db/tables/dataset_pipelines.py"
+  - "services/api/src/ge_api/routers/dataset_pipelines.py"
+  - "services/api/src/ge_api/services/dataset_pipelines.py"
   - "web/src/data/profile-hooks.ts"
   - "web/src/data/api-keys-hooks.ts"
+  - "web/src/data/dataset-pipeline-hooks.ts"
+  - "web/src/data/dataset-pipeline-client.ts"
+  - "web/src/lib/zero-reads.tsx"
+  - "web/src/lib/zero-dataset-pipelines.test.tsx"
+  - "web/src/app/(app)/settings/dataset-imports.tsx"
+  - "services/zero/tests/dataset-pipelines.test.ts"
+  - "services/api/tests/test_dataset_pipeline_ordering.py"
   - "web/src/components/repo-imports.tsx"
   - "web/src/data/person-names-hooks.ts"
+  - "services/zero/publication.json"
   - "services/zero/**"
   - "infra/zero/**"
   - "infra/control-plane/dev/zero.tf"
@@ -56,6 +74,7 @@ covers:
 related:
   - "okf/architectures/gcp-control-plane.md"
   - "okf/runbooks/main-vm.md"
+  - "okf/datasets/dataset-taxonomy-publication.md"
 depends_on:
   - "okf/architectures/gcp-control-plane.md"
 implements: []
@@ -110,6 +129,23 @@ Credential, options and usage GETs remain available when Zero cannot answer,
 including when an older browser cannot parse a replica payload. A null health
 answer gets time to repair before the credential read falls back. Endpoint and
 roster reads stay on their existing REST paths.
+
+Since 2026-12-02 (STA-219), Dataset imports reads its existing pipeline definitions
+and runs through Zero, publishing only the display fields from their existing
+tables. The ordered definition and run windows keep their REST page sizes (50 and
+25) and exact totals. Definitions sort by `catalog_dataset_id`, `manifest_path` and
+`definition_id` ascending; runs sort by `created_at` descending then `run_id`
+ascending, matching REST including each unique-id tie-break. The signed-in read
+audience stays the REST audience, while the Settings page and mutations remain
+admin-only. Writes still use REST, and the existing REST read supplies a page
+whenever Zero disconnects or a pending page reaches the shared three-second
+deadline. A later page keeps one live query for its preceding rows and one for
+the page, so its prefix grows with the offset but its query count does not.
+Committed writes update the existing rows and reach open lists through replication.
+PostgreSQL and SQLite collation can order
+mixed-case or Unicode names differently; Zero millisecond timestamps also
+collapse PostgreSQL sub-millisecond ties. Those ordering differences are
+accepted. No table or migration is added.
 
 Model-group leaderboards read their setup's stored page as Standard's group pages are
 read (2026-11-02): `leaderboards.modelPage({settingsId})` over `modelLeaderboardPages`

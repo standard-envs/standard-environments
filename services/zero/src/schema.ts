@@ -110,6 +110,26 @@ const publicBenchmarks = table('publicBenchmarks').from('public_benchmarks').col
 const customBenchmarkBehindForks = table('customBenchmarkBehindForks').from('custom_benchmark_behind_forks').columns({
   benchmarkId: string().from('benchmark_id'), ownerId: string().from('owner_id'), hasUpdates: boolean().from('has_updates'),
 }).primaryKey('benchmarkId');
+// Settings reads the signed-in REST list fields; worker paths and admission reports stay private.
+const datasetPipelineDefinitions = table('datasetPipelineDefinitions').from('dataset_pipeline_definitions').columns({
+  definitionId: string().from('definition_id'), catalogDatasetId: string().from('catalog_dataset_id'),
+  manifestPath: string().from('manifest_path'), sourceId: string().from('source_id'), sourceRevision: string().from('source_revision'),
+  family: string(), readiness: string(), taskCount: number().from('task_count'), adapterName: string().from('adapter_name'),
+  adapterVersion: string().from('adapter_version'), mappingDigest: string().from('mapping_digest'), catalogDigest: string().from('catalog_digest'),
+  blockedReasons: json<string[]>().from('blocked_reasons'), active: boolean(), observedAt: number().from('observed_at'),
+}).primaryKey('definitionId');
+const datasetPipelineRuns = table('datasetPipelineRuns').from('dataset_pipeline_runs').columns({
+  runId: string().from('run_id'), definitionId: string().from('definition_id'), workflowId: string().from('workflow_id').optional(),
+  status: string(), stage: string(), requestedBy: string().from('requested_by'), forceAdd: boolean().from('force_add'),
+  conversionIdentity: string().from('conversion_identity'), manifestDigest: string().from('manifest_digest').optional(),
+  publicationDatasetId: string().from('publication_dataset_id').optional(), taskTotal: number().from('task_total').optional(),
+  failureTotal: number().from('failure_total').optional(), logicalBytes: number().from('logical_bytes').optional(),
+  uniqueBytes: number().from('unique_bytes').optional(), dedupRatio: number().from('dedup_ratio').optional(),
+  walkSeconds: number().from('walk_seconds').optional(), uploadSeconds: number().from('upload_seconds').optional(),
+  replayVerified: boolean().from('replay_verified').optional(), errorCode: string().from('error_code').optional(),
+  errorDetail: string().from('error_detail').optional(), createdAt: number().from('created_at'),
+  startedAt: number().from('started_at').optional(), finishedAt: number().from('finished_at').optional(),
+}).primaryKey('runId');
 const taskDisplay = table('taskDisplay').from('task_display_projections').columns({
   taskId: string().from('task_id'), sourceDigest: string().from('source_digest'),
   archiveDigest: string().from('archive_digest'), sourceRevision: string().from('source_revision'),
@@ -315,7 +335,7 @@ const customBenchmarkRelations = relationships(customBenchmarks, /** A custom be
   behindForks: one({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarkBehindForks}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, accountProfile, peopleDirectory, peopleInvitations, peopleDirectoryState, apiKeys, userCredentials, credentialVaultOptions, repoSources, orgs, orgMembers, githubInstallationGrants, datasets, repoBenchmarks, customBenchmarks, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, peopleDirectory, peopleInvitations, peopleDirectoryState, apiKeys, userCredentials, credentialVaultOptions, repoSources, orgs, orgMembers, githubInstallationGrants, datasets, repoBenchmarks, customBenchmarks, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
   relationships: [taskDisplayRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, repoBenchmarkRelations, customBenchmarkRelations]});
 export type Schema = typeof schema;
 /** `keys` is the viewer's stored permission list (`users.permissions`); a client evaluating a query has none. */

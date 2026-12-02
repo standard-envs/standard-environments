@@ -142,6 +142,22 @@ describe("dataset pipeline hooks", () => {
     expect(runs).toHaveBeenCalledTimes(2);
   });
 
+  it("does not refresh fallback definitions for a run change", /** The shared pipelines subject signals runs, not catalog writes. */ async () => {
+    vi.useFakeTimers();
+    installFakeEventSource();
+    const definitions = vi.spyOn(api, "fetchDatasetPipelineDefinitions").mockResolvedValue({ items: [DEFINITION], total: 1, ...PAGE });
+    vi.spyOn(api, "fetchDatasetPipelineRuns").mockResolvedValue(runPage("running"));
+    const { Wrapper } = liveWrapper();
+    renderHook(() => {
+      useDatasetPipelineDefinitions("dev-admin", PAGE, true);
+      useDatasetPipelineRuns("dev-admin", PAGE, true);
+    }, { wrapper: Wrapper });
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(definitions).toHaveBeenCalledTimes(1);
+    await act(async () => { emitChange(["pipelines"]); await vi.advanceTimersByTimeAsync(1); });
+    expect(definitions).toHaveBeenCalledTimes(1);
+  });
+
   it("invalidates the durable pages affected by successful mutations", async () => {
     vi.spyOn(api, "syncDatasetPipelineCatalog").mockResolvedValue(SYNC_REPORT);
     vi.spyOn(api, "startDatasetPipelineRun").mockResolvedValue(run("queued"));

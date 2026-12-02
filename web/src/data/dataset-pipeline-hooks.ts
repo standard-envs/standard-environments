@@ -1,5 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { ZERO_PENDING } from "@/lib/zero-connection";
+import { useZeroDatasetPipelineDefinitions, useZeroDatasetPipelineRuns } from "@/lib/zero-reads";
+
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
 import {
@@ -9,6 +12,7 @@ import {
   startDatasetPipelineRun,
   syncDatasetPipelineCatalog,
   type PipelinePageRequest,
+  type DatasetPipelinePage,
 } from "./dataset-pipeline-client";
 
 export const datasetPipelineKeys = {
@@ -18,17 +22,23 @@ export const datasetPipelineKeys = {
     ["dataset-pipelines", "runs", userId, page] as const,
 };
 
+/** Prefer the complete live catalog page, with REST when no replica can answer. */
 export function useDatasetPipelineDefinitions(
   userId: string,
   page: PipelinePageRequest,
   enabled: boolean,
 ) {
-  return useQuery({
-    queryKey: datasetPipelineKeys.definitions(userId, page),
-    queryFn: ({ signal }) =>
-      fetchDatasetPipelineDefinitions(page, signal),
-    enabled,
+  const zero = useZeroDatasetPipelineDefinitions(page, enabled);
+  const queryKey = datasetPipelineKeys.definitions(userId, page);
+  const fallback = enabled && zero === undefined;
+  const query = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => fetchDatasetPipelineDefinitions(page, signal),
+    enabled: fallback,
+    // Zero can advance while this query is disabled, so a returning fallback must re-read REST.
+    staleTime: 0,
   });
+  return pipelinePageAnswer(query, zero);
 }
 
 /** One page of dataset pipeline runs, re-read when any run changes while `enabled`. */
@@ -37,14 +47,24 @@ export function useDatasetPipelineRuns(
   page: PipelinePageRequest,
   enabled: boolean,
 ) {
+  const zero = useZeroDatasetPipelineRuns(page, enabled);
   const queryKey = datasetPipelineKeys.runs(userId, page);
-  // Every signed-in viewer reads every run, so a run's change is one shared subject.
-  useLiveSubjects([enabled && liveSubject.pipelines], queryKey);
-  return useQuery({
+  const fallback = enabled && zero === undefined;
+  useLiveSubjects([fallback && liveSubject.pipelines], queryKey);
+  const query = useQuery({
     queryKey,
     queryFn: ({ signal }) => fetchDatasetPipelineRuns(page, signal),
-    enabled,
+    enabled: fallback,
+    staleTime: 0,
   });
+  return pipelinePageAnswer(query, zero);
+}
+
+/** Expose the selected transport using the query result shape the Settings page already reads. */
+function pipelinePageAnswer<T, Q extends { data: DatasetPipelinePage<T> | undefined }>(query: Q, zero: DatasetPipelinePage<T> | typeof ZERO_PENDING | undefined) {
+  if (zero === ZERO_PENDING) return { ...query, data: undefined, error: null, status: "pending" as const, isPending: true, isLoading: true, isError: false, isSuccess: false };
+  if (zero) return { ...query, data: zero, error: null, status: "success" as const, isPending: false, isLoading: false, isError: false, isSuccess: true };
+  return query;
 }
 
 export function useSyncDatasetCatalog(userId: string) {

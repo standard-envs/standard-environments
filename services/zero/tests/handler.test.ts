@@ -478,14 +478,16 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'people.names', args: {userIds: [ACCOUNT]}},
     {name: 'organizations.named', args: {}}, {name: 'organizations.github', args: {}}, {name: 'githubOrganizations.own', args: {}},
     {name: 'people.accounts', args: {}}, {name: 'people.invitations', args: {}}, {name: 'people.state', args: {}},
+    {name: 'datasetPipelines.definitions', args: {limit: 50}}, {name: 'datasetPipelines.definitionCount', args: {}},
+    {name: 'datasetPipelines.runs', args: {limit: 25}}, {name: 'datasetPipelines.runCount', args: {}},
     {name: 'customBenchmarks.get', args: {benchmarkId}}, {name: 'customBenchmarks.community', args: {}}];
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
   // The own run-group list uses the viewer's own key. The reads below need no permission keys.
   // The People directory filters `owner_key` itself; that test is above, not an EXISTS on a key table.
   const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'repoSources.own', 'people.names',
-    'vault.credentials', 'vault.options',
-    'organizations.named', 'organizations.github', 'githubOrganizations.own',
-    'people.accounts', 'people.invitations', 'people.state'];
+    'vault.credentials', 'vault.options', 'organizations.named', 'organizations.github', 'githubOrganizations.own',
+    'people.accounts', 'people.invitations', 'people.state',
+    'datasetPipelines.definitions', 'datasetPipelines.definitionCount', 'datasetPipelines.runs', 'datasetPipelines.runCount'];
   const expected = /** The keys each query opens to while the stored list is *held*. */ (held: string[]) =>
     asked.map(query => noKeys.includes(query.name) ? [] : [query.name === 'runGroups.ownForSource' ? [`user:${ACCOUNT}`] : held]);
   const kept = ['audience:public', `user:${ACCOUNT}`];
@@ -836,3 +838,46 @@ test('a signed-in request cannot name a public query', async () => {
   const response = await handleRequest(request('publicBenchmark.page', {}));
   assert.equal(response.status, 400);
 });
+
+/** Pipeline lists have REST's signed-in audience; neither an anonymous nor a deactivated account can open them. */
+test('pipeline windows and counts require a current signed-in account without an admin-only key', async () => {
+  for (const [name, args] of [['datasetPipelines.definitions', {limit: 50}], ['datasetPipelines.runs', {limit: 25}],
+    ['datasetPipelines.definitionCount', {}], ['datasetPipelines.runCount', {}]] as const) {
+    assert.equal((await handleRequest(request(name, args, ''), unread)).status, 401, `${name} anonymous`);
+    assert.equal((await handleRequest(request(name, args), {secret: SECRET, held: async () => ({keys: [], role: ''})})).status, 401, `${name} deactivated`);
+    assert.equal((await handleRequest(request(name, args), {secret: SECRET, held: async () => ({keys: ['audience:public'], role: 'contributor'})})).status, 200, `${name} contributor`);
+    assert.equal((await handleRequest(request(name, args), {secret: SECRET, held: async () => ({keys: ['audience:evidence'], role: 'admin'})})).status, 200, `${name} admin`);
+  }
+});
+
+for (const [name, start, invalidCursors] of [
+  ['datasetPipelines.definitions', {catalogDatasetId: 'Alpha', manifestPath: 'dataset.toml', definitionId: taskId}, [
+    {catalogDatasetId: 'Alpha', manifestPath: 'dataset.toml'},
+    {catalogDatasetId: 'Alpha', manifestPath: 'dataset.toml', definitionId: 'not-a-uuid'},
+    {catalogDatasetId: 7, manifestPath: 'dataset.toml', definitionId: taskId},
+    {catalogDatasetId: 'Alpha', manifestPath: 7, definitionId: taskId},
+  ]],
+  ['datasetPipelines.runs', {createdAt: 1000, runId: taskId}, [
+    {createdAt: 1000}, {createdAt: 1000, runId: 'not-a-uuid'}, {createdAt: '1000', runId: taskId},
+  ]],
+] as const) {
+  /** Malformed window arguments must be refused before consulting the signed-in viewer's permissions. */
+  test(`${name} rejects malformed windows before permission lookup`, async () => {
+    let permissionReads = 0;
+    const access: Access = {secret: SECRET, held: /** Detect any permission lookup for malformed arguments. */ async () => {
+      permissionReads += 1;
+      throw new Error('malformed window reached permission lookup');
+    }};
+    const bad = [
+      {}, {limit: 0}, {limit: -1}, {limit: 1.5}, {limit: '25'}, {limit: 25, unexpected: true},
+      {limit: 25, start: null}, {limit: 25, start: {}}, {limit: 25, start: {...start, unexpected: true}},
+      ...invalidCursors.map(/** Supply each malformed cursor in an otherwise valid window. */ cursor => ({limit: 25, start: cursor})),
+    ];
+    for (const args of bad) {
+      const response = await handleRequest(request(name, args), access);
+      const label = `${name} ${JSON.stringify(args)}`;
+      assert.equal(permissionReads, 0, `${label} must not read permissions`);
+      assert.equal(response.status, 400, label);
+    }
+  });
+}

@@ -20,6 +20,16 @@ sources:
   - "services/api/src/ge_api/services/dataset_facets.py"
   - "services/api/src/ge_api/db/tables/benchmark_facets.py"
   - "services/api/src/ge_api/services/dataset_reads.py"
+  - "services/api/src/ge_api/db/tables/dataset_pipelines.py"
+  - "services/api/src/ge_api/routers/dataset_pipelines.py"
+  - "services/api/src/ge_api/services/dataset_pipelines.py"
+  - "services/zero/src/schema.ts"
+  - "services/zero/src/queries.ts"
+  - "services/zero/publication.json"
+  - "web/src/lib/zero-reads.tsx"
+  - "web/src/data/dataset-pipeline-hooks.ts"
+  - "web/src/data/dataset-pipeline-client.ts"
+  - "web/src/app/(app)/settings/dataset-imports.tsx"
   - "services/api/src/ge_api/services/leaderboard_model_groups.py"
   - "services/api/src/ge_api/routers/leaderboard_model_groups.py"
   - "web/src/components/leaderboard-model-groups.tsx"
@@ -100,6 +110,7 @@ verified:
 stale_after: "2027-08-29"
 related:
   - "okf/architectures/conversion-import-boundary.md"
+  - "okf/architectures/zero-display-sync.md"
   - "okf/datasets/benchmark-suites.md"
   - "okf/runbooks/controlled-taxonomy-rollout.md"
 depends_on:
@@ -140,6 +151,20 @@ covers:
   - "services/api/src/ge_api/services/dataset_leaderboard.py"
   - "services/api/src/ge_api/services/stored_dataset_rounds.py"
   - "services/api/src/ge_api/db/tables/stored_rounds.py"
+  - "services/api/src/ge_api/db/tables/dataset_pipelines.py"
+  - "services/api/src/ge_api/routers/dataset_pipelines.py"
+  - "services/api/src/ge_api/services/dataset_pipelines.py"
+  - "services/zero/src/schema.ts"
+  - "services/zero/src/queries.ts"
+  - "services/zero/publication.json"
+  - "web/src/data/dataset-pipeline-hooks.ts"
+  - "web/src/data/dataset-pipeline-client.ts"
+  - "web/src/lib/zero-reads.tsx"
+  - "web/src/app/(app)/settings/dataset-imports.tsx"
+  - "services/zero/tests/dataset-pipelines.test.ts"
+  - "services/api/tests/test_dataset_pipeline_ordering.py"
+  - "web/src/lib/zero-dataset-pipelines.test.tsx"
+  - "web/src/data/dataset-pipeline-zero.test.tsx"
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 ---
@@ -886,6 +911,19 @@ so the view omits the Run link. Unavailable saved task scopes return 409.
 Outside `local`, only the owner starts a dataset pipeline. Classification spends the owner's taxonomy OpenRouter key. `POST /dataset-pipelines/{id}/runs` returns 202 when accepted, 403 without owner-key spend, 404 for an unknown definition, 409 when blocked or a run is unfinished (naming the run), and 503 when workflow dispatch fails. The orchestrator also refuses a queued run whose requester is not the owner (`dataset_requester_not_owner`).
 
 A failed pipeline run records `error_code` and, when the failing activity's message says more than its code, `error_detail`; both appear in the run response and on the settings page (a full-admission refusal names the offending task there).
+
+Since 2026-12-02 (STA-219), Dataset imports reads the existing pipeline
+definitions and runs from Zero's published display fields; it adds no table or
+migration. The ordered pages retain the existing 50-definition and 25-run page
+sizes and exact totals. Definitions sort by `catalog_dataset_id`, `manifest_path`
+and `definition_id` ascending; runs sort by `created_at` descending then `run_id`
+ascending, matching REST including each unique-id tie-break. Signed-in reads keep
+the REST audience; the Settings page and mutations remain admin-only. Writes
+continue through REST, and REST supplies the existing page when Zero cannot
+answer. Committed writes reach open lists through replication. Mixed-case and
+Unicode name collation may differ between PostgreSQL and SQLite, and millisecond
+timestamps may collapse sub-millisecond ties; both differences are accepted. See
+[Zero Display Sync](../architectures/zero-display-sync.md#zero-display-sync-pilot).
 
 ## Custom benchmarks stay out of discovery (2026-09-30)
 

@@ -241,6 +241,54 @@
       ]
     },
     {
+      "table": "dataset_pipeline_definitions",
+      "columns": [
+        "active",
+        "adapter_name",
+        "adapter_version",
+        "blocked_reasons",
+        "catalog_dataset_id",
+        "catalog_digest",
+        "definition_id",
+        "family",
+        "manifest_path",
+        "mapping_digest",
+        "observed_at",
+        "readiness",
+        "source_id",
+        "source_revision",
+        "task_count"
+      ]
+    },
+    {
+      "table": "dataset_pipeline_runs",
+      "columns": [
+        "conversion_identity",
+        "created_at",
+        "dedup_ratio",
+        "definition_id",
+        "error_code",
+        "error_detail",
+        "failure_total",
+        "finished_at",
+        "force_add",
+        "logical_bytes",
+        "manifest_digest",
+        "publication_dataset_id",
+        "replay_verified",
+        "requested_by",
+        "run_id",
+        "stage",
+        "started_at",
+        "status",
+        "task_total",
+        "unique_bytes",
+        "upload_seconds",
+        "walk_seconds",
+        "workflow_id"
+      ]
+    },
+    {
       "table": "datasets",
       "columns": [
         "dataset_id",

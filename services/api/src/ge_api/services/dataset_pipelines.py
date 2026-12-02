@@ -200,6 +200,7 @@ async def replace_catalog_snapshot(
 async def list_definitions(
     session: AsyncSession, *, limit: int, offset: int
 ) -> tuple[list[DatasetPipelineDefinition], int]:
+    """List active definitions in stable order and return their total count."""
     where = DatasetPipelineDefinition.active.is_(True)
     total = await session.scalar(
         sa.select(sa.func.count()).select_from(DatasetPipelineDefinition).where(where)
@@ -211,6 +212,7 @@ async def list_definitions(
             .order_by(
                 DatasetPipelineDefinition.catalog_dataset_id,
                 DatasetPipelineDefinition.manifest_path,
+                DatasetPipelineDefinition.definition_id.asc(),
             )
             .limit(limit)
             .offset(offset)
