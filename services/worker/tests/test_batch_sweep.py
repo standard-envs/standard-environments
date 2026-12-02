@@ -148,7 +148,8 @@ async def test_reconcile_at_zero_interval_runs_local_recovery_and_skips_remote_s
     service.close_usage_attempts = AsyncMock(return_value=0)  # type: ignore[method-assign]
     service.relaunch_review_runners = AsyncMock(return_value=0)  # type: ignore[method-assign]
     activities = JobActivities(service, _Client(), TemporalSettings(), host_queue=None)
-    monkeypatch.setattr(activities, "reconcile_orphans", AsyncMock(return_value=0))
+    reconcile_orphans = AsyncMock(return_value=0)
+    monkeypatch.setattr(activities, "reconcile_orphans", reconcile_orphans)
     monkeypatch.setattr(activities, "wake_deleted_rows", AsyncMock(return_value=0))
     woken_ids: list[list[UUID]] = []
 
@@ -167,3 +168,6 @@ async def test_reconcile_at_zero_interval_runs_local_recovery_and_skips_remote_s
     publish.assert_not_awaited()
     service._maybe_reconcile_remote_lanes.assert_not_awaited()
     service.mark_batch_looks.assert_not_awaited()
+    reconcile_orphans.assert_awaited_once_with()
+    service.close_usage_attempts.assert_awaited_once_with()
+    service.relaunch_review_runners.assert_awaited_once_with()
