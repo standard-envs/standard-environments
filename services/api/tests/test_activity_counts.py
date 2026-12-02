@@ -75,10 +75,12 @@ async def test_maintain_activity_counts_folds_deltas_and_prunes_past_30d() -> No
 
     assert changed == 7
     assert session.scalar.await_count == 2
-    fold_sql = str(session.scalar.await_args_list[1].args[0].text)
+    fold_stmt = session.scalar.await_args_list[1].args[0]
+    fold_sql = str(fold_stmt.text)
     assert "DELETE FROM activity_in_flight_deltas" in fold_sql
     assert "ON CONFLICT (source_table, source, name, status)" in fold_sql
-    assert "'audience:owner'" in fold_sql
+    assert ":owner_key" in fold_sql
+    assert fold_stmt.compile().params["owner_key"] == "audience:owner"
 
     assert session.execute.await_count == 2
     zero_clean_stmt = session.execute.await_args_list[0].args[0]

@@ -22,6 +22,7 @@ from ge_api.db.tables import (
     Skill2EnvGeneration,
     TaskQaSession,
 )
+from ge_api.db.tables.activity import _OWNER_AUDIENCE_KEY
 from ge_core.ports.runner import RunStatus
 
 #: Widest rolling launch window kept in `activity_launch_buckets` (days).
@@ -40,14 +41,14 @@ upserted AS (
     INSERT INTO activity_in_flight_counts (
         source_table, source, name, status, count, owner_key
     )
-    SELECT source_table, source, name, status, delta, 'audience:owner'
+    SELECT source_table, source, name, status, delta, :owner_key
     FROM summed
     WHERE delta <> 0
     ON CONFLICT (source_table, source, name, status)
     DO UPDATE SET count = activity_in_flight_counts.count + EXCLUDED.count
 )
 SELECT COALESCE((SELECT count(*) FROM taken), 0)::integer
-""")
+""").bindparams(owner_key=_OWNER_AUDIENCE_KEY)
 
 _ACTIVE_JOBS = (RunStatus.PENDING, RunStatus.RUNNING)
 #: A mapped column or a SQL expression; a source row may name either.

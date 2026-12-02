@@ -410,10 +410,10 @@ async def test_reconcile_steps_order_and_failure_isolation(
         "campaigns",
         "orphans",
         "usage_close",
+        "activity_counts",
         "remote_lanes",
         "review_runners",
         "human_reviews",
-        "activity_counts",
     ]
     counts = {
         "orphans": 4,

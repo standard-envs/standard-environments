@@ -97,6 +97,7 @@ def housekeeping(
             "Re-sends revoke and delete wakes, wakes syncs, seals missed reviews and "
             "builds, wakes local exits and held heads, repairs missed campaign cells "
             "and comparisons, releases orphaned workflows, closes open usage attempts, "
+            "folds Activity count deltas and prunes launch buckets, "
             "relaunches lost review runners, and catches lost end events.",
         ),
     ]
