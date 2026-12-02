@@ -35,6 +35,8 @@ export function useDatasetPipelineDefinitions(
     queryKey,
     queryFn: ({ signal }) => fetchDatasetPipelineDefinitions(page, signal),
     enabled: fallback,
+    // Zero can advance while this query is disabled, so a returning fallback must re-read REST.
+    staleTime: 0,
   });
   return pipelinePageAnswer(query, zero);
 }
@@ -53,6 +55,7 @@ export function useDatasetPipelineRuns(
     queryKey,
     queryFn: ({ signal }) => fetchDatasetPipelineRuns(page, signal),
     enabled: fallback,
+    staleTime: 0,
   });
   return pipelinePageAnswer(query, zero);
 }
