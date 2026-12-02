@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-241-publish-hook-note"
+  at: "2026-12-02T21:40:13.890842Z"
+  kind: reread
+  status: pass
+  method: "Read four passages of the note in full against the code: Publishing and rounds (the publish steps: gh auth status, core.hooksPath from the target row, gate_setup, push) against execute/finish.py publish; Who holds what and the sign-in paragraph against step/session_login.py login_files and step/opening.py github_login and execute/fixer.py's shell env; the 'No hook runs in the step' bullet against step/git.py NO_HOOKS; the gate bullet against targets/general-environments.toml. All four match. Not re-read: the other sections, the diagram, and everything about triage, intake, Slack and the grader."
+  details: "No passage of the note changed. The PR adds a 4-line note at finish.py's core.hooksPath line saying the branch's own pre-push hook gives the role no reach beyond its shell's gh login in HOME (STA-241)."

@@ -157,9 +157,10 @@ def publish(
         return _write(out, Outcome(state="needs_you", branch=branch, note=NO_SIGN_IN))
     commit_all(repo, title)
     log.parent.mkdir(parents=True, exist_ok=True)
-    # Reviewed 2026-11-11: no path guard. The principal removed protected_paths; GitHub refuses a workflow
-    # edit without the token's `workflow` scope, nobody but the principal merges, and the setup reruns
-    # safely on each publish (start-test-postgres is idempotent, and each run rewrites push.log).
+    # Reviewed 2026-11-11: no path guard. The principal removed protected_paths; GitHub refuses a workflow edit
+    # without the token's `workflow` scope, nobody but the principal merges, and the setup reruns safely on each
+    # publish (start-test-postgres is idempotent, and each run rewrites push.log). Review finding shown invalid
+    # (PR 3185, STA-241): the role's shell already reads HOME's `gh` login, so the branch's hook adds no reach.
     if target.pre_push_hook:
         git(repo, "config", "core.hooksPath", str(Path(target.pre_push_hook).parent))
         for command in target.gate_setup:
