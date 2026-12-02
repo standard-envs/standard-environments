@@ -690,3 +690,62 @@ it("evicts idle summary scope state on disable and recovers cleanly when re-enab
     expect(hook.result.current.data).toBe(true);
   });
 });
+
+it("keeps shared scope subscription alive for a remaining observer when another observer unmounts", /** Verify unmounting one of two same-scope observers preserves the scope so the remaining observer receives later post-Zero settlement. */ async () => {
+  const benchmarkId = "5d0c1e2f-0000-4000-8000-00000000c0de";
+  const fetchSummary = vi
+    .spyOn(customBenchmarksApi, "fetchBehindForksSummary")
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce(false);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 30_000 } },
+  });
+  /** Provide shared query cache wrapper for partial-unmount observer test. */
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  }
+
+  // Step 1: Both observers share initial REST cache and then receive Zero false.
+  zeroBenchmarkMock.value = undefined;
+  const first = renderHook(
+    /** Render first `useBehindForksSummary` observer to be unmounted early. */
+    () => {
+      const q = useBehindForksSummary("owner-1", benchmarkId, true);
+      return { data: q.data, isPending: q.isPending };
+    },
+    { wrapper: Wrapper },
+  );
+  const second = renderHook(
+    /** Render second `useBehindForksSummary` observer that stays mounted. */
+    () => {
+      const q = useBehindForksSummary("owner-1", benchmarkId, true);
+      return { data: q.data, isPending: q.isPending };
+    },
+    { wrapper: Wrapper },
+  );
+  await waitFor(/** Wait for initial shared REST fill on both observers. */ () => {
+    expect(first.result.current.data).toBe(true);
+    expect(second.result.current.data).toBe(true);
+  });
+
+  zeroBenchmarkMock.value = zeroCustomBenchmark({
+    benchmarkId,
+    ownerId: "owner-1",
+    behindForks: { ownerId: "owner-1", hasUpdates: false },
+  });
+  first.rerender();
+  second.rerender();
+  expect(second.result.current.data).toBe(false);
+
+  // Step 2: Unmount the first observer while idle (inFlightOrders empty); second observer must remain subscribed.
+  first.unmount();
+
+  // Step 3: Revoke Zero and verify the remaining observer receives the post-Zero settlement.
+  zeroBenchmarkMock.value = { zeroReadRevokedAt: Date.now() };
+  second.rerender();
+  await waitFor(/** Wait for remaining observer to settle from post-Zero REST read. */ () => {
+    expect(fetchSummary).toHaveBeenCalledTimes(2);
+    expect(second.result.current.isPending).toBe(false);
+    expect(second.result.current.data).toBe(false);
+  });
+});
