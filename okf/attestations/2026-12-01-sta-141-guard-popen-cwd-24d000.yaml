@@ -40,3 +40,10 @@
   status: pass
   method: "read-against-code"
   details: "Re-read the credentials-guard paragraph against testing.py after CredentialGuard._in_a_folder: a name in another case is refused only when _same_file says the volume opens it as the guarded folder; added that posix_spawn and posix_spawnp share one audit event, so a bare security is looked up in the working folder and on PATH."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/sta-141-guard-popen-cwd"
+  at: "2026-12-02T01:00:01.527504Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Re-read the credentials-guard paragraph against testing.py after _links_a_file took the path as named instead of its abspath; the paragraph now says the hard-link check uses the path as the kernel opens it, so a link/.. route is refused."

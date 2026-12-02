@@ -1452,7 +1452,7 @@ class CredentialGuard:
             # the kernel resolves from the link's target, not the link's own folder.
             paths = (reached, os.path.realpath(named))
             under = any(self._in_a_folder(path) for path in paths)
-            if not under and not self._links_a_file(reached):
+            if not under and not self._links_a_file(named):
                 return
         elif event in _SPAWNS and self.security is not None:
             # Review (STA-141), shown invalid: a shell or `os.system` runs `security`

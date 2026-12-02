@@ -192,6 +192,32 @@ def test_a_hard_link_to_a_guarded_credentials_file_is_refused(
     assert credential_guard.take() == [str(elsewhere / "copy.json")]
 
 
+def test_a_hard_link_reached_up_from_a_symlink_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credential_guard: CredentialGuard
+) -> None:
+    """`link/../copy.json` opens a hard link beside the link's target, which `abspath`
+    would miss, so the hard-link check stats the path as the test names it."""
+    guarded = tmp_path / "home" / ".claude"
+    guarded.mkdir(parents=True)
+    real = guarded / ".credentials.json"
+    real.write_text(SIGN_IN)
+    copies = tmp_path / "copies"
+    (copies / "subdir").mkdir(parents=True)
+    os.link(real, copies / "copy.json")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "link").symlink_to(copies / "subdir")
+    monkeypatch.setattr(credential_files, "CLAUDE_CREDENTIALS_FILE", real)
+    built = testing._credential_guard()
+    monkeypatch.setattr(credential_guard, "dirs", built.dirs)
+    monkeypatch.setattr(credential_guard, "files", built.files)
+
+    with pytest.raises(RealCredentialRead):
+        (outside / "link" / ".." / "copy.json").read_text()
+
+    assert credential_guard.take() == [str(outside / "copy.json")]
+
+
 def test_a_guarded_folder_named_in_another_case_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credential_guard: CredentialGuard
 ) -> None:
