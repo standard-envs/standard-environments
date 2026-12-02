@@ -57,6 +57,7 @@ class FakeGh:
         self.threads_more = False
         self.checks_more = False
         self.gate_fail = ""
+        self.gate_errors = False
 
     def __call__(self, repo, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
         """Record the call and answer it the way `gh` prints."""
@@ -81,7 +82,12 @@ class FakeGh:
         if args[:2] == ("api", "graphql"):
             if self.gate_fail:
                 return subprocess.CompletedProcess(args, 1, "", self.gate_fail)
-            return subprocess.CompletedProcess(args, 0, self._gate_json(), "")
+            body = self._gate_json()
+            if self.gate_errors:
+                payload = json.loads(body)
+                payload["errors"] = [{"message": "partial"}]
+                body = json.dumps(payload)
+            return subprocess.CompletedProcess(args, 0, body, "")
         return subprocess.CompletedProcess(args, 0, f"Creating pull request\n{URL}\n", "")
 
     def _gate_json(self) -> str:
@@ -501,6 +507,16 @@ def test_the_review_state_read_names_this_pull_request(run_dir, gh):
     query = next(arg for arg in args if arg.startswith("query="))
     assert "state" in query and "reviewThreads" in query and "statusCheckRollup" in query and "oid" in query
     assert "number=7" in args
+
+
+def test_a_graphql_error_beside_a_clean_pull_request_is_needs_you(run_dir, gh):
+    """A clean-looking page that also carries GraphQL errors is a failed read."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    gh.gate_errors = True
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    done = report(run_dir / "out", state="ready", rounds=1, note="")
+    assert done.state == "needs_you" and "could not be read" in done.note
 
 
 def test_a_failed_review_state_read_is_needs_you(run_dir, gh):
