@@ -142,6 +142,7 @@ class UserCredential(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: Stored display answer; NULL means the worker must repair an older write.
     display_health: Mapped[str | None] = mapped_column(sa.Text)
+    #: STA-223 reads these fields for Vault. REST still evaluates current health.
     display_unusable_reason: Mapped[str | None] = mapped_column(sa.Text)
     #: The next display transition, or an immediate repair requested by the trigger.
     display_next_at: Mapped[datetime | None] = mapped_column(Timestamp)

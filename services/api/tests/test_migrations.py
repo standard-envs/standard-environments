@@ -26,6 +26,7 @@ from datetime import UTC, datetime, timedelta
 from queue import Queue
 from uuid import uuid4
 
+import psycopg
 import pytest
 import sqlalchemy as sa
 from alembic import command
@@ -7036,3 +7037,65 @@ def test_stored_dataset_rounds_round_trip(database_url: str) -> None:
             assert_built()
         finally:
             engine.dispose()
+
+
+def test_credential_display_trigger_repairs_legacy_writes(
+    migrated_database: str,
+) -> None:
+    """Exercise stored fields and commit-only notifications in migrated PostgreSQL."""
+    url = sa.make_url(migrated_database).set(drivername="postgresql")
+    assert url.database and url.database.startswith("ge_test")
+    dsn = url.render_as_string(hide_password=False)
+    user_id, credential_id, generation = str(uuid4()), uuid4(), uuid4()
+    with (
+        psycopg.connect(dsn, autocommit=True) as listener,
+        psycopg.connect(dsn, autocommit=True) as writer,
+    ):
+
+        def woke() -> bool:
+            """Read the credential deadline wake from the local test listener."""
+            return any(
+                notice.payload == "queue:credential-display"
+                for notice in listener.notifies(timeout=0.05)
+            )
+
+        writer.execute(
+            "INSERT INTO users (user_id, role) VALUES (%s, 'contributor')", (user_id,)
+        )
+        try:
+            listener.execute("LISTEN ge_live_changes")
+            with writer.transaction():
+                inserted = writer.execute(
+                    "INSERT INTO user_credentials (credential_id, user_id, provider,"
+                    " kind, label, secret_ref, fingerprint, hint)"
+                    " VALUES (%s, %s, 'openai', 'api_key', 'old', %s, 'fp', 'hint')"
+                    " RETURNING display_health, display_next_at <= clock_timestamp()",
+                    (credential_id, user_id, f"synthetic:{credential_id}"),
+                ).fetchone()
+                assert inserted == (None, True)
+                assert not woke()
+            assert woke()
+
+            synchronized = writer.execute(
+                "UPDATE user_credentials SET label = 'new', display_health = 'valid',"
+                " display_unusable_reason = NULL,"
+                " display_next_at = now() + interval '1d',"
+                " display_generation = %s WHERE credential_id = %s"
+                " RETURNING display_health, display_next_at > clock_timestamp()",
+                (generation, credential_id),
+            ).fetchone()
+            assert synchronized == ("valid", True)
+            assert woke()
+
+            with writer.transaction():
+                legacy = writer.execute(
+                    "UPDATE user_credentials SET revoked_at = now()"
+                    " WHERE credential_id = %s RETURNING display_health,"
+                    " display_unusable_reason, display_next_at <= clock_timestamp()",
+                    (credential_id,),
+                ).fetchone()
+                assert legacy == (None, None, True)
+                assert not woke()
+            assert woke()
+        finally:
+            writer.execute("DELETE FROM users WHERE user_id = %s", (user_id,))

@@ -238,9 +238,97 @@ async def test_rename_recomputes_health_and_next_transition(
 
 
 @pytest.mark.anyio
+async def test_registration_projects_display_before_owning_flush(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A new row reaches its flush with health and the next boundary stored."""
+    from ge_api.services import credentials as service
+
+    expiry = datetime.now(UTC) + timedelta(days=3)
+    session = AsyncMock(spec=AsyncSession)
+    session.add = MagicMock()
+
+    async def check_flush() -> None:
+        """Assert projection fields exist at the writer's flush boundary."""
+        row = session.add.call_args.args[0]
+        assert row.display_health == "valid"
+        assert row.display_unusable_reason is None
+        assert row.display_next_at == expiry - timedelta(days=1)
+        assert isinstance(row.display_generation, UUID)
+
+    session.flush.side_effect = check_flush
+    store = AsyncMock()
+    store.put.return_value = "secret:registered"
+    monkeypatch.setattr(service, "lock_secret_registry", AsyncMock())
+    monkeypatch.setattr(
+        service, "reject_duplicate_credential", AsyncMock(return_value="fingerprint")
+    )
+    monkeypatch.setattr(service, "_reject_taken_name", AsyncMock())
+    monkeypatch.setattr(service, "_store_or_request_listings", AsyncMock())
+
+    row = await service.register_credential(
+        session,
+        store,
+        user_id="owner",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        secret="synthetic-key",
+        salt="test-salt",
+        label="OpenAI key",
+        expires_at=expiry,
+    )
+
+    assert row is session.add.call_args.args[0]
+    session.flush.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_explicit_revoke_projects_revoked_before_owning_flush(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Explicit revocation writes its projection with the revocation flush."""
+    from ge_api.services import credentials as service
+
+    row = credential_row()
+    old_generation = row.display_generation
+    session = AsyncMock(spec=AsyncSession)
+    session.get.return_value = row
+    session.scalar.return_value = row
+    session.scalars.return_value = []
+    session.sync_session = MagicMock()
+
+    async def check_flush() -> None:
+        """Assert revocation and display fields are ready at the owning flush."""
+        assert row.revoked_at is not None
+        assert row.display_health == "revoked"
+        assert row.display_unusable_reason is not None
+        assert row.display_unusable_reason.startswith(
+            "credential 'OpenAI key' was revoked"
+        )
+        assert row.display_next_at is None
+        assert row.display_generation != old_generation
+
+    session.flush.side_effect = check_flush
+    monkeypatch.setattr(service, "lock_credential_admission_scope", AsyncMock())
+    monkeypatch.setattr(service, "lock_secret_registry", AsyncMock())
+    monkeypatch.setattr(service, "mark_access_looks", AsyncMock())
+    monkeypatch.setattr(service, "forget_sign_in", AsyncMock())
+    monkeypatch.setattr(service, "wake_dispatcher_on_commit", MagicMock())
+    monkeypatch.setattr(service, "request_gateway_cleanup", MagicMock())
+
+    revoked = await service.revoke_credential(
+        session, credential_id=row.credential_id, user_id="owner"
+    )
+
+    assert revoked is row
+    session.flush.assert_awaited_once()
+
+
+@pytest.mark.anyio
 async def test_reimport_backfills_expiry_and_display_in_the_same_write(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A matching import backfills expiry and its display transition together."""
     from ge_api.services import credential_import as importer
     from ge_api.services.credentials import CredentialConflict
 

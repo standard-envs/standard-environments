@@ -6141,6 +6141,9 @@ async def test_refresh_rotates_the_vault_copy_and_its_expiry(
 
     assert refreshed.secret_ref != old_ref
     assert refreshed.expires_at == datetime.fromtimestamp(later, UTC)
+    assert refreshed.display_health == "valid"
+    assert refreshed.display_unusable_reason is None
+    assert refreshed.display_next_at == datetime.fromtimestamp(later - 86_400, UTC)
     rotated = json.loads(await secret_store.get(refreshed.secret_ref))
     assert rotated["tokens"]["refresh_token"] == "rt-new"
     assert rotated["tokens"]["account_id"] == "acct-1"
@@ -7119,6 +7122,9 @@ async def test_replacing_a_non_refreshable_secret_clears_its_expiry(
     )
 
     assert credential.expires_at is None
+    assert credential.display_health == "unknown"
+    assert credential.display_unusable_reason is None
+    assert credential.display_next_at is None
 
 
 async def test_a_replaced_secret_stays_readable_until_collection(

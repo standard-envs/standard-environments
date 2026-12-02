@@ -6,10 +6,12 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.orm.evaluator import _EvaluatorCompiler
 
 from ge_api.db.tables import UserCredential
 from ge_api.services import credential_display_deadlines as displays
 from ge_api.services.worker_wakes import WorkerWakes
+from ge_core.credentials import oauth_refresh
 from ge_core.models.credential import CredentialKind, CredentialProvider
 
 EXPIRY = datetime(2026, 12, 4, tzinfo=UTC)
@@ -32,6 +34,7 @@ def dated_key() -> UserCredential:
 
 @pytest.mark.anyio
 async def test_dated_key_warns_then_expires_without_a_read() -> None:
+    """Persist warning and expiry transitions without a credential read request."""
     credential = dated_key()
     session = AsyncMock()
     session.scalars.return_value = [credential.credential_id]
@@ -64,6 +67,7 @@ async def test_dated_key_warns_then_expires_without_a_read() -> None:
 async def test_recovery_uses_current_health_after_both_deadlines(
     provider: CredentialProvider, kind: CredentialKind, expected_health: str
 ) -> None:
+    """Recover missed boundaries using the current refresh support registry."""
     credential = dated_key()
     credential.provider, credential.kind = provider, kind
     # A migration or an older writer queues a row with no stored display.
@@ -86,6 +90,7 @@ async def test_recovery_uses_current_health_after_both_deadlines(
 
 @pytest.mark.anyio
 async def test_revoked_key_repairs_its_reason_without_scheduling_expiry() -> None:
+    """Keep revocation authoritative and clear any later expiry deadline."""
     credential = dated_key()
     credential.revoked_at = WARNING
     session = AsyncMock()
@@ -104,6 +109,7 @@ async def test_revoked_key_repairs_its_reason_without_scheduling_expiry() -> Non
 
 @pytest.mark.anyio
 async def test_moved_deadline_is_rechecked_under_the_row_lock() -> None:
+    """Skip a row whose deadline changed before its lock was acquired."""
     session = AsyncMock()
     session.scalars.return_value = [uuid4()]
     # The replacement moved the deadline after the first query found the ID.
@@ -121,6 +127,7 @@ async def test_moved_deadline_is_rechecked_under_the_row_lock() -> None:
 async def test_worker_reopens_storage_on_notice_and_waits_without_idle_reads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Open storage only after a reconnect, committed notice or actual deadline."""
     credential = dated_key()
     session = AsyncMock()
     # Each new pass uses the next committed snapshot. Only the second pass
@@ -137,6 +144,7 @@ async def test_worker_reopens_storage_on_notice_and_waits_without_idle_reads(
     scheduled: list[float | None] = []
 
     async def wait(changed: asyncio.Event, _stop: asyncio.Event, delay: float | None):
+        """Drive reconnect and notice events without sleeping or idle reads."""
         scheduled.append(delay)
         if len(scheduled) == 1:
             # Start with a disconnected listener. Wait for a real resubscription.
@@ -157,7 +165,7 @@ async def test_worker_reopens_storage_on_notice_and_waits_without_idle_reads(
     monkeypatch.setattr(displays, "worker_wakes", wakes)
     monkeypatch.setattr(displays, "wait_for_change", wait)
 
-    await displays.credential_display_deadlines(lambda: session, stop)
+    await displays.credential_display_deadlines(Mock(return_value=session), stop)
 
     assert scheduled == [None, 60.0, 86400.0, None]
     statement = session.scalar.await_args.args[0]
@@ -170,6 +178,7 @@ async def test_worker_reopens_storage_on_notice_and_waits_without_idle_reads(
 async def test_worker_start_repairs_health_after_support_registry_changes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Repair support changes once at startup before returning to due rows."""
     credential = dated_key()
     credential.expires_at = None
     credential.display_health = "unsupported"
@@ -185,6 +194,7 @@ async def test_worker_start_repairs_health_after_support_registry_changes(
         )
 
     async def row_or_deadline(statement):
+        """Return the locked row and no subsequent scheduled deadline."""
         return credential if "FOR UPDATE" in str(statement) else None
 
     session = AsyncMock()
@@ -199,6 +209,7 @@ async def test_worker_start_repairs_health_after_support_registry_changes(
     waits = 0
 
     async def wait(changed: asyncio.Event, _stop: asyncio.Event, delay: float | None):
+        """Send one committed notice and then stop the deadline-free worker."""
         nonlocal waits
         assert delay is None
         waits += 1
@@ -210,9 +221,87 @@ async def test_worker_start_repairs_health_after_support_registry_changes(
 
     monkeypatch.setattr(displays, "wait_for_change", wait)
 
-    await displays.credential_display_deadlines(lambda: session, stop)
+    await displays.credential_display_deadlines(Mock(return_value=session), stop)
 
     assert credential.display_health == "unknown"
     assert credential.display_unusable_reason is None
     assert credential.display_next_at is None
     session.commit.assert_awaited_once()
+
+
+@pytest.mark.parametrize("refresh_before", [False, True])
+@pytest.mark.parametrize("refresh_after", [False, True])
+@pytest.mark.parametrize("expired", [False, True])
+@pytest.mark.anyio
+async def test_start_reconciles_refresh_registry_health_and_deadlines(
+    monkeypatch: pytest.MonkeyPatch,
+    refresh_before: bool,
+    refresh_after: bool,
+    expired: bool,
+) -> None:
+    """Repair refresh changes once, including future expiry scheduling."""
+    pair = (CredentialProvider.OPENAI, CredentialKind.OAUTH_SUBSCRIPTION)
+    refresh_row = oauth_refresh.SUBSCRIPTION_REFRESH[pair]
+    monkeypatch.setattr(
+        oauth_refresh,
+        "SUBSCRIPTION_REFRESH",
+        {pair: refresh_row} if refresh_before else {},
+    )
+    credential = dated_key()
+    credential.kind = pair[1]
+    now = EXPIRY + timedelta(seconds=1) if expired else WARNING
+    displays.store_credential_display(credential, now=now)
+    monkeypatch.setattr(
+        oauth_refresh,
+        "SUBSCRIPTION_REFRESH",
+        {pair: refresh_row} if refresh_after else {},
+    )
+    session = AsyncMock()
+    session.__aenter__.return_value = session
+    session.execute.return_value = Mock(scalar_one=Mock(return_value=now))
+
+    async def matching_ids(statement):
+        """Evaluate the real selection predicate against the detached row."""
+        matches = _EvaluatorCompiler(UserCredential).process(statement.whereclause)
+        return [credential.credential_id] if matches(credential) else []
+
+    async def row_or_deadline(statement):
+        """Recheck the real lock predicate or return the stored deadline wait."""
+        if "FOR UPDATE" in str(statement):
+            matches = _EvaluatorCompiler(UserCredential).process(statement.whereclause)
+            return credential if matches(credential) else None
+        deadline = credential.display_next_at
+        return None if deadline is None else (deadline - now).total_seconds()
+
+    session.scalars.side_effect = matching_ids
+    session.scalar.side_effect = row_or_deadline
+    wakes = WorkerWakes()
+    wakes.resync()
+    monkeypatch.setattr(displays, "worker_wakes", wakes)
+    stop = asyncio.Event()
+    scheduled = []
+
+    async def wait(changed: asyncio.Event, _stop: asyncio.Event, delay: float | None):
+        """Wake once without changing state, then end the worker."""
+        scheduled.append(delay)
+        if len(scheduled) == 1:
+            wakes.receive(None, 0, "ge_live_changes", "queue:credential-display")
+        else:
+            stop.set()
+
+    monkeypatch.setattr(displays, "wait_for_change", wait)
+
+    await displays.credential_display_deadlines(Mock(return_value=session), stop)
+
+    assert credential.display_health == (
+        "expired" if expired and not refresh_after else "expiring_soon"
+    )
+    assert (credential.display_unusable_reason is not None) == (
+        expired and not refresh_after
+    )
+    expected_deadline = None if expired or refresh_after else EXPIRY
+    assert credential.display_next_at == expected_deadline
+    expected_delay = None if expected_deadline is None else 86400.0
+    assert scheduled == [expected_delay, expected_delay]
+    assert session.commit.await_count == int(refresh_before != refresh_after)
+    assert session.__aenter__.await_count == 2

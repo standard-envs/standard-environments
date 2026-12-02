@@ -19,6 +19,7 @@ from ge_api.services.ask_consumer import (
 )
 from ge_api.services.credentials import store_credential_display
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
+from ge_core.credentials import oauth_refresh
 from ge_core.models.credential import (
     CredentialHealth,
     CredentialProvider,
@@ -31,21 +32,36 @@ CREDENTIAL_DISPLAY_SUBJECT = "queue:credential-display"
 
 
 def _support_changed(now: datetime) -> sa.ColumnElement[bool]:
-    """Find stored answers that disagree with the running support registry."""
-    supported = sa.tuple_(UserCredential.provider, UserCredential.kind).in_(
+    """Find stored answers that disagree with provider and refresh registries."""
+    pair = sa.tuple_(UserCredential.provider, UserCredential.kind)
+    supported = pair.in_(
         [
             (provider, kind)
             for provider in CredentialProvider
             for kind in usable_kinds_for(provider)
         ]
     )
+    refreshable = pair.in_(list(oauth_refresh.SUBSCRIPTION_REFRESH))
     was_supported = UserCredential.display_health != CredentialHealth.UNSUPPORTED
-    # Revocation and expiry take precedence over support in health_of.
+    expires_at = UserCredential.expires_at
+    warning = UserCredential.display_health == CredentialHealth.EXPIRING_SOON
+    # Revocation and expiry take precedence over provider support in health_of.
     return sa.and_(
         UserCredential.display_health.is_not(None),
         UserCredential.revoked_at.is_(None),
-        sa.or_(UserCredential.expires_at.is_(None), UserCredential.expires_at > now),
-        was_supported != supported,
+        sa.or_(
+            sa.and_(
+                sa.or_(expires_at.is_(None), expires_at > now),
+                was_supported != supported,
+            ),
+            sa.and_(expires_at <= now, warning != refreshable),
+            sa.and_(
+                expires_at > now,
+                supported,
+                warning,
+                UserCredential.display_next_at.is_(None) != refreshable,
+            ),
+        ),
     )
 
 
@@ -62,8 +78,8 @@ async def advance_credential_displays(
         .order_by(UserCredential.display_next_at, UserCredential.credential_id)
     )
     for credential_id in credential_ids:
-        # Recheck under the lock. A replacement or revoke may have moved the
-        # deadline since the ID read, or another deployment may have repaired it.
+        # Recheck under the lock: an edit can move the deadline or another
+        # deployment can repair the row after the ID read.
         credential = await session.scalar(
             sa.select(UserCredential)
             .where(UserCredential.credential_id == credential_id, due)
@@ -77,6 +93,8 @@ async def advance_credential_displays(
                 )
             )
             .execution_options(populate_existing=True)
+            # Lock one row per commit: CLI imports lock rows in caller order,
+            # so a deadline-ordered lock batch could deadlock against an import.
             .with_for_update()
         )
         if credential is not None:

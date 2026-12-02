@@ -1119,6 +1119,42 @@ async def test_run_list_rows_consumer_exit_stops_worker(lifecycle, monkeypatch):
         await asyncio.wait_for(main.run(), 2)
 
 
+async def test_shutdown_cancels_blocked_credential_deadline_consumer(
+    lifecycle, monkeypatch
+):
+    """SIGTERM reaps credential work blocked on a row lock before closing resources."""
+    started = asyncio.Event()
+    consumer_task = None
+
+    async def consume(_factory, _stop):
+        """Hold a deadline transaction until shutdown cancels its lock wait."""
+        nonlocal consumer_task
+        consumer_task = asyncio.current_task()
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            lifecycle.events.append("credential consumer stopped")
+
+    monkeypatch.setattr(
+        "ge_api.services.credential_display_deadlines.credential_display_deadlines",
+        consume,
+    )
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(started.wait(), 0.5)
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 0.5)
+        assert consumer_task is not None and consumer_task.cancelled()
+        assert lifecycle.events.index("credential consumer stopped") < (
+            lifecycle.events.index("engine disposed")
+        )
+    finally:
+        if not running.done():
+            running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
 @pytest.mark.parametrize(("scope", "starts"), [("control", True), ("shared", False)])
 @pytest.mark.parametrize(
     "consumer_path",

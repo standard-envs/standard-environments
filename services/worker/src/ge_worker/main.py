@@ -852,6 +852,8 @@ async def serve(settings: WorkerSettings) -> None:
                         raise WorkerFailFast(f"{name} consumer stopped unexpectedly")
             finally:
                 stop.set()
+                if credential_displays is not None:
+                    credential_displays.cancel()
                 await listener.close()
                 for label, pass_task in (
                     ("score projection of queued changes", score_leftovers),

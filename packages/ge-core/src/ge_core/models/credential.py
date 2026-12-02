@@ -304,18 +304,8 @@ EXPIRY_WARNING_WINDOW = timedelta(hours=24)
 
 
 class CredentialHealth(StrEnum):
-    """Whether this credential will work right now, and if not, why not.
-
-    Launch and retry evaluate this rule against current credential metadata
-    and the clock. The vault can project the same answer for display, along
-    with the next time the display should change.
-
-    `unknown` is a real state and is deliberately not merged into `valid`. What
-    we store is an OAuth token with an expiry the *provider* controls; when we
-    have no `expires_at` -- a raw API key, or an OAuth bundle whose expiry we
-    could not read -- the honest answer is that we have not checked, not that
-    it is fine. It is still offered for runs, because refusing every credential
-    we cannot date would refuse every API key.
+    """Current credential health and the reason a credential cannot run.
+    Launch, retry and the vault display use the same health rule.
     """
 
     VALID = "valid"
@@ -325,7 +315,7 @@ class CredentialHealth(StrEnum):
     #: No verified env mapping for this provider/kind pair (SPEC 5.3c owes the
     #: per-provider licensing research; Gemini is the live case).
     UNSUPPORTED = "unsupported"
-    #: No expiry recorded and no live verification performed.
+    #: With no expiry, health is unverified. API keys can still run.
     UNKNOWN = "unknown"
 
 
