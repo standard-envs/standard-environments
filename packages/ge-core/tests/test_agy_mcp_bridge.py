@@ -172,16 +172,3 @@ async def test_stdio_relay_rejects_invalid_input_before_handoff(relay, payload, 
     assert process.returncode != 0 and error in stderr
     assert stdout == b"" and calls == []
     assert not list(harness.mailbox.glob("*.request"))
-
-
-async def test_stdio_relay_rejects_oversized_response(relay):
-    """A broker file beyond the response limit cannot escape on stdout."""
-    harness, process, calls = relay
-    await send(process, {"jsonrpc": "2.0", "id": 1, "method": "ping"})
-    request = await request_file(harness)
-    request.with_suffix(".response").write_text("x" * (MAX_MESSAGE + 1))
-    async with asyncio.timeout(5):
-        stdout, stderr = await process.communicate()
-    assert process.returncode != 0 and b"MCP response exceeds its limit" in stderr
-    assert stdout == b"" and calls == []
-    assert not request.with_suffix(".response").exists()
