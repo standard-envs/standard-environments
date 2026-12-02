@@ -958,7 +958,7 @@ async def _receipt_replay_outcome(
     if not protected:
         return None
     existing_job = await session.get(Job, job_id, populate_existing=True)
-    if existing_job is None:
+    if existing_job is None or not existing_job.has_ingested_result:
         return None
     stored_job_payload = existing_job.harbor_payload
     stored_job_hmac = (
@@ -1392,6 +1392,7 @@ async def ingest_job_result(
                 Job.cost_usd,
                 Job.cost_measurement_source,
                 Job.judge_cost_usd,
+                Job.has_ingested_result.label("has_ingested_result"),
                 Job.harbor_payload["stats"]["cost_usd"].label("reported_cost"),
                 Job.harbor_payload[GATEWAY_USAGE_KEY]["spend_usd"].label(
                     "gateway_cost"
@@ -1407,13 +1408,18 @@ async def ingest_job_result(
         if previous_job
         else None
     )
-    previous_gateway_cost = (
-        atif_number({"cost": previous_job.gateway_cost}, "cost")
-        if previous_job
-        else None
-    )
     previous_source = previous_job.cost_measurement_source if previous_job else None
+    previous_gateway_cost = None
+    if previous_job is not None:
+        previous_gateway_cost = (
+            previous_cost
+            if previous_source is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+            or not previous_job.has_ingested_result
+            else atif_number({"cost": previous_job.gateway_cost}, "cost")
+        )
     reported_cost = atif_number(values, "cost_usd")
+    # Review note: positive Harbor cost can be real even after a metered zero.
+    # Retained projection checks for copied estimates using trial evidence.
     if (
         previous_cost is not None
         and previous_cost > 0
@@ -3446,6 +3452,46 @@ def _judge_cost_values(
     if usage is None or usage.requests == 0:
         return {}
     return {"judge_cost_usd": max(usage.spend_usd, previous or 0.0)}
+
+
+async def record_job_spend_without_result(
+    session: AsyncSession,
+    job_id: UUID,
+    gateway_usage: GatewayUsage | None,
+    judge_usage: GatewayUsage | None,
+) -> bool:
+    """Retain known costs for a missing result and report whether an upsert ran."""
+    costs = _judge_cost_values(judge_usage)
+    if gateway_usage is not None and gateway_usage.requests > 0:
+        costs["cost_usd"] = gateway_usage.spend_usd
+    if not costs:
+        return False
+    source = (
+        {"cost_measurement_source": CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT}
+        if "cost_usd" in costs
+        else {}
+    )
+    statement = pg_insert(Job).values(
+        job_id=job_id, harbor_payload=Job.spend_only_payload(), **costs, **source
+    )
+    updates: dict[str, Any] = {
+        column: sa.func.greatest(Job.__table__.c[column], statement.excluded[column])
+        for column in costs
+    }
+    if source:
+        updates["cost_measurement_source"] = sa.case(
+            (
+                sa.or_(
+                    Job.cost_usd.is_(None), statement.excluded.cost_usd >= Job.cost_usd
+                ),
+                statement.excluded.cost_measurement_source,
+            ),
+            else_=Job.cost_measurement_source,
+        )
+    await session.execute(
+        statement.on_conflict_do_update(index_elements=[Job.job_id], set_=updates)
+    )
+    return True
 
 
 def _gateway_metered_cost(

@@ -1609,6 +1609,14 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   `judge_cost_usd`, since that estimate holds a share of unknown size. Other
   submit paths store no share, but the sum reads only jobs with a run-group execution
   row, which only `submit_task_job` and the three retry builders write.
+  Terminalization can record gateway spend when a job's result is missing or
+  collection, ingest or pre-commit bookkeeping fails. It saves agent and judge
+  costs separately and keeps the higher value for each key if the job already
+  has a spend row.
+  An agent cost taken from the meter is recorded as `model_gateway_snapshot`.
+  Re-importing a recovered result uses that source to keep the metered amount
+  when Harbor repeats an equal estimated amount. A measured zero stays measured
+  when recovery has neither a fresh gateway reading nor trial cost values.
   A CheaperInference judge's calls therefore count against the ceiling on every lane,
   since the worker's terminal ingest records them; only a shared-key judge on a job with
   no recorded cost source stays out. `judge_cost_usd` also records a
@@ -1715,11 +1723,17 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   account ceiling is the only spend bound on a rerun.
 - **Result recovery is the free rung.** `POST /run-groups/{id}/recover-results`
   (`recover_run_group_results`) selects current slots that are `FAILED` with
-  `terminal_status` `SUCCEEDED`, not cancelled, and no `jobs` row, and resets each to
+  `terminal_status` `SUCCEEDED`, not cancelled, and no ingested result, and resets each to
   what `phase_of` (`ge_worker/phases.py`) routes to the terminalize phase: `RUNNING`, the terminal status kept,
   `terminalization_attempts` zero, no `workflow_run_id`, no failure fields. The
   dispatcher of the row's own `deployment` starts a fresh job workflow, which collects and ingests it; no job is created and no VM runs, so
   a second press finds nothing. `retry-state` reports `recoverable_count`.
+  A `jobs` row carrying only gateway spend remains eligible for collection in both
+  the recovery selector and the worker. A real ingest replaces its spend-only marker.
+  Live and stored run reads across every lane keep measured agent cost visible and
+  leave the six result trial counters unset until a Harbor result is ingested.
+  Earlier recorded agent spend survives a matching copied harness estimate in a
+  recovered result, and a larger gateway reading raises that spend.
   `GcpBatchRunner.collect` reads `result.json` from the shipped grader manifest
   (`phase_tree`, SN-U11), so any replica collects without a tree on its host.
 - **A regrade may switch to any judge.** When `REWARDKIT_JUDGE` differs from the

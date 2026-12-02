@@ -394,7 +394,11 @@ from ge_worker.image_build import (
     process_image_build,
     recover_terminal_image_build_progress,
 )
-from ge_worker.ingest import IngestSummary, ingest_job_result
+from ge_worker.ingest import (
+    IngestSummary,
+    ingest_job_result,
+    record_job_spend_without_result,
+)
 from ge_worker.judge_inspection import task_default_judge_for
 from ge_worker.local_supervisors import (
     adopt_and_mark_exited_supervisors,
@@ -1604,28 +1608,23 @@ class JobService:
             .execution_options(synchronize_session=False)
         )
 
-    async def _gateway_usage(self, job: JobSubmission) -> GatewayUsage | None:
-        """What the gateway logged for this job's key; None never blocks ingest."""
-        row = job.gateway_route
-        return await self._key_usage(
-            job, None if row is None else self._gateway_route(row)
-        )
-
-    async def _judge_usage(
+    async def _terminal_usage(
         self, session: AsyncSession, job: JobSubmission
-    ) -> GatewayUsage | None:
-        """What the gateway logged for the job's STA-101 judge-only key or its own-key
-        judge's route key; ingest keeps it out of the agent's cost (TM-26)."""
+    ) -> tuple[GatewayUsage | None, GatewayUsage | None]:
+        """Resolve both keys, then read their separate spend logs concurrently."""
         row = job.gateway_route
-        key = None if row is None else self._judge_key_route(row)
-        if key is None and job.credential_for(CredentialRole.JUDGE) is not None:
-            # Review finding shown invalid: only the launch's freeze_judge_route keys a
-            # route (job_id, "judge"), from the JUDGE binding, which outlives it (the
-            # route's credential FK restricts deletes); plugin runs key theirs by
-            # analysis id. So a job without that binding has no such route.
+        agent_key = None if row is None else self._gateway_route(row)
+        judge_key = None if row is None else self._judge_key_route(row)
+        if judge_key is None and job.credential_for(CredentialRole.JUDGE) is not None:
+            # Review finding shown invalid: only freeze_judge_route keys a route
+            # (job_id, "judge"), from the JUDGE binding. Its FK restricts deletes.
+            # Plugin routes key theirs by analysis id.
             own = await session.get(PluginRunGatewayRoute, (job.job_id, JUDGE_ROLE))
-            key = None if own is None else plugin_gateway_route(own)
-        return await self._key_usage(job, key)
+            judge_key = None if own is None else plugin_gateway_route(own)
+        agent_usage, judge_usage = await asyncio.gather(
+            self._key_usage(job, agent_key), self._key_usage(job, judge_key)
+        )
+        return agent_usage, judge_usage
 
     async def _key_usage(
         self, job: JobSubmission, key: GatewayRoute | None
@@ -5025,10 +5024,10 @@ class JobService:
         if job.terminalization_attempts >= job.max_attempts:
             return await self._finalize_terminalization_failure(session, job)
 
-        # The Job row and all trial/reward/cost rows committed atomically before
-        # cleanup began. A restart or bounded cleanup retry must not re-read
-        # private state that cleanup may already have partially destroyed.
-        if await session.get(Job, job.job_id, populate_existing=True) is not None:
+        # Spend-only rows can commit while terminal bookkeeping is still pending.
+        # Only a row with an ingested result can go straight to cleanup.
+        held = await session.get(Job, job.job_id, populate_existing=True)
+        if held is not None and held.has_ingested_result:
             return await self._cleanup_and_ack_terminal(
                 session, job, current, ingested=None
             )
@@ -5067,16 +5066,14 @@ class JobService:
             )
 
         gateway_usage: GatewayUsage | None = None
+        judge_usage: GatewayUsage | None = None
+        pending_spend: tuple[GatewayUsage | None, GatewayUsage | None] | None = None
         output_dir: str | ManifestPath | None = None
+        ingest_started = False
         try:
             runner = self._runner_for(job)
-            # This read is one shot. Spend rows land from an async callback,
-            # and retrying a short read would poll with no completion signal.
-            gateway_usage = await self._gateway_usage(job)
-            # Review finding shown invalid: only the gateway read (`_key_usage`) may
-            # fail quietly; a failed route-row read aborts this transaction, so the
-            # ingest reads below would fail on it either way.
-            judge_usage = await self._judge_usage(session, job)
+            # Each key is read once. The spend log has no completion event for a retry.
+            gateway_usage, judge_usage = await self._terminal_usage(session, job)
             result = await runner.collect(handle)
             # SN-U11: a remote lane's output is read from its shipped manifests.
             output_dir = job.output_dir
@@ -5099,6 +5096,7 @@ class JobService:
                     await session.get(DraftRevisionRun, job.job_id) is None
                 )
             model_identity = _route_model_identity(job.gateway_route)
+            ingest_started = True
             ingested = await ingest_job_result(
                 session,
                 job.job_id,
@@ -5132,19 +5130,41 @@ class JobService:
                 ),
             )
             await record_job_serving_providers(session, job.job_id, gateway_usage)
+            pending_spend = (gateway_usage, judge_usage)
         except FileNotFoundError as exc:
             if current.status is RunStatus.SUCCEEDED:
                 # The retry below rolls this session back, so the totals commit alone.
                 await self._commit_serving_providers(job.job_id, gateway_usage)
                 error = f"harbor reported success but wrote no result: {exc}"
-                return await self._retry_after_terminal_error(session, job, error)
+                return await self._retry_after_terminal_error(
+                    session,
+                    job,
+                    error,
+                    missing_result_usage=(gateway_usage, judge_usage),
+                )
+            # A collection miss without metered requests has no writes to discard.
+            if ingest_started or any(
+                usage is not None and usage.requests > 0
+                for usage in (gateway_usage, judge_usage)
+            ):
+                job_id = job.job_id
+                claimed = await self._commit_missing_result_spend(
+                    session, job, gateway_usage, judge_usage
+                )
+                if claimed is None:
+                    return PollOutcome(job_id=job_id, status=RunStatus.RUNNING)
+                job = claimed
             await record_job_serving_providers(session, job.job_id, gateway_usage)
         except Exception as exc:  # noqa: BLE001
             if not is_schema_programming_error(exc):
                 logger.exception("ingest failed for job %s", job.job_id)
             error = f"ingest failed: {type(exc).__name__}: {exc}"
             return await self._retry_after_terminal_error(
-                session, job, error, cause=exc
+                session,
+                job,
+                error,
+                cause=exc,
+                missing_result_usage=(gateway_usage, judge_usage),
             )
 
         if job.kind == GATE_KIND and current.status is not RunStatus.CANCELLED:
@@ -5164,6 +5184,7 @@ class JobService:
                     job,
                     f"gate bookkeeping failed: {type(exc).__name__}: {exc}",
                     cause=exc,
+                    missing_result_usage=pending_spend,
                 )
         if job.kind == GATE_KIND:
             try:
@@ -5184,6 +5205,7 @@ class JobService:
                     job,
                     f"Harbor checks bookkeeping failed: {type(exc).__name__}: {exc}",
                     cause=exc,
+                    missing_result_usage=pending_spend,
                 )
 
         if job.kind == TRIAL_ANALYZE_KIND:
@@ -5206,6 +5228,7 @@ class JobService:
                     job,
                     f"trial analysis bookkeeping failed: {type(exc).__name__}: {exc}",
                     cause=exc,
+                    missing_result_usage=pending_spend,
                 )
 
         # The gateway records the job's outcome, so a timeout 0 is promoted first.
@@ -5225,6 +5248,7 @@ class JobService:
                 job,
                 f"model usage reconciliation failed: {type(exc).__name__}: {exc}",
                 cause=exc,
+                missing_result_usage=pending_spend,
             )
 
         before_demotion = current
@@ -5692,12 +5716,27 @@ class JobService:
             await session.commit()
 
     async def _retry_terminalization(
-        self, session: AsyncSession, job: JobSubmission, error: str
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        error: str,
+        *,
+        missing_result_usage: tuple[GatewayUsage | None, GatewayUsage | None]
+        | None = None,
     ) -> PollOutcome:
         """Bound result persistence retries without reopening launch spend."""
+        spend_saved = (
+            missing_result_usage is not None
+            and await record_job_spend_without_result(
+                session, job.job_id, *missing_result_usage
+            )
+        )
         job.terminalization_attempts += 1
         job.last_error = error
         if job.terminalization_attempts >= job.max_attempts:
+            if spend_saved:
+                # Commit available spend before the exhausted retry discards secrets.
+                await session.commit()
             return await self._finalize_terminalization_failure(session, job)
         await session.commit()
         return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING, error=error)
@@ -5711,6 +5750,26 @@ class JobService:
             await record_job_serving_providers(extra, job_id, usage)
             await extra.commit()
 
+    async def _commit_missing_result_spend(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        gateway_usage: GatewayUsage | None,
+        judge_usage: GatewayUsage | None,
+    ) -> JobSubmission | None:
+        """Commit spend apart from partial ingest and later terminal bookkeeping."""
+        job_id, run_id = job.job_id, job.workflow_run_id
+        await session.rollback()
+        claimed = await self._relock_owned(session, job_id, run_id)
+        if claimed is None:
+            return None
+        if await record_job_spend_without_result(
+            session, job_id, gateway_usage, judge_usage
+        ):
+            await session.commit()
+            return await self._relock_owned(session, job_id, run_id)
+        return claimed
+
     async def _retry_after_terminal_error(
         self,
         session: AsyncSession,
@@ -5718,6 +5777,8 @@ class JobService:
         error: str,
         *,
         cause: BaseException | None = None,
+        missing_result_usage: tuple[GatewayUsage | None, GatewayUsage | None]
+        | None = None,
     ) -> PollOutcome:
         """Roll back partial ingest and relock the row for this run."""
         job_id = job.job_id
@@ -5732,7 +5793,9 @@ class JobService:
             await session.commit()
             await assert_database_schema_current(self._sessionmaker)
             raise WorkerRestartRequired(error)
-        return await self._retry_terminalization(session, claimed, error)
+        return await self._retry_terminalization(
+            session, claimed, error, missing_result_usage=missing_result_usage
+        )
 
     async def _finalize_terminalization_failure(
         self, session: AsyncSession, job: JobSubmission

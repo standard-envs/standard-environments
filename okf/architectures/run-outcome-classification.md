@@ -606,6 +606,13 @@ Rules that keep it honest:
   refused (`failed_requests`) reached no model and is not evidence. That count is
   the agent key's. A gateway judge's own key (`judge_usage`, STA-101) only sets
   `jobs.judge_cost_usd`, so the verifier's calls never count as the agent's.
+  A failed or cancelled job with no Harbor result can retain both metered costs.
+  Those costs commit before the remaining terminal bookkeeping.
+  If collection fails before ingest and no request was metered, the worker keeps
+  the current terminal transaction so its cancellation history can commit.
+  Terminalization retries also retain available readings when result collection,
+  ingest or pre-commit bookkeeping fails. The spend-only row creates no trial or
+  reward evidence and leaves result collection open.
 - **A recorded cost is a model call.** A provider bills only a call it answered, so
   `classify_agent_phase` names no agent failure when an agent record holds a positive,
   finite `cost_usd`, as its total or under one model in `model_usage`, whatever its

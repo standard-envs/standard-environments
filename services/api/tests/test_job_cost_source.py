@@ -260,6 +260,7 @@ async def _upserted(
         cost_usd=1.5,
         cost_measurement_source=previous_source,
         judge_cost_usd=None,
+        has_ingested_result=True,
         reported_cost=None,
         gateway_cost=None,
     )

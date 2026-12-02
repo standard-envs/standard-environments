@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
+import pytest
+
+from ge_api.db.tables.harbor import Job
 from ge_api.schemas import RunRead
 from ge_api.services import run_list_rows, runs
 from ge_api.services.runs import (
@@ -83,6 +87,34 @@ def _fake_run_row(
         replaced_by_job_status=None,
         failure_trial_id=failure_trial_id,
     )
+
+
+@pytest.mark.parametrize("cost", [0.0, 0.25])
+def test_run_public_read_distinguishes_spend_from_result_counters(cost: float) -> None:
+    """A spend-only row preserves billed cost and leaves result counters unknown."""
+    row = _fake_run_row(trial_ids=(), failure_trial_id=None)
+    fields = (
+        "n_total_trials",
+        "n_completed_trials",
+        "n_errored_trials",
+        "n_running_trials",
+        "n_pending_trials",
+        "n_cancelled_trials",
+    )
+    stats = Job(
+        job_id=row.job.job_id, cost_usd=cost, harbor_payload=Job.spend_only_payload()
+    )
+    for field in fields:
+        setattr(stats, field, 0)
+    unknown = run_public_read(row)
+    spend = run_public_read(replace(row, stats=stats))
+    assert spend.cost_usd == cost
+    assert [getattr(spend, field) for field in fields] == [None] * len(fields)
+    assert [getattr(unknown, field) for field in fields] == [None] * len(fields)
+
+    stats.harbor_payload = {"n_total_trials": 0}
+    ingested = run_public_read(replace(row, stats=stats))
+    assert [getattr(ingested, field) for field in fields] == [0] * len(fields)
 
 
 def test_matching_failure_trial_correlates_multi_trial_and_ambiguous_failures() -> None:

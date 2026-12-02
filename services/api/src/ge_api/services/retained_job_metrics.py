@@ -271,7 +271,7 @@ async def project_retained_job_metrics(
                 previous_partial_copy = (
                     previous_cost is not None
                     and previous_reported_cost is not None
-                    and not previous_gateway_cost
+                    and previous_gateway_cost is None
                     and len(harbor_replay_costs) == n_trials
                     and all(value is not None for value in harbor_replay_costs.values())
                     and any(
@@ -296,12 +296,16 @@ async def project_retained_job_metrics(
                         abs_tol=1e-12,
                     )
                 )
+                previous_metered_zero = (
+                    previous_cost == 0
+                    and previous_source is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+                )
                 if copied_partial or (previous_partial_copy and not reported_cost):
                     recorded_source = previous_source
                     recorded_cost = (
                         previous_cost
                         if previous_cost is not None
-                        and previous_cost > 0
+                        and (previous_cost > 0 or previous_metered_zero)
                         and not previous_partial_copy
                         else None
                     )
@@ -310,9 +314,17 @@ async def project_retained_job_metrics(
                     recorded_cost = (
                         previous_cost
                         if previous_cost is not None
-                        and previous_cost > 0
-                        and not math.isclose(
-                            previous_cost, reported_cost, rel_tol=1e-12, abs_tol=1e-12
+                        and (previous_cost > 0 or previous_metered_zero)
+                        and (
+                            # A metered row supplies the same stored float twice.
+                            # Legacy rows need an exact match to gateway payload spend.
+                            previous_cost == previous_gateway_cost
+                            or not math.isclose(
+                                previous_cost,
+                                reported_cost,
+                                rel_tol=1e-12,
+                                abs_tol=1e-12,
+                            )
                         )
                         else None
                     )
@@ -322,9 +334,16 @@ async def project_retained_job_metrics(
                     else None
                 )
                 if (
-                    (recorded_cost is None or recorded_cost == 0)
-                    and gateway_cost is not None
+                    gateway_cost is not None
                     and gateway_cost > 0
+                    and (
+                        recorded_cost is None
+                        or recorded_cost == 0
+                        or (
+                            recorded_cost == previous_gateway_cost
+                            and recorded_cost < gateway_cost
+                        )
+                    )
                     and not any(
                         candidate.evidence.agent_record is not None
                         for candidate in trial_candidates
@@ -332,7 +351,14 @@ async def project_retained_job_metrics(
                 ):
                     recorded_cost = gateway_cost
                     recorded_source = CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
-                if recorded_cost is not None and recorded_cost > 0:
+                if recorded_cost is not None and (
+                    recorded_cost > 0
+                    or (
+                        recorded_cost == 0
+                        and recorded_source
+                        is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+                    )
+                ):
                     summary = with_recorded_job_cost(summary, recorded_cost)
                     assert summary is not None
                 aggregate_values: dict[str, Any] = {

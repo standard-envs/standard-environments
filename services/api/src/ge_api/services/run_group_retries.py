@@ -244,7 +244,11 @@ def _recoverable_result_clause() -> sa.ColumnElement[bool]:
         JobSubmission.terminal_status == RunStatus.SUCCEEDED,
         JobSubmission.purged_at.is_(None),
         JobSubmission.cancel_requested_at.is_(None),
-        sa.not_(sa.exists().where(Job.job_id == JobSubmission.job_id)),
+        sa.not_(
+            sa.exists().where(
+                Job.job_id == JobSubmission.job_id, Job.has_ingested_result
+            )
+        ),
     )
 
 
