@@ -386,17 +386,23 @@ export type ZeroPeopleState = { stateId: string; checkedAt: number | null; inter
 const openPeopleAccounts = (zero: Zero<Schema>) => zero.materialize(queries.people.accounts({}), { ttl: 60 }) as FileView;
 const openPeopleInvitations = (zero: Zero<Schema>) => zero.materialize(queries.people.invitations({}), { ttl: 60 }) as FileView;
 const openPeopleState = (zero: Zero<Schema>) => zero.materialize(queries.people.state({}), { ttl: 60 }) as FileView;
+/** An account row unchanged. A new function each render would reopen the view. */
+const pickPersonAccount = (row: ZeroPersonAccount): ZeroPersonAccount => row;
+/** An invitation row unchanged. A new function each render would reopen the view. */
+const pickPersonInvitation = (row: ZeroPersonInvitation): ZeroPersonInvitation => row;
+/** A deletion-sync row unchanged. A new function each render would reopen the view. */
+const pickPeopleState = (row: ZeroPeopleState): ZeroPeopleState => row;
 /** The owner's accounts. An empty list is an answer: a non-owner is sent nothing. */
 export function useZeroPeopleAccounts(enabled: boolean): ZeroPersonAccount[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  return useZeroRows("people.accounts", openPeopleAccounts, (row: ZeroPersonAccount) => row, enabled, { emptyIsAnswer: true, read: "people.accounts" });
+  return useZeroRows("people.accounts", openPeopleAccounts, pickPersonAccount, enabled, { emptyIsAnswer: true, read: "people.accounts" });
 }
 /** The owner's pending invitations. An empty list is an answer once the snapshot exists. */
 export function useZeroPeopleInvitations(enabled: boolean): ZeroPersonInvitation[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  return useZeroRows("people.invitations", openPeopleInvitations, (row: ZeroPersonInvitation) => row, enabled, { emptyIsAnswer: true, read: "people.invitations" });
+  return useZeroRows("people.invitations", openPeopleInvitations, pickPersonInvitation, enabled, { emptyIsAnswer: true, read: "people.invitations" });
 }
 /** The owner's deletion-sync row. An empty list means it has not been stored. */
 export function useZeroPeopleState(enabled: boolean): ZeroPeopleState[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  return useZeroRows("people.state", openPeopleState, (row: ZeroPeopleState) => row, enabled, { emptyIsAnswer: true, read: "people.state" });
+  return useZeroRows("people.state", openPeopleState, pickPeopleState, enabled, { emptyIsAnswer: true, read: "people.state" });
 }
 
 /** One eval set a connected repository keeps as a benchmark. */

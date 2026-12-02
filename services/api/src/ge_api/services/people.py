@@ -91,6 +91,12 @@ async def replace_pending_invitations(
     )
 
 
+async def invitation_epoch(session: AsyncSession) -> int:
+    """The write count a fetch must still match when it stores its list."""
+    state = await session.get(PeopleDirectoryState, DIRECTORY_STATE_ID)
+    return 0 if state is None else state.invitation_epoch
+
+
 async def store_invitation(session: AsyncSession, item: Invitation) -> None:
     """Keep one invitation the owner just sent, resent or revoked."""
     await session.execute(
@@ -98,6 +104,9 @@ async def store_invitation(session: AsyncSession, item: Invitation) -> None:
     )
     if item.state == "pending":
         session.add(_invitation_row(item))
+    state = await session.get(PeopleDirectoryState, DIRECTORY_STATE_ID)
+    if state is not None:
+        state.invitation_epoch += 1
 
 
 async def store_pending_list(
@@ -105,31 +114,42 @@ async def store_pending_list(
     identity: IdentitySettings,
     interval_seconds: int,
     pending: list[Invitation],
+    replace_epoch: int | None = None,
 ) -> None:
     """Store WorkOS's pending list and mark that snapshot current."""
+    try:
+        provider = workos_provider(identity)
+    except ValueError:
+        provider = None
     await store_directory_state(
         session,
-        provider=workos_provider(identity),
-        configured=bool(identity.workos_client_id),
+        provider=provider,
+        configured=provider is not None and bool(identity.workos_client_id),
         interval_seconds=interval_seconds,
         pending=pending,
+        replace_epoch=replace_epoch,
     )
 
 
 async def store_directory_state(
     session: AsyncSession,
     *,
-    provider: str,
+    provider: str | None,
     configured: bool,
     interval_seconds: int,
     pending: list[Invitation] | None,
+    replace_epoch: int | None = None,
 ) -> None:
     """Write the deletion-sync row, and the pending list when WorkOS answered."""
-    cursor = await session.get(IdentityEventCursor, provider)
+    cursor = (
+        await session.get(IdentityEventCursor, provider) if provider else None
+    )
     state = await session.get(PeopleDirectoryState, DIRECTORY_STATE_ID)
     if state is None:
         state = PeopleDirectoryState(
-            state_id=DIRECTORY_STATE_ID, owner_key=OWNER_AUDIENCE_KEY
+            state_id=DIRECTORY_STATE_ID,
+            owner_key=OWNER_AUDIENCE_KEY,
+            invitation_epoch=0,
         )
         session.add(state)
     state.checked_at = cursor.checked_at if cursor is not None else None
@@ -137,6 +157,9 @@ async def store_directory_state(
     state.configured = configured
     state.owner_key = OWNER_AUDIENCE_KEY
     if pending is None:
+        return
+    # A send or revoke that committed during the fetch keeps its row.
+    if replace_epoch is not None and state.invitation_epoch != replace_epoch:
         return
     await replace_pending_invitations(session, pending)
     state.invitations_at = datetime.now(UTC)

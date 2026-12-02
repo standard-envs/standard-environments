@@ -18,6 +18,7 @@ from ge_api.schemas import (
 )
 from ge_api.services.people import (
     deletion_sync,
+    invitation_epoch,
     list_people,
     store_invitation,
     store_pending_list,
@@ -98,12 +99,14 @@ async def read_invitations(
 ) -> list[InvitationRead]:
     """List WorkOS's pending invitations and store that list for the replica."""
     del principal
+    captured = await invitation_epoch(session)
     pending = await _workos(invitations.pending())
     await store_pending_list(
         session,
         services.settings.identity,
         api.identity_sync_interval_seconds,
         pending,
+        captured,
     )
     await session.flush()
     return [InvitationRead.model_validate(each) for each in pending]

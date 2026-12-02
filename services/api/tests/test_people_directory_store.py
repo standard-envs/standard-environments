@@ -1,0 +1,153 @@
+"""The stored People list keeps a write that landed while WorkOS was answering."""
+
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from ge_api.db.tables.identity import PeopleDirectoryState
+from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.identity_lifecycle import IdentityLifecycle
+from ge_api.services.identity_sync import sync_identities
+from ge_api.services.people import (
+    store_directory_state,
+    store_invitation,
+    store_pending_list,
+)
+from ge_api.services.workos_invitations import Invitation, InvitationRefused
+from ge_core.config import IdentitySettings
+
+INVITE = Invitation(
+    id="invitation_01TEST",
+    email="friend@example.com",
+    state="pending",
+    expires_at=datetime(2026, 12, 3, tzinfo=UTC),
+    created_at=datetime(2026, 12, 2, tzinfo=UTC),
+)
+IDENTITY = IdentitySettings(
+    workos_client_id="client_test", oidc_issuer="https://api.workos.com/"
+)
+
+
+class Session:
+    """A session that records statements and holds one directory row."""
+
+    def __init__(self, epoch: int | None) -> None:
+        """Hold no row when `epoch` is None."""
+        self.statements: list[object] = []
+        self.state = (
+            None
+            if epoch is None
+            else PeopleDirectoryState(
+                state_id="directory",
+                owner_key="audience:owner",
+                invitation_epoch=epoch,
+                interval_seconds=300,
+                configured=True,
+            )
+        )
+
+    async def get(self, model, key):
+        """Return the directory row. A missing provider looks up no cursor."""
+        del model, key
+        return self.state
+
+    async def execute(self, statement):
+        """Remember one statement. Nothing is sent to a database."""
+        self.statements.append(statement)
+
+    def add(self, row) -> None:
+        """Accept a new directory row. Invitation rows are not the directory."""
+        if isinstance(row, PeopleDirectoryState):
+            self.state = row
+
+    def add_all(self, rows) -> None:
+        """Accept the replacement invitation rows."""
+        del rows
+
+
+def _replaced(session: Session) -> bool:
+    """Whether the session was asked to delete the stored invitation list."""
+    return any(
+        getattr(getattr(statement, "table", None), "name", None) == "people_invitations"
+        for statement in session.statements
+    )
+
+
+async def test_a_write_during_the_fetch_is_not_replaced() -> None:
+    """An invitation stored after the fetch started stays in the list."""
+    session = Session(epoch=2)
+    await store_directory_state(
+        session,
+        provider=None,
+        configured=True,
+        interval_seconds=300,
+        pending=[INVITE],
+        replace_epoch=1,
+    )
+    assert not _replaced(session)
+    assert session.state is not None
+    assert session.state.invitation_epoch == 2
+
+
+async def test_a_current_fetch_replaces_the_stored_list() -> None:
+    """A fetch that no write interrupted becomes the stored list."""
+    session = Session(epoch=1)
+    await store_directory_state(
+        session,
+        provider=None,
+        configured=True,
+        interval_seconds=300,
+        pending=[INVITE],
+        replace_epoch=1,
+    )
+    assert _replaced(session)
+
+
+async def test_an_invitation_list_stores_without_an_oidc_issuer() -> None:
+    """Listing invitations does not require the OIDC client the cursor uses."""
+    session = Session(epoch=None)
+    await store_pending_list(
+        session, SimpleNamespace(workos_client_id="", oidc_issuer=""), 300, [INVITE]
+    )
+    assert _replaced(session)
+
+
+async def test_a_stored_invitation_advances_the_epoch() -> None:
+    """A send or revoke moves the count a fetch in flight has to match."""
+    session = Session(epoch=1)
+    await store_invitation(session, INVITE)
+    assert session.state is not None
+    assert session.state.invitation_epoch == 2
+
+
+async def test_a_refused_invitation_fetch_keeps_the_stored_list(
+    monkeypatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A WorkOS refusal leaves the stored list and is logged."""
+    session = MagicMock()
+    session.__aenter__.return_value = session
+    session.begin.return_value = session
+    session.get = AsyncMock(return_value=None)
+    session.execute = AsyncMock()
+    sessions = MagicMock(return_value=session)
+    monkeypatch.setattr(IdentityLifecycle, "drain", AsyncMock(return_value=0))
+    monkeypatch.setattr(
+        IdentityLifecycle, "drain_revocations", AsyncMock(return_value=0)
+    )
+    monkeypatch.setattr(
+        DatabasePrincipalRepository,
+        "recover_missing_profiles",
+        AsyncMock(return_value=0),
+    )
+    refused = AsyncMock(side_effect=InvitationRefused("no"))
+    invitations = SimpleNamespace(pending=refused)
+    with caplog.at_level("WARNING"):
+        await sync_identities(sessions, IDENTITY, "synthetic", invitations=invitations)
+    tables = [
+        getattr(getattr(call.args[0], "table", None), "name", None)
+        for call in session.execute.await_args_list
+    ]
+    assert "people_invitations" not in tables
+    assert "left the stored invitation list" in caplog.text

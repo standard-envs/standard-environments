@@ -142,6 +142,7 @@ def upgrade() -> None:
         sa.Column("interval_seconds", sa.Integer(), nullable=False),
         sa.Column("configured", sa.Boolean(), nullable=False),
         sa.Column("invitations_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("invitation_epoch", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("owner_key", sa.Text(), nullable=False),
         sa.PrimaryKeyConstraint("state_id", name=op.f("pk_people_directory_state")),
     )
@@ -164,8 +165,8 @@ def upgrade() -> None:
         sa.text(
             "INSERT INTO people_directory_state ("
             " state_id, checked_at, interval_seconds, configured, invitations_at,"
-            " owner_key)"
-            " SELECT 'directory', c.checked_at, :interval, true, NULL, 'audience:owner'"
+            " invitation_epoch, owner_key)"
+            " SELECT 'directory', c.checked_at, :interval, true, NULL, 0, 'audience:owner'"
             " FROM identity_event_cursors c ORDER BY c.checked_at DESC LIMIT 1"
         ).bindparams(interval=_INTERVAL)
     )

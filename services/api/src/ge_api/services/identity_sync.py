@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 from typing import NamedTuple
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.identity_lifecycle import IdentityLifecycle, WorkOSEventFeed
-from ge_api.services.people import store_directory_state
+from ge_api.services.people import invitation_epoch, store_directory_state
 from ge_api.services.workos_invitations import (
     InvitationRefused,
     InvitationsUnavailable,
@@ -21,6 +22,8 @@ from ge_core.config import IdentitySettings
 
 #: `ApiSettings.identity_sync_interval_seconds`, used when a caller does not pass one.
 _SYNC_INTERVAL = ApiSettings.model_fields["identity_sync_interval_seconds"].default
+
+logger = logging.getLogger(__name__)
 
 
 class IdentitySync(NamedTuple):
@@ -50,11 +53,19 @@ async def sync_identities(
     )
     filled = await repository.recover_missing_profiles()
     pending = None
+    captured = None
     if invitations is not None:
+        async with sessions() as session, session.begin():
+            captured = await invitation_epoch(session)
         try:
             pending = await invitations.pending()
-        except (InvitationsUnavailable, InvitationRefused):
+        except (InvitationsUnavailable, InvitationRefused) as exc:
+            logger.warning(
+                "identity sync left the stored invitation list after %s",
+                type(exc).__name__,
+            )
             pending = None
+            captured = None
     async with sessions() as session, session.begin():
         await store_directory_state(
             session,
@@ -62,5 +73,6 @@ async def sync_identities(
             configured=bool(identity.workos_client_id),
             interval_seconds=interval_seconds or _SYNC_INTERVAL,
             pending=pending,
+            replace_epoch=captured,
         )
     return IdentitySync(deleted, revoked, filled)
