@@ -55,10 +55,10 @@ def upgrade() -> None:
         CREATE FUNCTION gateway_call_record_missing_time() RETURNS trigger
         LANGUAGE plpgsql AS $$
         BEGIN
+            -- One ask per legacy insert: a pass reads its NULL rows once, so a row
+            -- inserted mid-pass needs an ask the drain did not read and delete.
             INSERT INTO gateway_call_work (kind, subject)
-            SELECT 'backfill', 'legacy' WHERE NOT EXISTS (
-                SELECT 1 FROM gateway_call_work
-                WHERE kind = 'backfill' AND subject = 'legacy');
+            VALUES ('backfill', 'legacy');
             RETURN NULL;
         END; $$;
         CREATE TRIGGER gateway_call_record_missing_time AFTER INSERT

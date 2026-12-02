@@ -19,3 +19,10 @@
   status: pass
   method: "read-against-code"
   details: "Reread the call-record deletion paragraph against the migration's gateway_call_deletion_ask and gateway_call_record_missing_time triggers: each now inserts its work row only WHERE NOT EXISTS a row of the same kind and subject; settle_deletion's generation compare-and-set still retries a request changed mid-cleanup. Did not re-read sections outside call-record deletion."
+- note: "okf/architectures/platform-gateway.md"
+  by: "sta-98-gateway-record-deletion"
+  at: "2026-12-02T02:45:23.429189Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Reread the call-record queue sentences against the migration: gateway_call_deletion_ask inserts its delete row only WHERE NOT EXISTS one for that user (every UPDATE bumps generation, so settle_deletion's fence keeps a row a mid-cleanup request changed); gateway_call_record_missing_time inserts one backfill row per legacy insert, since backfill_creation_times reads NULL rows once and drain_record_work deletes only the ids it read. Did not re-read sections outside call-record deletion."

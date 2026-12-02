@@ -677,13 +677,21 @@ def test_record_work_migration_wakes_the_existing_gateway_subject() -> None:
 
 
 def test_a_repeated_ask_adds_no_row_while_one_waits() -> None:
-    """Repeated deletion requests or legacy inserts queue one work row, not one each."""
+    """Repeated deletion requests for one user queue one work row, not one each."""
     statements = _record_work_migration_sql()
-    for kind, subject in (("delete", "new.user_id"), ("backfill", "'legacy'")):
-        assert (
-            f"select '{kind}', {subject} where not exists ( select 1 from "
-            f"gateway_call_work where kind = '{kind}' and subject = {subject})"
-        ) in statements
+    assert (
+        "select 'delete', new.user_id where not exists ( select 1 from "
+        "gateway_call_work where kind = 'delete' and subject = new.user_id)"
+    ) in statements
+
+
+def test_a_legacy_insert_mid_backfill_queues_its_own_ask() -> None:
+    """A NULL-time insert during a pass adds a row the drain did not read and delete."""
+    statements = _record_work_migration_sql()
+    start = statements.index("create function gateway_call_record_missing_time()")
+    body = statements[start : statements.index("end; $$", start)]
+    assert "values ('backfill', 'legacy')" in body
+    assert "not exists" not in body
 
 
 def test_metadata_listing_requires_exact_name_not_just_prefix() -> None:
