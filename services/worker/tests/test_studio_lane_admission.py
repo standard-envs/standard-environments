@@ -13,6 +13,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
@@ -1078,20 +1079,18 @@ async def test_a_busy_endpoint_row_does_not_stall_an_unrelated_job_claim(
         unrelated_id = unrelated.job_id
     slots = 3 if changed_facts else 2
     transport = _FakeStudioTransport(active_model=model_id, parallel_slots=slots)
-    worker_pid = asyncio.get_running_loop().create_future()
 
     async def refresh_and_claim():
         """Keep the production admission lock until the unrelated claim commits."""
         async with factory() as worker:
-            worker_pid.set_result(
-                await worker.scalar(sa.text("SELECT pg_backend_pid()"))
-            )
             await worker.execute(
                 sa.text(
                     "SELECT pg_advisory_xact_lock(hashtext(current_database()), :key)"
                 ),
                 {"key": 0x474521},
             )
+            # Fail fast on a lane-refresh row lock instead of timing out under load.
+            await worker.execute(sa.text("SET LOCAL lock_timeout = '1ms'"))
             await _refresh_lane_facts(
                 worker,
                 {endpoint_id},
@@ -1101,13 +1100,13 @@ async def test_a_busy_endpoint_row_does_not_stall_an_unrelated_job_claim(
                 transport=transport,
                 refresh_deadline=asyncio.get_running_loop().time() + 0.05,
             )
+            await worker.execute(sa.text("SET LOCAL lock_timeout = 0"))
             claimed = await store.claim(worker, job_ids=[unrelated_id])
             assert claimed is not None
             await worker.commit()
             return claimed.job_id
 
     async with factory() as api_refresh:
-        holder_pid = await api_refresh.scalar(sa.text("SELECT pg_backend_pid()"))
         # Refresh Models flushes probed_at before awaiting serial gateway registration.
         await api_refresh.execute(
             sa.update(ModelEndpoint)
@@ -1123,13 +1122,10 @@ async def test_a_busy_endpoint_row_does_not_stall_an_unrelated_job_claim(
         task = asyncio.create_task(refresh_and_claim())
         try:
             try:
-                claimed_id = await asyncio.wait_for(asyncio.shield(task), timeout=0.5)
-            except TimeoutError:
-                blocked_by_refresh = await api_refresh.scalar(
-                    sa.text("SELECT :holder = ANY(pg_blocking_pids(:worker))"),
-                    {"holder": holder_pid, "worker": await worker_pid},
-                )
-                assert blocked_by_refresh is True
+                claimed_id = await task
+            except DBAPIError as exc:
+                if getattr(exc.orig, "sqlstate", None) != "55P03":
+                    raise
                 pytest.fail(
                     "lane refresh waited for the API-held endpoint row beyond its "
                     "deadline while retaining the shared admission lock"
@@ -1138,7 +1134,9 @@ async def test_a_busy_endpoint_row_does_not_stall_an_unrelated_job_claim(
             assert transport.calls == 0
         finally:
             await api_refresh.rollback()
-            await asyncio.wait_for(task, timeout=5)
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
     async with factory() as reader:
         endpoint = await reader.get(ModelEndpoint, endpoint_id)
         model = await reader.get(EndpointModel, (endpoint_id, model_id))
