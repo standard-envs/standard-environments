@@ -75,7 +75,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const heldGone = held !== null && held.index < 0;
   const shownRound = held?.round ?? live[0];
   const returnedRoundKey = page?.nearestIncompleteRound
-    ? `${page.nearestIncompleteRound.configuration.digest}:${page.nearestIncompleteRound.roundNumber}`
+    ? progressActionKey(page.nearestIncompleteRound, page.incompleteRoundOffset)
     : null;
   // A wake that moves the held round updates heldCopy's offset, so Next and Cancel land where it was;
   // done while rendering, not in an effect, so it commits once and never paints a stale offset.

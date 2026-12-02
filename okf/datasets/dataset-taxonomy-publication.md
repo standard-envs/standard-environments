@@ -796,7 +796,7 @@ and its missing-task pager pages it. The action is keyed by the round's digest a
 card shows the copy held at opening (`heldRound`). The card skips its offset reconcile while the
 round is held, and after release until the unheld page's own read answers, because the held page
 shown in its place (`progressPlaceholder`) carries the held round's offset.
-Paging to another incomplete round releases it.
+Paging to another incomplete round releases it. The unheld card's missing-task pager returns to its first page when the shown round's `progressActionKey` changes, so another pool's round with the same digest and number resets it (2026-12-02, STA-290).
 A dataset card's Model groups view (`Yours` and `Public`) offers its groups' rounds the same
 way (`okf/datasets/custom-benchmarks.md`, "Complete this round"). A task the caller's own completion
 is still running is left out only of a round that completion fills (an exact row's CLI, version,

@@ -101,7 +101,10 @@ function BenchmarkCard({
   const [sharing, setSharing] = useState(false);
   const mayShare = canShareBenchmark(benchmark, identity.userId, capabilities.isAdmin);
   const mayDelete = capabilities.canWrite && (benchmark.ownerId === identity.userId || capabilities.isAdmin) && canDeleteBenchmark(benchmark, capabilities.isAdmin);
-  const tags = [...benchmark.domainKeys.slice(0, 1), ...benchmark.capabilityKeys].map((key) => ({ label: label(key), tone: "taxonomy" as const }));
+  const tags = [
+    ...benchmark.domainKeys.slice(0, 1).map((key) => ({ id: `domain:${key}`, label: label(key), tone: "taxonomy" as const })),
+    ...benchmark.capabilityKeys.map((key) => ({ id: `capability:${key}`, label: label(key), tone: "taxonomy" as const })),
+  ];
   return (
     <li className="relative flex flex-col gap-1">
       <div className="flex flex-1 flex-col overflow-hidden rounded-xl border border-border-soft bg-panel transition-all hover:-translate-y-px hover:border-accent/45">

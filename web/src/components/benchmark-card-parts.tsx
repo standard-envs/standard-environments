@@ -6,8 +6,9 @@ export const BENCHMARK_CARD_GRID = "grid gap-3 sm:grid-cols-2 lg:grid-cols-3";
 /** Chips a card shows before "+N" names the rest: STA-290 (2026-12-02) asked for compact cards three across. */
 const CARD_CHIP_LIMIT = 2;
 
-/** One chip a card offers: its words and, when it is not a plain tag, its tone. */
+/** One chip a card offers: its `label`, an `id` when two chips may share a label, and a `tone` when it is not a plain tag. */
 export interface CardChip {
+  readonly id?: string;
   readonly label: string;
   readonly tone?: ChipProps["tone"];
 }
@@ -19,9 +20,9 @@ export function CappedChips({ chips }: { chips: readonly CardChip[] }) {
   const names = hidden.map((chip) => chip.label).join(", ");
   return (
     <>
-      {/* Keys are labels: a benchmark's keys are deduped by `_axis_keys` and the registry's term labels are unique. */}
+      {/* Key by the chip's id when it has one: the registry allows one label on two axes. */}
       {chips.slice(0, CARD_CHIP_LIMIT).map((chip) => (
-        <Chip key={chip.label} tone={chip.tone} className="min-w-0 max-w-full" title={chip.label}>
+        <Chip key={chip.id ?? chip.label} tone={chip.tone} className="min-w-0 max-w-full" title={chip.label}>
           <span className="truncate">{chip.label}</span>
         </Chip>
       ))}
