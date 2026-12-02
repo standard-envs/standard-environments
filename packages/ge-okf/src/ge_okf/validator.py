@@ -162,15 +162,6 @@ def _judge_by_halves(root: Path, candidates: list[str]) -> set[str]:
     )
 
 
-def _parts_below(path: Path, real_root: Path) -> tuple[str, ...] | None:
-    """Return path's parts below the real repo root, however spelled, else None."""
-    parts = path.parts
-    for depth in range(1, len(parts) + 1):
-        if Path(os.path.realpath(Path(*parts[:depth]))) == real_root:
-            return parts[depth:]
-    return None
-
-
 class OKFValidator:
     """Validator for OKF v0.2 schemas, cross-references, and graph integrity."""
 
@@ -1000,11 +991,11 @@ class OKFValidator:
         if chosen is None:
             return None
         # Git refuses a path through a symlink, so judge the place it really names.
-        # A loop or a symlink out of the repository is one git cannot judge.
+        # A loop, a symlink out of the repository or a NUL byte is one git cannot judge.
         try:
             real_root = root.resolve()
             real = chosen.resolve()
-        except (OSError, RuntimeError):
+        except (OSError, RuntimeError, ValueError):
             return None
         if not real.is_relative_to(real_root):
             return None
@@ -1027,26 +1018,35 @@ class OKFValidator:
             return []
         real_root = Path(os.path.realpath(root))
         hops: list[str] = []
-        pending = [chosen.relative_to(root).parts]
-        while pending:
-            parts = pending.pop()
-            for depth in range(1, len(parts) + 1):
-                link = real_root.joinpath(*parts[:depth])
-                if not link.is_symlink():
-                    continue
-                spelling = link.relative_to(real_root).as_posix()
-                # A link met twice is a loop: it was judged the first time.
-                if spelling in hops:
-                    break
-                hops.append(spelling)
-                try:
-                    pointed = Path(os.path.normpath(link.parent / os.readlink(link)))
-                except OSError:
-                    break
-                below = _parts_below(pointed, real_root)
-                if below is not None:
-                    pending.append(below + parts[depth:])
+        here = real_root
+        # Walk as the OS does: a `..` steps up from where the path really is, so it
+        # runs only after the links before it are followed. Outside the repo, resolve.
+        todo = list(reversed(chosen.relative_to(root).parts))
+        while todo:
+            name = todo.pop()
+            if name == "..":
+                here = here.parent
+                continue
+            ahead = here / name
+            if not ahead.is_relative_to(real_root):
+                here = Path(os.path.realpath(ahead))
+                continue
+            if not ahead.is_symlink():
+                here = ahead
+                continue
+            spelling = ahead.relative_to(real_root).as_posix()
+            # A link met twice is a loop: it was judged the first time.
+            if spelling in hops:
                 break
+            hops.append(spelling)
+            try:
+                pointed = Path(os.readlink(ahead))
+            except OSError:
+                break
+            parts = pointed.parts[1:] if pointed.is_absolute() else pointed.parts
+            if pointed.is_absolute():
+                here = Path(pointed.anchor)
+            todo.extend(reversed(parts))
         return hops
 
     def _gitignore_spellings(

@@ -1515,6 +1515,42 @@ def test_lnk007_flags_an_ignored_symlink_after_a_tracked_link_in_the_same_path(
     assert len(_lnk007(report)) == 1
 
 
+def _dotdot_after_a_symlink(tmp_path) -> None:
+    """Lay out `latest -> dir/jump/../file`, with `dir/jump` a link to `other/deep`."""
+    (tmp_path / "dir").mkdir()
+    (tmp_path / "other" / "deep").mkdir(parents=True)
+    (tmp_path / "tracked.txt").write_text("x")
+    (tmp_path / "dir" / "jump").symlink_to("../other/deep")
+    (tmp_path / "latest").symlink_to("dir/jump/../file")
+
+
+def test_lnk007_applies_dotdot_after_a_symlink_at_the_links_real_place(
+    tmp_path, monkeypatch
+):
+    """A `..` after a directory link steps up from the link's target, as the OS does."""
+    _dotdot_after_a_symlink(tmp_path)
+    (tmp_path / "other" / "file").write_text("x")
+    (tmp_path / "dir" / "file").symlink_to("../tracked.txt")
+    _ignoring(monkeypatch, "dir/file")
+    okf_dir = _concept(tmp_path, 'resource: "latest"\n')
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert _lnk007(report) == []
+
+
+def test_lnk007_judges_the_symlink_a_dotdot_path_really_reaches(tmp_path, monkeypatch):
+    """The ignored link at `other/file` is judged, not the one at `dir/file`."""
+    _dotdot_after_a_symlink(tmp_path)
+    (tmp_path / "other" / "file").symlink_to("../tracked.txt")
+    _ignoring(monkeypatch, "other/file")
+    okf_dir = _concept(tmp_path, 'resource: "latest"\n')
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert len(_lnk007(report)) == 1
+
+
 def test_lnk007_judges_every_hop_of_a_symlink_loop_once(tmp_path, monkeypatch):
     """A loop of links ends the walk, and an ignored hop in it still gets LNK-007."""
     (tmp_path / "a").symlink_to("b")
@@ -1543,6 +1579,36 @@ def test_lnk007_follows_an_absolute_target_spelled_through_an_alias_of_the_root(
     report = validate_directory(okf_dir, repo_root=repo)
 
     assert len(_lnk007(report)) == 1
+
+
+def test_lnk007_a_resource_with_a_nul_byte_does_not_end_the_report(
+    tmp_path, monkeypatch
+):
+    """A NUL in a resource is one git cannot judge; the other files still validate."""
+    _ignoring(monkeypatch)
+    okf_dir = _concept(tmp_path, 'resource: "bad\\0file"\n')
+    (okf_dir / "other.md").write_text(
+        "---\ntype: concept\ntitle: Other\ndescription: Has a broken link.\n---\n\n"
+        "See [gone](gone.md).\n",
+        encoding="utf-8",
+    )
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert _lnk007(report) == []
+    assert any(item.rule_id == "LNK-002" for item in report.errors)
+
+
+def test_lnk007_a_depends_on_with_a_nul_byte_is_reported_by_lnk001(
+    tmp_path, monkeypatch
+):
+    """A NUL in a frontmatter pointer ends at the existing LNK-001, not an abort."""
+    _ignoring(monkeypatch)
+    okf_dir = _concept(tmp_path, 'depends_on: ["bad\\0file.md"]\n')
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert any(item.rule_id == "LNK-001" for item in report.errors)
 
 
 def test_lnk007_still_checks_the_anchor_of_an_ignored_link(tmp_path, monkeypatch):
