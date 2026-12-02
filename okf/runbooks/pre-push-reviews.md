@@ -642,7 +642,9 @@ for the mise pin. It also adds it for each file a tested root
 reads, such as `infra/main-vm/startup.sh` or `infra/litellm/callbacks/`'s Python:
 `terraform_roots.py`'s `reads` finds every `templatefile` or `file*` call (`file`, `fileset`,
 `filemd5` and the rest) in the root's own `.tf` and `.tf.json` files whose path is a literal
-`"${path.module}/<path>"`, and a change below a folder that `fileset` reads counts too. A call
+`"${path.module}/<path>"`, and a change below a folder that `fileset` reads counts too. The
+root's Terraform test files (`.tftest.hcl` and `.tftest.json`, in the root or its `tests/`)
+count the same way, since `path.module` there is still the root. A call
 counts where Terraform evaluates it, including inside a string's or heredoc's `${...}`, and
 never in a comment or in a string's or heredoc's literal text. The pushed tree's registry and
 Terraform files decide, and a tree with no registry reads nothing. The selector reads the

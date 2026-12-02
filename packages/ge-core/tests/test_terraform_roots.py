@@ -139,8 +139,13 @@ def _reading(path: str) -> str:
 
 
 def test_reads_resolves_the_files_each_tested_root_reads(tmp_path: Path) -> None:
-    """A tested root's `${path.module}` reads resolve, split over lines or inside a
-    string's or heredoc's interpolation; tests/, other roots and modules go unread."""
+    """A tested root's `${path.module}` reads in .tf and test files resolve, split over
+    lines or interpolated; untested roots, modules and .tf under tests/ go unread."""
+    asserted = (
+        'run "r" {\n  assert {\n'
+        '    condition     = file("${path.module}/tests/fixture.json") != ""\n'
+        '    error_message = "empty"\n  }\n}\n'
+    )
     split = (
         'locals {\n  y = templatefile(\n    "${path.module}/tpl/cfg.yaml", {}\n  )\n}\n'
     )
@@ -151,7 +156,8 @@ def test_reads_resolves_the_files_each_tested_root_reads(tmp_path: Path) -> None
     repo = _repo(
         tmp_path,
         **{
-            "infra/app/tests/app.tftest.hcl": "",
+            "infra/app/tests/app.tftest.hcl": asserted,
+            "infra/app/root.tftest.hcl": _reading("root.json"),
             "infra/app/reads.tf": _reading("../scripts/start.sh"),
             "infra/app/split.tf": split,
             "infra/app/quoted.tf": quoted,
@@ -164,6 +170,8 @@ def test_reads_resolves_the_files_each_tested_root_reads(tmp_path: Path) -> None
 
     assert _roots().reads(repo) == [
         "infra/app/h.tpl",
+        "infra/app/root.json",
+        "infra/app/tests/fixture.json",
         "infra/app/tpl/cfg.yaml",
         "infra/in/string.sh",
         "infra/scripts/start.sh",
@@ -238,8 +246,18 @@ UNFOLLOWED = (
             "  x = file(var.x)\r\n}\r\n",
             UNFOLLOWED.format("infra/app/reads.tf:5"),
         ),
+        (
+            "infra/app/tests/reads.tftest.hcl",
+            "variables {\n  x = file(var.x)\n}\n",
+            UNFOLLOWED.format("infra/app/tests/reads.tftest.hcl:2"),
+        ),
+        (
+            "infra/app/reads.tf",
+            "locals {\n  a = <<EOT\nx\n  EOT\n  y = file(var.x)\n}\n",
+            UNFOLLOWED.format("infra/app/reads.tf:5"),
+        ),
     ],
-    ids=["variable", "interpolated", "module", "json", "crlf"],
+    ids=["variable", "interpolated", "module", "json", "crlf", "test-file", "indented"],
 )
 def test_a_read_the_selection_cannot_follow_is_refused(
     tmp_path: Path, path: str, text: str, problem: str
@@ -247,6 +265,18 @@ def test_a_read_the_selection_cannot_follow_is_refused(
     """`check` names the file and line of a read the pre-push selection would miss, in
     any root, tested or not, and any read at all in a module."""
     assert _roots().problems(_repo(tmp_path, **{path: text})) == [problem]
+
+
+def test_a_read_inside_a_template_is_refused(tmp_path: Path) -> None:
+    """A templatefile template can call file() itself, where no `${path.module}` anchors
+    the path, so `check` names each read in its interpolations and none in its text."""
+    calls = 'locals {\n  t = templatefile("${path.module}/t.tftpl", {})\n}\n'
+    template = '#!/bin/sh\necho "file (none)" $${file(x)}\nkey=${file("k.pem")}\n'
+    files = {"infra/app/reads.tf": calls, "infra/app/t.tftpl": template}
+
+    problems = _roots().problems(_repo(tmp_path, **files))
+
+    assert problems == [UNFOLLOWED.format("infra/app/t.tftpl:3")]
 
 
 def test_registered_roots_and_modules_pass(tmp_path: Path) -> None:

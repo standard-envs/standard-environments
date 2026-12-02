@@ -47,3 +47,17 @@
   status: pass
   method: "read-against-code"
   details: "Re-read the contracts-terraform selection sentence against scripts/run_touched_tests.py TERRAFORM_TOOLING: scripts/deploy_decide.py now selects the target, since terraform_roots.py check imports its GATEWAY. Other sections not re-read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "sta-185-terraform-root-reads"
+  at: "2026-12-02T06:05:38.563993Z"
+  kind: reread
+  status: pass
+  method: "Read the reads paragraph against scripts/terraform_roots.py's _read_calls, TEST_FILES and _template_reads, and the repo's main_vm.tftest.hcl; the rest of the note was not re-read."
+  details: "#3197 review: a root's Terraform test files now count as reads, and check refuses a file* call inside a templatefile template's interpolation."
+- note: "okf/runbooks/main-vm.md"
+  by: "sta-185-terraform-root-reads"
+  at: "2026-12-02T06:05:40.059657Z"
+  kind: reread
+  status: pass
+  method: "Read the reads paragraph against scripts/terraform_roots.py's _read_calls, TEST_FILES and _template_reads, and the repo's main_vm.tftest.hcl; the rest of the note was not re-read."
+  details: "#3197 review: a root's Terraform test files now count as reads, and check refuses a file* call inside a templatefile template's interpolation."

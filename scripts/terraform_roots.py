@@ -27,15 +27,18 @@ SECRET_VERSION = "google_secret_manager_secret_version"
 #: The one policy that leaves a replaced version mountable: DISABLE strands it too.
 KEPT = "ABANDON"
 #: Terraform's functions that read a file or folder by path: templatefile and file*.
-READ_CALL = re.compile(r"\b(?:file\w*|templatefile)\s*\(\s*")
+READ_CALL = re.compile(r"\b(file\w*|templatefile)\s*\(\s*")
 #: The one path argument the selection resolves: a literal path from `${path.module}`.
 LITERAL = re.compile(r'"\$\{path\.module\}/([^"$%\\]+)"\s*[,)]')
-# Review (#3197), shown invalid: "a CRLF heredoc's closing marker never matches".
-# `_read_calls` reads each file with `read_text()`, whose universal newlines turn
-# `\r\n` into `\n` before `_code` runs, so no line ends in `\r`; the refused-read
-# test's `crlf` case holds this.
 #: A heredoc's opening `<<MARKER` or `<<-MARKER`, its template body starting next line.
 HEREDOC = re.compile(r"<<-?([A-Za-z_][\w-]*)\n")
+#: Where `terraform test` finds a root's test files: the root itself and its tests/.
+TEST_FILES = (
+    "*.tftest.hcl",
+    "*.tftest.json",
+    "tests/*.tftest.hcl",
+    "tests/*.tftest.json",
+)
 
 
 def _tf_dirs(repo: Path) -> set[str]:
@@ -50,16 +53,22 @@ def _registry(repo: Path) -> dict[str, Any]:
     return tomllib.loads((repo / REGISTRY).read_text())
 
 
-def _code(text: str) -> str:
-    """*text* with its comments and literal string and heredoc text blanked, offsets and
-    newlines kept, so a call is found only where Terraform would evaluate one."""
+def _code(text: str, template: bool = False) -> str:
+    """*text* with comments and literal text blanked (offsets and newlines kept), so a
+    call shows only where Terraform evaluates it; a *template* opens in literal text."""
     out = list(text)
-    stack: list[str] = []  # each open '"', '<<MARKER', '${' or '{', innermost last
+    # Each open '"', '<<MARKER', '${' or '{', innermost last; a bare '<<' is a
+    # template's own text, which no marker closes.
+    stack: list[str] = ["<<"] if template else []
     i = 0
     while i < len(text):
         top = stack[-1] if stack else ""
         end = i + 1
-        if top.startswith("<<") and text[i - 1] == "\n":
+        if len(top) > 2 and top.startswith("<<") and text[i - 1] == "\n":
+            # Review (#3197), shown invalid: "a CRLF closing marker never matches".
+            # `_read_calls` reads with `read_text()`, whose universal newlines turn
+            # `\r\n` into `\n` first, so no line ends in `\r`; the refused-read test's
+            # `crlf` case holds this.
             marker = re.compile(rf"[ \t]*{re.escape(top[2:])}[ \t]*$", re.M)
             if close := marker.match(text, i):
                 stack.pop()
@@ -83,6 +92,10 @@ def _code(text: str) -> str:
         elif text[i] == '"':
             stack.append('"')
         elif heredoc := HEREDOC.match(text, i):
+            # Review (#3197), shown invalid: "only `<<-` may indent its closing marker".
+            # Terraform 1.17 ends a plain `<<EOT` at an indented `EOT` line too, so both
+            # forms share one marker rule; the refused-read test's `indented` case
+            # holds this.
             stack.append("<<" + heredoc[1])
             end = heredoc.end()
         elif text[i] == "{" and stack:
@@ -93,17 +106,31 @@ def _code(text: str) -> str:
     return "".join(out)
 
 
-def _read_calls(folder: Path, repo: Path) -> Iterator[tuple[str, str | None]]:
-    """Each file-reading call Terraform evaluates in *folder*'s own .tf and .tf.json
-    files, as its `file:line` and the repo path it reads, or None when not literal."""
+def _read_calls(
+    folder: Path, repo: Path, tests: bool = False
+) -> Iterator[tuple[str, str | None]]:
+    """Each read Terraform evaluates in *folder*'s .tf, .tf.json and (with *tests*) test
+    files, as its `file:line` and the repo path read, or None when it is not literal."""
     base = folder.relative_to(repo).as_posix()
-    for tf in sorted([*folder.glob("*.tf"), *folder.glob("*.tf.json")]):
+    kinds = ("*.tf", "*.tf.json", *(TEST_FILES if tests else ()))
+    for tf in sorted(path for kind in kinds for path in folder.glob(kind)):
         text = tf.read_text()
         for call in READ_CALL.finditer(_code(text)):
             line = text.count("\n", 0, call.start()) + 1
             literal = LITERAL.match(text, call.end())
             read = posixpath.normpath(f"{base}/{literal[1]}") if literal else None
             yield f"{tf.relative_to(repo).as_posix()}:{line}", read
+            if call[1] == "templatefile" and read and (repo / read).is_file():
+                yield from _template_reads(repo, read)
+
+
+def _template_reads(repo: Path, template: str) -> Iterator[tuple[str, None]]:
+    """Each read in a templatefile *template*'s interpolations, as its `file:line`; no
+    `${path.module}` anchors a path there, so the selection cannot follow one."""
+    text = (repo / template).read_text()
+    for call in READ_CALL.finditer(_code(text, template=True)):
+        line = text.count("\n", 0, call.start()) + 1
+        yield f"{template}:{line}", None
 
 
 def _one_root(job: str, count: int) -> str:
@@ -159,7 +186,7 @@ def problems(repo: Path = REPO_ROOT) -> list[str]:
         found += [
             f'{where} reads a path other than "${{path.module}}/<literal>", which the'
             " pre-push selection cannot follow"
-            for where, read in _read_calls(repo / entry.get("path", ""), repo)
+            for where, read in _read_calls(repo / entry.get("path", ""), repo, True)
             if read is None
         ]
     for entry in modules:
@@ -198,7 +225,7 @@ def reads(repo: Path = REPO_ROOT) -> list[str]:
         {
             read
             for root in tested(repo)
-            for _, read in _read_calls(repo / root, repo)
+            for _, read in _read_calls(repo / root, repo, tests=True)
             if read is not None
         }
     )

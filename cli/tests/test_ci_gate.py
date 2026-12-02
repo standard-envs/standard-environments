@@ -545,9 +545,8 @@ def _run_contracts_terraform(
     tests: bool = True,
     main_tf: str = "",
 ) -> tuple[int, list[str]]:
-    """Run contracts-terraform on a tree with this repo's scripts, registering *roots*
-    (tests/ unless *tests* is False, each main.tf holding *main_tf*) and a gateway
-    root, under a stand-in Terraform that exits 1 on a call containing *fails*."""
+    """Run contracts-terraform with this repo's scripts on a gateway root and *roots*
+    (tests/ if *tests*, main.tf of *main_tf*); a fake Terraform exits 1 on *fails*."""
     calls = tmp_path / "calls"
     fake = tmp_path / "terraform"
     fake.write_text(
