@@ -11,6 +11,7 @@ import { isZeroRevoked, useZeroCommunityBenchmarks, useZeroCustomBenchmark, type
 
 import { behindForksKeys, useBehindForksSummary } from "./behind-forks-hooks";
 import {
+  CustomBenchmarkRequestError,
   fetchCommunityBenchmarks,
   fetchCustomBenchmark,
   fetchCustomBenchmarkMembers,
@@ -958,35 +959,46 @@ export function useSharedBenchmarks(userId: string) {
   });
 }
 
-/** Published benchmarks from one live list, with REST matching PostgreSQL search. */
+/** The existing REST search limit, counted after the browser trims and encodes the query. */
+const COMMUNITY_SEARCH_LIMIT = 200;
+/** The same validation error the REST endpoint returns for an overlong search. */
+const COMMUNITY_SEARCH_TOO_LONG = new CustomBenchmarkRequestError("String should have at most 200 characters", 422);
+/** Python's `str.strip` whitespace, applied after the browser's own `trim` as the REST service does. */
+const PYTHON_EDGE_WHITESPACE = /^[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/g;
+
+/** Published benchmarks from one live list, searched locally or through the REST fallback. */
 export function useCommunityBenchmarks(userId: string, filters: CommunityFilters = {}) {
   const { identity } = useIdentity();
   const zero = useZeroCommunityBenchmarks(true);
   const rows = Array.isArray(zero) ? zero : undefined;
   const ownerIds = useMemo(/** Gather the published owners. */ () => rows ? rows.map(/** Select the owner. */ (row) => row.ownerId) : [], [rows]);
   const names = usePersonNames(ownerIds);
-  const search = filters.q?.trim() ?? "";
-  const queryKey = customBenchmarkKeys.community(userId, rows ? { q: search } : filters);
-  useLiveSubjects(zero !== ZERO_PENDING && (!rows || search) ? [liveSubject.community] : [], queryKey);
+  // URLSearchParams sends a USVString, replacing unpaired surrogates before REST validates it.
+  const requestSearch = (filters.q?.trim() ?? "").toWellFormed();
+  const search = requestSearch.replace(PYTHON_EDGE_WHITESPACE, "").toLowerCase();
+  const tooLong = Array.from(requestSearch).length > COMMUNITY_SEARCH_LIMIT;
+  const queryKey = customBenchmarkKeys.community(userId, filters);
+  useLiveSubjects(zero !== ZERO_PENDING && !rows ? [liveSubject.community] : [], queryKey);
   const query = useQuery({
     queryKey,
-    enabled: zero !== ZERO_PENDING && (!rows || Boolean(search)),
+    enabled: zero !== ZERO_PENDING && !rows,
     staleTime: 0,
-    queryFn: /** Search over REST or read the fallback list. */ ({ signal }) => fetchCommunityBenchmarks(rows ? { q: search } : filters, signal),
+    queryFn: /** Read the fallback list. */ ({ signal }) => fetchCommunityBenchmarks(filters, signal),
   });
-  const data = useMemo(/** Keep a card list stable until its source or filters change. */ () => {
-    const found = search && rows && query.data ? new Set(query.data.map(/** Select a matching benchmark id. */ (row) => row.benchmarkId)) : undefined;
-    // Review finding (all rows appear while search waits) is invalid: without a search answer, `found` is undefined and this guard returns no data.
-    return rows && (!search || found)
-      ? rows.filter(/** Apply the search and taxonomy filters. */ (row) => (!found || found.has(row.benchmarkId))
-          && (!filters.domain || row.domainKeys.includes(filters.domain))
-          && (!filters.capability || row.capabilityKeys.includes(filters.capability)))
-        .map(/** Build the viewer's card fields. */ (row) => customBenchmarkFromZero(row, userId, identity.role, names.data?.get(row.ownerId)?.name ?? null))
-      : undefined;
-  }, [rows, search, query.data, filters.domain, filters.capability, userId, identity.role, names.data]);
-  // A failed search refresh leaves cached ids unreliable after the live list changes.
-  if (search && query.isError && zero !== ZERO_PENDING) return { ...query, data: undefined };
-  if (data) return { ...query, data, isPending: false as const, isLoading: false as const, isError: false as const, error: null, status: "success" as const };
-  if (zero === ZERO_PENDING || (rows && search && query.isPending)) return { ...query, data: undefined, error: null, status: "pending" as const, isError: false as const, isSuccess: false as const, isPending: true as const, isLoading: true as const };
+  const data = useMemo(/** Keep a card list stable until its source or filters change. */ () => rows && !tooLong
+    ? rows.filter(/** Apply literal text and taxonomy filters. */ (row) => (!search || row.name.toLowerCase().includes(search) || row.description.toLowerCase().includes(search))
+        && (!filters.domain || row.domainKeys.includes(filters.domain))
+        && (!filters.capability || row.capabilityKeys.includes(filters.capability)))
+      .map(/** Build the viewer's card fields. */ (row) => customBenchmarkFromZero(row, userId, identity.role, names.data?.get(row.ownerId)?.name ?? null))
+    : undefined, [rows, tooLong, search, filters.domain, filters.capability, userId, identity.role, names.data]);
+  if (rows && tooLong) {
+    const result = { ...query, data: undefined, error: COMMUNITY_SEARCH_TOO_LONG, status: "error" as const,
+      isError: true as const, isSuccess: false as const, isPending: false as const, isLoading: false as const };
+    return { ...result, refetch: /** Retrying a local validation refusal does not read REST. */ async () => result };
+  }
+  if (data) return { ...query, data, isPending: false as const, isLoading: false as const, isError: false as const, isSuccess: true as const, error: null, status: "success" as const };
+  if (zero === ZERO_PENDING) return { ...query, data: undefined, error: null, status: "pending" as const, isError: false as const, isSuccess: false as const, isPending: true as const, isLoading: true as const };
+  // A failed fallback search can retain ids from an earlier, no longer current answer.
+  if (requestSearch && query.isError) return { ...query, data: undefined };
   return query;
 }

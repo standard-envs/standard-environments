@@ -341,6 +341,11 @@ async def list_owned(
     )
 
 
+def _escape_like(value: str) -> str:
+    """Escape LIKE metacharacters for a literal substring search."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 async def list_published(
     session: AsyncSession,
     principal: Principal,
@@ -355,11 +360,12 @@ async def list_published(
     name or description and each key given."""
     where: list[sa.ColumnElement[bool]] = [public_benchmark()]
     if q and q.strip():
-        pattern = f"%{q.strip()}%"
+        literal = _escape_like(q.strip())
+        pattern = f"%{literal}%"
         where.append(
             sa.or_(
-                CustomBenchmark.name.ilike(pattern),
-                CustomBenchmark.description.ilike(pattern),
+                CustomBenchmark.name.ilike(pattern, escape="\\"),
+                CustomBenchmark.description.ilike(pattern, escape="\\"),
             )
         )
     if domain:

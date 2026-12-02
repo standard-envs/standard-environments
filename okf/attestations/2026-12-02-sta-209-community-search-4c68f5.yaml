@@ -1,0 +1,56 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-209"
+  at: "2026-12-02T05:20:34.639767Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Community paragraphs against useCommunityBenchmarks, its Zero read, the REST service, and the Community page; did not reread the rest of either note."
+  details: "Community searches locally with literal substring matching and uses escaped REST matching on fallback."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-209"
+  at: "2026-12-02T05:20:34.639767Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Community paragraphs against useCommunityBenchmarks, its Zero read, the REST service, and the Community page; did not reread the rest of either note."
+  details: "Community searches locally with literal substring matching and uses escaped REST matching on fallback."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-209"
+  at: "2026-12-02T05:20:37.547848Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each dependency note for Community search and the changed hooks; did not reread the notes. Builder search and guide-authoring facts are unchanged."
+  details: "Community search implementation changed; these dependency facts remain valid."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-209"
+  at: "2026-12-02T05:20:37.547848Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each dependency note for Community search and the changed hooks; did not reread the notes. Builder search and guide-authoring facts are unchanged."
+  details: "Community search implementation changed; these dependency facts remain valid."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-209"
+  at: "2026-12-02T05:20:37.547848Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each dependency note for Community search and the changed hooks; did not reread the notes. Builder search and guide-authoring facts are unchanged."
+  details: "Community search implementation changed; these dependency facts remain valid."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-209"
+  at: "2026-12-02T05:20:37.547848Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each dependency note for Community search and the changed hooks; did not reread the notes. Builder search and guide-authoring facts are unchanged."
+  details: "Community search implementation changed; these dependency facts remain valid."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-209"
+  at: "2026-12-02T05:20:37.547848Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each dependency note for Community search and the changed hooks; did not reread the notes. Builder search and guide-authoring facts are unchanged."
+  details: "Community search implementation changed; these dependency facts remain valid."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-209"
+  at: "2026-12-02T05:20:37.547848Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each dependency note for Community search and the changed hooks; did not reread the notes. Builder search and guide-authoring facts are unchanged."
+  details: "Community search implementation changed; these dependency facts remain valid."
