@@ -175,6 +175,10 @@ it("preserves the search length limit without a REST read", /** The API counts U
   hook.rerender({ q: "𐐀".repeat(201) });
   expect(hook.result.current.data).toBeUndefined();
   expect(hook.result.current.error).toMatchObject({ status: 422, message: "String should have at most 200 characters" });
+  const error = hook.result.current.error;
+  expect(error).toBeInstanceOf(api.CustomBenchmarkRequestError);
+  hook.rerender({ q: "𐐀".repeat(201) });
+  expect(hook.result.current.error).toBe(error);
   await hook.result.current.refetch();
   expect(fetch).not.toHaveBeenCalled();
   fetch.mockRestore();

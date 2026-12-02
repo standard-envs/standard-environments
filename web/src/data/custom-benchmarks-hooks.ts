@@ -10,7 +10,7 @@ import { ZERO_PENDING } from "@/lib/zero-connection";
 import { isZeroRevoked, useZeroCommunityBenchmarks, useZeroCustomBenchmark, type ZeroCustomBenchmark } from "@/lib/zero-reads";
 
 import { behindForksKeys, useBehindForksSummary } from "./behind-forks-hooks";
-import { COMMUNITY_SEARCH_TOO_LONG, normalizeCommunitySearch } from "./community-search";
+import { communitySearchTooLongError, normalizeCommunitySearch } from "./community-search";
 import {
   fetchCommunityBenchmarks,
   fetchCustomBenchmark,
@@ -982,7 +982,7 @@ export function useCommunityBenchmarks(userId: string, filters: CommunityFilters
       .map(/** Build the viewer's card fields. */ (row) => customBenchmarkFromZero(row, userId, identity.role, names.data?.get(row.ownerId)?.name ?? null))
     : undefined, [rows, tooLong, search, filters.domain, filters.capability, userId, identity.role, names.data]);
   if (rows && tooLong) {
-    const result = { ...query, data: undefined, error: COMMUNITY_SEARCH_TOO_LONG, status: "error" as const,
+    const result = { ...query, data: undefined, error: communitySearchTooLongError(), status: "error" as const,
       isError: true as const, isSuccess: false as const, isPending: false as const, isLoading: false as const };
     return { ...result, refetch: /** Retrying a local validation refusal does not read REST. */ async () => result };
   }
