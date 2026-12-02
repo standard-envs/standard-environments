@@ -410,6 +410,9 @@ reconcile_active_slot() {
         && mv "$config_dir/active-slot.new" "$config_dir/active-slot" \
         || { rm -f "$config_dir/active-slot.new"; return 0; }
       active_slot="blue"
+    elif [ -z "$live_port" ] && [ ! -s "$config_dir/pending-retire" ] \
+      && { [ -d "$data_dir/green" ] || [ -L "$data_dir/green" ]; }; then
+      teardown_slot green "$current" "$current" || true
     fi
   else
     active_port="$(slot_port "$active_slot")"

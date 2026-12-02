@@ -845,26 +845,39 @@ test('same-image poll cleans up a warmed standby left running by a pre-redirect 
     assert.equal(res.status, 0, res.stderr);
     assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
     assert.equal(zero.dataExists('green'), false);
+
+    const legacy = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40)}), undefined, 'legacy');
+    t.after(legacy.clean);
+    mkdirSync(join(legacy.directory, 'data', 'green'), {recursive: true});
+    writeFileSync(join(legacy.directory, 'data', 'green', 'replica.db'), 'standby-replica');
+    writeFileSync(join(legacy.directory, 'containers', 'zero-green'), `${NEW}\n`);
+    const legacyRes = legacy.run();
+    assert.equal(legacyRes.status, 0, legacyRes.stderr);
+    assert.deepEqual(legacy.runningContainers(), {'ge-zero-zero-1': OLD});
+    assert.equal(legacy.dataExists('green'), false);
   });
 
-test('apply_locked takes only the 5 used release arguments without unused attempt/commit params',
-  /** Verify apply_locked drops dead attempt/commit params while preserving failed-release and report attempt tracking. */
+test('failed release deduplication and attempt reporting stay intact after simplifying release dispatch',
+  /** Verify commit/attempt release key prevents duplicate retries and changed commit/attempt triggers retry and report. */
   t => {
-    const source = readFileSync(script, 'utf8');
-    assert.match(source, /apply_locked\(\)\s*\{\s*local image="\$1" release="\$2" running="\$3" token="\$4" registry="\$5"/);
-    assert.match(source, /apply_locked "\$image" "\$release" "\$running" "\$token" "\$registry"/);
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40), attempt: 'a1'}), NEW);
     t.after(zero.clean);
     zero.run();
+    const afterFirst = zero.calls();
+    zero.run();
+    assert.equal(zero.calls(), afterFirst, 'identical release is skipped on retry');
     zero.release(JSON.stringify({image: NEW, commit: 'd'.repeat(40), attempt: 'a2'}));
     zero.run();
-    assert.match(zero.calls(), /up --detach --wait zero-green/);
+    assert.match(zero.calls().slice(afterFirst.length), /up --detach --wait zero-green/);
+    zero.release(JSON.stringify({image: THIRD, commit: 'e'.repeat(40), attempt: 'a3'}));
+    zero.run();
+    assert.match(zero.reports(), /running .*zero@sha256:c.* attempt a3/);
   });
 
 test('waitStdoutHook rejects on timeout when child stalls without emitting marker',
   /** Verify FIFO test helper rejects cleanly instead of hanging indefinitely on a stalled child. */
   async t => {
-    const proc = spawn('bash', ['-c', 'sleep 30']);
+    const proc = spawn('sleep', ['30']);
     t.after(/** Ensure stalled child terminates after test completes. */ () => {
       proc.kill('SIGKILL');
     });
