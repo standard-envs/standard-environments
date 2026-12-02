@@ -1,11 +1,13 @@
 """Unit tests for OKF Schema and Link Integrity Validator."""
 
+import subprocess
 import textwrap
 from io import StringIO
 from pathlib import Path
 
 from rich.console import Console
 
+from ge_okf import validator as validator_module
 from ge_okf.validator import (
     OKFValidator,
     RichValidationFormatter,
@@ -1002,3 +1004,117 @@ def test_rich_validation_formatter(sample_populated_kb: Path, tmp_path: Path):
     output = buf.getvalue()
     assert "OKF v0.2 Knowledge Base Validation" in output
     assert "VALIDATION SUCCEEDED" in output
+
+
+def _ignore_dot_notes(monkeypatch) -> None:
+    """Treat every path under .notes/ as git-ignored, without running git."""
+    monkeypatch.setattr(
+        validator_module,
+        "_git_ignored_paths",
+        lambda root, paths: {path for path in paths if path.startswith(".notes/")},
+    )
+
+
+def _lnk007(report) -> list:
+    """Return the LNK-007 errors in a validation report."""
+    return [item for item in report.errors if item.rule_id == "LNK-007"]
+
+
+def _concept(tmp_path: Path, frontmatter: str, body: str = "Body.\n") -> Path:
+    """Write one concept under tmp_path/okf and return the okf directory."""
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir(exist_ok=True)
+    (okf_dir / "concept.md").write_text(
+        "---\ntype: concept\ntitle: Pointer\n"
+        f"description: Points at a gitignored file.\n{frontmatter}---\n\n{body}",
+        encoding="utf-8",
+    )
+    return okf_dir
+
+
+def test_lnk007_flags_resource_pointer_into_gitignored_path(tmp_path, monkeypatch):
+    _ignore_dot_notes(monkeypatch)
+    okf_dir = _concept(tmp_path, 'resource: ".notes/planning/inventory.jsonl"\n')
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert len(_lnk007(report)) == 1
+
+
+def test_lnk007_flags_gitignored_pointer_even_when_the_file_exists(
+    tmp_path, monkeypatch
+):
+    _ignore_dot_notes(monkeypatch)
+    (tmp_path / ".notes" / "planning").mkdir(parents=True)
+    (tmp_path / ".notes" / "planning" / "inventory.jsonl").write_text(
+        "{}\n", encoding="utf-8"
+    )
+    okf_dir = _concept(tmp_path, 'resource: ".notes/planning/inventory.jsonl"\n')
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert len(_lnk007(report)) == 1
+
+
+def test_lnk007_passes_a_pointer_to_a_tracked_path(tmp_path, monkeypatch):
+    _ignore_dot_notes(monkeypatch)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    okf_dir = _concept(tmp_path, 'resource: "src/app.py"\n')
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert _lnk007(report) == []
+
+
+def test_lnk007_flags_relationship_fields_and_inline_links_into_gitignored_paths(
+    tmp_path, monkeypatch
+):
+    _ignore_dot_notes(monkeypatch)
+    okf_dir = _concept(
+        tmp_path,
+        'related: [".notes/planning/inventory.jsonl"]\n',
+        "See [inventory](.notes/planning/inventory.jsonl).\n",
+    )
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert len(_lnk007(report)) == 2
+    assert not any(item.rule_id in {"LNK-001", "LNK-002"} for item in report.errors)
+
+
+def test_lnk007_ignores_a_gitignored_path_named_only_in_a_code_span(
+    tmp_path, monkeypatch
+):
+    _ignore_dot_notes(monkeypatch)
+    okf_dir = _concept(
+        tmp_path, "", "The plan lives under `.notes/plans/` by convention.\n"
+    )
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert _lnk007(report) == []
+
+
+def test_gitignored_check_judges_nothing_when_git_cannot_answer(tmp_path, monkeypatch):
+    completed = subprocess.CompletedProcess(
+        args=[], returncode=128, stdout="", stderr="fatal: not a git repository"
+    )
+    monkeypatch.setattr(
+        validator_module.subprocess, "run", lambda *args, **kwargs: completed
+    )
+
+    assert validator_module._git_ignored_paths(tmp_path, [".notes/x.md"]) == set()
+
+
+def test_gitignored_check_parses_nul_separated_ignored_paths(tmp_path, monkeypatch):
+    completed = subprocess.CompletedProcess(
+        args=[], returncode=0, stdout=".notes/x.md\0", stderr=""
+    )
+    monkeypatch.setattr(
+        validator_module.subprocess, "run", lambda *args, **kwargs: completed
+    )
+
+    assert validator_module._git_ignored_paths(tmp_path, [".notes/x.md", "a.md"]) == {
+        ".notes/x.md"
+    }

@@ -148,6 +148,7 @@ Malformed optional families remain consumable and are surfaced as guidance:
 - **`LNK-004`**: Orphan concept detection (warns on isolated concepts).
 - **`LNK-005`**: Cycle detection in `depends_on` directed graph (must be DAG).
 - **`LNK-006`**: Legacy document redirection verification.
+- **`LNK-007`**: Git-ignored target check. A `resource` pointer, a frontmatter relationship target or an inline link target that names a path `git check-ignore` reports as ignored is an error, whether or not the file exists locally, because other checkouts cannot resolve it. Prose and code spans that name such paths are not checked.
 
 ## Diff-aware impact check
 

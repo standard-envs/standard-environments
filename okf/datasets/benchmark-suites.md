@@ -2,7 +2,6 @@
 type: dataset
 title: "Supported Benchmark Suites and Corpus Inventory"
 description: "What the dataset inventory records per task, task counts and conversion state for a sample of its datasets, and the task checks the dataset manifest enforces."
-resource: ".notes/planning/dataset_inventory.jsonl"
 tags:
   - dataset
   - benchmarks

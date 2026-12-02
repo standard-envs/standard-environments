@@ -2,7 +2,6 @@
 type: runbook
 title: "Runbook: Agent Execution, LLM Judging, and Independent Ticket Review"
 description: "How a verifier is run with ge-rewardkit, se grade and se run, how judge failures are recorded, and the review receipt and local gate a branch passes before its first push."
-resource: ".notes/runbooks/agent-and-review.md"
 tags:
   - runbook
   - code-review
