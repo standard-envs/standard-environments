@@ -110,8 +110,8 @@ def _one_root(job: str, count: int) -> str:
 def problems(repo: Path = REPO_ROOT) -> list[str]:
     """Each way the registry and the .tf directories under infra/ disagree."""
     # Review 2026-12-01 asked for the old ABANDON scan of .tf files: STA-164 reads no
-    # HCL, and this check runs only in Deploy's terraform job, as check-plan does, so
-    # the scan gave no earlier signal than check-plan's on the plan Deploy applies.
+    # HCL for secret versions, and check-plan refuses a lost one from the plan Deploy
+    # applies.
     registry = _registry(repo)
     roots, modules = registry.get("roots", []), registry.get("modules", [])
     dirs = _tf_dirs(repo)

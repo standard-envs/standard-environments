@@ -26,3 +26,17 @@
   status: pass
   method: "read-against-code"
   details: "Re-read the Deploy terraform-job check bullet against problems() after the review fixes: a non-literal read in a root's .tf or .tf.json fails (a .tf.json escaped quote never matches LITERAL), any read in a module fails, and a function name in a comment or literal string or heredoc text is not a call (_code). Other sections not re-read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "sta-185-terraform-root-reads"
+  at: "2026-12-02T05:14:59.797609Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Re-read the contracts-terraform paragraph against the Makefile recipe after the orchestrator's ruling: the recipe first runs the tree's own scripts/terraform_roots.py check --repo . by relative path through uv run --no-project, then lists tested roots with the Makefile's own script; an unparseable registry now fails in check (tomllib in _registry). Other sections not re-read."
+- note: "okf/runbooks/main-vm.md"
+  by: "sta-185-terraform-root-reads"
+  at: "2026-12-02T05:15:01.340923Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Re-read the Deploy terraform-job check bullet against the Makefile's contracts-terraform recipe and deploy.yml's terraform job: the pre-push target now runs the pushed tree's own check first, and deploy.yml still runs terraform_roots.py check after the merge. Other sections not re-read."

@@ -624,13 +624,18 @@ Older Makefiles without the completion signal may conservatively repeat the
 guard. Standalone current Make invocations still execute the guard; only that
 gate invocation reuses its completion path.
 
-`contracts-terraform` runs `init -backend=false` and `test` in each root
-`infra/terraform-roots.toml` names with a `tests/` folder, in registry order, as
-`scripts/terraform_roots.py tested` lists them; an empty list exits red, so the target cannot
-pass by testing nothing. The shared hook also runs this recipe in older pushed trees, so it
-calls the script beside its own Makefile with `--repo .` through `uv run --no-project`, so an
-older tree's own `pyproject.toml` is never read or synced, and a tree with no registry tests
-nothing. The selector adds it for a `.tf`, `.tf.json`, `.tftest.hcl`,
+`contracts-terraform` first runs the pushed tree's own `scripts/terraform_roots.py check`, the
+check Deploy's `terraform` job runs after the merge ([main VM runbook](main-vm.md)), so a
+problem it finds, such as a file read the selection below cannot follow, fails the push instead
+of Deploy; Deploy still runs it too. The tree's own script, called by relative path, judges
+each tree by that tree's rules, never by a newer Makefile's. The target
+then runs `init -backend=false` and `test` in each root `infra/terraform-roots.toml` names with
+a `tests/` folder, in registry order, as `scripts/terraform_roots.py tested` lists them; an
+empty list exits red, so the target cannot pass by testing nothing. The shared hook also runs
+this recipe in older pushed trees, whose own script has no `tested`, so that list comes from the
+script beside the Makefile, with `--repo .`. Both calls go through `uv run --no-project`, so an
+older tree's own `pyproject.toml` is never read or synced, and a tree with no registry runs
+neither. The selector adds it for a `.tf`, `.tf.json`, `.tftest.hcl`,
 `.tftest.json`, `.tfvars`, `.tfvars.json` or `.terraform.lock.hcl` file under `infra/`, for the
 registry and that script, and for the mise pin. It also adds it for each file a tested root
 reads, such as `infra/main-vm/startup.sh` or `infra/litellm/callbacks/`'s Python:
@@ -641,7 +646,7 @@ counts where Terraform evaluates it, including inside a string's or heredoc's `$
 never in a comment or in a string's or heredoc's literal text. The pushed tree's registry and
 Terraform files decide, and a tree with no registry reads nothing. The selector reads the
 roots only when no Terraform input or tooling file changed, so a pushed registry that TOML
-cannot parse still selects the contract, whose `tested` call then fails on it.
+cannot parse still selects the contract, whose `check` call then fails on it.
 
 Terraform's plugins listen on a unix socket made under `TMPDIR`, and macOS refuses a
 socket path over 104 bytes. A gate's contracts folder is 83 bytes (with a `/Users/djb`

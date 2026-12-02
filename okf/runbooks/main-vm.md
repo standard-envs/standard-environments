@@ -365,7 +365,9 @@ On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `te
   in a module, whose `path.module` is its own folder. A function name in a comment, or in a
   string's or heredoc's literal text, is not a call. The check finds roots and modules from the
   directory listing alone, never from a `.tf` file's contents or a workflow, so a new root or
-  module is added to the registry by hand;
+  module is added to the registry by hand. The pre-push `contracts-terraform` target runs the
+  pushed tree's own copy of this check first ([pre-push reviews](pre-push-reviews.md)), and this
+  run after the merge stays as the last check;
 - skips a merge from before `infra/terraform-roots.toml` existed, since Deploy runs main's
   workflow on that merge's checkout, which lacks the job's scripts, and the registry's own merge
   applies every root after it;
