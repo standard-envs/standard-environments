@@ -224,6 +224,24 @@ def test_comments_and_multiple_operations_cannot_execute_mutations(tmp_path: Pat
     assert [node["isResolved"] for node in threads] == [False]
 
 
+def test_a_shorthand_selection_after_an_operation_is_a_second_operation(tmp_path: Path) -> None:
+    """A `{ ... }` after any operation, shorthand included, is a second one: the fake refuses it and opens nothing."""
+    fake, _ = _fast_rest(tmp_path)
+    info, create = _recorded("repository-info"), _recorded("create-pull-request")
+    repo_id = _ask(fake, info["query"], info["variables"])["data"]["repository"]["id"]
+    create_vars = {"input": create["variables"]["input"] | {"repositoryId": repo_id, "baseRefName": "main"}}
+    trailing = "\n{ createPullRequest(input: $input) { pullRequest { id } } }"
+
+    assert read_graphql(info["query"] + trailing)[0] == "multiple"
+    assert read_graphql("{ repository { id } }" + trailing)[0] == "multiple"
+    answer = _ask(fake, info["query"] + trailing, info["variables"] | create_vars)
+    assert [error["type"] for error in answer.get("errors", [])] == ["NOT_FOUND"]
+    assert "repository" not in (answer.get("data") or {})
+    branch = _recorded("view-pull-request-for-branch")
+    pulls = _ask(fake, branch["query"], branch["variables"] | {"headRefName": HEAD})["data"]["repository"]
+    assert pulls["pullRequests"]["nodes"] == []
+
+
 def test_block_string_escaped_quotes_and_scoped_fragment_locations(tmp_path: Path) -> None:
     """Escaped triple quotes stay inside block strings and locations ignore other root types."""
     fake, _ = _fast_rest(tmp_path)
