@@ -382,6 +382,24 @@ def test_main_waits_on_the_trust_directory_and_the_sidecar_has_no_health_check()
     assert apt.format(package="inotify-tools") in generate.main_dockerfile(bundle)
 
 
+def test_harbor_waits_once_for_the_opened_file() -> None:
+    """Harbor's check blocks on one directory watch for the file start.sh writes, and a failed try does not sleep."""
+    bundle = tomllib.loads(generate.BUNDLE.read_text(encoding="utf-8"))
+    block = generate.healthcheck_block(bundle)
+    opened = bundle["replay"]["opened"]
+    directory, name = opened.rsplit("/", 1)
+    watched = [line for line in block.splitlines() if "inotifywait" in line]
+    assert len(watched) == 1
+    assert 'inotifywait -m -e create -e moved_to --format %f "$dir"' in watched[0]
+    assert name not in watched[0]
+    assert f"dir={directory}\n" in block and f"name={name}\n" in block
+    assert f"timeout_sec = {float(bundle['opened_timeout_sec'])}" in block
+    assert f"retries = {bundle['healthcheck']['retries']}" in block
+    assert bundle["healthcheck"]["retries"] == 1
+    assert "interval_sec" not in block
+    assert f"test -f {opened}" not in block
+
+
 @pytest.mark.parametrize("slug", TASKS)
 def test_the_task_passes_the_platforms_compose_check(fresh_tasks: dict[str, Path], slug: str) -> None:
     """Bundle admission's own call, which reads each Compose file's role and network from the task itself."""

@@ -293,7 +293,7 @@ variables pointing at the system bundle and the world's authority. Its
 entrypoint, `start.sh`, runs as root before any agent exists: it watches the trust directory
 until the sidecar renames `authority.pem` into it (one-shot `ready_timeout_sec`), trusts that
 certificate, runs `opening.py` with `GOOGLE_APPLICATION_CREDENTIALS` on that one command line,
-gives triage its HOME, touches `/run/opened` (Harbor's health check on `main`) and execs the
+gives triage its HOME, touches `/run/opened` (Harbor's one directory watch under `opened_timeout_sec`) and execs the
 command. A failed driver
 ends the container. Nothing in the image or the compose file names the job's key, so the agent's
 processes inherit no pointer to it, and the key's folder is `0700` root.
@@ -315,15 +315,16 @@ its `expected()`, a Dockerfile on the Python pin and `test.sh`, which grades
 `--artifacts /var/world`. `solution/solve.sh` exits 1: the oracle is not built yet.
 `tests/test_eval_generate.py` holds a fresh generation to the committed task file for file,
 `main`'s file set and driver bytes, the settings, the aliases against a built world's hosts, the
-`--source` copy's head, the trust-directory wait, and each refusal.
+`--source` copy's head, the trust-directory wait, Harbor's one watch for `/run/opened`, and each refusal.
 
 Open:
 
 - the task runs on the public network until a dry trial shows how an allowlist meets the
   sidecar's aliases;
 - OSV and the npm registry are reached for real;
-- the images' sizes, the task's cpus, memory and storage, and Harbor's check on `main` (2 s,
-  60 tries) are not measured; `ready_timeout_sec` is the sidecar's failure bound, not a measured startup;
+- the images' sizes, the task's cpus, memory and storage, and how long the opening driver takes
+  are not measured; `ready_timeout_sec` is the sidecar's failure bound and `opened_timeout_sec` is
+  Harbor's, not a measured startup;
 - the oracle is a stub;
 - the case's commit is copied in only by a local `--source` run (`.gitignore` keeps it out of
   git), so no hosted run builds the sidecar yet;
