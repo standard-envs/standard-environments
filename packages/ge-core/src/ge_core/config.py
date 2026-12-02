@@ -3,8 +3,9 @@
 Every port has exactly one setting choosing its implementation, and
 `ge_core.adapters.factory` is the only module that reads them. That pairing is
 what makes SPEC 2's "everything runnable locally" real: a laptop reproduces the
-whole loop with no environment variables set at all, because every default here
-is the local one -- filesystem blobs, a natively-installed Postgres, and Docker
+whole loop with no settings beyond an explicit `GE_ENVIRONMENT_NAME=local` (the
+local launcher supplies it), because every other default here is the local one
+-- filesystem blobs, a natively-installed Postgres, and Docker
 only where Harbor actually needs it (running task containers).
 
 Defaults are deliberately not "safe but useless". `GE_RUNNER__ENVIRONMENT` is

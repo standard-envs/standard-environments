@@ -112,6 +112,25 @@ def _run_isolated_pytest(tmp_path, source, dotenv, *args):
     return result.stdout
 
 
+def test_live_mode_without_a_label_refuses_dev_header(tmp_path):
+    """A live selection with no label cannot inherit the local opt-in."""
+    output = _run_isolated_pytest(
+        tmp_path,
+        "import pytest\n"
+        "from pydantic import ValidationError\n"
+        "from ge_core.config import Settings\n"
+        "pytestmark = pytest.mark.live\n"
+        "def test_refuses():\n"
+        "    with pytest.raises(ValidationError, "
+        "match='explicit GE_ENVIRONMENT_NAME=local'):\n"
+        "        Settings(identity={'backend': 'dev_header'})\n",
+        "",
+        "-m",
+        "live",
+    )
+    assert "1 passed" in output
+
+
 def test_collection_ignores_invalid_operator_dotenv(tmp_path):
     (tmp_path / "fixture.env").write_text(
         "GE_API_DATABASE_POOL_SIZE=17\n"
