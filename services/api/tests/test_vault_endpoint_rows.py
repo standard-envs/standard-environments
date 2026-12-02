@@ -100,6 +100,110 @@ def test_models_keep_sampling_studio_facts_order_and_disappearance() -> None:
     assert updated["sampling"] == {"temperature": 0.7}
 
 
+async def test_legacy_studio_prefill_keeps_display_drain_and_rest_list_available(
+    monkeypatch,
+    caplog,
+) -> None:
+    """Omit invalid saved prefill while retaining facts and later dirty displays."""
+    from unittest.mock import AsyncMock, Mock
+    from uuid import uuid4
+
+    from pydantic import ValidationError
+
+    from ge_api.db.tables import EndpointModel
+    from ge_api.routers import endpoints
+    from ge_api.schemas import StudioLoadRequest
+    from ge_api.services.studio_control import saved_load_options
+    from ge_api.services.vault_endpoint_rows import rebuild_endpoint_displays
+    from ge_core.models.self_hosted import ServerKind
+    from ge_core.ports.identity import Principal, Role
+
+    legacy, healthy = endpoint(), endpoint()
+    healthy.endpoint_id, healthy.label = UUID(int=2), "Healthy"
+    legacy_request = {
+        "context_length": 4096,
+        "lanes": 1,
+        "legacy_runtime": "sensitive-legacy-prefill-canary",
+    }
+    for row, requested in (
+        (legacy, legacy_request),
+        (healthy, {"context_length": 4096, "lanes": 1}),
+    ):
+        row.server_kind = ServerKind.UNSLOTH_STUDIO
+        row.models = [
+            EndpointModel(
+                model_id="studio-model",
+                display_name="Studio model",
+                gateway_alias="sh-test",
+                seen_at=row.created_at,
+                loaded=True,
+                supports_tools=True,
+                quantization_unrecognized=False,
+                requested_load_options=requested,
+                context_length=8192,
+                training_context_length=32768,
+                parallel_slots=2,
+                speculative_decoding=True,
+                server_build="studio-build",
+                load_cache_type_kv="q8_0",
+            )
+        ]
+    session = AsyncMock()
+    session.execute.side_effect = [
+        Mock(
+            all=Mock(
+                return_value=[
+                    (legacy.endpoint_id, uuid4()),
+                    (healthy.endpoint_id, uuid4()),
+                ]
+            )
+        ),
+        Mock(),
+        Mock(),
+    ]
+    session.scalar.side_effect = [legacy, healthy]
+
+    await rebuild_endpoint_displays(session)
+
+    written = [
+        call.args[0].compile().params
+        for call in session.execute.await_args_list
+        if call.args[0].is_update
+    ]
+    assert [write["display"]["label"] for write in written] == ["Server", "Healthy"]
+    assert all(write["dirty_version"] is None for write in written)
+    shown = written[0]["display"]["models"][0]
+    assert shown["loaded"] is True and shown["supports_tools"] is True
+    assert shown["load_options"] == {
+        "requested": None,
+        "native_context_length": 32768,
+        "context_length": 8192,
+        "parallel_slots": 2,
+        "gguf_variant": None,
+        "speculative_decoding": True,
+        "server_build": "studio-build",
+        "settings": {"cache_type_kv": "q8_0"},
+    }
+    assert written[1]["display"]["models"][0]["load_options"]["requested"]["lanes"] == 1
+    monkeypatch.setattr(
+        endpoints, "list_endpoints", AsyncMock(return_value=[legacy, healthy])
+    )
+    answer = await endpoints.list_user_endpoints(
+        Principal(user_id="owner", role=Role.CONTRIBUTOR),
+        AsyncMock(),
+        include_revoked=False,
+    )
+    assert [row.label for row in answer] == ["Server", "Healthy"]
+    assert answer[0].models[0].load_options is not None
+    assert answer[0].models[0].load_options.requested is None
+    assert "sensitive-legacy-prefill-canary" not in caplog.text
+    assert "sensitive-legacy-prefill-canary" not in str(written)
+    with pytest.raises(ValidationError):
+        StudioLoadRequest.model_validate(legacy_request)
+    with pytest.raises(ValidationError):
+        saved_load_options(legacy_request)
+
+
 async def test_list_rest_still_uses_same_safe_wire_answer(monkeypatch) -> None:
     """The existing route retains the liveness columns that Zero overlays separately."""
     from unittest.mock import AsyncMock

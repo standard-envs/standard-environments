@@ -725,9 +725,11 @@ it.each([false, true])("keeps a ready Vault mounted while a new endpoint display
     return <><button onClick={/** Save the create response only in page state. */ () => setConnector("one-time relay config")}>Create relay</button>
       <span>{connector}</span><span data-testid="endpoint-answer">{answer}</span></>;
   }
+  const answers: unknown[] = [];
   /** Mount the Vault page only once its endpoint feed has answered. */
   function Probe() {
     const rows = useZeroVaultEndpoints(sync.userId);
+    answers.push(rows);
     return Array.isArray(rows) ? <ReadyVault answer={JSON.stringify(rows)} /> : <span>{rows === ZERO_PENDING ? "pending" : "fallback"}</span>;
   }
   const ready = { endpointId: "one", userId: "alice", createdAt: 1, status: "connected", lastSeenAt: null,
@@ -742,6 +744,9 @@ it.each([false, true])("keeps a ready Vault mounted while a new endpoint display
     act(/** The source transaction precedes its asynchronous display build. */ () => sync.listeners[0]([...priorRows, stub], "complete"));
     expect(screen.getByText("one-time relay config")).toBeInTheDocument();
     expect(screen.getByTestId("endpoint-answer")).toHaveTextContent(JSON.stringify(priorRows));
+    const answerWithStub = answers.at(-1);
+    view.rerender(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    expect(answers.at(-1)).toBe(answerWithStub);
     act(/** The completed projection joins the same mounted page. */ () => sync.listeners[0]([...priorRows, { ...stub, display: { label: "new relay" } }], "complete"));
     expect(screen.getByText("one-time relay config")).toBeInTheDocument();
     expect(screen.getByTestId("endpoint-answer")).toHaveTextContent("new relay");

@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Row, Zero } from "@rocicorp/zero";
 
 import { schema, type Schema } from "../../../services/zero/src/schema";
@@ -465,9 +465,11 @@ export function useZeroVaultEndpoints(userId: string) {
   const initial = repairing && !sameOwner;
   const display = useZeroPendingDeadline(initial ? ZERO_PENDING : undefined,
     `vault-endpoints:${userId}`, false, "vault.endpoints");
-  if (initial) return display;
-  return Array.isArray(rows) && repairing
-    ? rows.filter(/** Omit only unbuilt stubs until their committed display arrives. */ (row) => row.display !== null) : rows;
+  const builtRows = useMemo(/** Keep the authoritative array stable while a new row builds. */ () =>
+    Array.isArray(rows) && repairing
+      ? rows.filter(/** Omit only unbuilt stubs until their display arrives. */ (row) => row.display !== null)
+      : rows, [rows, repairing]);
+  return initial ? display : builtRows;
 }
 
 /** Read the deployment's credential options and display facts through Zero. */

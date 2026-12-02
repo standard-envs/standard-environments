@@ -2,6 +2,7 @@
 
 import { useZeroTaskDisplay } from "@/lib/zero-reads";
 import { ZERO_PENDING } from "@/lib/zero-connection";
+import { refusedAccess } from "@/lib/query-client";
 
 import { useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
 
@@ -39,6 +40,7 @@ import type {
   CredentialPatch,
   EndpointDraft,
   EndpointPatch,
+  ModelEndpoint,
   StudioLoadRequest,
   StudioLoadStatus,
   TaskProvenance,
@@ -2477,25 +2479,43 @@ export function useVault(
 
   const endpointKey = useMemo(() => queryKeys.endpoints(devUserId), [devUserId]);
 
-  const [clearedEndpointCache, setClearedEndpointCache] = useState<{ key: typeof endpointKey; revokedAt: number }>();
-  const endpointReauthorizing = endpointRevokedAt !== undefined
-    && (clearedEndpointCache?.key !== endpointKey || clearedEndpointCache.revokedAt !== endpointRevokedAt);
+  const [endpointAnswer, setEndpointAnswer] = useState<{ key: typeof endpointKey; rows: readonly ModelEndpoint[] }>();
+  const sameOwnerAnswer = endpointAnswer?.key === endpointKey ? endpointAnswer : undefined;
+  if (endpointAnswer && (!sameOwnerAnswer || endpointRevokedAt !== undefined)) setEndpointAnswer(undefined);
+  else if (Array.isArray(replica.endpoints) && sameOwnerAnswer?.rows !== replica.endpoints) {
+    setEndpointAnswer({ key: endpointKey, rows: replica.endpoints });
+  }
+  const endpointBoundary = endpointRevokedAt ?? (replica.endpoints === undefined ? sameOwnerAnswer : undefined);
+  const [clearedEndpointCache, setClearedEndpointCache] = useState<{ key: typeof endpointKey; boundary: typeof endpointBoundary }>();
+  const endpointResetting = endpointBoundary !== undefined
+    && (clearedEndpointCache?.key !== endpointKey || clearedEndpointCache.boundary !== endpointBoundary);
   // REST listens to endpoint changes only while Zero cannot answer this owner.
   useLiveSubjects([restEndpoints && liveSubject.endpoints(devUserId)], endpointKey);
   const endpoints = useQuery({
     queryKey: endpointKey,
-    queryFn: ({ signal }) => api.fetchEndpoints(signal),
-    enabled: restEndpoints && !endpointReauthorizing,
+    queryFn: /** An authorization refusal discards the held Zero answer alongside the shared REST cache. */ async ({ signal }) => {
+      try {
+        return await api.fetchEndpoints(signal);
+      } catch (error) {
+        if (!signal.aborted && error instanceof api.ApiRequestError && refusedAccess(error)) {
+          setEndpointAnswer(/** A refused owner answer cannot return during a retry. */ (current) => current?.key === endpointKey ? undefined : current);
+        }
+        throw error;
+      }
+    },
+    enabled: restEndpoints && !endpointResetting,
   });
-  const visibleEndpoints = endpointRevokedAt !== undefined && (endpointReauthorizing || endpoints.error) ? undefined : endpoints.data;
-  useEffect(/** Clear the old response and cancel its request before allowing REST to reauthorize. */ () => {
-    if (endpointRevokedAt === undefined || !endpointReauthorizing) return;
+  // Release the Zero snapshot only once the successful REST answer is visible, keeping the page mounted.
+  if (sameOwnerAnswer && restEndpoints && !endpointResetting && endpoints.isSuccess) setEndpointAnswer(undefined);
+  const visibleEndpoints = endpointResetting || (endpointRevokedAt !== undefined && endpoints.error) ? undefined : endpoints.data;
+  useEffect(/** Discard pre-Zero REST data and requests before fallback or explicit reauthorization. */ () => {
+    if (endpointBoundary === undefined || !endpointResetting) return;
     let active = true;
-    void queryClient.resetQueries({ queryKey: endpointKey, exact: true }).then(/** Open a fresh read for this withdrawal. */ () => {
-      if (active) setClearedEndpointCache({ key: endpointKey, revokedAt: endpointRevokedAt });
+    void queryClient.resetQueries({ queryKey: endpointKey, exact: true }).then(/** Open a fresh read after cancelling the older request. */ () => {
+      if (active) setClearedEndpointCache({ key: endpointKey, boundary: endpointBoundary });
     });
     return () => { active = false; };
-  }, [endpointKey, endpointReauthorizing, endpointRevokedAt, queryClient]);
+  }, [endpointKey, endpointResetting, endpointBoundary, queryClient]);
 
   const invalidatePrivateMetadata = useCallback(
     () =>
@@ -2640,7 +2660,8 @@ export function useVault(
   const credentialData = Array.isArray(replica.metadata) ? replica.metadata : credentials.data;
   const optionData = Array.isArray(replica.options) ? replica.options : credentialOptions.data;
   const usageData = Array.isArray(replica.usage) ? replica.usage : credentialUsage.data;
-  const restEndpointData = restEndpoints ? visibleEndpoints : undefined;
+  const heldEndpointData = endpointRevokedAt === undefined ? sameOwnerAnswer?.rows : undefined;
+  const restEndpointData = restEndpoints ? visibleEndpoints ?? heldEndpointData : heldEndpointData;
   const endpointData = Array.isArray(replica.endpoints) ? replica.endpoints : restEndpointData;
   const resources: ResourceEnvelope = useMemo(
     () => ({
@@ -2668,10 +2689,10 @@ export function useVault(
       || (restOptions && credentialOptions.isPending && credentialOptions.fetchStatus !== "idle")
       || (restUsage && credentialUsage.isPending && credentialUsage.fetchStatus !== "idle"),
     error: restCredentials ? credentials.error : null,
-    endpointsLoading: replica.endpoints === ZERO_PENDING
-      || endpointReauthorizing
-      || (restEndpoints && endpoints.isPending && endpoints.fetchStatus !== "idle"),
-    endpointsError: restEndpoints && !endpointReauthorizing ? endpoints.error : null,
+    endpointsLoading: endpointData === undefined && (replica.endpoints === ZERO_PENDING
+      || endpointResetting
+      || (restEndpoints && endpoints.isPending && endpoints.fetchStatus !== "idle")),
+    endpointsError: restEndpoints && !endpointResetting ? endpoints.error : null,
     credentialUsageError: restUsage ? credentialUsage.error : null,
     resources,
     actions,

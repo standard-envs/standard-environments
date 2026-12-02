@@ -143,9 +143,10 @@ changes when the relay connects, disconnects or is revoked. Probe and model
 edits wake the projection worker. A partial index selects its dirty rows without
 scanning clean endpoint history. The first endpoint list waits for its display
 rows to build. A new endpoint still building leaves the ready list and connector
-form mounted. REST supplies the list when Zero cannot answer.
-A Zero authorization withdrawal clears the visible list until a fresh REST
-read authorizes it.
+form mounted. On disconnect, the last answer for the owner stays visible while
+a fresh REST read runs. Zero authorization withdrawal or REST access refusal
+clears the visible list until a fresh read authorizes it. A stored Studio
+request that no longer matches the schema is omitted from the display's prefill.
 
 Since 2026-12-02 (STA-219), Dataset imports reads its existing pipeline definitions
 and runs through Zero, publishing only the display fields from their existing
