@@ -5,7 +5,6 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-import test_repo_imports_api as repository_fixtures
 from human_reviews_support import DESCRIPTOR
 
 from ge_api.db.tables import (
@@ -18,8 +17,6 @@ from ge_api.services.human_review_bindings import (
     review_binding,
 )
 from ge_api.testing import write_bundle
-
-repo = repository_fixtures.repo
 
 
 def _import(role: str, commit: str) -> RepoImport:

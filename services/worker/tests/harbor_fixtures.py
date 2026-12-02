@@ -148,17 +148,3 @@ def rung_job_result(agent: str, reward: float | None, **overrides) -> dict:
     oracle trial.
     """
     return job_result([rung_trial(agent, reward)], **overrides)
-
-
-def gate_job_result(
-    *, nop: float | None = 0.0, oracle: float | None = 1.0, **overrides
-) -> dict:
-    """A `JobResult` carrying both rungs in one job.
-
-    The pre-ladder shape. Kept because rows written that way still exist and
-    `record_gate_result` still has to read them (`validity_gate_runs.rung` is
-    NULL on exactly those), not because anything new should produce it.
-    """
-    return job_result(
-        [rung_trial("nop", nop), rung_trial("oracle", oracle)], **overrides
-    )

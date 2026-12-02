@@ -3,35 +3,10 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-import pytest
-
 from ge_core.ports.identity import Principal, Role
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 REVIEWER = Principal(user_id="dev-reviewer", role=Role.CONTRIBUTOR)
-
-
-@pytest.fixture
-async def client(api_app, session):
-    """Shadows `ge_api.testing.client`: also wires `app.state.sessionmaker`
-    to the fixture `session` (166), since a second, uncommitted connection
-    can never see this test's writes -- only the shared session can."""
-    import httpx
-
-    class _SameSessionScope:
-        async def __aenter__(self):
-            return session
-
-        async def __aexit__(self, *exc) -> None:
-            return None
-
-    api_app.state.sessionmaker = lambda: _SameSessionScope()
-
-    transport = httpx.ASGITransport(app=api_app)
-    async with httpx.AsyncClient(
-        transport=transport, base_url="http://testserver"
-    ) as http_client:
-        yield http_client
 
 
 _GOOSE_FIXTURE = (

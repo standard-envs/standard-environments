@@ -3,21 +3,13 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
 
-from ge_api.db.tables import (
-    CustomBenchmark,
-    CustomBenchmarkTask,
-    Task,
-)
 from ge_api.routers.run_groups import _comparison_siblings
 from ge_api.schemas import RunGroupComparisonSubmitRequest, RunGroupSubmitRequest
 from ge_api.services import run_groups as run_groups_service
-from ge_core.models.review import ReviewState
-from ge_core.models.task import TaskProvenance, TaskVisibility
 
 OWNER = "dev-contributor"
 STRANGER = "dev-reviewer"
@@ -27,63 +19,6 @@ RUN = {"agents": ["nop"], "n_attempts": 2, "sandbox": {"provider": "docker"}}
 def _digest(seed: str) -> str:
     """A well-formed sha256 digest derived from `seed`."""
     return "sha256:" + hashlib.sha256(seed.encode()).hexdigest()
-
-
-async def _custom_benchmark(
-    session, *, count: int = 3, archived: bool = False
-) -> tuple[UUID, list[Task]]:
-    """Forks of accepted benchmark tasks, collected by their owner."""
-    parent = Task(
-        org="ticket-custom",
-        name=f"parent-{uuid4().hex[:6]}",
-        version=1,
-        digest=_digest(f"parent-{uuid4()}"),
-        archive_digest=_digest("parent-archive"),
-        contributor_id="dev-admin",
-        title="Parent",
-        state=ReviewState.ACCEPTED,
-        provenance=TaskProvenance.BENCHMARK_REFERENCE,
-        visibility=TaskVisibility.BENCHMARK,
-    )
-    session.add(parent)
-    await session.flush()
-    benchmark = CustomBenchmark(
-        owner_id=OWNER,
-        name=f"mine-{uuid4().hex[:6]}",
-        domain_keys=["software_computing"],
-        capability_keys=["coding_software_maintenance"],
-        taxonomy_version="v1",
-        archived_at=datetime.now(UTC) if archived else None,
-    )
-    session.add(benchmark)
-    await session.flush()
-    forks = []
-    for ordinal in range(count):
-        fork = Task(
-            org=OWNER,
-            name=f"{parent.name}-fork-{ordinal}",
-            version=1,
-            digest=_digest(f"fork-{uuid4()}"),
-            archive_digest=_digest(f"fork-archive-{ordinal}"),
-            contributor_id=OWNER,
-            title=f"Fork {ordinal}",
-            state=ReviewState.ACCEPTED,
-            provenance=TaskProvenance.BENCHMARK_REFERENCE,
-            forked_from_digest=parent.digest,
-        )
-        session.add(fork)
-        await session.flush()
-        session.add(
-            CustomBenchmarkTask(
-                benchmark_id=benchmark.benchmark_id,
-                ordinal=ordinal,
-                task_id=fork.task_id,
-                task_digest=fork.digest,
-            )
-        )
-        forks.append(fork)
-    await session.commit()
-    return benchmark.benchmark_id, forks
 
 
 def _request(benchmark_id: UUID, selection: dict, key: str) -> dict:

@@ -3,8 +3,6 @@
 from dataclasses import replace
 
 import pytest
-from task_qa_api_support import qa as qa  # noqa: F401
-from test_repo_imports_api import repo as repo  # noqa: F401
 
 from ge_api.services.task_tree import ManifestReadBudget, TaskTreeUnavailable
 from ge_core.layer_manifest import LayerEntry

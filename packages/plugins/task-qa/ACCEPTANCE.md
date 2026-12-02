@@ -63,12 +63,12 @@ records below do not establish hosted acceptance for their other cases.
 
 ## Regression and live-case checklist
 
-Run the deterministic suite from the repository root with an isolated
-`GE_API_TEST_DATABASE_URL`, then exercise the live cases below with the configured
+Run the deterministic suite from the repository root (it needs no database since
+STA-107, which also deleted `test_task_qa_api.py`), then exercise the live cases below with the configured
 Codex credential. Never use production rows as test fixtures.
 
 ```sh
-uv run pytest services/api/tests/test_task_qa_api.py services/api/tests/test_task_qa_tools.py packages/ge-core/tests/test_conversation.py services/worker/tests/test_task_qa_activities.py -q
+uv run pytest services/api/tests/test_task_qa_tools.py packages/ge-core/tests/test_conversation.py services/worker/tests/test_task_qa_activities.py -q
 cd web && pnpm exec vitest run src/components/task-qa.test.tsx
 ```
 

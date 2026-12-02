@@ -741,7 +741,7 @@ against `RETRY_READ`, so a fact the registry drops fails there, checks that a ti
 wakes the groups holding its task and no other, and sets each watched column to its own
 value to hold that an unchanged value sends nothing.
 Its guard, `test_the_retry_read_uses_no_column_without_a_place`, captures every statement
-the read sends (with `statement_columns.py`) on a group where each branch runs, and fails on
+the read sends (with `statement_columns.py`, deleted in STA-107) on a group where each branch runs, and fails on
 a table the statements name, or a column they join, filter, order on or return in a
 narrower projection, that no list holds; a whole row's columns are held at table level.
 It then runs the read again with each loaded row, and each row an eager (`selectin` or
@@ -791,7 +791,7 @@ is refused with 503 before any read. Opening a stream loads the job row without 
 (`raiseload("*")`), because the resolve reads none and each one costs a statement; a model route
 adds none. It reads `meta.json` on a thread. A running local job opened by trial id takes at most
 six statements from `resolve_trial_stream` to the first `read_steps` for the job's submitter, and no
-`meta.json` read runs on the event loop (all in `test_trial_stream_queries.py`:
+`meta.json` read runs on the event loop (all in `test_trial_stream_queries.py` (deleted in STA-107):
 `test_a_stream_loads_none_of_the_jobs_seven_eager_collections` (deleted in STA-107),
 `test_a_model_routed_stream_loads_no_route_rows` (deleted in STA-107),
 `test_opening_a_local_stream_reads_meta_json_off_the_event_loop`, deleted in STA-107). Each authorization recheck

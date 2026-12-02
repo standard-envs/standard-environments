@@ -2,14 +2,10 @@
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from uuid import UUID, uuid4
+from uuid import UUID
 
-import pytest
 import sqlalchemy as sa
-from analyses_api_support import _job
 from plugin_runs_api_support import ADMIN
-from plugin_runs_api_support import run_files as run_files  # noqa: F401
-from task_qa_api_support import qa as qa  # noqa: F401
 
 from ge_api.db.tables.skill_refinements import SkillRefinement
 from ge_api.services import skill_refinement as service
@@ -27,37 +23,6 @@ async def collected(client, session, storage, base, query=""):
     for refinement_id in list(ids):
         await service.collect_finished(session, storage, refinement_id)
     return await client.get(base + query, headers=as_user(ADMIN))
-
-
-# Lifecycle cases share the real conversation and candidate setup in this module.
-# CLAUDE.md limits PR size, not module length; named tests run independently.
-@pytest.fixture
-async def refinement(client, session, qa, bundle_storage):
-    """A conversation with a selected job and a published plugin baseline."""
-    row, context = qa
-    job = await _job(session, ADMIN)
-    job.task_id = UUID(context["task_ids"][0])
-    await session.commit()
-    response = await client.put(
-        f"/task-qa/sessions/{row['session_id']}/context",
-        headers=as_user(ADMIN),
-        json={
-            "expected_revision": row["context_revision"],
-            "context": {**context, "job_ids": [str(job.job_id)]},
-        },
-    )
-    assert response.status_code == 200, response.text
-    body = {
-        "request_id": str(uuid4()),
-        "objective": "Inspect evidence before asserting answer leakage",
-        "plugin": "run-analysis",
-        "editable_paths": ["analyze-runs/SKILL.md"],
-        "expected_context_revision": 2,
-    }
-    base = f"/task-qa/sessions/{row['session_id']}/refinements"
-    response = await client.post(base, headers=as_user(ADMIN), json=body)
-    assert response.status_code == 200, response.text
-    return base, response.json(), body
 
 
 #: A key as a run's own files hold one, and a key block long enough to matter.

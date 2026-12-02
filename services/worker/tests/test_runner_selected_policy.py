@@ -6,7 +6,6 @@ import pytest
 from test_durability import FakeRunner, make_service
 
 from ge_api.db.tables import RunnerPreparationPolicy
-from ge_worker import store
 from ge_worker.runner_policy import preparation_identity
 from ge_worker.settings import WorkerSettings
 
@@ -56,19 +55,6 @@ async def selected(session, service, request, reference):
     await session.merge(policy)
     await session.flush()
     return policy
-
-
-async def prepared_job(session, service, request, reference):
-    """Keep the controller-selected completion and its exact run and digest."""
-    row = await store.enqueue(session, harbor_job_config={}, environment="gcpbatch")
-    row.deployment = service.deployment
-    row.workflow_run_id = "owner"
-    row.wait_reason = "capacity"
-    row.runner_image_workflow_id = preparation_identity(request.workflow_id, reference)
-    row.runner_image_run_id = "exact-run"
-    row.runner_image_digest = request.repository + "@sha256:" + "a" * 64
-    await session.commit()
-    return row
 
 
 @pytest.mark.parametrize("control", [False, True])

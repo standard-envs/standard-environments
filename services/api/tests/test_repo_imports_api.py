@@ -16,22 +16,14 @@ import pytest
 from owner_trust_support import GATE, PINNED
 from repo_sources_api_support import (
     OWNER,
-    VALID_MANIFEST,
     _add,
     _connect,
-    github_app,
     recorded,
 )
 
 from ge_api.services import repo_imports
 from ge_api.services.repo_imports import (
-    TaskImportRefused,
     _retryable,
-    fail_task,
-    finish_import,
-    import_task,
-    pending_paths,
-    prefetch_blobs,
 )
 from ge_api.testing import as_user, write_bundle
 from ge_core.github_app import TreeEntry
@@ -138,74 +130,6 @@ class FakeRepo:
         return routes
 
 
-def listing_manifests(routes: dict) -> dict:
-    """*routes* with every `se.toml` a contents route serves also in the commit tree,
-    as GitHub lists each committed file."""
-    prefix = f"GET {REPO}/contents/"
-    served = [
-        key.removeprefix(prefix)
-        for key, (status, _) in routes.items()
-        if key.startswith(prefix) and key.endswith("se.toml") and status == 200
-    ]
-    tree = f"GET {REPO}/git/trees/{COMMIT}"
-    status, body = routes[tree]
-    listed = {entry["path"] for entry in body["tree"]}
-    added = [
-        {"path": p, "mode": "100644", "type": "blob", "sha": f"m{len(p)}", "size": 64}
-        for p in served
-        if p not in listed
-    ]
-    return {**routes, tree: (status, {**body, "tree": body["tree"] + added})}
-
-
-@pytest.fixture
-def repo(api_app, session, bundle_storage, tmp_path):
-    """Two task folders under `evals/tasks`, read by an inline stand-in workflow."""
-    fake = FakeRepo(
-        {
-            "evals/tasks/alpha": task_folder(tmp_path / "alpha", "alpha"),
-            "evals/tasks/beta": task_folder(tmp_path / "beta", "beta", gate=None),
-        }
-    )
-
-    def install(overrides: dict | None = None) -> None:
-        """Point the app and the stand-in at the repository as it is now."""
-        github = github_app(listing_manifests({**fake.routes(), **(overrides or {})}))
-        transport = github._client._transport  # type: ignore[attr-defined]
-        handler = transport.handler
-
-        def counting(request):
-            """Count blob and commit-tree reads, then answer as recorded."""
-            fake.blob_reads += "/git/blobs/" in request.url.path
-            fake.tree_reads += request.url.path == f"{REPO}/git/trees/{COMMIT}"
-            return handler(request)
-
-        transport.handler = counting
-        api_app.state.github_app = github
-
-        async def start(import_id: UUID) -> None:
-            """What `RepoImportWorkflow` does: the blobs first, then each folder."""
-            try:
-                await prefetch_blobs(session, bundle_storage, github, import_id)
-            except httpx.HTTPStatusError:
-                # The workflow goes on past a failed prefetch; each folder reads itself.
-                await session.rollback()
-            for path in await pending_paths(session, import_id):
-                try:
-                    await import_task(session, bundle_storage, github, import_id, path)
-                except TaskImportRefused as exc:
-                    await session.rollback()
-                    await fail_task(session, import_id, path, str(exc))
-            await finish_import(session, import_id)
-            await session.commit()
-
-        api_app.state.repo_import_starter = start
-
-    fake.install = install  # type: ignore[attr-defined]
-    install()
-    return fake
-
-
 async def _source(client) -> str:
     """Connect and add the repository as the owner; its source id."""
     assert (await _connect(client)).status_code == 200
@@ -223,42 +147,6 @@ async def _import(
         json={"manifest_path": manifest_path} if manifest_path else None,
         headers=as_user(user),
     )
-
-
-#: Two eval sets in one repository, as general-environments holds one per plugin.
-SET_A = "packages/plugins/alpha/se.toml"
-SET_B = "packages/plugins/beta/se.toml"
-
-
-def _manifest_at(output: str, extra: bytes = b"") -> bytes:
-    """A valid manifest whose tasks are read under *output*."""
-    return (
-        VALID_MANIFEST.replace(
-            b'output = "build/tasks"', f'output = "{output}"'.encode()
-        )
-        + extra
-    )
-
-
-def two_sets(repo, extra_a: bytes = b"", extra_b: bytes = b"") -> dict:
-    """The stand-in repository as two eval sets, alpha under SET_A's folder and beta
-    under SET_B's; the manifest routes, to install again beside other routes."""
-    repo.folders = {
-        "packages/plugins/alpha/evals/alpha": repo.folders["evals/tasks/alpha"],
-        "packages/plugins/beta/evals/beta": repo.folders["evals/tasks/beta"],
-    }
-    manifests = {
-        f"GET {REPO}/contents/{SET_A}": (
-            200,
-            _manifest_at("packages/plugins/alpha/evals", extra_a),
-        ),
-        f"GET {REPO}/contents/{SET_B}": (
-            200,
-            _manifest_at("packages/plugins/beta/evals", extra_b),
-        ),
-    }
-    repo.install(manifests)
-    return manifests
 
 
 async def _imports(client, source_id: str) -> list[dict]:
@@ -288,12 +176,6 @@ async def _never(import_id: UUID) -> None:
 def test_github_rate_limits_and_outages_are_retried(status, headers, retried) -> None:
     """GitHub's primary limit is a 403 with no requests left; only that 403 retries."""
     assert _retryable(httpx.Response(status, headers=headers)) is retried
-
-
-def _edit(repo, folder: str, path: str, text: str) -> None:
-    """Change one committed file of *folder*, as a new commit would."""
-    (repo.folders[folder] / path).write_text(text)
-    repo.install()
 
 
 async def test_a_copy_step_settles_every_copy_that_finished_beside_a_failure(

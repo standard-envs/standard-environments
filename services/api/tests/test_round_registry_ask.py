@@ -6,9 +6,6 @@ from __future__ import annotations
 from contextlib import nullcontext
 
 import sqlalchemy as sa
-from dataset_reads_api_support import (
-    two_publications,  # noqa: F401  (fixture)
-)
 
 from ge_api.db import background
 from ge_api.services import round_registry_ask

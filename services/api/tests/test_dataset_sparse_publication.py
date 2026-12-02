@@ -11,7 +11,6 @@ from harbor_dataset_test_support import (
     write_n_task_fixture,
     write_private_app_fixture,
 )
-from harbor_dataset_test_support import publisher_factory as publisher_factory
 
 from ge_api.services.bundles import harbor_content_digest
 from ge_api.services.harbor_dataset_curate import write_manifest, write_object

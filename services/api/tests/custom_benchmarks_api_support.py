@@ -4,10 +4,7 @@ from __future__ import annotations
 
 from uuid import uuid4
 
-from ge_api.db.tables import CustomBenchmark, Task
-from ge_api.services.custom_benchmarks import append_forks
-from ge_api.services.lock_order import forget_for_harness
-from ge_api.services.score_projection import project_before_locks
+from ge_api.db.tables import Task
 from ge_api.testing import as_user
 from ge_core.models.review import ReviewState
 
@@ -32,55 +29,6 @@ async def _create(client, body=None, user=OWNER):
     )
     assert response.status_code == 201, response.text
     return response.json()
-
-
-async def _forks(session, owner: str, count: int) -> list[Task]:
-    """Add `count` forks of one parent under `owner`, as the fork service does; each
-    batch is its own request and commit, which this session stands in for."""
-    forget_for_harness(session)
-    parent = Task(
-        org="acme",
-        name=f"parent-{uuid4().hex[:8]}",
-        version=1,
-        digest="sha256:" + uuid4().hex + uuid4().hex,
-        contributor_id=owner,
-        title="Parent",
-    )
-    session.add(parent)
-    await session.flush()
-    forks = [
-        Task(
-            org=owner,
-            name=f"{parent.name}-fork-{index}",
-            version=1,
-            digest="sha256:" + uuid4().hex + uuid4().hex,
-            contributor_id=owner,
-            title=f"Fork {index}",
-            forked_from_digest=parent.digest,
-        )
-        for index in range(count)
-    ]
-    session.add_all(forks)
-    await session.flush()
-    return forks
-
-
-async def _appended(session, benchmark, forks) -> None:
-    """`append_forks` as the fork batch calls it: the forks' queued scores project, the
-    benchmark's owners locked first, then it marks in a savepoint."""
-    await session.flush()
-    await project_before_locks(session, [benchmark.benchmark_id])
-    async with session.begin_nested():
-        await append_forks(session, benchmark, forks)
-
-
-async def _benchmark_with_forks(session, client, count: int):
-    """Create a benchmark holding `count` fresh forks; returns its id and the forks."""
-    created = await _create(client)
-    benchmark = await session.get(CustomBenchmark, created["benchmark_id"])
-    forks = await _forks(session, OWNER, count)
-    await _appended(session, benchmark, forks)
-    return created["benchmark_id"], forks
 
 
 def _runnable(tasks: list[Task]) -> list[Task]:

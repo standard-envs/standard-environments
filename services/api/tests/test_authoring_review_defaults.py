@@ -1,12 +1,9 @@
 """Static authoring keeps declarations with context captured elsewhere."""
 
 import pytest
-import test_repo_imports_api as repository_fixtures
 
 from ge_api.services.bundles import BundleError, parse_bundle
 from ge_api.testing import write_bundle
-
-repo = repository_fixtures.repo
 
 
 def test_static_bundle_review_deferral_preserves_strict_default(tmp_path) -> None:

@@ -9,69 +9,13 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_plugin_run_activities import (
-    ADMIN,
-    FakeGateway,
-    _route_row,
-    _seed,
-)
-from test_plugin_run_activities import sessions as sessions
 from test_plugin_run_activities import store as store
 
 from ge_api.db.tables import (
-    Analysis,
-    PluginSettings,
     User,
     UserCredential,
 )
-from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
-from ge_core.models.credential import CredentialKind
 from ge_worker.activities import JOBS, PLUGIN_RUNS, TASK_QA, JobActivities
-
-
-async def seed_conversation(sessions, store, **credential):
-    """Reuse real credential registration, with a separate conversational setting."""
-    analysis_id = await _seed(sessions, store, **credential)
-    async with sessions() as db, db.begin():
-        analysis = await db.get(Analysis, analysis_id)
-        routed = credential.get("routed")
-        keyed = credential.get("kind", CredentialKind.API_KEY) is CredentialKind.API_KEY
-        db.add(
-            PluginSettings(
-                plugin="task-qa",
-                launch="admins",
-                agent="codex",
-                model="gpt-6-luna",
-                credential_id=analysis.credential_id,
-            )
-        )
-        row = TaskQaSession(
-            owner_id=ADMIN,
-            plugin_version="0.1.0",
-            agent="codex",
-            model="gpt-6-luna",
-            credential_id=analysis.credential_id,
-            status="starting",
-            generation=1,
-            deployment="qa-test",
-            context={},
-        )
-        db.add(row)
-        await db.flush()
-        if keyed if routed is None else routed:
-            stored = await db.get(UserCredential, analysis.credential_id)
-            db.add(_route_row(row.session_id, stored, FakeGateway()))
-        db.add(
-            TaskQaTurn(
-                session_id=row.session_id,
-                request_id=uuid4(),
-                message="Inspect the task",
-                context={},
-                context_revision=1,
-            )
-        )
-        return row.session_id
-
 
 EXECUTION = (
     "projects/general-envs-poc-20260824/locations/us-east1/jobs/ge-plugin-run"

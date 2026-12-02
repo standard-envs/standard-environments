@@ -229,8 +229,7 @@ test-docker:
 	uv run pytest packages services cli -q -m docker
 
 # Ticket 116 M4's frozen sample and 116-E2. Needs the read-only Harbor dataset
-# export mounted at /Volumes/datasets/harbor-datasets, and creates two
-# databases of its own beside GE_API_TEST_DATABASE_URL. Never runs in CI.
+# export mounted at /Volumes/datasets/harbor-datasets. Never runs in CI.
 test-apex:
 	uv run pytest services/api/tests/test_harbor_dataset_sample.py \
 		services/api/tests/test_z_harbor_dataset_apex.py -q -m apex

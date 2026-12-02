@@ -16,8 +16,6 @@ from ge_api.services.task_catalog_search import (
     search_catalog,
 )
 
-_WORD = "sharedword"
-
 
 async def _names(session, filters: CatalogFilters) -> set[str]:
     """The task names a search returns."""

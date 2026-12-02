@@ -1,64 +1,21 @@
 """Reviewed candidates become drafts without evaluation or overwriting later edits."""
 
-from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 from plugin_runs_api_support import ADMIN
-from skill_refinement_prompt_scope_support import prompt_refinement as prompt_refinement
-from skill_refinement_prompt_scope_support import qa as qa
-from skill_refinement_prompt_scope_support import repo as repo
 from test_prompt_workspaces_api import (
     ORCHESTRATOR,
-    REFERENCE,
     SECURITY,
-    _put,
 )
 
 from ge_api.db.tables import (
     PromptWorkspace,
 )
-from ge_api.db.tables.skill_refinements import SkillRefinement
 from ge_api.services import prompt_workspaces as workspace
-from ge_api.services import skill_refinement as service
-from ge_api.services.task_tree import read_manifest
 from ge_api.testing import as_user
-
-
-@pytest.fixture
-async def candidate(client, session, bundle_storage, prompt_refinement):
-    """A frozen two-file candidate, with existing user drafts and retained support."""
-    benchmark, base, body = prompt_refinement
-    for path in (ORCHESTRATOR, REFERENCE):
-        assert (
-            await _put(client, benchmark, path, b"Existing user draft\n")
-        ).status_code == 200
-    prepared = await client.post(
-        base + "/refinements", headers=as_user(ADMIN), json=body
-    )
-    assert prepared.status_code == 200, prepared.text
-    row = await session.get(SkillRefinement, UUID(prepared.json()["refinement_id"]))
-    baseline = await session.get(service.SkillOverlay, row.base_overlay_id)
-    entries = await read_manifest(bundle_storage, baseline.manifest_digest)
-    blob = await bundle_storage.put_bytes(b"Immutable reviewed candidate\n")
-    overlay = await service.overlay_from_entries(
-        session,
-        bundle_storage,
-        ADMIN,
-        [
-            replace(entry, digest=blob.digest, size=29)
-            if entry.path in row.target["paths"]
-            else entry
-            for entry in entries
-        ],
-        "Retained candidate",
-    )
-    row.candidate_overlay_id, row.status = overlay.overlay_id, "proposed"
-    row.candidate = {"rationale": "Metadata is not the source of candidate bytes"}
-    await session.commit()
-    return benchmark, base, body, row
 
 
 async def apply(client, base, row, **overrides):

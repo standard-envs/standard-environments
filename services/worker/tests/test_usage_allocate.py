@@ -6,9 +6,6 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
 
-import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker
-
 from ge_api.db.tables import (
     ComputeUsageAttempt,
     ComputeUsageClose,
@@ -24,12 +21,6 @@ JOB = "c50ca9ba-6026-41cb-9d33-11a235d6316e"
 T0 = datetime(2026, 8, 1, 17, tzinfo=UTC)
 DAY = date(2026, 8, 1)
 NOW = datetime(2026, 8, 3, tzinfo=UTC)
-
-
-@pytest.fixture
-def sessions(isolated_engine):
-    """Sessions on the isolated test database."""
-    return async_sessionmaker(isolated_engine, expire_on_commit=False)
 
 
 async def _attempt(

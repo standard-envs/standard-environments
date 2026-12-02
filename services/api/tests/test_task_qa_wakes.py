@@ -1,19 +1,8 @@
 """An open Task QA stream wakes on its conversation's events, not on its own timer."""
 
 import asyncio
-from contextlib import asynccontextmanager
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
-from uuid import UUID, uuid4
+from uuid import uuid4
 
-import pytest
-import sqlalchemy as sa
-from task_qa_api_support import ADMIN
-from task_qa_api_support import qa as qa  # noqa: F401
-
-from ge_api.db.tables.task_qa import TaskQaEvent
-from ge_api.routers import task_qa_sessions as router
-from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.task_qa_wakes import (
     TASK_QA_EVENT_CHANNEL,
     TaskQaWakes,
@@ -54,32 +43,3 @@ async def test_a_stream_registration_starts_no_timer():
     with wakes.subscribe(uuid4()), wakes.subscribe(uuid4()):
         await asyncio.sleep(0)
         assert asyncio.all_tasks() == before
-
-
-@pytest.fixture
-async def body(session, qa):  # noqa: F811
-    """An open stream on an empty conversation, its frames read one at a time."""
-    row, _ = qa
-    session_id = UUID(row["session_id"])
-    await session.execute(
-        sa.delete(TaskQaEvent).where(TaskQaEvent.session_id == session_id)
-    )
-    await session.flush()
-
-    @asynccontextmanager
-    async def factory():
-        """Share the isolated fixture transaction with the stream generator."""
-        yield session
-
-    request = SimpleNamespace(
-        app=SimpleNamespace(state=SimpleNamespace(sessionmaker=factory)),
-        is_disconnected=AsyncMock(return_value=False),
-    )
-    principal = await DatabasePrincipalRepository.read_principal(session, ADMIN)
-    response = await router.stream(
-        session_id, request, principal, after=0, last_event_id=None
-    )
-    yield SimpleNamespace(
-        frames=response.body_iterator, session_id=session_id, request=request
-    )
-    await response.body_iterator.aclose()

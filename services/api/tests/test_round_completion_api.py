@@ -18,15 +18,12 @@ from ge_api.db.tables import (
     TrialReward,
     UserCredential,
 )
-from ge_api.services.bundles import ingest_bundle
-from ge_api.testing import write_bundle
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
 )
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import RewardStatus
-from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 OTHER = "dev-reviewer"
@@ -217,14 +214,3 @@ def test_a_run_off_the_gateway_names_no_gateway_target() -> None:
     job = JobSubmission(harbor_job_config={"agents": [{"name": "codex"}]})
 
     assert _gateway_targets(job, "codex", "gpt-5.4-mini") is None
-
-
-@pytest.fixture
-async def stored_bundle(session, users, bundle_storage, tmp_path) -> str:
-    """The archive digest of one really stored single-step task bundle."""
-    contributor = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
-    result = await ingest_bundle(
-        session, bundle_storage, contributor, write_bundle(tmp_path / "bundle")
-    )
-    assert result.task.archive_digest is not None
-    return result.task.archive_digest

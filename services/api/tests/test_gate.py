@@ -40,22 +40,6 @@ from ge_core.models.task import ValidityGateResult as GateModel
 CHECKED = datetime(2026, 8, 17, 22, 0, tzinfo=UTC)
 
 
-@pytest.fixture
-async def task(session, users) -> Task:
-    task = Task(
-        org="acme",
-        name="gate-subject",
-        version=1,
-        digest="sha256:" + "e" * 64,
-        contributor_id="dev-contributor",
-        title="Gate subject",
-        domain="office",
-    )
-    session.add(task)
-    await session.flush()
-    return task
-
-
 async def _write(session, task: Task, **columns) -> ValidityGateResult:
     """Insert a gate row and read it back with its generated column filled in."""
     gate = ValidityGateResult(task_id=task.task_id, digest=task.digest, **columns)

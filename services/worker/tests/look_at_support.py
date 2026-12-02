@@ -10,9 +10,8 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
-import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from temporalio.service import RPCError, RPCStatusCode
 
 from ge_api.db.background import drain_beside
@@ -130,12 +129,6 @@ def _activities(sessions: async_sessionmaker, client: _Client) -> JobActivities:
     service = SimpleNamespace(sessionmaker=sessions, deployment=DEPLOYMENT)
     temporal = SimpleNamespace(control_task_queue=CONTROL_QUEUE)
     return JobActivities(service, client, temporal, host_queue=None)  # type: ignore[arg-type]
-
-
-@pytest.fixture
-def sessions(isolated_engine: AsyncEngine) -> async_sessionmaker:
-    """Sessions on the isolated test database."""
-    return async_sessionmaker(isolated_engine, expire_on_commit=False)
 
 
 @asynccontextmanager

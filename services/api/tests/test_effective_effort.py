@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import pytest
 from custom_benchmark_rounds_api_support import FINISHED, _trial
-from test_attempt_outcome_backfill_replacements import _batch_job
 
-from ge_api.db.tables import Job, Trial
 from ge_api.services.effective_effort import (
     DEFAULT_EFFORT_LABEL,
     effective_effort,
@@ -46,19 +44,6 @@ def test_a_suffixed_agy_slug_fixes_its_tier_and_a_bare_one_does_not() -> None:
         "high"
     }
     assert logged_levels("antigravity-cli", "gemini-3.8-flash") == set()
-
-
-async def _stored_job(session, *trials: Trial) -> Job:
-    """A stored job holding *trials*, as receipt validation hands the replay."""
-    job_id = await _batch_job(session)
-    for trial in trials:
-        trial.job_id = job_id
-    await session.flush()
-    job = await session.get(Job, job_id)
-    assert job is not None
-    job.n_total_trials = len(trials)
-    await session.flush()
-    return job
 
 
 async def _ran(session, run, task, levels, *, request=PROVIDER_DEFAULT, at=FINISHED):

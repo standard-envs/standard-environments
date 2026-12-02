@@ -3,9 +3,6 @@ tasks that stay until the tables are dropped."""
 
 from __future__ import annotations
 
-import json
-from datetime import UTC, datetime
-from pathlib import Path
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -14,13 +11,7 @@ from ge_api.db.tables import JobSubmission, Task
 from ge_api.db.tables.skill2env import (
     Skill2EnvGeneration,
     Skill2EnvSource,
-    Skill2EnvTaskOrigin,
 )
-from ge_api.services.bundles import ingest_bundle
-from ge_api.testing import write_bundle
-from ge_core.models.review import ReviewState
-from ge_core.models.task import TaskProvenance, TaskVisibility
-from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 GENERATION_KIND = "skill2env_generate"
@@ -86,27 +77,6 @@ def conversion_job(owner: str) -> JobSubmission:
     return job
 
 
-def revalidation_job(task: Task) -> JobSubmission:
-    """A finished revalidation of *task*'s exact version."""
-    job = conversion_job(task.contributor_id)
-    job.harbor_job_config = {
-        "skill2env": {
-            **job.harbor_job_config["skill2env"],
-            "revalidate_task_id": str(task.task_id),
-            "revalidate_task_digest": task.digest,
-            "revalidate_archive_digest": task.archive_digest,
-        },
-        "skill2env_revalidate": {
-            "task_id": str(task.task_id),
-            "digest": task.digest,
-            "archive_digest": task.archive_digest,
-            "owner_id": task.contributor_id,
-            "variant": 0,
-        },
-    }
-    return job
-
-
 def candidate(task: Task, evidence_digest: str) -> dict:
     """The retained candidate a completed conversion stored for *task*."""
     return {
@@ -168,35 +138,6 @@ async def add_generation(
     return generation
 
 
-async def generated_task(session, users=None) -> Task:
-    """A private generated version with a trusted runtime receipt."""
-    del users
-    generation = await add_generation(session, OWNER)
-    task = Task(
-        org="skill2env-test",
-        name="generated",
-        digest="sha256:" + "a" * 64,
-        title="Generated",
-        contributor_id=OWNER,
-        visibility=TaskVisibility.PRIVATE,
-        state=ReviewState.DRAFT,
-        generated_origin="unapproved",
-    )
-    session.add(task)
-    await session.flush()
-    session.add(
-        Skill2EnvTaskOrigin(
-            task_id=task.task_id,
-            digest=task.digest,
-            generation_id=generation.generation_id,
-            evidence_digest="sha256:" + "b" * 64,
-            validated_at=datetime.now(UTC),
-        )
-    )
-    await session.flush()
-    return task
-
-
 async def stamp_historical_unapproved_tasks(session, *tasks: Task) -> None:
     """Reproduce the backfill for historical rows already public or accepted."""
     async with session.begin_nested():
@@ -211,47 +152,3 @@ async def stamp_historical_unapproved_tasks(session, *tasks: Task) -> None:
         await session.execute(
             sa.text("ALTER TABLE tasks ENABLE TRIGGER trg_skill2env_task")
         )
-
-
-async def accepted_parent(
-    session, storage, root: Path, name: str, *, generated: bool, owner: str = OWNER
-) -> Task:
-    """Store accepted task bytes, with complete conversion lineage when *generated*."""
-    parent = (
-        await ingest_bundle(
-            session,
-            storage,
-            Principal(user_id=owner, role=Role.CONTRIBUTOR),
-            write_bundle(root / name, name=f"acme/{name}"),
-            layered=True,
-            provenance=TaskProvenance.CONTRIBUTED
-            if generated
-            else TaskProvenance.BENCHMARK_REFERENCE,
-        )
-    ).task
-    if generated:
-        job = conversion_job(owner)
-        evidence = await storage.put_bytes(json.dumps(receipt(parent, job)).encode())
-        generation = await add_generation(
-            session,
-            owner,
-            job,
-            stage="completed",
-            candidates=[candidate(parent, evidence.digest)],
-            completed_at=datetime.now(UTC),
-        )
-        parent.generated_origin = "approved"
-        session.add(
-            Skill2EnvTaskOrigin(
-                task_id=parent.task_id,
-                digest=parent.digest,
-                generation_id=generation.generation_id,
-                evidence_digest=evidence.digest,
-                validated_at=datetime.now(UTC),
-                security_approved_at=datetime.now(UTC),
-            )
-        )
-        await session.flush()
-    parent.state = ReviewState.ACCEPTED
-    await session.flush()
-    return parent

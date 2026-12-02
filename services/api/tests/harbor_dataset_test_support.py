@@ -16,7 +16,6 @@ part a test could get wrong -- are still M1's.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import shutil
 import tempfile
@@ -25,7 +24,6 @@ import weakref
 from collections.abc import (
     AsyncIterator,
     Callable,
-    Iterator,
     Mapping,
     Sequence,
 )
@@ -33,7 +31,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
@@ -49,14 +47,10 @@ from ge_api.db.tables import (
     CanonicalDatasetPrivateComponent,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
-    CatalogApp,
     Dataset,
     DatasetPrivateApp,
     DatasetPrivateAppCredential,
     DatasetPrivateAppTool,
-    DraftRevision,
-    RegistryComponent,
-    TaskDraft,
 )
 from ge_api.db.tables import Task as TaskRow
 from ge_api.services.bundles import harbor_content_digest
@@ -67,7 +61,6 @@ from ge_api.services.harbor_dataset_curate import (
     write_object,
 )
 from ge_api.services.harbor_dataset_import import (
-    AppRecord,
     HarborDatasetImporter,
     HarborDatasetManifestV1,
     ImportLimits,
@@ -80,14 +73,10 @@ from ge_api.services.harbor_dataset_import import (
     ValidatedTaskSnapshot,
 )
 from ge_api.services.harbor_dataset_publish import (
-    ImportAttemptRecord,
     PostgresDatasetPublisher,
     SessionScope,
-    read_import_attempts,
 )
 from ge_api.services.image_spec import directory_digest
-from ge_api.services.ingest import ManifestEntry, dataset_content_hash
-from ge_api.services.lock_order import forget_for_harness
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.layer_manifest import (
     LayerEntry,
@@ -95,7 +84,6 @@ from ge_core.layer_manifest import (
     tree_entries,
     tree_resources,
 )
-from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage, StoredObject
 
@@ -396,20 +384,6 @@ def write_n_task_fixture(
     return CanonicalFixture(root=root, manifest_digest=write_manifest(root, document))
 
 
-def write_redescribed_fixture(root: Path, description: str) -> CanonicalFixture:
-    """The base fixture with one field no identity reads changed.
-
-    New manifest bytes, so a new manifest digest, over the exact same
-    `(name, version, source_revision_kind, source_revision_value)`. That is
-    the only way to build the collision the canonical identity check exists
-    for: the same dataset claimed twice by two different conversions.
-    """
-    write_base_fixture(root)
-    document = _read_manifest(root)
-    document["dataset"]["description"] = description
-    return CanonicalFixture(root=root, manifest_digest=write_manifest(root, document))
-
-
 def write_unique_fixture(
     root: Path,
     suffix: str,
@@ -577,78 +551,6 @@ class RecordingStorage:
         return await self._inner.url_for(digest, expires_seconds=expires_seconds)
 
 
-def _falsified(receipt: StoredObject) -> StoredObject:
-    """The same receipt reporting a digest and a size nothing ever stored."""
-    return receipt.model_copy(
-        update={
-            "digest": digest_bytes(b"a receipt for bytes that were never written"),
-            "size_bytes": receipt.size_bytes + 1,
-        }
-    )
-
-
-class WrongReceiptStorage(RecordingStorage):
-    """Real CAS that lies in exactly one receipt.
-
-    The bytes still land; only the receipt the publisher reads back is
-    falsified. That is the failure a receipt check exists to catch, and it is
-    the one an adapter cannot catch for us -- a storage that simply refused the
-    write would be exercising `LocalFileStorage`'s own verification rather than
-    the publisher's.
-
-    `put_dir_layered` carries both task bundles and component trees, so the two
-    are told apart by where `relocate_snapshots` put the snapshot: task trees
-    live under `tasks/<index>/`, component trees under `components/<index>/`.
-    """
-
-    #: The `relocate_snapshots` layout, so an unexpected one raises a KeyError
-    #: here rather than quietly labelling a task tree a component.
-    _ROLES = {"tasks": "task", "components": "component"}
-
-    def __init__(self, receipt_kind: str) -> None:
-        super().__init__(valid_storage())
-        self._receipt_kind = receipt_kind
-
-    async def put_bytes(
-        self, data: bytes, *, content_type: str | None = None
-    ) -> StoredObject:
-        receipt = await super().put_bytes(data, content_type=content_type)
-        return _falsified(receipt) if self._receipt_kind == "manifest" else receipt
-
-    async def put_dir_layered(self, source: Path) -> StoredObject:
-        receipt = await super().put_dir_layered(source)
-        role = self._ROLES[source.parent.parent.name]
-        return _falsified(receipt) if self._receipt_kind == role else receipt
-
-    async def put_file(
-        self,
-        source: Path,
-        *,
-        expected_digest: str,
-        content_type: str | None = None,
-    ) -> StoredObject:
-        receipt = await super().put_file(
-            source, expected_digest=expected_digest, content_type=content_type
-        )
-        return _falsified(receipt) if self._receipt_kind == "object" else receipt
-
-
-class ForgetfulStorage(RecordingStorage):
-    """Real CAS that reports one required digest missing after upload."""
-
-    def __init__(self, absent_digest: str) -> None:
-        super().__init__(valid_storage())
-        self._absent_digest = absent_digest
-
-    async def all_exist(
-        self, digests: Sequence[str], *, expected_sizes: Mapping[str, int] | None = None
-    ) -> bool:
-        """Treat one required digest as missing even though upload wrote it."""
-        return self._absent_digest not in digests and await super().all_exist(
-            digests, expected_sizes=expected_sizes
-        )
-
-
 class FailingStorage(RecordingStorage):
     """Real CAS that raises the adapter's own error on the Nth write.
 
@@ -696,124 +598,8 @@ class FailingStorage(RecordingStorage):
         return await super().put_dir_layered(source)
 
 
-class BlockingVerifiedStorage(RecordingStorage):
-    """Real CAS that parks on the Nth write until it is released.
-
-    The gate is taken *before* the inner write, so a caller cancelled while
-    parked never started that write at all -- which is what makes the
-    "only verified CAS survives" assertion about the publisher's ordering
-    rather than about how far through a file copy the interpreter happened to
-    be.
-
-    Every receipt handed back is checked against the store immediately:
-    `unverified_objects` is the set of digests the store issued a receipt for
-    and then could not produce. It is empty for a store behaving correctly,
-    which is the point -- a cancelled upload must leave CAS holding only bytes
-    that are retrievable at the address it reported.
-    """
-
-    def __init__(self, *, block_on_call: int) -> None:
-        super().__init__(valid_storage())
-        self._block_on_call = block_on_call
-        self._writes = 0
-        self.blocked = asyncio.Event()
-        self.release = asyncio.Event()
-        self.unverified_objects: set[str] = set()
-
-    async def _gate(self) -> None:
-        self._writes += 1
-        if self._writes == self._block_on_call:
-            self.blocked.set()
-            await self.release.wait()
-
-    async def _verify(self, receipt: StoredObject) -> StoredObject:
-        if not await self._inner.exists(receipt.digest):
-            self.unverified_objects.add(receipt.digest)
-        return receipt
-
-    async def put_bytes(
-        self, data: bytes, *, content_type: str | None = None
-    ) -> StoredObject:
-        await self._gate()
-        return await self._verify(
-            await super().put_bytes(data, content_type=content_type)
-        )
-
-    async def put_file(
-        self,
-        source: Path,
-        *,
-        expected_digest: str,
-        content_type: str | None = None,
-    ) -> StoredObject:
-        await self._gate()
-        return await self._verify(
-            await super().put_file(
-                source, expected_digest=expected_digest, content_type=content_type
-            )
-        )
-
-    async def put_dir(self, source: Path) -> StoredObject:
-        await self._gate()
-        return await self._verify(await super().put_dir(source))
-
-    async def put_dir_layered(self, source: Path) -> StoredObject:
-        await self._gate()
-        return await self._verify(await super().put_dir_layered(source))
-
-
-def session_scope_for(session: AsyncSession) -> SessionScope:
-    """A `SessionScope` over the suite's rolled-back test session.
-
-    A savepoint rather than a bare yield, because the publisher's atomicity
-    claim is about a boundary: production's `db.session.session_scope` commits
-    on success and rolls back on error, and a scope that did neither would let
-    a rollback test pass while every partial row it was meant to prove absent
-    was still sitting in the session. `begin_nested` gives exactly those two
-    edges inside the outer transaction the suite rolls back, so no commit here
-    ever escapes the test.
-
-    `_publish_locked` forces `SET CONSTRAINTS ALL IMMEDIATE` before it returns
-    and production never has to undo that -- a real `session_scope` commits,
-    which ends the transaction outright and resets deferral for the next one.
-    A `RELEASE SAVEPOINT` does not: constraint deferral is transaction-scoped
-    in Postgres, not savepoint-scoped, so it would otherwise leak forward into
-    whatever this same session does next. A test that publishes twice on one
-    session -- proving a second, independent publication reaches the same
-    trigger the first one did -- would see its second call's own deferred
-    checks fire mid-insert instead of at commit. Resetting here is what makes
-    one savepoint actually behave like one transaction.
-    """
-
-    @asynccontextmanager
-    async def scope() -> AsyncIterator[AsyncSession]:
-        async with session.begin_nested():
-            yield session
-        await session.execute(sa.text("SET CONSTRAINTS ALL DEFERRED"))
-        # Review (keep lock-order checks across publishes) does not hold: production
-        # commits each publish in its own transaction, so no stage carries over; a real
-        # commit drops the lock-stage records, and the next publish begins with none.
-        forget_for_harness(session)
-
-    return scope
-
-
 #: What a test names when it wants a publisher over one specific storage.
 PublisherFactory = Callable[[ObjectStorage], PostgresDatasetPublisher]
-
-
-def publisher_for_session(
-    session: AsyncSession,
-    admin_user_id: str,
-    *,
-    storage: ObjectStorage | None = None,
-) -> PostgresDatasetPublisher:
-    return PostgresDatasetPublisher(
-        principal=admin_principal(admin_user_id),
-        storage=storage if storage is not None else valid_storage(),
-        session_scope=session_scope_for(session),
-        allow_legacy_unclassified=True,
-    )
 
 
 def _copy_tree(source: Path, destination: Path) -> Path:
@@ -1020,30 +806,6 @@ async def canonical_two_task_import(
 
 
 # -- relational seeding ------------------------------------------------------
-
-
-async def canonical_publication_count(session: AsyncSession) -> int:
-    return (
-        await session.scalar(
-            sa.select(sa.func.count()).select_from(CanonicalDatasetPublication)
-        )
-    ) or 0
-
-
-async def private_app_count(session: AsyncSession, *, slug: str | None = None) -> int:
-    """Every private app row, whoever wrote it.
-
-    Unfiltered by default for the same reason `imported_task_count` is: a
-    refusal assertion scoped to the identity under test would pass against a
-    publisher that registered the app under some other identity. `slug`
-    narrows to one app slug across every dataset instead -- what the
-    coexistence proof needs, since a whole-table census can't tell "two
-    datasets each hold one" from "one dataset holds two".
-    """
-    statement = sa.select(sa.func.count()).select_from(DatasetPrivateApp)
-    if slug is not None:
-        statement = statement.where(DatasetPrivateApp.app_slug == slug)
-    return (await session.scalar(statement)) or 0
 
 
 async def imported_task_count(session: AsyncSession) -> int:
@@ -1253,193 +1015,6 @@ async def read_canonical_projection(
     )
 
 
-async def import_attempt_rows(
-    session: AsyncSession, manifest_digest: str
-) -> tuple[ImportAttemptRecord, ...]:
-    """Every durable attempt for one manifest, read the way production reads it.
-
-    A thin delegate rather than a second query on purpose: a test that read
-    `import_attempts` its own way could pass against a publisher whose rows
-    the real reporting surface cannot find -- ordering, projection, and the
-    identity round-trip included.
-    """
-    return await read_import_attempts(session, manifest_digest)
-
-
-@dataclass(frozen=True, slots=True)
-class ReviewedComponent:
-    app_id: UUID
-    component_id: UUID
-    digest: str
-
-
-async def insert_reviewed_component(
-    session: AsyncSession,
-    admin_user_id: str,
-    record: AppRecord,
-    *,
-    app_state: SecurityReviewState,
-    component_state: SecurityReviewState,
-    digest: str | None = None,
-    org: str = "fixture",
-    superseded: bool = False,
-    app_id: UUID | None = None,
-    app_version: str | None = None,
-    component_name: str | None = None,
-    component_version: str | None = None,
-) -> ReviewedComponent:
-    """One catalog app plus one `catalog_app` component bound to it.
-
-    Mirrors the ticket-113 binding by default: the component's `name` is the
-    app's slug and its `version` is the app's version, because that is what
-    the authoring selector requires and what this preflight has to agree with.
-    `component_name` and `component_version` override exactly that binding, so
-    a test can seed the divergence 113's selector rejects.
-
-    `app_version` moves *both* halves off the manifest's version at once, which
-    is a different seed entirely: the binding stays coherent and the catalog
-    simply governs this slug at some other version. That is the shadowing case
-    -- the name is owned, the manifest's version is not published under it.
-    """
-    version = app_version if app_version is not None else record.version
-    if app_id is None:
-        app = CatalogApp(
-            slug=record.slug,
-            name=record.definition.name,
-            version=version,
-            source_repo_url=record.definition.source_repo_url,
-            source_commit=record.definition.source_commit,
-            license=record.definition.license_expression,
-            transport=McpTransport.STDIO,
-            command=record.definition.command,
-            review_state=app_state,
-            submitted_by=admin_user_id,
-        )
-        session.add(app)
-        await session.flush()
-        app_id = app.app_id
-    component = RegistryComponent(
-        kind=ComponentKind.CATALOG_APP,
-        org=org,
-        name=component_name if component_name is not None else record.slug,
-        version=component_version if component_version is not None else version,
-        digest=digest if digest is not None else record.component.digest,
-        publisher_id=admin_user_id,
-        app_id=app_id,
-        review_state=component_state,
-    )
-    session.add(component)
-    await session.flush()
-    if superseded:
-        component.superseded_by_component_id = component.component_id
-        await session.flush()
-    return ReviewedComponent(
-        app_id=app_id, component_id=component.component_id, digest=component.digest
-    )
-
-
-async def seed_legacy_dataset(
-    session: AsyncSession, validated: ValidatedDatasetImport
-) -> Dataset:
-    """Occupy the legacy suite key `(name, version, content_hash)` first.
-
-    The row is built the way `services.ingest` builds one -- same
-    `dataset_content_hash` over the same manifest entries -- because the
-    collision under test is the real one: a suite already ingested through the
-    legacy path, or the same task set published at a different
-    `source_revision`. Nothing canonical points at it, which is exactly what
-    makes it invisible to a classifier that only reads
-    `canonical_dataset_publications`.
-    """
-    manifest = validated.manifest
-    dataset = Dataset(
-        name=manifest.dataset.name,
-        org=manifest.dataset.name.partition("/")[0],
-        version=manifest.dataset.version,
-        content_hash=dataset_content_hash(
-            ManifestEntry(item.record.harbor_name, item.record.bundle_digest)
-            for item in validated.tasks
-        ),
-        task_count=len(validated.tasks),
-        harbor_payload={},
-    )
-    session.add(dataset)
-    await session.flush()
-    return dataset
-
-
-async def seed_open_new_task_draft(
-    session: AsyncSession, contributor_id: str, validated: ValidatedDatasetImport
-) -> TaskDraft:
-    """Reserve the first task's Harbor identity with an unminted new-task draft.
-
-    A real draft plus its first revision, not a stub: `index_prepared_bundle`
-    decides by querying for a `TaskDraft` with no `base_task_id` whose
-    `current_revision_id` no `Task` was sealed from, so anything less would be
-    testing a shape rather than the condition.
-    """
-    org, _, name = validated.tasks[0].record.harbor_name.partition("/")
-    draft_id, revision_id = uuid4(), uuid4()
-    session.add(
-        TaskDraft(
-            draft_id=draft_id,
-            contributor_id=contributor_id,
-            org=org,
-            name=name,
-            base_task_id=None,
-            current_revision_id=revision_id,
-        )
-    )
-    session.add(
-        DraftRevision(
-            revision_id=revision_id,
-            draft_id=draft_id,
-            parent_revision_id=None,
-            sequence=1,
-            manifest_digest=validated.tasks[0].record.bundle_manifest_digest,
-            harbor_digest=validated.tasks[0].record.bundle_digest,
-            created_by=contributor_id,
-        )
-    )
-    await session.flush()
-    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
-    await session.execute(sa.text("SET CONSTRAINTS ALL DEFERRED"))
-    draft = await session.get(TaskDraft, draft_id)
-    assert draft is not None
-    return draft
-
-
-async def seed_conflicting_task(
-    session: AsyncSession,
-    admin_user_id: str,
-    validated: ValidatedDatasetImport,
-    conflict_field: str,
-) -> None:
-    """Occupy the declared Harbor identity with bytes that are not the import's."""
-    record = validated.tasks[0].record
-    org, _, name = record.harbor_name.partition("/")
-    wrong = digest_bytes(f"conflicting-{conflict_field}-{uuid4()}".encode())
-    if conflict_field == "bundle_digest":
-        digest, archive_digest = wrong, record.bundle_manifest_digest
-    elif conflict_field == "bundle_manifest_digest":
-        digest, archive_digest = record.bundle_digest, wrong
-    else:
-        raise AssertionError(conflict_field)
-    session.add(
-        TaskRow(
-            org=org,
-            name=name,
-            version=1,
-            digest=digest,
-            archive_digest=archive_digest,
-            contributor_id=admin_user_id,
-            title="Conflicting canonical identity",
-            domain="test",
-        )
-    )
-    await session.flush()
-
-
 # -- publication fixtures ----------------------------------------------------
 
 
@@ -1477,31 +1052,6 @@ def manifest_digest(canonical_fixture: CanonicalFixture) -> str:
 
 
 @pytest.fixture
-def canonical_importer(
-    session: AsyncSession,
-    users: dict[str, str],
-    canonical_storage: ObjectStorage,
-    tmp_path: Path,
-) -> HarborDatasetImporter:
-    """The real M1 importer wired to the real M2 publisher.
-
-    Nothing between them is stubbed, so a test using this fixture exercises
-    exactly the path production takes: manifest validation, snapshotting,
-    preflight, upload, and the one publication transaction.
-    """
-    return HarborDatasetImporter(
-        principal=admin_principal(users["admin"]),
-        reader=LocalManifestReader(),
-        publisher=publisher_for_session(
-            session, users["admin"], storage=canonical_storage
-        ),
-        limits=ImportLimits(),
-        # Under tmp_path, so a test that makes cleanup fail leaves nothing behind.
-        snapshot_parent=tmp_path,
-    )
-
-
-@pytest.fixture
 def snapshot_parent(tmp_path: Path) -> Path:
     """The directory an importer under test is told to put its snapshots in.
 
@@ -1527,177 +1077,10 @@ def private_manifest_digest(canonical_private_app_fixture: CanonicalFixture) -> 
     return canonical_private_app_fixture.manifest_digest
 
 
-@pytest.fixture
-def canonical_private_app_importer(
-    session: AsyncSession,
-    users: dict[str, str],
-    canonical_storage: ObjectStorage,
-    snapshot_parent: Path,
-    reviewed_private_fixture_catalog: None,
-) -> HarborDatasetImporter:
-    """`canonical_importer` over the two-app dataset, catalog already seeded.
-
-    The same real importer wired to the same real publisher -- nothing
-    between them stubbed -- but pointed at the fixture that carries a private
-    app as well as a reviewed one, because that is the shape every M2
-    invariant has to be re-proved against.
-
-    Depends on `reviewed_private_fixture_catalog` rather than leaving it to
-    each test's parameter list: without the approved `secret-app` the
-    preflight refuses and no test using this importer ever reaches the
-    behaviour it is about, and a fixture that silently changes what is being
-    proved is worse than one that is verbose.
-
-    `snapshot_parent` is passed for the same reason the blocking importer
-    takes one: the cleanup claim is about a directory a test can look inside.
-    """
-    return HarborDatasetImporter(
-        principal=admin_principal(users["admin"]),
-        reader=LocalManifestReader(),
-        publisher=publisher_for_session(
-            session, users["admin"], storage=canonical_storage
-        ),
-        limits=ImportLimits(),
-        snapshot_parent=snapshot_parent,
-    )
-
-
-@dataclass(slots=True)
-class LockRecorder:
-    """Every advisory-lock key one session took, in the order it took them."""
-
-    keys: list[str]
-
-
-@pytest.fixture
-def lock_recorder(session: AsyncSession) -> Iterator[LockRecorder]:
-    """Record in order the advisory locks the suite's session takes (`pg_locks` shows
-    only a set); `scalar` is wrapped too, as `AsyncSession.scalar` skips `execute`."""
-    recorder = LockRecorder(keys=[])
-    execute = session.execute
-    scalar = session.scalar
-
-    def note(statement: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:
-        # `str()` on a Core construct compiles it, and compilation is a
-        # thing that can raise -- `UnsupportedCompilationError` is the
-        # documented case, for an element with no visitor on the default
-        # dialect. Precautionary rather than a fix for an observed failure:
-        # five probes (`on_conflict_do_nothing`, JSONB `path_exists`,
-        # `aggregate_order_by`, a `@@` operator, a custom `ColumnClause`) all
-        # rendered fine, so nothing in this suite raises today. It is kept
-        # because the cost is a `try` and the failure it prevents is the
-        # worst kind: an observer crashing the session it only meant to
-        # watch, surfacing as a failure of whatever the publisher was doing.
-        try:
-            rendered = str(statement)
-        except Exception:
-            return
-        if "pg_advisory_xact_lock" not in rendered:
-            return
-        # `session.scalars` forwards its parameters as the `params` keyword
-        # while `session.execute` is called positionally, so both spellings
-        # are read rather than pinning one calling convention.
-        bound = args[0] if args else kwargs.get("params")
-        if isinstance(bound, dict):
-            recorder.keys.extend(str(value) for value in bound.values())
-            return
-        # `lock_keys` binds its keys as one array in the statement, in lock order.
-        for value in statement.compile().params.values():
-            if isinstance(value, list):
-                recorder.keys.extend(str(key) for key in value)
-
-    async def recording_execute(statement: Any, *args: Any, **kwargs: Any) -> Any:
-        note(statement, args, kwargs)
-        return await execute(statement, *args, **kwargs)
-
-    async def recording_scalar(statement: Any, *args: Any, **kwargs: Any) -> Any:
-        note(statement, args, kwargs)
-        return await scalar(statement, *args, **kwargs)
-
-    session.execute = recording_execute  # type: ignore[method-assign]
-    session.scalar = recording_scalar  # type: ignore[method-assign]
-    try:
-        yield recorder
-    finally:
-        session.execute = execute  # type: ignore[method-assign]
-        session.scalar = scalar  # type: ignore[method-assign]
-
-
-@pytest.fixture
-def publisher_factory(session: AsyncSession, users: dict[str, str]) -> PublisherFactory:
-    """Build a publisher over the test session and one chosen storage."""
-
-    def build(storage: ObjectStorage) -> PostgresDatasetPublisher:
-        return publisher_for_session(session, users["admin"], storage=storage)
-
-    return build
-
-
-@pytest.fixture
-def publisher(
-    publisher_factory: PublisherFactory, recording_storage: RecordingStorage
-) -> PostgresDatasetPublisher:
-    return publisher_factory(recording_storage)
-
-
-@pytest.fixture
-async def reviewed_canonical_component(
-    session: AsyncSession,
-    users: dict[str, str],
-    canonical_app_import: ValidatedDatasetImport,
-) -> ReviewedComponent:
-    """The approved, current component `canonical_app_import` depends on.
-
-    Without it `precheck` refuses with `unsupported_app_definition` and no
-    upload test ever reaches the upload -- so every test that wants to exercise
-    what happens *after* a clean preflight has to seed this first.
-    """
-    return await insert_reviewed_component(
-        session,
-        users["admin"],
-        canonical_app_import.components[0].record,
-        app_state=SecurityReviewState.APPROVED,
-        component_state=SecurityReviewState.APPROVED,
-    )
-
-
-@pytest.fixture
-async def reviewed_private_fixture_catalog(
-    session: AsyncSession,
-    users: dict[str, str],
-    canonical_private_app_import: ValidatedDatasetImport,
-) -> None:
-    """The catalog state the two-app fixture publishes against.
-
-    Exactly one approved app -- `secret-app` -- and deliberately nothing at
-    all for `private-app`. Seeding the second one would take the private
-    branch out of the test: the publisher asks the catalog whether it owns the
-    slug, and an owned slug is the reviewed path.
-    """
-    reviewed = next(
-        item.record
-        for item in canonical_private_app_import.components
-        if item.record.slug == COMPONENT_SLUG
-    )
-    await insert_reviewed_component(
-        session,
-        users["admin"],
-        reviewed,
-        app_state=SecurityReviewState.APPROVED,
-        component_state=SecurityReviewState.APPROVED,
-    )
-
-
 # -- terminal-state scenarios ------------------------------------------------
 
 
 # -- the committed publication 116-C5 reads back after a restart -------------
-
-
-#: `insufficient_privilege`. The one Postgres failure creating the durable
-#: database converts into a skip: it is a missing grant on the machine rather
-#: than anything a branch changed.
-INSUFFICIENT_PRIVILEGE = "42501"
 
 
 def committed_session_scope(engine: AsyncEngine) -> SessionScope:
@@ -1721,106 +1104,3 @@ def committed_session_scope(engine: AsyncEngine) -> SessionScope:
                 raise
 
     return scope
-
-
-def create_second_database(migrated_database: str, *, suffix: str, purpose: str) -> str:
-    """Create and migrate a sibling of the run's database, and return its URL.
-
-    Two suites need one: `race_database`, where two real connections commit
-    rows that have to stay, and `durable_database`, where one publication has
-    to outlive the process that wrote it. Both wanted the same twenty lines --
-    derive the name, create it out of transaction, run the real alembic
-    scripts at it, convert exactly one Postgres failure into a skip -- and
-    keeping two copies meant a fix to one of them was a fix to neither. The
-    *reasons* each suite needs a second database differ and stay in the two
-    fixtures; the mechanics are here.
-
-    Kept between runs, since dropping one erases the evidence a suite just
-    committed; only one another checkout migrated is rebuilt. It is named from the
-    run's own database name, so a fresh run gets a fresh sibling and a
-    repeated run against the same name appends -- harmless, because every
-    identity written into either carries a UUID no other run will claim.
-
-    **Operator note: these are never cleaned up by the suite.** Each distinct
-    `GE_API_TEST_DATABASE_URL` these files run against leaves a permanent
-    `<db>_races` and `<db>_durable` behind it, and repo rule 10 gives every
-    agent its own run database -- so a wave of agents leaves two orphans
-    apiece. They are safe to drop between waves, out of band:
-    `psql -Atc "SELECT datname FROM pg_database WHERE datname LIKE
-    'ge_test_%\\_races' OR datname LIKE 'ge_test_%\\_durable'"` lists them.
-    Dropping one mid-run is not safe, for the reason above.
-
-    `CREATE DATABASE` cannot run inside a transaction, hence the autocommit
-    connection to `postgres`. The migration runs the real alembic scripts, so
-    the result is the schema at head -- deferred triggers included -- rather
-    than a `create_all` approximation a publisher would sail straight through.
-
-    The target is passed as `-x url=`, never as `sqlalchemy.url`:
-    `migrations/env.py` overwrites that option from
-    `get_api_settings().database_url` and documents `-x url=` as the one-off
-    override, so setting the option alone migrates the *suite's* database and
-    leaves this one empty -- which surfaces later as `relation "users" does
-    not exist` from the first insert.
-
-    **Postgres preconditions.** The role needs `CONNECT` on the maintenance
-    database `postgres` and the `CREATEDB` privilege, neither of which the
-    rest of the suite requires. CI never runs these files, so the first
-    person to meet the requirement is on a fresh machine, and a raw
-    `InsufficientPrivilege` there reads like a broken test rather than a
-    missing grant. Hence the skip, deliberately narrow: only SQLSTATE 42501
-    becomes one, and every other failure still raises.
-    """
-    from ge_api.testing import migrate_test_database
-
-    sync = sa.engine.make_url(migrated_database.replace("+asyncpg", "+psycopg"))
-    assert sync.database is not None
-    sibling = sync.set(database=f"{sync.database}_{suffix}")
-    admin = sa.create_engine(
-        sync.set(database="postgres"), isolation_level="AUTOCOMMIT"
-    )
-    try:
-        with admin.connect() as connection:
-            present = connection.scalar(
-                sa.text("SELECT 1 FROM pg_database WHERE datname = :name"),
-                {"name": sibling.database},
-            )
-            if not present:
-                connection.execute(sa.text(f'CREATE DATABASE "{sibling.database}"'))
-    except sa.exc.DBAPIError as exc:
-        if getattr(exc.orig, "sqlstate", None) != INSUFFICIENT_PRIVILEGE:
-            raise
-        pytest.skip(
-            f"{purpose} needs CONNECT on the `postgres` database and the "
-            f"CREATEDB privilege to create `{sibling.database}`; grant them "
-            "with `ALTER ROLE <role> CREATEDB` and re-run"
-        )
-    finally:
-        admin.dispose()
-    # A sibling is reused across branches; one another branch migrated differently
-    # cannot be upgraded here, so `migrate_test_database` starts it over.
-    migrate_test_database(sibling)
-    return sibling.set(drivername="postgresql+asyncpg").render_as_string(
-        hide_password=False
-    )
-
-
-@pytest.fixture(scope="session")
-def durable_database(migrated_database: str) -> str:
-    """A second migrated database, for rows that commit and are meant to stay.
-
-    Not the suite's own. The suite's session is one outer transaction that is
-    always rolled back, so a row committed into it is visible to every later
-    test in the monorepo -- several of which count `tasks` globally on the
-    documented assumption that only their own fixtures wrote any. Committing
-    there once made seven of them fail, which is why
-    `test_z_harbor_dataset_concurrency.py` opened its own database and why
-    this opens one too. Ordering cannot substitute: this file sorts long
-    before `services/worker/tests` runs.
-
-    The mechanics -- creation, migration, and the one skip -- are
-    `create_second_database`'s, shared with the race suite so a fix to either
-    is a fix to both.
-    """
-    return create_second_database(
-        migrated_database, suffix="durable", purpose="the durability proof"
-    )

@@ -5,9 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
-
-from ge_api.services.bundles import ingest_bundle
 from ge_api.services.continuation import (
     ContinuationPlan,
     plan_continuation,
@@ -166,15 +163,6 @@ def test_a_continuation_run_is_labelled_and_shares_its_setups_identity() -> None
     }
     assert single[1] == continued[1]
     assert forged is None
-
-
-@pytest.fixture
-async def long_task(session, users, bundle_storage, tmp_path):
-    """A stored long-horizon task whose task.toml injects the sandbox timer."""
-    result = await ingest_bundle(
-        session, bundle_storage, CONTRIBUTOR, _bundle(tmp_path / "long", LONG_HORIZON)
-    )
-    return result.task
 
 
 def _child(agents: list[dict]) -> SimpleNamespace:

@@ -18,7 +18,6 @@ from harbor_dataset_test_support import (
     admin_principal,
 )
 from harbor_dataset_test_support import canonical_app_fixture as canonical_app_fixture
-from harbor_dataset_test_support import publisher_factory as publisher_factory
 
 from ge_api.services.harbor_dataset_curate import curate_dataset
 from ge_api.services.harbor_dataset_import import (

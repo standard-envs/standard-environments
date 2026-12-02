@@ -7,13 +7,8 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
-import sqlalchemy as sa
 
-from ge_api.db.tables import Trial, TrialReward
-from ge_core.harbor.attempt_outcome import (
-    ATTEMPT_FAILURE_KEY,
-    ATTEMPT_OUTCOME_KEY,
-)
+from ge_api.db.tables import Trial
 from ge_core.models.market import CredentialSource
 
 FINISHED = {"started_at": "2026-09-03T17:32:58Z", "finished_at": "2026-09-03T17:33:38Z"}
@@ -47,15 +42,6 @@ def _trial(
         started_at=datetime(2026, 9, 3, 17, 32, tzinfo=UTC),
         harbor_payload=payload,
     )
-
-
-async def _reward_rows(session, trial_id):
-    rows = await session.execute(
-        sa.select(TrialReward.value, TrialReward.status, TrialReward.kind).where(
-            TrialReward.trial_id == trial_id
-        )
-    )
-    return [tuple(r) for r in rows]
 
 
 def _no_demotions(monkeypatch) -> None:
@@ -617,88 +603,6 @@ async def test_a_rewardless_timeout_gets_no_score_reason() -> None:
         await attempt_outcome_backfill._retained_no_answer(object(), trial, resolve)
         is None
     )
-
-
-#: How ingest stored trial 804d2bd2's refusal (RandomBench group 8720905a), trimmed.
-_REFUSAL_MESSAGE = "AgentSafetyRefusalError: Command failed (exit 1): claude --print"
-
-
-async def _failed_split_agent_job(
-    session, *, job_id: UUID, n_trials: int = 1, error: str = _REFUSAL_MESSAGE
-) -> None:
-    """A split run's job as ingest failed it on its agent's error: both error columns
-    repeat the attempt's failure message (production, 2026-11-02 and 2026-11-13)."""
-    from ge_api.db.tables import Job, JobSubmission
-
-    session.add(
-        JobSubmission(
-            job_id=job_id,
-            kind="harbor_run",
-            status="failed",
-            terminal_status="failed",
-            submitted_by="dev-admin",
-            harbor_job_config={},
-            finished_at=datetime(2026, 11, 2, 14, 35, tzinfo=UTC),
-            failure_stage="agent",
-            failure_reason="agent_environment_error",
-            failure_retryable=True,
-            last_error=error,
-            terminal_error=error,
-        )
-    )
-    await session.flush()
-    session.add(Job(job_id=job_id, n_total_trials=n_trials, n_errored_trials=0))
-    await session.flush()
-
-
-async def _failed_split_agent_trial(
-    session,
-    *,
-    job_id: UUID,
-    output_tokens: int = 1291,
-    trial_id: UUID | None = None,
-    stored: dict | None = None,
-    message: str | None = _REFUSAL_MESSAGE,
-) -> UUID:
-    """The grader trial of a split run that ingest failed on the agent's error: no
-    exception of its own, the grader's rewards retained."""
-    finished = datetime(2026, 11, 2, 14, 35, tzinfo=UTC)
-    trial = _trial(
-        output_tokens,
-        trial_id=trial_id,
-        payload_extra={
-            "finished_at": finished.isoformat(),
-            "exception_info": None,
-            "verifier": {"started_at": "2026-11-02T14:38:35Z"},
-            "verifier_result": {"rewards": {"reward": 0.0, "l1_pass_rate": 0.375}},
-            "_ge_evidence_authority": "batch_attested",
-            ATTEMPT_OUTCOME_KEY: "failed",
-            ATTEMPT_FAILURE_KEY: {
-                "code": "agent_environment_error",
-                "phase": "agent",
-                "message": message,
-                "retryable": False,
-            },
-            **(stored or {}),
-        },
-    )
-    trial.job_id = job_id
-    trial.finished_at = finished
-    session.add(trial)
-    await session.flush()
-    for dimension in ("reward", "l1_pass_rate"):
-        session.add(
-            TrialReward(
-                trial_id=trial.trial_id,
-                dimension=dimension,
-                value=None,
-                status="errored",
-                error="agent_environment_error",
-                kind="agent_failed",
-            )
-        )
-    await session.flush()
-    return trial.trial_id
 
 
 async def test_the_outcome_backfill_command_names_rescored_trials(

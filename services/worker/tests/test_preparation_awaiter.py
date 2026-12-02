@@ -3,16 +3,11 @@ awaiter per build releases, fails or restarts every waiting row at once (U5)."""
 
 from __future__ import annotations
 
-import asyncio
-from datetime import UTC, datetime
-from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
-import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from temporalio import activity
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
@@ -21,11 +16,8 @@ from ge_api.db.tables import (
     JobSubmission,
     PreparationBuild,
 )
-from ge_api.services.temporal_control import StartedImages
 from ge_core.ports.runner import RunStatus
 from ge_core.runner_images import RunnerImageRequest
-from ge_worker.runner_policy import preparation_identity
-from ge_worker.service import JobService
 from ge_worker.workflows.payloads import AwaiterInput, AwaiterOutcome
 from ge_worker.workflows.preparation_awaiter import (
     RESTART_BACKOFF,
@@ -75,91 +67,6 @@ class FakeRunner:
     def select_runner_image(self, reference: str) -> None:
         """Record the image a job selected."""
         self.selected = reference
-
-
-class FakeBuilds:
-    """Temporal's runner and dataset build clients: each start is a new run whose
-    result the test settles."""
-
-    def __init__(self) -> None:
-        """No builds started and no dataset publish finished."""
-        self.started: list[str] = []
-        self.results: dict[str, asyncio.Future[str]] = {}
-        self.published = asyncio.Event()
-
-    async def start_runner_image(self, request: RunnerImageRequest) -> StartedImages:
-        """Start a numbered run with a pending result."""
-        run_id = f"run-{len(self.started) + 1}"
-        self.started.append(run_id)
-        self.results[run_id] = asyncio.get_running_loop().create_future()
-        return StartedImages(request.workflow_id, run_id)
-
-    async def await_runner_image(self, workflow_id: str, run_id: str) -> str:
-        """Wait for the result the test sets on that run."""
-        return await self.results[run_id]
-
-    async def await_images(
-        self, workflow_id: str, *, run_id: str | None = None
-    ) -> None:
-        """Wait until the test marks the dataset publish done."""
-        await self.published.wait()
-
-
-@pytest.fixture
-def sessions(isolated_engine: AsyncEngine) -> async_sessionmaker:
-    """Sessions on the isolated test database."""
-    return async_sessionmaker(isolated_engine, expire_on_commit=False)
-
-
-@pytest.fixture
-def lane(sessions, monkeypatch):
-    """The real preparation code on a real database, with fake registry and builds."""
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
-    from ge_core.runner_build_admission import authorize_request
-
-    key = Ed25519PrivateKey.generate()
-    expiry = int(datetime.now(UTC).timestamp()) + 3600
-    request = authorize_request(
-        RunnerImageRequest("gcpbatch", REPOSITORY, "a" * 16, "b" * 40),
-        key,
-        expires_at=expiry,
-    )
-    monkeypatch.setattr(
-        "ge_core.runner_build_admission.issue_build_admission",
-        lambda r: authorize_request(r, key, expires_at=expiry),
-    )
-    runner = FakeRunner(request)
-    builds = FakeBuilds()
-    service: Any = JobService.__new__(JobService)
-    service._sessionmaker = sessions
-    service._preview_outputs = {}
-    service._control_lease = None
-    service._services = SimpleNamespace(
-        settings=SimpleNamespace(deployment=DEPLOYMENT),
-        runners={"gcpbatch": runner},
-        runner_for=lambda environment, kind=None: runner,
-    )
-    policy = SimpleNamespace(
-        preparation_identity=preparation_identity(
-            request.workflow_id, runner.runner_image_reference
-        ),
-        request_workflow_id=request.workflow_id,
-        configured_reference=runner.runner_image_reference,
-    )
-    monkeypatch.setattr(
-        service, "_selected_runner_policy", AsyncMock(return_value=policy)
-    )
-    monkeypatch.setattr(service, "_runner_for", lambda _, **kwargs: runner)
-    monkeypatch.setattr(service, "_runner_images_client", lambda: builds)
-    monkeypatch.setattr(service, "_images_client", lambda: builds)
-    return SimpleNamespace(
-        service=service,
-        runner=runner,
-        builds=builds,
-        request=request,
-        identity=policy.preparation_identity,
-    )
 
 
 async def _jobs(

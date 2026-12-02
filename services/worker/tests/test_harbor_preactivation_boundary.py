@@ -51,31 +51,22 @@ import re
 import stat
 import sys
 import textwrap
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-import sqlalchemy as sa
 from reference_receipt_stager import ReferenceRunBinding, stage_reference_run
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import ge_core.harbor_plugin_shim as shim
-from ge_api.db.tables import Job, Trial, TrialCriterionResult, TrialReward
 from ge_core import harbor_process, harbor_runtime
 from ge_core.adapters import local_runner as local_runner_module
-from ge_core.adapters.factory import build_services
 from ge_core.adapters.local_runner import LocalHarborRunner
-from ge_core.config import Settings
 from ge_core.harbor import evidence as harbor_evidence
 from ge_core.harbor import provider_liveness
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.harbor.provider_liveness import DOCKER_CLIENT_ENV_NAMES
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
-from ge_worker import store
-from ge_worker.service import JobService
-from ge_worker.settings import WorkerSettings
 
 FIXTURE = Path(__file__).parent / "data/harbor_criterion_judged_v1/recovery"
 AUTHORITY_KEY = "_ge_evidence_authority"
@@ -240,60 +231,6 @@ class _TerminalRunner:
     async def submit(self, spec: JobSpec) -> RunHandle:
         self.submissions.append(spec)
         raise AssertionError("the preactivation boundary must never relaunch Harbor")
-
-
-async def _terminal_job(session, tmp_path: Path):
-    job = await store.enqueue(
-        session,
-        harbor_job_config=json.loads((FIXTURE / "lock.json").read_text()),
-        submitted_by="dev-contributor",
-        environment="docker",
-    )
-    host = _install_production_handoff(tmp_path, job.job_id)
-    runner = _TerminalRunner(host.output)
-    job.status = RunStatus.RUNNING
-    job.terminal_status = RunStatus.SUCCEEDED
-    job.external_ref = "already-paid-terminal-run"
-    job.output_dir = str(host.output)
-    await session.commit()
-    service = JobService(
-        async_sessionmaker(session.bind, expire_on_commit=False),
-        replace(build_services(Settings()), runner=runner),
-        WorkerSettings(),
-    )
-    return job, host, runner, service
-
-
-async def _persisted(session, job_id: UUID) -> dict[str, Any]:
-    job = await session.get(Job, job_id)
-    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job_id))
-    assert job is not None
-    assert trial is not None
-    criteria = list(
-        await session.scalars(
-            sa.select(TrialCriterionResult).where(
-                TrialCriterionResult.trial_id == trial.trial_id
-            )
-        )
-    )
-    rewards = {
-        (row.dimension, row.value)
-        for row in await session.scalars(
-            sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
-        )
-    }
-    return {
-        "authority": {
-            key: value
-            for key, value in trial.harbor_payload.items()
-            if key in (AUTHORITY_KEY, AUTHORITY_REASON_KEY)
-        },
-        "criteria": criteria,
-        "rewards": rewards,
-        "serialized": json.dumps(
-            {"job": job.harbor_payload, "trial": trial.harbor_payload}, sort_keys=True
-        ),
-    }
 
 
 # --------------------------------------------------------------------------

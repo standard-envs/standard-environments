@@ -5,7 +5,6 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_repo_imports_api import repo as repo  # noqa: F401
 
 from ge_api.db.tables import CustomBenchmarkTask, Task
 from ge_api.services import prompt_workspaces as workspace

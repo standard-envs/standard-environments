@@ -1754,7 +1754,7 @@ nothing. In tests it is each fixture or helper that stands in for a commit, such
 publish scope `session_scope_for`, the public-analysis `_pass` and the builder-tool `_turn`.
 The catalog test's seed (`test_leaderboard_model_catalog.py`, deleted in STA-107) committed its
 queued scores before it saved a setup, as production's separate requests do. `worker_sessions` share the
-test's transaction id. The run-list `_answer_asks` (`run_withheld_test_support.py`) therefore
+test's transaction id. The run-list `_answer_asks` (`run_withheld_test_support.py`, deleted in STA-107) therefore
 re-stamps the test's queued rows with `xact_id` 0 before its worker pass, so a worker
 commit's `project_pending` (one select matching `txid_current_if_assigned()`, empty when no
 id is assigned) leaves them to the drain. Production's worker runs in its own

@@ -4,16 +4,13 @@ users the plugin's `[slack]` table names may press, and the plugin's code answer
 from __future__ import annotations
 
 import time
-from typing import Any
 
 import httpx
 import pytest
-from pydantic import SecretStr
 
 from ge_api.routers import plugin_slack as route
 from ge_api.services import plugin_runs
 from ge_api.services.plugin_slack import signature_matches, slack_signature
-from ge_api.settings import get_api_settings
 from ge_api.testing import write_triggered_plugin
 
 PLUGIN = "event-demo"
@@ -80,26 +77,6 @@ def plugin_root(tmp_path, monkeypatch) -> None:  # noqa: ANN001
         return {}
 
     monkeypatch.setattr(plugin_runs, "validate_models_for_selected_credential", admit)
-
-
-@pytest.fixture
-def answered(api_app, monkeypatch) -> list[tuple[str, dict[str, Any]]]:  # noqa: ANN001
-    """Slack's signing secret set on the app; what is posted to `response_url` kept."""
-    api_app.state.api_settings = get_api_settings().model_copy(
-        update={"slack_signing_secret": SecretStr(SECRET)}
-    )
-    posted: list[tuple[str, dict[str, Any]]] = []
-
-    async def post_reply(url: str, body: dict[str, Any]) -> bool:
-        """Keep the answer instead of calling Slack."""
-        posted.append((url, body))
-        return True
-
-    monkeypatch.setattr(route, "post_reply", post_reply)
-    monkeypatch.setattr(
-        route, "lazy_worker_token", lambda account: lambda: "google-token"
-    )
-    return posted
 
 
 async def _send(client, body: bytes, secret: str = SECRET):  # noqa: ANN001, ANN202

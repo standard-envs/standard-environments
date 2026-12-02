@@ -6,7 +6,6 @@ from uuid import uuid4
 import pytest
 from custom_benchmark_rounds_api_support import OWNER
 from fastapi import HTTPException
-from test_task_qa_tools import retained_tools as retained_tools  # noqa: F401
 
 from ge_core.ports.identity import Principal, Role
 

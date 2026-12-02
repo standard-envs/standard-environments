@@ -1,7 +1,5 @@
 """Helpers for tests of shared-job read checks."""
 
-import json
-
 import sqlalchemy as sa
 from custom_benchmark_rounds_api_support import (
     OWNER,
@@ -11,7 +9,6 @@ from custom_benchmark_rounds_api_support import (
     _trial,
 )
 from group_void_rerun_support import _replace_slot, _slots
-from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import (
     CustomBenchmark,
@@ -85,24 +82,3 @@ async def _lineage(session) -> tuple[dict[str, JobSubmission], CustomBenchmark, 
     )
     await session.flush()
     return jobs, benchmark, successor
-
-
-def _recursed(node: dict) -> float:
-    """Rows every recursive walk in an executed plan produced."""
-    # Postgres reports rows as a per-loop average, so the product is rounded.
-    own = (
-        round(node["Actual Rows"] * node["Actual Loops"])
-        if node["Node Type"] == "Recursive Union"
-        else 0
-    )
-    return own + sum(_recursed(child) for child in node.get("Plans", ()))
-
-
-async def _walked(session, statement) -> float:
-    """Rows the recursive walks produced while *statement* ran."""
-    compiled = statement.compile(
-        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
-    )
-    plan = await session.scalar(sa.text(f"EXPLAIN (ANALYZE, FORMAT JSON) {compiled}"))
-    plan = json.loads(plan) if isinstance(plan, str) else plan
-    return _recursed(plan[0]["Plan"])

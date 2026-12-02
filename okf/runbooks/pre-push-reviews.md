@@ -321,12 +321,11 @@ matched before. Since 2026-11-27 it also fails when an API test that calls `load
 names the manifest or a guide (from `docs_seed` on) is not selected by an edit to that file. A
 Python test outside `services/api/tests` that reads a guide is not checked, so a test edit in
 another package does not run the guard's `tools` shard (`test_ci_gate.py`). Before then, an
-edit to a guide alone ran none of its Python checks. The four tests that load every guide
+edit to a guide alone ran none of its Python checks. The three tests that load every guide
 (`GUIDE_READERS`) now run from one `SHARED_GUARD_INPUTS` row matching the manifest and
-`docs_seed/*.json` (`GUIDE_FILES`), and `test_credentials.py` spells its guide's path whole. `test_docs_seed.py`'s row also matches `docs_seed/media/*`, since it
-serves every file there through `SEED_MEDIA` without naming it, each video from the video route and
-each image from the image route; before, a video edit ran none of the tests that play it, and the
-test played only the first `.mp4`. A guard row selects its test but, as for source files, does not take
+`docs_seed/*.json` (`GUIDE_FILES`). STA-107 deleted `test_credentials.py`, which spelled its
+guide's path whole, and `test_docs_seed.py`, whose row also matched `docs_seed/media/*`, so an
+edit to a guide video or image now selects no test. A guard row selects its test but, as for source files, does not take
 the path off the hook's `no test surface` line. Only the file's own folder counts,
 not a folder above it, so `docs_seed/sub/x.json` would select a test naming `docs_seed/sub/` and not
 one naming `docs_seed/`. Naming another file in that folder is not a match, and a comment that ends a line on a folder path selects its test too, which only runs

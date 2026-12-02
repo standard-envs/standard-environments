@@ -1,7 +1,6 @@
 """Realistic saved-comparison evidence shared by integration and browser checks."""
 
 import string
-from copy import deepcopy
 from datetime import timedelta
 from uuid import uuid4
 
@@ -10,8 +9,6 @@ from custom_benchmark_leaderboard_support import _launch
 from custom_benchmark_rounds_api_support import FINISHED, _benchmark, _digest, _trial
 
 from ge_api.db.tables import Task
-from ge_api.services.group_owners import benchmark_owner
-from ge_api.services.leaderboard_evidence_parts import restore_evidence
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.testing import drain_score_queue
 
@@ -121,17 +118,3 @@ def comparison_document(settings, **overrides):
         "harness_version_mode": "combine",
         **overrides,
     }
-
-
-async def stored_groups(session, benchmark):
-    """A benchmark's saved group definitions, in the editor's order."""
-    return await benchmark_owner(benchmark).definitions(session)
-
-
-async def page_with_evidence(session, stored):
-    """Read a copy of a stored page with the evidence its references name."""
-    page = deepcopy(stored.page)
-    # Review (2026-11-19), shown invalid: tests never run under -O, which would strip
-    # every assertion in the suite, so the restore inside this assert always runs.
-    assert await restore_evidence(session, stored.board_id, page, stored.page_id)
-    return page

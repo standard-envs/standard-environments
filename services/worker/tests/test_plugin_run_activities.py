@@ -4,7 +4,6 @@ refreshed sign-in back, and deletes the secret whatever happened."""
 
 from __future__ import annotations
 
-import asyncio
 import json
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -17,9 +16,8 @@ import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
 from gateway_route_stubs import GatewayRouteLifecycleStubs
-from sqlalchemy.ext.asyncio import async_sessionmaker
 from temporalio.exceptions import ApplicationError
-from test_cli_model_listing import SALT, _access_expiry, _codex_auth
+from test_cli_model_listing import SALT, _access_expiry
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
 from ge_api.db.tables import (
@@ -31,8 +29,6 @@ from ge_api.db.tables import (
 )
 from ge_api.services.credentials import (
     register_credential,
-    replace_credential_secret,
-    revoke_credential,
 )
 from ge_core.adapters.cloud_run_jobs import (
     ExecutionState,
@@ -157,12 +153,6 @@ class FakeSecrets:
 
 
 @pytest.fixture
-def sessions(isolated_engine):
-    """Sessions on the isolated test database."""
-    return async_sessionmaker(isolated_engine, expire_on_commit=False)
-
-
-@pytest.fixture
 def store(tmp_path) -> LocalFileSecretStore:
     """A file secret store under the test directory."""
     return LocalFileSecretStore(tmp_path / "vault")
@@ -255,68 +245,6 @@ async def _seed(
         if kind is CredentialKind.API_KEY if routed is None else routed:
             session.add(_route_row(analysis.analysis_id, credential, FakeGateway()))
         return analysis.analysis_id
-
-
-def park_claim(module, monkeypatch):  # noqa: ANN001, ANN201
-    """Stop `module`'s launch just before it claims the credential's use: the first
-    event is set when it gets there, and setting the second lets it go on."""
-    real = module.claim_credential_use
-    reached, release = asyncio.Event(), asyncio.Event()
-
-    async def parked(session, credential_id, *rest, **kwargs) -> str:  # noqa: ANN001, ANN002, ANN003
-        """Hold the launch between its transactions, then claim as it would."""
-        reached.set()
-        await release.wait()
-        return await real(session, credential_id, *rest, **kwargs)
-
-    monkeypatch.setattr(module, "claim_credential_use", parked)
-    return reached, release
-
-
-async def launch_after_edit(  # noqa: ANN001, ANN201
-    module, monkeypatch, sessions, store, credential_id: UUID, secret: str, launch
-):
-    """Park `launch` before its claim, commit a real edit of the credential's secret and
-    delete the replaced blob as the route does, then let it go and return its result."""
-    reached, release = park_claim(module, monkeypatch)
-    launching = asyncio.create_task(launch())
-    await asyncio.wait_for(reached.wait(), 10)
-    async with sessions() as editor, editor.begin():
-        _, replaced = await replace_credential_secret(
-            editor,
-            store,
-            credential_id=credential_id,
-            user_id=ADMIN,
-            secret=secret,
-            salt=SALT,
-        )
-    assert replaced is not None
-    await store.delete(replaced)
-    release.set()
-    return await launching
-
-
-async def launch_during_revoke(  # noqa: ANN001, ANN201
-    module, monkeypatch, sessions, store, credential_id: UUID, launch
-):
-    """Park `launch` just before it claims the credential's use, begin a revoke, let it
-    go and return its task once the revoke commits; the launch must have waited."""
-    reached, release = park_claim(module, monkeypatch)
-    launching = asyncio.create_task(launch())
-    await asyncio.wait_for(reached.wait(), 10)
-    async with sessions() as revoker, revoker.begin():
-        await revoke_credential(revoker, credential_id=credential_id, user_id=ADMIN)
-        release.set()
-        finished, _ = await asyncio.wait({launching}, timeout=0.5)
-        assert not finished, "the launch did not wait for the revoke"
-    return launching
-
-
-def edited_auth(refresh_token: str) -> str:
-    """A sign-in for another account: the secret an edit stores in its place."""
-    auth = json.loads(_codex_auth(refresh_token))
-    auth["tokens"]["account_id"] = "acct-2"
-    return json.dumps(auth)
 
 
 async def test_no_plugin_job_configured_fails_the_run_saying_so() -> None:

@@ -12,7 +12,6 @@ from uuid import UUID
 import pytest
 import sqlalchemy as sa
 from analyses_api_support import OWNER
-from dataset_reads_api_support import two_publications  # noqa: F401  (fixture)
 
 from ge_api.db.tables import Analysis, JobSubmission
 from ge_api.services import plugin_runs
@@ -60,16 +59,6 @@ GROK_SESSION = json.dumps(
     },
     indent=2,
 )
-NATIVE_PICKS = [
-    ("claude-code", "anthropic", "api_key", ANTHROPIC_KEY, "claude-sonnet-5-5"),
-    (
-        "antigravity-cli",
-        "antigravity",
-        "oauth_subscription",
-        AGY_TOKEN,
-        "gemini-4-argon",
-    ),
-]
 #: The pick the settings page saves for a codex API key: the run form's model name
 #: for the catalog check, and the provider's id the CLI is run with.
 CODEX_PICK = {
@@ -114,12 +103,6 @@ async def _credential(
     return response.json()["credential_id"]
 
 
-@pytest.fixture(autouse=True)
-def _deployment_has_its_gateway(api_app, monkeypatch) -> None:  # noqa: ANN001
-    """The deployment has its gateway, which every API-key run must go through."""
-    _with_gateway(api_app, monkeypatch)
-
-
 async def _save(client, credential_id: str, launch: str = "everyone", **pick):  # noqa: ANN001, ANN003, ANN202
     """PUT the admin's run-analysis settings."""
     return await client.put(
@@ -157,23 +140,6 @@ async def _counts(session) -> tuple[int, int]:  # noqa: ANN001
     analyses = await session.scalar(sa.select(sa.func.count()).select_from(Analysis))
     jobs = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
     return analyses, jobs
-
-
-@pytest.fixture
-def run_files(api_app, tmp_path):  # noqa: ANN001, ANN201
-    """The bucket's named objects as a local folder, for the run-files routes."""
-    from ge_api.plugin_run_files import plugin_run_files
-    from ge_core.gcp_batch.objects import LocalNamedObjectStore
-
-    store = LocalNamedObjectStore(tmp_path / "bucket")
-
-    async def local():  # noqa: ANN202
-        """The local folder, in place of the CAS bucket."""
-        yield store
-
-    api_app.dependency_overrides[plugin_run_files] = local
-    yield store
-    api_app.dependency_overrides.pop(plugin_run_files, None)
 
 
 class _GatewayLifecycle:

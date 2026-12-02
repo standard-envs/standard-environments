@@ -6,10 +6,6 @@ from __future__ import annotations
 import json
 
 import pytest
-from test_regrade_source_provenance import (  # noqa: F401 (fixture)
-    batch_source_case,
-    source_bundle,
-)
 
 
 def test_a_lock_read_outage_propagates_instead_of_reading_as_absent(

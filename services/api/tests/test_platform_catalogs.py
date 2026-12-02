@@ -32,7 +32,6 @@ from ge_core.ports.model_gateway import (
 
 _T0 = datetime(2026, 11, 19, 9, tzinfo=UTC)
 _ENDPOINT = "https://openrouter.ai/api/v1"
-_GATEWAY_ID = "http://127.0.0.1:4000"
 
 
 def _catalog(at: datetime, *ids: str, price: str = "0.000002") -> ModelCatalog:

@@ -14,13 +14,7 @@ from ge_api.db.tables import (
     Job,
     JobSubmission,
     RunGroup,
-    RunGroupAttemptCurrentExecution,
-    RunGroupAttemptExecution,
-    RunGroupAttemptInitialJob,
-    RunGroupAttemptSlot,
     RunGroupJob,
-    RunGroupSampleOrdinal,
-    RunGroupTarget,
     RunGroupTask,
     RunGroupTaskRevision,
     Task,
@@ -235,97 +229,6 @@ async def _trial(
         )
         await session.flush()
     return job, trial
-
-
-async def _replaced_slot(
-    session,
-    group: RunGroup,
-    task: Task,
-    *,
-    failures: int = 1,
-    errored: bool = False,
-    **trial,
-) -> Trial:
-    """A slot whose first `failures` executions failed (with an errored trial when
-    `errored`) and whose next replacement is graded, as the retry service writes it."""
-
-    async def failed(member: bool) -> JobSubmission:
-        """One failed execution; only the launch is a `run_group_jobs` member."""
-        if errored:
-            job, _ = await _trial(session, group, task, failed=True, member=member)
-            return job
-        job = JobSubmission(
-            job_id=uuid4(),
-            kind="harbor_run",
-            submitted_by=group.submitted_by,
-            task_id=task.task_id,
-            status=RunStatus.FAILED,
-            harbor_job_config={},
-            estimated_usd=None,
-        )
-        session.add(job)
-        await session.flush()
-        if member:
-            session.add(
-                RunGroupJob(
-                    group_id=group.group_id, task_id=task.task_id, job_id=job.job_id
-                )
-            )
-        return job
-
-    launch = await failed(member=True)
-    if await session.get(RunGroupTarget, (group.group_id, 0)) is None:
-        session.add(
-            RunGroupTarget(
-                group_id=group.group_id, ordinal=0, harness="codex", model_name="m"
-            )
-        )
-        session.add(
-            RunGroupSampleOrdinal(
-                group_id=group.group_id, sample_ordinal=0, n_attempts=group.n_attempts
-            )
-        )
-    await session.flush()
-    slot = RunGroupAttemptSlot(
-        slot_id=uuid4(),
-        group_id=group.group_id,
-        task_id=task.task_id,
-        target_ordinal=0,
-        sample_ordinal=0,
-    )
-    session.add(slot)
-    await session.flush()
-    ids = dict(slot_id=slot.slot_id, group_id=group.group_id, task_id=task.task_id)
-    session.add(RunGroupAttemptInitialJob(**ids, job_id=launch.job_id))
-    session.add(RunGroupAttemptExecution(**ids, attempt_number=0, job_id=launch.job_id))
-    await session.flush()
-    current = RunGroupAttemptCurrentExecution(
-        slot_id=slot.slot_id, attempt_number=0, job_id=launch.job_id
-    )
-    session.add(current)
-    await session.flush()
-    previous, graded = launch, None
-    # A replacement carries no retry_of_job_id and no run_group_jobs row.
-    for attempt in range(1, failures + 1):
-        if attempt < failures:
-            job = await failed(member=False)
-        else:
-            job, graded = await _trial(session, group, task, member=False, **trial)
-        session.add(
-            RunGroupAttemptExecution(
-                **ids,
-                attempt_number=attempt,
-                job_id=job.job_id,
-                predecessor_attempt_number=attempt - 1,
-                predecessor_job_id=previous.job_id,
-            )
-        )
-        await session.flush()
-        current.attempt_number, current.job_id = attempt, job.job_id
-        await session.flush()
-        previous = job
-    assert graded is not None
-    return graded
 
 
 async def _slot_revision(session, group: RunGroup, task: Task) -> str:

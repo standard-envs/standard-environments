@@ -50,16 +50,6 @@ async def _task_count(session) -> int:
     return await session.scalar(sa.select(sa.func.count()).select_from(Task)) or 0
 
 
-def _skills(root: Path, **extra: str) -> bytes:
-    """One skill folder plus any *extra* files by path."""
-    (root / "review").mkdir(parents=True)
-    (root / "review" / "SKILL.md").write_text("# Review\n")
-    for path, text in extra.items():
-        (root / path).parent.mkdir(parents=True, exist_ok=True)
-        (root / path).write_text(text)
-    return archive_dir(root)
-
-
 def test_a_task_toml_past_the_toml_bound_is_refused_unread() -> None:
     """Such a task.toml is refused before any byte is read, so a near-2 GiB one
     costs the API no memory."""

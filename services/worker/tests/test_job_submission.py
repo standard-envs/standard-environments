@@ -35,11 +35,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import httpx
 import pytest
-from gateway_route_stubs import GatewayRouteLifecycleStubs
 from harbor_fixtures import job_result
 
 from ge_api.db.tables import (
@@ -59,13 +58,6 @@ from ge_core.adapters.local_runner import LOCAL_TASK_INPUTS_SUBDIR, LocalHarborR
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import task_reference
 from ge_core.config import Settings
-from ge_core.ports.gateway_route import (
-    GatewayRoute,
-    GatewayRouteRequest,
-    GatewayRuntime,
-    GatewayUsage,
-    LoginModelRegistration,
-)
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import CeilingDecision
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
@@ -229,68 +221,6 @@ def make_service(
         services,
         worker_settings or WorkerSettings(max_attempts=2),
     )
-
-
-class RecordingGatewayRoutes(GatewayRouteLifecycleStubs):
-    """In-memory `GatewayRouteLifecycle` recording prepares, entries and revokes."""
-
-    def __init__(self, *, failed_releases: int = 0) -> None:
-        """Start with empty call logs and *failed_releases* scripted release errors."""
-        self.prepared: list[GatewayRouteRequest] = []
-        self.registered: list[LoginModelRegistration] = []
-        self.forgotten: list[str] = []
-        self.released: list[GatewayRoute] = []
-        self.failed_releases = failed_releases
-        self.usage_value: GatewayUsage | None = None
-
-    @property
-    def gateway_id(self) -> str:
-        """This fake gateway's identifier."""
-        return "https://gateway.test"
-
-    @property
-    def gateway_ids(self) -> frozenset[str]:
-        """Reachable gateway identifiers for this fake."""
-        return frozenset({self.gateway_id})
-
-    def secret_ref(self, job_id: UUID) -> str:
-        """Vault reference naming *job_id*'s minted virtual key."""
-        return f"vault:gateway:{job_id}"
-
-    async def prepare(self, request: GatewayRouteRequest) -> GatewayRoute:
-        """Record *request* and return a minted virtual-key route."""
-        self.prepared.append(request)
-        return GatewayRoute(
-            job_id=request.job_id,
-            gateway_id=self.gateway_id,
-            key_alias=f"ge-job-{request.job_id}",
-            token_id="hashed-token-id",
-            secret_ref=self.secret_ref(request.job_id),
-        )
-
-    async def register_login_model(self, registration: LoginModelRegistration) -> None:
-        """Record one login entry the worker asked the gateway to hold."""
-        self.registered.append(registration)
-
-    async def forget_login_model(self, alias: str) -> None:
-        """Record one entry the worker asked the gateway to remove."""
-        self.forgotten.append(alias)
-
-    async def runtime(self, route: GatewayRoute) -> GatewayRuntime:
-        """Return the runtime address and key for *route*."""
-        assert route.secret_ref == self.secret_ref(route.job_id)
-        return GatewayRuntime(key="sk-runtime-only", base_url="https://gateway.test")
-
-    async def release(self, route: GatewayRoute) -> None:
-        """Record *route*'s release; raise while *failed_releases* is positive."""
-        self.released.append(route)
-        if self.failed_releases:
-            self.failed_releases -= 1
-            raise OSError("proxy unavailable")
-
-    async def usage(self, route: GatewayRoute) -> GatewayUsage | None:
-        """Return the scripted `usage_value`, if any."""
-        return self.usage_value
 
 
 # --------------------------------------------------------------------------
@@ -798,20 +728,6 @@ async def test_a_second_wake_while_one_is_in_flight_sends_nothing(
     await asyncio.gather(*worker_service._GATEWAY_WAKES.values())
 
     assert sent == ["https://gateway.example.com"]
-
-
-class CollectCountingRunner(FakeRunner):
-    """A fake runner that records which jobs reached ingest."""
-
-    def __init__(self, result: dict[str, Any] | None = None) -> None:
-        """Start with no job collected."""
-        super().__init__(result)
-        self.collected: list[UUID] = []
-
-    async def collect(self, handle: RunHandle) -> dict[str, Any]:
-        """Record that ingest began."""
-        self.collected.append(handle.job_id)
-        return await super().collect(handle)
 
 
 @pytest.mark.anyio

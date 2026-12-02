@@ -5,17 +5,13 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy.ext.asyncio import async_sessionmaker
-from task_qa_api_support import message, runtime
-from task_qa_api_support import qa as qa  # noqa: F401
 
 from ge_api.services import task_qa_commands as commands
-from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 
 
 def test_command_migration_follows_display_revision():
@@ -49,67 +45,6 @@ def test_command_migration_follows_display_revision():
     ]
     assert lineage.index(migration.revision) < lineage.index(display.revision)
     assert migration.down_revision == display.revision
-
-
-@pytest.fixture
-async def session(isolated_engine):
-    """Use real commits so PostgreSQL NOTIFY crosses an actual transaction boundary."""
-    factory = async_sessionmaker(
-        isolated_engine, expire_on_commit=False, autoflush=False
-    )
-    async with factory() as db:
-        yield db
-
-
-@pytest.fixture
-async def active(client, session, qa, api_app, isolated_engine):  # noqa: F811
-    """A committed active turn and its current generation capability."""
-    api_app.state.sessionmaker = async_sessionmaker(
-        isolated_engine, expire_on_commit=False
-    )
-    row, _ = qa
-    turn, _ = await message(client, row)
-    path, headers = await runtime(session, row)
-    assert (await client.post(path + "/next", headers=headers)).status_code == 200
-    await session.commit()
-    return UUID(row["session_id"]), UUID(turn["turn_id"]), headers
-
-
-@pytest.fixture
-async def frames(session, active, isolated_engine):
-    """Use real authorization snapshots and track open database sessions."""
-    session_id, _, headers = active
-    state = {"opened": 0, "reads": 0}
-    snapshots = async_sessionmaker(isolated_engine, expire_on_commit=False)
-
-    @asynccontextmanager
-    async def factory():
-        """Track whether the generator retains its session across emitted frames."""
-        state["opened"] += 1
-        state["reads"] += 1
-        try:
-            async with snapshots() as db:
-                yield db
-        finally:
-            state["opened"] -= 1
-
-    request = SimpleNamespace(
-        app=SimpleNamespace(state=SimpleNamespace()),
-        is_disconnected=AsyncMock(return_value=False),
-    )
-    listener = TaskShareAuthorizationListener(
-        isolated_engine.url.render_as_string(hide_password=False),
-        channels={commands.COMMAND_CHANNEL: commands.command_wakes.receive},
-    )
-    await listener.start()
-    iterator = commands.command_frames(
-        request, factory, session_id, 1, headers["X-QA-Capability"]
-    )
-    try:
-        yield iterator, state
-    finally:
-        await iterator.aclose()
-        await listener.close()
 
 
 async def test_subscription_precedes_snapshot_and_reconnect_resync(monkeypatch):

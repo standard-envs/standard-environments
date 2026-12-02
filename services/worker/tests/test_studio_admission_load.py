@@ -174,28 +174,6 @@ async def _tick(
     return admission
 
 
-@pytest.fixture
-async def session(isolated_engine):
-    """Use real outer commits in a newly created physical test database."""
-    factory = async_sessionmaker(
-        isolated_engine, expire_on_commit=False, autoflush=False
-    )
-    async with factory() as committed_session:
-        try:
-            yield committed_session
-        finally:
-            # An uncommitted tick holds the endpoint row lock a cancelled load needs.
-            await committed_session.rollback()
-            tasks = {
-                task
-                for jobs in committed_session.info.get("studio_load_task_maps", [])
-                for task in jobs.values()
-            }
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-
-
 @pytest.fixture(autouse=True)
 def _studio_listener_available():
     """Allow active loads to subscribe to cancellation events during each test."""

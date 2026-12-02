@@ -11,9 +11,6 @@ from prompt_workspace_helpers import (
     SKILLS,
     TEMPLATE,
 )
-from prompt_workspace_helpers import (
-    repo as repo,
-)
 
 from ge_api.services.task_tree import ManifestReadBudget
 from ge_core.bundle import bundle_entries

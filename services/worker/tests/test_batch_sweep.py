@@ -3,28 +3,20 @@ reconcile, never the sweep, wakes rows whose Batch job moved without an event (U
 
 from __future__ import annotations
 
-from dataclasses import replace
-from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
-import sqlalchemy as sa
-from harbor_fixtures import job_result
 from look_at_support import _Client
-from run_group_concurrency_support import _seed_capped_group
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from test_job_submission import CollectCountingRunner, make_service
 
 from ge_api.db.tables import (
     JobSubmission,
 )
 from ge_core.config import TemporalSettings
-from ge_core.gcp_batch.handle import BatchPhase
-from ge_core.gcp_batch.testing import Harness
 from ge_core.ports.runner import RunStatus
 from ge_worker.activities import JobActivities
 from ge_worker.service import JobService
@@ -77,69 +69,11 @@ def _running(job: JobSubmission, held_at: datetime | None = None) -> None:
     job.placement_held_at = held_at
 
 
-def _ungrouped(**values: Any) -> JobSubmission:
-    """A running gcpbatch row that belongs to no run group."""
-    values.setdefault("job_id", uuid4())
-    values.setdefault("kind", "harbor_run")
-    return JobSubmission(
-        status=RunStatus.RUNNING,
-        environment="gcpbatch",
-        harbor_job_config={"n_attempts": 1, "agents": [{"name": "nop"}]},
-        max_attempts=3,
-        deployment=DEPLOYMENT,
-        workflow_run_id=RUN,
-        **values,
-    )
-
-
-@pytest.fixture
-async def held(session: AsyncSession, users: dict[str, str]) -> SimpleNamespace:
-    """One run group with two held rows and one placed, plus a held row of no group."""
-    now = datetime.now(UTC)
-    _group, (first, second, placed) = await _seed_capped_group(
-        session, submitted_by=users["contributor"], max_concurrency=3, count=3
-    )
-    _running(first, now - timedelta(minutes=5))
-    _running(second, now - timedelta(minutes=2))
-    _running(placed)
-    alone = _ungrouped(placement_held_at=now - timedelta(minutes=1))
-    session.add(alone)
-    await session.flush()
-    return SimpleNamespace(first=first, second=second, placed=placed, alone=alone)
-
-
 async def _row(session: AsyncSession, job_id: UUID) -> JobSubmission:
     """The row as committed, not as this session last saw it."""
     row = await session.get(JobSubmission, job_id, populate_existing=True)
     assert row is not None
     return row
-
-
-@pytest.fixture
-async def ending(
-    session: AsyncSession, users: dict[str, str], bundle_storage: Any, tmp_path: Path
-) -> SimpleNamespace:
-    """A group's two held rows over the whole service, for the older one to end."""
-    runner = CollectCountingRunner(job_result([]))
-    service = make_service(
-        session, runner, data_dir=tmp_path / "data", storage=bundle_storage
-    )
-    service._services = replace(service._services, runners={"gcpbatch": runner})
-    _group, (older, newer, _) = await _seed_capped_group(
-        session, submitted_by=users["contributor"], max_concurrency=3, count=3
-    )
-    now = datetime.now(UTC)
-    harness = Harness(tmp_path)
-    for job, minutes in ((older, 5), (newer, 2)):
-        _running(job, now - timedelta(minutes=minutes))
-        job.deployment = service.deployment
-        handle = await harness.launch(harness.spec(job.job_id))
-        job.external_ref = handle.external_ref
-    await session.commit()
-    # The look_at trigger marked the seed writes; every row starts unmarked.
-    await session.execute(sa.update(JobSubmission).values(look_at=None))
-    await session.commit()
-    return SimpleNamespace(service=service, runner=runner, older=older, newer=newer)
 
 
 async def _end(session: AsyncSession, case: SimpleNamespace, how: str) -> None:
@@ -153,31 +87,6 @@ async def _end(session: AsyncSession, case: SimpleNamespace, how: str) -> None:
         case.runner.status_value = RunStatus.FAILED
         await case.service.poll_once(job_id, RUN, arm=True, woken=[])
     await case.service.terminalize(job_id, RUN)
-
-
-@pytest.fixture
-async def batch(session: AsyncSession, tmp_path: Path) -> SimpleNamespace:
-    """Two running rows whose Batch jobs succeeded: one before the previous
-    reconcile pass, one after it; handles as the runner writes them."""
-    h = Harness(tmp_path)
-    jobs = []
-    for _ in range(2):
-        spec = h.spec()
-        handle = await h.launch(spec)
-        session.add(_ungrouped(job_id=spec.job_id, external_ref=handle.external_ref))
-        jobs.append(spec.job_id)
-    await session.flush()
-    now = datetime.now(UTC)
-    old, fresh = jobs
-    h.batch.set_state(
-        h.job_name(old, BatchPhase.AGENT), "SUCCEEDED", at=now - timedelta(minutes=10)
-    )
-    h.batch.set_state(
-        h.job_name(fresh, BatchPhase.AGENT),
-        "SUCCEEDED",
-        at=now - timedelta(seconds=30),
-    )
-    return SimpleNamespace(h=h, runner=h.runner, old=old, fresh=fresh)
 
 
 async def test_reconcile_isolates_local_recovery_and_remote_lane_failures(

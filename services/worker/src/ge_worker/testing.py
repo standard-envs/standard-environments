@@ -50,15 +50,6 @@ def launch_ref(spec: JobSpec) -> str:
     return batch_handle_json(spec.job_id) if spec.environment == "gcpbatch" else "4242"
 
 
-def move_to_lane(job: JobSubmission, lane: str) -> None:
-    """Move a launched test job to `lane`; gcpbatch also gets a typed handle ref."""
-    # Callers launch on a local lane, then move to gcpbatch or stay local; none moves a
-    # gcpbatch job off it, and a move onto gcpbatch always sets the typed ref.
-    job.environment = lane
-    if lane == "gcpbatch":
-        job.external_ref = batch_handle_json(job.job_id)
-
-
 async def bind_all(
     service: JobService, *, job_ids: Sequence[UUID] | None = None
 ) -> dict[UUID, str]:

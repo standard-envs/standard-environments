@@ -7,7 +7,6 @@ import json
 from pathlib import Path
 
 import httpx
-import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
@@ -102,13 +101,6 @@ def github_app(overrides: dict | None = None) -> GithubApp:
         client_secret="secret",
     )
     return GithubApp(config, httpx.AsyncClient(transport=httpx.MockTransport(answer)))
-
-
-@pytest.fixture
-def github(api_app):
-    """Install the replaying GitHub App on the app under test."""
-    api_app.state.github_app = github_app()
-    return api_app
 
 
 async def _state(client, user: str = OWNER) -> str:

@@ -130,44 +130,6 @@ async def _trial(
     return trial
 
 
-@pytest.fixture
-async def corpus(session: AsyncSession, users) -> dict[str, object]:
-    """One benchmark task and one private task, each with a trial by RUNNER.
-
-    Both trials belong to RUNNER, so every assertion about STRANGER is about
-    the task's visibility rather than about trial ownership -- which is the
-    only way to tell the new rule from the old one.
-    """
-    benchmark = await _task(
-        session,
-        name="benchmark-task",
-        visibility=TaskVisibility.BENCHMARK,
-        provenance=TaskProvenance.BENCHMARK_REFERENCE,
-    )
-    private = await _task(
-        session,
-        name="private-task",
-        visibility=TaskVisibility.PRIVATE,
-        provenance=TaskProvenance.CONTRIBUTED,
-    )
-    return {
-        "benchmark_task": benchmark,
-        "private_task": private,
-        "benchmark_trial": await _trial(
-            session, name="bench-run", task=benchmark, submitted_by=RUNNER
-        ),
-        "private_trial": await _trial(
-            session, name="private-run", task=private, submitted_by=RUNNER
-        ),
-        # `Trial.task_id` is nullable: a trial can run a bundle we never
-        # indexed. It has no task to inherit visibility from, so it must stay
-        # own-trials-only.
-        "orphan_trial": await _trial(
-            session, name="orphan-run", task=None, submitted_by=RUNNER
-        ),
-    }
-
-
 def _ids(page: dict) -> set[str]:
     return {item["trial_id"] for item in page["items"]}
 

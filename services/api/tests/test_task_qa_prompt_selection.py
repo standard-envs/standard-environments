@@ -1,13 +1,11 @@
 """Prompts ticks are the per-user benchmark scope for future QA proposals."""
 
 from plugin_runs_api_support import ADMIN
-from task_qa_api_support import qa as qa  # noqa: F401
 from test_prompt_workspaces_api import (
     ORCHESTRATOR,
     REFERENCE,
     SECURITY,
 )
-from test_repo_imports_api import repo as repo  # noqa: F401
 
 from ge_api.testing import as_user
 

@@ -21,7 +21,6 @@ from skill2env_support import add_generation, stamp_historical_unapproved_tasks
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import (
-    CustomBenchmarkTask,
     DraftRevision,
     DraftRevisionRun,
     JobSubmission,
@@ -31,10 +30,7 @@ from ge_api.db.tables import (
     Skill2EnvTaskOrigin,
     Task,
     TaskDraft,
-    TaskShare,
-    Trial,
 )
-from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.db.tables.task_run_returns import TaskRunReturn
 from ge_api.services.benchmark_access import shared_job
 from ge_api.services.run_visibility import (
@@ -290,56 +286,6 @@ async def _draft_slot_run(session, run, group: RunGroup, task: Task) -> None:
     session.add(
         DraftRevisionRun(job_id=job.job_id, revision_id=revision_id, digest=digest)
     )
-    await session.flush()
-
-
-async def _grant_state(session, benchmark, successor, state: str) -> None:
-    """Move the shared benchmark into *state*: viewed, withdrawn, published (then
-    archived or deleting), or its successor task shared with the grantee or a member."""
-    closed = ("published, archived", "published, deleting")
-    if state in ("withdrawn", "published", *closed):
-        await session.execute(
-            sa.delete(CustomBenchmarkShare).where(
-                CustomBenchmarkShare.benchmark_id == benchmark.benchmark_id
-            )
-        )
-    if state in ("published", *closed):
-        benchmark.visibility = "public"
-        benchmark.published_at = datetime.now(UTC)
-    if state == "published, archived":
-        benchmark.archived_at = benchmark.updated_at = datetime.now(UTC)
-    if state == "published, deleting":
-        benchmark.deletion_started_at = datetime.now(UTC)
-    if state == "successor readable":
-        successor.visibility = TaskVisibility.SHARED
-        session.add(
-            TaskShare(
-                task_id=successor.task_id,
-                user_id=STRANGER,
-                granted_by=OWNER,
-                can_edit=False,
-            )
-        )
-    if state == "another's successor in benchmark":
-        # A member the owner did not write, run by its author: the owner holds the
-        # benchmark's keys with no grant row, so only a grantee reads this version.
-        successor.contributor_id = ADMIN
-        for table in (JobSubmission, Trial):
-            await session.execute(
-                sa.update(table)
-                .where(table.task_id == successor.task_id)
-                .values(submitted_by=ADMIN)
-            )
-    if state.endswith("successor in benchmark"):
-        # As saving the benchmark on the task's newer version writes its member row.
-        session.add(
-            CustomBenchmarkTask(
-                benchmark_id=benchmark.benchmark_id,
-                ordinal=0,
-                task_id=successor.task_id,
-                task_digest=successor.digest,
-            )
-        )
     await session.flush()
 
 

@@ -57,7 +57,6 @@ from ge_api.db.tables import (
     ValidityGateResult,
     ValidityGateRun,
 )
-from ge_api.services.bundles import ingest_bundle
 from ge_api.services.gate import (
     GATE_KIND,
     bundle_path,
@@ -236,15 +235,6 @@ def make_service(session, runner, settings, *, storage=None, meter=None) -> JobS
 @pytest.fixture
 def worker_settings() -> WorkerSettings:
     return WorkerSettings(poll_interval_seconds=0.01)
-
-
-@pytest.fixture
-async def gated_task(session, users, bundle_storage, tmp_path):
-    """An ingested task, ready to gate."""
-    result = await ingest_bundle(
-        session, bundle_storage, CONTRIBUTOR, write_bundle(tmp_path / "bundle")
-    )
-    return result.task
 
 
 async def run_gate(

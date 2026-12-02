@@ -6,8 +6,6 @@ import hashlib
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
-import pytest
-import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -313,55 +311,9 @@ async def _score(
     return trial
 
 
-@pytest.fixture
-async def two_publications(session: AsyncSession, users) -> dict[str, UUID]:
-    """Two published datasets, three tasks and two tasks.
-
-    Two and not one, because the defect this whole surface exists to fix is
-    *blurring*: a filter that silently ignores its argument passes every test a
-    single-publication fixture can write.
-    """
-    alpha = await _publication(session, name="alpha", seed="a", task_count=3)
-    beta = await _publication(session, name="beta", seed="b", task_count=2)
-    for ordinal in range(3):
-        await _member(session, alpha, ordinal=ordinal, seed="a")
-    for ordinal in range(2):
-        await _member(session, beta, ordinal=ordinal, seed="b")
-    return {"alpha": alpha, "beta": beta}
-
-
 # --------------------------------------------------------------------------
 # gap 1 -- GET /datasets
 # --------------------------------------------------------------------------
-
-
-async def _complete_round(
-    session: AsyncSession, dataset_id: UUID, *, seed: str, finished_at: datetime
-) -> list[Trial]:
-    """One scored trial per task of `dataset_id`: a complete communal round."""
-    memberships = list(
-        await session.scalars(
-            sa.select(CanonicalDatasetTask)
-            .where(CanonicalDatasetTask.dataset_id == dataset_id)
-            .order_by(CanonicalDatasetTask.ordinal)
-        )
-    )
-    trials = []
-    for index, member in enumerate(memberships):
-        task = await session.get(Task, member.task_id)
-        assert task is not None
-        job = await _run(session, task, status=RunStatus.SUCCEEDED)
-        trials.append(
-            await _score(
-                session,
-                job,
-                task,
-                seed=f"{seed}-{index}",
-                config_version="1.0.0",
-                finished_at=finished_at,
-            )
-        )
-    return trials
 
 
 # --------------------------------------------------------------------------

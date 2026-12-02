@@ -1668,7 +1668,7 @@ without `graded_only` still shows those runs.
 estimates at 200 rows, so it hashes them once. The recursive closure's own estimate can run
 about 40 times too high, and past `hash_mem` each run used to rescan every superseded id: on one
 database with 23,763 runs and 8,913 superseded, the filter took 18.7 s that way and 31 ms
-hashed. `test_replaced_by_retry_plan.py` fails if that scan repeats.
+hashed. `test_replaced_by_retry_plan.py` (deleted in STA-107) fails if that scan repeats.
 The generated OpenAPI contract exposes this optional filter with a default of
 `false`, preserving the all-status Runs API for existing callers.
 It requires a succeeded Harbor job holding at least one counted authoritative
@@ -2111,7 +2111,7 @@ The leaderboard executes its ranked page, exact total, communal progress, and
 bounded missing-task page in one statement so the lineage and round aggregate is
 materialized once per request. The missing-task page excludes the round's covered tasks
 with an uncorrelated `NOT IN`, which Postgres hashes once. An anti join or `NOT EXISTS`
-would rescan the round's trials once per dataset task, and `test_missing_task_window.py`
+would rescan the round's trials once per dataset task, and `test_missing_task_window.py` (deleted in STA-107)
 fails if a scan of them repeats. A live read waits for admission before it computes: one
 request per principal and four per API process may enter. There is no deadline and no
 `503`; a saved group's stored page takes no slot.

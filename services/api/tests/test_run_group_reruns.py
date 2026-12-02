@@ -129,15 +129,6 @@ async def _fail(session, job_id: UUID, *, decided: bool = True) -> None:
     await session.commit()
 
 
-async def _newer_ids(client, group: dict, user: str = OWNER) -> list[str]:
-    """The failed tasks of *group* its retry state says have a newer version."""
-    response = await client.get(
-        f"/run-groups/{group['group_id']}/retry-state", headers=as_user(user)
-    )
-    assert response.status_code == 200, response.text
-    return response.json()["newer_version_task_ids"]
-
-
 def test_a_run_again_key_is_stored_as_before_and_use_latest_apart() -> None:
     """Keys stored before Use latest version still replay, so Run again binds a key
     exactly as it did (pinned from origin/main); Use latest binds it elsewhere."""

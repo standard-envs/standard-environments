@@ -7,30 +7,16 @@ from decimal import Decimal
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
     ComputeUsageAttempt,
     ComputeUsageClose,
-    User,
 )
 from ge_core.adapters.cloud_run_jobs import JobShape
-from ge_core.models.user import Role
 
 SEPT = datetime(2026, 9, 14, 16, tzinfo=UTC)
 NOW = datetime(2026, 10, 18, tzinfo=UTC)
 SHAPE = JobShape("ge-plugin-run", "us-east1", Decimal(2), 8192)
-
-
-@pytest.fixture
-async def sessions(isolated_engine):
-    """Sessions on the isolated test database, with the contributor who ran things."""
-    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    async with factory() as session, session.begin():
-        session.add(
-            User(user_id="dev-contributor", role=Role.CONTRIBUTOR, is_active=True)
-        )
-    return factory
 
 
 async def _counts(sessions) -> tuple[int, int]:  # noqa: ANN001

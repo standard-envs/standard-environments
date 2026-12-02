@@ -3,133 +3,23 @@
 import asyncio
 import contextlib
 import time
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import pytest
-import sqlalchemy as sa
 import test_cli_model_listing as listing_doubles
-from test_cli_model_listing import (
-    FakeCli,
-    _agy,
-    _agy_listing,
-    _deps,
-)
 
-from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.user_cli_models import (
     request_listing,
 )
-from ge_api.services.worker_wakes import QUEUE_CHANNEL, WorkerWakes
+from ge_api.services.worker_wakes import WorkerWakes
 from ge_core.models.credential import CredentialKind
 from ge_worker import cli_model_listing as listing
 
 http = listing_doubles.http
-sessions = listing_doubles.sessions
 store = listing_doubles.store
 # Seconds before a wait on the consumer's own event counts as a hang (2026-11-16: 2 s
 # timed out under CPU load). Review finding shown invalid: Code rule 12 requires a
 # dated incident beside a limit constant, so the date stays.
 HANG_GUARD = 30
-
-
-@pytest.fixture
-async def queue(isolated_engine, sessions, store, tmp_path, http, monkeypatch):
-    """Run the real SQL listener and writer with the recorded CLI test double."""
-    wakes = WorkerWakes()
-    monkeypatch.setattr(listing, "worker_wakes", wakes)
-    cli = FakeCli(tmp_path, _agy_listing(), "1.2.14")
-    deps = _deps(isolated_engine, store, tmp_path, cli, http)
-    credential = await _agy(sessions, store, request=False)
-    state = SimpleNamespace(
-        wakes=wakes,
-        deps=deps,
-        cli=cli,
-        credential=credential,
-        stop=asyncio.Event(),
-        idle=asyncio.Queue(),
-        completed=asyncio.Queue(),
-        notices=asyncio.Queue(),
-        running=None,
-        reads=0,
-        connections=0,
-    )
-    original_wait = listing._wait_for_listing_change
-
-    async def waiting(changed, stop, delay):
-        """Expose each wait after its database session has closed."""
-        if not state.allow_held_connection:
-            assert state.connections == 0
-        token = object()
-        state.wait_token = token
-        state.waiting = True
-        state.wait_changed = changed
-        state.wait_delay = delay
-        state.idle.put_nowait((delay, token, changed))
-        try:
-            await original_wait(changed, stop, delay)
-        finally:
-            state.waiting = False
-
-    async def drain():
-        """Call the production sweep with the same fake CLI used by its tests."""
-        assert listing.LISTING_QUEUE_SUBJECT in wakes._waiters
-        result = await listing.run_listing_sweep(deps, limit=2)
-        if result:
-            state.completed.put_nowait(time.perf_counter())
-        return result
-
-    def received(*args):
-        """Route private notifications and expose their commit timing."""
-        state.notices.put_nowait(args[-1])
-        wakes.receive(*args)
-
-    def executed(_connection, _cursor, statement, *_args):
-        """Count listing reads so an idle interval can prove no repeated queries."""
-        if statement.lstrip().startswith("SELECT") and "user_cli_models" in statement:
-            state.reads += 1
-
-    def checked_out(*_args):
-        """Count active fixture-engine connections independently of SQL dispatch."""
-        state.connections += 1
-
-    def checked_in(*_args):
-        """Release the count when each session returns its connection."""
-        state.connections -= 1
-
-    monkeypatch.setattr(listing, "_wait_for_listing_change", waiting)
-    sa.event.listen(isolated_engine.sync_engine, "before_cursor_execute", executed)
-    sa.event.listen(isolated_engine.sync_engine, "checkout", checked_out)
-    sa.event.listen(isolated_engine.sync_engine, "checkin", checked_in)
-    state.allow_held_connection = False
-    listener = TaskShareAuthorizationListener(
-        isolated_engine.url.render_as_string(hide_password=False),
-        channels={QUEUE_CHANNEL: received},
-        on_reconnect=(wakes.resync,),
-        on_disconnect=(wakes.disconnect,),
-    )
-    state.listener = listener
-    await listener.start()
-    assert listener.connected
-    wakes.resync()
-
-    def start():
-        """Subscribe before the consumer's first durable read."""
-        state.running = asyncio.create_task(
-            listing.run_listing_consumer(sessions, drain, state.stop)
-        )
-
-    state.start = start
-    try:
-        yield state
-    finally:
-        state.stop.set()
-        if state.running is not None:
-            await asyncio.wait_for(state.running, HANG_GUARD)
-        await listener.close()
-        sa.event.remove(isolated_engine.sync_engine, "before_cursor_execute", executed)
-        sa.event.remove(isolated_engine.sync_engine, "checkout", checked_out)
-        sa.event.remove(isolated_engine.sync_engine, "checkin", checked_in)
 
 
 async def enqueue(queue):

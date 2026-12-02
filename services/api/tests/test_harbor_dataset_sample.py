@@ -38,29 +38,22 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
-from uuid import uuid4
 
 import pytest
-import sqlalchemy as sa
 from harbor_dataset_test_support import (
     admin_principal,
-    create_second_database,
     valid_storage,
 )
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
     async_sessionmaker,
-    create_async_engine,
 )
 
-from ge_api.db.tables import User
 from ge_api.services.harbor_dataset_curate import (
     MANIFEST_NAME,
     CurationRefused,
     curate_dataset,
-    digest_bytes,
 )
 from ge_api.services.harbor_dataset_import import (
     HarborDatasetImporter,
@@ -73,7 +66,6 @@ from ge_api.services.harbor_dataset_publish import (
     PostgresDatasetPublisher,
     SessionScope,
 )
-from ge_core.ports.identity import Role
 
 pytestmark = pytest.mark.apex
 
@@ -232,84 +224,6 @@ def committed_session_scope(engine: AsyncEngine) -> SessionScope:
     return scope
 
 
-#: What makes each run's pair of E2 databases genuinely new.
-#:
-#: `create_second_database` creates and never drops, which is right for the
-#: suites it was written for -- their rows are the evidence, and every identity
-#: they write carries a UUID nothing else will claim. E2 cannot do that: its
-#: identities are twenty real corpora, and `canonical_dataset_publications.
-#: manifest_digest` is unique, so a second run into the same pair comes back
-#: `duplicate` and proves replay -- which M2 already proves -- instead of
-#: proving that two first publications agree. The tag moves the whole pair
-#: instead.
-#:
-#: **These are never cleaned up**, two per run, and they are large. They are
-#: safe to drop between waves, out of band:
-#: `psql -Atc "SELECT datname FROM pg_database WHERE datname LIKE
-#: 'ge\\_test\\_%\\_e2left\\_%' OR datname LIKE 'ge\\_test\\_%\\_e2right\\_%'"`.
-RUN_TAG = uuid4().hex[:8]
-
-
-@pytest.fixture(scope="session")
-def first_database(migrated_database: str) -> str:
-    return create_second_database(
-        migrated_database,
-        suffix=f"e2left_{RUN_TAG}",
-        purpose="116-E2's first database",
-    )
-
-
-@pytest.fixture(scope="session")
-def second_database(migrated_database: str) -> str:
-    """The second database, created and migrated independently of the first.
-
-    Two siblings of the run's own database rather than the run's own and one
-    sibling: E2's claim is about two publications that share nothing but the
-    manifest bytes, and one of them landing in the database every other test in
-    the monorepo also uses would make the comparison a statement about that
-    database's history as much as about the manifest.
-    """
-    return create_second_database(
-        migrated_database,
-        suffix=f"e2right_{RUN_TAG}",
-        purpose="116-E2's second database",
-    )
-
-
-@asynccontextmanager
-async def _prepared(url: str) -> AsyncIterator[SessionScope]:
-    """An engine on `url` with the publishing admin committed into it."""
-    engine = create_async_engine(url, poolclass=sa.pool.NullPool)
-    try:
-        factory = async_sessionmaker(engine, expire_on_commit=False)
-        async with factory() as session:
-            await session.execute(
-                pg_insert(User.__table__)
-                .values(
-                    user_id=SAMPLE_ADMIN_ID,
-                    role=Role.ADMIN,
-                    display_name="Sample Admin",
-                )
-                .on_conflict_do_nothing(index_elements=["user_id"])
-            )
-            await session.commit()
-        yield committed_session_scope(engine)
-    finally:
-        await engine.dispose()
-
-
-@pytest.fixture
-async def first_session_scope(first_database: str) -> AsyncIterator[SessionScope]:
-    async with _prepared(first_database) as scope:
-        yield scope
-
-
-@pytest.fixture
-async def second_session_scope(second_database: str) -> AsyncIterator[SessionScope]:
-    async with _prepared(second_database) as scope:
-        yield scope
-
-
 async def publish(root: Path, digest: str, scope: SessionScope) -> ImportReport:
     """Import one curated envelope through the real production path.
 
@@ -343,106 +257,6 @@ def _why(key: str, first: ImportReport, second: ImportReport) -> str:
             for side, report in (("first", first), ("second", second))
         ]
     )
-
-
-#: What "the projection" means, stated rather than reflected: one SELECT per
-#: table, naming the columns whose values are a function of the manifest bytes
-#: and ordering by the key the manifest itself fixes.
-#:
-#: Surrogate keys and clocks are deliberately absent. `dataset_id`, `task_id`
-#: and `component_id` are UUIDs each database mints for itself, and `created_at`
-#: is a wall clock; including any of them would make the comparison fail on two
-#: correct publications and would say nothing about the manifest. The join back
-#: to `manifest_digest` is what keeps every child row attributable without them.
-_PROJECTION: tuple[tuple[str, str], ...] = (
-    (
-        "publications",
-        """
-        SELECT name, version, source_revision_kind, source_revision_value,
-               manifest_digest, manifest_format, converter_name,
-               converter_version, converter_source_commit,
-               converter_mapping_digest, harbor_version, harbor_source_commit,
-               source_upstream, source_digest, license_expression,
-               license_source, notices, created_by
-          FROM canonical_dataset_publications
-         ORDER BY manifest_digest
-        """,
-    ),
-    (
-        "datasets",
-        """
-        SELECT d.name, d.org, d.version, d.description, d.content_hash,
-               d.task_count
-          FROM datasets d
-          JOIN canonical_dataset_publications p ON p.dataset_id = d.dataset_id
-         ORDER BY p.manifest_digest
-        """,
-    ),
-    (
-        "tasks",
-        """
-        SELECT p.manifest_digest, t.ordinal, t.source_task_id, t.harbor_name,
-               t.bundle_path, t.task_digest, t.bundle_manifest_digest,
-               t.step_count, t.verifier_environment_mode, t.environment_type,
-               t.criterion_count, t.dimensions, t.app_identities
-          FROM canonical_dataset_tasks t
-          JOIN canonical_dataset_publications p ON p.dataset_id = t.dataset_id
-         ORDER BY p.manifest_digest, t.ordinal
-        """,
-    ),
-    (
-        "components",
-        """
-        SELECT p.manifest_digest, c.app_identity, c.app_slug, c.app_version,
-               c.component_digest, c.layer_manifest_digest
-          FROM canonical_dataset_components c
-          JOIN canonical_dataset_publications p ON p.dataset_id = c.dataset_id
-         ORDER BY p.manifest_digest, c.app_identity
-        """,
-    ),
-    (
-        "private_apps",
-        """
-        SELECT p.manifest_digest, a.app_identity, a.app_slug, a.app_version,
-               a.component_path, a.component_digest, a.layer_manifest_digest,
-               a.name, a.description, a.source_repo_url, a.source_commit,
-               a.license_expression, a.transport, a.command
-          FROM dataset_private_apps a
-          JOIN canonical_dataset_publications p ON p.dataset_id = a.dataset_id
-         ORDER BY p.manifest_digest, a.app_identity
-        """,
-    ),
-    (
-        "private_app_tools",
-        """
-        SELECT p.manifest_digest, x.app_identity, x.name, x.description,
-               x.is_destructive
-          FROM dataset_private_app_tools x
-          JOIN canonical_dataset_publications p ON p.dataset_id = x.dataset_id
-         ORDER BY p.manifest_digest, x.app_identity, x.name
-        """,
-    ),
-    (
-        "private_app_credentials",
-        """
-        SELECT p.manifest_digest, x.app_identity, x.env_var, x.description,
-               x.required
-          FROM dataset_private_app_credentials x
-          JOIN canonical_dataset_publications p ON p.dataset_id = x.dataset_id
-         ORDER BY p.manifest_digest, x.app_identity, x.env_var
-        """,
-    ),
-)
-
-
-async def read_envelope_projection(scope: SessionScope) -> dict[str, list[list[Any]]]:
-    """Everything the publication wrote, as plain JSON-able values."""
-    projection: dict[str, list[list[Any]]] = {}
-    async with scope() as session:
-        for name, statement in _PROJECTION:
-            rows = (await session.execute(sa.text(statement))).all()
-            projection[name] = [[_plain(value) for value in row] for row in rows]
-    return projection
 
 
 def _plain(value: Any) -> Any:
@@ -574,47 +388,3 @@ def test_no_publishable_member_refuses(
         assert len(manifest["tasks"]) == 1, member.key
         assert manifest["conversion_failures"] == [], member.key
         assert manifest["tasks"][0]["ordinal"] == 0, member.key
-
-
-async def test_the_frozen_sample_publishes_identically_into_two_databases(
-    sample_envelopes: dict[str, Path],
-    first_session_scope: SessionScope,
-    second_session_scope: SessionScope,
-) -> None:
-    """116-E2, literally.
-
-    Two independently created databases. Not one database imported twice --
-    that would prove replay, which M2 already proves. The claim here is that
-    the projection is a function of the manifest bytes and nothing else.
-
-    Every publishable member is published into both, rather than one envelope
-    into both: the sample spans twenty corpora precisely because breadth is
-    what it is for, and comparing the whole projection after all of them makes
-    the claim about the set rather than about one manifest.
-    """
-    assert sample_envelopes
-
-    for key, envelope in sorted(sample_envelopes.items()):
-        digest = digest_bytes((envelope / MANIFEST_NAME).read_bytes())
-
-        first = await publish(envelope, digest, first_session_scope)
-        second = await publish(envelope, digest, second_session_scope)
-
-        # The diagnostics travel with the failure on purpose: `unsupported`
-        # on its own names no field, and the whole point of the sample is to
-        # say which member stopped working and why.
-        assert first.status == second.status == "accepted", _why(key, first, second)
-        assert first.task_total == second.task_total == 1, _why(key, first, second)
-        assert first.app_total == second.app_total, _why(key, first, second)
-        assert first.private_app_total == second.private_app_total, _why(
-            key, first, second
-        )
-
-    left = await read_envelope_projection(first_session_scope)
-    right = await read_envelope_projection(second_session_scope)
-
-    assert left == right
-    assert (
-        json.dumps(left, sort_keys=True).encode()
-        == json.dumps(right, sort_keys=True).encode()
-    )

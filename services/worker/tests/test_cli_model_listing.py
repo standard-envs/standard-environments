@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import base64
 import json
-import shlex
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
@@ -62,24 +61,6 @@ def _jwt(exp: int) -> str:
     return f"{part({'alg': 'none'})}.{part(claims)}.sig"
 
 
-def _codex_auth(refresh_token: str = "rt-seeded") -> str:
-    """A codex subscription auth.json whose access token lives ten days."""
-    exp = int(datetime.now(UTC).timestamp()) + 10 * 86_400
-    return json.dumps(
-        {
-            "auth_mode": "chatgpt",
-            "OPENAI_API_KEY": None,
-            "tokens": {
-                "id_token": "id",
-                "access_token": _jwt(exp),
-                "refresh_token": refresh_token,
-                "account_id": "acct-1",
-            },
-            "last_refresh": "2026-09-30T00:00:00Z",
-        }
-    )
-
-
 def _access_expiry(secret: str) -> datetime | None:
     """A Codex auth.json's access-token expiry; None for any other sign-in."""
     try:
@@ -87,45 +68,6 @@ def _access_expiry(secret: str) -> datetime | None:
     except (ValueError, KeyError, TypeError):
         return None
     return jwt_expiry(access)
-
-
-class FakeCli:
-    """Stands in for the image's baked CLI: records each lookup and hands back a
-    script that replays `listing` for any argv but `--version`."""
-
-    def __init__(self, tmp_path: Path, listing: str, version: str) -> None:
-        """Write the fake CLI script answering `--version` and the listing."""
-        self.calls: list[str] = []
-        self.path = tmp_path / "bin" / "cli"
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(
-            "#!/bin/sh\n"
-            f'if [ "$1" = "--version" ]; then echo {shlex.quote(version)}; exit 0; fi\n'
-            f"{listing}\n"
-        )
-        self.path.chmod(0o755)
-
-    def __call__(self, row) -> Path:
-        """The baked binary for `row`, as `baked_binary` finds it on `PATH`."""
-        self.calls.append(row.harness)
-        return self.path
-
-
-def _agy_listing(*, delay: float = 0) -> str:
-    """The recorded agy listing, refused when the home holds no sign-in."""
-    tsv = FIXTURES / "agy-1.2.14-models.tsv"
-    sleep = f"sleep {delay}\n" if delay else ""
-    return (
-        f"{sleep}"
-        'test -s "$HOME/.gemini/antigravity-cli/antigravity-oauth-token" || exit 9\n'
-        f"cat {shlex.quote(str(tsv))}"
-    )
-
-
-@pytest.fixture
-def sessions(isolated_engine):
-    """Sessions on the isolated test database."""
-    return async_sessionmaker(isolated_engine, expire_on_commit=False)
 
 
 @pytest.fixture

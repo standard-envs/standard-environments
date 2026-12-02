@@ -13,7 +13,6 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.main import create_app
-from ge_api.testing import as_user
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
@@ -28,16 +27,6 @@ def _assert_private(response) -> None:
         if item.strip()
     }
     assert "x-dev-user" in vary
-
-
-async def _create_draft(client, users, *, name: str) -> dict:
-    response = await client.post(
-        "/drafts",
-        headers=as_user(users["contributor"]),
-        json={"org": "api", "name": name},
-    )
-    assert response.status_code == 200, response.text
-    return response.json()
 
 
 async def _quality_credential(session, users) -> UserCredential:

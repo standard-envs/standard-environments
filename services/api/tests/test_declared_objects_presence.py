@@ -14,7 +14,6 @@ from harbor_dataset_test_support import (
 )
 from harbor_dataset_test_support import canonical_fixture as canonical_fixture
 from harbor_dataset_test_support import canonical_import as canonical_import
-from harbor_dataset_test_support import publisher_factory as publisher_factory
 
 from ge_api.services import harbor_dataset_publish
 from ge_api.services.harbor_dataset_import import ValidatedDatasetImport

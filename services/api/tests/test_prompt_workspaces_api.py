@@ -30,9 +30,6 @@ from prompt_workspace_helpers import (  # noqa: F401 -- shared helpers remain im
     as_new_commit,
     committed,
 )
-from prompt_workspace_helpers import (
-    repo as repo,
-)
 from repo_sources_api_support import (
     OWNER,
     STRANGER,

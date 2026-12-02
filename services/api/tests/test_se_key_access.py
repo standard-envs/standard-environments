@@ -4,7 +4,6 @@ call, and each later edit or SE key stop reaches it through a gateway-sync ask."
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -29,7 +28,6 @@ from ge_core.models.saved_key_routes import saved_key_credential_name
 KEYS = "/settings/api-keys"
 SAVED = "/settings/credentials"
 PUBLIC = "https://gateway.example"
-HOOK_TOKEN = "hook-token-for-tests"
 OWNER = "dev-contributor"
 OTHER = "dev-admin"
 ANTHROPIC_KEY = "sk-ant-api03-one-se-key-A9x_Kd3Qw8Ex2m"
@@ -109,44 +107,6 @@ class _Gateway:
             elif call[0] == "retire":
                 names.discard(call[1])
         return names
-
-
-@pytest.fixture
-def gateway(api_app, monkeypatch) -> _Gateway:
-    """An OIDC deployment with own-key routing on, a hook token, and a recording
-    gateway."""
-    from ge_api.deps import durable_keys_accepted
-
-    async def accept(*_args, **_kwargs) -> None:
-        """Skip the live provider check on a saved key."""
-
-    monkeypatch.setattr("ge_api.routers.settings.validate_credential_material", accept)
-    fake = _Gateway()
-    _switch(api_app, byok=True, lifecycle=fake)
-    api_app.dependency_overrides[durable_keys_accepted] = lambda: True
-    yield fake
-    api_app.dependency_overrides.pop(durable_keys_accepted, None)
-
-
-def _switch(api_app, *, byok: bool, lifecycle=None, token: str | None = HOOK_TOKEN):
-    """Set the own-key switch and the hook token, and optionally the gateway."""
-    services = api_app.state.services
-    settings = services.settings
-    api_app.state.services = dataclasses.replace(
-        services,
-        gateway_route_lifecycle=lifecycle or services.gateway_route_lifecycle,
-        settings=settings.model_copy(
-            update={
-                "cheaperinference_byok_enabled": byok,
-                "meter": settings.meter.model_copy(
-                    update={
-                        "litellm_public_base_url": PUBLIC,
-                        "gateway_hook_token": token,
-                    }
-                ),
-            }
-        ),
-    )
 
 
 async def _save(

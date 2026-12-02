@@ -26,9 +26,6 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-import pytest
-
-from ge_api.services.bundles import ingest_bundle
 from ge_api.testing import write_bundle
 from ge_core.config import Settings
 from ge_core.ports.identity import Principal, Role
@@ -155,14 +152,6 @@ def _service(session, runner, storage) -> JobService:
         services,
         WorkerSettings(poll_interval_seconds=0.01),
     )
-
-
-@pytest.fixture
-async def gated_task(session, users, bundle_storage, tmp_path):
-    result = await ingest_bundle(
-        session, bundle_storage, CONTRIBUTOR, write_bundle(tmp_path / "bundle")
-    )
-    return result.task
 
 
 # --------------------------------------------------------------------------

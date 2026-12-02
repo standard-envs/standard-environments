@@ -8,14 +8,12 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-import z_harbor_dataset_concurrency_support as concurrency
 from harbor_dataset_test_support import (
     PublisherFactory,
     valid_storage,
 )
 from harbor_dataset_test_support import canonical_fixture as canonical_fixture
 from harbor_dataset_test_support import canonical_import as canonical_import
-from harbor_dataset_test_support import publisher_factory as publisher_factory
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api import cli
@@ -27,12 +25,6 @@ from ge_core.ports.storage import ObjectStorage
 
 _LICENSE_COLUMNS = {"license_expression", "license_source"}
 _BUNDLE = "fixture-bundle"
-
-#: The race suite's second database and its two real backends, re-exported so
-#: pytest resolves them here: rows that commit there never reach another test.
-race_database = concurrency.race_database
-race_engines = concurrency.race_engines
-race_admin = concurrency.race_admin
 
 
 async def _snapshot(session: AsyncSession) -> dict[str, list[str]]:

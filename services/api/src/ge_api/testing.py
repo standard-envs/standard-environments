@@ -33,7 +33,7 @@ import time
 from argparse import Namespace
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from contextlib import asynccontextmanager, contextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -44,9 +44,6 @@ from anyio import lowlevel
 from anyio._backends import _asyncio as asyncio_backend
 from psycopg import errors as pg_errors
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
-from ge_core.models.user import ContributorStatus
-from ge_core.ports.identity import Capability, Role
 
 if TYPE_CHECKING:
     from ge_core.ports.model_gateway import (
@@ -65,9 +62,6 @@ if TYPE_CHECKING:
 #: suite drops and recreates schema freely, which is safe here and would not
 #: be against anything you were also developing on.
 DEFAULT_TEST_DSN = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test"
-# Hang guard for awaited work, not a speed bound. The slowest measured
-# drain was 21.7s on 2026-11-24, in the d4c161759 hook run.
-HANG_GUARD_S = 60
 
 
 API_ROOT = Path(__file__).resolve().parents[2]
@@ -209,69 +203,6 @@ def _upgrade_to_head(url: sa.URL) -> None:
     # setting every migrated test database gets.
     _disable_autovacuum(url)
     command.upgrade(config, "head")
-
-
-#: Postgres errors an upgrade raises on a schema another migration chain built:
-#: duplicate or undefined column, table and object.
-_FOREIGN_SCHEMA_STATES = frozenset(
-    {"42701", "42P07", "42710", "42703", "42P01", "42704"}
-)
-
-
-def migrate_test_database(url: sa.URL) -> None:
-    """Upgrade a test database to head. One another checkout migrated, known by a
-    stamp this checkout lacks or by a schema its upgrade trips over, is rebuilt once."""
-    from alembic.util.exc import CommandError
-
-    try:
-        _upgrade_to_head(url)
-    except CommandError as exc:
-        if "Can't locate revision" not in str(exc):
-            raise
-        first: Exception = exc
-    except sa.exc.ProgrammingError as exc:
-        if getattr(exc.orig, "sqlstate", None) not in _FOREIGN_SCHEMA_STATES:
-            raise
-        first = exc
-    else:
-        _disable_autovacuum(url)
-        return
-    try:
-        _rebuild(url)
-    except (RuntimeError, ValueError) as refusal:
-        # The upgrade error that led here stays visible as the refusal's cause.
-        raise refusal from first
-    # A second failure, on a database built from nothing, is this checkout's own.
-    _upgrade_to_head(url)
-    _disable_autovacuum(url)
-
-
-def _rebuild(url: sa.URL) -> None:
-    """Refuse occupied test databases except a NULL backend type.
-    A visible client or logical replication worker still blocks the rebuild."""
-    name = _require_test_database(url, "only a ge_test database is ever rebuilt")
-    engine = _admin_engine(url)
-    try:
-        with engine.connect() as connection:
-            others = connection.scalar(
-                sa.text(
-                    "SELECT count(*) FROM pg_stat_activity "
-                    "WHERE datname = :name AND pid <> pg_backend_pid() "
-                    "AND backend_type IS NOT NULL "
-                    "AND backend_type IS DISTINCT FROM 'autovacuum worker'"
-                ),
-                {"name": name},
-            )
-            if others:
-                raise RuntimeError(
-                    f"test database {name} was migrated by another checkout and is "
-                    f"in use by {others} connection(s); run again once it is free, "
-                    "or set GE_API_TEST_DATABASE_URL to a database of your own"
-                )
-            connection.execute(sa.text(f'DROP DATABASE IF EXISTS "{name}"'))  # noqa: S608
-            _create_database(connection, name)
-    finally:
-        engine.dispose()
 
 
 def _migrations_digest() -> str:
@@ -540,59 +471,6 @@ class SuiteSession:
         return None
 
 
-async def seed_dev_users(session: AsyncSession) -> None:
-    """Add the dev principals' user, capability and contributor rows to *session*, for
-    the `users` fixture and for a test that seeds a database of its own."""
-    from ge_api.db.tables import Contributor, User, UserCapability
-
-    session.add_all(
-        [
-            User(
-                user_id="dev-contributor",
-                role=Role.CONTRIBUTOR,
-                display_name="Dev Contributor",
-            ),
-            User(
-                user_id="dev-reviewer",
-                role=Role.CONTRIBUTOR,
-                display_name="Dev Reviewer",
-            ),
-            User(user_id="dev-lab", role=Role.LAB, display_name="Dev Lab"),
-            User(user_id="dev-dev", role=Role.DEV, display_name="Dev Friend"),
-            User(user_id="dev-admin", role=Role.ADMIN, display_name="Dev Admin"),
-        ]
-    )
-    await session.flush()
-    from ge_api.services.account_profile import ensure_account_profile
-
-    for user_id in (
-        "dev-contributor",
-        "dev-reviewer",
-        "dev-lab",
-        "dev-dev",
-        "dev-admin",
-    ):
-        await ensure_account_profile(session, user_id)
-    session.add(
-        UserCapability(user_id="dev-reviewer", capability=Capability.CAN_REVIEW)
-    )
-    session.add_all(
-        [
-            Contributor(
-                user_id="dev-contributor",
-                handle="dev-contributor",
-                status=ContributorStatus.ACTIVE,
-            ),
-            Contributor(
-                user_id="dev-reviewer",
-                handle="dev-reviewer",
-                status=ContributorStatus.CORE,
-            ),
-        ]
-    )
-    await session.flush()
-
-
 @pytest.fixture
 def bundle_storage(tmp_path: Path):
     """`ge_core`'s filesystem store, in a temp directory.
@@ -767,88 +645,6 @@ class InertOpenRouterGateway:
         return None
 
 
-@contextmanager
-def statement_log(session: AsyncSession) -> Iterator[list[str]]:
-    """Every SQL statement the test's connection runs inside the block, in order."""
-    statements: list[str] = []
-    engine = session.bind.engine.sync_engine
-
-    def record(_conn, _cursor, statement, _params, _context, _many) -> None:
-        """Append one statement's text."""
-        statements.append(statement)
-
-    sa.event.listen(engine, "before_cursor_execute", record)
-    try:
-        yield statements
-    finally:
-        sa.event.remove(engine, "before_cursor_execute", record)
-
-
-@contextmanager
-def statement_binds(session: AsyncSession) -> Iterator[dict[str, int]]:
-    """The most parameters each statement bound inside the block, by its text with each
-    placeholder list folded to one `$`."""
-    bound: dict[str, int] = {}
-    engine = session.bind.engine.sync_engine
-
-    def record(_conn, _cursor, sql: str, values, context, _many) -> None:
-        """Skip savepoints, inserts (they bind each new row) and SQLAlchemy's eager
-        loads (they bind their keys 500 at a time)."""
-        # Review finding shown invalid: only the mssql dialect sends a statement with no
-        # context (`Connection._cursor_execute`), and only SQLAlchemy's selectin loader
-        # names a bind `primary_keys`; no application query here does.
-        if (
-            sql.lstrip().startswith("INSERT")
-            or "SAVEPOINT" in sql
-            or ("primary_keys" in getattr(context.compiled, "binds", {}))
-        ):
-            return
-        folded = re.sub(r"\$\d+(::\w+)?(, \$\d+(::\w+)?)*", "$", sql)
-        bound[folded] = max(bound.get(folded, 0), len(values))
-
-    sa.event.listen(engine, "before_cursor_execute", record)
-    try:
-        yield bound
-    finally:
-        sa.event.remove(engine, "before_cursor_execute", record)
-
-
-@contextmanager
-def plan_modes_seen(session: AsyncSession, marker: str) -> Iterator[list[str]]:
-    """The `plan_cache_mode` in force as each statement containing *marker* is sent."""
-    modes: list[str] = []
-    engine = session.bind.engine.sync_engine
-
-    def record(_conn, cursor, statement, _params, _context, _many) -> None:
-        """Ask the driver cursor its mode as the marked statement is about to run."""
-        if marker in statement:
-            cursor.execute("SHOW plan_cache_mode")
-            modes.append(cursor.fetchone()[0])
-
-    sa.event.listen(engine, "before_cursor_execute", record)
-    try:
-        yield modes
-    finally:
-        sa.event.remove(engine, "before_cursor_execute", record)
-
-
-@contextmanager
-def parameter_counts(session: AsyncSession) -> Iterator[list[int]]:
-    """How many parameters each SQL statement binds inside the block, in order."""
-    counts: list[int] = []
-    engine = session.bind.engine.sync_engine
-
-    def record(_conn, _cursor, _statement, params, _context, _many) -> None:
-        """Append one statement's parameter count."""
-        counts.append(len(params))
-
-    sa.event.listen(engine, "before_cursor_execute", record)
-    try:
-        yield counts
-    finally:
-        sa.event.remove(engine, "before_cursor_execute", record)
-
-
 def status_read_first(statements: Sequence[str]) -> bool:
     """Whether a page read its projection status before its first stored outcome."""
     status = next(i for i, s in enumerate(statements) if "score_refresh_queue" in s)
@@ -881,12 +677,6 @@ async def stored_setup(session: AsyncSession, settings: Any) -> Any:
     )
 
 
-async def setup_page(session: AsyncSession, settings: Any) -> dict[str, Any] | None:
-    """A model setup's stored page, as the last rebuild wrote it; None until built."""
-    row = await stored_setup(session, settings)
-    return None if row is None else row.page
-
-
 async def build_setup(session: AsyncSession, settings: Any) -> None:
     """Build a model setup's stored row as its owner's rebuild does, clearing the marks
     it saw; for tests that need the row without a worker."""
@@ -902,21 +692,6 @@ async def build_setup(session: AsyncSession, settings: Any) -> None:
     for board, (digest, _why) in marks.items():
         await clear_mark(session, board, digest)
     await session.flush()
-
-
-async def build_benchmark_boards(session: AsyncSession, benchmark: Any) -> None:
-    """Build every saved group's board of a benchmark as the rebuild does: mark
-    them all, then rebuild; for tests that need a board without a scored change."""
-    from ge_api.services.analyze_stats import mark_saved_groups, rebuild_benchmark
-    from ge_api.services.group_owners import benchmark_owner
-    from ge_api.services.leaderboard_groups import saved_groups
-
-    stored = await benchmark_owner(benchmark).definitions(session)
-    await mark_saved_groups(
-        session, benchmark, {g.group_id for g in saved_groups(stored)}
-    )
-    await session.flush()
-    await rebuild_benchmark(worker_sessions(session), benchmark.benchmark_id)
 
 
 async def drain_queued(session: AsyncSession, queued: Sequence[Any]) -> None:
@@ -942,42 +717,6 @@ async def drain_score_queue(session: AsyncSession, *, rebuild: bool = True) -> N
     if rebuild:
         await session.flush()
         await rebuild_all_marked(worker_sessions(session))
-
-
-async def drain_group_asks(session: AsyncSession) -> None:
-    """Answer every run group ask as the worker consumer would, for tests whose session
-    never commits."""
-    from ge_api.db.tables import RunGroupSummaryAsk
-    from ge_api.services.run_group_summaries import refresh_group
-
-    await session.flush()
-    groups = await session.scalars(sa.select(RunGroupSummaryAsk.group_id).distinct())
-    for group_id in list(groups):
-        await refresh_group(session, group_id)
-
-
-async def drain_usage_asks(session: AsyncSession) -> None:
-    """Answer every compute usage ask as the worker consumer would, for tests whose
-    session never commits."""
-    from ge_api.db.tables import ComputeUsageMonthAsk
-    from ge_api.services.compute_usage_stored import store_month, store_numbers
-
-    await session.flush()
-    await store_numbers(session)
-    months = await session.scalars(sa.select(ComputeUsageMonthAsk.month).distinct())
-    for month in list(months):
-        await store_month(session, month)
-
-
-def allow_only_lanes(api_app, *lanes: str) -> None:  # noqa: ANN001
-    """Set the app's deployment lane allowlist, as the hosted VM does."""
-    services = api_app.state.services
-    runner = services.settings.runner.model_copy(
-        update={"allowed_lanes": frozenset(lanes)}
-    )
-    api_app.state.services = replace(
-        services, settings=services.settings.model_copy(update={"runner": runner})
-    )
 
 
 def as_user(user_id: str) -> dict[str, str]:
@@ -1303,27 +1042,6 @@ async def seed_cli_listing(
     )
 
 
-def local_trial_dir(root: Path, job: Any, trial_name: str) -> Path:
-    """Where a worker-local lane writes *trial_name* for *job* under *root*
-    (`<job_dir>/jobs/<job_id>/<trial>`); sets `job.output_dir` to match."""
-    output = root / str(job.job_id) / "jobs" / str(job.job_id)
-    job.output_dir = str(output)
-    return output / trial_name
-
-
-async def ship_local_run(session: AsyncSession, job: Any, storage: Any) -> None:
-    """Ship *job*'s run folder to *storage* the way the worker does (457) and
-    record its `LOCAL_SHIP_PHASE` row; a regrade reads only that tree."""
-    from ge_api.services.run_outputs import record_shipped, ship_run_folder
-
-    # Flush first: a refresh would drop an earlier ship's unflushed row.
-    await session.flush()
-    await session.refresh(job, ["provider_phases"])
-    shipped = await ship_run_folder(job, storage)
-    assert shipped is not None, "the job has no run folder in the worker layout"
-    record_shipped(job, shipped)
-
-
 def write_triggered_plugin(
     root: Path, name: str = "event-demo", *, subscription: str = "event-demo-events"
 ) -> Path:
@@ -1355,45 +1073,3 @@ def write_triggered_plugin(
         f'[trigger]\nsubscription = "{subscription}"\nintake = "intake:ingest"\n'
     )
     return folder
-
-
-#: A sign-in reaches its own harness directly, so a run on it needs no gateway.
-FAKE_SIGN_IN = (
-    '{"token": {"access_token": "fake-plugin-access", "refresh_token": '
-    '"fake-plugin-refresh", "token_type": "Bearer", "expiry": "2099-01-01T00:00:00Z"}, '
-    '"auth_method": "fake", "id_token": "fake.id.token"}'
-)
-
-
-async def save_triggered_plugin_settings(
-    client: Any,
-    name: str = "event-demo",
-    launch: str = "admins",
-    admin: str = "dev-admin",
-) -> str:
-    """Save *admin*'s antigravity sign-in as plugin *name*'s pick; the credential id."""
-    created = await client.post(
-        "/settings/credentials",
-        json={
-            "provider": "antigravity",
-            "kind": "oauth_subscription",
-            "label": "agy",
-            "secret": FAKE_SIGN_IN,
-        },
-        headers=as_user(admin),
-    )
-    assert created.status_code == 201, created.text
-    credential_id = created.json()["credential_id"]
-    saved = await client.put(
-        f"/settings/plugins/{name}",
-        json={
-            "launch": launch,
-            "agent": "antigravity-cli",
-            "model": "antigravity/gemini-4-argon",
-            "picked_model": "gemini-4-argon",
-            "credential_id": credential_id,
-        },
-        headers=as_user(admin),
-    )
-    assert saved.status_code == 200, saved.text
-    return str(credential_id)

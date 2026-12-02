@@ -16,40 +16,26 @@ route catches an exception; this proves the ceiling produces one.
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import httpx
 import pytest
-from test_platform_catalogs import _catalog
 
-from ge_api.db.clock import database_now
 from ge_api.db.tables import (
     UserCredential,
 )
-from ge_api.deps import get_harness_registry
-from ge_api.services.bundles import ingest_bundle
-from ge_api.services.credentials import register_credential
 from ge_api.services.jobs import (
     JobSubmissionRefused,
     estimate_task_job_usd,
 )
-from ge_api.services.platform_catalogs import store_platform_catalog
 from ge_api.testing import (
     as_user,
-    write_bundle,
 )
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.config import MeterSettings, Settings
-from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
-from ge_core.harbor.provider_support import (
-    PINNED_HARNESS_PROVIDER_SUPPORT,
-    installed_source_sha256,
-)
 from ge_core.models.credential import (
-    CredentialKind,
     CredentialProvider,
 )
 from ge_core.ports.gateway_route import (
@@ -58,78 +44,9 @@ from ge_core.ports.gateway_route import (
 )
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.model_gateway import (
-    CatalogFreshness,
     CatalogModel,
-    ModelCatalog,
-    ModelPrice,
     ModelTarget,
 )
-
-
-class _PreparedOpenRouterGateway:
-    def __init__(self) -> None:
-        self.selections = []
-        self.finished = []
-
-    async def list_models(self, credential, freshness):  # pragma: no cover
-        raise AssertionError("submission must use prepare_run")
-
-    async def prepare_run(
-        self, selection, credential, ceiling, *, spent_usd: float = 0.0
-    ):
-        from decimal import Decimal
-
-        from ge_core.models.credential import CredentialProvider
-        from ge_core.ports.model_gateway import (
-            GatewayKind,
-            ModelPrice,
-            ModelRoute,
-            ModelRouteTarget,
-            ProviderRuntimeRoute,
-        )
-
-        self.selections.append(selection)
-        observed = datetime.now(UTC)
-        price = ModelPrice(
-            input_usd_per_token=Decimal("0.000001"),
-            output_usd_per_token=Decimal("0.000002"),
-            observed_at=observed,
-        )
-        total = Decimal(selection.attempts * len(selection.targets)) * Decimal("0.3")
-        decision = ceiling.check(estimated_usd=float(total), spent_usd=spent_usd)
-        if not decision.allowed:
-            from ge_core.ports.meter import SpendRefused
-
-            raise SpendRefused(decision)
-        return ModelRoute(
-            route_id=uuid4(),
-            gateway_kind=GatewayKind.DIRECT_OPENROUTER,
-            provider=CredentialProvider.OPENROUTER,
-            credential_id=credential.credential_id,
-            credential_source=credential.source,
-            endpoint="https://openrouter.example/api/v1",
-            catalog_observed_at=observed,
-            fresh_until=observed + timedelta(minutes=5),
-            targets=tuple(
-                ModelRouteTarget(
-                    ordinal=ordinal,
-                    harness=target.harness,
-                    provider_model_id=target.provider_model_id,
-                    harbor_model_name=f"openrouter/{target.provider_model_id}",
-                    price=price,
-                )
-                for ordinal, target in enumerate(selection.targets)
-            ),
-            total_estimated_usd=total,
-            runtime=ProviderRuntimeRoute(
-                api_key_env="OPENROUTER_API_KEY",
-                base_url_env="OPENROUTER_BASE_URL",
-                base_url="https://openrouter.example/api/v1",
-            ),
-        )
-
-    async def finish_run(self, route, usage):
-        self.finished.append((route, usage))
 
 
 class _RecordingGatewayRouteLifecycle:
@@ -160,27 +77,11 @@ class _RecordingGatewayRouteLifecycle:
         raise AssertionError("a successful submission must retain its route")
 
 
-async def _store_openrouter_list(session) -> None:
-    """Store OpenRouter's public list fresh, as the worker leaves it at start, so a
-    launch reads its row and never asks the gateway doubles above for the list."""
-    await store_platform_catalog(
-        session, "openrouter", _catalog(await database_now(session), "openai/gpt-4.1")
-    )
-
-
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 _PRIVATE_KEY_BODY = "g" * 40
 _PRIVATE_KEY = (
     f"-----BEGIN PRIVATE KEY-----\n{_PRIVATE_KEY_BODY}\n-----END PRIVATE KEY-----"
 )
-
-
-@pytest.fixture
-async def task(session, users, bundle_storage, tmp_path):
-    result = await ingest_bundle(
-        session, bundle_storage, CONTRIBUTOR, write_bundle(tmp_path / "bundle")
-    )
-    return result.task
 
 
 def _with_meter(api_app, tmp_path: Path, *, max_job_usd: float | None) -> None:
@@ -203,149 +104,10 @@ def _with_meter(api_app, tmp_path: Path, *, max_job_usd: float | None) -> None:
     )
 
 
-def _with_gateway_registry(
-    api_app, *, smoke_proven: bool, smoke_harness: str = "goose"
-) -> None:
-    smoke_model = {
-        "codex": "openrouter/openai/gpt-4.1",
-        "goose": "openrouter/openai/gpt-4.1",
-        "claude-code": "openrouter/inclusionai/ling-3.0-flash-fin:free",
-        "terminus-2": "openrouter/openai/gpt-4.1",
-        "mini-swe-agent": "openrouter/openai/gpt-4.1",
-        "swe-agent": "openrouter/openai/gpt-4.1",
-    }[smoke_harness]
-    rows = tuple(
-        HarnessRegistryRow(
-            name=support.harness,
-            classification=support.routing_class,
-            routing_mechanism=support.routing_mechanism,
-            accepted_providers=tuple(sorted(support.accepted_providers)),
-            model_name_separator=support.model_name_separator,
-            credential_channel=support.key_resolution,
-            source_sha256=installed_source_sha256(support.harness),
-            gateway_protocol=support.gateway_protocol,
-            gateway_blocker=support.gateway_blocker,
-            gateway_smoke_proven=(smoke_proven and support.harness == smoke_harness),
-            gateway_smoke_model=(
-                smoke_model
-                if smoke_proven and support.harness == smoke_harness
-                else None
-            ),
-        )
-        for support in PINNED_HARNESS_PROVIDER_SUPPORT.values()
-    )
-    view = HarnessRegistryView(
-        rows=rows, freshness="fresh", generated_at=datetime.now(UTC)
-    )
-
-    async def registry() -> HarnessRegistryView:
-        return view
-
-    api_app.dependency_overrides[get_harness_registry] = registry
-
-
 DEEPSEEK_MODELS_BODY = (
     Path(__file__).resolve().parents[3]
     / "packages/ge-core/tests/fixtures/deepseek-models-2026-09-22.json"
 ).read_bytes()
-
-
-ANTHROPIC_MODELS_BODY = (
-    Path(__file__).resolve().parents[3]
-    / "packages/ge-core/tests/fixtures/anthropic-models-2026-10-22.json"
-).read_bytes()
-
-
-async def _with_anthropic_byok(
-    api_app,
-    session,
-    tmp_path: Path,
-    *,
-    seen: list[httpx.Request],
-    listing: httpx.Response | None = None,
-) -> UserCredential:
-    """An Anthropic key through the real listing adapter over the recorded
-    `/v1/models` body; OpenRouter's public catalog prices it (2026-10-22)."""
-    from decimal import Decimal
-
-    from ge_core.adapters.model_catalogs import ModelCatalogService
-    from ge_core.adapters.provider_http_catalogs import AnthropicModelsCatalog
-    from ge_core.models.model_providers import MODEL_PROVIDERS
-
-    _with_meter(api_app, tmp_path, max_job_usd=10.0)
-    api_app.state.services = replace(
-        api_app.state.services,
-        settings=api_app.state.services.settings.model_copy(
-            update={"cheaperinference_byok_enabled": True}
-        ),
-        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
-    )
-    _with_gateway_registry(api_app, smoke_proven=True)
-    credential = await register_credential(
-        session,
-        api_app.state.services.secrets,
-        user_id="dev-contributor",
-        provider=CredentialProvider.ANTHROPIC,
-        kind=CredentialKind.API_KEY,
-        label="anthropic",
-        secret="sk-ant-api03-test-key-A9x_Kd3Qw8Ex2mQw8Ex2m",
-        salt="jobs-api-anthropic",
-    )
-
-    def respond(request: httpx.Request) -> httpx.Response:
-        """The recorded Anthropic listing, noting each request."""
-        seen.append(request)
-        return listing or httpx.Response(200, content=ANTHROPIC_MODELS_BODY)
-
-    class OpenRouterCatalog:
-        """OpenRouter's public catalog with one priced Claude model."""
-
-        async def list_models(self, selected, freshness):
-            """The fixed catalog this fake answers with."""
-            now = datetime.now(UTC)
-            return ModelCatalog(
-                provider=CredentialProvider.OPENROUTER,
-                credential_id=None,
-                endpoint="https://openrouter.ai/api/v1/models",
-                freshness=CatalogFreshness.FRESH,
-                models=(
-                    CatalogModel(
-                        provider_model_id="anthropic/claude-haiku-5.5",
-                        harbor_model_name="openrouter/anthropic/claude-haiku-5.5",
-                        display_name="Anthropic: Claude Haiku 5.5",
-                        price=ModelPrice(
-                            input_usd_per_token=Decimal("0.0000001"),
-                            output_usd_per_token=Decimal("0.0000005"),
-                            input_cache_read_usd_per_token=Decimal("0.00000001"),
-                            input_cache_write_usd_per_token=Decimal("0.000000125"),
-                            observed_at=now,
-                        ),
-                    ),
-                ),
-                observed_at=now,
-                fresh_until=None,
-                stale_until=None,
-                provider_total=1,
-            )
-
-    row = MODEL_PROVIDERS["anthropic"]
-    api_app.state.model_catalogs = ModelCatalogService(
-        {
-            "anthropic": AnthropicModelsCatalog(
-                row,
-                api_app.state.services.secrets,
-                transport=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
-            ),
-            "openrouter": OpenRouterCatalog(),
-        },
-        # Production lists claude-code first, the row a key's listing must not take.
-        {
-            "claude-code": MODEL_PROVIDERS["claude-code"],
-            "anthropic": row,
-            "openrouter": MODEL_PROVIDERS["openrouter"],
-        },
-    )
-    return credential
 
 
 def test_a_harness_that_takes_a_providers_key_natively_keeps_its_native_route() -> None:
@@ -380,19 +142,6 @@ def test_oracle_estimate_accounts_for_its_paid_judge() -> None:
         tokens_per_trial=100_000,
         usd_per_million_tokens=15.0,
     ) == pytest.approx(4.5)
-
-
-async def _task_version(session, bundle_storage, tmp_path, *, label: str, steps: str):
-    """Another version of `acme/widget`, its task.toml extended with *steps*."""
-    root = write_bundle(tmp_path / f"bundle-{label}")
-    task_toml = root / "task.toml"
-    task_toml.write_text(
-        task_toml.read_text().replace(
-            'description = "Q3 ledger reconciliation"', f'description = "{label}"'
-        )
-        + steps
-    )
-    return (await ingest_bundle(session, bundle_storage, CONTRIBUTOR, root)).task
 
 
 async def _openai_key(client, label: str = "openai_key") -> str:
@@ -452,7 +201,6 @@ def test_launch_option_kwargs_admit_generic_options_and_the_effort_alias() -> No
     declared options; `model_effort` is an alias for the row's effort kwarg."""
     from ge_api.services.jobs import LaunchOptionAdmission, launch_option_kwargs
     from ge_core.models.model_providers import MODEL_PROVIDERS
-    from ge_core.ports.model_gateway import CatalogModel
 
     codex = MODEL_PROVIDERS["codex"]
     claude = MODEL_PROVIDERS["claude-code"]

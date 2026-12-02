@@ -36,8 +36,8 @@ Install uv, Node and pnpm at the versions in `.python-version`, `.nvmrc` and
 itself to the `packageManager` release and runs `.nvmrc`'s Node through
 `use-node-version` in their `.npmrc`, downloading both on first use, so there the
 system pnpm and Node only have to start it. Install Docker if you will run local
-trials or build images. Local PostgreSQL and `psql` are for disposable test
-databases. Terraform and PostgreSQL 18 dump/restore clients are needed only for
+trials or build images. Local PostgreSQL and `psql` are for the Zero suite's
+temporary database and `mise run dev:db`. Terraform and PostgreSQL 18 dump/restore clients are needed only for
 checks or operator work that uses them.
 
 Perl has to be on PATH for an SSH push. The keepalive probe is a perl process, and `make install-hooks` and a push stop when an SSH remote is checked and perl is missing. An HTTPS remote never runs that probe.
@@ -305,17 +305,10 @@ with that access. Seeded isolated databases and vaults remain separate work. Coo
 worker changes, imports, destructive cleanup and migrations with the owner.
 Do not apply a branch migration to Cloud SQL to make your worker start.
 
-For automated tests, create a fresh local `ge_test_<ticket>` database and set
-`GE_API_TEST_DATABASE_URL` in the test shell only:
-
-```bash
-PGPASSWORD=ge createdb -h localhost -U ge ge_test_my_ticket
-export GE_API_TEST_DATABASE_URL='postgresql+asyncpg://ge:ge@localhost:5432/ge_test_my_ticket'
-make test-api
-```
-
-The local `ge` role needs login and database-creation rights; ask for the test
-Postgres setup if those are missing. Other test commands are listed in
+Automated tests need no database: STA-107 removed the test-database fixtures,
+so `make test-api` runs as it is. The Zero suite still builds a temporary migrated
+copy on the local Postgres and drops it, so the local `ge` role needs login and
+database-creation rights; ask for the test Postgres setup if those are missing. Other test commands are listed in
 [README.md](README.md#testing). The pre-push gate also checks infrastructure:
 use the Terraform version `mise install` pins in `mise.toml`, not Homebrew's. On macOS,
 the TLS test fixtures need OpenSSL 3 on `PATH`; the system LibreSSL can produce

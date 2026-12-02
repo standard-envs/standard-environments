@@ -1,7 +1,6 @@
 """TaskQaWorkflow's credential expiry deadline: arming, refreshable sign-ins, replay."""
 
 import pytest
-from test_plugin_run_activities import sessions as sessions
 from test_plugin_run_activities import store as store
 
 

@@ -291,25 +291,3 @@ async def test_outline_pages_past_a_full_page(evidence, monkeypatch):
     assert [row["index"] for row in second["steps"]] == [PAGE_SIZE]
     assert second["next_offset"] is None
     assert second["steps_total"] == PAGE_SIZE + 1
-
-
-@pytest.fixture
-async def retained_tools(client, session, users, tmp_path, api_app):
-    """Use a shipped Harbor tree and real trial rows, with no local source files."""
-    from test_plugin_inputs import _batch_trial, _reads
-    from test_trial_artifacts_api import RUNNER
-
-    from ge_core.ports.identity import Principal, Role
-
-    trial, job, lane_outputs = await _batch_trial(
-        session, tmp_path, submitted_by=RUNNER
-    )
-    turn = SimpleNamespace(context={"job_ids": [str(job.job_id)]}, evidence=[])
-    tools = QaTools(
-        session,
-        Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
-        None,
-        turn,
-        _reads(api_app, lane_outputs),
-    )
-    return tools, trial

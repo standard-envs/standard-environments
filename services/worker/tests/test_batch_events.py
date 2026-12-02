@@ -19,7 +19,6 @@ import pytest
 import sqlalchemy as sa
 from google.api_core.exceptions import DeadlineExceeded
 from google.pubsub_v1.types import PubsubMessage, PullResponse, ReceivedMessage
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
 from ge_api.db.tables import (
@@ -121,12 +120,6 @@ class Waker:
         if self.fail:
             raise ConnectionError("temporal is unreachable")
         return len(ids)
-
-
-@pytest.fixture
-def sessions(isolated_engine: AsyncEngine) -> async_sessionmaker:
-    """Sessions over the test's isolated database."""
-    return async_sessionmaker(isolated_engine, expire_on_commit=False)
 
 
 def _consumer(sessions, wake: Waker) -> EventConsumer:  # noqa: ANN001
