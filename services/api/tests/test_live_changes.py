@@ -276,8 +276,9 @@ def _credential(owner: str, *, kind=CredentialKind.API_KEY) -> UserCredential:
 
 
 async def test_credential_commits_name_only_the_owner_and_skip_usage(isolated_engine):
-    """A saved key's insert, visible edits and delete notify only its owner at commit;
-    last-used and unchanged metadata writes do not wake the vault."""
+    """Visible changes notify the owner and older health writes also wake repair."""
+    owner = ["credentials:owner"]
+    repair = ["queue:credential-display", *owner]
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as seed:
         seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
@@ -291,7 +292,7 @@ async def test_credential_commits_name_only_the_owner_and_skip_usage(isolated_en
         await writer.flush()
         async with factory() as marker:
             assert await _sent(marker, heard) == []
-        assert await _sent(writer, heard) == ["credentials:owner"]
+        assert await _sent(writer, heard) == repair
         update = sa.update(UserCredential).where(
             UserCredential.credential_id == credential.credential_id
         )
@@ -312,13 +313,16 @@ async def test_credential_commits_name_only_the_owner_and_skip_usage(isolated_en
         }
         for column, value in edits.items():
             await writer.execute(update.values({column: value}))
-            assert await _sent(writer, heard) == ["credentials:owner"], column
+            expected = (
+                repair if column in ("label", "expires_at", "revoked_at") else owner
+            )
+            assert await _sent(writer, heard) == expected, column
         await writer.execute(
             sa.delete(UserCredential).where(
                 UserCredential.credential_id == credential.credential_id
             )
         )
-        assert await _sent(writer, heard) == ["credentials:owner"]
+        assert await _sent(writer, heard) == owner
 
 
 async def test_an_issues_change_names_its_benchmark(isolated_engine) -> None:
