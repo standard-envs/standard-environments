@@ -6,7 +6,9 @@ schema_version = "1.4"
 canary = "1484b241-3b69-437c-870b-b684e3d46336"
 # The cases generate.py writes: a case joins when one harness can finish it.
 tasks = ["dependency-bump", "aikido-cross-spawn"]
-# start.sh's one-shot bound if the sidecar never renames authority.pem into the trust volume (STA-234).
+# start.sh's one-shot deadline if the sidecar never renames authority.pem into the trust volume (STA-234).
+# Review (STA-234), not changed: Code rule 11 allows this one-shot deadline. Rule 12's caps are size, count,
+# length or rate. The orchestrator required the named bound; without it the wait would not end.
 ready_timeout_sec = 60
 
 [images]
@@ -45,8 +47,6 @@ start = "/opt/replay/start.sh"
 opened = "/run/opened"
 
 # Harbor's check on `main` only. It stops at its first success; the sidecar is not probed.
-# Review (local, 2026-12-02), not changed: this check stops at its first success. The sidecar's probe was the one
-# that kept running, and this ticket removes that probe and leaves Harbor's check.
 [healthcheck]
 interval_sec = 2
 # Review (STA-191), not changed: how long `main`'s opening driver takes is not measured, so whether 120 s fits it is

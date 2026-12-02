@@ -227,8 +227,6 @@ def main_dockerfile(b: dict[str, Any]) -> str:
     """`main`: production's plugin-run image with the plugin it was built with, the replay drivers, and a user."""
     a, r = b["agent"], b["replay"]
     drivers = _plugin_in_image(b) / REPLAY.relative_to(PLUGIN).as_posix()
-    # Review (local, 2026-12-02), not changed: inotify-tools is installed as git is, unpinned. The orchestrator
-    # required that same line (STA-234). A Debian version pin leaves the archive at its next update.
     return f"""# harbor-canary GUID {b["canary"]}
 # `main`: production's plugin-run image, whose plugin runs ingest, before and after as pinned, plus the replay drivers;
 # nothing of the case. Trying a change to those steps means moving the pin to an image built from it.
