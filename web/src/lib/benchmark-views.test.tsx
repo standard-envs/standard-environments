@@ -3,15 +3,16 @@ import { describe, expect, it } from "vitest";
 
 import BenchmarkDetailPage from "@/app/(app)/benchmarks/[id]/page";
 import CustomBenchmarkPage from "@/app/(app)/benchmarks/custom/[id]/page";
+import { DERIVED_CORPUS_ID } from "@/data/dataset-client";
 
 import { CATALOG_BENCHMARK_VIEWS, CUSTOM_BENCHMARK_VIEWS } from "./benchmark-views";
 
 type Page = (props: { params: Promise<{ id: string }>; searchParams: Promise<{ view?: string }> }) => Promise<unknown>;
 
-/** The view a server page hands its detail component for `?view=`*raw*. */
-async function served(page: Page, raw: string | undefined): Promise<string> {
+/** The view the server page for benchmark *id* hands its detail component for `?view=`*raw*. */
+async function served(page: Page, raw: string | undefined, id = "b1"): Promise<string> {
   const search = raw === undefined ? {} : { view: raw };
-  const element = (await page({ params: Promise.resolve({ id: "b1" }), searchParams: Promise.resolve(search) })) as ReactElement<{ initialView: string }>;
+  const element = (await page({ params: Promise.resolve({ id }), searchParams: Promise.resolve(search) })) as ReactElement<{ initialView: string }>;
   return element.props.initialView;
 }
 
@@ -25,4 +26,8 @@ describe.each([
     expect(await served(page, "unknown")).toBe("tasks");
     expect(await served(page, undefined)).toBe("tasks");
   });
+});
+
+it("opens the derived corpus on Tasks for ?view=leaderboard, a view its page does not offer", async () => {
+  expect(await served(BenchmarkDetailPage as Page, "leaderboard", DERIVED_CORPUS_ID)).toBe("tasks");
 });

@@ -1,0 +1,126 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T16:58:19.452615Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences I changed against benchmarks-index.tsx (BenchmarkCard), custom-benchmark-cards.tsx (tags, CappedChips, line-clamp-2) and benchmark-card-parts.tsx (BENCHMARK_CARD_GRID, CARD_CHIP_LIMIT). The rest of each note was not re-read."
+  details: "Benchmark cards (2026-12-02, STA-290): both notes now say the Library and Community cards sit in one three, two, one column grid, what a card shows, the two-line description, the two chips and +N, and that an open leaderboard spans the row."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T16:58:19.452615Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences I changed against benchmarks-index.tsx (BenchmarkCard), custom-benchmark-cards.tsx (tags, CappedChips, line-clamp-2) and benchmark-card-parts.tsx (BENCHMARK_CARD_GRID, CARD_CHIP_LIMIT). The rest of each note was not re-read."
+  details: "Benchmark cards (2026-12-02, STA-290): both notes now say the Library and Community cards sit in one three, two, one column grid, what a card shows, the two-line description, the two chips and +N, and that an open leaderboard spans the row."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T16:58:20.944117Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for custom-benchmark-cards, benchmarks-index, benchmark-card-parts, card, grid, columns, every capability and the two docs_seed guide names. Hits were database columns and the taxonomy pick rule, none about card layout or what a card prints. The notes were not read in full."
+  details: "Benchmark card layout and two in-app guide paragraphs changed; no statement in these notes changed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T16:58:20.944117Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for custom-benchmark-cards, benchmarks-index, benchmark-card-parts, card, grid, columns, every capability and the two docs_seed guide names. Hits were database columns and the taxonomy pick rule, none about card layout or what a card prints. The notes were not read in full."
+  details: "Benchmark card layout and two in-app guide paragraphs changed; no statement in these notes changed."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T16:58:20.944117Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for custom-benchmark-cards, benchmarks-index, benchmark-card-parts, card, grid, columns, every capability and the two docs_seed guide names. Hits were database columns and the taxonomy pick rule, none about card layout or what a card prints. The notes were not read in full."
+  details: "Benchmark card layout and two in-app guide paragraphs changed; no statement in these notes changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T16:58:20.944117Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for custom-benchmark-cards, benchmarks-index, benchmark-card-parts, card, grid, columns, every capability and the two docs_seed guide names. Hits were database columns and the taxonomy pick rule, none about card layout or what a card prints. The notes were not read in full."
+  details: "Benchmark card layout and two in-app guide paragraphs changed; no statement in these notes changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T17:41:17.498805Z"
+  kind: reread
+  status: pass
+  method: "Read the four sentences I changed against benchmark-leaderboard.tsx (BenchmarkLeaderboard, leaderboardRetainedCostLabel use), benchmark-detail.tsx (tab row, tasksVisible gating) and benchmark-views.ts (CATALOG_BENCHMARK_VIEWS). The rest of the note was not re-read."
+  details: "Leaderboard moves off the Library card to a Leaderboard tab on the benchmark page (2026-12-02, STA-290): the card paragraph, the Leaderboard tab sentence, the cost-label file name and the task-read gating sentence now say so."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T17:41:19.009977Z"
+  kind: reread
+  status: pass
+  method: "Read the four passages I changed (the Leaderboard tab paragraph, the Runs tab sentence, the table and cost-label sentence, the sources list) against benchmark-leaderboard.tsx and benchmark-detail.tsx. The rest of the note was not re-read."
+  details: "The strict community leaderboard is the benchmark page's Leaderboard tab, no longer a Show leaderboard disclosure on the library card (2026-12-02, STA-290)."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T17:41:20.504951Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for show leaderboard, benchmarks-index, library card, benchmark card, leaderboard tab and benchmark-leaderboard; no hits. The note was not read in full."
+  details: "The Library leaderboard moved from the card to a benchmark page tab; no statement in this note changed."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T21:04:01.658008Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences I changed against benchmark-leaderboard.tsx (useMarkContent with queryView, the Try again button in the error branch), benchmark-views.ts (catalogViews, DERIVED_CORPUS_VIEWS), page.tsx and benchmark-detail.tsx (tab row filtered by catalogViews), benchmarks-index.tsx and custom-benchmark-cards.tsx (title attributes, line-clamp-2, truncate) and the benchmark-leaderboard rows of web/src/test/mark-cases.ts. Not read: the rest of either note."
+  details: "Review round 1 on STA-290 (2026-12-02): the catalog Leaderboard tab marks page_load once its read answered and the board is not building, and sends nothing while loading or after a failed first read; the derived benchmark corpus has no Leaderboard tab and opens ?view=leaderboard on Tasks; a failed first read offers Try again; card name, source line and description clamp and keep their full text in a title."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T21:04:01.658008Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences I changed against benchmark-leaderboard.tsx (useMarkContent with queryView, the Try again button in the error branch), benchmark-views.ts (catalogViews, DERIVED_CORPUS_VIEWS), page.tsx and benchmark-detail.tsx (tab row filtered by catalogViews), benchmarks-index.tsx and custom-benchmark-cards.tsx (title attributes, line-clamp-2, truncate) and the benchmark-leaderboard rows of web/src/test/mark-cases.ts. Not read: the rest of either note."
+  details: "Review round 1 on STA-290 (2026-12-02): the catalog Leaderboard tab marks page_load once its read answered and the board is not building, and sends nothing while loading or after a failed first read; the derived benchmark corpus has no Leaderboard tab and opens ?view=leaderboard on Tasks; a failed first read offers Try again; card name, source line and description clamp and keep their full text in a title."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T21:04:03.211199Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for benchmark-leaderboard, catalog leaderboard, leaderboard tab, useMarkContent, page_load, view=leaderboard, catalogViews and CATALOG_BENCHMARK_VIEWS. The only hit is compute-usage-metering's page_load sentence for the Compute usage month list, which this change does not touch. Neither note was read in full."
+  details: "gcp-control-plane.md gained the catalog Leaderboard tab in its page_load list; no statement in these notes changed."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T21:04:03.211199Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for benchmark-leaderboard, catalog leaderboard, leaderboard tab, useMarkContent, page_load, view=leaderboard, catalogViews and CATALOG_BENCHMARK_VIEWS. The only hit is compute-usage-metering's page_load sentence for the Compute usage month list, which this change does not touch. Neither note was read in full."
+  details: "gcp-control-plane.md gained the catalog Leaderboard tab in its page_load list; no statement in these notes changed."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T21:31:48.839025Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence (the pages where only a 401, 403 or 404 replaces cached data) against benchmark-leaderboard.tsx (useMarkContent with queryView and keepsData: !accessFailure) and the two retained-failure rows of the benchmark-leaderboard mark table; broke the predicate each way and watched the matching row fail. Not read: the rest of the note."
+  details: "Review round 2 on STA-290 (2026-12-02): the catalog Leaderboard tab joins the pages where a cached board survives an ordinary failed reread and marks page_load, and only a 401, 403 or 404 replaces it."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T22:10:48.409590Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence (catalogViews leaves the Leaderboard tab off the derived corpus page) against web/src/app/(app)/benchmarks/[id]/catalog-views.ts, page.tsx and benchmark-detail.tsx, which now import it from there; benchmark-views.ts no longer holds it. Not read: the rest of the note."
+  details: "Review round 3 on STA-290 (2026-12-02): catalogViews moved out of the shared lib/benchmark-views.ts into the catalog page's own catalog-views.ts, so the custom benchmark pages no longer load the dataset client through url-view."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T23:04:34.960606Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence (a license or derived chip wider than the row truncates, whole label in its title; the name takes the rest of the row) against web/src/components/benchmark-card-parts.tsx (CappedChips: min-w-0 max-w-full chip, truncate label, title) and the Library card header in benchmarks-index.tsx (name flex-1, chip group min-w-0). Not read: the rest of the note."
+  details: "Review round 4 on STA-290 (2026-12-02): the Library card's chips truncate with a title instead of overflowing the card."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T23:04:36.493322Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence (a chip wider than its row truncates its label and keeps it whole in its title) against CappedChips in benchmark-card-parts.tsx, which the Community, My benchmarks and /tasks cards share through CustomBenchmarkCards. Not read: the rest of the note."
+  details: "Review round 4 on STA-290 (2026-12-02): shared card chips truncate with a title."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T23:11:31.717069Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence (chips take at most half the row beside the name, truncating with the whole label in a title) against the Library card header in web/src/app/(app)/benchmarks/benchmarks-index.tsx (name flex-1, chip group min-w-0 max-w-1/2) and CappedChips in benchmark-card-parts.tsx; the 1440 shot with a 122-character license showed the name 137px wide and the chip truncated. Not read: the rest of the note."
+  details: "Review round 4 follow-up on STA-290 (2026-12-02): the chip group is bounded to half the row so a long license cannot hide the name."

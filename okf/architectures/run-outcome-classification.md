@@ -178,6 +178,7 @@ covers:
   - "web/src/data/runs-hooks.ts"
   - "web/src/data/hooks.ts"
   - "web/src/app/(app)/benchmarks/benchmarks-index.tsx"
+  - "web/src/components/benchmark-leaderboard.tsx"
   - "web/src/data/trial-stream.ts"
   - "web/src/app/(app)/runs/runs-activity.tsx"
   - "web/src/app/(app)/runs/runs-lists.tsx"
@@ -1548,17 +1549,17 @@ licence chip only for a recorded one. This is publication metadata
 (`okf/architectures/dataset-loading-pipeline.md`): completed-grade selection
 and run projections are unchanged.
 
-The benchmark-library card's **Show leaderboard** disclosure renders only the
-strict community leaderboard, which admits complete-publication rounds with a
+The benchmark page's **Leaderboard** tab (`benchmark-leaderboard.tsx`, moved off the library card
+2026-12-02, STA-290) renders only the strict community leaderboard, which admits complete-publication rounds with a
 comparable persisted configuration identity. Each row averages one primary
 score per task for one completed round; later complete rounds retain their own
 ordinal. A round that counts tasks from an older task version says so in its Evidence
-cell, and the incomplete-round panel names the count and each missing task's version. The disclosure also identifies the earliest reachable comparable
+cell, and the incomplete-round panel names the count and each missing task's version. The tab also identifies the earliest reachable comparable
 incomplete round among those with the greatest task coverage, whoever ran it, links every
 public task it still needs, and lets the viewer navigate to each less-complete
 reachable round. Individual
-completed graded runs remain on the benchmark detail page and do not turn the
-library card into an activity feed.
+completed graded runs remain on the benchmark detail page's Runs tab and do not turn the
+leaderboard into an activity feed.
 
 The Tasks view can expand every task on the visible membership page at once.
 It keeps the **Show all graded runs** control beside the task table while the
@@ -1935,10 +1936,10 @@ report them and carry explicit coverage counts, so missing optional telemetry do
 not erase a valid score or masquerade as complete metadata. Ranked rows credit
 contributors by `contributor_label` only; credentials, funding route, and worker
 lane are absent from them. The
-benchmark library opens this table inline from each card and labels partial
+benchmark page shows this table in its Leaderboard tab and labels partial
 cost/runtime coverage, printing estimated round costs without an `estimated`
 word while keeping `pricing_basis` when present (else the covered-task fallback)
-in the cell's hover title (`leaderboardRetainedCostLabel` in `benchmarks-index.tsx`,
+in the cell's hover title (`leaderboardRetainedCostLabel` in `benchmark-leaderboard.tsx`,
 2026-11-18; completed-runs and Run scores tables still print `estimated`). `GET /datasets/{id}/leaderboard/snapshot` returns at most
 1,000 completed rounds from one statement, with the total and `generated_at`.
 The client labels a truncated total. Incomplete-round navigation uses the existing

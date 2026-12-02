@@ -5,7 +5,7 @@ export const CUSTOM_BENCHMARK_VIEWS = ["tasks", "leaderboard", "runs", "analyze"
 export type BenchmarkView = (typeof CUSTOM_BENCHMARK_VIEWS)[number];
 
 /** The views a publication's page offers. */
-export const CATALOG_BENCHMARK_VIEWS: readonly BenchmarkView[] = ["tasks", "runs", "analyze"];
+export const CATALOG_BENCHMARK_VIEWS: readonly BenchmarkView[] = ["tasks", "leaderboard", "runs", "analyze"];
 
 /** The view a `?view=` value names among *views*, else Tasks; the server page and its client both read it. */
 export function viewFrom(raw: string | null | undefined, views: readonly BenchmarkView[]): BenchmarkView {

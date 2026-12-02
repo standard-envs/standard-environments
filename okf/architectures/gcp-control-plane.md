@@ -492,12 +492,13 @@ line tags, the page and view shapes, and every fallback reason.
   A page marks when the view rendered for this viewer is on screen: its main branch's data is present and no
   loading or failure branch is showing. `queryView` (`page-reads.ts`) reads a query as `loading`, `failed` or
   `content`, and a failed read replaces the cached data unless the page keeps it beside its notice (a 401, 403
-  or 404 alone replaces it on the Benchmarks library, the custom benchmark's Tasks and the Standard leaderboard).
-  The Benchmarks library, Campaigns list, campaign board, runs table, catalog Tasks view, the custom benchmark's
-  Tasks, Run scores and Standard leaderboard, Dataset imports, the Settings Plugins list, a restored Task QA
+  or 404 alone replaces it on the Benchmarks library, the custom benchmark's Tasks, the Standard leaderboard and the
+  catalog Leaderboard tab).
+  The Benchmarks library, Campaigns list, campaign board, runs table, catalog Tasks view and catalog Leaderboard
+  tab, the custom benchmark's Tasks, Run scores and Standard leaderboard, Dataset imports, the Settings Plugins list, a restored Task QA
   conversation and the Model groups leaderboard mark by it. A page whose failed read replaced its cached rows, a
-  board whose tiles are pending, a runs endpoint that is not deployed, a `building` leaderboard (Standard and Model
-  groups) and a benchmark detail that is pending or refused send nothing; the Plugins list and the custom
+  board whose tiles are pending, a runs endpoint that is not deployed, a `building` leaderboard (Standard, Model
+  groups and the catalog tab), a catalog leaderboard whose first read failed and a benchmark detail that is pending or refused send nothing; the Plugins list and the custom
   benchmark's Tasks keep their cached rows beside the failure notice, so they mark. The campaign board, Model
   groups, the custom benchmark's Tasks, the runs table and the Standard leaderboard hold the rule by an explicit
   condition, since one query cannot decide their view. The Harbor checks view of Settings Plugins times its saved

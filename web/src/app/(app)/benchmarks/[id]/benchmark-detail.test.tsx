@@ -7,6 +7,7 @@ import type { CorpusQuery, CorpusTaskPage } from "@/data/dataset-client";
 import { formatViewerTimestamp } from "@/lib/utils";
 import * as datasetApi from "@/data/dataset-client";
 import { qualifiedTaskName } from "@/data/dataset-client";
+import * as modelGroupsApi from "@/data/leaderboard-model-groups";
 import * as personNamesApi from "@/data/person-names-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import type { Run } from "@/data/runs-client";
@@ -2051,6 +2052,28 @@ describe("BenchmarkDetail runs tab", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("offers Leaderboard between Tasks and Runs, in the order the Community page uses", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
+
+    renderDetail(APEX_AGENTS_ID);
+
+    const tablist = await screen.findByRole("tablist", { name: "Benchmark views" });
+    expect(within(tablist).getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+      "Tasks", "Leaderboard", "Runs", "Analyze",
+    ]);
+  });
+
+  it("leaves Leaderboard out on the derived corpus, which has no board to show", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
+
+    renderDetail(datasetApi.DERIVED_CORPUS_ID);
+
+    const tablist = await screen.findByRole("tablist", { name: "Benchmark views" });
+    expect(within(tablist).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Tasks", "Runs", "Analyze"]);
+  });
+
   it("anchors its tab strip for the docs, so a click on any tab follows to the benchmark Tabs guide section", /** The strip is the benchmark-tabs anchor, and each tab names its view. */ async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
@@ -2393,4 +2416,41 @@ it.each(markCases("benchmark-detail"))("sends $marks Tasks page_load with $state
   await MARK_STATES[state]();
   if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
   else expect(loads()).toEqual([]);
+});
+
+/** The leaderboard the Library card used to open inline is this tab (STA-290). */
+describe("BenchmarkDetail leaderboard tab", () => {
+  /** Serve an empty completed-rounds page, so the leaderboard's own empty-state text shows once it mounts. */
+  function serveEmptyLeaderboard() {
+    const page: datasetApi.DatasetLeaderboardPage = {
+      total: 0, limit: 500, offset: 0, taskCount: 480, items: [],
+      incompleteRoundTotal: 0, incompleteRoundOffset: 0, nearestIncompleteRound: null,
+    };
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
+    vi.spyOn(modelGroupsApi, "fetchModelGroupDefault").mockResolvedValue({ audience: null, settings_ids: {} });
+    vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(page);
+    vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue(page);
+  }
+
+  it("opens on the leaderboard when the page is loaded with ?view=leaderboard", async () => {
+    serveEmptyLeaderboard();
+    window.history.replaceState(null, "", `/benchmarks/${APEX_AGENTS_ID}?view=leaderboard`);
+
+    renderDetail(APEX_AGENTS_ID, "", "leaderboard");
+
+    expect(await screen.findByRole("tab", { name: "Leaderboard" })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByText("No completed benchmark rounds yet.")).toBeVisible();
+  });
+
+  it("switches from Runs to the leaderboard, putting view=leaderboard in the URL and dropping the run group", async () => {
+    serveEmptyLeaderboard();
+    window.history.replaceState({}, "", `/benchmarks/${APEX_AGENTS_ID}?view=runs&group=receipt-group`);
+
+    renderDetail(APEX_AGENTS_ID, "", "runs");
+    await userEvent.click(await screen.findByRole("tab", { name: "Leaderboard" }));
+
+    expect(`${window.location.pathname}${window.location.search}`).toBe(`/benchmarks/${APEX_AGENTS_ID}?view=leaderboard`);
+    expect(await screen.findByText("No completed benchmark rounds yet.")).toBeVisible();
+  });
 });

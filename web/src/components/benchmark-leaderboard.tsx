@@ -1,0 +1,249 @@
+"use client";
+
+import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
+import { LeaderboardGrouping } from "@/components/leaderboard-model-groups";
+import { effortLabel } from "@/lib/effort-label";
+
+import { BenchmarkFreshness } from "@/components/benchmark-freshness";
+import { accessFailure } from "@/lib/benchmark-cache/provider";
+
+import { configurationModelLabel } from "@/lib/self-hosted";
+import { leaderboardRetainedCostLabel } from "@/lib/retained-metrics";
+
+import Link from "next/link";
+import { useRef, useState } from "react";
+
+import { Button, buttonVariants } from "@/components/ui/button";
+import { FourRowScroll } from "@/components/four-row-scroll";
+import { AnalyzeButton } from "@/components/analyze-control";
+import { IncompleteRoundProgress, contributorsText, heldRound, progressActionKey } from "@/components/round-completion";
+import { type DatasetLeaderboardProgress } from "@/data/dataset-client";
+import { useDatasetLeaderboard } from "@/data/hooks";
+import { capabilitiesFor, useIdentity } from "@/lib/identity";
+import { queryView, useMarkContent } from "@/lib/page-reads";
+import { formatSeconds, formatViewerDate } from "@/lib/utils";
+
+import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
+import { ScoresStatus } from "@/components/scores-status";
+
+/** Let dataset setup editability govern personal settings; public edits still require an admin. */
+export function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
+  const { identity } = useIdentity();
+  return (
+    <div className="border-t border-border-soft px-5 py-4 font-mono text-[11px]">
+      <p className="mb-3 text-faint">
+        Each completed round uses one score per task and ranks by its mean score.
+      </p>
+      <LeaderboardGrouping benchmarkId={datasetId} devUserId={identity.userId} ownerKind="dataset" isAdmin={capabilitiesFor(identity).isAdmin} standard={<CompleteSnapshotLeaderboard datasetId={datasetId} />} />
+    </div>
+  );
+}
+
+/** The incomplete round the leaderboard shows, at its place among the incomplete rounds. */
+interface ShownRound {
+  readonly progress: DatasetLeaderboardProgress;
+  readonly offset: number;
+  readonly total: number;
+}
+
+/** A Library benchmark's completed rounds and its incomplete-round card, which keeps a held round wherever a re-read puts it. */
+function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
+  const { identity } = useIdentity();
+  const canAnalyze = capabilitiesFor(identity).canWrite;
+  const [incompleteOffset, setIncompleteOffset] = useState(0);
+  const [missingOffset, setMissingOffset] = useState(0);
+  const [incompleteRoundKey, setIncompleteRoundKey] = useState<string | null>(null);
+  // The round a Complete-round action holds; reads send its key, so a reorder still finds it.
+  const [heldCopy, hold] = useState<ShownRound | null>(null);
+  const pagedWhileHeld = useRef(false);
+  const missingPageSize = 20;
+  const leaderboard = useDatasetLeaderboard(datasetId, identity.userId, true, {
+    limit: 500,
+    offset: 0,
+    incompleteOffset,
+    missingLimit: missingPageSize,
+    missingOffset,
+    ...(heldCopy?.progress.roundKey ? { heldRound: heldCopy.progress.roundKey } : {}),
+  }, true);
+  const page = leaderboard.data;
+  // The board is on screen once its read answered, not while it loads, builds or shows an access failure.
+  useMarkContent(queryView(leaderboard, { keepsData: (error) => !accessFailure(error) }) === "content" && !!page && !page.building);
+  const live: ShownRound[] = page?.nearestIncompleteRound
+    ? [{ progress: page.nearestIncompleteRound, offset: page.incompleteRoundOffset, total: page.incompleteRoundTotal }]
+    : [];
+  const held = heldRound(live, heldCopy, (entry) => progressActionKey(entry.progress, entry.offset));
+  const heldGone = held !== null && held.index < 0;
+  const shownRound = held?.round ?? live[0];
+  const returnedRoundKey = page?.nearestIncompleteRound
+    ? `${page.nearestIncompleteRound.configuration.digest}:${page.nearestIncompleteRound.roundNumber}`
+    : null;
+  // A wake that moves the held round updates heldCopy's offset, so Next and Cancel land where it was;
+  // done while rendering, not in an effect, so it commits once and never paints a stale offset.
+  if (
+    page
+    && held
+    && !heldGone
+    && heldCopy
+    && shownRound
+    && !leaderboard.progressPending
+    && !leaderboard.progressPlaceholder
+    && !leaderboard.progressError
+    && shownRound.offset !== heldCopy.offset
+  ) {
+    hold(shownRound);
+  }
+  // Skipped while a round is held, and after release until the unheld page's own read answers,
+  // since the held page in its place carries the held round's offset.
+  if (page && !held && !leaderboard.progressPending && !leaderboard.progressPlaceholder && !leaderboard.progressError) {
+    const offsetChanged = page.incompleteRoundOffset !== incompleteOffset;
+    const roundChanged = incompleteRoundKey !== null && returnedRoundKey !== incompleteRoundKey;
+    const progress = page.nearestIncompleteRound;
+    const maxMissingOffset = progress && progress.missingTaskTotal > 0
+      ? Math.floor((progress.missingTaskTotal - 1) / progress.missingTaskLimit)
+        * progress.missingTaskLimit
+      : 0;
+    if (offsetChanged) setIncompleteOffset(page.incompleteRoundOffset);
+    if (offsetChanged || roundChanged) setMissingOffset(0);
+    else if (missingOffset > maxMissingOffset) setMissingOffset(maxMissingOffset);
+    if (returnedRoundKey !== incompleteRoundKey) setIncompleteRoundKey(returnedRoundKey);
+  }
+  if (leaderboard.isPending) {
+    return <p className="mb-4 py-3 text-faint">Loading leaderboard…</p>;
+  }
+  if (leaderboard.error && (!page || accessFailure(leaderboard.error))) {
+    return (
+      <div className="mb-4 py-3">
+        <p role="alert" className="text-err">{leaderboard.error.message}</p>
+        <Button type="button" size="sm" className="mt-2" onClick={() => void leaderboard.refetch()}>Try again</Button>
+      </div>
+    );
+  }
+  if (!page) {
+    return <p className="mb-4 py-3 text-faint">Leaderboard unavailable.</p>;
+  }
+  if (page.building) {
+    return <p role="status" className="mb-4 py-3 text-faint">{BUILDING_PAGE}</p>;
+  }
+  const shown = page.items.length;
+  return (
+    <>
+      <section aria-label="Completed benchmark rounds" className="mb-6">
+      <h3 className="mb-2 text-faint">Completed benchmark rounds</h3>
+      <BenchmarkFreshness query={leaderboard} />
+      <ScoresStatus updating={page.scoresUpdating ?? false} stale={page.scoresStale ?? false} />
+      {shown > 0 ? (
+        <div>
+          {/* Review finding (no paging past the bound) shown invalid: the snapshot endpoint bounds this list at
+              1,000 rounds, and paging past it needs its own read path. */}
+          {shown < page.total ? (
+            <p className="mb-2 text-faint">
+              Showing the top {shown.toLocaleString()} of {page.total.toLocaleString()} completed rounds inline.
+            </p>
+          ) : null}
+          <FourRowScroll label="Benchmark leaderboard rounds">
+          <table aria-label="Benchmark leaderboard" className="w-full text-left">
+            <thead className="sticky top-0 z-10 bg-panel text-faint">
+              <tr>
+                {["Mean score", "Model", "Harness", "Reasoning", "Judge", "Options", "Round", "Contributors", "Attempts", "Evidence", "Cost", "Runtime", "Completed", "Analysis"].map((heading) => (
+                  <th key={heading} className="px-2 py-1 font-normal">{heading}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {page.items.map((row, index) => {
+                // Tasks that reported cost, kept beside the label: a fully recorded total carries no "· partial",
+                // so this suffix (like the time column's) is the only sign some tasks reported none.
+                const costCoverage = `${row.costCoveredTasks}/${row.taskCount}`;
+                const runtimeCoverage = `${row.runtimeCoveredTasks}/${row.taskCount}`;
+                const extraAttempts = row.attemptCount - row.taskCount;
+                const options = optionsText(row.configuration.agentOptions);
+                // With no analysis yet, the cell stays empty when Analyze is offered below and shows a dash otherwise.
+                const noAnalysis = canAnalyze && row.roundId ? null : "—";
+                return (
+                  <tr key={row.roundId ?? `${row.configuration.digest}-${row.roundNumber}-${index}`} className="border-t border-border-soft" title={row.configuration.digest}>
+                    <td className="px-2 py-2 text-ok">{row.score.toFixed(3)}</td>
+                    <td className="px-2 py-2">
+                      {configurationModelLabel(row.configuration.modelProvider, row.configuration.modelName)}
+                      {row.configuration.modelQuantization ? ` · ${row.configuration.modelQuantization}` : ""}
+                      {frozenSuffix(row.configuration)}
+                    </td>
+                    <td className="px-2 py-2">{row.configuration.harness} {row.configuration.harnessVersion}</td>
+                    <td className="px-2 py-2">{effortLabel(row.configuration)}</td>
+                    <td className="px-2 py-2">
+                      {judgesText(row.configuration.judges)}
+                    </td>
+                    <td className="px-2 py-2">{options}</td>
+                    <td className="px-2 py-2" title="Recomputed from currently eligible trials">#{row.roundNumber}</td>
+                    <td className="px-2 py-2">{contributorsText(row.contributors)}</td>
+                    <td className="px-2 py-2">{extraAttempts > 0 ? `${row.attemptCount} (${extraAttempts} extra attempts)` : row.attemptCount}</td>
+                    <td className="px-2 py-2">
+                      {row.importedTaskCount === 0 ? "attested" : `${row.importedTaskCount}/${row.taskCount} imported`}
+                      {row.olderVersionTaskCount > 0 ? ` · ${row.olderVersionTaskCount}/${row.taskCount} on an older task version` : ""}
+                    </td>
+                    <td className="px-2 py-2" title={row.retainedMetrics?.pricing_basis ?? `${costCoverage} tasks reported cost`}>
+                      {leaderboardRetainedCostLabel(row.costUsd, row.retainedMetrics)} · {costCoverage}
+                    </td>
+                    <td className="px-2 py-2" title={`${runtimeCoverage} tasks reported runtime`}>
+                      {formatSeconds(row.runtimeSeconds)} · {runtimeCoverage}
+                    </td>
+                    <td className="whitespace-nowrap px-2 py-2">{formatViewerDate(row.completedAt)}</td>
+                    <td className="whitespace-nowrap px-2 py-2">
+                      {row.latestAnalysisId ? (
+                        <Link className={buttonVariants({ size: "sm" })} href={`/benchmarks/analyses/${row.latestAnalysisId}`}>
+                          View analysis
+                        </Link>
+                      ) : noAnalysis}
+                      {/* Only contributors and admins may launch a round analysis. */}
+                      {canAnalyze && row.roundId ? (
+                        <AnalyzeButton target={{ kind: "round", roundId: row.roundId }} />
+                      ) : null}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          </FourRowScroll>
+        </div>
+      ) : (
+        <p className="py-2 text-faint">No completed benchmark rounds yet.</p>
+      )}
+      </section>
+      {leaderboard.progressPending && <p role="status">Loading round progress…</p>}
+      {leaderboard.progressError && <p role="status">Could not refresh round progress. <Button type="button" size="sm" onClick={() => void leaderboard.refreshProgress()}>Retry progress</Button></p>}
+      {shownRound ? (
+        <IncompleteRoundProgress
+          datasetId={datasetId}
+          progress={shownRound.progress}
+          incompleteRoundTotal={heldGone ? page.incompleteRoundTotal : shownRound.total}
+          incompleteRoundOffset={heldGone && heldCopy ? heldCopy.offset : shownRound.offset}
+          heldGone={heldGone}
+          onIncompleteOffsetChange={(nextOffset) => {
+            pagedWhileHeld.current = true;
+            hold(null);
+            setIncompleteOffset(nextOffset);
+            setMissingOffset(0);
+          }}
+          onMissingOffsetChange={setMissingOffset}
+          onBusyChange={(busy) => {
+            if (busy) {
+              pagedWhileHeld.current = false;
+              hold(shownRound);
+              return;
+            }
+            const paged = pagedWhileHeld.current;
+            pagedWhileHeld.current = false;
+            if (!paged && heldGone && heldCopy) {
+              const targetOffset = Math.min(heldCopy.offset, Math.max(0, page.incompleteRoundTotal - 1));
+              if (targetOffset !== incompleteOffset) {
+                setIncompleteOffset(targetOffset);
+                setMissingOffset(0);
+              }
+            }
+            hold(null);
+          }}
+        />
+      ) : null}
+    </>
+  );
+}

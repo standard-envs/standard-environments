@@ -34,6 +34,7 @@ sources:
   - "services/api/src/ge_api/routers/leaderboard_model_groups.py"
   - "web/src/components/leaderboard-model-groups.tsx"
   - "web/src/app/(app)/benchmarks/benchmarks-index.tsx"
+  - "web/src/components/benchmark-leaderboard.tsx"
   - "web/src/components/round-completion.tsx"
   - "services/api/src/ge_api/services/round_completion.py"
   - "services/api/src/ge_api/routers/round_completion_http.py"
@@ -145,6 +146,8 @@ covers:
   - "web/src/data/hooks.ts"
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - "web/src/app/(app)/benchmarks/benchmarks-index.tsx"
+  - "web/src/components/benchmark-card-parts.tsx"
+  - "web/src/components/benchmark-leaderboard.tsx"
   - "web/src/app/(app)/benchmarks/[id]/benchmark-detail.tsx"
   # Deleted with docs/ (2026-10-03); kept so a change at this path still maps here.
   - "docs/runbooks/controlled-taxonomy-rollout.md"
@@ -171,7 +174,15 @@ implements:
 
 # Dataset Taxonomy and Publication Pipeline
 
-The benchmark index is titled “Benchmark Library” and omits the internal SPEC badge.
+The benchmark index is titled “Benchmark Library” and omits the internal SPEC badge. Its cards sit three across
+from the `lg` breakpoint, two from `sm`, one below (`BENCHMARK_CARD_GRID`, shared with the Community cards). A card
+keeps its name, license and derived chips, source line, task and scored-run counts, publication date and Start A
+Campaign. The name and description clamp to two lines and the source line to one; each keeps its full text in its
+`title`. A license or derived chip wider than its share truncates, keeping its whole label in its `title`; the chips
+sit beside the name and take at most half the row, so the name keeps the rest. The leaderboard is not on the card: it is the Leaderboard tab of the benchmark's own page (`?view=leaderboard`,
+between Tasks and Runs), as on the Community page (2026-12-02, STA-290). The derived `benchmark` corpus has no
+leaderboard read, so `catalogViews` (`benchmarks/[id]/catalog-views.ts`) leaves the tab off its page and opens
+`?view=leaderboard` there on Tasks.
 
 ## Controlled benchmark taxonomy
 
@@ -644,16 +655,17 @@ evidence remains classified as imported after a regrade replaces its root trial.
 Another judge's grading of a run (`grading_purpose = "additional"`, 2026-10-23) is not an
 attempt: `attempt_count` joins `replace` regrades only, and such a grading never changes
 which trial a leaderboard counts.
-The benchmark card walks enough bounded response pages to render the top 1,000
-completed rounds in one inline table without completed-round navigation, and
-labels the total when more exist. It
+The benchmark's Leaderboard tab walks enough bounded response pages to render the top 1,000
+completed rounds in one table without completed-round navigation, and
+labels the total when more exist. A first read that fails shows its message with a Try again button, and the tab sends
+its `page_load` mark only once a read has answered and the board is not `building` (2026-12-02, STA-290). It
 accepts the aggregation only after two consecutive passes return the same ordered
 public row payloads, and restarts when a concurrent completion or regrade changes
 them. No row identifier is exposed; the stateless table uses a position-scoped
 render key. Its Contributors column and the incomplete-round section credit people
 by `contributor_label` (display name, else "Contributor"), never by email or id; its Cost cell prints
 recorded and estimated round costs without an `estimated` label (`leaderboardRetainedCostLabel` in
-`benchmarks-index.tsx`, 2026-11-18), keeping `cost_covered_tasks/task_count` beside the amount and
+`benchmark-leaderboard.tsx`, 2026-11-18), keeping `cost_covered_tasks/task_count` beside the amount and
 `pricing_basis` when present (else `<covered>/<total> tasks reported cost`) in the hover title,
 while completed-runs and Run scores tables keep `estimated`.
 The "Closest incomplete round" section shows judge selectors and agent options,
@@ -795,7 +807,7 @@ the name the round's identity carries). The replayed source also prefers, among 
 funding tier, a run whose judge key the caller holds a usable key of the same kind for.
 
 The dataset Tasks view alone enables its task page, taxonomy facets and membership
-count queries. Runs and Analyze keep the dataset header read without those task reads.
+count queries. Leaderboard, Runs and Analyze keep the dataset header read without those task reads.
 Hidden task histories pause polling and continuation reads, then resume when Tasks opens.
 
 Inside a benchmark, expanding all results sends only the task ids on the current

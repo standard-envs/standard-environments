@@ -43,7 +43,7 @@ export const CATEGORIES: TaxonomyFacets = {
 export function renderDetail(
   datasetId = datasetApi.DERIVED_CORPUS_ID,
   initialDomain = "",
-  initialView: "tasks" | "runs" = "tasks",
+  initialView: "tasks" | "leaderboard" | "runs" = "tasks",
 ) {
   installFakeEventSource();
   const client = new QueryClient({

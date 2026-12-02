@@ -62,7 +62,7 @@ it("lists published benchmarks with their owner, never the caller's private ones
   expect(mine).not.toHaveBeenCalled();
 });
 
-it("shows a Multiple benchmark's card with every capability, not just the first", async () => {
+it("shows a Multiple benchmark's card as two chips and a +N that names the rest", async () => {
   vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(BENCHMARK_TAXONOMY);
   vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([
     customBenchmark({
@@ -70,17 +70,55 @@ it("shows a Multiple benchmark's card with every capability, not just the first"
       visibility: "public",
       taskCount: 330,
       domainKeys: ["multiple"],
-      capabilityKeys: WIDE_CAPABILITIES.map((term) => term.key),
+      capabilityKeys: WIDE_CAPABILITIES.slice(0, 5).map((term) => term.key),
     }),
   ]);
 
   renderPage();
 
-  expect(
-    await screen.findByText(
-      `330 tasks · Multiple · ${WIDE_CAPABILITIES.map((term) => term.label).join(", ")}`,
-    ),
-  ).toBeInTheDocument();
+  const card = within(await screen.findByRole("link", { name: /RandomBench/ }));
+  expect(card.getByText("RandomBench")).toHaveAttribute("title", "RandomBench");
+  expect(card.getByText("330 tasks")).toBeInTheDocument();
+  expect(card.getByText("Multiple")).toBeInTheDocument();
+  expect(card.getByText(WIDE_CAPABILITIES[0].label)).toBeInTheDocument();
+  const hidden = WIDE_CAPABILITIES.slice(1, 5).map((term) => term.label).join(", ");
+  expect(card.getByText("+4")).toHaveAttribute("title", hidden);
+  expect(card.getByText("+4")).toHaveTextContent(`+4 more: ${hidden}`);
+  expect(card.queryByText(WIDE_CAPABILITIES[1].label)).not.toBeInTheDocument();
+});
+
+it("lets a chip truncate its label and keeps the label whole in a title (STA-290)", async () => {
+  vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(BENCHMARK_TAXONOMY);
+  vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([
+    customBenchmark({
+      name: "RandomBench",
+      visibility: "public",
+      domainKeys: ["multiple"],
+      capabilityKeys: WIDE_CAPABILITIES.slice(0, 1).map((term) => term.key),
+    }),
+  ]);
+
+  renderPage();
+
+  const card = within(await screen.findByRole("link", { name: /RandomBench/ }));
+  for (const text of ["Multiple", WIDE_CAPABILITIES[0].label]) {
+    const label = card.getByText(text);
+    expect(label).toHaveClass("truncate");
+    expect(label.parentElement).toHaveAttribute("title", text);
+    expect(label.parentElement).toHaveClass("min-w-0");
+  }
+});
+
+it("keeps a description the card clips to two lines whole in its title", async () => {
+  const long = "A broad suite of long-horizon, multi-step tasks that ask an autonomous agent to plan, call tools, read documents and produce a finished deliverable, graded against a hidden rubric.";
+  vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(BENCHMARK_TAXONOMY);
+  vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([
+    customBenchmark({ name: "RandomBench", visibility: "public", description: long }),
+  ]);
+
+  renderPage();
+
+  expect(await screen.findByText(long)).toHaveAttribute("title", long);
 });
 
 it("narrows the list by domain and says when nothing matches", async () => {
@@ -145,6 +183,10 @@ it("opens Start A Campaign on its Community side, from the page button or a card
   renderPage();
   await screen.findByText("RandomBench");
   const [pageButton, cardButton] = screen.getAllByRole("button", { name: "Start A Campaign" });
+  // The card's outline holds its button, so a row of cards, with and without one, keeps even outlines.
+  const outline = screen.getByRole("link", { name: /RandomBench/ }).parentElement;
+  expect(outline).toHaveClass("border");
+  expect(outline).toContainElement(cardButton!);
   await user.click(pageButton!);
 
   expect(await screen.findByRole("region", { name: "Start A Campaign" })).toBeInTheDocument();
