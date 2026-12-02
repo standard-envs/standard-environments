@@ -26,3 +26,10 @@
   status: pass
   method: "read-against-code"
   details: "Reread the call-record queue sentences against the migration: gateway_call_deletion_ask inserts its delete row only WHERE NOT EXISTS one for that user (every UPDATE bumps generation, so settle_deletion's fence keeps a row a mid-cleanup request changed); gateway_call_record_missing_time inserts one backfill row per legacy insert, since backfill_creation_times reads NULL rows once and drain_record_work deletes only the ids it read. Did not re-read sections outside call-record deletion."
+- note: "okf/architectures/network-topology.md"
+  by: "sta-98-gateway-record-deletion"
+  at: "2026-12-02T03:29:54.765488Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Read the networks, reach table and firewall sections against this PR's infra/gcpbatch/main.tf hunk: it adds only the custom role geGatewayCallRecordDeletion (objects.list, objects.delete) and its grant on the <project>-gateway-calls bucket to the Batch worker service account; no network, subnet, firewall or address changes, and the note's line that GCS decides access by the caller's service account still holds. The other sources (control-plane dev files, cloud-sql module) were not re-read."
