@@ -465,6 +465,11 @@ async def test_start_queues_the_new_campaign_comparison_after_it_becomes_readabl
     monkeypatch.setattr(
         campaigns, "_claim_launch_bind", AsyncMock(return_value=(reply, setup))
     )
+    writes = {
+        name: AsyncMock() for name in ("store_campaign_viewer", "store_starter_may_end")
+    }
+    for name, write in writes.items():
+        monkeypatch.setattr(campaigns, name, write)
     monkeypatch.setattr(score_projection, "project_before_locks", AsyncMock())
     monkeypatch.setattr(campaign_cells, "lock_campaigns", AsyncMock())
 
@@ -478,6 +483,7 @@ async def test_start_queues_the_new_campaign_comparison_after_it_becomes_readabl
     )
 
     assert started == reply
+    assert all(write.await_count == 1 for write in writes.values())
     assert session.execute.await_count == 3
     update, recount, mark = [
         call.args[0].compile(dialect=postgresql.dialect())
@@ -545,6 +551,11 @@ async def test_join_queues_the_comparison_after_adopting_an_outside_trial(
     claim = AsyncMock(return_value=(reply, setup))
     monkeypatch.setattr(campaigns, "_carry", carry)
     monkeypatch.setattr(campaigns, "_claim_launch_bind", claim)
+    writes = {
+        name: AsyncMock() for name in ("store_campaign_viewer", "store_starter_may_end")
+    }
+    for name, write in writes.items():
+        monkeypatch.setattr(campaigns, name, write)
     operations = Mock()
     operations.attach_mock(session.execute, "sql")
     operations.attach_mock(carry, "carry")
@@ -557,6 +568,7 @@ async def test_join_queues_the_comparison_after_adopting_an_outside_trial(
         == reply
     )
 
+    assert all(write.await_count == 1 for write in writes.values())
     carry.assert_awaited_once()
     assert carry.await_args.args[1] == CAMPAIGN_ID
     assert carry.await_args.args[3] == [(task, trial)]

@@ -35,6 +35,7 @@ from ge_api.db.tables import (
     TrialOutcome,
     User,
 )
+from ge_api.services.campaign_predicates import someone_else_in
 from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.evaluation_config import same_judge
 from ge_api.services.lock_order import LockOrderError, lock_campaigns, note_key_shares
@@ -1329,6 +1330,27 @@ async def recount_campaigns(
         )
     rows = await session.execute(statement.execution_options(synchronize_session=False))
     results = rows.all()
+    changed = [campaign_id for _, campaign_id, _, _ in results]
+    if changed:
+        # `_may_end` for the starter after this status/count change: filling always,
+        # open while no other group or non-carried claim exists.
+        await session.execute(
+            sa.update(Campaign)
+            .where(Campaign.campaign_id.in_(changed))
+            .values(
+                starter_may_end=sa.case(
+                    (Campaign.status == "filling", sa.true()),
+                    (
+                        sa.and_(
+                            Campaign.status == "open",
+                            ~someone_else_in(Campaign.campaign_id, Campaign.started_by),
+                        ),
+                        sa.true(),
+                    ),
+                    else_=sa.false(),
+                )
+            )
+        )
     # The held jobs wait on admission, so the commit that fires asks for a pass.
     if any(fired for fired, _, _, _ in results):
         wake_dispatcher_on_commit(session.sync_session)

@@ -5,6 +5,8 @@ import { useState } from "react";
 import {
   CampaignDuplicateError,
   CampaignRangeError,
+  campaignSetupFromWire,
+  setupWireSchema,
   fetchCampaign,
   fetchCampaignComparison,
   fetchCampaigns,
@@ -13,7 +15,9 @@ import {
   type Campaign,
 } from "./campaigns-client";
 import { ApiRequestError } from "./client";
-import type { ZeroCampaignListRow } from "@/lib/zero-reads";
+import type { Identity } from "@/contracts";
+import { capabilitiesFor } from "@/lib/identity";
+import type { ZeroCampaignDetail, ZeroCampaignListRow } from "@/lib/zero-reads";
 
 export const campaignKeys = {
   /** Everything this viewer has read about campaigns. */
@@ -69,13 +73,31 @@ export function orderCampaigns(rows: readonly Campaign[], { tieById = true }: { 
     || (tieById ? (left.campaignId < right.campaignId ? -1 : left.campaignId > right.campaignId ? 1 : 0) : 0));
 }
 
-/** One campaign with this viewer's own fields, which the replica never carries. */
-export function useCampaign(userId: string, campaignId: string, revocation?: string) {
+/** One campaign with this viewer's own fields; REST is the fallback when the replica has no row. */
+export function useCampaign(userId: string, campaignId: string, revocation?: string, enabled = true) {
   const detail = campaignKeys.detail(userId, campaignId);
   return useQuery({
     queryKey: revocation === undefined ? detail : [...campaignKeys.authorization(userId, campaignId), revocation],
     queryFn: ({ signal }) => fetchCampaign(campaignId, signal),
+    enabled,
   });
+}
+
+/** One replica campaign and its viewer row as the board's `Campaign`. */
+export function campaignFromZeroDetail(row: ZeroCampaignDetail, identity: Identity): Campaign {
+  const { dataset, benchmark: custom, viewers, ...campaign } = row;
+  const viewer = viewers?.[0];
+  const setup = setupWireSchema.nullable().safeParse(row.setup);
+  const live = row.status === "filling" || row.status === "open";
+  return {
+    ...campaign,
+    benchmark: dataset?.name ?? custom?.name ?? "",
+    benchmarkOrg: dataset?.org ?? null,
+    setup: setup.success ? campaignSetupFromWire(setup.data) : null,
+    viewerRef: viewer?.contributorRef ?? null,
+    viewerGroupIds: viewer?.groupIds ?? [],
+    viewerCanEnd: capabilitiesFor(identity).isAdmin || (!!viewer?.isStarter && row.starterMayEnd === true && live),
+  };
 }
 
 /** The stored tiles, read only when the replica is not serving this viewer. */

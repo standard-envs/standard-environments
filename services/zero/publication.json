@@ -153,11 +153,22 @@
       ]
     },
     {
+      "table": "campaign_viewers",
+      "columns": [
+        "campaign_id",
+        "contributor_ref",
+        "group_ids",
+        "is_starter",
+        "user_id"
+      ]
+    },
+    {
       "table": "campaigns",
       "columns": [
         "campaign_id",
         "claimed_count",
         "completed_at",
+        "config_digest",
         "contributor_count",
         "created_at",
         "custom_benchmark_id",
@@ -174,6 +185,8 @@
         "reasoning_effort",
         "running_count",
         "score_so_far",
+        "setup",
+        "starter_may_end",
         "status",
         "task_total",
         "updated_at"

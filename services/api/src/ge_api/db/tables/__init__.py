@@ -70,6 +70,7 @@ from ge_api.db.tables.campaigns import (
     CampaignKey,
     CampaignKeyPending,
     CampaignTask,
+    CampaignViewer,
 )
 from ge_api.db.tables.canonical_datasets import (
     CanonicalDatasetComponent,
@@ -345,6 +346,7 @@ __all__ = [
     "Campaign",
     "CampaignComparison",
     "CampaignTask",
+    "CampaignViewer",
     "CampaignKey",
     "CampaignKeyPending",
     "CampaignFollowAsk",

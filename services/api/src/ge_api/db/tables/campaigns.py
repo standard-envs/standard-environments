@@ -90,6 +90,9 @@ class Campaign(Base):
     score_so_far: Mapped[float | None] = mapped_column(sa.Float)
     #: From the first scored trial; publishing checks every other one matches it.
     config_digest: Mapped[str | None] = mapped_column(sa.Text)
+    #: The starter's may-end answer as it stands now, maintained by the writers that
+    #: change it (status, joins and claims); admins end from their verified role.
+    starter_may_end: Mapped[bool | None] = mapped_column(sa.Boolean)
     publish_error: Mapped[str | None] = mapped_column(sa.Text)
     created_at: Mapped[datetime] = created_at()
     updated_at: Mapped[datetime] = mapped_column(
@@ -114,6 +117,32 @@ class CampaignComparison(Base):
     computed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     generation: Mapped[int] = mapped_column(sa.BigInteger, server_default="1")
     pending: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.true())
+
+
+class CampaignViewer(Base):
+    """One viewer's board facts on one campaign: the ref that marks their tasks, the
+    run groups they can give back through, and whether they started it."""
+
+    __tablename__ = "campaign_viewers"
+    __table_args__ = (sa.Index("ix_campaign_viewers_user", "user_id"),)
+
+    campaign_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("campaigns.campaign_id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[str] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id", ondelete="CASCADE"), primary_key=True
+    )
+    #: The same hash REST's `_read` returns; it tells contributors apart on this board.
+    contributor_ref: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: This viewer's run groups on the campaign; REST promises no order, so none is
+    #: promised here.
+    group_ids: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, server_default=sa.text("'[]'::jsonb")
+    )
+    #: Whether this viewer started the campaign; a participant is not one.
+    is_starter: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
 
 
 class CampaignTask(Base):

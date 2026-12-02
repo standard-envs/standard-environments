@@ -79,7 +79,8 @@ def test_a_converge_failure_warns_and_the_migration_still_succeeds(
 
 
 def test_a_campaign_publishes_its_named_columns_only() -> None:
-    """A user id, a replay key and the setup document never reach a browser."""
+    """A user id and replay key never reach a browser; the keyed row carries its
+    setup."""
     tables = {
         item["table"]: set(item["columns"])
         for item in zero_publication.load_document()["tables"]
@@ -100,7 +101,40 @@ def test_a_campaign_publishes_its_named_columns_only() -> None:
         "finished_at",
         "updated_at",
     }
-    assert not tables["campaigns"] & {"started_by", "setup", "config_digest"}
+    assert tables["campaigns"] == {
+        "campaign_id",
+        "claimed_count",
+        "completed_at",
+        "config_digest",
+        "contributor_count",
+        "created_at",
+        "custom_benchmark_id",
+        "dataset_id",
+        "ended_at",
+        "finished_count",
+        "fired_at",
+        "harness",
+        "harness_version",
+        "model",
+        "provider",
+        "publish_error",
+        "published_at",
+        "reasoning_effort",
+        "running_count",
+        "score_so_far",
+        "setup",
+        "starter_may_end",
+        "status",
+        "task_total",
+        "updated_at",
+    }
+    assert tables["campaign_viewers"] == {
+        "campaign_id",
+        "contributor_ref",
+        "group_ids",
+        "is_starter",
+        "user_id",
+    }
 
 
 def test_publication_json_is_valid_json_with_the_login() -> None:

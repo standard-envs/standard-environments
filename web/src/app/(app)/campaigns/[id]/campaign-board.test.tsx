@@ -40,6 +40,12 @@ function retryState(moved: readonly string[]): runGroupsApi.RunGroupOperatorRetr
 /** The custom benchmark a Community campaign runs on. */
 const BENCHMARK = "77777777-7777-4777-8777-777777777777";
 
+/** A replica setup is wire-shaped, unlike the REST fixture's camelCase setup. */
+const WIRE_SETUP = {
+  harness: "codex", harness_version: "1.0.0", provider: "openai", model: "wire-model",
+  reasoning_effort: "high", options: {}, n_attempts: 1, judge: {}, lane: "docker",
+};
+
 /** A Community campaign whose viewer launched *groupIds*. */
 function community(groupIds: readonly string[]): Campaign {
   return campaign({ datasetId: null, customBenchmarkId: BENCHMARK, viewerGroupIds: [...groupIds] });
@@ -493,6 +499,76 @@ describe("a filling campaign", () => {
     await waitFor(() => expect(read.mock.calls.length).toBeGreaterThan(reads));
     expect(screen.queryByRole("button", { name: "Cancel campaign" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "End campaign" })).not.toBeInTheDocument();
+  });
+
+  it("renders the starter's board from the replica with no detail read", /** The keyed campaign and viewer row are the board. */ async () => {
+    zero.campaign = {
+      ...campaign({ status: "open" }),
+      setup: WIRE_SETUP,
+      dataset: { datasetId: campaign().datasetId, name: "apex-agents/apex-agents", org: "mercor" },
+      starterMayEnd: true,
+      viewers: [{ campaignId: ID, userId: identityStore.PRESETS.contributor.userId, contributorRef: "my-ref", groupIds: [], isStarter: true }],
+    };
+    renderBoard(campaign({ status: "open" }), []);
+
+    expect(await screen.findByRole("button", { name: "End campaign" })).toBeInTheDocument();
+    expect(campaignsApi.fetchCampaign).not.toHaveBeenCalled();
+  });
+
+  it("keeps the replica's campaign facts when the viewer row is missing", /** REST only supplies the viewer facts of a non-contributor. */ async () => {
+    zero.campaign = {
+      ...campaign({ status: "open" }),
+      setup: WIRE_SETUP,
+      model: "zero-model",
+      dataset: { datasetId: campaign().datasetId, name: "from-zero", org: "mercor" },
+      starterMayEnd: false,
+      viewers: [],
+    };
+    renderBoard(campaign({ status: "open", model: "rest-model" }), []);
+
+    expect(await screen.findByText(/zero-model/)).toBeInTheDocument();
+    await waitFor(() => expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(1));
+  });
+
+  it("hides End for a legacy starter when the replica says another contributor joined", /** The live starter answer beats a cached REST viewer row. */ async () => {
+    zero.campaign = {
+      ...campaign({ status: "open" }), setup: WIRE_SETUP, starterMayEnd: false, viewers: [],
+      dataset: { datasetId: campaign().datasetId, name: "from-zero", org: "mercor" },
+    };
+    renderBoard(campaign({ status: "open", viewerCanEnd: true }), []);
+
+    await waitFor(() => expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("button", { name: "End campaign" })).not.toBeInTheDocument();
+  });
+
+  it("shows a participant no end control from the replica row", /** Only the starter or an admin may end it. */ async () => {
+    zero.campaign = {
+      ...campaign({ status: "open" }),
+      setup: WIRE_SETUP,
+      dataset: { datasetId: campaign().datasetId, name: "apex-agents/apex-agents", org: "mercor" },
+      starterMayEnd: true,
+      viewers: [{ campaignId: ID, userId: identityStore.PRESETS.contributor.userId, contributorRef: "other-ref", groupIds: [], isStarter: false }],
+    };
+    renderBoard(campaign({ status: "open" }), []);
+
+    await screen.findByRole("region", { name: "Setup" });
+    expect(screen.queryByRole("button", { name: "End campaign" })).not.toBeInTheDocument();
+    expect(campaignsApi.fetchCampaign).not.toHaveBeenCalled();
+  });
+
+  it("shows an admin the end control from the replica row", /** Admin authority comes from the verified identity. */ async () => {
+    identityStore.setIdentity(identityStore.PRESETS.admin);
+    zero.campaign = {
+      ...campaign({ status: "open" }),
+      setup: WIRE_SETUP,
+      dataset: { datasetId: campaign().datasetId, name: "apex-agents/apex-agents", org: "mercor" },
+      starterMayEnd: false,
+      viewers: [{ campaignId: ID, userId: identityStore.PRESETS.admin.userId, contributorRef: "other-ref", groupIds: [], isStarter: false }],
+    };
+    renderBoard(campaign({ status: "open" }), []);
+
+    expect(await screen.findByRole("button", { name: "End campaign" })).toBeInTheDocument();
+    expect(campaignsApi.fetchCampaign).not.toHaveBeenCalled();
   });
 
   it("lets one who may cancel it for everyone after a second click", async () => {

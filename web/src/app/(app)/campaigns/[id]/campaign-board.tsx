@@ -15,15 +15,16 @@ import { CampaignTeamPanel } from "@/components/campaign-board/team-panel";
 import { Button } from "@/components/ui/button";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { campaignComparisonFromWire, endCampaign, type Campaign } from "@/data/campaigns-client";
+import { campaignFromZeroDetail } from "@/data/campaigns-hooks";
 import { campaignKeys, useCampaign, useCampaignComparison, useCampaignTasks } from "@/data/campaigns-hooks";
 import { sourceHref } from "@/data/run-groups-client";
 import { FIRST_RANGE, nextOpenRange, type CampaignRange } from "@/lib/campaign-range";
 import { campaignStanding, type CampaignStanding } from "@/lib/campaign-standing";
 import { campaignBenchmarkName, campaignSource } from "@/lib/campaign-target";
-import { useIdentity } from "@/lib/identity";
+import { capabilitiesFor, useIdentity } from "@/lib/identity";
 import { useMarkContent } from "@/lib/page-reads";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { useZeroCampaign, useZeroCampaignComparison, useZeroCampaignTasks, useZeroConnected, useZeroReadClient } from "@/lib/zero-reads";
+import { useZeroCampaign, useZeroCampaignComparison, useZeroCampaignTasks, useZeroConnected, useZeroReadClient, type ZeroCampaignDetail } from "@/lib/zero-reads";
 
 import { CampaignJoin } from "./campaign-join";
 
@@ -34,6 +35,13 @@ const LOCKED_FIELD: Readonly<Record<string, string>> = {
   n_attempts: "attempts",
   lane: "lane",
 };
+
+/** A live campaign's published fields without the list/detail relations the board builds itself. */
+function withoutRelations(row: ZeroCampaignDetail): Partial<Campaign> {
+  const fields = { ...row } as Record<string, unknown>;
+  for (const relation of ["dataset", "benchmark", "viewers", "setup", "configDigest"]) delete fields[relation];
+  return fields as Partial<Campaign>;
+}
 
 /** When a replica read was taken away, if it was: its viewer may have lost access. */
 function revokedAt(read: unknown): number | undefined {
@@ -114,6 +122,8 @@ function EndCampaignAction({
     setError(null);
     try {
       await endCampaign(campaignId);
+      setEnding(false);
+      setConfirming(false);
       await onEnded();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "This campaign could not be ended.");
@@ -168,8 +178,13 @@ export function CampaignBoard({
   if (!sameBoard || markers.some((marker, index) => marker !== authorization.markers[index])) {
     setAuthorization({ userId: identity.userId, campaignId, markers, sequence, withdrawn });
   }
+  // A withdrawal must use REST, so the replica detail cannot hide the access error.
+  const zeroDetail = revoked === undefined && liveCampaign && "campaignId" in liveCampaign && Array.isArray(liveCampaign.viewers) && liveCampaign.setup != null && typeof liveCampaign.starterMayEnd === "boolean" ? liveCampaign : undefined;
+  // A viewer row absent (a non-contributor, or a campaign an old API wrote) needs REST
+  // for the viewer's own facts, but the campaign and tile facts still come from Zero.
+  const needsViewerFacts = zeroDetail !== undefined && zeroDetail.viewers?.length === 0;
   // A new key starts a fresh authorized read even when the old key has a request in flight.
-  const stored = useCampaign(identity.userId, campaignId, revoked);
+  const stored = useCampaign(identity.userId, campaignId, revoked, zeroDetail === undefined || needsViewerFacts);
   const { refetch: reread } = stored;
   const reauthorizing = revoked !== undefined && stored.data === undefined;
   const retriedAuthorization = useRef<string>(undefined);
@@ -195,18 +210,41 @@ export function CampaignBoard({
   // at most the count the form showed, and a claim skips taken tasks.
   const connected = useZeroConnected();
   const storedTiles = useCampaignTasks(identity.userId, campaignId, !live && liveTiles !== ZERO_PENDING);
-  const liveStatus = liveCampaign && "status" in liveCampaign ? liveCampaign.status : undefined;
+  const liveFields = liveCampaign && "status" in liveCampaign ? liveCampaign : undefined;
+  const zeroBase = zeroDetail ? campaignFromZeroDetail(zeroDetail, identity) : undefined;
+  let base = stored.data;
+  if (zeroBase) {
+    // The replica's viewer row is live; a cached REST row only fills a missing row.
+    if (needsViewerFacts && stored.data) {
+      let canEnd = stored.data.viewerCanEnd;
+      if (capabilitiesFor(identity).isAdmin) canEnd = true;
+      else if (zeroDetail?.starterMayEnd === false) canEnd = false;
+      base = {
+        ...zeroBase,
+        viewerRef: stored.data.viewerRef,
+        viewerGroupIds: stored.data.viewerGroupIds,
+        viewerCanEnd: canEnd,
+      };
+    } else {
+      base = zeroBase;
+    }
+  } else if (stored.data && liveFields) {
+    base = { ...stored.data, ...withoutRelations(liveFields) };
+  }
+  const liveStatus = liveFields?.status;
   const storedStatus = stored.data?.status;
-  // Who may end it differs once it fires, and that comes from the stored read, so a fire rereads it.
+  // Who may end it differs once it fires; the REST viewer facts need the stored read
+  // refreshed whenever they are the ones deciding.
   useEffect(() => {
+    if (zeroDetail !== undefined && !needsViewerFacts) return;
     if (storedStatus === "filling" && liveStatus === "open") void reread({ cancelRefetch: false });
-  }, [liveStatus, storedStatus, reread]);
+  }, [liveStatus, storedStatus, reread, zeroDetail, needsViewerFacts]);
   const pendingWhileOffline = Array.isArray(liveComparison) && isPendingComparisonPayload(liveComparison[0]?.payload) && !connected;
   const paused = !replica || pendingWhileOffline || (liveTiles !== undefined && liveTiles !== ZERO_PENDING && !live);
   const comparisonFallback = observedRevocation || liveComparison === undefined || pendingWhileOffline;
   const { comparison, refusal, usesRest: comparisonUsesRest } = useCampaignComparison(
-    identity.userId, campaignId, liveStatus ?? storedStatus,
-    { canRead: !reauthorizing && !stored.error, fallbackNeeded: comparisonFallback, revocation: revoked },
+    identity.userId, campaignId, base?.status ?? liveStatus ?? storedStatus,
+    { canRead: !reauthorizing && (zeroDetail !== undefined || !stored.error), fallbackNeeded: comparisonFallback, revocation: revoked },
   );
   const comparisonError = comparisonUsesRest ? refusal ?? comparison.error : null;
   const comparisonData = useMemo(() => {
@@ -227,19 +265,18 @@ export function CampaignBoard({
   const joining = moving || started !== null;
 
   // A board with no tiles has nothing true to say, so a failed read replaces it whole.
-  const failure = stored.error ?? (tilesLoaded ? null : storedTiles.error);
-  useMarkContent(!failure && !!stored.data && !reauthorizing && tilesLoaded);
+  // Missing viewer facts are optional once the replica delivered the campaign; a
+  // withdrawal (no replica detail) still surfaces the REST refusal.
+  const failure = (zeroDetail === undefined ? stored.error : null) ?? (tilesLoaded ? null : storedTiles.error);
+  useMarkContent(!failure && !!base && !reauthorizing && tilesLoaded);
   if (failure) {
     return <p role="alert" className="p-5 font-mono text-[11.5px] text-err">{failure.message}</p>;
   }
-  if (!stored.data || reauthorizing || !tilesLoaded) {
+  if (!base || reauthorizing || !tilesLoaded) {
     return <p className="p-5 font-mono text-[11.5px] text-faint">loading…</p>;
   }
 
-  const campaign: Campaign = {
-    ...stored.data,
-    ...(liveCampaign && "status" in liveCampaign ? liveCampaign : undefined),
-  };
+  const campaign: Campaign = base;
   const { status, taskTotal, viewerCanEnd, viewerRef } = campaign;
   const filling = status === "filling";
   const isLive = filling || status === "open";
@@ -270,7 +307,7 @@ export function CampaignBoard({
         title={campaignBenchmarkName(campaign)}
         meta={<CampaignStatusChip status={status} />}
         actions={
-          viewerCanEnd && isLive && stored.data.status === status ? (
+          viewerCanEnd && isLive && ((zeroDetail !== undefined && !needsViewerFacts) || stored.data?.status === status) ? (
             <EndCampaignAction campaignId={campaignId} filling={filling} onEnded={refresh} />
           ) : undefined
         }
