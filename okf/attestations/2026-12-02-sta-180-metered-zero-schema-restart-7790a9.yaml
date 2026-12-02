@@ -12,3 +12,10 @@
   status: pass
   method: "Read terminal outcome handling against JobService._retry_after_terminal_error and its mocked schema restart tests."
   details: "Attempt to save sampled agent and judge spend after relocking and before requiring worker restart."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-02T13:37:18.779925Z"
+  kind: reread
+  status: pass
+  method: "Read recovery and retry accounting against ingest_job_result, copied_harness_estimate_cost and the mocked upsert."
+  details: "Keep metered zero and the source of an equal confirmed copied estimate before any trial writes."

@@ -1739,8 +1739,9 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   the recovery selector and the worker. A real ingest replaces its spend-only marker.
   Live and stored run reads across every lane keep measured agent cost visible and
   leave the six result trial counters unset until a Harbor result is ingested.
-  Earlier recorded agent spend survives a matching copied harness estimate in a
-  recovered result, and a larger gateway reading raises that spend.
+  When the parsed trials prove Harbor copied an estimate that matches earlier
+  gateway spend, ingest keeps the gateway amount and source even if a trial write
+  later fails. A larger gateway reading can raise that spend.
   A partial result or missing retained summary can refresh an earlier gateway
   amount when the gateway reports a larger total for metered requests and the
   result has neither a higher Harbor cost nor a verified agent record.
