@@ -1412,6 +1412,20 @@ class CredentialGuard:
         refused, self.refused = self.refused, []
         return refused
 
+    def _in_a_folder(self, path: str) -> bool:
+        """Whether *path* is in one of `dirs`, by its own name or by another case of it
+        that the volume opens as the same folder, as macOS opens `~/.CLAUDE`."""
+        named = path + os.sep
+        if named.startswith(self.dirs):
+            return True
+        folded = named.casefold()
+        for folder in self.dirs:
+            if folded.startswith(folder.casefold()):
+                depth = folder.count(os.sep)
+                if _same_file(os.sep.join(named.split(os.sep)[:depth]), folder):
+                    return True
+        return False
+
     def _links_a_file(self, path: str) -> bool:
         """Whether *path* is another hard link to one of `files`; only a file with more
         than one link is compared, so an ordinary open costs a single `stat`."""
@@ -1437,9 +1451,7 @@ class CredentialGuard:
             # `realpath` gets the path as opened, since `abspath` drops a `link/..` that
             # the kernel resolves from the link's target, not the link's own folder.
             paths = (reached, os.path.realpath(named))
-            # Case folded, as a macOS volume opens `~/.claude` for `~/.CLAUDE`.
-            dirs = tuple(folder.casefold() for folder in self.dirs)
-            under = any((path + os.sep).casefold().startswith(dirs) for path in paths)
+            under = any(self._in_a_folder(path) for path in paths)
             if not under and not self._links_a_file(reached):
                 return
         elif event in _SPAWNS and self.security is not None:
@@ -1461,6 +1473,10 @@ class CredentialGuard:
                 [] if bare and popen else [os.path.join(base, program)]
             )
             if bare and event != "os.exec":
+                # Review (STA-141), shown invalid: `posix_spawn` and `posix_spawnp`
+                # raise one event, so both lookups run; skipping PATH lets
+                # `posix_spawnp` run the real `security`, while this only refuses a
+                # stand-in run by bare name from the test's folder, with nothing read.
                 # Popen searches the child's PATH, or the default path without one;
                 # posix_spawnp, under posix_spawn's event, searches this process's PATH.
                 child = env if popen else None

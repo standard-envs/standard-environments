@@ -379,8 +379,11 @@ the three files, by the path a test names or the one it resolves to, so a symlin
 anywhere else is refused too. It also refuses any other hard link to one of the three
 files, wherever that link is kept. It refuses to start the
 `security` binary that the test process's starting `PATH` resolves to, under any name,
-link or hard link it is run by, before anything is read. Both checks ignore case, as a
-macOS volume does. A relative program or `PATH` entry is
+link or hard link it is run by, before anything is read. Both checks match a name in
+another case only when the volume opens it as the same folder or file, as a macOS
+volume does; a case-sensitive volume keeps `~/.CLAUDE` apart and it is not refused.
+Since `posix_spawn` and `posix_spawnp` raise one audit event, a bare `security` under
+it is looked up both in the working folder and on `PATH`. A relative program or `PATH` entry is
 resolved in the folder the child runs in: the `cwd` passed to `subprocess`, or else the
 test's own folder. The test then fails even if the
 code under test swallowed the refusal. The hook sees only the test's own Python process:

@@ -195,16 +195,45 @@ def test_a_hard_link_to_a_guarded_credentials_file_is_refused(
 def test_a_guarded_folder_named_in_another_case_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credential_guard: CredentialGuard
 ) -> None:
-    """A macOS volume ignores case, so `~/.CLAUDE` opens `~/.claude`; the guard folds
-    case before comparing a path with its folders."""
+    """A macOS volume ignores case, so `~/.CLAUDE` opens `~/.claude` and is refused; the
+    volume is faked so the test runs the same on a case-sensitive one."""
     guarded = tmp_path / ".claude"
+    guarded.mkdir()
+    real_stat = os.stat
+    folder = tmp_path / ".CLAUDE"
+    monkeypatch.setattr(
+        testing,
+        "_stat",
+        lambda path: real_stat(guarded if path == str(folder) else path),
+    )
     monkeypatch.setattr(credential_guard, "dirs", (f"{guarded}{os.sep}",))
-    upper = tmp_path / ".CLAUDE" / ".credentials.json"
+    upper = folder / ".credentials.json"
 
     with pytest.raises(RealCredentialRead):
         credential_guard.audit("open", (str(upper), "r", 0))
 
     assert credential_guard.take() == [str(upper)]
+
+
+def test_another_case_of_a_guarded_folder_is_allowed_where_the_volume_keeps_it_apart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credential_guard: CredentialGuard
+) -> None:
+    """On a case-sensitive volume `~/.CLAUDE` is a folder of its own, so a file in it is
+    not refused; the volume is faked so the test runs the same on macOS."""
+    guarded = tmp_path / ".claude"
+    other = tmp_path / "other"
+    guarded.mkdir()
+    other.mkdir()
+    real_stat = os.stat
+    folder = tmp_path / ".CLAUDE"
+    monkeypatch.setattr(
+        testing, "_stat", lambda path: real_stat(other if path == str(folder) else path)
+    )
+    monkeypatch.setattr(credential_guard, "dirs", (f"{guarded}{os.sep}",))
+
+    credential_guard.audit("open", (str(folder / "notes.txt"), "r", 0))
+
+    assert credential_guard.take() == []
 
 
 def test_a_refusal_the_code_under_test_catches_still_fails_the_test(

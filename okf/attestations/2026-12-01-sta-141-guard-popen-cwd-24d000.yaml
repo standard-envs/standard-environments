@@ -33,3 +33,10 @@
   status: pass
   method: "read-against-code"
   details: "Re-read the credentials-guard paragraph against testing.py after adding the hard-link check (CredentialGuard.files and _links_a_file, built from credential_files.py); the paragraph now states that any other hard link to one of the three files is refused."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/sta-141-guard-popen-cwd"
+  at: "2026-12-02T00:53:40.604590Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Re-read the credentials-guard paragraph against testing.py after CredentialGuard._in_a_folder: a name in another case is refused only when _same_file says the volume opens it as the guarded folder; added that posix_spawn and posix_spawnp share one audit event, so a bare security is looked up in the working folder and on PATH."
