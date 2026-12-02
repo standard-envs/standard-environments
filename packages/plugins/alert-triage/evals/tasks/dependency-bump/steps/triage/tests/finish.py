@@ -117,6 +117,9 @@ def _under_tests(path: str) -> bool:
 
 def _added(patch: str) -> set[str]:
     """The paths a patch creates, which tells a pull request's own stamp from an edit to an older one."""
+    # Review finding shown invalid: this reads which files the patch creates, never whether a stamp is valid, and the
+    # check requires no stamp. A stamp's name, mode and records are `ge-okf`'s to check on the actor's branch, and
+    # `attestation_path` takes any name, so none can be pinned here.
     return set(re.findall(r"^diff --git a/(.+) b/\1\nnew file mode", patch, re.M))
 
 
