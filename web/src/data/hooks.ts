@@ -2640,7 +2640,8 @@ export function useVault(
   const credentialData = Array.isArray(replica.metadata) ? replica.metadata : credentials.data;
   const optionData = Array.isArray(replica.options) ? replica.options : credentialOptions.data;
   const usageData = Array.isArray(replica.usage) ? replica.usage : credentialUsage.data;
-  const endpointData = Array.isArray(replica.endpoints) ? replica.endpoints : restEndpoints ? visibleEndpoints : undefined;
+  const restEndpointData = restEndpoints ? visibleEndpoints : undefined;
+  const endpointData = Array.isArray(replica.endpoints) ? replica.endpoints : restEndpointData;
   const resources: ResourceEnvelope = useMemo(
     () => ({
       credentials: credentialData,

@@ -96,6 +96,12 @@ def upgrade() -> None:
     op.create_index(
         "ix_vault_endpoint_rows_user_id", "vault_endpoint_rows", ["user_id"]
     )
+    op.create_index(
+        "ix_vault_endpoint_rows_dirty",
+        "vault_endpoint_rows",
+        ["endpoint_id"],
+        postgresql_where=sa.text("dirty_version IS NOT NULL"),
+    )
     op.execute(f"""
         CREATE FUNCTION vault_endpoint_changed() RETURNS trigger
         LANGUAGE plpgsql AS $$
@@ -198,5 +204,6 @@ def downgrade() -> None:
             op.execute(f"DROP TRIGGER {name} ON {table}")
     op.execute("DROP FUNCTION vault_endpoint_child_changed()")
     op.execute("DROP FUNCTION vault_endpoint_changed()")
+    op.drop_index("ix_vault_endpoint_rows_dirty", table_name="vault_endpoint_rows")
     op.drop_index("ix_vault_endpoint_rows_user_id", table_name="vault_endpoint_rows")
     op.drop_table("vault_endpoint_rows")

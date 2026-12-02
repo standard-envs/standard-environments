@@ -17,6 +17,13 @@ class VaultEndpointRow(Base):
     """One owner-scoped display; liveness transitions commit with their source."""
 
     __tablename__ = "vault_endpoint_rows"
+    __table_args__ = (
+        sa.Index(
+            "ix_vault_endpoint_rows_dirty",
+            "endpoint_id",
+            postgresql_where=sa.text("dirty_version IS NOT NULL"),
+        ),
+    )
 
     endpoint_id: Mapped[UUID] = mapped_column(
         sa.Uuid,

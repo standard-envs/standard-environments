@@ -261,7 +261,6 @@ def test_migration_stubs_and_trigger_dependency_contract(migration_upgrade) -> N
     ):
         assert f"OLD.{field}" in sql
     assert "THEN NULL ELSE NEW.last_seen_at" in sql
-    assert "target.user_id IS DISTINCT FROM EXCLUDED.user_id" in sql
     assert "WHERE endpoint_id IN (OLD.endpoint_id, NEW.endpoint_id)" in sql
     assert "INSERT INTO vault_endpoint_rows" in str(
         operations.execute.call_args.args[0]
@@ -419,6 +418,10 @@ def assert_parent_dirty_wake_sql(sql: str) -> None:
     assert "IS DISTINCT FROM" in changed
     assert "gen_random_uuid()) ON CONFLICT" in parent
     assert (
+        "display = CASE WHEN target.user_id IS DISTINCT FROM EXCLUDED.user_id "
+        "THEN NULL ELSE target.display END" in parent
+    )
+    assert (
         "dirty_version = CASE WHEN dirty THEN EXCLUDED.dirty_version "
         "ELSE target.dirty_version END" in parent
     )
@@ -478,3 +481,26 @@ def test_migration_dirty_versions_and_queue_wakes(migration_upgrade) -> None:
     )
     assert_parent_dirty_wake_sql(sql)
     assert_child_dirty_wake_sql(sql)
+
+
+def test_dirty_row_index_matches_migration_and_model(migration_upgrade) -> None:
+    """Index pending endpoint IDs in both schemas and remove the index on rollback."""
+    from sqlalchemy.dialects import postgresql
+    from sqlalchemy.schema import CreateIndex
+
+    from ge_api.db.tables import VaultEndpointRow
+
+    migration, operations = migration_upgrade
+    name = "ix_vault_endpoint_rows_dirty"
+    created = {call.args[0]: call for call in operations.create_index.call_args_list}
+    assert name in created
+    assert created[name].args == (name, "vault_endpoint_rows", ["endpoint_id"])
+    assert str(created[name].kwargs["postgresql_where"]) == "dirty_version IS NOT NULL"
+    indexes = {index.name: index for index in VaultEndpointRow.__table__.indexes}
+    assert name in indexes
+    assert str(CreateIndex(indexes[name]).compile(dialect=postgresql.dialect())) == (
+        "CREATE INDEX ix_vault_endpoint_rows_dirty ON vault_endpoint_rows "
+        "(endpoint_id) WHERE dirty_version IS NOT NULL"
+    )
+    migration.downgrade()
+    operations.drop_index.assert_any_call(name, table_name="vault_endpoint_rows")

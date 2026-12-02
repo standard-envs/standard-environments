@@ -307,8 +307,8 @@ function EndpointRow({
             <span className="font-mono text-[10.5px] text-faint">
               {endpoint.models.length}{" "}
               {endpoint.models.length === 1 ? "model" : "models"}
-              {seen ? ` · ${seen}` : ""}
             </span>
+            {seen ? <Chip tone={status.tone}>{seen}</Chip> : null}
           </div>
           {endpoint.probeReason ? (
             <p className="mt-1 text-[11px] text-warn">

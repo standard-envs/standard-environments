@@ -140,7 +140,8 @@ same model and endpoint display fields. The publication carries whether an upstr
 and upstream key references stay in the endpoint source tables. A heartbeat
 that leaves the relay connected updates only its source row. The display row
 changes when the relay connects, disconnects or is revoked. Probe and model
-edits wake the projection worker. The first endpoint list waits for its display
+edits wake the projection worker. A partial index selects its dirty rows without
+scanning clean endpoint history. The first endpoint list waits for its display
 rows to build. A new endpoint still building leaves the ready list and connector
 form mounted. REST supplies the list when Zero cannot answer.
 A Zero authorization withdrawal clears the visible list until a fresh REST

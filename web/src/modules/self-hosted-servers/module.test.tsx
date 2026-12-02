@@ -814,3 +814,15 @@ it("shows coarse liveness only for connected relays without a timestamp", /** A 
   renderModule([endpoint({ status: "disconnected", lastSeenAt: undefined })]);
   expect(screen.queryByText(/seen recently/)).not.toBeInTheDocument();
 });
+
+
+it.each([
+  ["connected", undefined, "seen recently", "ok"],
+  ["disconnected", "2026-12-02T10:57:00Z", "seen 3 min ago", "err"],
+] as const)("styles the %s endpoint's seen hint as status separately from its model count", /** Liveness gets the established status colors without changing its readable text. */ (status, lastSeenAt, hint, tone) => {
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-02T11:00:00Z"));
+  renderModule([endpoint({ status, lastSeenAt })]);
+  expect(screen.getByText(new RegExp(hint))).toHaveClass(`text-${tone}`, `border-${tone}`);
+  expect(screen.getByText("1 model")).toHaveClass("text-faint");
+  expect(screen.getByText(hint)).not.toHaveTextContent("1 model");
+});

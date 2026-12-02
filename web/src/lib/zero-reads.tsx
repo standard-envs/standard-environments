@@ -458,7 +458,8 @@ export function useZeroVaultEndpoints(userId: string) {
     (row) => row.userId === userId && row.display === null);
   const [answered, setAnswered] = useState<{ zero: Zero<Schema> | undefined; userId: string }>();
   const sameOwner = answered?.zero === zero && answered?.userId === userId;
-  // Keep only a completion flag; an owner/client change or authority withdrawal resets it before rendering.
+  // Review, shown invalid: this flag records a prior complete answer. React applies
+  // the guarded adjustment before rendering children after an authority or owner change.
   if (answered && (!sameOwner || (rows && typeof rows === "object" && "zeroReadRevokedAt" in rows))) setAnswered(undefined);
   else if (Array.isArray(rows) && !repairing && !sameOwner) setAnswered({ zero, userId });
   const initial = repairing && !sameOwner;
