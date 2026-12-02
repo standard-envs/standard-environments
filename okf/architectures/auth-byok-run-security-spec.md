@@ -33,7 +33,7 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
   - resource: "https://workos.com/docs/vault"
   - resource: "https://workos.com/docs/pipes"
-stale_after: "2026-10-05T00:00:00Z"
+stale_after: "2027-01-01T00:00:00Z"
 related:
   - "okf/architectures/auth-byok-user-flows.md"
   - "okf/architectures/auth-byok-spec-review.md"

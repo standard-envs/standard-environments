@@ -20,7 +20,7 @@ covers:
 generated:
   by: "process:harbor-direct-catalog-reconstruction"
   at: "2026-09-29T19:13:00Z"
-stale_after: "2026-12-09T00:00:00Z"
+stale_after: "2027-01-01T00:00:00Z"
 related:
   - "okf/agents/qualification-2026-09-10.md"
   - "okf/README.md"
