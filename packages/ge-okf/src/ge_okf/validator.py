@@ -365,7 +365,7 @@ class OKFValidator:
                     continue
                 href = str(child.attrs.get("href", "")).strip()
                 target = href.split("#", 1)[0].strip()
-                has_uri_scheme = bool(re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", href))
+                has_uri_scheme = bool(_URI_SCHEME.match(href))
                 target_path = Path(target.rstrip("/"))
                 targets_concept = target_path.suffix.casefold() == ".md"
                 targets_directory = target.endswith("/") or not target_path.suffix
