@@ -94,11 +94,14 @@ class _Kv:
 
 
 def test_the_cards_come_only_from_the_card_part_a_signed_out_visitor_reads() -> None:
-    """The select names the one table and part the page's anonymous Zero query reads."""
+    """The select reads the listing id then the value of the card part Zero reads."""
     sql = str(
         site_counts_service.public_cards_select().compile(
             dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
         )
+    )
+    assert sql.startswith(
+        "SELECT public_benchmark_parts.listing_id, public_benchmark_parts.value"
     )
     assert "FROM public_benchmark_parts" in sql
     assert "public_benchmark_parts.part = 'card'" in sql
