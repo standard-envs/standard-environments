@@ -601,13 +601,18 @@ export function useDataset(datasetId: string, devUserId: string) {
   });
 }
 
+/** Apply the retry policy configured for this read. */
+function configuredQueryRetry(client: QueryClient, queryKey: readonly unknown[], failures: number, error: Error): boolean {
+  const { retry = 3 } = client.defaultQueryOptions({ queryKey });
+  return typeof retry === "function" ? retry(failures, error) : retry === true || (retry !== false && failures < retry);
+}
+
 /** Only the first load keeps the client default of two tries, and every read after the first outcome tries once.
  *  It reads the query's own success and error counts, so a re-read queued before the next render obeys too. */
 function firstLoadRetries(client: QueryClient, queryKey: readonly unknown[], failures: number, error: Error): boolean {
   const state = client.getQueryState(queryKey);
   if (state && state.dataUpdateCount + state.errorUpdateCount > 0) return false;
-  const { retry = 3 } = client.defaultQueryOptions({ queryKey });
-  return typeof retry === "function" ? retry(failures, error) : retry === true || (retry !== false && failures < retry);
+  return configuredQueryRetry(client, queryKey, failures, error);
 }
 
 /** Combine the completed snapshot with progress metadata, propagating a current Building state. */
@@ -822,11 +827,16 @@ export function useTaskRuns(
   devUserId: string,
   enabled: boolean,
 ) {
+  const queryClient = useQueryClient();
+  const queryKey = queryKeys.taskRuns(task.id, devUserId);
   return useQuery({
-    queryKey: queryKeys.taskRuns(task.id, devUserId),
+    queryKey,
     queryFn: ({ signal }) =>
       datasetApi.fetchTaskRuns(task, signal),
     enabled,
+    // The loader already gives a moved boundary one immediate restart.
+    retry: (failures, error) => !(error instanceof datasetApi.TaskRunBoundaryError)
+      && configuredQueryRetry(queryClient, queryKey, failures, error),
   });
 }
 

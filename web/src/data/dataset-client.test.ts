@@ -1598,9 +1598,11 @@ describe("fetchTaskRuns", () => {
 
     expect(result.items).toHaveLength(51);
     expect(result.items.at(-1)).toMatchObject({ trialId: older, taskVersion: 1 });
-    const secondPage = fetch.mock.calls.find(([request]) =>
-      request === apiUrl(`/trials?task_id=${UNCOVERED_TASK_ID}&all_versions=true&limit=50&offset=49`),
-    );
+    const trialPages = fetch.mock.calls.filter(([request]) => String(request).includes("/trials?"));
+    expect(trialPages.map(([request]) => request)).toEqual([0, 49].map((offset) =>
+      apiUrl(`/trials?task_id=${UNCOVERED_TASK_ID}&all_versions=true&limit=50&offset=${offset}`),
+    ));
+    const secondPage = trialPages[1];
     expect(secondPage?.[1]?.signal?.aborted).toBe(false);
     controller.abort();
     expect(secondPage?.[1]?.signal?.aborted).toBe(true);

@@ -254,8 +254,9 @@ history across every version of the task, newest `startedAt` first with unstarte
 on main; the "timeless language" line is a plugin checklist, not a repo rule. -->
 The section reads successive trial pages of up to 50 until it has the full visible history.
 Pages overlap by one row when the page size allows it. The version history loads alongside the
-trials. A changed total, a mismatched boundary ID, or an unexpected duplicate fails the load.
-The shared query client retries a failed load once. An HTTP 403 displays
+trials. A mismatched boundary ID restarts the read once immediately. A second mismatch fails
+the load. A changed total or an unexpected duplicate uses the shared query client's single
+retry. An HTTP 403 displays
 **Runs unavailable** immediately. The error view offers **Try again** to reload the history.
 The count, mean duration and total cost cover the API and bundled corpus rows together.
 API rows take their `v<N>` chip from `task_version`. The paged `fetchTaskRuns` overload for sharing

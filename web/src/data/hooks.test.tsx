@@ -86,7 +86,8 @@ it.each([
   { change: "a row is inserted between pages", kind: "inserted" },
   { change: "a queued row starts between pages", kind: "started" },
   { change: "a purge and queued launch keep the same total between pages", kind: "purged" },
-] as const)("recovers the full task run history after $change", async ({ kind }) => {
+  { change: "the same boundary moves on every read", kind: "unstable" },
+] as const)("handles a task run history read when $change", async ({ kind }) => {
   const task = { ...fixtures.task, id: "22222222-2222-4222-8222-222222222222" };
   const first = {
     trial_id: "7111a3c9-7bea-4ca9-af72-7dc8013d7293",
@@ -124,14 +125,17 @@ it.each([
     started_at: null,
     finished_at: null,
   };
-  const initialRows = kind === "purged" ? [first, inserted, older] : [first, older];
-  const limit = kind === "purged" ? 2 : 1;
+  const movesBoundary = kind === "purged" || kind === "unstable";
+  const initialRows = movesBoundary ? [first, inserted, older] : [first, older];
+  const limit = movesBoundary ? 2 : 1;
   const finalRows = {
     unavailable: [first, older],
     inserted: [first, inserted, older],
     started: [started, first],
     purged: [inserted, older, queued],
+    unstable: [inserted, older, queued],
   }[kind];
+  const trialOffsets: number[] = [];
   let restarted = false;
   let secondPageChanged = false;
   vi.stubGlobal("fetch", vi.fn(async (request: string) => {
@@ -140,6 +144,7 @@ it.each([
       return Response.json({ items: [], total: 0, limit: 50, offset: 0 });
     }
     const offset = Number(url.searchParams.get("offset"));
+    trialOffsets.push(offset);
     if (offset === 0 && secondPageChanged) restarted = true;
     if (offset > 0 && !secondPageChanged) {
       secondPageChanged = true;
@@ -147,17 +152,24 @@ it.each([
         return Response.json({ detail: "Service unavailable" }, { status: 503 });
       }
     }
-    const rows = secondPageChanged ? finalRows : initialRows;
+    const changed = kind === "unstable" ? offset > 0 : secondPageChanged;
+    const rows = changed ? finalRows : initialRows;
     return Response.json({ items: rows.slice(offset, offset + limit), total: rows.length, limit, offset });
   }));
   const client = createQueryClient();
-  client.setQueryDefaults(queryKeys.taskRuns(task.id, "u1"), { retryDelay: 0, gcTime: 0 });
+  client.setQueryDefaults(queryKeys.taskRuns(task.id, "u1"), { retryDelay: movesBoundary ? 60_000 : 0, gcTime: 0 });
   const { result } = renderHook(() => useTaskRuns(task, "u1", true), {
     wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   });
 
   await waitFor(() => expect(result.current.isPending).toBe(false));
-  expect(result.current.data?.items.map((run) => run.trialId)).toEqual(finalRows.map((run) => run.trial_id));
+  if (kind === "unstable") {
+    expect(result.current.error?.message).toBe("Task run history changed while loading");
+    expect(result.current.data).toBeUndefined();
+  } else {
+    expect(result.current.data?.items.map((run) => run.trialId)).toEqual(finalRows.map((run) => run.trial_id));
+  }
+  if (movesBoundary) expect(trialOffsets).toEqual([0, 1, 0, 1]);
   expect(restarted).toBe(true);
 });
 

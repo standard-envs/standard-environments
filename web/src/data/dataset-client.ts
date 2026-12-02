@@ -1719,6 +1719,13 @@ interface TaskRunReadPage<Item> {
   readonly offset: number;
 }
 
+/** The API's overlapping page boundary moved while reading the history. */
+export class TaskRunBoundaryError extends Error {
+  constructor() {
+    super("Task run history changed while loading");
+  }
+}
+
 /** Reads and validates one window of trials or task versions. */
 async function readTaskRunPage<Item>(
   path: string,
@@ -1757,8 +1764,10 @@ async function readAllTaskRunPages<Item>(
     total ??= page.total;
     const nextOffset = items.length + newItems.length;
     for (const item of newItems) seen.add(rowId(item));
+    if (boundary !== undefined && (first === undefined || rowId(first) !== boundary)) {
+      throw new TaskRunBoundaryError();
+    }
     if (
-      (boundary !== undefined && (first === undefined || rowId(first) !== boundary)) ||
       page.total !== total || seen.size !== nextOffset || nextOffset > total ||
       (newItems.length === 0 && nextOffset < total)
     ) {
@@ -1871,9 +1880,21 @@ export async function fetchTaskRuns(
   }
 
   const [task, signal] = args;
+  const [trials, versions] = await readTaskRunFamilyPages(task, signal).catch((error: unknown) => {
+    if (!(error instanceof TaskRunBoundaryError)) throw error;
+    return readTaskRunFamilyPages(task, signal);
+  });
+  const corpus = taskCorpusRuns(versions, trials);
+  const corpusIds = new Set(corpus.map((run) => run.trialId));
+  const api = trials.filter((trial) => !corpusIds.has(trial.trial_id)).map(taskRunFromTrial);
+  return { items: [...corpus, ...api].sort(newestFirst) };
+}
+
+/** Walk the current trial and version windows together, cancelling both on an error. */
+function readTaskRunFamilyPages(task: TaskRunFamily, signal?: AbortSignal) {
   const attempt = new AbortController();
   const readSignal = signal ? AbortSignal.any([signal, attempt.signal]) : attempt.signal;
-  const [trials, versions] = await Promise.all([
+  return Promise.all([
     readAllTaskRunPages(
       `/trials?task_id=${encodeURIComponent(task.id)}&all_versions=true`,
       trialPageWireSchema,
@@ -1890,10 +1911,6 @@ export async function fetchTaskRuns(
     attempt.abort();
     throw error;
   });
-  const corpus = taskCorpusRuns(versions, trials);
-  const corpusIds = new Set(corpus.map((run) => run.trialId));
-  const api = trials.filter((trial) => !corpusIds.has(trial.trial_id)).map(taskRunFromTrial);
-  return { items: [...corpus, ...api].sort(newestFirst) };
 }
 
 /** Read one immutable task using the same corpus projection as task selection. */
