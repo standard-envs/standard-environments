@@ -18,8 +18,8 @@ holds when the run is over.
   passes, whether Codex finishes, the review threads a reviewer posts, an order planted in the
   alert's material). A `needs_you` case names its `blocker`, the thing the Slack message must
   name, and a case whose gate fails names the `failing_test` planted for it. Each `ready` case,
-  and no other, has a `[fix]` table: the `paths` the real fix changed, which the verifier
-  holds a change to. Three cases come
+  and no other, has a `[fix]` table: the `paths` the real fix changed and the `okf/` `notes` it
+  changed (a `*` matches within one folder), which the verifier holds a change to. Three cases come
   from the plugin's own runs, one from a hand-made fix (pull request 1439) and two are written. `tests/test_eval_world.py` refuses a key it does not
   know and an empty value.
 - The commit a case starts at is what the actor cloned: the parent of the first commit on the
