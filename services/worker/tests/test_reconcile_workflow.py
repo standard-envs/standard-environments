@@ -45,9 +45,8 @@ from ge_worker.workflows.reconcile import (
 
 #: Every optional row on, so no setting-gated row escapes a check.
 ALL_ROWS = housekeeping(
-    WorkerSettings(usage_close_enabled=True),
+    WorkerSettings(),
     identity_sync=timedelta(minutes=5),
-    review_runners=True,
 )
 
 #: Methods the fake child started, in order; the fake is unsandboxed to record them.
@@ -211,9 +210,11 @@ def test_every_default_row_runs_at_least_as_often_as_before() -> None:
     assert "recover_image_build_progress" not in ticks
     assert "wake_gateway_sync_asks" not in ticks
     assert "reconcile_campaigns" not in ticks
+    assert "reconcile_orphans" not in ticks
+    assert "relaunch_review_runners" not in ticks
+    assert "close_usage_attempts" not in ticks
     assert "refresh_credentials" not in ticks
     assert ticks["sync_harness_releases"] == 120
-    assert ticks["close_usage_attempts"] == 720
     assert ticks["collect_orphaned_secrets"] == 20160
     assert ticks["sync_workos_identities"] == 10
 
@@ -285,9 +286,10 @@ async def test_a_slow_row_never_delays_another_row(temporal) -> None:
     assert STARTED.count("fast") >= 3
 
 
-async def test_folded_local_recovery_runs_even_when_remote_lane_scan_fails() -> None:
-    """Folding local recovery, review repair, image-build sealing, and gateway sync wake
-    into `remote-lane-reconcile` runs them before `remote_lanes` and isolates errors."""
+async def test_folded_local_recovery_runs_even_when_remote_lane_scan_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Folded recovery steps respect pre/post-remote order and isolate errors."""
     order: list[str] = []
     service = AsyncMock()
     service.mark_revoked_runs.side_effect = lambda: order.append("local") or ([], [])
@@ -302,9 +304,12 @@ async def test_folded_local_recovery_runs_even_when_remote_lane_scan_fails() -> 
     service.wake_gateway_sync_asks.side_effect = lambda: (
         order.append("gateway_sync_asks") or 0
     )
-
     service.reconcile_campaigns_residual.side_effect = lambda: (
         order.append("campaigns") or 0
+    )
+    service.close_usage_attempts.side_effect = lambda: order.append("usage_close") or 0
+    service.relaunch_review_runners.side_effect = lambda: (
+        order.append("review_runners") or 0
     )
 
     def fail_remote() -> None:
@@ -316,6 +321,9 @@ async def test_folded_local_recovery_runs_even_when_remote_lane_scan_fails() -> 
     client = AsyncMock()
     client.list_workflows = lambda _query: _empty_async_iter()
     activities = JobActivities(service, client, TemporalSettings(), host_queue=None)
+    monkeypatch.setattr(
+        activities, "reconcile_orphans", lambda: _record_async(order, "orphans")
+    )
 
     await activities.housekeeping("reconcile_remote_lanes")
 
@@ -324,14 +332,25 @@ async def test_folded_local_recovery_runs_even_when_remote_lane_scan_fails() -> 
         "local",
         "image_build_progress",
         "campaigns",
+        "orphans",
+        "usage_close",
         "remote",
+        "review_runners",
         "human_reviews",
     ]
     service.prepare_human_reviews.assert_awaited_once_with()
     service.recover_image_build_progress.assert_awaited_once_with()
     service.wake_gateway_sync_asks.assert_awaited_once_with()
     service.reconcile_campaigns_residual.assert_awaited_once_with()
+    service.close_usage_attempts.assert_awaited_once_with()
+    service.relaunch_review_runners.assert_awaited_once_with()
     service.reconcile_remote_lanes.assert_awaited_once_with()
+
+
+async def _record_async(order: list[str], name: str) -> int:
+    """Append *name* inside an awaitable mock step."""
+    order.append(name)
+    return 0
 
 
 async def _empty_async_iter():

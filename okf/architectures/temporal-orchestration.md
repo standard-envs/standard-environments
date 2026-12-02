@@ -628,22 +628,19 @@ local-recovery step (revoked, local-exit, deleted-workflow and held-head recover
 runs. Since 2026-10-30 the remote-lane reconcile also
 wakes rows whose Batch job changed with no event received, logging `batch event missed`
 for the `ge/missed_events` metric when a job's state moved and its latest status event (its creation when it has none) is over `EVENT_DELIVERY_SECONDS` (120 s) old on
-a stack reading that subscription. The other rows are orphan
-reconcile, which clears `workflow_run_id` on rows whose workflow is gone so the
-dispatcher restarts them (note: `campaign-reconcile` is retired into startup plus
-`remote-lane-reconcile`'s `campaigns` step; expired claims/starts are handled by
-`campaign_expiries` and follow/publish asks by `campaign_follows`), and the vault orphan sweep (`secret-gc`, every
+a stack reading that subscription. The remaining periodic rows are the vault orphan sweep (`secret-gc`, every
 `secret_gc_interval_seconds`, a week by default; not scheduled at 0), which runs
-`collect_orphaned_secrets` at most 500 deletes a pass, and the harness release sync
+`collect_orphaned_secrets` at most 500 deletes a pass, the harness release sync
 (`harness-release-sync`, every `harness_release_sync_interval_seconds`, an hour by
 default; not scheduled at 0), which runs `sync_harness_releases` so a launch's
 harness-version freeze pins the newest npm release, the trigger renewal
 (`plugin-trigger-renew`, daily, only where `plugin_trigger_project` is set), which runs
 `renew_plugin_triggers` to call each triggered plugin's `[trigger] renew` (Gmail's watch lasts
-7 days), and the review-runner relaunch (`review-runner-relaunch`, every 5 minutes, only while
-the review-runner App's settings are set), which runs `relaunch_review_runners` to start a review
-job whose `queued` delivery GitHub lost, retire runners their ended jobs left, and delete review
-VMs left with no runner (`okf/architectures/review-runners.md`). The round registry has no row
+7 days), and the WorkOS identity sync (`workos-identity`, only when configured). Note that
+`campaign-reconcile` is retired into startup plus `remote-lane-reconcile`'s `campaigns`
+step (deadlines live in `campaign_expiries` and follow/publish asks in `campaign_follows`),
+and `orphan-reconcile`, `usage-close`, and `review-runner-relaunch` are folded into
+`remote-lane-reconcile` (`okf/architectures/review-runners.md`). The round registry has no row
 since 2026-11-27: a commit that marks a dataset asks `RoundRegistryWorkflow` for a pass (see
 Round registry). The compute usage, display preparation and CLI listing
 consumers have no row since PR 35a (2026-11-17): each ask's own insert sends its consumer's
@@ -712,13 +709,16 @@ refresh, revocation, secret-rotation and last-good-list rules. No stored-list TT
 scan runs. Startup removes the retired 30-second CLI Schedule; `list_cli_models`
 remains callable for existing housekeeping histories. The dispatcher's periodic full pass
 is gone: the registry rows are the one bounded recovery reconcile Code rule 10 allows.
-The retired `gateway-sync-asks`, `image-build-progress`, `campaign-reconcile`, and `human-review-repair`
+The retired `gateway-sync-asks`, `image-build-progress`, `campaign-reconcile`, `orphan-reconcile`,
+`usage-close`, `review-runner-relaunch`, and `human-review-repair`
 rows now run as isolated sequential steps inside `remote-lane-reconcile` at the reconcile interval
 (300 s default), starting with `wake_gateway_sync_asks`, then `local-recovery`,
 `recover_image_build_progress`, `reconcile_campaigns_residual` (one
 read-only 7-arm `EXISTS` query when idle, covering live/unpublished campaigns, stale cells,
 deleted-trial/lost carries, missing verdicts, and overdue starts/claims past 15 minutes as an
-expiry fallback if `campaign_expiries` lost `LISTEN`), remote provider scans, and
+expiry fallback if `campaign_expiries` lost `LISTEN`), `reconcile_orphans`, `close_usage_attempts`
+(no-op when disabled; one read and zero commits when idle), remote provider scans,
+`relaunch_review_runners` (no-op when unconfigured), and
 `prepare_human_reviews`,
 while control workers run one full `reconcile_campaigns()` pass asynchronously at startup: `JobService.finish`,
 retry evaluation, and `claim_and_launch` commit primary review preparation and terminal build
@@ -978,7 +978,7 @@ timeout. See [Task QA](task-qa.md).
 
 ## Compute usage metering (2026-10-18)
 
-One registry row joins the table where `usage_close_enabled` is set: `usage-close` (`close_usage_attempts`), every 6 hours, skipped while its previous run is open. The bill import and the usage split are not Schedules: the `ge-billing` Cloud Run job runs them (`compute-usage-metering.md`).
+Usage closing (`close_usage_attempts`) now runs as an isolated step of `remote-lane-reconcile` (no standalone `usage-close` row), returning `0` immediately when `usage_close_enabled` is false and committing nothing when idle. The bill import and the usage split are not Schedules: the `ge-billing` Cloud Run job runs them (`compute-usage-metering.md`).
 
 
 ## Long job steps outlast Batch's longest job

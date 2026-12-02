@@ -472,7 +472,6 @@ async def test_a_raising_housekeeping_run_still_logs_its_line_and_still_raises(
 OWN_EVENT_ROWS = frozenset(
     {
         "remote-lane-reconcile",
-        "usage-close",
     }
 )
 
@@ -482,11 +481,8 @@ def _every_row() -> tuple[Sweep, ...]:
     settings = WorkerSettings(
         reconcile_interval_seconds=300,
         plugin_trigger_project="proj-1",
-        usage_close_enabled=True,
     )
-    return housekeeping(
-        settings, identity_sync=timedelta(minutes=5), review_runners=True
-    )
+    return housekeeping(settings, identity_sync=timedelta(minutes=5))
 
 
 @pytest.mark.parametrize(
@@ -516,10 +512,9 @@ def test_every_row_in_every_deployment_names_its_kind_and_reason() -> None:
     assert {"remote-lane-reconcile", "plugin-trigger-renew", "secret-gc"} <= {
         row.schedule_id for row in rows
     }
-    assert {"usage-close", "workos-identity", "harness-release-sync"} <= {
+    assert {"workos-identity", "harness-release-sync"} <= {
         row.schedule_id for row in rows
     }
-    assert "review-runner-relaunch" in {row.schedule_id for row in rows}
 
 
 def test_the_rows_that_are_a_clock_over_our_own_event_are_the_listed_ones() -> None:
@@ -574,7 +569,6 @@ def test_live_events_note_matches_the_reconcile_registry_and_revocation_paths() 
     unconditional = housekeeping(
         WorkerSettings(
             secret_gc_interval_seconds=0,
-            usage_close_enabled=False,
             harness_release_sync_interval_seconds=0,
             reconcile_interval_seconds=0,
         )
@@ -585,10 +579,15 @@ def test_live_events_note_matches_the_reconcile_registry_and_revocation_paths() 
     ).read_text()
     note = " ".join(note.split())
 
-    assert len(unconditional) == 2 and gated == 6
-    assert "relay-lapses" not in {row.schedule_id for row in _every_row()}
-    assert "campaign-reconcile" not in {row.schedule_id for row in _every_row()}
-    assert "two unconditional rows and six settings-gated rows" in note
+    assert len(unconditional) == 1 and gated == 4
+    assert {
+        "relay-lapses",
+        "campaign-reconcile",
+        "orphan-reconcile",
+        "review-runner-relaunch",
+        "usage-close",
+    }.isdisjoint({row.schedule_id for row in _every_row()})
+    assert "one unconditional row and four settings-gated rows" in note
     assert "a settings revoke canceled queued plugin rows" in note
     assert "now it asks after commit even with no chat mark" in note
     assert (
@@ -666,11 +665,11 @@ def test_the_identity_sync_is_a_row_at_the_one_interval_while_workos_is_set() ->
         "region",
     ],
 )
-def test_the_review_runner_relaunch_is_a_row_only_while_the_app_is_set(
+def test_review_runner_relaunch_row_stays_folded_into_remote_lane_reconcile(
     unset: str | None,
 ) -> None:
-    """The route answers 404 while any setting is missing, and the row then starts
-    nothing either; with all set it runs every five minutes."""
+    """The route answers 404 while any setting is missing; `review-runner-relaunch`
+    never becomes a schedule row, folding into `remote-lane-reconcile` instead."""
     api = ApiSettings(
         review_runners_app_id=5772031,
         review_runners_private_key=SecretStr("key"),
@@ -685,13 +684,11 @@ def test_the_review_runner_relaunch_is_a_row_only_while_the_app_is_set(
         api = api.model_copy(update={unset: None})
 
     on = runner_settings(api, batch) is not None
-    rows = {row.schedule_id: row for row in housekeeping(WorkerSettings(), None, on)}
+    rows = {row.schedule_id: row for row in housekeeping(WorkerSettings(), None)}
 
     assert on is (unset is None)
-    assert ("review-runner-relaunch" in rows) is (unset is None)
-    if on:
-        assert rows["review-runner-relaunch"].every == timedelta(minutes=5)
-        assert rows["review-runner-relaunch"].method == "relaunch_review_runners"
+    assert "review-runner-relaunch" not in rows
+    assert "remote-lane-reconcile" in rows
 
 
 @pytest.mark.parametrize(("project", "started"), [("proj", 2), (None, 0)])
@@ -744,16 +741,15 @@ async def test_the_relaunch_row_runs_one_pass_on_the_clients_it_opens(
 
 
 def test_the_worker_closes_attempts_and_never_runs_the_billing_passes() -> None:
-    """The main VM closes attempts every 6 hours; the `ge-billing` job does the rest."""
+    """`usage-close` folds into `remote-lane-reconcile`; `ge-billing` runs billing."""
     on = {
         row.schedule_id: row
         for row in housekeeping(WorkerSettings(usage_close_enabled=True))
     }
-    assert on["usage-close"].every == timedelta(hours=6)
-    assert on["usage-close"].method == "close_usage_attempts"
+    assert "usage-close" not in on
+    assert "close_usage_attempts" not in {row.method for row in on.values()}
     assert not on.keys() & {"billing-sync", "usage-allocate"}
-    off = {row.schedule_id for row in housekeeping(WorkerSettings())}
-    assert "usage-close" not in off
+    assert inspect.iscoroutinefunction(JobService.close_usage_attempts)
 
 
 def test_a_trigger_project_schedules_the_daily_trigger_renewal() -> None:

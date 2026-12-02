@@ -153,11 +153,11 @@ A lane that keeps a phase report but names no phase for an attempt means that at
 never started. A lane with no report falls back to launch-to-terminal time, marked
 `launch_to_terminal`. If the report cannot be read at the ack, the attempt is left
 open. Some terminal paths skip the ack: a launch that runs out of attempts in
-`store.nack`, `fail_pending`, `fail_unstarted_launch`. For those, the worker's
-`usage-close` sweep runs `close_terminal_attempts` every 6 hours, which closes every
-open attempt of a finished job at the job's `finished_at`. A report still unreadable there falls back as above,
-marked `report_unavailable` too. The sweep is scheduled only where `GE_WORKER_USAGE_CLOSE_ENABLED` is true
-(`settings.usage_close_enabled`, default false; `schedules.py`), which the main VM's worker sets.
+`store.nack`, `fail_pending`, `fail_unstarted_launch`. For those, `remote-lane-reconcile`'s
+folded `usage_close` step (`close_usage_attempts`) runs `close_terminal_attempts` at the reconcile interval (300 s default), closing every
+open attempt of a finished job at the job's `finished_at` (a no-op when `GE_WORKER_USAGE_CLOSE_ENABLED` is false, and one read with no commit when idle). A report still unreadable there falls back as above,
+marked `report_unavailable` too. The close runs only where `GE_WORKER_USAGE_CLOSE_ENABLED` is true
+(`settings.usage_close_enabled`, default false; `service.py`), which the main VM's worker sets.
 
 ## Who pays
 
@@ -183,7 +183,7 @@ from the Cloud Billing Catalog API (`ge_core.adapters.price_catalog`, `ge_worker
 Compute Engine `6F81-5844-456A` and Cloud Run `152E-C115-5142`, using ADC with no API key and
 expanding multi-region SKUs per region), imports the bill, then
 prices the books. A failed Catalog API read is logged and does not stop the bill import or
-allocation. The worker's `usage-close` sweep still runs on its own 6-hour interval because
+allocation. The worker's folded `usage_close` step still runs on the worker because
 only the worker reads a lane's phase report (attempts closed there wait up to a day for the
 next billing pass, while live closes write their estimate at close). Accounting left
 the worker on 2026-10-30, after a pass starved the dispatcher and no job started for 22

@@ -370,12 +370,11 @@ async def test_the_control_worker_starts_the_reconcile_with_the_identity_cadence
         await asyncio.gather(running, return_exceptions=True)
 
 
-@pytest.mark.parametrize(("project", "relaunch"), [("proj", True), (None, False)])
-async def test_the_control_worker_starts_the_reconcile_with_the_review_runner_row(
-    lifecycle, project, relaunch
+@pytest.mark.parametrize("project", ["proj", None])
+async def test_the_control_worker_starts_the_reconcile_without_review_runner_row(
+    lifecycle, project
 ):
-    """The `review-runner-relaunch` row exists only if `main` finds every runner
-    setting, the Batch project included."""
+    """`ensure_reconcile` starts without `review_runners`; `relaunch` is folded."""
     lifecycle.api.review_runners_app_id = 5772031
     lifecycle.api.review_runners_private_key = SecretStr("key")
     lifecycle.api.review_runners_webhook_secret = SecretStr("secret")
@@ -387,7 +386,7 @@ async def test_the_control_worker_starts_the_reconcile_with_the_review_runner_ro
         await asyncio.wait_for(lifecycle.entered.wait(), 2)
         reconcile = cast(AsyncMock, main.ensure_reconcile)
         assert reconcile.await_args is not None
-        assert reconcile.await_args.kwargs["review_runners"] is relaunch
+        assert "review_runners" not in reconcile.await_args.kwargs
         lifecycle.signals[signal.SIGTERM]()
         await asyncio.wait_for(running, 2)
     finally:

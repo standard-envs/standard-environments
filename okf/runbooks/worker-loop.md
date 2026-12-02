@@ -887,7 +887,7 @@ stages, `acquiring_capacity` and `booting`, replacing the old single
   an immutable hosted image needs deployment replacement if its schema is stale.
   Recovery never applies migrations or bypasses the schema check.
 - A stuck job: `temporal workflow cancel` its `job-<id>`, never `terminate`. The
-  `orphan-reconcile` row releases a lost active workflow, or a temporal job in this
+  folded `orphans` step (`reconcile_orphans`) of `remote-lane-reconcile` releases a lost active workflow, or a temporal job in this
   deployment that failed without cancellation, has a registered retryable failure and
   an undecided current slot. The dispatcher can then start its fresh workflow. It does
   not recover finish follow-ups for succeeded, cancelled, non-retryable, already-decided
@@ -1612,7 +1612,7 @@ An event run reaches `PluginRunWorkflow` like a click's: `dispatch_start_plugin_
 
 ## Compute usage metering (2026-10-18)
 
-Every Batch and Cloud Run attempt is written to the compute usage books before its machine starts, and `_ack_terminal` closes the ones still open; a failed write is logged and never refuses the launch. Where `usage_close_enabled` is set, the `usage-close` sweep runs every 6 hours and closes the open attempts of jobs that finished without the ack; the `ge-billing` Cloud Run job imports the bill and prices the books. The Task QA close runs inside the finish guard so its secret is always deleted (`compute-usage-metering.md`).
+Every Batch and Cloud Run attempt is written to the compute usage books before its machine starts, and `_ack_terminal` closes the ones still open; a failed write is logged and never refuses the launch. Where `usage_close_enabled` is set, `remote-lane-reconcile`'s folded `usage_close` step (`close_usage_attempts`) closes the open attempts of jobs that finished without the ack (no-op when disabled or idle); the `ge-billing` Cloud Run job imports the bill and prices the books. The Task QA close runs inside the finish guard so its secret is always deleted (`compute-usage-metering.md`).
 
 ## Prepared display queue (2026-10-18)
 

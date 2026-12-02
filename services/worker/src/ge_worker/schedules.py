@@ -80,22 +80,13 @@ def identity_sync_every(
 def housekeeping(
     settings: WorkerSettings,
     identity_sync: timedelta | None = None,
-    review_runners: bool = False,
 ) -> tuple[Sweep, ...]:
-    """The Schedule rows; the reconcile interval paces the estate, and *review_runners*
-    says the review-runner App's settings are all set."""
+    """The Schedule rows; the reconcile interval paces the estate."""
     reconcile_seconds = settings.reconcile_interval_seconds
     if reconcile_seconds <= 0:
         reconcile_seconds = DEFAULT_RECONCILE_INTERVAL_SECONDS
     reconcile = timedelta(seconds=max(reconcile_seconds, 60))
     rows = [
-        Sweep(
-            "orphan-reconcile",
-            timedelta(minutes=5),
-            "reconcile_orphans",
-            Kind.OUTSIDE_SYSTEM,
-            "A crashed workflow sends no message, so its rows wait to be released.",
-        ),
         # Single bounded reconcile per deployment (Code rule 10); at interval 0 it keeps
         # running every 300 s for local and control recovery while skipping remote scans
         Sweep(
@@ -105,7 +96,8 @@ def housekeeping(
             Kind.OWN_EVENT | Kind.OUTSIDE_SYSTEM,
             "Re-sends revoke and delete wakes, wakes syncs, seals missed reviews and "
             "builds, wakes local exits and held heads, repairs missed campaign cells "
-            "and comparisons, and catches lost end events.",
+            "and comparisons, releases orphaned workflows, closes open usage attempts, "
+            "relaunches lost review runners, and catches lost end events.",
         ),
     ]
     if settings.plugin_trigger_project:
@@ -130,18 +122,6 @@ def housekeeping(
                 "A crash leaves unreferenced vault objects and sends no message.",
             )
         )
-    if settings.usage_close_enabled:
-        # Only the worker can read a lane's phase report; the `ge-billing` job prices
-        # what this closes, so its schedule runs after this one.
-        rows.append(
-            Sweep(
-                "usage-close",
-                timedelta(hours=6),
-                "close_usage_attempts",
-                Kind.OWN_EVENT,
-                "A job's finish closes its usage attempts; this closes any left open.",
-            )
-        )
     if identity_sync is not None:
         # Recovers a lost `user.deleted` webhook and fills profiles WorkOS has not sent.
         rows.append(
@@ -151,16 +131,6 @@ def housekeeping(
                 "sync_workos_identities",
                 Kind.OUTSIDE_SYSTEM,
                 "WorkOS can lose a `user.deleted` webhook.",
-            )
-        )
-    if review_runners:
-        rows.append(
-            Sweep(
-                "review-runner-relaunch",
-                timedelta(minutes=5),
-                "relaunch_review_runners",
-                Kind.OUTSIDE_SYSTEM,
-                "GitHub sends a job's queued delivery once and never resends it.",
             )
         )
     if settings.harness_release_sync_interval_seconds > 0:
@@ -238,12 +208,11 @@ async def ensure_reconcile(
     deployment: str,
     dispatcher_id: str,
     identity_sync: timedelta | None = None,
-    review_runners: bool = False,
 ) -> None:
     """Delete this deployment's retired recurring Schedules (or a pre-deployment,
     unsuffixed one) and end its retired workflows, then start its one reconcile loop
     or hand the running one the current registry."""
-    rows = housekeeping(settings, identity_sync, review_runners)
+    rows = housekeeping(settings, identity_sync)
     await _end_retired_workflows(client, task_queue)
     async for entry in await client.list_schedules():
         action = entry.schedule.action if entry.schedule else None
