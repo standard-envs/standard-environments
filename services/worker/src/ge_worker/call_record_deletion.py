@@ -120,6 +120,10 @@ async def settle_deletion(session: AsyncSession, user_id: str, bucket: Any) -> N
     scope = None if account_deleted else cutoff
     await asyncio.to_thread(_delete_objects, bucket, user_id, scope)
     created = GatewayCallRecord.object_created_at
+    # Review (#3097), shown invalid: a page size here is a cap no measured incident
+    # needs (Code rule 12), the names last this pass only (Code rule 13), and key
+    # revocations run apart from this consumer, as
+    # test_slow_record_work_does_not_hold_gateway_revocations shows.
     names = list(
         await session.scalars(
             sa.select(GatewayCallRecord.object_name).where(
