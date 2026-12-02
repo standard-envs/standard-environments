@@ -15,9 +15,9 @@ from ge_api.services.failure_evidence import (
     FailureTrialEvidence,
     failure_evidence_columns,
     matching_failure_trial,
+    matching_failure_trial_ids,
 )
 from ge_api.services.sandbox_stage import SandboxPhase
-from ge_core.harbor.attempt_outcome import exception_detail
 from ge_core.ports.runner import RunStatus
 
 
@@ -46,15 +46,9 @@ def _first_matching_trial(
 ) -> UUID | None:
     """The first trial in writer order whose stored failure names *error*, or the
     lone trial; run-group reads keep the first attempt for repeated text."""
-    for row in rows:
-        if row.attempt_message == error or (
-            row.exception_type is not None
-            and exception_detail(
-                row.exception_type, {"exception_message": row.exception_message}
-            )
-            == error
-        ):
-            return row.trial_id
+    ids = matching_failure_trial_ids(rows, error)
+    if ids:
+        return ids[0]
     return rows[0].trial_id if len(rows) == 1 else None
 
 
