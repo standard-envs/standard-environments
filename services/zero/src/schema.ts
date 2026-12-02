@@ -182,7 +182,7 @@ const analyzeBoardKeys = table('analyzeBoardKeys').from('analyze_board_keys').co
 const analyzePageKeys = table('analyzePageKeys').from('analyze_page_keys').columns({
   boardId: string().from('board_id'), pageId: string().from('page_id'), key: string(),
 }).primaryKey('boardId', 'pageId', 'key');
-// Named columns only: a board shows no user id, no join key, no group and no setup document.
+// Named columns only: a board shows no user id, join key or group; the keyed campaign row carries its setup.
 const campaigns = table('campaigns').columns({
   campaignId: string().from('campaign_id'), datasetId: string().from('dataset_id').optional(),
   customBenchmarkId: string().from('custom_benchmark_id').optional(), status: string(),

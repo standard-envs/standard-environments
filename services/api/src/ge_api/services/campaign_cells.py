@@ -1210,6 +1210,8 @@ async def recount_campaigns(
 ) -> None:
     """Recount and settle campaigns, then ask to publish those complete.
     A racing miss is the sweep's to repair."""
+    from ge_api.services.campaigns import someone_else_in
+
     # Imported here because the projection imports this module's step.
     from ge_api.services.score_projection import project_before_locks
 
@@ -1342,16 +1344,8 @@ async def recount_campaigns(
                     (
                         sa.and_(
                             Campaign.status == "open",
-                            ~sa.exists().where(
-                                RunGroup.campaign_id == Campaign.campaign_id,
-                                RunGroup.submitted_by != Campaign.started_by,
-                            ),
-                            ~sa.exists().where(
-                                CampaignTask.campaign_id == Campaign.campaign_id,
-                                CampaignTask.contributor_user_id.is_not(None),
-                                CampaignTask.contributor_user_id
-                                != Campaign.started_by,
-                                ~carried_tile(),
+                            ~someone_else_in(
+                                Campaign.campaign_id, Campaign.started_by
                             ),
                         ),
                         sa.true(),

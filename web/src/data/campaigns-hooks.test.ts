@@ -36,7 +36,8 @@ it("orders like REST: filling, running, history, newest first, then id", /** Sec
 it("maps the replica's snake-case setup to the campaign setup shape", /** The join form reads the same locked fields REST returns. */ () => {
   const identity: Identity = { userId: "alice", displayName: "Alice", role: "contributor", canReview: false };
   const row = {
-    ...zeroRow(), dataset: { datasetId: "d1", name: "org/one", org: "org" }, viewers: [], starterMayEnd: true,
+    ...zeroRow(), dataset: { datasetId: "d1", name: "org/one", org: "org" }, starterMayEnd: true,
+    viewers: [{ campaignId: "c1", userId: "alice", contributorRef: "my-ref", groupIds: ["g1"], isStarter: true }],
     setup: { harness: "codex", harness_version: "1.2", provider: "openai", model: "m", reasoning_effort: "high",
       options: { sandbox: "docker" }, n_attempts: 2, judge: { model: "j" }, lane: "docker" },
   };
@@ -45,4 +46,6 @@ it("maps the replica's snake-case setup to the campaign setup shape", /** The jo
 
   expect(campaign.setup).toEqual({ harness: "codex", harnessVersion: "1.2", provider: "openai", model: "m",
     reasoningEffort: "high", options: { sandbox: "docker" }, nAttempts: 2, judge: { model: "j" }, lane: "docker" });
+  expect(campaign.viewerRef).toBe("my-ref");
+  expect(campaign.viewerGroupIds).toEqual(["g1"]);
 });

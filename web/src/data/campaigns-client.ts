@@ -297,6 +297,35 @@ async function campaignReply(response: Response): Promise<unknown> {
   throw launchRequestError(payload, response.status, "Campaign");
 }
 
+/** The stored setup in the app's names, from REST or the replica's same JSON. */
+type CampaignSetupWire = {
+  harness: string;
+  harness_version: string | null;
+  provider: string;
+  model: string;
+  reasoning_effort?: string | null;
+  options?: Record<string, string>;
+  n_attempts: number;
+  judge?: Record<string, string>;
+  lane: string;
+};
+
+/** Convert a stored setup from either read to the app's names. */
+export function campaignSetupFromWire(setup: CampaignSetupWire | null | undefined): Campaign["setup"] {
+  if (!setup) return null;
+  return {
+    harness: setup.harness,
+    harnessVersion: setup.harness_version,
+    provider: setup.provider,
+    model: setup.model,
+    reasoningEffort: setup.reasoning_effort ?? null,
+    options: setup.options ?? {},
+    nAttempts: setup.n_attempts,
+    judge: setup.judge ?? {},
+    lane: setup.lane,
+  };
+}
+
 /** A wire campaign in the app's names. */
 export function campaignFromWire(wire: z.infer<typeof campaignWireSchema>): Campaign {
   const { setup } = wire;
@@ -325,17 +354,7 @@ export function campaignFromWire(wire: z.infer<typeof campaignWireSchema>): Camp
     completedAt: wire.completed_at,
     endedAt: wire.ended_at,
     publishedAt: wire.published_at,
-    setup: setup && {
-      harness: setup.harness,
-      harnessVersion: setup.harness_version,
-      provider: setup.provider,
-      model: setup.model,
-      reasoningEffort: setup.reasoning_effort,
-      options: setup.options,
-      nAttempts: setup.n_attempts,
-      judge: setup.judge,
-      lane: setup.lane,
-    },
+    setup: campaignSetupFromWire(setup),
     viewerRef: wire.viewer_ref,
     viewerGroupIds: wire.viewer_group_ids,
     viewerCanEnd: wire.viewer_can_end,

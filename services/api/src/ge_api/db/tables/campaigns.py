@@ -138,7 +138,7 @@ class CampaignViewer(Base):
     )
     #: The same hash REST's `_read` returns; it tells contributors apart on this board.
     contributor_ref: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    #: This viewer's run groups on the campaign, newest launch order as REST lists them.
+    #: This viewer's run groups on the campaign; REST lists no order, so no order is promised.
     group_ids: Mapped[list[str]] = mapped_column(
         JSONB, nullable=False, server_default=sa.text("'[]'::jsonb")
     )

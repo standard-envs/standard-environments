@@ -156,8 +156,9 @@ export function CampaignBoard({
   const queryClient = useQueryClient();
   const replica = useZeroReadClient();
   const liveCampaign = useZeroCampaign(campaignId, true);
-  // Only the detail query carries the viewer rows; a bare row is the old status overlay.
-  const zeroDetail = liveCampaign && "campaignId" in liveCampaign && Array.isArray(liveCampaign.viewers) ? liveCampaign : undefined;
+  // Only the detail query carries the viewer row; a bare row is the old status overlay,
+  // and a campaign written by an old API process has no row yet, so REST still answers.
+  const zeroDetail = liveCampaign && "campaignId" in liveCampaign && Array.isArray(liveCampaign.viewers) && liveCampaign.viewers.length > 0 ? liveCampaign : undefined;
   const liveTiles = useZeroCampaignTasks(campaignId, true);
   const liveComparison = useZeroCampaignComparison(campaignId, true);
   const live = Array.isArray(liveTiles);
@@ -179,7 +180,8 @@ export function CampaignBoard({
     setAuthorization({ userId: identity.userId, campaignId, markers, sequence, withdrawn });
   }
   // A new key starts a fresh authorized read even when the old key has a request in flight.
-  const stored = useCampaign(identity.userId, campaignId, revoked, zeroDetail === undefined);
+  // A withdrawal must still reach REST, even when the replica detail is cached.
+  const stored = useCampaign(identity.userId, campaignId, revoked, zeroDetail === undefined || revoked !== undefined);
   const { refetch: reread } = stored;
   const reauthorizing = revoked !== undefined && stored.data === undefined;
   const retriedAuthorization = useRef<string>(undefined);

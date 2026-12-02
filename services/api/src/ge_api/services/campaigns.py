@@ -680,11 +680,6 @@ async def _claim(
         )
     if restored:
         await recount_campaigns(session, restored)
-    if tasks:
-        await store_campaign_viewer(
-            session, join.campaign_id, principal.user_id
-        )
-        await store_starter_may_end(session, join.campaign_id)
     return sorted(tasks, key=lambda r: r[1]), generations, restored
 
 
@@ -2006,10 +2001,10 @@ async def start_campaign(
         from ge_api.services.campaign_comparison import mark_campaign_comparisons
 
         await mark_campaign_comparisons(session, campaigns={campaign_id})
+        await store_starter_may_end(session, campaign_id)
         await store_campaign_viewer(
             session, campaign_id, principal.user_id, is_starter=True
         )
-        await store_starter_may_end(session, campaign_id)
         await session.commit()
     except Exception:
         await session.rollback()
@@ -2123,8 +2118,8 @@ async def join_campaign(
     result, _ = await _claim_launch_bind(
         session, join, principal, launch, campaign.setup
     )
-    await store_campaign_viewer(session, campaign_id, principal.user_id)
     await store_starter_may_end(session, campaign_id)
+    await store_campaign_viewer(session, campaign_id, principal.user_id)
     await session.commit()
     return result
 
@@ -2249,6 +2244,25 @@ async def _may_end(
     return await _alone_in(session, campaign, principal)
 
 
+def someone_else_in(
+    campaign_id: sa.ColumnElement[Any], started_by: sa.ColumnElement[Any]
+) -> sa.ColumnElement[bool]:
+    """A group or claim by anyone but the starter; a converted round's carried tile is
+    nobody's join, so the board and the recount share this one rule."""
+    return sa.or_(
+        sa.exists().where(
+            RunGroup.campaign_id == campaign_id,
+            RunGroup.submitted_by != started_by,
+        ),
+        sa.exists().where(
+            CampaignTask.campaign_id == campaign_id,
+            CampaignTask.contributor_user_id.is_not(None),
+            CampaignTask.contributor_user_id != started_by,
+            ~carried_tile(),
+        ),
+    )
+
+
 async def _alone_in(
     session: AsyncSession, campaign: Campaign, principal: Principal
 ) -> bool:
@@ -2256,16 +2270,9 @@ async def _alone_in(
     outlives its cells, and a converted round's carried tiles are nobody's join."""
     if campaign.started_by != principal.user_id:
         return False
-    other_group = sa.exists().where(
-        RunGroup.campaign_id == campaign.campaign_id,
-        RunGroup.submitted_by != principal.user_id,
+    return not await session.scalar(
+        sa.select(someone_else_in(campaign.campaign_id, principal.user_id))
     )
-    other_claim = sa.exists().where(
-        CampaignTask.campaign_id == campaign.campaign_id,
-        CampaignTask.contributor_user_id != principal.user_id,
-        ~carried_tile(),
-    )
-    return not await session.scalar(sa.select(sa.or_(other_group, other_claim)))
 
 
 def _read(
@@ -2322,12 +2329,23 @@ async def store_campaign_viewer(
         "is_starter": is_starter,
     }
     statement = insert(CampaignViewer).values(**values)
+    # Two joins of one user can each hold only their own new group, so merge the
+    # stored set with this write's set instead of replacing it.
+    merged_groups = (
+        sa.select(sa.func.jsonb_agg(sa.distinct(sa.column("value"))))
+        .select_from(
+            sa.func.jsonb_array_elements_text(
+                CampaignViewer.group_ids.op("||")(statement.excluded.group_ids)
+            ).alias("value")
+        )
+        .scalar_subquery()
+    )
     await session.execute(
         statement.on_conflict_do_update(
             index_elements=[CampaignViewer.campaign_id, CampaignViewer.user_id],
             set_={
                 "contributor_ref": statement.excluded.contributor_ref,
-                "group_ids": statement.excluded.group_ids,
+                "group_ids": merged_groups,
                 "is_starter": statement.excluded.is_starter,
             },
         )
@@ -2339,9 +2357,8 @@ async def store_starter_may_end(session: AsyncSession, campaign_id: UUID) -> Non
     campaign = await session.get(Campaign, campaign_id)
     if campaign is None:
         return
-    role = await session.scalar(
-        sa.select(User.role).where(User.user_id == campaign.started_by)
-    )
+    # A recount can fire the campaign in this session without touching the instance.
+    await session.refresh(campaign, ["status"])
     # The column is the starter's structural rule; an admin's authority comes from the
     # verified role, so an admin starter is evaluated as a non-admin here.
     starter = Principal(user_id=campaign.started_by, role=Role.CONTRIBUTOR)

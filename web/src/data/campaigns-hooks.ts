@@ -5,6 +5,7 @@ import { useState } from "react";
 import {
   CampaignDuplicateError,
   CampaignRangeError,
+  campaignSetupFromWire,
   fetchCampaign,
   fetchCampaignComparison,
   fetchCampaigns,
@@ -86,24 +87,11 @@ export function campaignFromZeroDetail(row: ZeroCampaignDetail, identity: Identi
   const { dataset, benchmark: custom, viewers, ...campaign } = row;
   const viewer = viewers?.[0];
   const live = row.status === "filling" || row.status === "open";
-  const setup = row.setup as Record<string, unknown> | null | undefined;
   return {
     ...campaign,
     benchmark: dataset?.name ?? custom?.name ?? "",
     benchmarkOrg: dataset?.org ?? null,
-    setup: setup
-      ? {
-          harness: setup.harness as string,
-          harnessVersion: setup.harness_version as string,
-          provider: setup.provider as string,
-          model: setup.model as string,
-          reasoningEffort: (setup.reasoning_effort ?? null) as string | null,
-          options: (setup.options ?? {}) as Campaign["setup"] extends null ? never : Record<string, string>,
-          nAttempts: setup.n_attempts as number,
-          judge: (setup.judge ?? {}) as Record<string, string>,
-          lane: setup.lane as string,
-        }
-      : null,
+    setup: campaignSetupFromWire(row.setup as Parameters<typeof campaignSetupFromWire>[0]),
     viewerRef: viewer?.contributorRef ?? null,
     viewerGroupIds: viewer?.groupIds ?? [],
     viewerCanEnd: capabilitiesFor(identity).isAdmin || (!!viewer?.isStarter && row.starterMayEnd === true && live),

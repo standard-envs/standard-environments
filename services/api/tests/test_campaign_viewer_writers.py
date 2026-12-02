@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, patch
 from uuid import UUID
 
 import pytest
+import sqlalchemy as sa
 
 from ge_api.services import campaigns
 from ge_api.services.campaigns import contributor_ref, store_campaign_viewer, store_starter_may_end
@@ -28,8 +29,12 @@ async def test_store_campaign_viewer_upserts_the_hash_groups_and_starter_flag() 
     assert compiled.params["contributor_ref"] == contributor_ref(CAMPAIGN, "alice")
     assert compiled.params["group_ids"] == [str(GROUP)]
     assert compiled.params["is_starter"] is True
-    # The same subject updates instead of duplicating.
-    assert "ON CONFLICT" in str(statement)
+    # The same subject updates instead of duplicating, and merges concurrent groups.
+    compiled_sql = str(statement)
+    assert "ON CONFLICT" in compiled_sql
+    assert "DO UPDATE" in compiled_sql
+    assert "DO NOTHING" not in compiled_sql
+    assert "jsonb_agg" in compiled_sql
 
 
 @pytest.mark.anyio
@@ -39,58 +44,98 @@ async def test_store_starter_may_end_writes_the_starter_rule() -> None:
     session.get.return_value = SimpleNamespace(
         campaign_id=CAMPAIGN, started_by="alice", status="open"
     )
-    session.scalar.return_value = "contributor"
     with patch.object(campaigns, "_may_end", AsyncMock(return_value=False)) as may_end:
         await store_starter_may_end(session, CAMPAIGN)
 
     may_end.assert_awaited_once()
     starter = may_end.await_args.args[2]
     assert starter.role.value == "contributor"
+    session.refresh.assert_awaited_once()
     statement = session.execute.await_args.args[0]
     values = statement.compile().params
     assert "starter_may_end" in values
     assert values["starter_may_end"] is False
 
+    with patch.object(campaigns, "_may_end", AsyncMock(return_value=True)):
+        await store_starter_may_end(session, CAMPAIGN)
+    assert session.execute.await_args.args[0].compile().params["starter_may_end"] is True
 
-def test_start_campaign_syncs_the_starter_row_and_answer() -> None:
-    """The start path writes the starter's board facts."""
+
+def test_claim_writes_after_the_launch_not_before_it() -> None:
+    """A claim commits before its launch, so a failed launch must leave no answer."""
     from inspect import getsource
 
-    assert "store_campaign_viewer" in getsource(campaigns.start_campaign)
-    assert "store_starter_may_end" in getsource(campaigns.start_campaign)
+    claim = getsource(campaigns._claim)
+    assert "store_campaign_viewer" not in claim
+    assert "store_starter_may_end" not in claim
+    join = getsource(campaigns.join_campaign)
+    assert "store_campaign_viewer" in join
+    assert "store_starter_may_end" in join
 
 
-def test_join_campaign_syncs_the_joiner_row_and_answer() -> None:
-    """The join path writes the joiner's row and the starter's answer."""
-    from inspect import getsource
-
-    assert "store_campaign_viewer" in getsource(campaigns.join_campaign)
-    assert "store_starter_may_end" in getsource(campaigns.join_campaign)
-
-
-def test_claim_syncs_the_claimer_row_and_answer() -> None:
-    """A claim by another contributor changes both facts."""
-    from inspect import getsource
-
-    assert "store_campaign_viewer" in getsource(campaigns._claim)
-    assert "store_starter_may_end" in getsource(campaigns._claim)
-
-
-def test_cancel_run_group_syncs_the_viewer_row_and_answer() -> None:
-    """A cancelled campaign group rewrites its viewer's facts."""
-    from inspect import getsource
-
+async def test_cancel_run_group_rewrites_the_starter_then_the_viewer(monkeypatch) -> None:
+    """A cancelled group still holds its row, so the campaign facts are rewritten."""
     from ge_api.services import run_groups
 
-    source = getsource(run_groups.cancel_run_group)
-    assert "store_campaign_viewer" in source
-    assert "store_starter_may_end" in source
+    group = SimpleNamespace(
+        group_id=GROUP, campaign_id=CAMPAIGN, submitted_by="alice", benchmark_id=None
+    )
+    session = AsyncMock()
+    session.scalar.return_value = group
+    monkeypatch.setattr(run_groups, "can_read_run_group", lambda *_: True)
+    monkeypatch.setattr(run_groups, "request_group_cancel", AsyncMock())
+    starter = AsyncMock()
+    viewer = AsyncMock()
+    monkeypatch.setattr(campaigns, "store_starter_may_end", starter)
+    monkeypatch.setattr(campaigns, "store_campaign_viewer", viewer)
+    monkeypatch.setattr(run_groups, "read_run_group", AsyncMock(return_value=object()))
+
+    await run_groups.cancel_run_group(session, GROUP, SimpleNamespace(user_id="alice"))
+
+    starter.assert_awaited_once_with(session, CAMPAIGN)
+    viewer.assert_awaited_once_with(session, CAMPAIGN, "alice")
+    assert starter.await_args is not None
+    assert session.commit.await_count == 1
 
 
-def test_status_recount_rewrites_the_starter_answer() -> None:
-    """The fire/complete recount writes starter_may_end in the same commit."""
-    from inspect import getsource
+async def test_end_clears_the_starter_answer(monkeypatch) -> None:
+    """An ended campaign never offers the starter the end control."""
+    from ge_api.services import score_projection
 
-    from ge_api.services import campaign_cells
+    campaign = SimpleNamespace(
+        campaign_id=CAMPAIGN, status="open", starter_may_end=True, ended_at=None,
+        updated_at=None,
+    )
+    session = AsyncMock()
+    session.scalars.return_value = []
+    session.scalar.return_value = False
+    monkeypatch.setattr(score_projection, "project_before_locks", AsyncMock())
+    monkeypatch.setattr(campaigns, "lock_campaigns", AsyncMock())
 
-    assert "starter_may_end" in getsource(campaign_cells.recount_campaigns)
+    ended = await campaigns._end(session, [campaign])
+
+    assert ended == [campaign]
+    assert campaign.starter_may_end is False
+    assert campaign.status == "ended"
+
+
+async def test_status_recount_uses_the_shared_starter_predicate(monkeypatch) -> None:
+    """The recount's CASE asks the same rule `_alone_in` asks."""
+    from unittest.mock import Mock
+
+    from ge_api.services import campaign_cells, score_projection
+
+    rows = Mock()
+    rows.all.return_value = [(False, CAMPAIGN, "open", None)]
+    session = AsyncMock()
+    session.execute.side_effect = [rows, None]
+    predicate = Mock(return_value=sa.false())
+    monkeypatch.setattr(campaigns, "someone_else_in", predicate)
+    monkeypatch.setattr(score_projection, "project_before_locks", AsyncMock())
+    monkeypatch.setattr(campaign_cells, "lock_campaigns", AsyncMock())
+
+    await campaign_cells.recount_campaigns(session, {CAMPAIGN})
+
+    predicate.assert_called_once()
+    statement = session.execute.await_args_list[1].args[0]
+    assert "starter_may_end" in str(statement)

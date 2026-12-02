@@ -1869,10 +1869,10 @@ async def cancel_run_group(
             store_starter_may_end,
         )
 
+        await store_starter_may_end(session, group.campaign_id)
         await store_campaign_viewer(
             session, group.campaign_id, group.submitted_by
         )
-        await store_starter_may_end(session, group.campaign_id)
     await session.commit()
     return await read_run_group(session, group_id, principal)
 
