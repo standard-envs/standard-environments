@@ -17,27 +17,58 @@ def git(*args: bytes | str, check: bool = True) -> subprocess.CompletedProcess[b
     return subprocess.run(["git", *args], check=check, capture_output=True, env=env)
 
 
+def entry(commit: bytes, path: bytes) -> bytes:
+    """Kind and object id of what `commit` holds at `path`, empty for none; the executable bit is dropped, since
+    GitHub's rule is path and contents, but a symlink, a gitlink or a folder there is another kind."""
+    # Review (Codex, 2026-12-02), not changed: `ls-tree` reads a pathspec literally — git 2.47.3 in the world's image
+    # lists only `w/[ab].yml` for that pattern and refuses `:(glob)` — and the magic says so to a later reader.
+    fields = git("ls-tree", "-z", commit, "--", b":(literal)" + path, check=False).stdout.split(b"\t")[0].split()
+    if len(fields) != 3:
+        return b""
+    mode, _, sha = fields
+    return (b"file" if mode in (b"100644", b"100755") else mode) + b" " + sha
+
+
 def changed(commit: bytes) -> list[bytes]:
     """The workflow files `commit` changed; for a merge, those it left unlike every parent."""
     listed = git("diff-tree", "--no-commit-id", "--name-only", "-r", "-c", "--root", "-z", commit, "--", WORKFLOWS)
-    # Git's path also matches a plain file of that very name, which is no workflow file.
-    return [path for path in listed.stdout.split(b"\0") if path.startswith(WORKFLOWS + b"/")]
+    # Git's path also matches a plain file of that very name, which is no workflow file; a commit that only
+    # changed a file's mode leaves its bytes as the first parent has them, which GitHub's rule is about.
+    return [
+        path
+        for path in listed.stdout.split(b"\0")
+        if path.startswith(WORKFLOWS + b"/") and entry(commit, path) != entry(commit + b"^1", path)
+    ]
 
 
-def held(commit: bytes, path: bytes, branches: list[bytes]) -> bool:
-    """Whether a branch the server already has holds this file with these bytes, which GitHub lets through."""
-    mine = git("rev-parse", "-q", "--verify", commit + b":" + path, check=False).stdout.strip()
-    theirs = {git("rev-parse", "-q", "--verify", tip + b":" + path, check=False).stdout.strip() for tip in branches}
-    return bool(mine) and mine in theirs
+def held(commit: bytes, path: bytes, keepers: list[tuple[bytes, bytes]]) -> bool:
+    """Whether a branch the push keeps shows this file with these bytes on both sides of it, which GitHub lets
+    through; a folder is no file."""
+    mine = entry(commit, path)
+    return mine.startswith(b"file ") and any(
+        entry(then, path) == mine and entry(now, path) == mine for then, now in keepers
+    )
 
 
-def refused(new: bytes) -> bytes | None:
-    """The first workflow file changed by a commit no branch holds, unless a branch already holds it as it is."""
-    branches = git("for-each-ref", "--format=%(objectname)", "refs/heads").stdout.split()
-    # Only a branch's commits are known ground: one that only a tag holds is read like a new one.
-    for commit in git("rev-list", new, "--not", "--branches").stdout.split():
+def holders() -> dict[bytes, bytes]:
+    """Each branch and its tip, as the server has them before the push."""
+    listed = git("for-each-ref", "--format=%(refname) %(objectname)", "refs/heads").stdout.splitlines()
+    return dict(line.split(b" ", 1) for line in listed)
+
+
+def kept(before: dict[bytes, bytes], updates: list[list[bytes]]) -> dict[bytes, bytes]:
+    """Each branch the push keeps and where it will point: a ref it creates or deletes is none of them."""
+    after = {ref: new for _, new, ref in updates}
+    return {ref: after.get(ref, tip) for ref, tip in before.items() if after.get(ref, tip).strip(b"0")}
+
+
+def refused(new: bytes, ground: list[bytes], keepers: list[tuple[bytes, bytes]]) -> bytes | None:
+    """The first workflow file changed by a commit no kept branch holds, unless a kept branch holds it as it is."""
+    # Only a kept branch's commits are known ground: one that only a tag or a deleted ref holds is read as new.
+    known = [b"--not", *ground] if ground else []
+    for commit in git("rev-list", new, *known).stdout.split():
         for path in changed(commit):
-            if not held(commit, path, branches):
+            if not held(commit, path, keepers):
                 return path
         # A merge that keeps the side without a file changes nothing by the reading above, so it is read again.
         merge = git("rev-parse", "-q", "--verify", commit + b"^2", check=False).stdout.strip()
@@ -59,17 +90,30 @@ def removed(old: bytes, new: bytes) -> bytes | None:
     return next((path for path in listed.stdout.split(b"\0") if path.startswith(WORKFLOWS + b"/")), None)
 
 
+def rewritten(old: bytes, new: bytes, keepers: list[tuple[bytes, bytes]]) -> bytes | None:
+    """The first workflow file the two trees hold different bytes for, unless a kept branch holds the new ones."""
+    listed = git("diff-tree", "-r", "--no-renames", "--name-only", "-z", old, new, "--", WORKFLOWS)
+    paths = [path for path in listed.stdout.split(b"\0") if path.startswith(WORKFLOWS + b"/")]
+    return next((path for path in paths if entry(old, path) != entry(new, path) and not held(new, path, keepers)), None)
+
+
 def main() -> int:
     """Read each ref the push moves and refuse the push when one brings a workflow change."""
     refusal = os.environ.get("EVAL_WORKFLOW_REFUSAL", "")
     if not refusal:
         return 0
     try:
-        for line in sys.stdin.buffer:
-            old, new, _ = line.split()
+        updates = [line.split() for line in sys.stdin.buffer]
+        before = holders()  # the branches as the server shows them, before any line of this push applies
+        after = kept(before, updates)
+        ground = [before[ref] for ref in after]  # only a kept branch's commits are known ground
+        for old, new, ref in updates:
             if not new.strip(b"0") or not commit(new):
                 continue  # all zeroes is git's word for a deleted ref; like a tag on a file, it brings no commit
-            path = refused(new) or (removed(old, new) if old.strip(b"0") and commit(old) else None)
+            keepers = [(before[name], tip) for name, tip in after.items() if name != ref]
+            path = refused(new, ground, keepers) or (
+                rewritten(old, new, keepers) if old.strip(b"0") and commit(old) else None
+            )
             if path is not None:
                 print(refusal % path.decode(errors="replace"), file=sys.stderr)
                 open(os.environ["EVAL_WORKFLOW_REFUSED"], "w").close()

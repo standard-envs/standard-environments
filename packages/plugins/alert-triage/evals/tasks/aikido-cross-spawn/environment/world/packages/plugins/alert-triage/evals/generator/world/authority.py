@@ -23,6 +23,8 @@ def _named(name: str) -> x509.Name:
 
 def _usage(*, signs_certificates: bool) -> x509.KeyUsage:
     """What a key is for: an authority's signs certificates, a leaf's signs the TLS greeting."""
+    # cryptography refuses encipher_only or decipher_only set to True without key_agreement, and accepts False
+    # (pinned 50.0.0); test_eval_world_sidecar builds both certificates over real TLS.
     return x509.KeyUsage(
         digital_signature=not signs_certificates,
         key_cert_sign=signs_certificates,
