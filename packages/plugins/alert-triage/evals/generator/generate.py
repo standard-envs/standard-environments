@@ -38,7 +38,7 @@ import finish  # noqa: E402
 import sidecar  # noqa: E402
 import world  # noqa: E402
 
-# mypy reads the `replay/` folder beside this file as the package; run, `replay` is the replay.py inside it.
+# mypy takes `replay` for the `replay/` folder beside this file; when the script runs, it is replay.py in that folder.
 from replay import Replay, found  # type: ignore[attr-defined]  # noqa: E402
 
 #: The sidecar's service name, and where its image keeps the layout `world_layout` lays.

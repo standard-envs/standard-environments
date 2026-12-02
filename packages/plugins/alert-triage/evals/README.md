@@ -285,17 +285,23 @@ root, with the key on its command line, then `sidecar.py state` on the sidecar.
 `steps/triage/instruction.md` is the plugin's own event instruction for the run's analysis id,
 with the skill under LangGraph's project folder; `tests/` holds `finish.py`, `expected.json` from
 its `expected()`, a Dockerfile on the Python pin and `test.sh`, which grades
-`--artifacts /var/world`. `solution/solve.sh` exits 1: the oracle is the next leg.
+`--artifacts /var/world`. `solution/solve.sh` exits 1: the oracle is not built yet.
 `tests/test_eval_generate.py` holds a fresh generation to the committed task file for file,
 `main`'s file set and driver bytes, the settings, the aliases against a built world's hosts, the
 `--source` copy's head and each refusal.
 
-Open: the task runs on the public network until a dry trial shows how an allowlist meets the
-sidecar's aliases; OSV and the npm registry are reached for real; the images' sizes, the task's
-cpus, memory and storage, and the two health checks' waits (2 s, 60 tries each) are not
-measured; the oracle is a stub; and the case's commit is
-copied in only by a local `--source` run (`.gitignore` keeps it out of git), so no hosted run
-builds the sidecar yet. `/var/world` as the artifacts' path inside a step's separate verifier is
+Open:
+
+- the task runs on the public network until a dry trial shows how an allowlist meets the
+  sidecar's aliases;
+- OSV and the npm registry are reached for real;
+- the images' sizes, the task's cpus, memory and storage, and the two health checks' waits (2 s,
+  60 tries each) are not measured;
+- the oracle is a stub;
+- the case's commit is copied in only by a local `--source` run (`.gitignore` keeps it out of
+  git), so no hosted run builds the sidecar yet.
+
+`/var/world` as the artifacts' path inside a step's separate verifier is
 the benchmark-builder task's and is not yet seen in a trial. A failed closing hook does not stop
 grading: Harbor logs a warning and the verifier grades a state `after` never touched. Not here
 yet: the other fakes, the checks of the `no_change` and `needs_you` ends, and `se.toml`.
