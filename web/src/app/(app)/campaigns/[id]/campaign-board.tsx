@@ -233,7 +233,7 @@ export function CampaignBoard({
   const comparisonFallback = observedRevocation || liveComparison === undefined || pendingWhileOffline;
   const { comparison, refusal, usesRest: comparisonUsesRest } = useCampaignComparison(
     identity.userId, campaignId, base?.status ?? liveStatus ?? storedStatus,
-    { canRead: !reauthorizing && !stored.error, fallbackNeeded: comparisonFallback, revocation: revoked },
+    { canRead: !reauthorizing && (zeroDetail !== undefined || !stored.error), fallbackNeeded: comparisonFallback, revocation: revoked },
   );
   const comparisonError = comparisonUsesRest ? refusal ?? comparison.error : null;
   const comparisonData = useMemo(() => {
