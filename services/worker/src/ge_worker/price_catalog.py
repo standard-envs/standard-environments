@@ -1,8 +1,5 @@
-"""Sync public GCP SKU prices from the Cloud Billing Catalog API into `compute_prices`.
-
-Catalog rows carry `source='catalog'` and diff only against earlier catalog rows, so
-they never override or ping-pong against `bill_export` rows written by `billing_sync`.
-"""
+"""Sync public GCP SKU prices from the Catalog API into `compute_prices`, isolated
+under `source='catalog'` so they never override `bill_export` rows."""
 
 from __future__ import annotations
 

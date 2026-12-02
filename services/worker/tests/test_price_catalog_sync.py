@@ -302,3 +302,46 @@ async def test_run_pass_continues_bill_import_when_catalog_fails(
     assert got == (4, 2)
     assert order == ["billing", "allocate"]
     assert "catalog price sync failed" in caplog.text
+
+
+async def test_billing_job_main_wires_price_catalog_with_export_project(
+    monkeypatch,  # noqa: ANN001
+) -> None:
+    """`billing_job._main` passes a `PriceCatalog` scoped to the export project."""
+    from types import SimpleNamespace
+
+    from ge_api.db import session as db_session
+    from ge_core.adapters.price_catalog import PriceCatalog
+    from ge_worker import schema_gate
+    from ge_worker import settings as worker_settings
+
+    seen: dict[str, Any] = {}
+
+    class _Settings:
+        """Minimal settings carrying an export table and jump thresholds."""
+
+        billing_export_table = "ge-billing-proj.billing_export.gcp_billing_v1"
+        cost_jump_floor_usd = Decimal(1)
+        cost_jump_multiple = Decimal(3)
+
+    async def _noop(*_args: Any, **_kw: Any) -> None:
+        """No-op schema gate and engine disposal."""
+
+    async def _capture(sessions, export, **kw: Any) -> tuple[int, int]:  # noqa: ANN001
+        """Record arguments passed to `run_and_report`."""
+        seen["sessions"] = sessions
+        seen["export"] = export
+        seen.update(kw)
+        return 0, 0
+
+    monkeypatch.setattr(worker_settings, "WorkerSettings", _Settings)
+    monkeypatch.setattr(billing_job, "billing_sessions", lambda: SimpleNamespace())
+    monkeypatch.setattr(schema_gate, "assert_database_schema_current", _noop)
+    monkeypatch.setattr(db_session, "dispose_engine", _noop)
+    monkeypatch.setattr(billing_job, "run_and_report", _capture)
+
+    await billing_job._main()
+
+    catalog = seen.get("catalog")
+    assert isinstance(catalog, PriceCatalog)
+    assert catalog._quota_project == "ge-billing-proj"

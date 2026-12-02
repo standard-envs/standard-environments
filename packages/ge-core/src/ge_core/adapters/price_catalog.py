@@ -1,20 +1,14 @@
-"""Read Google Cloud's public SKU list prices via the Cloud Billing Catalog REST API.
-
-Uses ambient ADC (`AuthorizedSession`) with no API key and no extra client library,
-matching `billing_export.py`. Service IDs verified live on 2026-12-01.
-"""
+"""Read public GCP SKU list prices from the Cloud Billing Catalog REST API using ADC;
+service IDs verified live on 2026-12-01."""
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-from typing import Any, Protocol
+from typing import Any
 
-import requests
-from google.auth.exceptions import GoogleAuthError
-
+from ge_core.adapters.google_rest import AuthorizedHttpSession, AuthorizedJsonClient
 from ge_core.metering.pricing import prices_sku
 
 API = "https://cloudbilling.googleapis.com/v1"
@@ -46,15 +40,7 @@ class PriceCatalogError(RuntimeError):
     """Cloud Billing Catalog API refused a call, named by its status and message."""
 
 
-class _Session(Protocol):
-    """The part of `google.auth.transport.requests.AuthorizedSession` this uses."""
-
-    def request(self, method: str, url: str, *args: Any, **kwargs: Any) -> Any:
-        """Send one authorized HTTP request."""
-        ...
-
-
-class PriceCatalog:
+class PriceCatalog(AuthorizedJsonClient):
     """Reads Compute Engine and Cloud Run list prices from the Catalog REST API."""
 
     def __init__(
@@ -62,24 +48,18 @@ class PriceCatalog:
         *,
         services: Mapping[str, str] = CATALOG_SERVICES,
         quota_project: str | None = None,
-        session: _Session | None = None,
+        session: AuthorizedHttpSession | None = None,
     ) -> None:
         """Query *services* (`{name: service_id}`) using ADC or *session*."""
+        super().__init__(
+            scopes=SCOPES,
+            error_type=PriceCatalogError,
+            service_label="Catalog API",
+            timeout=TIMEOUT,
+            session=session,
+        )
         self._services = dict(services)
         self._quota_project = quota_project
-        self._session = session
-
-    def _authorized(self) -> _Session:
-        """The session, created from ambient ADC credentials on first use."""
-        if self._session is None:
-            import google.auth
-            from google.auth.transport.requests import AuthorizedSession
-
-            credentials, _ = google.auth.default(scopes=list(SCOPES))
-            session: _Session = AuthorizedSession(credentials)
-            self._session = session
-            return session
-        return self._session
 
     async def _get(self, url: str, params: dict[str, Any]) -> dict[str, Any]:
         """One GET off the event loop; returns decoded JSON or raises."""
@@ -88,31 +68,7 @@ class PriceCatalog:
             if self._quota_project
             else None
         )
-        try:
-            session = await asyncio.to_thread(self._authorized)
-            response = await asyncio.to_thread(
-                session.request,
-                "GET",
-                url,
-                params=params,
-                headers=headers,
-                timeout=TIMEOUT,
-            )
-        except (requests.RequestException, GoogleAuthError) as exc:
-            raise PriceCatalogError(
-                f"Catalog API request failed: {type(exc).__name__}: {exc}"
-            ) from exc
-        try:
-            payload = response.json() if response.content else {}
-        except ValueError as exc:
-            raise PriceCatalogError(
-                f"Catalog API {response.status_code}: body is not JSON"
-            ) from exc
-        if response.status_code != 200:
-            message = ((payload or {}).get("error") or {}).get("message")
-            raise PriceCatalogError(
-                f"Catalog API {response.status_code}: {message or 'no message'}"
-            )
+        payload = await self.request_json("GET", url, params=params, headers=headers)
         return payload if isinstance(payload, dict) else {}
 
     async def prices(self) -> list[CatalogPrice]:

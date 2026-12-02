@@ -627,3 +627,74 @@ async def test_close_sweep_queries_closed_months_once() -> None:
     )
     assert sum("compute_month_closes" in s for s in job_session.selects) == 1
     assert len(_estimate_rows(job_session)) == 2
+
+
+async def test_worker_pricing_preserves_compute_price_source_precedence() -> None:
+    """Both `record_launch` and `write_estimates` keep `p.source`: `bill_export` wins
+    over newer `catalog` rows while `catalog` fills SKUs absent from the bill."""
+    sep = date(2026, 9, 1)
+    mixed_prices = [
+        # Core & RAM in both sources: bill_export ($0.36/$0.036 -> 560 µ$/s) must beat
+        # newer catalog rows ($0.72/$0.072 -> 1,120 µ$/s).
+        _price_orm("N2 Instance Core running in Americas", "hour", "0.36"),
+        _price_orm("N2 Instance Ram running in Americas", "gibibyte hour", "0.036"),
+        ComputePrice(
+            price_id=uuid4(),
+            source=PriceSource.CATALOG,
+            sku="N2 Instance Core running in Americas",
+            sku_id="BB77",
+            region="us-east1",
+            unit="hour",
+            unit_price=Decimal("0.72"),
+            effective_from=sep,
+            recorded_at=datetime(2026, 9, 1, tzinfo=UTC),
+        ),
+        ComputePrice(
+            price_id=uuid4(),
+            source=PriceSource.CATALOG,
+            sku="N2 Instance Ram running in Americas",
+            sku_id="5B01",
+            region="us-east1",
+            unit="gibibyte hour",
+            unit_price=Decimal("0.072"),
+            effective_from=sep,
+            recorded_at=datetime(2026, 9, 1, tzinfo=UTC),
+        ),
+        # L4 GPU exists only in catalog ($36/h -> 10,000 µ$/s): catalog fills it.
+        ComputePrice(
+            price_id=uuid4(),
+            source=PriceSource.CATALOG,
+            sku="Nvidia L4 GPU running in Americas",
+            sku_id="A88A",
+            region="us-east1",
+            unit="hour",
+            unit_price=Decimal("36"),
+            effective_from=sep,
+            recorded_at=datetime(2026, 9, 1, tzinfo=UTC),
+        ),
+    ]
+    launch_session = _FakeSession(prices=mixed_prices)
+    await record_launch(
+        launch_session,  # type: ignore[arg-type]
+        _batch_launch(gpu_type="L4", gpu_count=1),
+    )
+    _, _, launch_params = launch_session.inserts[0]
+    # 560 µ$/s (bill_export host) + 10,000 µ$/s (catalog GPU) = 10,560 µ$/s.
+    assert launch_params["cost_micros_per_second"] == Decimal("10560")
+
+    legacy = _attempt_orm(cost_rate=None, gpu_type="L4", gpu_count=1)
+    legacy_close = ComputeUsageClose(
+        attempt_id=legacy.attempt_id,
+        running_at=LAUNCH_AT,
+        ended_at=LAUNCH_AT + timedelta(seconds=60),
+        outcome=AttemptOutcome.COMPLETED,
+        payer=Payer.USER,
+        payer_rule_version=PAYER_RULE_VERSION,
+    )
+    backfill_session = _FakeSession(
+        prices=mixed_prices, pending_rows=[(legacy, legacy_close)]
+    )
+    assert await write_estimates(backfill_session) == 1  # type: ignore[arg-type]
+    _, backfill_rows = _estimate_rows(backfill_session)[0]
+    # 10,560 µ$/s * 60 s = 63.36 c -> 63 cents (11,120 µ$/s would give 67 cents).
+    assert backfill_rows[0]["cents"] == 63

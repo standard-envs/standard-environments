@@ -7,16 +7,13 @@ session, as `cloud_run_jobs` calls Cloud Run. Response shapes were recorded live
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Protocol
+from typing import Any
 
-import requests
-from google.auth.exceptions import GoogleAuthError
-
+from ge_core.adapters.google_rest import AuthorizedHttpSession, AuthorizedJsonClient
 from ge_core.metering.usage import BILL_DAY
 
 API = "https://bigquery.googleapis.com/bigquery/v2"
@@ -94,68 +91,32 @@ class BillingExportError(RuntimeError):
     """BigQuery refused a call, named by its status and message."""
 
 
-class _Session(Protocol):
-    """The part of `google.auth.transport.requests.AuthorizedSession` this uses."""
-
-    def request(self, method: str, url: str, *args: Any, **kwargs: Any) -> Any:
-        """Send one authorized request."""
-        ...
-
-
-class BillingExport:
+class BillingExport(AuthorizedJsonClient):
     """Reads one project's detailed billing export table."""
 
     def __init__(
-        self, *, project: str, table: str, session: _Session | None = None
+        self,
+        *,
+        project: str,
+        table: str,
+        session: AuthorizedHttpSession | None = None,
     ) -> None:
         """Query *table* (`project.dataset.table`), billing jobs to *project*."""
+        super().__init__(
+            scopes=SCOPES,
+            error_type=BillingExportError,
+            service_label="BigQuery",
+            timeout=TIMEOUT,
+            session=session,
+        )
         self._project = project
         self._table = table
-        self._session = session
-
-    def _authorized(self) -> _Session:
-        """The session, made from the ambient credentials on first use."""
-        if self._session is None:
-            import google.auth
-            from google.auth.transport.requests import AuthorizedSession
-
-            credentials, _ = google.auth.default(scopes=list(SCOPES))
-            session: _Session = AuthorizedSession(credentials)
-            self._session = session
-            return session
-        return self._session
 
     async def _call(
         self, method: str, url: str, body: Any = None, params: Any = None
     ) -> Any:
         """One request off the event loop; its decoded body, or an error."""
-        try:
-            # Credential discovery may call the metadata server, so it is off the loop.
-            session = await asyncio.to_thread(self._authorized)
-            response = await asyncio.to_thread(
-                session.request,
-                method,
-                url,
-                json=body,
-                params=params,
-                timeout=TIMEOUT,
-            )
-        except (requests.RequestException, GoogleAuthError) as exc:
-            raise BillingExportError(
-                f"BigQuery request failed: {type(exc).__name__}: {exc}"
-            ) from exc
-        try:
-            payload = response.json() if response.content else {}
-        except ValueError as exc:
-            raise BillingExportError(
-                f"BigQuery {response.status_code}: body is not JSON"
-            ) from exc
-        if response.status_code != 200:
-            message = ((payload or {}).get("error") or {}).get("message")
-            raise BillingExportError(
-                f"BigQuery {response.status_code}: {message or 'no message'}"
-            )
-        return payload
+        return await self.request_json(method, url, body=body, params=params)
 
     async def invoice_total(self, month: str) -> tuple[int, int]:
         """The invoice month's (`YYYY-MM`) gross cost and credits, in micro-dollars."""

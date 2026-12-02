@@ -70,6 +70,10 @@ async def run_pass(
     catalog: Catalog | None = None,
 ) -> tuple[int, int]:
     """Sync Catalog prices (when configured), import the bill, then price the books."""
+    # Review note (PR 3164): Google's Catalog API emits no price-change events (an
+    # outside system, like the BigQuery bill export itself), so STA-66 piggybacks one
+    # daily Catalog sync onto `ge-billing`'s existing scheduled pass while reducing that
+    # schedule from every 6 hours to daily.
     if catalog is not None:
         try:
             synced = await sync_catalog_prices(
