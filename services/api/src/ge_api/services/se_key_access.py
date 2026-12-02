@@ -464,7 +464,7 @@ async def drain_sync_asks(
 
 
 async def wake_for_waiting_syncs(sessions: async_sessionmaker[AsyncSession]) -> bool:
-    """The reconcile's `gateway-sync-asks` pass: send its own notice when any ask waits,
+    """The reconcile's gateway-sync wake step: send its own notice when any ask waits,
     so asks a failing pass left drain within one reconcile period."""
     async with sessions() as session, session.begin():
         if not await session.scalar(sa.select(sa.exists().select_from(GatewaySyncAsk))):
@@ -510,5 +510,5 @@ async def run_gateway_sync(
                 except Exception as exc:  # noqa: BLE001 -- retry a failed database operation
                     _log_pending("the queue", exc)
                     rest, backoff = backoff, backoff * 2
-            # polling-allowed: retry gateway-sync-asks a failed pass's backoff only
+            # polling-allowed: retry gateway sync only after a failed pass's backoff
             await wait_for_change(changed if rest is None else reconciled, stop, rest)

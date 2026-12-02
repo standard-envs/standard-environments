@@ -1617,8 +1617,10 @@ Focused display-consumer lifecycle tests cover control-only startup, unexpected 
 
 ## Human-review display repair
 
-The worker's `human-review-repair` housekeeping sweep calls
-`prepare_human_reviews` once per minute. Each pass selects at most 25 review tasks:
+The worker's `remote-lane-reconcile` housekeeping sweep runs
+`prepare_human_reviews` as an isolated step at the reconcile cadence (default 5 minutes) to recover
+pending preparation left after a finish or retry event. Each pass executes one bounded `limit=25`
+query when idle and selects at most 25 review tasks:
 one that a job finished on after the task's `review_prepared_at`; one with a slot whose
 automatic retry decision settled after it (`automatic_retry_evaluated_at`);
 one whose group was never prepared while its scope already has a round, which is a

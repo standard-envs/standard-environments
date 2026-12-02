@@ -207,7 +207,9 @@ def test_every_default_row_runs_at_least_as_often_as_before() -> None:
     ticks = {row.method: row.every_ticks for row in request.rows}
     assert "sweep_batch_status" not in ticks
     assert "sweep_live_previews" not in ticks
-    assert ticks["prepare_human_reviews"] == 2
+    assert "prepare_human_reviews" not in ticks
+    assert "recover_image_build_progress" not in ticks
+    assert "wake_gateway_sync_asks" not in ticks
     assert "refresh_credentials" not in ticks
     assert ticks["sync_harness_releases"] == 120
     assert ticks["close_usage_attempts"] == 720
@@ -283,13 +285,22 @@ async def test_a_slow_row_never_delays_another_row(temporal) -> None:
 
 
 async def test_folded_local_recovery_runs_even_when_remote_lane_scan_fails() -> None:
-    """Folding `local-recovery` into `remote-lane-reconcile` runs local recovery first
-    and isolates a failing provider scan."""
+    """Folding local recovery, review repair, image-build sealing, and gateway sync wake
+    into `remote-lane-reconcile` runs them before `remote_lanes` and isolates errors."""
     order: list[str] = []
     service = AsyncMock()
     service.mark_revoked_runs.side_effect = lambda: order.append("local") or ([], [])
     service.mark_exited_supervisors.return_value = []
     service.held_heads.return_value = []
+    service.prepare_human_reviews.side_effect = lambda: (
+        order.append("human_reviews") or 0
+    )
+    service.recover_image_build_progress.side_effect = lambda: (
+        order.append("image_build_progress") or 0
+    )
+    service.wake_gateway_sync_asks.side_effect = lambda: (
+        order.append("gateway_sync_asks") or 0
+    )
 
     def fail_remote() -> None:
         """Record remote step order before failing."""
@@ -303,7 +314,16 @@ async def test_folded_local_recovery_runs_even_when_remote_lane_scan_fails() -> 
 
     await activities.housekeeping("reconcile_remote_lanes")
 
-    assert order == ["local", "remote"]
+    assert order == [
+        "local",
+        "human_reviews",
+        "image_build_progress",
+        "gateway_sync_asks",
+        "remote",
+    ]
+    service.prepare_human_reviews.assert_awaited_once_with()
+    service.recover_image_build_progress.assert_awaited_once_with()
+    service.wake_gateway_sync_asks.assert_awaited_once_with()
     service.reconcile_remote_lanes.assert_awaited_once_with()
 
 

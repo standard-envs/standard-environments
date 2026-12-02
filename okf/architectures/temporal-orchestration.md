@@ -650,7 +650,8 @@ Round registry). The compute usage, display preparation and CLI listing
 consumers have no row since PR 35a (2026-11-17): each ask's own insert sends its consumer's
 notice, the consumer drains what waits at start and after a reconnect, retries a failed pass on a
 backoff that doubles with no ceiling, and the next ask ends a long wait. The gateway-sync
-consumer keeps `gateway-sync-asks`, since its failure wait ignores ask notices on purpose
+consumer has no standalone row since STA-204: `remote-lane-reconcile` runs `wake_gateway_sync_asks`
+as an isolated step before `remote_lanes`, since its failure wait ignores ask notices on purpose
 (`okf/architectures/live-events.md`). The score drain has no row since PR 04a
 (2026-11-17): a start signals a running drain for one more pass, a failed start retries the
 process's start pass, each process asks once at start while a change waits, a failed
@@ -712,14 +713,15 @@ refresh, revocation, secret-rotation and last-good-list rules. No stored-list TT
 scan runs. Startup removes the retired 30-second CLI Schedule; `list_cli_models`
 remains callable for existing housekeeping histories. The dispatcher's periodic full pass
 is gone: the registry rows are the one bounded recovery reconcile Code rule 10 allows.
-The `human-review-repair` sweep runs `prepare_human_reviews` every minute to recover
-pending display preparation in bounded batches; it does not change a job outcome.
-Since ticket 35c1 (2026-11-18) its kind is `OUTSIDE_SYSTEM`, not `OWN_EVENT`: an
-`artifacts_pending` round ends when the trial files land in storage or storage recovers, and
-neither sends a message, so the row keeps its clock (a failure-only backoff per collection is a
-later change). It takes only tasks with a job finished after their `review_prepared_at`, a retry
-decision settled after it, a launch joining a scope that already has a
-round, or a newest round whose outputs are still publishing. A running job is taken at
+The retired `human-review-repair`, `image-build-progress`, and `gateway-sync-asks` rows now run as
+isolated steps (`prepare_human_reviews`, `recover_image_build_progress`, `wake_gateway_sync_asks`)
+inside `remote-lane-reconcile` at the reconcile interval (300 s default): `JobService.finish`,
+retry evaluation, and `claim_and_launch` commit primary review preparation and terminal build
+progress sealing on the finish event, leaving only residual recovery for the reconcile step.
+`prepare_human_reviews` takes only tasks with a job finished after their `review_prepared_at`, a
+retry decision settled after it, a launch joining a scope that already has a
+round, or a newest round whose outputs are still publishing (`limit=25`), doing one bounded read
+when idle and never changing a job outcome. A running job is taken at
 most once, when its launch joins a round, and otherwise waits for its finish event, so
 there is no per-item timer.
 

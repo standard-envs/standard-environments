@@ -914,11 +914,11 @@ next pass; an empty table waits for a notice, reconnect or shutdown, and a faile
 subject keeps its asks and backs off from 1 s, doubling with no ceiling (Code rule 12).
 An ask's notice does not end that wait, so a signed-in user flipping `PUT /settings/gateway-calls`
 cannot drive a management write per flip while LiteLLM fails (the wait was already deaf to asks
-before the ceiling went). The reconcile's `gateway-sync-asks` row (`wake_gateway_sync_asks`,
-every 5 minutes) sends its own notice, `queue:gateway-sync-reconcile`, while any ask waits, and
-that ends it; a consumer with nothing failing wakes on either notice. There is no other timer.
-The listing, display and compute-usage consumers still end a failure wait on any notice, as
-they did before, which is why this is the one consumer with a row (PR 35a kept it).
+before the ceiling went). The single `remote-lane-reconcile` row runs `wake_gateway_sync_asks`
+(default every 5 minutes) as an isolated step, sending `queue:gateway-sync-reconcile` while any
+ask waits, and that ends it; a consumer with nothing failing wakes on either notice. There is no
+other timer. The listing, display and compute-usage consumers still end a failure wait on any
+notice, as they did before, which is why only this consumer needs that reconcile wake step.
 
 ## Browser: one EventSource, many queries
 
@@ -1326,10 +1326,12 @@ authorization and durable evidence rules.
   rule 10 allows. The one `reconcile.<deployment>` workflow, `ReconcileWorkflow`, is the
   one recurring timer: its tick is 30 s, the dispatcher's nudge period, and it starts the
   registry rows whose periods it crossed as `HousekeepingWorkflow` children without
-  awaiting them. The registry has seven unconditional rows and six settings-gated rows.
-  `remote-lane-reconcile` is unconditional (folding in the former `local-recovery` row as
-  an isolated step so later slices fold into one place; at `reconcile_interval_seconds=0`
-  it still runs local recovery every 300 s and skips remote provider scans). Secret GC and
+  awaiting them. The registry has four unconditional rows and six settings-gated rows.
+  `remote-lane-reconcile` is unconditional (folding in `local-recovery`, `human-review-repair`
+  via `prepare_human_reviews`, `image-build-progress` via `recover_image_build_progress`, and
+  `gateway-sync-asks` via `wake_gateway_sync_asks` as isolated steps before remote provider scans;
+  at `reconcile_interval_seconds=0` it still runs those local recovery and repair steps every
+  300 s while skipping remote provider scans). Secret GC and
   harness release sync are enabled by default, while usage close, WorkOS identity sync,
   plugin-trigger renewal and review-runner relaunch need their settings. The 10 s
   `batch-status-sweep` row was removed on 2026-11-27. Before this

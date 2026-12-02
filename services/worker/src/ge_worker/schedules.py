@@ -90,34 +90,11 @@ def housekeeping(
     reconcile = timedelta(seconds=max(reconcile_seconds, 60))
     rows = [
         Sweep(
-            "human-review-repair",
-            timedelta(minutes=1),
-            "prepare_human_reviews",
-            Kind.OUTSIDE_SYSTEM,
-            "Files landing in storage send no message; this prepares waiting reviews.",
-        ),
-        # Review: "keep parity with the removed ask rows" was shown invalid: no ask
-        # notice ends this consumer's failure wait, only the one this row sends.
-        Sweep(
-            "gateway-sync-asks",
-            timedelta(minutes=5),
-            "wake_gateway_sync_asks",
-            Kind.OWN_EVENT,
-            "Its consumer's failure wait ignores ask notices on purpose.",
-        ),
-        Sweep(
             "campaign-reconcile",
             timedelta(minutes=5),
             "reconcile_campaigns",
             Kind.OWN_EVENT | Kind.KNOWN_TIME,
             "Repairs cells a commit missed, and ends claims and starts that expire.",
-        ),
-        Sweep(
-            "image-build-progress",
-            timedelta(minutes=1),
-            "recover_image_build_progress",
-            Kind.OWN_EVENT,
-            "A build's finish seals its progress stream; this seals a missed one.",
         ),
         Sweep(
             "relay-lapses",
@@ -134,14 +111,14 @@ def housekeeping(
             "A crashed workflow sends no message, so its rows wait to be released.",
         ),
         # Single bounded reconcile per deployment (Code rule 10); at interval 0 it keeps
-        # running every 300 s for local recovery while skipping remote provider scans.
+        # running every 300 s for local and control recovery while skipping remote scans
         Sweep(
             "remote-lane-reconcile",
             reconcile,
             "reconcile_remote_lanes",
             Kind.OWN_EVENT | Kind.OUTSIDE_SYSTEM,
-            "Re-sends revoke and delete wakes, wakes local exits and held heads, and "
-            "catches lost provider end events.",
+            "Re-sends revoke and delete wakes, wakes syncs, seals missed reviews and "
+            "builds, wakes local exits and held heads, and catches lost end events.",
         ),
     ]
     if settings.plugin_trigger_project:

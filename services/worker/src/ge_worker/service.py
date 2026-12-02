@@ -2573,6 +2573,7 @@ class JobService:
                 state=terminal_stream_state,
             ):
                 job.image_build_progress_terminalized_at = datetime.now(UTC)
+                await session.commit()
             return job
 
         # Either kind of job names a bundle directory that only exists once the
@@ -8677,8 +8678,8 @@ class JobService:
     # Review: "gate the wake on a gateway-sync consumer running" was shown invalid: a
     # notice no consumer hears is dropped, so the wake costs one read a period.
     async def wake_gateway_sync_asks(self) -> int:
-        """One `gateway-sync-asks` pass: wake the gateway-sync consumer when asks wait,
-        so asks a failing pass left drain; the wakes sent."""
+        """One gateway-sync recovery step inside `remote-lane-reconcile`: wake the
+        consumer when asks wait, so asks a failing pass left drain; the wakes sent."""
         return int(await wake_for_waiting_syncs(self._sessionmaker))
 
     async def register_completed_rounds(self) -> int:
