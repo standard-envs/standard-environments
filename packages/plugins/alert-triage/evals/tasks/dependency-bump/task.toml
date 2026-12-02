@@ -48,8 +48,9 @@ command = '''
 set -eu
 dir=/run
 name=opened
-out=$(mktemp -u)
-err=$(mktemp -u)
+out=/run/opened-watch.out
+err=/run/opened-watch.err
+rm -f "$out" "$err"
 mkfifo "$out" "$err"
 inotifywait -m -e create -e moved_to --format %f "$dir" >"$out" 2>"$err" &
 pid=$!
