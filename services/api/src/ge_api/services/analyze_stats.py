@@ -3025,7 +3025,39 @@ async def rebuild_dataset(
     )
     with pass_lap("setups"):
         setups = await rebuild_model_group_settings(sessions, "dataset", dataset_id)
-    return remarked | setups | rounds
+    with pass_lap("totals"):
+        totals = await _rebuild_creator_totals(sessions, dataset_id)
+    return remarked | setups | rounds | totals
+
+
+async def _rebuild_creator_totals(
+    sessions: async_sessionmaker[AsyncSession], dataset_id: UUID
+) -> RebuildPass:
+    """Store whole the dataset's creators with no totals, after their save commits; a
+    failure fails the pass, so the workflow reruns it."""
+    # Review finding (#3247, this import closes a cycle with leaderboard_totals) does
+    # not hold as a defect: a deferred import is this module's way across that edge
+    # (`mark_family_boards` defers score_projection), and moving BOARD_OWNERS out is a
+    # move of its own under Git rule 3, as the #2716 note at `mark_family_boards` says.
+    from ge_api.services.leaderboard_totals import store_new_creators
+
+    # Review finding (STA-255 pre-push, each pass re-stores an empty creator) does not
+    # hold as a cost: a creator pool holds the dataset's community pool, so it is empty
+    # only while the dataset has no attempt, when a pass adds a lock and an empty read
+    # per creator; telling empty from unstored needs a marker (`store_task_totals`).
+    try:
+        await store_new_creators(sessions, dataset_id)
+    except Exception as exc:
+        logger.warning(
+            "analyze board rebuild failed kind=%s owner=%s step=%s type=%s error=%s",
+            "dataset",
+            dataset_id,
+            "totals",
+            type(exc).__name__,
+            exc,
+        )
+        return RebuildPass(failed=True)
+    return RebuildPass()
 
 
 @dataclass(frozen=True, slots=True)

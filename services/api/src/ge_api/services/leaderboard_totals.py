@@ -371,6 +371,84 @@ async def store_task_totals(
         await store_owner_totals(session, owner, families if owner in stored else None)
 
 
+async def unstore_new_creator(
+    session: AsyncSession, dataset_id: UUID, creator: str
+) -> None:
+    """Delete *creator*'s totals on the dataset when the custom group or setup just
+    flushed is their only one, so the board rebuild stores them whole, old rows gone."""
+    # FOR KEY SHARE waits out another save's uncommitted delete of these rows, so a
+    # creator whose last group goes as their first setup lands counts 1 (#3247 review).
+    counts = [
+        sa.select(sa.func.count())
+        .select_from(
+            sa.select(table.created_by)
+            .where(
+                table.dataset_id == dataset_id,
+                table.kind == "custom",
+                table.created_by == creator,
+            )
+            .with_for_update(read=True, key_share=True)
+            .subquery()
+        )
+        .scalar_subquery()
+        for table in (LeaderboardGroup, LeaderboardModelSettings)
+    ]
+    # Review finding (STA-255 pre-push, two overlapping first saves both delete) does
+    # not hold: each save asks its own dataset rebuild after its commit, which stores
+    # the rows again; locking before the count would hold each custom save on drains.
+    if await session.scalar(sa.select(counts[0] + counts[1])) != 1:
+        return
+    await lock_owners(session, [dataset_id])
+    await session.execute(
+        sa.delete(LeaderboardTaskTotals).where(
+            LeaderboardTaskTotals.owner_kind == "dataset",
+            LeaderboardTaskTotals.owner_id == dataset_id,
+            LeaderboardTaskTotals.creator == creator,
+        )
+    )
+
+
+async def _store_whole(
+    sessions: async_sessionmaker[AsyncSession], pending: Iterable[Owner], caller: str
+) -> tuple[int, Exception | None]:
+    """Store whole each of *pending* still rowless under its owner lock, each in its own
+    commit, failures logged as *caller*'s; returns the stored count, first failure."""
+    done = 0
+    failed: Exception | None = None
+    for owner in pending:
+        try:
+            async with sessions() as session, session.begin():
+                await lock_owners(session, [owner[1]])
+                if not await stored_owners(session, [owner]):
+                    await store_owner_totals(session, owner, None)
+                    done += 1
+        except Exception as exc:
+            failed = failed or exc
+            logger.warning(
+                "leaderboard totals %s failed kind=%s owner=%s creator=%s "
+                "type=%s error=%s",
+                caller,
+                *owner,
+                type(exc).__name__,
+                exc,
+            )
+    return done, failed
+
+
+async def store_new_creators(
+    sessions: async_sessionmaker[AsyncSession], dataset_id: UUID
+) -> None:
+    """Store whole each creator pool on the dataset with no totals, the dataset board
+    rebuild's step after a first custom group or setup (`unstore_new_creator`)."""
+    async with sessions() as session:
+        owners = await with_creators(session, [], [dataset_id])
+        stored = await stored_owners(session, owners)
+    pending = [owner for owner in owners if owner not in stored]
+    _, failed = await _store_whole(sessions, pending, "rebuild")
+    if failed is not None:
+        raise failed
+
+
 async def backfill_task_totals(sessions: async_sessionmaker[AsyncSession]) -> int:
     """Store whole each board owner with no totals, each in its own commit under the
     owner lock the drain takes, so two starts or a crash leave none half stored."""
@@ -390,24 +468,7 @@ async def backfill_task_totals(sessions: async_sessionmaker[AsyncSession]) -> in
         owners = await with_creators(session, held)
         stored = await stored_owners(session, owners)
         pending = [owner for owner in owners if owner not in stored]
-    done = 0
-    failed: Exception | None = None
-    for owner in pending:
-        try:
-            async with sessions() as session, session.begin():
-                await lock_owners(session, [owner[1]])
-                if not await stored_owners(session, [owner]):
-                    await store_owner_totals(session, owner, None)
-                    done += 1
-        except Exception as exc:
-            failed = failed or exc
-            logger.warning(
-                "leaderboard totals backfill failed kind=%s owner=%s creator=%s "
-                "type=%s error=%s",
-                *owner,
-                type(exc).__name__,
-                exc,
-            )
+    done, failed = await _store_whole(sessions, pending, "backfill")
     logger.info(
         "leaderboard totals backfill owners=%d stored=%d ms=%d",
         len(pending),
