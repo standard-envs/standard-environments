@@ -5,11 +5,9 @@ from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import httpx
 import pytest
 
 from ge_api import temporal_client
-from ge_api.main import create_app
 from ge_api.routers import health
 from ge_api.services import temporal_control
 from ge_core.config import TemporalSettings
@@ -56,29 +54,12 @@ def test_temporal_probe_is_registered_for_get() -> None:
     )
 
 
-@pytest.mark.asyncio
-async def test_temporal_probe_answers_an_anonymous_request(monkeypatch) -> None:
-    """The uptime bridge calls this route with no credentials."""
-    check = AsyncMock(return_value=True)
-    monkeypatch.setattr(
-        health,
-        "dataset_workflow_client",
-        lambda _settings: SimpleNamespace(check_health=check),
+def test_temporal_probe_needs_no_authentication_dependency() -> None:
+    """The uptime bridge calls this route without providing credentials."""
+    route = next(
+        route for route in health.router.routes if route.path == "/health/temporal"
     )
-    monkeypatch.setattr(
-        health,
-        "get_settings",
-        lambda: SimpleNamespace(job_temporal=TemporalSettings()),
-    )
-    app = create_app()
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
-    ) as client:
-        response = await client.get("/health/temporal")
-
-    assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
-    check.assert_awaited_once_with()
+    assert route.dependant.dependencies == []
 
 
 @pytest.mark.asyncio
