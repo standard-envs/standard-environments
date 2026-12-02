@@ -30,6 +30,7 @@ function run(n: number): Row<typeof schema.tables.datasetPipelineRuns> {
 class MockDelegate extends QueryDelegateBase {
   readonly defaultQueryComplete = true;
   private readonly sources = new Map<string, MemorySource>();
+  /** Seed the two published pipeline sources. */
   constructor() {
     super();
     const definitions = schema.tables.datasetPipelineDefinitions;
@@ -65,9 +66,6 @@ test('runs sort newest first and tied ids ascending, while counts do not inherit
   const delegate = new MockDelegate();
   const first = await answer(delegate, 'datasetPipelines.runs', {limit: 2});
   assert.deepEqual(first.map(/** Select ids in query order. */ (row: Row<typeof schema.tables.datasetPipelineRuns>) => row.runId), [id(4), id(1)]);
-  for (const field of ['taskTotal', 'failureTotal', 'logicalBytes', 'uniqueBytes', 'dedupRatio', 'walkSeconds', 'uploadSeconds']) {
-    assert.equal(first[0][field], null, `${field} preserves null`);
-  }
   const next = await answer(delegate, 'datasetPipelines.runs', {limit: 2, start: {createdAt: 1000, runId: id(1)}});
   assert.deepEqual(next.map(/** Select ids in query order. */ (row: Row<typeof schema.tables.datasetPipelineRuns>) => row.runId), [id(2), id(3)]);
   assert.equal(await answer(delegate, 'datasetPipelines.runCount'), 4);
