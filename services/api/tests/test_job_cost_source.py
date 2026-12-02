@@ -3,6 +3,7 @@ a gateway-metered cost from a harness's. Mocked."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -16,6 +17,10 @@ from ge_api.services.cli_run_import import _set_one_trial_stats
 from ge_api.services.retained_job_metrics import (
     project_retained_job_metrics,
     summed_cost_source,
+)
+from ge_core.harbor.trajectory_metrics import (
+    summarize_trajectories,
+    trajectory_metrics,
 )
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.gateway_route import GatewayUsage
@@ -53,9 +58,29 @@ async def _projected(
     job_source: CostMeasurementSource | None,
     trials: list[tuple[float | None, CostMeasurementSource | None]],
     gateway_spend: float | None = None,
+    previous_cost: float | None = None,
+    previous_source: CostMeasurementSource | None = None,
+    estimate_costs: Sequence[float] | None = None,
 ) -> dict[str, Any]:
     """What `project_retained_job_metrics` writes to the job, with every read mocked."""
-    rows = [({"total_trajectories": 1}, 10, 0, 2, cost, src) for cost, src in trials]
+    summaries: list[dict[str, Any]] = []
+    for index in range(len(trials)):
+        if estimate_costs is None:
+            summaries.append({"total_trajectories": 1})
+            continue
+        doc = {
+            "final_metrics": {
+                "total_cost_usd": estimate_costs[index],
+                "extra": {"cost_source": "litellm_estimate"},
+            }
+        }
+        summary = summarize_trajectories([doc])
+        summary["trajectories"] = [{"metrics": trajectory_metrics(doc)}]
+        summaries.append(summary)
+    rows = [
+        (summaries[index], 10, 0, 2, cost, src)
+        for index, (cost, src) in enumerate(trials)
+    ]
     recorded = SimpleNamespace(cost_usd=job_cost, cost_measurement_source=job_source)
     session = SimpleNamespace(
         execute=AsyncMock(
@@ -68,10 +93,21 @@ async def _projected(
     )
     candidates = [
         SimpleNamespace(
-            result={"agent_result": {"cost_usd": cost}},
-            evidence=SimpleNamespace(agent_record=None, retained_metrics=None),
+            result={
+                "agent_result": {
+                    "cost_usd": (
+                        estimate_costs[index] if estimate_costs is not None else cost
+                    )
+                }
+            },
+            evidence=SimpleNamespace(
+                agent_record=None,
+                retained_metrics=(
+                    summaries[index] if estimate_costs is not None else None
+                ),
+            ),
         )
-        for cost, _ in trials
+        for index, (cost, _) in enumerate(trials)
     ]
     await project_retained_job_metrics(
         session,  # type: ignore[arg-type]
@@ -82,10 +118,10 @@ async def _projected(
         quarantined=[],
         trial_candidates=candidates,  # type: ignore[arg-type]
         reported_cost=job_cost,
-        previous_cost=None,
+        previous_cost=previous_cost,
         previous_reported_cost=None,
         previous_gateway_cost=None,
-        previous_source=None,
+        previous_source=previous_source,
         gateway_usage=(
             GatewayUsage(
                 requests=3,
@@ -142,6 +178,21 @@ async def test_a_recorded_job_cost_keeps_its_source_over_the_trials() -> None:
     )
 
     assert written == {"cost_usd": 1.5, "cost_measurement_source": _GATEWAY}
+
+
+async def test_a_copied_estimate_reconciliation_keeps_the_jobs_prior_source() -> None:
+    """Re-ingesting a larger copied harness estimate over a gateway-metered job cost
+    restores both the prior cost and its gateway source."""
+    written = await _projected(
+        job_cost=1.5,
+        job_source=_HARNESS,
+        trials=[(None, None), (None, None)],
+        previous_cost=1.0,
+        previous_source=_GATEWAY,
+        estimate_costs=[0.75, 0.75],
+    )
+
+    assert written == {"cost_usd": 1.0, "cost_measurement_source": _GATEWAY}
 
 
 async def test_summed_trial_costs_take_their_sources() -> None:
