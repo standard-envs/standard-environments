@@ -15,6 +15,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.orm import make_transient_to_detached
 
 from ge_api.db.tables import Job, JobSubmission, RunGroupAttemptSlot, Trial
 from ge_api.services import results
@@ -67,10 +68,15 @@ async def test_a_protected_replay_raises_the_judge_spend_but_never_lowers_it(
 ) -> None:
     """STA-180 #5: a matching receipt keeps the agent's costs, but judge spend is the
     gateway's reading, so a replay takes a larger one and never a smaller one."""
-    trial_id = uuid4()
-    stored = SimpleNamespace(
-        harbor_payload={results._EVIDENCE_JOB_HMAC: "receipt"}, judge_cost_usd=0.02
+    job_id, trial_id = uuid4(), uuid4()
+    stored = Job(
+        job_id=job_id,
+        n_total_trials=1,
+        harbor_payload={results._EVIDENCE_JOB_HMAC: "receipt"},
+        cost_usd=0.25,
+        judge_cost_usd=0.02,
     )
+    make_transient_to_detached(stored)
     trial = SimpleNamespace(
         harbor_payload={results._EVIDENCE_AUTHORITY: "host_attested"}
     )
@@ -89,11 +95,11 @@ async def test_a_protected_replay_raises_the_judge_spend_but_never_lowers_it(
         ),
     )
 
-    async def replay(usage: GatewayUsage) -> Any:
+    async def replay(usage: GatewayUsage | None) -> results.IngestSummary:
         """Ingest the matching receipt again with *usage* as the judge key's reading."""
         return await results.ingest_job_result(
             session,
-            uuid4(),
+            job_id,
             {"id": str(uuid4())},
             _trial_candidates=[candidate],
             judge_usage=usage,
@@ -102,8 +108,12 @@ async def test_a_protected_replay_raises_the_judge_spend_but_never_lowers_it(
     outcome = await replay(_usage(3, 0.07))
     assert outcome.n_trials == 1 and outcome.quarantined == ()
     assert stored.judge_cost_usd == 0.07
+    # A session-loaded Job persists this tracked change in the ingest transaction.
+    assert sa.inspect(stored).attrs.judge_cost_usd.history.has_changes()
     await replay(_usage(1, 0.01))
+    await replay(None)
     assert stored.judge_cost_usd == 0.07
+    assert stored.cost_usd == 0.25
 
 
 async def test_a_conflicting_replay_never_raises_the_judge_spend() -> None:
@@ -272,16 +282,24 @@ async def test_an_unmeasured_retry_counts_judge_spend_above_its_share() -> None:
     assert shared == Decimal("3")
 
 
-async def test_an_unmeasured_retry_with_no_stored_share_counts_at_least_its_judge() -> (
-    None
-):
+@pytest.mark.parametrize(
+    ("judge", "selector", "judge_key", "expected"),
+    [
+        (1.5, _PAID_JUDGE, True, "1.5"),
+        (0.7, _PAID_JUDGE, True, "1"),
+        (1.5, _PAID_JUDGE, False, "1"),
+        (1.5, _OWN_KEY_JUDGE, True, "1"),
+    ],
+)
+async def test_an_unmeasured_retry_with_no_stored_share_counts_at_least_its_judge(
+    judge: float, selector: str, judge_key: bool, expected: str
+) -> None:
     """STA-180 #1: a pre-share retry's estimate holds an unknown share, so a paid judge
     reading past the whole estimate counts in its place."""
-    rows = ((None, 1.5, Decimal("1"), None, 1, _PAID_JUDGE),)
-
-    assert await _retained_group_spend(_lineage(*rows), uuid4()) == Decimal("1.5")
-    shared = await _retained_group_spend(_lineage(*rows, judge_key=False), uuid4())
-    assert shared == Decimal("1")
+    rows = ((None, judge, Decimal("1"), None, 1, selector),)
+    assert await _retained_group_spend(
+        _lineage(*rows, judge_key=judge_key), uuid4()
+    ) == Decimal(expected)
 
 
 async def test_the_ceiling_joins_hold_their_predicates() -> None:

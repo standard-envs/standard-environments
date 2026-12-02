@@ -1589,8 +1589,8 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   counts the larger of its `judge_cost_usd` and that share (`_paid_judge_spend`), since
   the worker reads the judge key once and that read can return nothing or less than the
   judge spent. A retry with no `cost_usd` counts its estimate, which holds that share,
-  plus any `judge_cost_usd` past it (`_judge_above_share`). The share counts only when a
-  judge-only key was minted for the job (`job_gateway_routes.judge_token_id`, read by an
+  plus any `judge_cost_usd` past it (`_judge_above_share`). This overage requires a
+  judge-only key minted for the job (`job_gateway_routes.judge_token_id`, read by an
   outer join in the same query). A judge that rides the agent's key has none: a route
   whose judge model is its model, a regrade's route serving only its judge, a route from
   before STA-101, or a route a worker from before STA-101 claimed mid-deploy, which has a
@@ -2682,8 +2682,9 @@ artifact re-ingestion or a scoped retained-metrics backfill to gain this project
 Matching protected receipts can add a missing retained-usage projection during replay.
 Replay uses the ordinary ingestion proof for copied harness estimates before
 labeling a positive stored job cost as recorded spend.
-This backfill preserves receipt identity, grades, scalar costs and ingest timestamps;
-conflicting receipts do not gain usage. Persisted trajectory metadata contains only
+This backfill preserves receipt identity, grades, agent costs and ingest timestamps.
+A matching replay can raise recorded gateway judge spend. Conflicting receipts do not
+gain usage. Persisted trajectory metadata contains only
 supported bounded metrics and model identity. Malformed optional identity stays unknown.
 Provider registry prefixes match frozen rates for native CLI model names. Unknown
 cache usage prevents pricing when a separate cache rate could change the charge;

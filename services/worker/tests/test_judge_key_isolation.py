@@ -495,11 +495,10 @@ class _IngestReached(Exception):
 async def test_a_failed_judge_spend_read_still_lets_terminal_ingest_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """STA-180 #12: when the judge-only key's spend log refuses, terminal finish still
-    hands the result to ingest, with no judge reading."""
+    """Terminal ingest keeps the agent's reading when the judge read fails."""
     job_id = uuid4()
     judge_id = role_route_id(job_id, JUDGE_ROLE)
-    gateway = Meter({}, fails=True)
+    gateway = Meter({f"token-{job_id}": 0.25})
     route = _route(gateway, job_id, judge_token_id=f"token-{judge_id}")
     job = _job(route)
     job.kind = worker_service.HARBOR_RUN_KIND
@@ -524,7 +523,9 @@ async def test_a_failed_judge_spend_read_still_lets_terminal_ingest_run(
     assert await service._finish_terminal(session, job, handle, handle) == "retried"
 
     ingest.assert_awaited_once()
-    assert ingest.await_args_list[0].kwargs["judge_usage"] is None
+    assert ingest.await_args is not None
+    assert ingest.await_args.kwargs["gateway_usage"].spend_usd == 0.25
+    assert ingest.await_args.kwargs["judge_usage"] is None
     assert f"ge-job-{judge_id}" in [r.key_alias for r in gateway.read]
 
 
