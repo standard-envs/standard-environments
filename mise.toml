@@ -1,8 +1,5 @@
-# mise task runner — `mise run <task>` from anywhere in the repo.
-# One task per dev service, each teeing to logs/ (gitignored) exactly like the
-# hand-run commands in .notes/running/note.md did, so the terminal stays live
-# AND the file survives for grepping. Storage/env config comes from .env at
-# the repo root (pydantic-settings reads it); nothing here duplicates it.
+# mise task runner: one task per dev service, teeing to logs/; storage/env
+# comes from .env, and the launchers set the local label when none is configured.
 #
 # Pinned per repo rule 1 (== or nothing — a range is a standing invitation
 # to a hijacked patch release).
@@ -43,7 +40,7 @@ mkdir -p logs
 # served two-day-old code after fast-forwards; watchfiles documents this knob.
 # polling-allowed: blocking WATCHFILES_FORCE_POLLING 2026-11-07: native reload followed only 35 of 50 fast-forward replays within 10 s
 export WATCHFILES_FORCE_POLLING=true
-uv run uvicorn ge_api.main:app --host 127.0.0.1 --port 8001 --reload \
+uv run python scripts/dev_launch.py uvicorn ge_api.main:app --host 127.0.0.1 --port 8001 --reload \
   --reload-dir services --reload-dir packages --reload-dir cli 2>&1 | tee -a "logs/api-$(date +%F).log"
 """
 
@@ -70,7 +67,7 @@ if [[ -n "${GE_RUNNER_ADMISSION_PRIVATE_KEY_FILE:-}" ]]; then
   export GE_RUNNER_PUBLICATION__ADMISSION_SIGNING_KEY_FILE="$GE_RUNNER_ADMISSION_PRIVATE_KEY_FILE"
 fi
 mkdir -p logs
-uv run python -m ge_worker.main 2>&1 | tee -a "logs/worker-$(date +%F).log"
+uv run python scripts/dev_launch.py python -m ge_worker.main 2>&1 | tee -a "logs/worker-$(date +%F).log"
 """
 
 [tasks.migrate]
@@ -104,7 +101,7 @@ admin="postgresql://ge:ge@localhost:5432/postgres"
   || psql "$admin" -qc "create database ${name}"
 url="postgresql+asyncpg://ge:ge@localhost:5432/${name}"
 (cd services/api && GE_MIGRATE_DATABASE_URL="$url" uv run python scripts/migrate.py)
-uv run python scripts/dev_db.py "$url"
+GE_ENVIRONMENT_NAME=local uv run python scripts/dev_db.py "$url"
 echo "GE_API_DATABASE_URL=${url}"
 """
 
@@ -161,7 +158,7 @@ shell = "bash -c"
 run = """
 set -o pipefail
 mkdir -p logs
-uv run python -m ge_orchestrator.main 2>&1 | tee -a "logs/orchestrator-$(date +%F).log"
+uv run python scripts/dev_launch.py python -m ge_orchestrator.main 2>&1 | tee -a "logs/orchestrator-$(date +%F).log"
 """
 
 [tasks.litellm]

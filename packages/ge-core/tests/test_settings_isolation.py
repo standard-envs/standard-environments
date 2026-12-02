@@ -1,14 +1,35 @@
 """Operator dotenv files cannot influence hermetic tests."""
 
 import os
+import runpy
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from pydantic import ValidationError
 
 from ge_core.config import Settings
+
+
+@pytest.fixture(autouse=True)
+def _root_isolation():
+    """Apply the root conftest isolation these settings tests exercise."""
+    configure = runpy.run_path(
+        str(Path(__file__).resolve().parents[3] / "conftest.py")
+    )["_configure_dotenv_isolation"]
+    cleanup = []
+    config = SimpleNamespace(
+        option=SimpleNamespace(markexpr="not live"),
+        stash=pytest.Stash(),
+        add_cleanup=cleanup.append,
+    )
+    configure(config)
+    yield
+    for callback in reversed(cleanup):
+        callback()
 
 
 def test_implicit_operator_dotenv_is_not_loaded(tmp_path, monkeypatch):
@@ -23,6 +44,29 @@ def test_fixture_dotenv_can_be_loaded_explicitly(tmp_path, monkeypatch):
     dotenv = tmp_path / ".env"
     dotenv.write_text(f"GE_DATA_DIR={tmp_path}/fixture-data\n")
     assert Settings(_env_file=dotenv).data_dir == tmp_path / "fixture-data"
+
+
+def test_hermetic_setup_preserves_lowercase_environment_label(monkeypatch):
+    """An explicit nonlocal process label survives hermetic pytest setup."""
+    monkeypatch.delenv("GE_ENVIRONMENT_NAME", raising=False)
+    monkeypatch.setenv("ge_environment_name", "production")
+    configure = runpy.run_path(
+        str(Path(__file__).resolve().parents[3] / "conftest.py")
+    )["_configure_dotenv_isolation"]
+    cleanup = []
+    config = SimpleNamespace(
+        option=SimpleNamespace(markexpr="not live"),
+        stash=pytest.Stash(),
+        add_cleanup=cleanup.append,
+    )
+    try:
+        configure(config)
+        assert os.environ.get("GE_ENVIRONMENT_NAME") is None
+        with pytest.raises(ValidationError, match="dev_header identity is local-only"):
+            Settings(_env_file=None)
+    finally:
+        for callback in reversed(cleanup):
+            callback()
 
 
 def _run_isolated_pytest(tmp_path, source, dotenv, *args):
@@ -68,6 +112,29 @@ def _run_isolated_pytest(tmp_path, source, dotenv, *args):
     return result.stdout
 
 
+def test_live_mode_without_a_label_refuses_dev_header(monkeypatch):
+    """A live selection with no label cannot inherit the local opt-in."""
+    for key in list(os.environ):
+        if key.casefold() == "ge_environment_name":
+            monkeypatch.delenv(key, raising=False)
+    configure = runpy.run_path(
+        str(Path(__file__).resolve().parents[3] / "conftest.py")
+    )["_configure_dotenv_isolation"]
+    cleanup = []
+    config = SimpleNamespace(
+        option=SimpleNamespace(markexpr="live"),
+        stash=pytest.Stash(),
+        add_cleanup=cleanup.append,
+    )
+    configure(config)
+    try:
+        with pytest.raises(ValidationError, match="explicit GE_ENVIRONMENT_NAME=local"):
+            Settings(_env_file=None, identity={"backend": "dev_header"})
+    finally:
+        for callback in reversed(cleanup):
+            callback()
+
+
 def test_collection_ignores_invalid_operator_dotenv(tmp_path):
     (tmp_path / "fixture.env").write_text(
         "GE_API_DATABASE_POOL_SIZE=17\n"
@@ -99,10 +166,17 @@ def test_collection_ignores_invalid_operator_dotenv(tmp_path):
 
 
 def test_selected_live_mode_reads_dotenv_during_collection(tmp_path):
+    """Live pytest keeps the operator's nonlocal dotenv label and overrides."""
+    oidc = (
+        "GE_IDENTITY__BACKEND=oidc\n"
+        "GE_IDENTITY__WORKOS_CLIENT_ID=client_test\n"
+        "GE_IDENTITY__OIDC_ISSUER=https://workos.example\n"
+    )
     (tmp_path / "fixture.env").write_text(
+        "GE_ENVIRONMENT_NAME=staging\n"
         "GE_API_DATABASE_POOL_SIZE=19\n"
         "GE_WORKER_MAX_ATTEMPTS=39\n"
-        "GE_DATA_DIR=/fixture-data\n"
+        "GE_DATA_DIR=/fixture-data\n" + oidc
     )
     output = _run_isolated_pytest(
         tmp_path,
@@ -112,20 +186,24 @@ def test_selected_live_mode_reads_dotenv_during_collection(tmp_path):
         "from ge_core.config import Settings\n"
         "from ge_worker.settings import WorkerSettings\n"
         "assert get_api_settings().database_pool_size == 17\n"
+        "assert Settings().environment_name == 'prod'\n"
         "assert Settings().data_dir.as_posix() == '/operator-data'\n"
         "assert WorkerSettings().max_attempts == 37\n"
         "@pytest.mark.live\n"
         "def test_live_settings():\n"
         "    assert ApiSettings().database_pool_size == 17\n"
+        "    assert Settings().environment_name == 'prod'\n"
         "    assert Settings().data_dir.as_posix() == '/operator-data'\n"
         "    assert WorkerSettings().max_attempts == 37\n"
         "    assert ApiSettings(_env_file='fixture.env').database_pool_size == 19\n"
         "    assert WorkerSettings(_env_file='fixture.env').max_attempts == 39\n"
+        "    assert Settings(_env_file='fixture.env').environment_name == 'staging'\n"
         "    assert Settings(_env_file='fixture.env').data_dir.as_posix() "
         "== '/fixture-data'\n",
+        "GE_ENVIRONMENT_NAME=prod\n"
         "GE_API_DATABASE_POOL_SIZE=17\n"
         "GE_WORKER_MAX_ATTEMPTS=37\n"
-        "GE_DATA_DIR=/operator-data\n",
+        "GE_DATA_DIR=/operator-data\n" + oidc,
         "-m",
         "live",
     )
@@ -152,9 +230,10 @@ def test_selected_live_mode_reads_dotenv_during_collection(tmp_path):
     ],
 )
 def test_collection_dotenv_marker_selection(request, marker_expression, allows_dotenv):
+    """The root conftest lets a live marker select the operator dotenv."""
     root_conftest = Path(__file__).resolve().parents[3] / "conftest.py"
-    plugin = request.config.pluginmanager.get_plugin(str(root_conftest))
-    assert plugin._selects_live_dotenv(marker_expression) is allows_dotenv
+    selects = runpy.run_path(str(root_conftest))["_selects_live_dotenv"]
+    assert selects(marker_expression) is allows_dotenv
 
 
 def test_a_hermetic_test_reaches_no_docker_daemon():
