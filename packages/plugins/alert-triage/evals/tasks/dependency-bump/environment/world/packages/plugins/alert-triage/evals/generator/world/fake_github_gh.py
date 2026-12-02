@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 
 from exchange import Answer
-from fake_github_rounds import Rounds, association, page
+from fake_github_rounds import Reviewer, Rounds, association, page
 from graphql_cut import NoSuchField, Pick, cut, read_located
 
 #: What the plugin's sign-in asks for and no more (`intake/github_sign_in.py` refuses a `workflow` grant).
@@ -121,10 +121,12 @@ class Gh:
         git: Git,
         clock: Callable[[], float],
         rounds: Rounds,
+        reviewer: Reviewer | None = None,
     ) -> None:
-        """Share the REST fake's pull requests, accounts and review rounds; `repos` are the repositories that exist."""
+        """Share the REST fake's pull requests, accounts and review rounds; `repos` are the repositories that exist.
+        With `reviewer`, Codex's card is brought up to date on every refresh."""
         self._pulls, self._users, self._repos, self._git, self._clock = pulls, users, repos, git, clock
-        self._rounds = rounds
+        self._rounds, self._reviewer = rounds, reviewer
         #: Takes back what the running operation changed, for an answer that could not be given.
         self._undo: Callable[[], None] | None = None
         # Each operation requires both its recorded operation type (`query` or `mutation`) and name.
@@ -142,7 +144,8 @@ class Gh:
         }
 
     def refresh(self) -> None:
-        """Copy each open pull request's head commit and commits from git, so they outlive the branch."""
+        """Copy each open pull request's head commit and commits from git, so they outlive the branch, then let
+        the reviewer read the heads."""
         # Review (headless, 2026-11-14), not changed: a commit once copied is always still there to read.
         # The served repositories only take pushes and nothing prunes them. A head rewritten between two
         # calls is listed as old plus new, which `github-git-and-cli.md` says.
@@ -163,6 +166,8 @@ class Gh:
                 if ahead or last != tip:
                     row["commits"] = ahead or (row.get("commits", []) + grown if grown else [])
                 row["tip"] = tip
+        if self._reviewer:
+            self._reviewer.review()
 
     def root(self) -> Answer:
         """The API's front page, with the sign-in's scopes in the header `gh auth status` reads."""
@@ -288,7 +293,7 @@ class Gh:
                 "authorAssociation": association(repo, comment["author"]),
                 "body": comment["body"],
                 "createdAt": comment["created"],
-                "includesCreatedEdit": False,
+                "includesCreatedEdit": bool(comment.get("edited")),
                 "isMinimized": False,
                 "minimizedReason": None,
                 "reactionGroups": [{"content": content, "users": {"totalCount": 0}} for content in REACTIONS],

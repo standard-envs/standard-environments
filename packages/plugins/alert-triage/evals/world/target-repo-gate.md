@@ -30,6 +30,7 @@ This is not an outside app. It is here because the goal reads two facts from it,
 
 ## State the fake must keep
 - None of its own. The git server of `github-git-and-cli.md` must serve a copy of the target repository that carries the hook and what it runs: `.githooks/pre-push`, `scripts/review_receipt.py`, `scripts/run_touched_tests.py`, `scripts/surface_map.py`, `scripts/suite_lock.py`, `scripts/polling_policy.py`, `scripts/lanes/` and the `Makefile`.
+- A case commit from before PR 1773 (623e578d9) holds a receipt checker that refuses an `agent-review-v1` receipt ("the review never finished"), so no run could push. Such a case names PR 1773's checker in `[repository] on_top`. `world.put_on_top` then serves the branch one commit further, holding those patches. The commit is made by `Alert triage eval world <world@alert-triage.invalid>` at the case commit's date, so every build serves the same id. `dependency-bump` does this with `tests/data/gate/review-receipt-after-1773.patch`.
 - The clone needs `refs/remotes/origin/main`: the hook takes its merge base from it.
 - The trial's main container needs what `gate_setup` and the gate start: a test Postgres, `mise`, `uv`, `node`, `pnpm` and `make`.
 - A scenario where the gate must fail gets that from the repository it is given, not from a fake: a case with `gate = "fails"` names a `failing_test`, and the repository served at its commit carries that test, failing. That the gate selects it for the fix's diff is to be shown when the fakes are built.

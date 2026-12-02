@@ -14,7 +14,7 @@ from urllib.parse import parse_qs
 import jwt
 from exchange import Access, Answer, Call, Log, path_number, stamp
 from fake_github_gh import SCOPES, Gh, Git, new_pull
-from fake_github_rounds import INVALID, WRITES, Rounds
+from fake_github_rounds import INVALID, WRITES, Reviewer, Rounds
 
 # Review (headless, 2026-11-14), not changed: this is no cap of ours. It is GitHub's rule for an
 # assertion ("The time must be no more than 10 minutes into the future", its JWT page), the one
@@ -49,9 +49,11 @@ class GithubRest:
         users: Mapping[str, Mapping[str, Any]],
         clock: Callable[[], float] = time.time,
         git: Git | None = None,
+        reviews: bool = False,
     ) -> None:
         """Hold the App's public key, each installation's repositories and each sign-in's account.
-        With `git`, the git server's reads, it also answers what the `gh` command asks."""
+        With `git`, the git server's reads, it also answers what the `gh` command asks, and with `reviews` Codex
+        reviews each pushed head."""
         self._log = log
         self._app_id = app_id
         self._public_key = public_key
@@ -70,7 +72,8 @@ class GithubRest:
         repos = sorted({repo for held in self._installations.values() for repo in held})
         self._git = git
         self._rounds = Rounds(self._pulls, self._users, clock)
-        self._gh = Gh(self._pulls, self._users, repos, git, clock, self._rounds) if git else None
+        reviewer = Reviewer(self._pulls, clock, self._comment) if reviews else None
+        self._gh = Gh(self._pulls, self._users, repos, git, clock, self._rounds, reviewer) if git else None
 
     def open_pull(
         self,
@@ -102,10 +105,15 @@ class GithubRest:
         with self._lock:
             if (repo, number) not in self._pulls:
                 raise ValueError(f"{repo} has no pull request {number}")
-            self._comments += 1
-            now = self._clock()
-            row = {"id": self._comments, "author": author, "body": body, "created": stamp(now), "at": now}
-            self._pulls[(repo, number)]["comments"].append(row)
+            self._comment((repo, number), author, body, self._clock())
+
+    def _comment(self, pull: tuple[str, int], author: str, body: str, at: float) -> dict[str, Any]:
+        """Add a comment made at `at` to a pull request's conversation and return its row. The caller holds the
+        lock: `add_comment` takes it, and so does every refresh, which is where the reviewer posts."""
+        self._comments += 1
+        row = {"id": self._comments, "author": author, "body": body, "created": stamp(at), "at": at}
+        self._pulls[pull]["comments"].append(row)
+        return row
 
     def add_thread(
         self,

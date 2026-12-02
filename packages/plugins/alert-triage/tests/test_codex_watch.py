@@ -80,9 +80,9 @@ def test_a_summary_someone_else_posted_does_not_end_the_round(tmp_path: Path) ->
         watch(env)
 
 
-def jq_gh(tmp_path: Path, comments: list[dict]) -> dict[str, str]:
-    """PATH with a `gh` that answers the head and commit reads, and runs the watcher's own
-    `--jq` over *comments* with the real `jq`, so its comment predicates are what is tested."""
+def jq_gh(tmp_path: Path, comments: list[dict], head: str = HEAD) -> dict[str, str]:
+    """PATH with a `gh` that answers the head read (`head`, open) and the commit read, and runs the watcher's
+    own `--jq` over *comments* with the real `jq`, so its comment predicates are what is tested."""
     import json
     import sys
 
@@ -96,7 +96,7 @@ def jq_gh(tmp_path: Path, comments: list[dict]) -> dict[str, str]:
         "import subprocess, sys\n"
         "args = sys.argv[1:]\n"
         "fields = args[args.index('--json') + 1]\n"
-        f"if fields == 'headRefOid,state': print('{HEAD} OPEN')\n"
+        f"if fields == 'headRefOid,state': print('{head} OPEN')\n"
         "elif fields == 'commits': print('2026-11-11T10:00:00Z')\n"
         "else:\n"
         "    expr = args[args.index('--jq') + 1]\n"
@@ -124,3 +124,28 @@ def test_each_codex_quota_notice_ends_the_round(tmp_path: Path, notice: str) -> 
     done = watch(jq_gh(tmp_path, comments))
 
     assert done.stdout.strip() == "CODEX_QUOTA head=abcdef1 at=2026-11-11T11:00:00Z"
+
+
+@pytest.mark.parametrize("name", ["running", "half", "done"])
+def test_codex_s_recorded_cards_end_the_round_only_once_both_reviews_finished(tmp_path: Path, name: str) -> None:
+    """On cards Codex wrote on pull request 3210 (`tests/data/gh/codex-summary.json`), only the finished one ends
+    the round; a running one sends the watcher to `sleep`, whose stand-in here ends it at once."""
+    import json
+
+    card = json.loads((Path(__file__).parent / "data" / "gh" / "codex-summary.json").read_text())["cards"][name]
+    comment = {
+        "author": {"login": "chatgpt-codex-connector"},
+        "createdAt": "2026-12-02T07:43:54Z",
+        "body": card["body"],
+    }
+    env = jq_gh(tmp_path, [comment], head=card["head"])
+    sleep = tmp_path / "bin" / "sleep"
+    sleep.write_text('#!/bin/sh\necho slept >&2\nkill -TERM "$PPID"\n')
+    sleep.chmod(0o755)
+
+    done = watch(env)
+
+    if name == "done":
+        assert done.stdout.splitlines()[0] == "CODEX_DONE head=3d19822" and len(done.stdout.splitlines()) == 3
+    else:
+        assert (done.stdout, done.stderr.strip()) == ("", "slept")

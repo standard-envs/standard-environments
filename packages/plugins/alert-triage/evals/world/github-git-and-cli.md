@@ -49,7 +49,7 @@ Local git the plugin runs (no network, but they need the clone's refs): `git wor
 - Every patch is made with `--text`, so a file git calls binary is in it as its bytes. Git's output is read as UTF-8 with any other byte shown as U+FFFD, so a file name that is not UTF-8 is taken and the state still reads. A commit stays there after a later push undoes its change or its branch is deleted, so a verifier sees what was ever pushed. A refused push brings none.
 
 ## Recorded bodies we hold
-None for `git` or `gh`. `tests/test_codex_watch.py:15-19,83-107` holds hand-written summary and comment bodies (the `DONE` table, a `comments` array with `author.login`, `createdAt`, `body`). `tests/data/github/*` are REST bodies, see `github-rest.md`.
+None for `git`; for `gh`, the recordings under "What `gh` sends" below and Codex's summary card from pull request 3210 (`tests/data/gh/codex-summary.json`). `tests/test_codex_watch.py:15-19,83-107` holds hand-written summary and comment bodies (the `DONE` table, a `comments` array with `author.login`, `createdAt`, `body`). `tests/data/github/*` are REST bodies, see `github-rest.md`.
 
 ## What the git fake decides for itself
 `generator/world/fake_github_git.py` answers the git rows above; `fake_github_gh.py` answers the plugin's own `gh` rows (next section).
@@ -76,7 +76,7 @@ Recorded on 2026-11-14 with `GH_DEBUG=api` and gh against github.com; the reques
 - A commit's author is a signed-in account only when its email is that account's `<id>+<login>@users.noreply.github.com`.
 - An open pull request's head commit and commits are copied from git when it is opened and again on every GraphQL call, so they outlive a deleted branch. A push followed by a delete with no call in between leaves the copy from before that push. The fake learns of a push only at the next call: a head that grew and was merged in between is listed whole, but one rewritten and then merged between two calls is listed as the old commits plus the new. Deleting a head branch does not close its pull request here.
 - `first:` on a list is not applied: a world holds a handful of rows, all are returned and `hasNextPage` is false.
-- A comment is added by the world (`add_comment`). The review kit's thread reads, reply and resolve are answered (`github-review-rounds.md`, "What the fake answers"); `gh pr comment` and the kit's snapshot calls have no fake yet.
+- A comment is added by the world (`add_comment`), and in a case whose Codex finishes the world's Codex posts and rewrites its summary card on each refresh (`github-review-rounds.md`, "Codex's summary card"); a rewritten comment's `includesCreatedEdit` is true. The review kit's thread reads, reply and resolve are answered (`github-review-rounds.md`, "What the fake answers"); `gh pr comment` and the kit's snapshot calls have no fake yet.
 - Real `gh` has not been run against the fake: it speaks HTTPS to its host only, so that waits for the server that puts the fakes on their hosts.
 
 ## Not known yet
@@ -84,6 +84,6 @@ Recorded on 2026-11-14 with `GH_DEBUG=api` and gh against github.com; the reques
 - Whether the installed copy of the kit that `github-review-rounds.md` was read from equals the pinned commit.
 - Whether the executor session runs other `gh` or git commands. It is a Claude Code session on Sonnet and picks its own.
 - Whether the tools the gate starts reach the network. The hook script and `scripts/review_receipt.py` make no request (`target-repo-gate.md`).
-- The real Codex summary and quota-notice wording beyond the test fixtures and the markers in the script.
+- The real quota-notice wording beyond the test fixtures and the marker in the script. The summary's wording is recorded (`tests/data/gh/codex-summary.json`).
 - The user name git sends through `gh auth git-credential`.
 - Whether branch protection or required checks would refuse a push or a PR to `main`.

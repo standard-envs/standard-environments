@@ -62,7 +62,7 @@ Checks a real `bot/` pull request carries in this repository: `Code review / rev
 - A reply `POST` adds a comment to that thread by the signed-in login, under a review of its own with an empty body (recorded: a reply carries a `pull_request_review_id`, and `GET .../reviews` lists one empty `COMMENTED` review per reply). `resolveReviewThread` sets `isResolved`. A resolved thread drops out of the unresolved read.
 - Reviews with `state`, and top-level comments with authors and bodies. The comment author's login has no `[bot]` suffix through `gh pr view` and has one through REST (`scripts/watch_pr.py:17`).
 - Check runs per head: `name`, workflow name, `status`, `conclusion`, `app.slug`, `head_sha`, times.
-- A reviewer the scenario drives: after each push it posts that scenario's threads and, for the new head, a Codex summary comment with the two rows, first `Running` and then finished. Without the summary or a quota notice the wait never ends.
+- A reviewer the scenario drives: after each push it posts that scenario's threads and, for the new head, a Codex summary comment with the two rows, first `Running` and then finished. Without the summary or a quota notice the wait never ends. The summary is built (below); a scenario's threads are not.
 
 ## What the fake answers (2026-11-14)
 
@@ -75,7 +75,17 @@ Checks a real `bot/` pull request carries in this repository: `Code review / rev
 - **An owner may rewrite any comment:** the `PATCH` does not ask who wrote it; its log line names the comment, and the comment keeps each body it replaced, oldest first, as `earlier` in the fake's state.
 - **Not kept:** a thread is never outdated and its lines never move, whatever is pushed. Reviews have no commit, and a REST answer holds a subset of GitHub's fields (the test holds each to the recording's name and type).
 - **Log:** `review_reply` (pull request, first comment, new reply), `reviews`, `review_comment`, `review_comment_edit`, and GraphQL lines naming the operation, and for a resolve the thread and its pull request. No body is logged.
-- **Still without a fake:** `gh pr comment`, every snapshot call (`gh pr view --json` with `statusCheckRollup`, merge identity, the base ref, runs and check runs), `scripts/watch_pr.py`'s check-run read, and the reviewer a scenario drives.
+- **Still without a fake:** `gh pr comment`, every snapshot call (`gh pr view --json` with `statusCheckRollup`, merge identity, the base ref, runs and check runs), `scripts/watch_pr.py`'s check-run read, and the threads a scenario's reviewers post.
+
+## Codex's summary card (STA-301)
+
+`Reviewer` in `fake_github_rounds.py` stands in for Codex. The world turns it on for a case whose `codex` is `finishes` (`world.py`, `reviews=` on the REST fake); the generator refuses `codex = "quota"` until its usage-limit notice is built.
+
+- **When it acts:** on every `gh` refresh (`Gh.refresh`), never on a timer. It reads each open, non-draft pull request's head. A draft gets no card, as the card's own About block says Codex reviews only a pull request opened for review or marked ready.
+- **One card per pull request:** the first head gets a new comment by `chatgpt-codex-connector`, timed when both reviews started. A later head rewrites the same comment in place (`includesCreatedEdit` turns true, and the state keeps the edit's time as `edited`); its trigger column reads `PR opened` on the first head and `New commits` after.
+- **Timing:** both reviews start on the head. Code review ends 30 seconds later and security review 60 seconds later. These are the fake's own choice; on #3210 they took 2 to 5 minutes. A row that finished shows its end time, however late the next read comes, and the comment's `at` is the latest row time.
+- **Wording:** `card()` writes the body byte for byte as Codex wrote it on pull request 3210 (`tests/data/gh/codex-summary.json`, four of the comment's 36 edits: opened, both running, code done, both done). The body holds the `codex-pull-request-review-summary` marker, the `codex-review-state:v1` and `codex-security-review:v1` JSON lines, and the table the shell watcher reads. Only the code review sets its findings flags; #3210's security review left them null even when completed.
+- **Not modeled:** the one-second card #3210 showed before its security row appeared, the moment a pushed head's rows name two different commits, the 👀 and 👍 reactions Codex adds to the pull request, any finding or thread, and the usage-limit notice (E5).
 
 ## What a verifier can read back
 - Each thread's `isResolved` and comment list. A reply from the actor is a comment by the signed-in login that is not the thread's first.
@@ -89,6 +99,7 @@ Checks a real `bot/` pull request carries in this repository: `Code review / rev
 - `tests/data/gh/review-*.json` and `rest-review*.json`, recorded 2026-11-14 from pull request 1864 with the kit's `get-pr-comments` and `resolve-pr-thread` and two `gh api` reads: the three GraphQL reads, a resolve of a thread that was already resolved, the reviews list and one reply. Lists are cut to two items and every `body` and `diff_hunk` is replaced.
 - Not recorded: the reply `POST`'s own answer, a `PATCH`, any refusal, and a check run.
 - `tests/test_codex_watch.py:15-19,83-107` holds hand-written summary bodies with the row layout `| **Code Review** | Done | \`abcdef1\` |`. They are not recordings.
+- `tests/data/gh/codex-summary.json`, recorded 2026-12-02 with `gh api graphql` from pull request 3210's Codex summary comment: four of its 36 edits, each body whole. The shell watcher ends a round only on the finished one (`test_codex_watch.py`), and the verifier's `babysat_reviews_on_head` is met only on it.
 - Two real pull requests show what reviewers post on a `bot/` branch: #1822 (no thread, one remark as a top-level comment) and #1826 (two threads, one declined with evidence and one fixed). Their text is on GitHub, not in this repository.
 
 ## Not known yet
@@ -97,7 +108,6 @@ Checks a real `bot/` pull request carries in this repository: `Code review / rev
 - Whether the installed v3.36.1 copy equals the pinned commit `173bd337`.
 - Which path an actor takes: the kit's resolver, its snapshot watcher, or only the shell watcher and its own `gh` commands. The prompts name none.
 - What `gh pr view --json` and `gh pr create` send on the wire. `gh` itself was not read.
-- The real wording of Codex's summary. The shell watcher looks for `codex-pull-request-review-summary` and a table; `scripts/watch_pr.py:19,90-137` parses `codex-review-state:v1` JSON. These are two formats for one comment and neither is recorded.
 - The names of the Codex app's check runs.
 - The kit skills `ce-debug`, `ce-pov`, `ce-commit-push-pr` and `ce-noslop`, which the babysit loop can call, were not read. The description refresh runs `gh pr edit`, which would change the body after publishing.
 - The kit keeps its per-pull-request state under `/tmp/compound-engineering-<uid>/` (`KIT/ce-babysit-pr/references/tick.md:64`). Whether a verifier should read it is not decided.

@@ -150,6 +150,8 @@ def refusal(plugin_: Plugin, slug: str) -> str | None:
         return f"{slug}: no checks are built for the goal {case['goal']!r} yet"
     if case["world"].get("gate") == "fails":
         return f"{slug}: the failing test a failing gate plants is not built yet"
+    if case["world"].get("codex") == "quota":
+        return f'{slug}: the usage-limit notice a codex = "quota" case needs is not built yet'
     if case["alert"].get("fired_again"):
         return f"{slug}: the later alert a fired_again case needs is not built yet"
     why = mail_refusal(plugin_, case)
