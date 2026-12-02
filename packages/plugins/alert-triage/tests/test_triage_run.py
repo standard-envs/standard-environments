@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import json
 import shutil
 import subprocess
+import sys
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -250,6 +252,26 @@ def test_the_fixers_instructions_name_the_kit_and_the_codex_clock(run_for):
     prompt = run.seen["system_prompt"]
     assert f"{triage_run.CODEX_WATCHER} davidbzyk/ge-smoke-target <number>" in prompt
     assert str(triage_run.KIT) in prompt and triage_run.CODEX_WATCHER.is_file()
+
+
+def test_the_kit_is_beside_the_skill_unless_the_environment_names_it():
+    """Production's skills folder is two levels above the graph; under Harbor, which has none,
+    `GE_KIT_DIR` names the kit's folder."""
+    harbor_project = Path("/installed-agent/langgraph-project")
+    assert triage_run.kit_dir(GRAPH, {}) == GRAPH.parents[1]
+    assert triage_run.kit_dir(harbor_project, {"GE_KIT_DIR": "/opt/kit"}) == Path("/opt/kit")
+    assert triage_run.kit_dir(harbor_project, {"GE_KIT_DIR": ""}) == harbor_project.parents[1]
+
+
+def test_a_graph_loaded_with_the_kit_variable_set_binds_its_kit_to_it(monkeypatch):
+    """`KIT` is bound from `os.environ` at import, so a copy loaded with `GE_KIT_DIR` set takes that folder."""
+    monkeypatch.setenv("GE_KIT_DIR", "/opt/kit")
+    spec = importlib.util.spec_from_file_location("alert_triage._triage_run_kit", triage_run.__file__)
+    assert spec is not None and spec.loader is not None
+    fresh = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, fresh)
+    spec.loader.exec_module(fresh)
+    assert Path("/opt/kit") == fresh.KIT
 
 
 def test_a_fixer_that_stopped_without_publishing_still_has_its_change_published(run_for):

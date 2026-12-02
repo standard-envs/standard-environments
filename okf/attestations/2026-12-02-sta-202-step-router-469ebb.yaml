@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-202-step-router"
+  at: "2026-12-02T04:41:09.327080Z"
+  kind: reread
+  status: pass
+  method: "Read the note's eval section against triage_run.py (kit_dir, KIT), step_router.py and langgraph_project.py; added both ge-core files to covers and sources and the KIT/GE_KIT_DIR sentence. Not re-read: the sandbox and job sections, which this diff does not touch."
+  details: "Names kit_dir and GE_KIT_DIR for graphs staged outside the skills folder; covers the router and the LangGraph staging helper."

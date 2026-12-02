@@ -17,6 +17,8 @@ sources:
   - resource: "packages/plugins/alert-triage/src/step/git.py"
   - resource: "packages/plugins/alert-triage/src/step/slack.py"
   - resource: "packages/plugins/alert-triage/src/graph/alert_triage/triage_run.py"
+  - resource: "packages/ge-core/src/ge_core/harbor/step_router.py"
+  - resource: "packages/ge-core/src/ge_core/harbor/langgraph_project.py"
   - resource: "packages/plugins/alert-triage/src/graph/policy/complexity.toml"
   - resource: "infra/control-plane/dev/alert_triage.tf"
   - resource: "images/plugin-run/Dockerfile"
@@ -33,6 +35,8 @@ covers:
   - "packages/plugins/alert-triage/src/graph/policy/complexity.toml"
   - "packages/plugins/alert-triage/src/graph/targets/*.toml"
   - "packages/plugins/alert-triage/src/config/settings.toml"
+  - "packages/ge-core/src/ge_core/harbor/step_router.py"
+  - "packages/ge-core/src/ge_core/harbor/langgraph_project.py"
   - "infra/control-plane/dev/alert_triage.tf"
   - "images/plugin-run/Dockerfile"
 ---
@@ -60,7 +64,7 @@ The drawing's source is [`alert-triage.excalidraw`](../diagrams/alert-triage.exc
 
 A clone in `before` uses a token minted moments earlier, and GitHub once answered such a clone "Repository not found" while runs either side cloned (2026-11-09). So `step/git.py` tries a command that gets that answer again after 2 and then 5 seconds; any other git error, or a third not-found, fails the step as before.
 
-The graph is the `src/graph` include folder (`langgraph.json` names `make_graph`), so the `langgraph` harness is offered for `triage` only. `executor` allows `claude-code` only. The library under `src/graph/alert_triage/` uses relative imports so the same files load in the sandbox and, through `ge_core.plugin_trigger.load_plugin_function`, in the job.
+The graph is the `src/graph` include folder (`langgraph.json` names `make_graph`), so the `langgraph` harness is offered for `triage` only. `executor` allows `claude-code` only. The library under `src/graph/alert_triage/` uses relative imports so the same files load in the sandbox and, through `ge_core.plugin_trigger.load_plugin_function`, in the job. `KIT`, the pinned kit's folder, is the role's skills folder two levels above the graph (`kit_dir` in `triage_run.py`). Harbor's LangGraph agent stages the graph at `/installed-agent/langgraph-project`, where those two levels are `/`, so `GE_KIT_DIR` names the folder there (2026-12-02, STA-202). A multi-step Harbor trial whose agent is `ge_core.harbor.step_router.StepRouterAgent` runs both steps through it: it builds one child per step (a child with no `model_name` takes the router's), reads the step name each `setup.sh` writes to `/workspace/.ge-step`, and scopes each child's `env` (such as `GE_KIT_DIR`) over its own `setup` and `run`. No eval config selects it yet; the generator's executor step does that in a later change. `ge_core.harbor.langgraph_project.stage_project` copies the graph with the `ge_core` files it reads and returns the `langgraph-runner` pins as `dependency_overrides`, so Harbor's LangGraph agent loads it with no staging script. The router sets no setup timeout: installing both children took 51.8 s and 53.2 s in two Docker trials on 2026-12-02 (STA-202), against Harbor's 360 s default.
 
 ## Who holds what
 
