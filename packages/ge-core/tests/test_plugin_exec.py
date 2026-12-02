@@ -3139,3 +3139,177 @@ async def test_a_run_cancelled_while_its_agent_works_stops_the_agent(
     with pytest.raises(asyncio.CancelledError):
         await task
     assert started.exists() and len(stopped) == 1
+
+
+class _CreateOnlyBucket(LocalNamedObjectStore):
+    """A store matching `roles/storage.objectCreator`: refuses any overwrite."""
+
+    async def write(self, name: str, data: bytes) -> None:
+        """Create *name*, failing if an object already exists there."""
+        if await self.exists(name):
+            raise PermissionError(f"cannot overwrite {name}")
+        await super().write(name, data)
+
+
+async def test_live_relay_streams_role_output_while_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Role stdout and stderr reach the live relay masked before the process exits,
+    using create-only writes under `plugin_live_prefix`."""
+    from ge_core.live import vm
+    from ge_core.live_relay import LiveRelayReader, plugin_live_prefix
+
+    monkeypatch.setattr(vm, "_EVENT_BATCH_SECONDS", 0.05)
+    api_key = "sk-live-secret-9999"
+    release = tmp_path / "release"
+    store = _CreateOnlyBucket(tmp_path / "bucket")
+    storage = LocalFileStorage(tmp_path / "cas")
+    found, skill = await _staged(storage)
+    first_event = json.dumps(
+        {
+            "type": "item.completed",
+            "item": {
+                "id": "i1",
+                "type": "agent_message",
+                "text": f"mid-run with {api_key}",
+            },
+        }
+    )
+    script = (
+        f"print({first_event!r}, flush=True)\n"
+        f"print('err mid-run {api_key}', file=sys.stderr, flush=True)\n"
+        "import time\n"
+        f"while not Path({str(release)!r}).exists():\n"
+        "    time.sleep(0.05)\n"
+    )
+    binary, _ = _fake_codex(tmp_path, then=script)
+    launcher = _fake_sandbox(tmp_path)
+    order = _order(skill, CredentialKind.API_KEY).model_copy(
+        update={"gateway_base_url": "https://gateway.example"}
+    )
+    task = asyncio.create_task(
+        run_plugin(
+            order,
+            found=found,
+            storage=storage,
+            secret=api_key,
+            work=tmp_path / "work",
+            binary=binary,
+            launcher=launcher,
+            traces=store,
+        )
+    )
+    reader = LiveRelayReader(store, prefix=plugin_live_prefix(order.analysis_id))
+    steps: list[dict] = []
+    err_steps: list[dict] = []
+    try:
+        for _ in range(100):
+            steps, _ = await reader.steps("default", after_sequence=0, after_step=0)
+            err_steps, _ = await reader.steps(
+                "default-stderr", after_sequence=0, after_step=0
+            )
+            if steps and err_steps:
+                break
+            await asyncio.sleep(0.05)
+        assert not task.done(), "live output must arrive before the role exits"
+        assert steps and any("mid-run with" in s["message"] for s in steps)
+        assert all(api_key not in json.dumps(s) for s in steps)
+        assert err_steps and any("err mid-run" in s["message"] for s in err_steps)
+        assert all(api_key not in json.dumps(s) for s in err_steps)
+    finally:
+        release.touch()
+        await task
+
+
+async def test_a_timed_out_role_keeps_its_live_relay_lines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A role killed at its timeout leaves the lines it printed in the live relay."""
+    from dataclasses import replace
+
+    from ge_core.live import vm
+    from ge_core.live_relay import LiveRelayReader, plugin_live_prefix
+
+    monkeypatch.setattr(vm, "_EVENT_BATCH_SECONDS", 0.05)
+    store = _CreateOnlyBucket(tmp_path / "bucket")
+    storage = LocalFileStorage(tmp_path / "cas")
+    found, skill = await _staged(storage)
+    short_found = replace(
+        found, manifest=found.manifest.model_copy(update={"agent_timeout_sec": 1})
+    )
+    object.__setattr__(short_found.manifest, "agent_timeout_sec", 0.4)
+    line = json.dumps(
+        {
+            "type": "item.completed",
+            "item": {"id": "i1", "type": "agent_message", "text": "before kill"},
+        }
+    )
+    binary, _ = _fake_codex(
+        tmp_path,
+        then=f"print({line!r}, flush=True)\nimport time; time.sleep(30)\n",
+    )
+    launcher = _fake_sandbox(tmp_path)
+    order = _order(skill, CredentialKind.SIGNIN)
+    result = await run_plugin(
+        order,
+        found=short_found,
+        storage=storage,
+        secret=SIGNED_IN,
+        work=tmp_path / "work",
+        binary=binary,
+        launcher=launcher,
+        traces=store,
+    )
+    assert result.exit_code == -1
+    reader = LiveRelayReader(store, prefix=plugin_live_prefix(order.analysis_id))
+    steps, _ = await reader.steps("default", after_sequence=0, after_step=0)
+    assert any("before kill" in s["message"] for s in steps)
+
+
+async def test_role_manifest_traces_join_kept_traces_masked(tmp_path: Path) -> None:
+    """Extra globs on `[[roles]] traces` are uploaded masked beside CLI traces."""
+    from dataclasses import replace
+
+    from ge_core.run_plugins import RoleSpec
+
+    api_key = "sk-role-trace-9999"
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    storage = LocalFileStorage(tmp_path / "cas")
+    found, skill = await _staged(storage)
+    role_manifest = found.manifest.model_copy(
+        update={
+            "roles": (
+                RoleSpec(
+                    name="default",
+                    traces=(".alert-triage/push.log", "repo/.review/*.json"),
+                ),
+            )
+        }
+    )
+    found_with_traces = replace(found, manifest=role_manifest)
+    script = (
+        "(home / '.alert-triage').mkdir()\n"
+        f"(home / '.alert-triage/push.log').write_text('gate failed {api_key}\\n')\n"
+        "(home / 'repo/.review').mkdir(parents=True)\n"
+        "(home / 'repo/.review/abc123.json').write_text('{\"status\":\"complete\"}')\n"
+    )
+    binary, _ = _fake_codex(tmp_path, then=script)
+    launcher = _fake_sandbox(tmp_path)
+    order = _order(skill, CredentialKind.API_KEY).model_copy(
+        update={"gateway_base_url": "https://gateway.example"}
+    )
+    result = await run_plugin(
+        order,
+        found=found_with_traces,
+        storage=storage,
+        secret=api_key,
+        work=tmp_path / "work",
+        binary=binary,
+        launcher=launcher,
+        traces=store,
+    )
+    assert result.exit_code == 0
+    kept = _kept(tmp_path / "bucket")
+    assert "home/.alert-triage/push.log" in kept
+    assert api_key not in kept["home/.alert-triage/push.log"]
+    assert kept["home/repo/.review/abc123.json"] == '{"status":"complete"}'

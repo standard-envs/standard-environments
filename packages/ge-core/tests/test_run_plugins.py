@@ -627,3 +627,45 @@ def test_the_shipped_review_cards_are_external(name: str) -> None:
     assert found.manifest.external
     (role,) = found.manifest.roles
     assert role.harnesses == ("codex", "claude-code", "antigravity-cli")
+
+
+def test_role_traces_accepts_relative_globs_and_refuses_unsafe_or_serving(
+    tmp_path: Path,
+) -> None:
+    """Roles may declare extra HOME trace globs; unsafe paths or `serves` fail."""
+    _write_plugin(
+        tmp_path,
+        "good",
+        extra=(
+            '[[roles]]\nname = "first"\n'
+            'traces = [".work/push.log", "repo/.review/*.json"]\n'
+        ),
+    )
+    assert plugin("good", tmp_path).manifest.roles[0].traces == (
+        ".work/push.log",
+        "repo/.review/*.json",
+    )
+
+    for bad in ("/etc/passwd", "../outside.log", "."):
+        folder = tmp_path / f"bad-{abs(hash(bad))}"
+        folder.mkdir()
+        _write_plugin(
+            folder,
+            "bad",
+            extra=f'[[roles]]\nname = "first"\ntraces = [{bad!r}]\n',
+        )
+        with pytest.raises(PluginManifestError, match="trace"):
+            load_plugins(folder)
+
+    serving = tmp_path / "serving"
+    serving.mkdir()
+    _write_plugin(
+        serving,
+        "serving",
+        extra=(
+            '[[roles]]\nname = "first"\n'
+            '[[roles]]\nname = "helper"\nserves = "first"\ntraces = ["a.log"]\n'
+        ),
+    )
+    with pytest.raises(PluginManifestError, match="serves a role"):
+        load_plugins(serving)

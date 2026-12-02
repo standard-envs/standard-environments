@@ -28,6 +28,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from ge_core import native_trace
 from ge_core.adapters.batch_plugin_jobs import SANDBOX_IMAGE_ENV
 from ge_core.agy_usage import agy_counters, agy_usage
 from ge_core.bundle import MAX_BUNDLE_ENTRIES, skill_reference_parts
@@ -36,13 +37,19 @@ from ge_core.claude_result import claude_result_text
 from ge_core.claude_usage import claude_usage
 from ge_core.cli_listing import listing_row, rotated_signin
 from ge_core.file_scrub import READ_BYTES, scrubbed_run_file
+from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     LayerEntry,
     decode_layer_manifest,
     encode_layer_manifest,
 )
-from ge_core.native_projection_registry import incremental_projector_for
+from ge_core.live.vm import VmLivePublication
+from ge_core.live_relay import plugin_live_prefix
+from ge_core.native_projection_registry import (
+    agent_log_name,
+    incremental_projector_for,
+)
 from ge_core.native_trace import event_lines
 from ge_core.native_trace import mask_text as _masked
 from ge_core.pinned_clis import (
@@ -1664,6 +1671,63 @@ def install_session_kit(
         shutil.copyfile(found.folder / spec.claude_settings, settings)
 
 
+def _open_private(path: Path) -> IO[bytes]:
+    """Open *path* for writing with mode 0600, so live tailers always accept it."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    return os.fdopen(fd, "wb")
+
+
+def _prepare_role_live(
+    work: Path, *, role: str, agent: str, model: str
+) -> tuple[Path, Path, Path]:
+    """Create a 0700 live-relay tree holding `<role>` stdout and `<role>-stderr`."""
+    live_root = Path(tempfile.mkdtemp(prefix="ge-plugin-live-", dir=work))
+    live_stdout = _prepare_live_channel(live_root, role, agent, model)
+    live_stderr = _prepare_live_channel(live_root, f"{role}-stderr", "stderr", model)
+    return live_root, live_stdout, live_stderr
+
+
+def _prepare_live_channel(root: Path, channel: str, agent: str, model: str) -> Path:
+    """Create one live-relay dir and its 0600 `config.json`; return its log path."""
+    trial = root / channel
+    (trial / "agent").mkdir(mode=0o700, parents=True)
+    config = json.dumps({"agent": {"name": agent, "model_name": model}}).encode()
+    with _open_private(trial / "config.json") as stream:
+        stream.write(config)
+    return trial / "agent" / agent_log_name(agent)
+
+
+#: One-shot pipe drain deadline after a role process exits (guards leaked FDs).
+_PIPE_DRAIN_SECONDS = 5.0
+
+
+async def _pump_stream(
+    stream: asyncio.StreamReader | None,
+    target: IO[bytes],
+    changed: asyncio.Event,
+) -> None:
+    """Copy *stream* into *target* as bytes arrive, waking live publication."""
+    if stream is None:
+        return
+    while chunk := await stream.read(65536):
+        target.write(chunk)
+        target.flush()
+        changed.set()
+
+
+async def _drain_pumps(pumps: Sequence[asyncio.Task[None]]) -> None:
+    """Wait briefly for pipe readers to finish after process exit, then cancel."""
+    if not pumps:
+        return
+    try:
+        await asyncio.wait_for(asyncio.gather(*pumps), timeout=_PIPE_DRAIN_SECONDS)
+    except (TimeoutError, asyncio.CancelledError):
+        for pump in pumps:
+            pump.cancel()
+        await asyncio.gather(*pumps, return_exceptions=True)
+        raise
+
+
 async def _run_role(
     job: _Job,
     role: _Role,
@@ -1676,6 +1740,7 @@ async def _run_role(
     prompt: str | None,
     on_rotation: Callable[[str], Awaitable[None]] | None,
     served: Sequence[Served] = (),
+    live: NamedObjectStore | None = None,
 ) -> _Exited:
     """Run one role's CLI once in a sandbox holding only its HOME (skill, inputs and the
     step's *files* installed), given *prompt* or the plugin's own instruction."""
@@ -1747,37 +1812,107 @@ async def _run_role(
         prompt=prompt, model=route.model, effort=route.effort, values=values
     )
     launch = sandboxed([*command, *argv], home=home, env=env, launcher=job.launcher)
+    # The values a prompt-injected agent could print, before any sign-in refresh.
+    pre_material = credential_material(secret, signin=signin is not None)
+    for one in served:
+        pre_material += credential_material(one.secret, signin=False)
     # The CLI's output stays outside the mounted HOME, out of the agent's reach.
     stdout_path, stderr_path = logs / "stdout.jsonl", logs / "stderr.txt"
-    with stdout_path.open("wb") as stdout, stderr_path.open("wb") as stderr:
-        process = await asyncio.create_subprocess_exec(
-            *launch, stdout=stdout, stderr=stderr
+    live_root: Path | None = None
+    publication: VmLivePublication | None = None
+    live_stop = asyncio.Event()
+    live_changed = asyncio.Event()
+    live_task: asyncio.Task[None] | None = None
+    if live is not None:
+        live_root, live_stdout, live_stderr = _prepare_role_live(
+            job.work,
+            role=route.role,
+            agent=run.harbor_agent or route.cli,
+            model=route.model,
         )
-        timed_out = False
-        try:
-            exit_code = await asyncio.wait_for(
-                process.wait(), found.manifest.agent_timeout_sec
-            )
-        except TimeoutError:
-            # Stopped, not returned: a refresh it made still goes back below.
-            # Review (PR 827), edge case: an agent outliving this kill writes only
-            # what it could before; rotated_signin judges the file, no report is
-            # read on this path, and the container exits once the result is out.
-            await _stop(process, launch)
-            exit_code, timed_out = -1, True
-        except asyncio.CancelledError:
-            await _stop(process, launch)
-            raise
+        publication = VmLivePublication(
+            live,
+            job_id=job.order.analysis_id,
+            phase="plugin",
+            output_dir=live_root,
+            harbor_log=None,
+            scrub=lambda text: native_trace.mask_text(text, pre_material),
+            poll_seconds=1.0,
+            prefix=plugin_live_prefix(job.order.analysis_id),
+            create_only=True,
+        )
+    else:
+        live_stdout, live_stderr = stdout_path, stderr_path
+    try:
+        with _open_private(live_stdout) as stdout, _open_private(live_stderr) as stderr:
+            pumps: list[asyncio.Task[None]] = []
+            if publication is not None:
+                live_task = asyncio.create_task(
+                    publication.run(live_stop, changed=live_changed)
+                )
+                process = await asyncio.create_subprocess_exec(
+                    *launch,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                pumps = [
+                    asyncio.create_task(
+                        _pump_stream(process.stdout, stdout, live_changed)
+                    ),
+                    asyncio.create_task(
+                        _pump_stream(process.stderr, stderr, live_changed)
+                    ),
+                ]
+            else:
+                process = await asyncio.create_subprocess_exec(
+                    *launch, stdout=stdout, stderr=stderr
+                )
+            timed_out = False
+            try:
+                exit_code = await asyncio.wait_for(
+                    process.wait(), found.manifest.agent_timeout_sec
+                )
+            except TimeoutError:
+                # Stopped, not returned: a refresh it made still goes back below.
+                # Review (PR 827), edge case: an agent outliving this kill writes only
+                # what it could before; rotated_signin judges the file, no report is
+                # read on this path, and the container exits once the result is out.
+                await _stop(process, launch)
+                exit_code, timed_out = -1, True
+            except asyncio.CancelledError:
+                await _stop(process, launch)
+                for pump in pumps:
+                    pump.cancel()
+                await asyncio.gather(*pumps, return_exceptions=True)
+                raise
+            try:
+                await _drain_pumps(pumps)
+            except TimeoutError:
+                logger.warning("role %s pipe drain timed out", route.role)
+    finally:
+        if publication is not None and live_task is not None:
+            live_stop.set()
+            try:
+                try:
+                    await asyncio.shield(live_task)
+                except asyncio.CancelledError:
+                    await live_task
+                    raise
+            finally:
+                await publication.finish()
+        if live_root is not None:
+            if live_stdout.exists():
+                live_stdout.replace(stdout_path)
+            if live_stderr.exists():
+                live_stderr.replace(stderr_path)
+            shutil.rmtree(live_root, ignore_errors=True)
     listing = listing_row(route.cli)
     rotated = (
         rotated_signin(listing, home, signin)
         if signin is not None and listing is not None
         else None
     )
-    # The values a prompt-injected agent could print, before and after a refresh.
-    material = credential_material(secret, signin=signin is not None)
-    for one in served:
-        material += credential_material(one.secret, signin=False)
+    material = pre_material
     if rotated is not None:
         material += credential_material(rotated, signin=True)
     if rotated is not None and on_rotation is not None:
@@ -2042,6 +2177,7 @@ async def run_plugin(
                         prompt=prompt,
                         on_rotation=on_rotation if index == 0 else None,
                         served=_served(routes, rows, specs, route.role, role_secret),
+                        live=traces if isinstance(traces, NamedObjectStore) else None,
                     )
                 except PlacementRefused as exc:
                     text = f"the plugin's before step failed: {exc}"
@@ -2141,11 +2277,13 @@ async def run_plugin(
                 if role.exited is None:
                     continue
                 try:
+                    role_spec = specs.get(role.route.role)
+                    extra_traces = role_spec.traces if role_spec is not None else ()
                     await store_traces(
                         order.analysis_id,
                         home=role.home,
                         logs=role.logs,
-                        globs=cast(PluginRun, role.row.run).traces,
+                        globs=(*cast(PluginRun, role.row.run).traces, *extra_traces),
                         material=role.exited.material,
                         store=traces,
                         conversions=role.conversions if role.exited.converted else None,

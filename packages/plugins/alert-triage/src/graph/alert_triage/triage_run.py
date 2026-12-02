@@ -17,7 +17,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from .advisories import OSVClient
 from .alert import alert_for, error_group_ref
-from .evidence import emit
+from .evidence import emit, emit_messages
 from .execute.finish import Outcome, publish, review
 from .execute.fixer import (
     build_fixer_agent,
@@ -78,6 +78,18 @@ def _window(event: dict[str, Any]) -> tuple[datetime, datetime] | None:
     return incident_window(datetime.fromisoformat(received)) if received else None
 
 
+async def _run_triage(agent: Any, payload: Mapping[str, Any], *, config: Mapping[str, Any]) -> list[Any]:
+    """Run the triage agent, printing each new message as it arrives; return every final message."""
+    messages: list[Any] = list(payload["messages"])
+    printed = len(messages)
+    async for state in agent.astream(payload, config=config, stream_mode="values"):
+        step_messages = state["messages"]
+        emit_messages("triage", step_messages[printed:])
+        printed = len(step_messages)
+        messages = list(step_messages)
+    return messages
+
+
 class TriageRun:
     """The graph the runner invokes: triage, then the fixer for L1 and L2, then the executor's prompt."""
 
@@ -125,11 +137,10 @@ class TriageRun:
                     on_grade=grades.append,
                 )
                 limits = {**(config or {}), "recursion_limit": 200}
-                state = await agent.ainvoke(triage_input(alert.text, AGENT_DIR), config=limits)
+                messages = await _run_triage(agent, triage_input(alert.text, AGENT_DIR), config=limits)
                 decision = await settle(read_decision(out), out, hub, target.repo, alert.ref, alert.text)
         finally:
             error_reports.close()
-        messages = list(state["messages"])
         chosen = route(decision, load_policy(AGENT_DIR / "policy" / "complexity.toml")) if decision else None
         report = out / TRIAGE
         emit("triage", report.read_text() if report.exists() else "")

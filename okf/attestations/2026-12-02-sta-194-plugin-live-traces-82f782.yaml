@@ -1,0 +1,77 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "gemini/sta-194-plugin-live-traces"
+  at: "2026-12-02T03:18:30.916973Z"
+  kind: reread
+  status: pass
+  method: "Read the edited paragraphs against live_relay.py, live/vm.py, run_plugins.py, plugin_exec.py, alert-triage/plugin.toml, and triage_run.py; verified with test_live_relay.py, test_live_vm.py, test_run_plugins.py, test_plugin_exec.py, test_plugin_manifest.py, test_triage_run.py, and test_triage_log_records_boundary.py. Untouched sections of these notes were not re-read."
+  details: "STA-194: documented plugin live relay under plugin-runs/<analysis_id>/live/ (create-only via VmLivePublication/LiveRelayPush and async pipe wakes), RoleSpec.traces globs (push.log and .review receipts), and triage_run astream step streaming."
+- note: "okf/architectures/run-submission.md"
+  by: "gemini/sta-194-plugin-live-traces"
+  at: "2026-12-02T03:18:30.916973Z"
+  kind: reread
+  status: pass
+  method: "Read the edited paragraphs against live_relay.py, live/vm.py, run_plugins.py, plugin_exec.py, alert-triage/plugin.toml, and triage_run.py; verified with test_live_relay.py, test_live_vm.py, test_run_plugins.py, test_plugin_exec.py, test_plugin_manifest.py, test_triage_run.py, and test_triage_log_records_boundary.py. Untouched sections of these notes were not re-read."
+  details: "STA-194: documented plugin live relay under plugin-runs/<analysis_id>/live/ (create-only via VmLivePublication/LiveRelayPush and async pipe wakes), RoleSpec.traces globs (push.log and .review receipts), and triage_run astream step streaming."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "gemini/sta-194-plugin-live-traces"
+  at: "2026-12-02T03:18:30.916973Z"
+  kind: reread
+  status: pass
+  method: "Read the edited paragraphs against live_relay.py, live/vm.py, run_plugins.py, plugin_exec.py, alert-triage/plugin.toml, and triage_run.py; verified with test_live_relay.py, test_live_vm.py, test_run_plugins.py, test_plugin_exec.py, test_plugin_manifest.py, test_triage_run.py, and test_triage_log_records_boundary.py. Untouched sections of these notes were not re-read."
+  details: "STA-194: documented plugin live relay under plugin-runs/<analysis_id>/live/ (create-only via VmLivePublication/LiveRelayPush and async pipe wakes), RoleSpec.traces globs (push.log and .review receipts), and triage_run astream step streaming."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "gemini/sta-194-plugin-live-traces"
+  at: "2026-12-02T03:18:30.916973Z"
+  kind: reread
+  status: pass
+  method: "Read the edited paragraphs against live_relay.py, live/vm.py, run_plugins.py, plugin_exec.py, alert-triage/plugin.toml, and triage_run.py; verified with test_live_relay.py, test_live_vm.py, test_run_plugins.py, test_plugin_exec.py, test_plugin_manifest.py, test_triage_run.py, and test_triage_log_records_boundary.py. Untouched sections of these notes were not re-read."
+  details: "STA-194: documented plugin live relay under plugin-runs/<analysis_id>/live/ (create-only via VmLivePublication/LiveRelayPush and async pipe wakes), RoleSpec.traces globs (push.log and .review receipts), and triage_run astream step streaming."
+- note: "okf/architectures/live-events.md"
+  by: "gemini/sta-194-plugin-live-traces"
+  at: "2026-12-02T03:18:30.916973Z"
+  kind: reread
+  status: pass
+  method: "Read the edited paragraphs against live_relay.py, live/vm.py, run_plugins.py, plugin_exec.py, alert-triage/plugin.toml, and triage_run.py; verified with test_live_relay.py, test_live_vm.py, test_run_plugins.py, test_plugin_exec.py, test_plugin_manifest.py, test_triage_run.py, and test_triage_log_records_boundary.py. Untouched sections of these notes were not re-read."
+  details: "STA-194: documented plugin live relay under plugin-runs/<analysis_id>/live/ (create-only via VmLivePublication/LiveRelayPush and async pipe wakes), RoleSpec.traces globs (push.log and .review receipts), and triage_run astream step streaming."
+- note: "okf/architectures/in-app-docs.md"
+  by: "gemini/sta-194-plugin-live-traces"
+  at: "2026-12-02T03:18:33.127262Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched bodies for plugin-runs/, plugin_exec, live_relay, VmLivePublication, RoleSpec, triage_run, and push.log; none of these downstream notes describe plugin live streaming, RoleSpec.traces, or triage_run streaming, and their Harbor/worker-loop/task-qa passages are unchanged by this diff. The notes were not otherwise re-read."
+  details: "STA-194 dependency-only check after updating run-submission.md and live-events.md."
+- note: "okf/architectures/campaigns.md"
+  by: "gemini/sta-194-plugin-live-traces"
+  at: "2026-12-02T03:18:33.127262Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched bodies for plugin-runs/, plugin_exec, live_relay, VmLivePublication, RoleSpec, triage_run, and push.log; none of these downstream notes describe plugin live streaming, RoleSpec.traces, or triage_run streaming, and their Harbor/worker-loop/task-qa passages are unchanged by this diff. The notes were not otherwise re-read."
+  details: "STA-194 dependency-only check after updating run-submission.md and live-events.md."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "gemini/sta-194-plugin-live-traces"
+  at: "2026-12-02T03:18:33.127262Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched bodies for plugin-runs/, plugin_exec, live_relay, VmLivePublication, RoleSpec, triage_run, and push.log; none of these downstream notes describe plugin live streaming, RoleSpec.traces, or triage_run streaming, and their Harbor/worker-loop/task-qa passages are unchanged by this diff. The notes were not otherwise re-read."
+  details: "STA-194 dependency-only check after updating run-submission.md and live-events.md."
+- note: "okf/architectures/task-qa.md"
+  by: "gemini/sta-194-plugin-live-traces"
+  at: "2026-12-02T03:18:33.127262Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched bodies for plugin-runs/, plugin_exec, live_relay, VmLivePublication, RoleSpec, triage_run, and push.log; none of these downstream notes describe plugin live streaming, RoleSpec.traces, or triage_run streaming, and their Harbor/worker-loop/task-qa passages are unchanged by this diff. The notes were not otherwise re-read."
+  details: "STA-194 dependency-only check after updating run-submission.md and live-events.md."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "gemini/sta-194-plugin-live-traces"
+  at: "2026-12-02T03:18:33.127262Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched bodies for plugin-runs/, plugin_exec, live_relay, VmLivePublication, RoleSpec, triage_run, and push.log; none of these downstream notes describe plugin live streaming, RoleSpec.traces, or triage_run streaming, and their Harbor/worker-loop/task-qa passages are unchanged by this diff. The notes were not otherwise re-read."
+  details: "STA-194 dependency-only check after updating run-submission.md and live-events.md."
+- note: "okf/runbooks/worker-loop.md"
+  by: "gemini/sta-194-plugin-live-traces"
+  at: "2026-12-02T03:18:33.127262Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched bodies for plugin-runs/, plugin_exec, live_relay, VmLivePublication, RoleSpec, triage_run, and push.log; none of these downstream notes describe plugin live streaming, RoleSpec.traces, or triage_run streaming, and their Harbor/worker-loop/task-qa passages are unchanged by this diff. The notes were not otherwise re-read."
+  details: "STA-194 dependency-only check after updating run-submission.md and live-events.md."

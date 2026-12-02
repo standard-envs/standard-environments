@@ -966,3 +966,48 @@ async def test_every_name_the_writer_produces_maps_to_one_subject(
         f"jobs/{JOB_ID}/agent/manifest.json",
     ):
         assert relay_notice(foreign) is None, foreign
+
+
+class _CreateOnlyStore(LocalNamedObjectStore):
+    """A store matching `roles/storage.objectCreator`: refuses any overwrite."""
+
+    async def write(self, name: str, data: bytes) -> None:
+        """Create *name*, failing if an object already exists there."""
+        if await self.exists(name):
+            raise PermissionError(f"objectCreator cannot overwrite {name}")
+        await super().write(name, data)
+
+
+async def test_create_only_plugin_prefix_streams_without_overwrites(
+    tmp_path: Path,
+) -> None:
+    """Plugin runs push append-only batches under `plugin_live_prefix` with no
+    overwrites, and `LiveRelayReader` discovers roles and reads steps back."""
+    from ge_core.live_relay import plugin_live_prefix
+
+    analysis_id = uuid4()
+    prefix = plugin_live_prefix(analysis_id)
+    assert prefix == f"plugin-runs/{analysis_id}/live/"
+
+    store = _CreateOnlyStore(tmp_path / "bucket")
+    source_out = tmp_path / "vm" / "live"
+    triage = _trial(source_out, "triage")
+    _publish_step(triage, 1, message="step 1")
+    push = LiveRelayPush(store, prefix=prefix, create_only=True)
+    assert await push.sync(source_out) == 2  # batch 1 + initial meta.json
+
+    _publish_step(triage, 2, message="step 2")
+    executor = _trial(source_out, "executor")
+    _publish_step(executor, 1, message="exec 1")
+    # Second sync writes new batches + executor meta without overwriting anything.
+    assert await push.sync(source_out) == 3
+
+    reader = LiveRelayReader(store, prefix=prefix)
+    assert await reader.trials() == ["executor", "triage"]
+    triage_steps, seq = await reader.steps("triage", after_sequence=0, after_step=0)
+    assert [s["step_id"] for s in triage_steps] == [1, 2] and seq == 2
+    exec_steps, exec_seq = await reader.steps(
+        "executor", after_sequence=0, after_step=0
+    )
+    assert [s["step_id"] for s in exec_steps] == [1] and exec_seq == 1
+    assert await reader.meta("triage") is not None

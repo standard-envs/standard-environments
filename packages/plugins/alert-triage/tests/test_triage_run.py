@@ -44,7 +44,7 @@ class Triage:
         self.decision, self.run_dir, self.input, self.on_grade = decision, run_dir, None, on_grade
         self.status, self.gap = status, gap
 
-    async def ainvoke(self, input_value, config=None):
+    async def astream(self, input_value, config=None, stream_mode=None):
         """Keep the input; write the decision and report when there is one, and report the grade status."""
         self.input = input_value
         if self.decision is not None:
@@ -53,7 +53,7 @@ class Triage:
         if self.status is not None:
             for iteration, result in enumerate(("needs_revision", self.status), start=1):
                 self.on_grade(grade(result, iteration, self.gap))
-        return {"messages": [HumanMessage("alert"), AIMessage("triaged")]}
+        yield {"messages": [HumanMessage("alert"), AIMessage("triaged")]}
 
 
 class Fixer:
@@ -334,3 +334,52 @@ def test_the_publish_command_quotes_a_title_with_shell_characters():
     line = next(line for line in prompt.splitlines() if "--title" in line)
     words = shlex.split(line.split("--title", 1)[1])
     assert words[0] == title
+
+
+def test_triage_streams_each_step_as_it_arrives_and_keeps_final_messages(tmp_path, repo, monkeypatch, capsys):
+    """Each triage tool call and answer prints masked as it arrives, and final messages stay unchanged."""
+    from langchain_core.messages import ToolMessage
+
+    seen_before_second: list[str] = []
+
+    class StreamingTriage:
+        """A triage agent yielding two steps so the test observes output mid-run."""
+
+        async def astream(self, input_value, config=None, stream_mode=None):
+            """Yield an AI tool call with a secret, record stdout, then yield the tool reply."""
+            assert stream_mode == "values"
+            first = [
+                HumanMessage("alert"),
+                AIMessage("calling", tool_calls=[{"name": "log_records", "args": {"token": READ_TOKEN}, "id": "c1"}]),
+            ]
+            yield {"messages": first}
+            seen_before_second.append(capsys.readouterr().out)
+            yield {"messages": [*first, ToolMessage("ok", tool_call_id="c1"), AIMessage("done")]}
+
+    run = Run(tmp_path, repo, monkeypatch, None, None, "")
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: StreamingTriage())
+    result = run.invoke()
+    after = capsys.readouterr().out
+    assert seen_before_second and "triage |" in seen_before_second[0] and "log_records" in seen_before_second[0]
+    assert READ_TOKEN not in seen_before_second[0]
+    assert "triage |" in after and "done" in after
+    assert [m.content for m in result["messages"]] == ["alert", "calling", "ok", "done"]
+
+
+def test_triage_stopped_mid_run_still_leaves_streamed_steps(tmp_path, repo, monkeypatch, capsys):
+    """A triage run that crashes or is cancelled mid-stream already printed its earlier steps."""
+
+    class FailingTriage:
+        """A triage agent that yields one step and then fails."""
+
+        async def astream(self, input_value, config=None, stream_mode=None):
+            """Emit one step, then raise before returning."""
+            yield {"messages": [HumanMessage("alert"), AIMessage("step-before-crash")]}
+            raise RuntimeError("boom")
+
+    run = Run(tmp_path, repo, monkeypatch, None, None, "")
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: FailingTriage())
+    with pytest.raises(RuntimeError, match="boom"):
+        run.invoke()
+    out = capsys.readouterr().out
+    assert "triage |" in out and "step-before-crash" in out

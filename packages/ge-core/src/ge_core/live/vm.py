@@ -35,9 +35,11 @@ class VmLivePublication:
         job_id: UUID,
         phase: str,
         output_dir: Path,
-        harbor_log: Path,
+        harbor_log: Path | None,
         scrub: Scrub,
         poll_seconds: float,
+        prefix: str | None = None,
+        create_only: bool = False,
     ) -> None:
         """Retain the legacy interval argument as failure retry backoff only."""
         self._job_id = job_id
@@ -46,7 +48,13 @@ class VmLivePublication:
         self._scrub = scrub
         self._retry_seconds = poll_seconds
         self._watcher = TrialWatcher()
-        self._push = LiveRelayPush(store, job_id=job_id, phase=phase)
+        self._push = LiveRelayPush(
+            store,
+            job_id=job_id,
+            phase=phase,
+            prefix=prefix,
+            create_only=create_only,
+        )
 
     async def tick(self, *, final: bool = False) -> int:
         """Tail, fold, publish locally, then push the delta; objects written. *final*
@@ -74,20 +82,29 @@ class VmLivePublication:
             )
         return written
 
-    async def run(self, stop: asyncio.Event) -> None:
-        """Publish at startup and on native changes, retrying only failed attempts."""
-        try:
-            changes = _AsyncTreeChanges(
-                [self._output_dir, self._harbor_log], predicate=_live_source_event
-            )
-        except Exception:  # noqa: BLE001 -- the final snapshot still owns completion
-            logger.warning("native live publication unavailable", exc_info=True)
-            return
+    async def run(
+        self, stop: asyncio.Event, *, changed: asyncio.Event | None = None
+    ) -> None:
+        """Publish on *changed* or native filesystem events, retrying only failures."""
+        changes: _AsyncTreeChanges | None = None
+        if changed is None:
+            try:
+                watched = [self._output_dir]
+                if self._harbor_log is not None:
+                    watched.append(self._harbor_log)
+                changes = _AsyncTreeChanges(watched, predicate=_live_source_event)
+            except Exception:  # noqa: BLE001 -- the final snapshot still owns completion
+                logger.warning("native live publication unavailable", exc_info=True)
+                return
+            wake = changes.changed
+        else:
+            wake = changed
         stopped = asyncio.create_task(stop.wait())
         try:
             while not stop.is_set():
-                changes.changed.clear()
-                changes.check()
+                wake.clear()
+                if changes is not None:
+                    changes.check()
                 failed = False
                 try:
                     await self.tick()
@@ -96,31 +113,32 @@ class VmLivePublication:
                     failed = True
                 if stop.is_set():
                     break
-                changed = asyncio.create_task(changes.changed.wait())
+                waiting = asyncio.create_task(wake.wait())
                 try:
                     # Only failed publication arms a retry backoff.
                     # Successful snapshots wait indefinitely for native changes or Stop.
                     done, _ = await asyncio.wait(
-                        [changed, stopped],
+                        [waiting, stopped],
                         timeout=self._retry_seconds if failed else None,
                         return_when=asyncio.FIRST_COMPLETED,
                     )
-                    if changed in done and not stopped.done():
+                    if waiting in done and not stopped.done():
                         await asyncio.wait([stopped], timeout=_EVENT_BATCH_SECONDS)
                 finally:
-                    changed.cancel()
-                    await asyncio.gather(changed, return_exceptions=True)
+                    waiting.cancel()
+                    await asyncio.gather(waiting, return_exceptions=True)
         except Exception:  # noqa: BLE001 -- the final snapshot still owns completion
             logger.warning("native live publication unavailable", exc_info=True)
         finally:
             stopped.cancel()
             await asyncio.gather(stopped, return_exceptions=True)
-            try:
-                await changes.close()
-            except Exception:  # noqa: BLE001 -- native telemetry cleanup cannot sink a phase
-                logger.warning(
-                    "native live publication cleanup failed safely", exc_info=True
-                )
+            if changes is not None:
+                try:
+                    await changes.close()
+                except Exception:  # noqa: BLE001 -- native telemetry cleanup cannot sink a phase
+                    logger.warning(
+                        "native live publication cleanup failed safely", exc_info=True
+                    )
 
     async def finish(self) -> None:
         """Harbor has exited: publish and push whatever it wrote last."""

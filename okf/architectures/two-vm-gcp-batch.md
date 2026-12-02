@@ -763,7 +763,12 @@ bypasses that window and joins the active watcher before the final flush.
 Each publication writes every trial's `.ge-live/` as the worker does, then
 `LiveRelayPush` mirrors what changed to `jobs/<job>/agent/live/` in the named
 object store: one object per durable step batch, `meta.json` on change and a
-bounded `harbor.log.tail`. The first pushed batch opens on the task instruction
+bounded `harbor.log.tail`. Both `LiveRelayPush` and `LiveRelayReader` also accept
+an explicit `prefix`, and `VmLivePublication` accepts an optional caller-owned
+`changed` event and `create_only=True`: plugin runs (`plugin_exec._run_role`) use
+that path at `plugin-runs/<analysis_id>/live/` (`plugin_live_prefix`), writing
+append-only batches and one-shot `meta.json` with no overwrites to stay within
+`roles/storage.objectCreator`. The first pushed batch opens on the task instruction
 (`test_the_agent_vm_pushes_a_stream_that_opens_on_the_task_instruction`; the rule
 lives in the publisher, see the worker-loop runbook). Only failed publication
 attempts, including transient discovery and relay reads, schedule a retry using the
