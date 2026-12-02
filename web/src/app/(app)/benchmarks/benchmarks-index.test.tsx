@@ -165,7 +165,7 @@ describe("BenchmarksPage", () => {
     expect(label).toHaveClass("truncate");
     expect(chip).toHaveAttribute("title", license);
     expect(chip).toHaveClass("min-w-0");
-    expect(chip.parentElement).toHaveClass("min-w-0");
+    expect(chip.parentElement).toHaveClass("min-w-0", "max-w-1/2");
     expect(chip.parentElement).not.toHaveClass("shrink-0");
   });
 

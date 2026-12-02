@@ -117,3 +117,10 @@
   status: pass
   method: "Read the added sentence (a chip wider than its row truncates its label and keeps it whole in its title) against CappedChips in benchmark-card-parts.tsx, which the Community, My benchmarks and /tasks cards share through CustomBenchmarkCards. Not read: the rest of the note."
   details: "Review round 4 on STA-290 (2026-12-02): shared card chips truncate with a title."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-290-benchmark-cards-3-across"
+  at: "2026-12-02T23:11:31.717069Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence (chips take at most half the row beside the name, truncating with the whole label in a title) against the Library card header in web/src/app/(app)/benchmarks/benchmarks-index.tsx (name flex-1, chip group min-w-0 max-w-1/2) and CappedChips in benchmark-card-parts.tsx; the 1440 shot with a 122-character license showed the name 137px wide and the chip truncated. Not read: the rest of the note."
+  details: "Review round 4 follow-up on STA-290 (2026-12-02): the chip group is bounded to half the row so a long license cannot hide the name."

@@ -190,7 +190,8 @@ function BenchmarkCard({
         <h2 className="line-clamp-2 min-w-0 flex-1 break-words text-[14px] font-semibold tracking-[-0.02em] transition-colors group-hover:text-accent" title={prettyBenchmarkName(benchmark)}>
           {prettyBenchmarkName(benchmark)}
         </h2>
-        <div className="flex min-w-0 items-center gap-1.5">
+        {/* 2026-12-02 (STA-290): a 122-character license left the name 0px wide, so the chips take at most half the row. */}
+        <div className="flex min-w-0 max-w-1/2 items-center gap-1.5">
           <CappedChips chips={chips} />
         </div>
       </div>
