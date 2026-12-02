@@ -969,14 +969,65 @@ class OKFValidator:
             severity=ValidationSeverity.ERROR,
         )
 
+    def _reserved_entry(
+        self, path: Path, bundle_root: Path
+    ) -> tuple[str, Path, list[InlineLink]]:
+        """Return a reserved file's bundle path, its path and its inline links."""
+        resolved = path.resolve()
+        root = bundle_root.resolve()
+        try:
+            if resolved.name.lower() == "index.md":
+                links = parse_okf_index_file(resolved, bundle_root=root).inline_links
+            else:
+                links = parse_okf_log_file(resolved).inline_links
+        except (ParserError, OSError):
+            links = []
+        return self._bookkeeping_path(resolved, bundle_root=root), resolved, links
+
+    def _reserved_gitignored_items(
+        self,
+        reserved: Sequence[tuple[str, Path, list[InlineLink]]],
+        root: Path,
+        bundle_root: Path | None,
+        ignored: set[str],
+    ) -> list[ValidationErrorItem]:
+        """Return LNK-007 items for reserved index and log links into ignored paths."""
+        items: list[ValidationErrorItem] = []
+        for rel_path, path, links in reserved:
+            for link in links:
+                if link.is_external or not link.target_path:
+                    continue
+                if self._points_into_gitignored(
+                    path, link.target_path, root, bundle_root, ignored
+                ):
+                    items.append(
+                        self._lnk007_error(
+                            rel_path,
+                            f"Inline link target is git-ignored, so other "
+                            f"checkouts cannot resolve it: '{link.target_path}'",
+                            line=link.line,
+                        )
+                    )
+        return items
+
     def _gitignored_pointers(
         self,
         documents: dict[str, OKFDocument],
         root: Path,
         bundle_root: Path | None,
+        reserved: Sequence[tuple[str, Path, list[InlineLink]]] = (),
     ) -> set[str]:
         """Return the git-ignored repo paths the documents' pointers and links name."""
         candidates: set[str] = set()
+        for _, path, links in reserved:
+            for link in links:
+                if link.is_external or not link.target_path:
+                    continue
+                spelling = self._gitignore_spelling(
+                    path, link.target_path, root, bundle_root
+                )
+                if spelling:
+                    candidates.add(spelling)
         for doc in documents.values():
             targets = [
                 target
@@ -1005,11 +1056,15 @@ class OKFValidator:
         documents: dict[str, OKFDocument],
         legacy_dirs: list[str | Path] | None = None,
         bundle_root: Path | None = None,
+        reserved: Sequence[tuple[str, Path, list[InlineLink]]] = (),
     ) -> list[ValidationErrorItem]:
         """Validate LNK-001 through LNK-007 rules across all loaded documents."""
         errors: list[ValidationErrorItem] = []
         root = self.repo_root or Path.cwd().resolve()
-        ignored = self._gitignored_pointers(documents, root, bundle_root)
+        ignored = self._gitignored_pointers(documents, root, bundle_root, reserved)
+        errors.extend(
+            self._reserved_gitignored_items(reserved, root, bundle_root, ignored)
+        )
 
         doc_headings = {
             rel: {h.slug for h in doc.headings} for rel, doc in documents.items()
@@ -1356,6 +1411,7 @@ class OKFValidator:
         all_warnings: list[ValidationErrorItem] = []
         checked_files: list[str] = []
         documents: dict[str, OKFDocument] = {}
+        reserved: list[tuple[str, Path, list[InlineLink]]] = []
 
         if target_obj.is_file():
             checked_files.append(str(target_obj))
@@ -1365,6 +1421,7 @@ class OKFValidator:
             ):
                 doc = None
                 items = self.validate_reserved_file(target_obj, target_obj.parent)
+                reserved.append(self._reserved_entry(target_obj, target_obj.parent))
             else:
                 doc, items = self.validate_file_schema(
                     target_obj,
@@ -1394,6 +1451,7 @@ class OKFValidator:
                     and md_file.name.lower() in {"index.md", "log.md"}
                 ):
                     items = self.validate_reserved_file(md_file, target_obj)
+                    reserved.append(self._reserved_entry(md_file, target_obj))
                     checked_files.append(str(md_file))
                     for it in items:
                         if it.severity == ValidationSeverity.ERROR:
@@ -1438,6 +1496,7 @@ class OKFValidator:
             documents,
             legacy_dirs=legacy_dirs,
             bundle_root=bundle_root,
+            reserved=reserved,
         )
         if self.profile == ValidationProfile.OKF_V02:
             for item in link_items:

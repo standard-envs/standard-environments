@@ -1097,6 +1097,34 @@ def test_lnk007_ignores_a_gitignored_path_named_only_in_a_code_span(
     assert _lnk007(report) == []
 
 
+def test_lnk007_flags_reserved_index_and_log_links_into_gitignored_paths(
+    tmp_path, monkeypatch
+):
+    """An okf-v0.2 index.md or log.md link into a git-ignored path gets LNK-007 too."""
+    _ignore_dot_notes(monkeypatch)
+    (tmp_path / ".notes" / "planning").mkdir(parents=True)
+    (tmp_path / ".notes" / "planning" / "inventory.jsonl").write_text(
+        "{}\n", encoding="utf-8"
+    )
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    (okf_dir / "index.md").write_text(
+        "# Index\n\n## Planning\n\n- [Inventory](../.notes/planning/inventory.jsonl)\n",
+        encoding="utf-8",
+    )
+    (okf_dir / "log.md").write_text(
+        "# Log\n\n## 2026-12-01\n\n"
+        "- Read [inventory](../.notes/planning/inventory.jsonl)\n",
+        encoding="utf-8",
+    )
+
+    report = validate_directory(
+        okf_dir, repo_root=tmp_path, profile=ValidationProfile.OKF_V02
+    )
+
+    assert len([item for item in report.warnings if item.rule_id == "LNK-007"]) == 2
+
+
 def test_gitignored_check_judges_nothing_when_git_cannot_answer(tmp_path, monkeypatch):
     completed = subprocess.CompletedProcess(
         args=[], returncode=128, stdout="", stderr="fatal: not a git repository"
