@@ -89,19 +89,3 @@ def gateway_wakes(monkeypatch: pytest.MonkeyPatch) -> _Wakes:
     woken.real = service.wake_gateway_at_launch
     monkeypatch.setattr(service, "wake_gateway_at_launch", woken.append)
     return woken
-
-
-@pytest.fixture
-async def cleanup_asks():
-    """Record each gateway cleanup ask the worker's commits send."""
-    from ge_api.services.gateway_cleanup import set_gateway_cleanup_starter
-
-    asked: list[int] = []
-
-    async def start() -> None:
-        """Record one ask."""
-        asked.append(1)
-
-    set_gateway_cleanup_starter(start)
-    yield asked
-    set_gateway_cleanup_starter(None)

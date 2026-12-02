@@ -19,7 +19,6 @@ from dataclasses import replace
 from pathlib import Path
 from uuid import UUID
 
-import httpx
 import pytest
 
 from ge_api.db.tables import (
@@ -342,34 +341,6 @@ def test_launch_option_kwargs_admit_generic_options_and_the_effort_alias() -> No
         )
 
 
-_ANTHROPIC_UNSCOPED_KEY_REFUSAL = (
-    b'{"type":"error","error":{"type":"invalid_request_error","message":"This API '
-    b"key is not scoped to a workspace, so this request must include the "
-    b'anthropic-workspace-id header with the ID of the workspace."}}'
-)
-
-
-def _anthropic_catalog_by_kind(request: httpx.Request) -> httpx.Response:
-    """Anthropic's answers as recorded 2026-09-27: an organization-level key is
-    refused with 400, and an OAuth subscription token lists its models."""
-    if "x-api-key" in request.headers:
-        return httpx.Response(400, content=_ANTHROPIC_UNSCOPED_KEY_REFUSAL)
-    return httpx.Response(
-        200,
-        json={
-            "data": [
-                {
-                    "type": "model",
-                    "id": "claude-sonnet-5",
-                    "display_name": "Claude Sonnet 5",
-                    "created_at": "2026-08-01T00:00:00Z",
-                }
-            ],
-            "has_more": False,
-            "first_id": "claude-sonnet-5",
-            "last_id": "claude-sonnet-5",
-        },
-    )
 
 
 # -- each sign-in's own stored list (plan U7, KTD2) ---------------------------

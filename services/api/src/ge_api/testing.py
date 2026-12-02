@@ -45,6 +45,9 @@ from anyio._backends import _asyncio as asyncio_backend
 from psycopg import errors as pg_errors
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_core.models.user import ContributorStatus
+from ge_core.ports.identity import Capability, Role
+
 if TYPE_CHECKING:
     from ge_core.ports.model_gateway import (
         FreshnessRequirement,
@@ -203,6 +206,69 @@ def _upgrade_to_head(url: sa.URL) -> None:
     # setting every migrated test database gets.
     _disable_autovacuum(url)
     command.upgrade(config, "head")
+
+
+#: Postgres errors an upgrade raises on a schema another migration chain built:
+#: duplicate or undefined column, table and object.
+_FOREIGN_SCHEMA_STATES = frozenset(
+    {"42701", "42P07", "42710", "42703", "42P01", "42704"}
+)
+
+
+def migrate_test_database(url: sa.URL) -> None:
+    """Upgrade a test database to head. One another checkout migrated, known by a
+    stamp this checkout lacks or by a schema its upgrade trips over, is rebuilt once."""
+    from alembic.util.exc import CommandError
+
+    try:
+        _upgrade_to_head(url)
+    except CommandError as exc:
+        if "Can't locate revision" not in str(exc):
+            raise
+        first: Exception = exc
+    except sa.exc.ProgrammingError as exc:
+        if getattr(exc.orig, "sqlstate", None) not in _FOREIGN_SCHEMA_STATES:
+            raise
+        first = exc
+    else:
+        _disable_autovacuum(url)
+        return
+    try:
+        _rebuild(url)
+    except (RuntimeError, ValueError) as refusal:
+        # The upgrade error that led here stays visible as the refusal's cause.
+        raise refusal from first
+    # A second failure, on a database built from nothing, is this checkout's own.
+    _upgrade_to_head(url)
+    _disable_autovacuum(url)
+
+
+def _rebuild(url: sa.URL) -> None:
+    """Refuse occupied test databases except a NULL backend type.
+    A visible client or logical replication worker still blocks the rebuild."""
+    name = _require_test_database(url, "only a ge_test database is ever rebuilt")
+    engine = _admin_engine(url)
+    try:
+        with engine.connect() as connection:
+            others = connection.scalar(
+                sa.text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE datname = :name AND pid <> pg_backend_pid() "
+                    "AND backend_type IS NOT NULL "
+                    "AND backend_type IS DISTINCT FROM 'autovacuum worker'"
+                ),
+                {"name": name},
+            )
+            if others:
+                raise RuntimeError(
+                    f"test database {name} was migrated by another checkout and is "
+                    f"in use by {others} connection(s); run again once it is free, "
+                    "or set GE_API_TEST_DATABASE_URL to a database of your own"
+                )
+            connection.execute(sa.text(f'DROP DATABASE IF EXISTS "{name}"'))  # noqa: S608
+            _create_database(connection, name)
+    finally:
+        engine.dispose()
 
 
 def _migrations_digest() -> str:
@@ -471,6 +537,59 @@ class SuiteSession:
         return None
 
 
+async def seed_dev_users(session: AsyncSession) -> None:
+    """Add the dev principals' user, capability and contributor rows to *session*, for
+    the `users` fixture and for a test that seeds a database of its own."""
+    from ge_api.db.tables import Contributor, User, UserCapability
+
+    session.add_all(
+        [
+            User(
+                user_id="dev-contributor",
+                role=Role.CONTRIBUTOR,
+                display_name="Dev Contributor",
+            ),
+            User(
+                user_id="dev-reviewer",
+                role=Role.CONTRIBUTOR,
+                display_name="Dev Reviewer",
+            ),
+            User(user_id="dev-lab", role=Role.LAB, display_name="Dev Lab"),
+            User(user_id="dev-dev", role=Role.DEV, display_name="Dev Friend"),
+            User(user_id="dev-admin", role=Role.ADMIN, display_name="Dev Admin"),
+        ]
+    )
+    await session.flush()
+    from ge_api.services.account_profile import ensure_account_profile
+
+    for user_id in (
+        "dev-contributor",
+        "dev-reviewer",
+        "dev-lab",
+        "dev-dev",
+        "dev-admin",
+    ):
+        await ensure_account_profile(session, user_id)
+    session.add(
+        UserCapability(user_id="dev-reviewer", capability=Capability.CAN_REVIEW)
+    )
+    session.add_all(
+        [
+            Contributor(
+                user_id="dev-contributor",
+                handle="dev-contributor",
+                status=ContributorStatus.ACTIVE,
+            ),
+            Contributor(
+                user_id="dev-reviewer",
+                handle="dev-reviewer",
+                status=ContributorStatus.CORE,
+            ),
+        ]
+    )
+    await session.flush()
+
+
 @pytest.fixture
 def bundle_storage(tmp_path: Path):
     """`ge_core`'s filesystem store, in a temp directory.
@@ -643,13 +762,6 @@ class InertOpenRouterGateway:
 
     def clear_cache(self) -> None:
         return None
-
-
-def status_read_first(statements: Sequence[str]) -> bool:
-    """Whether a page read its projection status before its first stored outcome."""
-    status = next(i for i, s in enumerate(statements) if "score_refresh_queue" in s)
-    scores = next(i for i, s in enumerate(statements) if "trial_outcomes" in s)
-    return status < scores
 
 
 def worker_sessions(session: AsyncSession) -> async_sessionmaker[AsyncSession]:

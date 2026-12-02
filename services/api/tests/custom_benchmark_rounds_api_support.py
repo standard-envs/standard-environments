@@ -288,18 +288,3 @@ async def _members(client, benchmark: CustomBenchmark) -> list[dict]:
     )
     assert response.status_code == 200, response.text
     return response.json()["items"]
-
-
-async def _graded_run_lists(client, task: Task) -> dict[str, set[str]]:
-    """Job ids of the task's graded-runs panel list and its graded-only Runs page."""
-    panel = await client.post(
-        "/runs/by-tasks", headers=as_user(OWNER), json={"task_ids": [str(task.task_id)]}
-    )
-    runs = await client.get(
-        f"/runs?task_id={task.task_id}&graded_only=true", headers=as_user(OWNER)
-    )
-    assert panel.status_code == runs.status_code == 200, panel.text + runs.text
-    return {
-        "by_tasks": {row["job_id"] for row in panel.json()["tasks"][0]["items"]},
-        "runs": {row["job_id"] for row in runs.json()["items"]},
-    }
