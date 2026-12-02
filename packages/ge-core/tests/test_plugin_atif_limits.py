@@ -271,15 +271,14 @@ def test_optional_stream_identity_errors_still_fail_conversion(
     source, events = tmp_path / "transcript_full.jsonl", tmp_path / "events.jsonl"
     source.write_text("{}\n")
     events.write_text("{}\n")
-    read = plugin_exec.atif_bytes
 
-    def changed_stream(path: Path, identity: tuple[int, int] | None = None) -> bytes:
-        """Preserve selected-source reading and reject the auxiliary identity."""
-        if path == events:
-            raise ValueError("not the file that was checked")
-        return read(path, identity)
+    def changed_stream(
+        incoming: object, identity: tuple[int, int] | None = None
+    ) -> bytes:
+        """Reject the auxiliary stream's verified descriptor."""
+        raise ValueError("not the file that was checked")
 
-    monkeypatch.setattr(plugin_exec, "atif_bytes", changed_stream)
+    monkeypatch.setattr(plugin_exec, "atif_bytes_from_stream", changed_stream)
     info = source.stat()
     with pytest.raises(ValueError, match="not the file"):
         plugin_exec.harbor_conversion(
@@ -312,14 +311,15 @@ def test_capped_optional_stream_cannot_reopen_a_replaced_source(
         '{"input_tokens":100,"cache_read_tokens":0,"output_tokens":1}}}\n'
     )
     monkeypatch.setattr(plugin_atif, "MAX_ATIF_BYTES", 4096)
-    read = plugin_exec.atif_bytes
+    read = plugin_exec.atif_bytes_from_stream
 
-    def replaced_stream(path: Path, identity: tuple[int, int] | None = None) -> bytes:
+    def replaced_stream(
+        incoming: object, identity: tuple[int, int] | None = None
+    ) -> bytes:
         """Swap the refused stream before the usage reader can reopen it."""
         try:
-            return read(path, identity)
+            return read(incoming, identity)  # type: ignore[arg-type]
         except plugin_atif.AtifLimitExceeded:
-            assert path == events
             if symlink:
                 events.unlink()
                 events.symlink_to(replacement)
@@ -327,7 +327,7 @@ def test_capped_optional_stream_cannot_reopen_a_replaced_source(
                 replacement.replace(events)
             raise
 
-    monkeypatch.setattr(plugin_exec, "atif_bytes", replaced_stream)
+    monkeypatch.setattr(plugin_exec, "atif_bytes_from_stream", replaced_stream)
     info = source.stat()
     with pytest.raises((OSError, ValueError)):
         plugin_exec.harbor_conversion(

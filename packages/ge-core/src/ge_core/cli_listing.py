@@ -37,7 +37,7 @@ from ge_core.pinned_clis import (
     child_env,
     make_home,
     pinned_cli,
-    plain_file,
+    read_plain_bytes,
 )
 from ge_core.ports.model_gateway import (
     CatalogModel,
@@ -677,12 +677,12 @@ def rotated_signin(row: ListingRow, home: Path, seeded: str) -> str | None:
     *seeded* (`rotation_of`); a link, an oversized or an unreadable file is None."""
     if not row.rotation_field or row.signin_file is None:
         return None
-    path = home / row.signin_file
+    raw = read_plain_bytes(home, home / row.signin_file, max_bytes=MAX_SIGNIN_BYTES)
+    if raw is None:
+        return None
     try:
-        if not plain_file(home, path) or path.lstat().st_size > MAX_SIGNIN_BYTES:
-            return None
-        return rotation_of(row, seeded, path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError):
+        return rotation_of(row, seeded, raw.decode("utf-8"))
+    except UnicodeDecodeError:
         return None  # an unreadable handback is no rotation
 
 

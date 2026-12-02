@@ -3720,3 +3720,38 @@ async def test_live_relay_cancel_during_timeout_stop_cleans_up_pumps(
         await task
     assert len(pumps_seen) == 2 and all(pump.done() for pump in pumps_seen)
     assert not list(work.glob("ge-plugin-live-*"))
+
+
+def test_report_prompt_and_trace_readers_refuse_fifos_and_linked_parents(
+    tmp_path: Path,
+) -> None:
+    """Migrated `open_plain_file` callers skip FIFOs and linked parent directories
+    without blocking or following links."""
+    from ge_core.plugin_exec import _prompt_text, _report_files, _trace_files
+    from ge_core.run_plugins import plugin, plugins_root
+
+    found = plugin("run-analysis", plugins_root())
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "SUMMARY.md").write_text("clean report\n", encoding="utf-8")
+    os.mkfifo(out / "results.csv")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "nested.md").write_text("leaked\n", encoding="utf-8")
+    (out / "sections").symlink_to(outside)
+
+    entries = _report_files(found, out)
+    assert [entry.path for entry in entries] == ["SUMMARY.md"]
+    assert _prompt_text(out, "results.csv", ()) is None
+    assert _prompt_text(out, "sections/nested.md", ()) is None
+    assert _prompt_text(out, "SUMMARY.md", ()) == "clean report\n"
+
+    home = tmp_path / "home"
+    logs = tmp_path / "logs"
+    home.mkdir()
+    logs.mkdir()
+    (logs / "stdout.log").write_text("ok\n", encoding="utf-8")
+    os.mkfifo(logs / "pipe.log")
+    (home / "linked").symlink_to(outside)
+    traces = _trace_files(home, logs, ("linked/*",))
+    assert [name for name, _, _ in traces] == ["cli/stdout.log"]

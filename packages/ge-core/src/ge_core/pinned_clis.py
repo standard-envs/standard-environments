@@ -753,6 +753,77 @@ def plain_file(root: Path, path: Path) -> bool:
     )
 
 
+#: Captured once at import time so tests wrapping `os.open` still see dir_fd support.
+_SUPPORTS_DIR_FD = os.open in os.supports_dir_fd
+
+
+def open_plain_file(root: Path, path: Path) -> IO[bytes] | None:
+    """Open regular *path* under *root* via unfollowed `dir_fd`s and one
+    `O_NOFOLLOW | O_NONBLOCK` descriptor; None when absent, a link, or non-regular."""
+    if path.is_absolute() == root.is_absolute():
+        try:
+            rel = path.relative_to(root)
+        except ValueError:
+            return None
+    elif not path.is_absolute():
+        rel = path
+    else:
+        return None
+    parts = rel.parts
+    if not parts or any(part in ("", ".", "..") for part in parts):
+        return None
+    if (
+        not hasattr(os, "O_DIRECTORY")
+        or not hasattr(os, "O_NOFOLLOW")
+        or not _SUPPORTS_DIR_FD
+    ):
+        return None
+    cloexec = getattr(os, "O_CLOEXEC", 0)
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | cloexec
+    file_flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | cloexec
+    parent_fd = -1
+    leaf_fd = -1
+    try:
+        parent_fd = os.open(root, dir_flags)
+        for part in parts[:-1]:
+            next_fd = os.open(part, dir_flags, dir_fd=parent_fd)
+            os.close(parent_fd)
+            parent_fd = next_fd
+        leaf_fd = os.open(parts[-1], file_flags, dir_fd=parent_fd)
+        if not stat.S_ISREG(os.fstat(leaf_fd).st_mode):
+            return None
+        stream = os.fdopen(leaf_fd, "rb")
+        leaf_fd = -1
+        return stream
+    except OSError:
+        return None
+    finally:
+        if leaf_fd >= 0:
+            os.close(leaf_fd)
+        if parent_fd >= 0:
+            os.close(parent_fd)
+
+
+def read_plain_bytes(
+    root: Path, path: Path, *, max_bytes: int | None = None
+) -> bytes | None:
+    """Read regular *path* under *root* through one `open_plain_file` descriptor;
+    None when absent, a link, non-regular, or larger than *max_bytes*."""
+    stream = open_plain_file(root, path)
+    if stream is None:
+        return None
+    try:
+        with stream:
+            if max_bytes is not None:
+                if os.fstat(stream.fileno()).st_size > max_bytes:
+                    return None
+                data = stream.read(max_bytes + 1)
+                return None if len(data) > max_bytes else data
+            return stream.read()
+    except OSError:
+        return None
+
+
 def child_env(cli: RunsInHome, home: Path) -> dict[str, str]:
     """The whole environment `cli` runs with: the allowlisted parent variables,
     `HOME` and `TMPDIR` inside its own home, then the row's own settings."""

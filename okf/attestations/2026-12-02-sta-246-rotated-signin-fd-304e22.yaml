@@ -1,0 +1,27 @@
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "antigravity/sta-246-rotated-signin-fd"
+  at: "2026-12-02T08:09:48.801143Z"
+  kind: reread
+  status: pass
+  method: "Re-read decision 5 (lines 253-268) on rotated sign-in handling; the rest of the ADR was not re-read."
+  details: "STA-246: rotated_signin now reads the sign-in file through one O_NOFOLLOW | O_NONBLOCK dir_fd-walked descriptor via pinned_clis.read_plain_bytes; write-back and refusal semantics are unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "antigravity/sta-246-rotated-signin-fd"
+  at: "2026-12-02T08:09:50.223730Z"
+  kind: reread
+  status: pass
+  method: "Re-read checkpoint, ATIF, and symlink/descriptor sections (lines 946-975); the rest of the note was not re-read."
+  details: "STA-246: shared open_plain_file / read_plain_bytes in pinned_clis and atif_bytes_from_stream in plugin_atif replace check-then-read plain_file sequences across plugin_exec, plugin_session, and agy_conversation."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "antigravity/sta-246-rotated-signin-fd"
+  at: "2026-12-02T08:09:51.582013Z"
+  kind: reread
+  status: pass
+  method: "Re-read prompt_file and after-step report_file sections (lines 101-116); the rest of the note was not re-read."
+  details: "STA-246: _report_files and _prompt_text now read through one open_plain_file descriptor; RoleOutcome.report_file remains on plain_file because it returns Path | None after role exit."
+- note: "okf/architectures/live-events.md"
+  by: "antigravity/sta-246-rotated-signin-fd"
+  at: "2026-12-02T08:09:52.895569Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched live-events.md; it covers live event streams and authorization, not single-descriptor plain-file reads in agy_conversation/plugin_session, so the note was not re-read."

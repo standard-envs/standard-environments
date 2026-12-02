@@ -1100,3 +1100,77 @@ def test_every_cli_judge_selector_has_a_pinned_minimum():
     for judge in JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"]:
         if "/" not in judge:
             assert judge_minimum_env(judge), f"{judge} has no pinned row"
+
+
+def test_open_plain_file_reads_nested_regular_and_refuses_links_and_fifos(
+    tmp_path: Path,
+) -> None:
+    """`open_plain_file` / `read_plain_bytes` walk unfollowed `dir_fd`s, open with
+    `O_NOFOLLOW | O_NONBLOCK`, and refuse symlinks, FIFOs, escapes, and oversize."""
+    import os
+
+    from ge_core.pinned_clis import open_plain_file, read_plain_bytes
+
+    root = tmp_path / "home"
+    nested = root / ".codex"
+    nested.mkdir(parents=True)
+    target = nested / "auth.json"
+    target.write_bytes(b'{"ok": true}')
+
+    assert read_plain_bytes(root, target) == b'{"ok": true}'
+    assert read_plain_bytes(root, Path(".codex/auth.json")) == b'{"ok": true}'
+    assert read_plain_bytes(root, target, max_bytes=12) == b'{"ok": true}'
+    assert read_plain_bytes(root, target, max_bytes=4) is None
+
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret")
+    assert open_plain_file(root, outside) is None
+    assert open_plain_file(root, root / "../outside.txt") is None
+    assert open_plain_file(root, Path("../outside.txt")) is None
+    assert open_plain_file(root, root) is None
+
+    leaf_link = nested / "link.json"
+    leaf_link.symlink_to(outside)
+    assert open_plain_file(root, leaf_link) is None
+
+    outside_dir = tmp_path / "outside-dir"
+    outside_dir.mkdir()
+    (outside_dir / "auth.json").write_text("secret")
+    linked_dir = root / "linked"
+    linked_dir.symlink_to(outside_dir)
+    assert open_plain_file(root, linked_dir / "auth.json") is None
+
+    linked_root = tmp_path / "linked-home"
+    linked_root.symlink_to(root)
+    assert open_plain_file(linked_root, linked_root / ".codex/auth.json") is None
+
+    fifo = nested / "pipe.json"
+    os.mkfifo(fifo)
+    assert open_plain_file(root, fifo) is None
+    assert read_plain_bytes(root, fifo, max_bytes=64) is None
+
+
+def test_read_plain_bytes_refuses_file_growing_past_max_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`read_plain_bytes` enforces `max_bytes` on the read even if `fstat` was small."""
+    import os
+
+    from ge_core.pinned_clis import read_plain_bytes
+
+    root = tmp_path / "home"
+    root.mkdir()
+    target = root / "auth.json"
+    target.write_bytes(b"1234567890")
+    real_fstat = os.fstat
+
+    class _SmallStat:
+        """Pretend `st_size` was below `max_bytes` before concurrent growth."""
+
+        def __init__(self, inner: os.stat_result) -> None:
+            """Wrap an `os.stat_result` with a smaller `st_size`."""
+            self.st_mode = inner.st_mode
+            self.st_size = 2
+
+    monkeypatch.setattr(os, "fstat", lambda fd: _SmallStat(real_fstat(fd)))
+    assert read_plain_bytes(root, target, max_bytes=4) is None
