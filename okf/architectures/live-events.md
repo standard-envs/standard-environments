@@ -1339,8 +1339,7 @@ authorization and durable evidence rules.
   `remote-lane-reconcile` is unconditional (default every 300 s) and runs `gateway-sync-asks`
   via `wake_gateway_sync_asks` first, followed sequentially by `local-recovery`,
   `image-build-progress` via `recover_image_build_progress`, remote provider scans,
-  `campaign-reconcile` via `reconcile_campaigns_residual` (one `EXISTS` check when idle,
-  skipping `expire_due_campaigns` because `campaign_expiries` owns deadlines), and
+  `campaign-reconcile` via `reconcile_campaigns_residual` (one 5-arm `EXISTS` check when idle across live/unpublished campaigns, stale cells, deleted-trial/lost carries, and missing verdicts, skipping `expire_due_campaigns` because `campaign_expiries` owns deadlines), and
   `human-review-repair` via `prepare_human_reviews` as isolated steps so tenant-amplifiable
   local recovery or review storage I/O cannot delay revocation wakes; at
   `reconcile_interval_seconds=0` it still runs those local recovery and

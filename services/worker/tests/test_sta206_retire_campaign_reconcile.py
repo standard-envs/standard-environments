@@ -88,10 +88,59 @@ async def test_residual_campaign_reconcile_short_circuits_idle_with_single_query
 
     assert await service.reconcile_campaigns_residual() == 0
     assert len(queries) == 1
-    assert "EXISTS (SELECT" in queries[0]
+    sql = queries[0]
+    assert sql.count("EXISTS (SELECT") >= 5
+    # Verify every residual work class is represented in the OR gate:
+    assert "campaigns.status IN ('filling', 'open')" in sql
+    assert "campaigns.status = 'complete' AND campaigns.published_at IS NULL" in sql
+    assert "campaign_tasks.state IN ('claimed', 'running')" in sql
+    assert "score_refresh_queue.job_id = campaign_tasks.job_id" in sql
+    assert "campaign_tasks.trial_id IS NULL" in sql
+    assert "trial_outcomes" in sql
+    assert "comparison_verdicts.comparison_id = run_groups.comparison_id" in sql
+    assert " OR " in sql
     reconcile_mock.assert_not_awaited()
     comparisons_mock.assert_not_awaited()
     session.commit.assert_not_awaited()
+
+
+async def test_has_pending_campaign_work_builds_five_independent_or_predicates() -> (
+    None
+):
+    """`has_pending_campaign_work` builds all 5 OR EXISTS arms covering all statuses."""
+    seen: list[object] = []
+    session = AsyncMock()
+
+    async def scalar(statement):
+        """Capture the SQLAlchemy statement and simulate pending work."""
+        seen.append(statement)
+        return True
+
+    session.scalar = scalar
+    assert await campaign_reconcile.has_pending_campaign_work(session) is True
+    assert len(seen) == 1
+    stmt = seen[0]
+    # Top-level expression is SELECT (<arm1> OR <arm2> OR <arm3> OR <arm4> OR <arm5>).
+    or_expr = stmt.selected_columns[0]  # type: ignore[attr-defined]
+    arms = [_compile(sa_arm) for sa_arm in or_expr.clauses]
+    assert len(arms) == 5
+    # 1. Live filling/open or complete-unpublished campaigns
+    assert "campaigns.status IN ('filling', 'open')" in arms[0]
+    assert "campaigns.status = 'complete' AND campaigns.published_at IS NULL" in arms[0]
+    # 2. Stale cells across ANY campaign status (including ended/published)
+    assert "campaign_tasks.state IN ('claimed', 'running')" in arms[1]
+    assert "campaign_tasks.state = 'finished'" in arms[1]
+    assert "score_refresh_queue.job_id = campaign_tasks.job_id" in arms[1]
+    assert "campaigns.status" not in arms[1]
+    # 3. Deleted-trial carried tiles (`group_id IS NULL` & `trial_id IS NULL`)
+    assert "campaign_tasks.group_id IS NULL" in arms[2]
+    assert "campaign_tasks.trial_id IS NULL" in arms[2]
+    # 4. Lost carries (`lost_carries()` without status filter)
+    assert "trial_outcomes" in arms[3]
+    assert "campaigns.status" not in arms[3]
+    # 5. Settled comparisons missing ComparisonVerdict
+    assert "run_groups.comparison_id IS NOT NULL" in arms[4]
+    assert "comparison_verdicts.comparison_id = run_groups.comparison_id" in arms[4]
 
 
 async def test_residual_campaign_reconcile_skips_expiries_and_runs_when_due(

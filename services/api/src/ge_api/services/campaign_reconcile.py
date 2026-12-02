@@ -55,9 +55,9 @@ _PublishOutcome = Literal["published", "finished", "retry"]
 _Setup = tuple[str, tuple[str, str, str, str]]
 
 
-async def _repair_cells(session: AsyncSession) -> set[UUID]:
-    """Recompute each live cell whose job finished, and each marked one whose trial now
-    counts, in one read across all campaigns; a queued score or a locked row is left."""
+def _stale_cell_where() -> tuple[sa.ColumnElement[bool], ...]:
+    """Predicate for claimed/running cells whose job finished or marked cells
+    whose trial now counts."""
     # A regrade is another trial of the held one's family, so the grade that counts
     # is found by the family's root.
     held = sa.orm.aliased(TrialOutcome)
@@ -67,25 +67,31 @@ async def _repair_cells(session: AsyncSession) -> set[UUID]:
         TrialOutcome.authoritative,
         TrialOutcome.eligible,
     )
+    return (
+        sa.or_(
+            sa.and_(
+                CampaignTask.state.in_(("claimed", "running")),
+                JobSubmission.status.in_(_FINISHED_JOB),
+            ),
+            sa.and_(
+                CampaignTask.state == "finished",
+                CampaignTask.last_failure == NOT_COMPARABLE,
+                counted,
+            ),
+        ),
+        ~sa.exists().where(ScoreRefreshQueue.job_id == CampaignTask.job_id),
+    )
+
+
+async def _repair_cells(session: AsyncSession) -> set[UUID]:
+    """Recompute each live cell whose job finished, and each marked one whose trial now
+    counts, in one read across all campaigns; a queued score or a locked row is left."""
     stale = (
         await session.execute(
             sa.select(*CELL_COLUMNS)
             .join(RunGroup, RunGroup.group_id == CampaignTask.group_id)
             .join(JobSubmission, JobSubmission.job_id == CampaignTask.job_id)
-            .where(
-                sa.or_(
-                    sa.and_(
-                        CampaignTask.state.in_(("claimed", "running")),
-                        JobSubmission.status.in_(_FINISHED_JOB),
-                    ),
-                    sa.and_(
-                        CampaignTask.state == "finished",
-                        CampaignTask.last_failure == NOT_COMPARABLE,
-                        counted,
-                    ),
-                ),
-                ~sa.exists().where(ScoreRefreshQueue.job_id == CampaignTask.job_id),
-            )
+            .where(*_stale_cell_where())
             .order_by(CampaignTask.campaign_id, CampaignTask.ordinal)
             .with_for_update(of=CampaignTask, skip_locked=True)
         )
@@ -325,18 +331,35 @@ async def has_pending_campaign_work(session: AsyncSession) -> bool:
             sa.and_(Campaign.status == "complete", Campaign.published_at.is_(None)),
         )
     )
+    stale_cells = (
+        sa.select(sa.literal(1))
+        .select_from(CampaignTask)
+        .join(RunGroup, RunGroup.group_id == CampaignTask.group_id)
+        .join(JobSubmission, JobSubmission.job_id == CampaignTask.job_id)
+        .where(*_stale_cell_where())
+        .exists()
+    )
     deleted_carry = sa.exists().where(
         CampaignTask.group_id.is_(None),
         carried_tile(),
         CampaignTask.trial_id.is_(None),
     )
+    lost_carry = lost_carries().with_only_columns(sa.literal(1)).exists()
     missing_verdict = sa.exists().where(
         RunGroup.comparison_id.is_not(None),
         ~sa.exists().where(ComparisonVerdict.comparison_id == RunGroup.comparison_id),
     )
     return bool(
         await session.scalar(
-            sa.select(sa.or_(live_or_unpublished, deleted_carry, missing_verdict))
+            sa.select(
+                sa.or_(
+                    live_or_unpublished,
+                    stale_cells,
+                    deleted_carry,
+                    lost_carry,
+                    missing_verdict,
+                )
+            )
         )
     )
 
@@ -365,12 +388,9 @@ async def reconcile_campaigns(
     if include_expiries:
         # Count expiry's carries now and settle after repairing the remaining carries.
         await expire_due_campaigns(session, now, settle=False)
-        # Keep the pass's original cutoff, and project before taking the repair locks.
-        await project_before_locks(session)
-        await hold_campaigns(session)
-    else:
-        await project_before_locks(session)
-        await hold_campaigns(session)
+    # Keep the pass's original cutoff, and project before taking the repair locks.
+    await project_before_locks(session)
+    await hold_campaigns(session)
     repaired = await _repair_cells(session)
     freed = await _free_abandoned(session, now)
     refollowed = await _refollow_carried(session, now)

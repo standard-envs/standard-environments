@@ -1,24 +1,3 @@
-- note: "okf/architectures/campaigns.md"
-  by: "gemini/sta-206-retire-campaign-reconcile"
-  at: "2026-12-02T08:02:23.358894Z"
-  kind: reread
-  status: pass
-  method: "Read edited paragraphs on campaign-reconcile retirement, control-worker startup pass, and idle-gated residual step against schedules.py, main.py:_reconcile_campaigns_at_start, activities.py:_reconcile_steps, service.py:reconcile_campaigns_residual, and campaign_reconcile.py:has_pending_campaign_work,reconcile_campaigns; other sections not re-read."
-  details: "Retired campaign-reconcile row into control-worker startup pass and EXISTS-gated residual step in remote-lane-reconcile."
-- note: "okf/architectures/live-events.md"
-  by: "gemini/sta-206-retire-campaign-reconcile"
-  at: "2026-12-02T08:02:23.358894Z"
-  kind: reread
-  status: pass
-  method: "Read edited paragraphs on campaign-reconcile retirement, control-worker startup pass, and idle-gated residual step against schedules.py, main.py:_reconcile_campaigns_at_start, activities.py:_reconcile_steps, service.py:reconcile_campaigns_residual, and campaign_reconcile.py:has_pending_campaign_work,reconcile_campaigns; other sections not re-read."
-  details: "Retired campaign-reconcile row into control-worker startup pass and EXISTS-gated residual step in remote-lane-reconcile."
-- note: "okf/architectures/temporal-orchestration.md"
-  by: "gemini/sta-206-retire-campaign-reconcile"
-  at: "2026-12-02T08:02:23.358894Z"
-  kind: reread
-  status: pass
-  method: "Read edited paragraphs on campaign-reconcile retirement, control-worker startup pass, and idle-gated residual step against schedules.py, main.py:_reconcile_campaigns_at_start, activities.py:_reconcile_steps, service.py:reconcile_campaigns_residual, and campaign_reconcile.py:has_pending_campaign_work,reconcile_campaigns; other sections not re-read."
-  details: "Retired campaign-reconcile row into control-worker startup pass and EXISTS-gated residual step in remote-lane-reconcile."
 - note: "okf/architectures/analyze-board.md"
   by: "gemini/sta-206-retire-campaign-reconcile"
   at: "2026-12-02T08:02:23.358894Z"
@@ -152,3 +131,24 @@
   status: unknown
   method: "Dependency-only: searched okf/architectures/in-app-docs.md for campaign-reconcile, reconcile_campaigns, reconcile_campaigns_residual, campaign_reconcile, and four unconditional (0 matches). Full note was not re-read."
   details: "Retiring campaign-reconcile does not change in-app documentation targets."
+- note: "okf/architectures/campaigns.md"
+  by: "gemini/sta-206-retire-campaign-reconcile"
+  at: "2026-12-02T08:37:15.260089Z"
+  kind: reread
+  status: pass
+  method: "Read edited paragraphs on 5-arm EXISTS gate (live/unpublished, stale cells, deleted-trial carries, lost carries, missing verdicts) and campaign-reconcile retirement against campaign_reconcile.py:has_pending_campaign_work,reconcile_campaigns, schedules.py, main.py, activities.py, service.py; other sections not re-read."
+  details: "Updated gate docs to include stale cells across all statuses and lost_carries() alongside live/unpublished campaigns, deleted-trial carries, and missing verdicts."
+- note: "okf/architectures/live-events.md"
+  by: "gemini/sta-206-retire-campaign-reconcile"
+  at: "2026-12-02T08:37:15.260089Z"
+  kind: reread
+  status: pass
+  method: "Read edited paragraphs on 5-arm EXISTS gate (live/unpublished, stale cells, deleted-trial carries, lost carries, missing verdicts) and campaign-reconcile retirement against campaign_reconcile.py:has_pending_campaign_work,reconcile_campaigns, schedules.py, main.py, activities.py, service.py; other sections not re-read."
+  details: "Updated gate docs to include stale cells across all statuses and lost_carries() alongside live/unpublished campaigns, deleted-trial carries, and missing verdicts."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "gemini/sta-206-retire-campaign-reconcile"
+  at: "2026-12-02T08:37:15.260089Z"
+  kind: reread
+  status: pass
+  method: "Read edited paragraphs on 5-arm EXISTS gate (live/unpublished, stale cells, deleted-trial carries, lost carries, missing verdicts) and campaign-reconcile retirement against campaign_reconcile.py:has_pending_campaign_work,reconcile_campaigns, schedules.py, main.py, activities.py, service.py; other sections not re-read."
+  details: "Updated gate docs to include stale cells across all statuses and lost_carries() alongside live/unpublished campaigns, deleted-trial carries, and missing verdicts."
