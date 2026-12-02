@@ -11,7 +11,6 @@ tags:
   - engineering-standards
 status: stable
 sources:
-  - resource: ".notes/runbooks/agent-and-review.md"
   - resource: "CLAUDE.md"
   - resource: "scripts/review_receipt.py"
   - resource: "images/verifier/README.md"
@@ -35,8 +34,7 @@ related:
   - "okf/schemas/ctrf-test-results.md"
 depends_on: []
 implements: []
-supersedes:
-  - ".notes/runbooks/agent-and-review.md"
+supersedes: []
 ---
 
 # Runbook: Agent Execution, LLM Judging, and Independent Ticket Review

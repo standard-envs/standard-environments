@@ -11,8 +11,7 @@ tags:
   - gap-analysis
 timestamp: "2026-08-29T12:00:00Z"
 status: stable
-sources:
-  - ".notes/Research/ticket-133-task-artifacts-to-image-gap-matrix.md"
+sources: []
 verified:
   by: "tool:ge-okf-validator"
   at: "2026-08-29T12:00:00Z"
@@ -24,8 +23,7 @@ related:
   - "okf/architectures/content-addressed-storage.md"
 depends_on: []
 implements: []
-supersedes:
-  - ".notes/Research/ticket-133-task-artifacts-to-image-gap-matrix.md"
+supersedes: []
 ---
 
 # Research: Task Artifacts to Composed Images Gap Matrix

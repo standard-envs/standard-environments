@@ -13,7 +13,7 @@ tags:
 timestamp: "2026-10-12T11:52:40.538176+00:00"
 status: stable
 sources:
-  - ".notes/Research/sandbox-providers-and-byok.md"
+  - "okf/research/sandbox-providers-and-byok.md"
   - "okf/architectures/dataset-loading-pipeline.md"
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"

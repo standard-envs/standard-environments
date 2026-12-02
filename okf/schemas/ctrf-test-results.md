@@ -37,8 +37,7 @@ related:
   - "okf/runbooks/beast-wheel-validation.md"
 depends_on: []
 implements: []
-supersedes:
-  - ".notes/Research/ticket-143-metadata-capture-design.md"
+supersedes: []
 ---
 
 # Schema: RewardKit Verifier Output Files (no CTRF report)

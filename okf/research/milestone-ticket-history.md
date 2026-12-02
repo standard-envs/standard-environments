@@ -12,8 +12,7 @@ tags:
   - milestones
 timestamp: "2026-08-29T12:00:00Z"
 status: stable
-sources:
-  - ".notes/planning/master-plan-2026-08-27.md"
+sources: []
 verified:
   by: "tool:ge-okf-validator"
   at: "2026-08-29T12:00:00Z"

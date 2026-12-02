@@ -11,8 +11,7 @@ tags:
   - gcs
 timestamp: "2026-08-29T12:00:00Z"
 status: stable
-sources:
-  - ".notes/planning/task-store-architecture.md"
+sources: []
 verified:
   by: "tool:ge-okf-validator"
   at: "2026-08-29T12:00:00Z"
@@ -24,8 +23,7 @@ related:
   - "okf/schemas/harbor-dataset-manifest-v1.md"
 depends_on: []
 implements: []
-supersedes:
-  - ".notes/planning/task-store-architecture.md"
+supersedes: []
 ---
 
 # ADR-0002: Content-Addressed Storage and Immutable Task Bundles

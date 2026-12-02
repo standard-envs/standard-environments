@@ -16,7 +16,7 @@ tags:
 timestamp: "2026-10-02T19:36:02Z"
 status: stable
 sources:
-  - ".notes/Research/sandbox-providers-and-byok.md"
+  - "okf/research/sandbox-providers-and-byok.md"
 verified:
   by: "codex/optional-runner-build-limits"
   at: "2026-10-04T18:29:12Z"
@@ -28,8 +28,7 @@ related:
   - "okf/runbooks/worker-loop.md"
 depends_on: []
 implements: []
-supersedes:
-  - ".notes/Research/sandbox-providers-and-byok.md"
+supersedes: []
 ---
 
 # ADR-0005: Temporal Workflow Engine for Long-Running Operations

@@ -11,9 +11,7 @@ tags:
   - projections
 timestamp: "2026-08-29T12:00:00Z"
 status: stable
-sources:
-  - ".notes/Research/ticket-143-metadata-capture-design.md"
-  - ".notes/Research/ticket-143-run-trial-metadata-inventory.md"
+sources: []
 verified:
   by: "tool:ge-okf-validator"
   at: "2026-08-29T12:00:00Z"
@@ -25,9 +23,7 @@ related:
   - "okf/architectures/content-addressed-storage.md"
 depends_on: []
 implements: []
-supersedes:
-  - ".notes/Research/ticket-143-metadata-capture-design.md"
-  - ".notes/Research/ticket-143-run-trial-metadata-inventory.md"
+supersedes: []
 ---
 
 # Research: Run and Trial Metadata Inventory and Capture Design
