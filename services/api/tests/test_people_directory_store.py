@@ -1,13 +1,17 @@
 """The stored People list keeps a write that landed while WorkOS was answering."""
 
+import hashlib
+import hmac
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import HTTPException
+from pydantic import SecretStr
 
 from ge_api.db.tables.identity import IdentityEventCursor, PeopleDirectoryState
-from ge_api.routers.workos_webhook import _drain_deletions, _Hint
+from ge_api.routers.workos_webhook import _drain_deletions, _Hint, workos_webhook
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.identity_lifecycle import IdentityLifecycle
 from ge_api.services.identity_sync import sync_identities
@@ -234,3 +238,25 @@ async def test_a_deletion_webhook_copies_the_cursor_onto_the_directory() -> None
     assert await _drain_deletions(hint) == 200
     assert session.state is not None
     assert session.state.checked_at == checked
+
+
+async def test_a_bad_oidc_config_answers_503_for_a_signed_webhook() -> None:
+    """A signed hint with a bad OIDC config is the logged 503, not an open 500."""
+    body = b'{"event":"user.deleted"}'
+    secret = "synthetic"
+    signed = b"1." + body
+    digest = hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
+    request = MagicMock()
+    request.body = AsyncMock(return_value=body)
+    request.headers = {"workos-signature": f"t=1, v1={digest}"}
+    request.app.state = SimpleNamespace()
+    api = SimpleNamespace(
+        workos_webhook_secret=SecretStr(secret),
+        workos_api_key=SecretStr("sk_test"),
+        identity_sync_interval_seconds=300,
+    )
+    identity = IdentitySettings(workos_client_id="bad", oidc_issuer="http://insecure")
+    services = SimpleNamespace(settings=SimpleNamespace(identity=identity))
+    with pytest.raises(HTTPException) as caught:
+        await workos_webhook(request, api, services)
+    assert caught.value.status_code == 503

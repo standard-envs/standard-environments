@@ -111,13 +111,15 @@ async def workos_webhook(
     if handler is None:
         return Response(status_code=status.HTTP_200_OK)
     identity = services.settings.identity
-    provider = workos_provider(identity)
-    sessions = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
-    transport = cast(
-        httpx.AsyncBaseTransport | None,
-        getattr(request.app.state, "workos_events_transport", None),
-    )
     try:
+        provider = workos_provider(identity)
+        sessions = (
+            getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
+        )
+        transport = cast(
+            httpx.AsyncBaseTransport | None,
+            getattr(request.app.state, "workos_events_transport", None),
+        )
         result = await handler(
             _Hint(
                 request=request,
