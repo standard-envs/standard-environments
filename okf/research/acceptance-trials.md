@@ -2,7 +2,6 @@
 type: research
 title: "Research: S4 Acceptance Trials and Model-Agent Journey Verification"
 description: "Empirical acceptance evidence proving the end-to-end model-agent execution journey with live streaming and zero cost."
-resource: ".notes/acceptance/p1-118-ticket113/README.md"
 tags:
   - research
   - acceptance-trials

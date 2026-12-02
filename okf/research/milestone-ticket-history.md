@@ -2,7 +2,6 @@
 type: research
 title: "Research: Milestone Ticket History and Monorepo Roadmap Reconciliation"
 description: "Complete historical reconciliation of foundational tickets, functional sprints, merged PRs, and roadmap deliverables."
-resource: ".notes/tickets/AUDIT-2026-08-29.md"
 tags:
   - research
   - tickets

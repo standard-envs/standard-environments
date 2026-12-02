@@ -148,6 +148,7 @@ Malformed optional families remain consumable and are surfaced as guidance:
 - **`LNK-004`**: Orphan concept detection (warns on isolated concepts).
 - **`LNK-005`**: Cycle detection in `depends_on` directed graph (must be DAG).
 - **`LNK-006`**: Legacy document redirection verification.
+- **`LNK-007`**: Git-ignored target check. A `resource` pointer, a frontmatter target that LNK-001 checks (`related`, `depends_on`, `implements`, `supersedes`, `sources`, `superseded_by`, and an attested computation's `computation`, `executor` and `attester` resources), or an inline link target that names a path `git check-ignore` reports as ignored is an error, whether or not the file exists locally, because other checkouts cannot resolve it. Inline links in a reserved `index.md` or `log.md` are judged the same way; under `okf-v0.2` every link-integrity item, this one included, is reported as a warning. The judged spelling is the one the resolver reads: a top-level `resource` is judged at the repository root, as freshness reads it, and a missing target at its first spelling inside the repository. A path git cannot judge, such as one beyond a symlink, is not judged, and nothing is judged when git cannot use the repository at all. Prose and code spans that name such paths are not checked.
 
 ## Diff-aware impact check
 

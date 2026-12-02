@@ -1,11 +1,15 @@
 """Unit tests for OKF Schema and Link Integrity Validator."""
 
+import os
+import subprocess
 import textwrap
 from io import StringIO
 from pathlib import Path
 
 from rich.console import Console
 
+from ge_okf import validator as validator_module
+from ge_okf.models import ValidationErrorItem, ValidationReport
 from ge_okf.validator import (
     OKFValidator,
     RichValidationFormatter,
@@ -1002,3 +1006,371 @@ def test_rich_validation_formatter(sample_populated_kb: Path, tmp_path: Path):
     output = buf.getvalue()
     assert "OKF v0.2 Knowledge Base Validation" in output
     assert "VALIDATION SUCCEEDED" in output
+
+
+def test_rich_validation_formatter_prints_markup_in_findings_literally():
+    """A validation finding whose text looks like Rich markup prints it as written."""
+    report = ValidationReport(
+        file_count=1,
+        errors=[
+            ValidationErrorItem(
+                rule_id="LNK-007",
+                message="[b]X[/b]",
+                file_path="[i]f[/i].md",
+                line=3,
+            )
+        ],
+    )
+    buf = StringIO()
+    formatter = RichValidationFormatter(
+        console=Console(file=buf, color_system=None, width=200)
+    )
+
+    formatter.format_report(report)
+
+    assert "[b]X[/b]" in buf.getvalue()
+    assert "[i]f[/i].md" in buf.getvalue()
+
+
+def _ignore_dot_notes(monkeypatch) -> None:
+    """Treat every path under .notes/ as git-ignored, without running git."""
+    monkeypatch.setattr(
+        validator_module,
+        "_git_ignored_paths",
+        lambda root, paths: {path for path in paths if path.startswith(".notes/")},
+    )
+
+
+def _lnk007(report) -> list:
+    """Return the LNK-007 errors in a validation report."""
+    return [item for item in report.errors if item.rule_id == "LNK-007"]
+
+
+def _concept(tmp_path: Path, frontmatter: str, body: str = "Body.\n") -> Path:
+    """Write one concept under tmp_path/okf and return the okf directory."""
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir(exist_ok=True)
+    (okf_dir / "concept.md").write_text(
+        "---\ntype: concept\ntitle: Pointer\n"
+        f"description: Points at a gitignored file.\n{frontmatter}---\n\n{body}",
+        encoding="utf-8",
+    )
+    return okf_dir
+
+
+def test_lnk007_flags_resource_pointer_into_gitignored_path(tmp_path, monkeypatch):
+    _ignore_dot_notes(monkeypatch)
+    okf_dir = _concept(tmp_path, 'resource: ".notes/planning/inventory.jsonl"\n')
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert len(_lnk007(report)) == 1
+
+
+def test_lnk007_flags_gitignored_pointer_even_when_the_file_exists(
+    tmp_path, monkeypatch
+):
+    _ignore_dot_notes(monkeypatch)
+    (tmp_path / ".notes" / "planning").mkdir(parents=True)
+    (tmp_path / ".notes" / "planning" / "inventory.jsonl").write_text(
+        "{}\n", encoding="utf-8"
+    )
+    okf_dir = _concept(tmp_path, 'resource: ".notes/planning/inventory.jsonl"\n')
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert len(_lnk007(report)) == 1
+
+
+def test_lnk007_passes_a_pointer_to_a_tracked_path(tmp_path, monkeypatch):
+    _ignore_dot_notes(monkeypatch)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    okf_dir = _concept(tmp_path, 'resource: "src/app.py"\n')
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert _lnk007(report) == []
+
+
+def test_lnk007_flags_relationship_fields_and_inline_links_into_gitignored_paths(
+    tmp_path, monkeypatch
+):
+    _ignore_dot_notes(monkeypatch)
+    okf_dir = _concept(
+        tmp_path,
+        'related: [".notes/planning/inventory.jsonl"]\n',
+        "See [inventory](.notes/planning/inventory.jsonl).\n",
+    )
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert len(_lnk007(report)) == 2
+    assert not any(item.rule_id in {"LNK-001", "LNK-002"} for item in report.errors)
+
+
+def test_lnk007_ignores_a_gitignored_path_named_only_in_a_code_span(
+    tmp_path, monkeypatch
+):
+    _ignore_dot_notes(monkeypatch)
+    okf_dir = _concept(
+        tmp_path, "", "The plan lives under `.notes/plans/` by convention.\n"
+    )
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert _lnk007(report) == []
+
+
+def test_lnk007_flags_reserved_index_and_log_links_into_gitignored_paths(
+    tmp_path, monkeypatch
+):
+    """An okf-v0.2 index.md or log.md link into a git-ignored path gets LNK-007 too."""
+    _ignore_dot_notes(monkeypatch)
+    (tmp_path / ".notes" / "planning").mkdir(parents=True)
+    (tmp_path / ".notes" / "planning" / "inventory.jsonl").write_text(
+        "{}\n", encoding="utf-8"
+    )
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    (okf_dir / "index.md").write_text(
+        "# Index\n\n## Planning\n\n- [Inventory](../.notes/planning/inventory.jsonl)\n",
+        encoding="utf-8",
+    )
+    (okf_dir / "log.md").write_text(
+        "# Log\n\n## 2026-12-01\n\n"
+        "- Read [inventory](../.notes/planning/inventory.jsonl)\n",
+        encoding="utf-8",
+    )
+
+    report = validate_directory(
+        okf_dir, repo_root=tmp_path, profile=ValidationProfile.OKF_V02
+    )
+
+    assert len([item for item in report.warnings if item.rule_id == "LNK-007"]) == 2
+
+
+def test_reserved_files_with_bad_encoding_keep_the_report(tmp_path, monkeypatch):
+    """A non-UTF-8 index.md or log.md reports VAL-S01 instead of ending validation."""
+    _ignore_dot_notes(monkeypatch)
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    (okf_dir / "index.md").write_bytes(b"# Index\n\n- Read \xff\xfe\n")
+    (okf_dir / "log.md").write_bytes(b"# Log\n\n## 2026-12-01\n\n- Read \xff\xfe\n")
+
+    report = validate_directory(
+        okf_dir, repo_root=tmp_path, profile=ValidationProfile.OKF_V02
+    )
+
+    assert len([item for item in report.errors if item.rule_id == "VAL-S01"]) == 2
+
+
+def test_gitignored_check_judges_nothing_when_git_cannot_answer(tmp_path, monkeypatch):
+    completed = subprocess.CompletedProcess(
+        args=[], returncode=128, stdout="", stderr="fatal: not a git repository"
+    )
+    monkeypatch.setattr(
+        validator_module.subprocess, "run", lambda *args, **kwargs: completed
+    )
+
+    assert validator_module._git_ignored_paths(tmp_path, [".notes/x.md"]) == set()
+
+
+def test_gitignored_check_parses_nul_separated_ignored_paths(tmp_path, monkeypatch):
+    completed = subprocess.CompletedProcess(
+        args=[], returncode=0, stdout=".notes/x.md\0", stderr=""
+    )
+    monkeypatch.setattr(
+        validator_module.subprocess, "run", lambda *args, **kwargs: completed
+    )
+
+    assert validator_module._git_ignored_paths(tmp_path, [".notes/x.md", "a.md"]) == {
+        ".notes/x.md"
+    }
+
+
+def test_gitignored_check_judges_each_path_when_one_fails_the_batch(
+    tmp_path, monkeypatch
+):
+    def fake_run(args, input=None, **_kwargs):
+        """Answer the git probe and refuse a batch that holds the symlinked path."""
+        if "rev-parse" in args:
+            return subprocess.CompletedProcess(args, 0, "true\n", "")
+        paths = [path for path in (input or "").split("\0") if path]
+        if "link/x" in paths and len(paths) > 1:
+            return subprocess.CompletedProcess(args, 128, "", "beyond a symbolic link")
+        ignored = [path for path in paths if path.startswith(".notes/")]
+        stdout = "".join(f"{path}\0" for path in ignored)
+        return subprocess.CompletedProcess(args, 0 if ignored else 1, stdout, "")
+
+    monkeypatch.setattr(validator_module.subprocess, "run", fake_run)
+
+    assert validator_module._git_ignored_paths(tmp_path, ["link/x", ".notes/y"]) == {
+        ".notes/y"
+    }
+
+
+def test_lnk007_judges_only_the_spelling_a_link_resolves_to(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        validator_module,
+        "_git_ignored_paths",
+        lambda root, paths: {path for path in paths if path == "okf/sub/dist/a.md"},
+    )
+    (tmp_path / "dist").mkdir()
+    (tmp_path / "dist" / "a.md").write_text("# A\n", encoding="utf-8")
+    sub = tmp_path / "okf" / "sub"
+    sub.mkdir(parents=True)
+    (sub / "concept.md").write_text(
+        "---\ntype: concept\ntitle: Pointer\n"
+        "description: Links to a tracked file.\n---\n\n"
+        "See [a](dist/a.md).\n",
+        encoding="utf-8",
+    )
+
+    report = validate_directory(tmp_path / "okf", repo_root=tmp_path)
+
+    assert _lnk007(report) == []
+
+
+def test_gitignore_spelling_follows_the_v02_bundle_root_for_a_leading_slash(tmp_path):
+    bundle = tmp_path / "okf"
+    bundle.mkdir()
+    validator = OKFValidator(repo_root=tmp_path, profile=ValidationProfile.OKF_V02)
+
+    spelling = validator._gitignore_spelling(
+        bundle / "concept.md", "/x.md", tmp_path, bundle_root=bundle
+    )
+
+    assert spelling == "okf/x.md"
+
+
+def test_lnk007_judges_a_top_level_resource_at_the_repository_root(
+    tmp_path, monkeypatch
+):
+    """Judge a top-level resource at the repository root, where freshness reads it."""
+    monkeypatch.setattr(
+        validator_module,
+        "_git_ignored_paths",
+        lambda root, paths: {path for path in paths if path == "dist/app.py"},
+    )
+    (tmp_path / "okf" / "dist").mkdir(parents=True)
+    (tmp_path / "okf" / "dist" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    okf_dir = _concept(tmp_path, "resource: dist/app.py\n")
+
+    report = validate_directory(okf_dir, repo_root=tmp_path)
+
+    assert len(_lnk007(report)) == 1
+
+
+def test_gitignore_spelling_keeps_a_missing_relative_target_in_repo(tmp_path):
+    """Judge a missing target at its first spelling inside the repository."""
+    okf = tmp_path / "okf"
+    okf.mkdir()
+    validator = OKFValidator(repo_root=tmp_path)
+
+    spelling = validator._gitignore_spelling(
+        okf / "concept.md", "../.notes/missing.md", tmp_path
+    )
+
+    assert spelling == ".notes/missing.md"
+
+
+def test_gitignored_check_probes_git_once_when_it_cannot_use_the_repo(
+    tmp_path, monkeypatch
+):
+    """Outside a git checkout, git is probed once rather than once per path."""
+    calls = []
+
+    def fake_run(args, **_kwargs):
+        """Refuse every git call and record its arguments."""
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 128, "", "not a git repository")
+
+    monkeypatch.setattr(validator_module.subprocess, "run", fake_run)
+
+    ignored = validator_module._git_ignored_paths(tmp_path, ["a.md", "b.md", "c.md"])
+
+    assert ignored == set()
+    assert len(calls) == 2
+
+
+def test_gitignored_check_isolates_one_refused_path_in_few_probes(
+    tmp_path, monkeypatch
+):
+    """One path git refuses costs a handful of probes, not one per candidate."""
+    candidates = [f"d/{index:03d}.md" for index in range(64)]
+    ignored_paths = {"d/002.md"}
+    probes = []
+
+    def fake_check_ignore(root, paths):
+        """Refuse any batch holding d/031.md; otherwise report the ignored paths."""
+        probes.append(list(paths))
+        if "d/031.md" in paths:
+            return None
+        return {path for path in paths if path in ignored_paths}
+
+    monkeypatch.setattr(validator_module, "_check_ignore", fake_check_ignore)
+    monkeypatch.setattr(validator_module, "_in_git_checkout", lambda root: True)
+
+    ignored = validator_module._git_ignored_paths(tmp_path, candidates)
+
+    assert ignored == {"d/002.md"}
+    assert len(probes) <= 20
+
+
+def test_gitignore_spelling_judges_the_in_repo_candidate_the_resolver_reads(tmp_path):
+    """Judge the in-repository spelling even when a sibling outside the repo exists."""
+    repo = tmp_path / "repo"
+    (repo / "okf").mkdir(parents=True)
+    (repo / ".notes").mkdir()
+    (repo / ".notes" / "x.md").write_text("# X\n", encoding="utf-8")
+    (tmp_path / ".notes").mkdir()
+    (tmp_path / ".notes" / "x.md").write_text("# X\n", encoding="utf-8")
+    validator = OKFValidator(repo_root=repo)
+
+    spelling = validator._gitignore_spelling(
+        repo / "okf" / "concept.md", "../.notes/x.md", repo
+    )
+
+    assert spelling == ".notes/x.md"
+
+
+def test_git_calls_drop_inherited_repository_location(tmp_path, monkeypatch):
+    """Git calls ignore GIT_DIR and GIT_WORK_TREE inherited from another repository."""
+    monkeypatch.setenv("GIT_DIR", "/elsewhere/.git")
+    monkeypatch.setenv("GIT_WORK_TREE", "/elsewhere")
+    seen = []
+
+    def fake_run(args, **kwargs):
+        """Record the environment each git call would run with."""
+        seen.append(kwargs["env"] if kwargs.get("env") is not None else os.environ)
+        return subprocess.CompletedProcess(args, 1, "", "")
+
+    monkeypatch.setattr(validator_module.subprocess, "run", fake_run)
+
+    validator_module._check_ignore(tmp_path, ["a.md"])
+    validator_module._in_git_checkout(tmp_path)
+
+    assert len(seen) == 2
+    for env in seen:
+        assert "GIT_DIR" not in env
+        assert "GIT_WORK_TREE" not in env
+
+
+def test_git_calls_disable_repo_configured_fsmonitor(tmp_path, monkeypatch):
+    """Git calls disable a checkout's core.fsmonitor, which would run a command."""
+    seen = []
+
+    def fake_run(args, **kwargs):
+        """Record the argument list each git call would run with."""
+        seen.append(list(args))
+        return subprocess.CompletedProcess(args, 1, "", "")
+
+    monkeypatch.setattr(validator_module.subprocess, "run", fake_run)
+
+    validator_module._check_ignore(tmp_path, ["a.md"])
+    validator_module._in_git_checkout(tmp_path)
+
+    assert len(seen) == 2
+    for args in seen:
+        assert args[:3] == ["git", "-c", "core.fsmonitor=false"]

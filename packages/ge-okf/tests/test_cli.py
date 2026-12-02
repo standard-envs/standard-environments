@@ -3,13 +3,23 @@
 import json
 import re
 import textwrap
+from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 from typer.testing import CliRunner
 
 from ge_cli.main import app as ge_app
+from ge_okf import cli as cli_module
 from ge_okf.cli import app
 from ge_okf.graph import graph_export_formats
+from ge_okf.models import (
+    FreshnessReport,
+    StalenessItem,
+    StalenessReason,
+    ValidationErrorItem,
+    ValidationReport,
+)
 
 runner = CliRunner()
 
@@ -41,6 +51,98 @@ def test_cli_validate_failure(temp_okf_workspace: Path):
 
     result = runner.invoke(app, ["validate", str(temp_okf_workspace)])
     assert result.exit_code == 1
+
+
+def test_cli_validate_table_prints_markup_in_findings_literally(
+    tmp_path: Path, monkeypatch
+):
+    """A finding whose text looks like Rich markup prints it as written."""
+    report = ValidationReport(
+        file_count=1,
+        errors=[
+            ValidationErrorItem(
+                rule_id="LNK-007",
+                message="[bold red]X[/bold red]",
+                file_path="[b]f[/b].md",
+                line=3,
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        cli_module, "validate_directory", lambda *args, **kwargs: report
+    )
+
+    result = runner.invoke(app, ["validate", str(tmp_path)])
+
+    assert "[bold red]X[/bold red]" in result.output
+    assert "[b]f[/b].md" in result.output
+
+
+def test_cli_freshness_table_prints_markup_in_findings_literally(
+    tmp_path: Path, monkeypatch
+):
+    """A freshness finding whose text looks like Rich markup prints it as written."""
+    item = StalenessItem(
+        rule_id="FRS-001",
+        concept_id="[i]c[/i].md",
+        concept_title="C",
+        reason=StalenessReason.HARD_EXPIRED,
+        message="[b]X[/b]",
+    )
+    report = FreshnessReport(
+        evaluated_at=datetime(2026, 12, 1, tzinfo=UTC),
+        reference_time="2026-12-01T00:00:00Z",
+        total_concepts_evaluated=1,
+        items=[item],
+    )
+    monkeypatch.setattr(cli_module, "check_freshness", lambda *args, **kwargs: report)
+
+    result = runner.invoke(app, ["freshness", str(tmp_path)])
+
+    assert "[b]X[/b]" in result.output
+    assert "[i]c[/i].md" in result.output
+
+
+def test_cli_graph_errors_print_markup_in_the_values_literally(tmp_path: Path):
+    """A graph format or path holding bracket tags prints as written."""
+    unknown = runner.invoke(app, ["graph", str(tmp_path), "--format", "[b]x[/b]"])
+    absent = runner.invoke(app, ["graph", str(tmp_path / "[bold]gone[/bold]")])
+
+    assert "'[b]x[/b]'" in unknown.output
+    # Rich folds a long path at 80 columns, so compare without whitespace.
+    assert "[bold]gone[/bold]" in "".join(absent.output.split())
+
+
+def test_cli_report_error_prints_markup_in_the_path_literally(tmp_path: Path):
+    """A report path holding bracket tags prints as written."""
+    result = runner.invoke(app, ["report", str(tmp_path / "[i]gone[/i]")])
+
+    # Rich folds a long path at 80 columns, so compare without whitespace.
+    assert "[i]gone[/i]" in "".join(result.output.split())
+
+
+def test_cli_impact_prints_markup_in_the_base_and_findings_literally(
+    tmp_path: Path, monkeypatch
+):
+    """The impact base and its missing-update lines print bracket tags as written."""
+    report = SimpleNamespace(
+        changed_paths=["[b]src[/b].py"],
+        unmapped_paths=[],
+        required_unmapped_paths=[],
+        excluded_paths=[],
+        missing_updates=[
+            SimpleNamespace(source_path="[b]src[/b].py", concept_paths=["[i]c[/i].md"])
+        ],
+        edited_dependency_only=[],
+        is_current=False,
+    )
+    monkeypatch.setattr(cli_module, "check_impact", lambda *args, **kwargs: report)
+
+    result = runner.invoke(app, ["impact", str(tmp_path), "--base", "[u]HEAD[/u]"])
+
+    assert result.exit_code == 1
+    assert "Base: [u]HEAD[/u]" in result.output
+    assert "[b]src[/b].py requires: [i]c[/i].md" in result.output
 
 
 def test_cli_validate_missing_target():

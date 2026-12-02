@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Sequence
+import subprocess
+from collections.abc import Iterable, Sequence
 from datetime import date, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -13,6 +14,7 @@ import yaml
 from markdown_it import MarkdownIt
 from pydantic import ValidationError
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
@@ -45,6 +47,11 @@ class ValidationProfile(StrEnum):
     GE_GRAPH = "ge-graph"
 
 
+def markup_free(value: object) -> str:
+    """Return a value escaped so Rich prints its text without parsing markup."""
+    return escape(str(value))
+
+
 def find_repo_root(path: str | Path | None = None) -> Path:
     """Find repository root by walking upwards looking for .git or pyproject.toml."""
     if path:
@@ -62,6 +69,86 @@ def find_repo_root(path: str | Path | None = None) -> Path:
             return p.parent
         return p
     return Path.cwd().resolve()
+
+
+_REPOSITORY_LOCATION_VARS = frozenset(
+    {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"}
+)
+# A checkout's core.fsmonitor command would otherwise run during git calls.
+_GIT_SAFE_CONFIG = ("-c", "core.fsmonitor=false")
+
+
+def _git_env() -> dict[str, str]:
+    """Return the environment without variables that would name another repository."""
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if key not in _REPOSITORY_LOCATION_VARS
+    }
+
+
+def _check_ignore(root: Path, paths: Sequence[str]) -> set[str] | None:
+    """Ask git which of these paths it ignores; None when git cannot answer for them."""
+    payload = "".join(f"{path}\0" for path in paths)
+    result = subprocess.run(
+        ["git", *_GIT_SAFE_CONFIG, "-C", str(root), "check-ignore", "--stdin", "-z"],
+        input=payload,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_git_env(),
+    )
+    if result.returncode not in (0, 1):
+        return None
+    return {path for path in result.stdout.split("\0") if path}
+
+
+def _in_git_checkout(root: Path) -> bool:
+    """Return whether git can use the repository at root at all."""
+    result = subprocess.run(
+        [
+            "git",
+            *_GIT_SAFE_CONFIG,
+            "-C",
+            str(root),
+            "rev-parse",
+            "--is-inside-work-tree",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_git_env(),
+    )
+    return result.returncode == 0
+
+
+def _git_ignored_paths(root: Path, paths: Iterable[str]) -> set[str]:
+    """Repo-relative paths git ignores; a batch git refuses is judged path by path."""
+    candidates = sorted(set(paths))
+    if not candidates:
+        return set()
+    try:
+        batch = _check_ignore(root, candidates)
+        if batch is not None:
+            return batch
+        # Outside a checkout git refuses every path alike; one probe says so.
+        if not _in_git_checkout(root):
+            return set()
+        # One path git cannot judge (beyond a symlink) fails the whole batch.
+        return _judge_by_halves(root, candidates)
+    except OSError:
+        return set()
+
+
+def _judge_by_halves(root: Path, candidates: list[str]) -> set[str]:
+    """Ignored paths among candidates, halving any batch git refuses."""
+    batch = _check_ignore(root, candidates)
+    if batch is not None or len(candidates) == 1:
+        return batch or set()
+    middle = len(candidates) // 2
+    return _judge_by_halves(root, candidates[:middle]) | _judge_by_halves(
+        root, candidates[middle:]
+    )
 
 
 class OKFValidator:
@@ -800,15 +887,208 @@ class OKFValidator:
                     )
         return items
 
+    def _frontmatter_pointer_fields(
+        self, doc: OKFDocument
+    ) -> list[tuple[str, list[str]]]:
+        """List each frontmatter field that names link targets, with those targets."""
+        fm = doc.frontmatter
+        rel_fields = [
+            ("related", fm.related),
+            ("depends_on", fm.depends_on),
+            ("implements", fm.implements),
+            ("supersedes", fm.supersedes),
+        ]
+        if self.check_sources:
+            rel_fields.append(
+                (
+                    "sources",
+                    [
+                        source.resource if isinstance(source, SourceRecord) else source
+                        for source in fm.sources
+                    ],
+                )
+            )
+        if fm.superseded_by:
+            rel_fields.append(("superseded_by", [fm.superseded_by]))
+        if (
+            self.profile == ValidationProfile.OKF_V02
+            and fm.type.casefold() == "attested computation"
+        ):
+            attested_assets = [
+                ("Attested Computation computation", fm.computation),
+                (
+                    "Attested Computation executor.resource",
+                    fm.executor.resource if fm.executor else None,
+                ),
+                (
+                    "Attested Computation attester.resource",
+                    fm.attester.resource if fm.attester else None,
+                ),
+            ]
+            rel_fields.extend(
+                (field_name, [target])
+                for field_name, target in attested_assets
+                if target
+            )
+        return rel_fields
+
+    def _gitignore_spelling(
+        self,
+        source: Path,
+        target: str,
+        root: Path,
+        bundle_root: Path | None = None,
+        *,
+        resource: bool = False,
+    ) -> str | None:
+        """Return the repo-relative path a pointer or link resolves to."""
+        clean = target.split("#", 1)[0].strip()
+        if not clean or clean.startswith(("http://", "https://", "mailto:")):
+            return None
+        if resource:
+            # Freshness reads a top-level resource from the repository root.
+            candidates = [root / clean.lstrip("/")]
+        elif self.profile == ValidationProfile.OKF_V02 and bundle_root:
+            base = bundle_root if clean.startswith("/") else source.parent
+            candidates = [base / clean.lstrip("/")]
+        elif clean.startswith("/"):
+            candidates = [root / clean.lstrip("/")]
+        else:
+            candidates = [root / clean, source.parent / clean]
+        paths = [Path(os.path.normpath(candidate)) for candidate in candidates]
+        # The resolver reads only candidates inside the repository: the first that
+        # exists, else the first spelling, which is what a missing link is judged at.
+        inside = [path for path in paths if path.is_relative_to(root)]
+        if not inside:
+            return None
+        chosen = next((path for path in inside if path.exists()), inside[0])
+        return chosen.relative_to(root).as_posix()
+
+    def _points_into_gitignored(
+        self,
+        source: Path,
+        target: str,
+        root: Path,
+        bundle_root: Path | None,
+        ignored: set[str],
+        *,
+        resource: bool = False,
+    ) -> bool:
+        """Return whether a pointer or link names a path git ignores."""
+        spelling = self._gitignore_spelling(
+            source, target, root, bundle_root, resource=resource
+        )
+        return spelling is not None and spelling in ignored
+
+    def _lnk007_error(
+        self, rel_path: str, message: str, line: int | None = None
+    ) -> ValidationErrorItem:
+        """Build one LNK-007 error for a pointer or link into a git-ignored path."""
+        return ValidationErrorItem(
+            rule_id="LNK-007",
+            message=message,
+            file_path=rel_path,
+            line=line,
+            severity=ValidationSeverity.ERROR,
+        )
+
+    def _reserved_entry(
+        self, path: Path, bundle_root: Path
+    ) -> tuple[str, Path, list[InlineLink]]:
+        """Return a reserved file's bundle path, its path and its inline links."""
+        resolved = path.resolve()
+        root = bundle_root.resolve()
+        try:
+            if resolved.name.lower() == "index.md":
+                links = parse_okf_index_file(resolved, bundle_root=root).inline_links
+            else:
+                links = parse_okf_log_file(resolved).inline_links
+        except (ParserError, OSError, UnicodeDecodeError):
+            # validate_reserved_file already reports an unreadable file as VAL-S01.
+            links = []
+        return self._bookkeeping_path(resolved, bundle_root=root), resolved, links
+
+    def _reserved_gitignored_items(
+        self,
+        reserved: Sequence[tuple[str, Path, list[InlineLink]]],
+        root: Path,
+        bundle_root: Path | None,
+        ignored: set[str],
+    ) -> list[ValidationErrorItem]:
+        """Return LNK-007 items for reserved index and log links into ignored paths."""
+        items: list[ValidationErrorItem] = []
+        for rel_path, path, links in reserved:
+            for link in links:
+                if link.is_external or not link.target_path:
+                    continue
+                if self._points_into_gitignored(
+                    path, link.target_path, root, bundle_root, ignored
+                ):
+                    items.append(
+                        self._lnk007_error(
+                            rel_path,
+                            f"Inline link target is git-ignored, so other "
+                            f"checkouts cannot resolve it: '{link.target_path}'",
+                            line=link.line,
+                        )
+                    )
+        return items
+
+    def _gitignored_pointers(
+        self,
+        documents: dict[str, OKFDocument],
+        root: Path,
+        bundle_root: Path | None,
+        reserved: Sequence[tuple[str, Path, list[InlineLink]]] = (),
+    ) -> set[str]:
+        """Return the git-ignored repo paths the documents' pointers and links name."""
+        candidates: set[str] = set()
+        for _, path, links in reserved:
+            for link in links:
+                if link.is_external or not link.target_path:
+                    continue
+                spelling = self._gitignore_spelling(
+                    path, link.target_path, root, bundle_root
+                )
+                if spelling:
+                    candidates.add(spelling)
+        for doc in documents.values():
+            targets = [
+                target
+                for _, values in self._frontmatter_pointer_fields(doc)
+                for target in values
+            ]
+            targets.extend(
+                link.target_path
+                for link in doc.inline_links
+                if link.target_path and not link.is_external
+            )
+            for target in targets:
+                spelling = self._gitignore_spelling(doc.path, target, root, bundle_root)
+                if spelling:
+                    candidates.add(spelling)
+            if doc.frontmatter.resource:
+                spelling = self._gitignore_spelling(
+                    doc.path, doc.frontmatter.resource, root, resource=True
+                )
+                if spelling:
+                    candidates.add(spelling)
+        return _git_ignored_paths(root, candidates)
+
     def validate_link_integrity(
         self,
         documents: dict[str, OKFDocument],
         legacy_dirs: list[str | Path] | None = None,
         bundle_root: Path | None = None,
+        reserved: Sequence[tuple[str, Path, list[InlineLink]]] = (),
     ) -> list[ValidationErrorItem]:
-        """Validate LNK-001 through LNK-006 rules across all loaded documents."""
+        """Validate LNK-001 through LNK-007 rules across all loaded documents."""
         errors: list[ValidationErrorItem] = []
         root = self.repo_root or Path.cwd().resolve()
+        ignored = self._gitignored_pointers(documents, root, bundle_root, reserved)
+        errors.extend(
+            self._reserved_gitignored_items(reserved, root, bundle_root, ignored)
+        )
 
         doc_headings = {
             rel: {h.slug for h in doc.headings} for rel, doc in documents.items()
@@ -820,51 +1100,36 @@ class OKFValidator:
         for rel_path, doc in documents.items():
             fm = doc.frontmatter
 
-            # LNK-001: Frontmatter Target Exists
-            rel_fields = [
-                ("related", fm.related),
-                ("depends_on", fm.depends_on),
-                ("implements", fm.implements),
-                ("supersedes", fm.supersedes),
-            ]
-            if self.check_sources:
-                rel_fields.append(
-                    (
-                        "sources",
-                        [
-                            source.resource
-                            if isinstance(source, SourceRecord)
-                            else source
-                            for source in fm.sources
-                        ],
+            # LNK-007: A frontmatter resource pointer into a git-ignored path
+            if fm.resource and self._points_into_gitignored(
+                doc.path, fm.resource, root, bundle_root, ignored, resource=True
+            ):
+                errors.append(
+                    self._lnk007_error(
+                        rel_path,
+                        f"Target is git-ignored, so other checkouts cannot "
+                        f"resolve it: '{fm.resource}' (field: 'resource')",
                     )
                 )
-            if fm.superseded_by:
-                rel_fields.append(("superseded_by", [fm.superseded_by]))
-            if (
-                self.profile == ValidationProfile.OKF_V02
-                and fm.type.casefold() == "attested computation"
-            ):
-                attested_assets = [
-                    ("Attested Computation computation", fm.computation),
-                    (
-                        "Attested Computation executor.resource",
-                        fm.executor.resource if fm.executor else None,
-                    ),
-                    (
-                        "Attested Computation attester.resource",
-                        fm.attester.resource if fm.attester else None,
-                    ),
-                ]
-                rel_fields.extend(
-                    (field_name, [target])
-                    for field_name, target in attested_assets
-                    if target
-                )
+
+            # LNK-001: Frontmatter Target Exists
+            rel_fields = self._frontmatter_pointer_fields(doc)
 
             for field_name, targets in rel_fields:
                 for target in targets:
                     if target.startswith(("http://", "https://", "mailto:")):
+                        continue
+                    if self._points_into_gitignored(
+                        doc.path, target, root, bundle_root, ignored
+                    ):
+                        errors.append(
+                            self._lnk007_error(
+                                rel_path,
+                                f"Target is git-ignored, so other checkouts "
+                                f"cannot resolve it: '{target}' "
+                                f"(field: '{field_name}')",
+                            )
+                        )
                         continue
                     resolved = self._resolve_target_path(
                         doc,
@@ -900,6 +1165,18 @@ class OKFValidator:
                     continue
 
                 if link.target_path:
+                    if self._points_into_gitignored(
+                        doc.path, link.target_path, root, bundle_root, ignored
+                    ):
+                        errors.append(
+                            self._lnk007_error(
+                                rel_path,
+                                f"Inline link target is git-ignored, so other "
+                                f"checkouts cannot resolve it: '{link.target_path}'",
+                                line=link.line,
+                            )
+                        )
+                        continue
                     resolved = self._resolve_target_path(
                         doc,
                         link.target_path,
@@ -1158,6 +1435,7 @@ class OKFValidator:
         all_warnings: list[ValidationErrorItem] = []
         checked_files: list[str] = []
         documents: dict[str, OKFDocument] = {}
+        reserved: list[tuple[str, Path, list[InlineLink]]] = []
 
         if target_obj.is_file():
             checked_files.append(str(target_obj))
@@ -1167,6 +1445,7 @@ class OKFValidator:
             ):
                 doc = None
                 items = self.validate_reserved_file(target_obj, target_obj.parent)
+                reserved.append(self._reserved_entry(target_obj, target_obj.parent))
             else:
                 doc, items = self.validate_file_schema(
                     target_obj,
@@ -1196,6 +1475,7 @@ class OKFValidator:
                     and md_file.name.lower() in {"index.md", "log.md"}
                 ):
                     items = self.validate_reserved_file(md_file, target_obj)
+                    reserved.append(self._reserved_entry(md_file, target_obj))
                     checked_files.append(str(md_file))
                     for it in items:
                         if it.severity == ValidationSeverity.ERROR:
@@ -1240,6 +1520,7 @@ class OKFValidator:
             documents,
             legacy_dirs=legacy_dirs,
             bundle_root=bundle_root,
+            reserved=reserved,
         )
         if self.profile == ValidationProfile.OKF_V02:
             for item in link_items:
@@ -1347,20 +1628,20 @@ class RichValidationFormatter:
 
         for err in report.errors:
             table.add_row(
-                err.file_path,
+                markup_free(err.file_path),
                 err.rule_id,
                 "[bold red]ERROR[/bold red]",
                 str(err.line) if err.line else "-",
-                err.message,
+                markup_free(err.message),
             )
 
         for warn in report.warnings:
             table.add_row(
-                warn.file_path,
+                markup_free(warn.file_path),
                 warn.rule_id,
                 "[bold yellow]WARN[/bold yellow]",
                 str(warn.line) if warn.line else "-",
-                warn.message,
+                markup_free(warn.message),
             )
 
         self.console.print(table)

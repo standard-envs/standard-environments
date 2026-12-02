@@ -2,7 +2,6 @@
 type: dataset
 title: "APEX Benchmark Adapter and Conversion Specification"
 description: "How the APEX adapter converts APEX-Agents entries into Harbor task directories, how a world reaches the task image, how the loader reads the result, and where conversion failures are recorded."
-resource: ".notes/planning/conversion_failures.jsonl"
 tags:
   - dataset
   - apex

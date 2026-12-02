@@ -1,0 +1,29 @@
+# Timestamps are UTC, as ge-okf attest writes them: 03:45Z is 22:45 on 2026-12-01 in America/New_York.
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude/sta-199-gitignored-links"
+  at: "2026-12-02T03:45:35.443260Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check: okf/research/sandbox-providers-and-byok.md lost its top-level resource pointer into .notes/ (STA-199). Searched: the impact report and that dependency's frontmatter diff. Not read: this note's body or frontmatter."
+  details: "No change to this note; it depends on a note whose resource pointer into a gitignored path was removed."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/sta-199-gitignored-links"
+  at: "2026-12-02T03:45:35.443260Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check: okf/research/sandbox-providers-and-byok.md lost its top-level resource pointer into .notes/ (STA-199). Searched: the impact report and that dependency's frontmatter diff. Not read: this note's body or frontmatter."
+  details: "No change to this note; it depends on a note whose resource pointer into a gitignored path was removed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-199-gitignored-links"
+  at: "2026-12-02T03:45:35.443260Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check: okf/research/sandbox-providers-and-byok.md lost its top-level resource pointer into .notes/ (STA-199). Searched: the impact report and that dependency's frontmatter diff. Not read: this note's body or frontmatter."
+  details: "No change to this note; it depends on a note whose resource pointer into a gitignored path was removed."
+- note: "okf/research/local-model-server-facts.md"
+  by: "claude/sta-199-gitignored-links"
+  at: "2026-12-02T03:45:36.963059Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check: okf/research/ticket-144-local-endpoint-hf-probes.md lost its top-level resource pointer into .notes/ (STA-199). Searched: the impact report and that dependency's frontmatter diff. Not read: this note's body or frontmatter."
+  details: "No change to this note; it depends on a note whose resource pointer into a gitignored path was removed."

@@ -2,7 +2,6 @@
 type: research
 title: "Research: Local Model Endpoints and Hugging Face Probes"
 description: "Empirical probes of local LLM servers (LM Studio, Ollama) and Hugging Face Inference Providers with SSRF security boundaries."
-resource: ".notes/Research/ticket-144-local-endpoint-hf-probe-matrix.md"
 tags:
   - research
   - local-models

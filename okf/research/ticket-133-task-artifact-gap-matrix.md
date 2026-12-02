@@ -2,7 +2,6 @@
 type: research
 title: "Research: Task Artifacts to Composed Images Gap Matrix"
 description: "Empirical verification and gap analysis of task creation artifacts, catalog MCP composition, and OCI image generation."
-resource: ".notes/Research/ticket-133-task-artifacts-to-image-gap-matrix.md"
 tags:
   - research
   - task-authoring

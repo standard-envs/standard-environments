@@ -2,7 +2,6 @@
 type: research
 title: "Research: Run and Trial Metadata Inventory and Capture Design"
 description: "Design and inventory for capturing complete execution metadata from Harbor trials, ATIF trajectories, and RewardKit judges."
-resource: ".notes/Research/ticket-143-metadata-capture-design.md"
 tags:
   - research
   - metadata-capture

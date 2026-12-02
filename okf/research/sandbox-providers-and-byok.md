@@ -2,7 +2,6 @@
 type: research
 title: "Research: Sandbox Providers, BYOK Vaulting, and Execution Topologies"
 description: "Comparative research report evaluating 16 sandbox execution providers, BYOK credential models, and cost-concurrency trade-offs."
-resource: ".notes/Research/sandbox-providers-and-byok.md"
 tags:
   - research
   - sandboxes
