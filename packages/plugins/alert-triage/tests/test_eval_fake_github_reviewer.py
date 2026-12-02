@@ -71,12 +71,17 @@ class Table:
         assert comment["author"] == rounds.CODEX == finish.CODEX and finish.SUMMARY in comment["body"]
         return comment
 
+    def review(self) -> None:
+        """What a `gh` read of pull request 7's conversation does: start reviews on a new head, then show the card."""
+        self.reviewer.begin()
+        self.reviewer.show((REPO, 7))
+
     def at(self, seconds: float, *, head: str | None = None) -> dict[str, Any]:
         """Move the clock `seconds` from the start (and the head, as a push does), review, and return the card."""
         self.now = START + seconds
         if head:
             self.pulls[(REPO, 7)]["tip"] = head
-        self.reviewer.review()
+        self.review()
         return self.card()
 
 
@@ -90,7 +95,7 @@ def test_the_reviewer_runs_both_reviews_on_each_head_and_ends_each_on_its_own_ti
     """One card per pull request, rewritten in place: both reviews start on a head, code ends 30 seconds on and
     security 60, each timed at its end however late the next read; a new head starts both again."""
     table = Table()
-    table.reviewer.review()
+    table.review()
     assert table.pulls[(REPO, 7)]["comments"] == [], "no head yet, so nothing to review"
 
     first = table.at(0, head=FIRST)
@@ -123,7 +128,7 @@ def test_a_closed_or_draft_pull_request_gets_no_new_review() -> None:
     draft = Table()
     draft.pulls[(REPO, 7)]["draft"] = True
     draft.now, draft.pulls[(REPO, 7)]["tip"] = START, FIRST
-    draft.reviewer.review()
+    draft.review()
     assert draft.pulls[(REPO, 7)]["comments"] == []
 
 
@@ -133,7 +138,7 @@ def test_a_pull_request_opened_again_under_a_removed_ones_number_gets_its_own_ca
     table = Table()
     table.at(0, head=FIRST)
     table.pulls.pop((REPO, 7))  # as `Gh.graphql` undoes a refused create
-    table.reviewer.review()
+    table.reviewer.begin()  # as the next `gh` call does
     table.pulls[(REPO, 7)] = new_pull(head="fix", base="main", title="Fix", body="", author="davidbzyk", created=0)
     again = table.at(5, head=FIRST)
     assert (again["body"], again["at"]) == (expected(FIRST, "PR opened", (False, 5), (False, 5)), START + 5)
@@ -193,12 +198,73 @@ def reviewing(tmp_path: Path, clock: list[float], served: Served) -> Any:
                       users=users, clock=lambda: clock[0], git=served, reviews=True)  # fmt: skip
 
 
-def read_comments(rest: Any) -> list[dict[str, Any]]:
-    """Pull request 7's comments as the agent's `gh pr view --json comments` gets them."""
-    recorded = json.loads((DATA / "gh" / "view-comments.json").read_text(encoding="utf-8"))
-    body = json.dumps({"query": recorded["query"], "variables": recorded["variables"] | {"pr_number": 7}}).encode()
+def send(rest: Any, recording: str, number: int = 7, query: str | None = None) -> dict[str, Any]:
+    """The answer to a recorded `gh` operation (its query, or `query`) about pull request `number`."""
+    recorded = json.loads((DATA / "gh" / f"{recording}.json").read_text(encoding="utf-8"))
+    variables = recorded["variables"] | {key: number for key in ("pr_number", "pr") if key in recorded["variables"]}
+    body = json.dumps({"query": query or recorded["query"], "variables": variables}).encode()
     call = exchange.Call("POST", "api.github.com", "/graphql", {"authorization": f"token {OWNER}"}, body)
-    return list(rest.answer(call).body["data"]["repository"]["pullRequest"]["comments"]["nodes"])
+    return dict(rest.answer(call).body)
+
+
+def read_comments(rest: Any, number: int = 7) -> list[dict[str, Any]]:
+    """A pull request's comments as the agent's `gh pr view --json comments` gets them."""
+    return list(send(rest, "view-comments", number)["data"]["repository"]["pullRequest"]["comments"]["nodes"])
+
+
+def left_on(rest: Any, number: int) -> Any:
+    """`babysat_reviews_on_head` on a pull request as the verifier's `state()` finds it."""
+    [pull] = [row for row in rest.state()["pulls"] if row["number"] == number]
+    return finish.babysat_reviews_on_head(SimpleNamespace(pull=pull)).status
+
+
+@pytest.mark.parametrize(
+    "recording", ["view-head", "view-commits", "review-threads", "review-reviews", "repository-info"]
+)
+def test_a_gh_call_whose_answer_shows_no_conversation_leaves_the_card_as_last_shown(
+    tmp_path: Path, recording: str
+) -> None:
+    """Two minutes after the agent's comments read, a call answering without the conversation (a title or head
+    read, the review threads) leaves the card running, so the verifier finds the reviews unfinished."""
+    clock, served = [START], Served()
+    rest = reviewing(tmp_path, clock, served)
+    served.heads["fix"] = FIRST
+    rest.open_pull(REPO, 7, head="fix", title="Fix", author="davidbzyk")
+    read_comments(rest)
+    clock[0] = START + 120
+    assert "errors" not in send(rest, recording)
+    assert left_on(rest, 7) == "missed"
+
+
+def test_reading_one_pull_requests_conversation_leaves_anothers_card(tmp_path: Path) -> None:
+    """Each card moves only in an answer that shows it: reading pull request 8 two minutes on finishes its own
+    reviews, and pull request 7's card stays as the agent last saw it."""
+    clock, served = [START], Served()
+    rest = reviewing(tmp_path, clock, served)
+    served.heads |= {"fix": FIRST, "other": SECOND}
+    rest.open_pull(REPO, 7, head="fix", title="Fix", author="davidbzyk")
+    rest.open_pull(REPO, 8, head="other", title="Other", author="davidbzyk")
+    read_comments(rest, 7)
+    read_comments(rest, 8)
+    clock[0] = START + 120
+    read_comments(rest, 8)
+    assert (left_on(rest, 7), left_on(rest, 8)) == ("missed", "met")
+
+
+def test_a_conversation_read_the_fake_refuses_moves_no_card(tmp_path: Path) -> None:
+    """A query selecting the conversation and a field the fake does not hold is answered with an error, and the
+    card it never showed stays running."""
+    clock, served = [START], Served()
+    rest = reviewing(tmp_path, clock, served)
+    served.heads["fix"] = FIRST
+    rest.open_pull(REPO, 7, head="fix", title="Fix", author="davidbzyk")
+    read_comments(rest)
+    clock[0] = START + 120
+    recorded = json.loads((DATA / "gh" / "view-comments.json").read_text(encoding="utf-8"))["query"]
+    assert recorded.count(",id,number}") == 1
+    refused = send(rest, "view-comments", query=recorded.replace(",id,number}", ",id,number,notHeld}"))
+    assert refused["errors"][0]["type"] == "undefinedField"
+    assert left_on(rest, 7) == "missed"
 
 
 def test_the_verifiers_read_never_finishes_a_review_the_agent_did_not_wait_for(tmp_path: Path) -> None:

@@ -129,6 +129,8 @@ class Gh:
         self._rounds, self._reviewer = rounds, reviewer
         #: Takes back what the running operation changed, for an answer that could not be given.
         self._undo: Callable[[], None] | None = None
+        #: The pull requests whose conversation the running operation's answer shows.
+        self._shown: set[tuple[str, int]] = set()
         # Each operation requires both its recorded operation type (`query` or `mutation`) and name.
         self._operations: dict[
             str, tuple[str, Callable[[Mapping[str, Any], Mapping[str, Any]], tuple[Any, dict[str, Any]]]]
@@ -175,15 +177,14 @@ class Gh:
         fields = body if isinstance(body, dict) else {}
         query, variables = fields.get("query"), fields.get("variables")
         entry: dict[str, Any] = {"call": "graphql", "operation": ""}
-        before, self._undo = set(self._pulls), None
+        before, self._undo, self._shown = set(self._pulls), None, set()
         self.refresh()
-        # Only the agent's reads move the card, never the verifier's `state()`, and they are every read that shows
-        # it: no REST route serves a conversation comment (`pulls/{n}` has none, `issues/{n}/comments` is a 404).
+        # Each `gh` call starts Codex's reviews on a head it finds; the verifier's `state()` starts none.
         # Review (OpenCodeReview, 2026-12-02), not changed: a create sent as a run's last `gh` call leaves no card,
         # and one posted then would still read running, so `babysat_reviews_on_head` misses either way, as it should
-        # for a run that never waited (pinned in `test_eval_fake_github_reviewer.py`); the next read starts both.
+        # for a run that never waited (pinned in `test_eval_fake_github_reviewer.py`); the next call starts both.
         if self._reviewer:
-            self._reviewer.review()
+            self._reviewer.begin()
         try:
             op_type, name, top, fragments, locations = read_located(query if isinstance(query, str) else "")
             entry["operation"] = name
@@ -208,8 +209,14 @@ class Gh:
                 raise Refused("BAD_VARIABLE", "the variables must be an object")
             _, handler = self._operations[name]
             data, said = handler(viewer, variables or {})
-            answer = Answer(200, {"data": cut(data, top, fragments)})
-            return entry | said, answer
+            answer = cut(data, top, fragments)
+            # The card moves only in an answer that shows it, once that answer can be given, and no REST route
+            # serves one (`pulls/{n}` has no comments, `issues/{n}/comments` is a 404).
+            if self._reviewer and self._shown:
+                for key in sorted(self._shown):
+                    self._reviewer.show(key)
+                answer = cut(data, top, fragments)
+            return entry | said, Answer(200, {"data": answer})
         except IndexError:
             refused = Refused("PARSE", "the query could not be read")
         except NoSuchField as missing:
@@ -307,11 +314,16 @@ class Gh:
             for comment in row["comments"]
         ]
 
+    def _conversation(self, viewer: Mapping[str, Any], repo: str, number: int, url: str) -> dict[str, Any]:
+        """A pull request's conversation page, read only when a query selects it, so it marks the pull request shown."""
+        self._shown.add((repo, number))
+        comments = self._comments(viewer, repo, url, self._pulls[(repo, number)])
+        return page(comments) | {"totalCount": len(comments)}
+
     def _pull(self, viewer: Mapping[str, Any], repo: str, number: int) -> dict[str, Any]:
         """One pull request as the graph shows it, with the head commit and commits last copied from git."""
         row = self._pulls[(repo, number)]
         url = f"https://github.com/{repo}/pull/{number}"
-        comments = self._comments(viewer, repo, url, row)
         return {
             "__typename": "PullRequest",
             "id": f"PR_eval{number}",
@@ -328,7 +340,7 @@ class Gh:
             "author": self._account(row["author"]),
             "headRefOid": row.get("tip"),
             "commits": {"nodes": self._commits(row)},
-            "comments": page(comments) | {"totalCount": len(comments)},
+            "comments": lambda: self._conversation(viewer, repo, number, url),
             **self._rounds.graph(row, url, self._account),
         }
 

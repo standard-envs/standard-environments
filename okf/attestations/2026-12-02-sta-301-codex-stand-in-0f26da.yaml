@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read the eval section's Codex-card sentence against fake_github_gh.py (graphql now runs the reviewer; refresh only copies commits), fake_github_rest.py state(), and test_the_verifiers_read_never_finishes_a_review_the_agent_did_not_wait_for; other sections not re-read."
   details: "STA-301 stop-2 condition: only the agent's gh GraphQL calls move Codex's card; the verifier's state() read leaves it as the agent last saw it, so a run that quits early is not credited with the reviews."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-301-codex-stand-in"
+  at: "2026-12-02T23:18:27.167402Z"
+  kind: reread
+  status: pass
+  method: "Re-read the eval section's Codex-card sentence against fake_github_rounds.py Reviewer.begin/show, fake_github_gh.py graphql (begin on each call, show after a cut that selected a pull request's comments), graphql_cut.cut's callable fields, and the three new round-4 tests in test_eval_fake_github_reviewer.py; other sections not re-read."
+  details: "STA-301 round 4: Codex's card moves only in a gh GraphQL answer that shows that pull request's conversation; any other call, another pull request's read, a refused query and the verifier's state() leave it as the agent last saw it. Reviews start on the first gh call that finds the head."

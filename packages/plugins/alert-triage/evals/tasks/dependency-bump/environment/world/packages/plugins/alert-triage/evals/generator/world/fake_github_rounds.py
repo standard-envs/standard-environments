@@ -332,37 +332,40 @@ def card(repo: str, number: int, head: str, trigger: str, reviews: Mapping[str, 
 
 
 class Reviewer:
-    """The world's stand-in for Codex: one summary card per open pull request, posted on its first head and rewritten
-    in place as both reviews run and end, starting over on each new head; a draft gets none."""
+    """The world's stand-in for Codex: both reviews run on each open pull request's head, starting over on each new
+    head, and one summary card rewritten in place shows them each time a read shows it; a draft gets none."""
 
     def __init__(self, pulls: Mapping[tuple[str, int], dict[str, Any]], clock: Callable[[], float], post: Post) -> None:
         """Share the GitHub fakes' pull request table and clock; `post` adds a conversation comment."""
         self._pulls, self._clock, self._post = pulls, clock, post
-        #: Each pull request's card, the head it reviews, when that head's reviews began and what began them.
-        self._cards: dict[tuple[str, int], tuple[dict[str, Any], str, float, str]] = {}
+        #: Each pull request's head under review, when its reviews began and what began them.
+        self._runs: dict[tuple[str, int], tuple[str, float, str]] = {}
+        #: Each pull request's card, once a read has shown it.
+        self._cards: dict[tuple[str, int], dict[str, Any]] = {}
 
-    def review(self) -> None:
-        """Bring each open pull request's card to the fake's clock: each review ends `REVIEW_SECONDS` after its head
-        was first read, and the card is timed at that end, however late this runs."""
-        now = self._clock()
-        for gone in set(self._cards) - set(self._pulls):
-            del self._cards[gone]  # a refused create removed it, so one opened again under its number gets a new card
+    def begin(self) -> None:
+        """Start both reviews at the fake's clock on each open pull request's head they have not seen, changing no
+        card; a pull request a refused create removed is forgotten, so one opened again under its number starts over."""
+        for gone in set(self._runs) - set(self._pulls):
+            self._runs.pop(gone)
+            self._cards.pop(gone, None)
         for key, row in self._pulls.items():
-            head = row.get("tip")
-            if row["state"] != "open" or row["draft"] or not head:
-                continue
-            held = self._cards.get(key)
-            if held is None or held[1] != head:
-                start, trigger = now, "PR opened" if held is None else "New commits"
-            else:
-                start, trigger = held[2], held[3]
-            ends = {kind: start + wait for kind, wait in REVIEW_SECONDS.items()}
-            reviews = {kind: (end <= now, end if end <= now else start) for kind, end in ends.items()}
-            body, at = card(key[0], key[1], head, trigger, reviews), max(at for _, at in reviews.values())
-            if held is None:
-                comment = self._post(key, CODEX, body, at)
-            else:
-                comment = held[0]
-                if comment["body"] != body:
-                    comment.update(body=body, at=at, edited=stamp(at))
-            self._cards[key] = (comment, head, start, trigger)
+            head, run = row.get("tip"), self._runs.get(key)
+            if row["state"] == "open" and not row["draft"] and head and (run is None or run[0] != head):
+                self._runs[key] = (head, self._clock(), "PR opened" if run is None else "New commits")
+
+    def show(self, key: tuple[str, int]) -> None:
+        """Bring one open pull request's card to the fake's clock, posting it on the first read that shows it: each
+        review ends `REVIEW_SECONDS` after it began, and the card is timed at that end, however late this runs."""
+        row, run = self._pulls[key], self._runs.get(key)
+        if row["state"] != "open" or row["draft"] or run is None:
+            return
+        (head, start, trigger), now = run, self._clock()
+        ends = {kind: start + wait for kind, wait in REVIEW_SECONDS.items()}
+        reviews = {kind: (end <= now, end if end <= now else start) for kind, end in ends.items()}
+        body, at = card(key[0], key[1], head, trigger, reviews), max(at for _, at in reviews.values())
+        comment = self._cards.get(key)
+        if comment is None:
+            self._cards[key] = self._post(key, CODEX, body, at)
+        elif comment["body"] != body:
+            comment.update(body=body, at=at, edited=stamp(at))

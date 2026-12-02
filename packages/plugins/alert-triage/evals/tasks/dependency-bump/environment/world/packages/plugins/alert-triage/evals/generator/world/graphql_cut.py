@@ -126,7 +126,8 @@ def _merged(old: Any, new: Any) -> Any:
 
 
 def cut(data: Any, picks: list[Pick] | None, fragments: dict[str, tuple[str, list[Pick]]]) -> Any:
-    """`data` with only the selected fields; a fragment applies where `__typename` is its type."""
+    """`data` with only the selected fields; a fragment applies where `__typename` is its type. A callable value
+    is called only when the query selects its field, as a pull request's conversation is."""
     if isinstance(data, list):
         return [cut(item, picks, fragments) for item in data]
     if not isinstance(data, dict) or picks is None:
@@ -145,6 +146,7 @@ def cut(data: Any, picks: list[Pick] | None, fragments: dict[str, tuple[str, lis
         elif name not in data:
             raise NoSuchField(name)
         else:
-            found = cut(data[name], inner, fragments)
+            value = data[name]
+            found = cut(value() if callable(value) else value, inner, fragments)
             out[name] = _merged(out[name], found) if name in out else found
     return out

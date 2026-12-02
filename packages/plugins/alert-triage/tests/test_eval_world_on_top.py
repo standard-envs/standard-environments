@@ -98,9 +98,16 @@ def test_a_branch_the_served_repository_lacks_fails_the_build_naming_the_case_an
     assert not (tmp_path / "on-top.index").exists()
 
 
-def test_the_served_checker_takes_the_fixers_receipt_where_the_case_commits_refuses_it(tmp_path: Path) -> None:
+#: A finding as the fixer's reviewer answers one (`execute/prompt.py`); the fixer fixes it after the push's review.
+FINDING = {"file": "fix.txt", "line": 1, "severity": "minor", "summary": "The fix has no test."}
+
+
+@pytest.mark.parametrize("findings", [[], [FINDING]], ids=["clean", "one-finding"])
+def test_the_served_checker_takes_the_fixers_receipt_where_the_case_commits_refuses_it(
+    tmp_path: Path, findings: list[dict[str, object]]
+) -> None:
     """The hook runs the clone's own checker: the one the world serves on top of dependency-bump's commit passes
-    the fixer's `agent-review-v1` receipt from `finish review`, and the case commit's own refuses it."""
+    the fixer's `agent-review-v1` receipt from `finish review`, findings or none, and the case commit's refuses it."""
     assert set(PATCHES) <= set(world.inputs(CASE))
     work, _ = case_commit(tmp_path, shown(RAW["repository"]["commit"]))
     bare = served(tmp_path, work, "served.git")
@@ -112,7 +119,7 @@ def test_the_served_checker_takes_the_fixers_receipt_where_the_case_commits_refu
     git(clone, "commit", "-q", "-m", "Fix")
     head = git(clone, "rev-parse", "HEAD")
     base = git(clone, "merge-base", "HEAD", f"origin/{BRANCH}")
-    actor.review(clone, TARGET, model="claude-sonnet-5-5", findings=[])
+    actor.review(clone, TARGET, model="claude-sonnet-5-5", findings=findings)
     case_checker = tmp_path / "case-checker.py"
     case_checker.write_text(shown(RAW["repository"]["commit"]))
 
