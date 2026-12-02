@@ -468,6 +468,12 @@ pending list does not mean the selected model was removed. A credential change o
 starts a new wait. These checks apply to every lane and every page using the shared
 judge picker, including benchmark launches, single-task runs and regrades.
 
+The benchmark launcher refuses a launch until the judge it restores is on the form: a
+campaign join's locked judge, or the judge kept in a free launch's draft. The refusal reads
+"Wait for the judge catalog to load." and covers the render between the judge catalog
+loading and that judge being picked. Before 2026-12-02 that render enabled the button, and
+a click in it submitted a join or run with no judge env and no judge credential (STA-113).
+
 
 ## Implemented boundary (source checked 2026-09-05)
 

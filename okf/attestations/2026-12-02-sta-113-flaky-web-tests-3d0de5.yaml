@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-113-flaky-web-tests"
+  at: "2026-12-02T02:11:59.593630Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph and the judge picker paragraph above it in Inline launch presentation against benchmark-run-launcher.tsx (judgeRestored, the refusal chain, the judge-seeding effect) and the new campaign test. The rest of the note was not re-read."
+  details: "Launcher refuses a launch until the campaign join's or kept-draft judge is on the form; before it, one render enabled Join with no judge (STA-113)."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-113-flaky-web-tests"
+  at: "2026-12-02T02:12:03.708757Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for launcher, judge, judgeRestored, kept judge and draft; the only launcher passages (the comparison launcher requiring equal model, effort, judge, repetitions and lane) are unaffected. The rest of the note was not read."
+  details: "Launcher gains a refusal until its restored judge is on the form (STA-113); no sentence in this note describes that gate."
