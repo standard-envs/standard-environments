@@ -993,6 +993,7 @@ class OKFValidator:
         # still gets LNK-007, since other checkouts cannot resolve that file. okf-v0.2
         # also reports LNK-002 on that target (okf-frontmatter-v02.md LNK-007), and the
         # reserved index/log and attested asset tests pin this behavior.
+
         # The resolver reads only candidates inside the repository: the first that
         # exists, else the first spelling, which is what a missing link is judged at.
         inside = [path for path in paths if path.is_relative_to(root)]
