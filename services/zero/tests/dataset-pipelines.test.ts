@@ -14,6 +14,8 @@ const silent: any = new Proxy(/** Supply a callable logger. */ function () {}, {
 });
 /** Stable lower-case UUIDs expose id tie-breaks. */
 const id = (n: number) => `abcdef00-0000-4000-8000-${String(n).padStart(12, '0')}`;
+// Review (mock query composition) does not hold: a mock cannot check Zero's actual cursor, ordering and count results;
+// the in-memory query tests run in milliseconds and exercise the same query delegate the replica uses.
 /** Build actual schema-shaped rows in an in-memory replica. */
 function replica() {
   const db = new Database(silent, ':memory:');
@@ -61,6 +63,9 @@ test('runs sort newest first and tied ids ascending, while counts do not inherit
   const delegate = replica();
   const first = await answer(delegate, 'datasetPipelines.runs', {limit: 2});
   assert.deepEqual(first.map(/** Select ids in query order. */ (row: any) => row.runId), [id(4), id(1)]);
+  for (const field of ['taskTotal', 'failureTotal', 'logicalBytes', 'uniqueBytes', 'dedupRatio', 'walkSeconds', 'uploadSeconds']) {
+    assert.equal(first[0][field], null, `${field} preserves SQL NULL`);
+  }
   const next = await answer(delegate, 'datasetPipelines.runs', {limit: 2, start: {createdAt: 1000, runId: id(1)}});
   assert.deepEqual(next.map(/** Select ids in query order. */ (row: any) => row.runId), [id(2), id(3)]);
   assert.equal(await answer(delegate, 'datasetPipelines.runCount'), 4);

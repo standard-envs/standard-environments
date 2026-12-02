@@ -145,3 +145,26 @@ it("pages tied run timestamps by id and follows a live prefix boundary change", 
   hook.unmount();
   expect(sync.destroy).toHaveBeenCalledTimes(4);
 });
+
+it("exposes a run status change from the existing connected view listener", async () => {
+  prepare();
+  const hook = renderHook(() => useZeroDatasetPipelineRuns({ limit: 25, offset: 0 }, true), { wrapper: Wrapper });
+  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  const run = { runId: id(1), definitionId: id(2), workflowId: `dataset-publish-${id(1)}`, status: "running", stage: "prepare",
+    requestedBy: "alice", forceAdd: false, conversionIdentity: `sha256:${"c".repeat(64)}`, manifestDigest: null,
+    publicationDatasetId: null, taskTotal: null, failureTotal: null, logicalBytes: null, uniqueBytes: null, dedupRatio: null,
+    walkSeconds: null, uploadSeconds: null, replayVerified: null, errorCode: null, errorDetail: null,
+    createdAt: 1000, startedAt: 1100, finishedAt: null };
+  const listener = sync.listeners[1];
+  act(() => { sync.listeners[0](1, "complete"); listener([run], "complete"); });
+  expect(hook.result.current).toMatchObject({ total: 1, items: [{ runId: id(1), status: "running", stage: "prepare" }] });
+  act(() => listener([{ ...run, status: "succeeded", stage: "complete", finishedAt: 1200 }], "complete"));
+  expect(hook.result.current).toMatchObject({ total: 1, items: [{ runId: id(1), status: "succeeded", stage: "complete",
+    finishedAt: "1970-01-01T00:00:01.200Z" }] });
+  expect(sync.connection).toBe("connected");
+  expect(sync.listeners[1]).toBe(listener);
+  expect(sync.queries).toHaveLength(2);
+  expect(sync.options).toHaveLength(1);
+  expect(sync.destroy).not.toHaveBeenCalled();
+  expect(sync.close).not.toHaveBeenCalled();
+});
