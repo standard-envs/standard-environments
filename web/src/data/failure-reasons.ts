@@ -56,9 +56,18 @@ const QUOTED_SPAN =
 /** A refusal that explicitly says the reference failure was not confirmed. */
 const NEGATED_REFERENCE =
   /\b(?:could not|couldn't|cannot|can't|not)\s+(?:confirm|verify|establish)\b|\bwas unable to\s+(?:confirm|verify|establish)\b|\bno evidence\b|\bdid not fail\b/i;
-/** A phrase that says the reference failed before, but passes now. */
-const QUALIFIED_AFTER =
-  /\b(?:but|however)\b[^.;]*\b(?:it|the reference(?: solution)?)\b[^.;]*?(?<!never )(?:passes|succeeds|works)\b/i;
+/** A later clause that says the reference itself passes now. */
+function qualifiesAfter(after: string): boolean {
+  const qualifier = /\b(?:but|however)\b([^.;]*)/i.exec(after);
+  if (!qualifier) return false;
+  const clause = qualifier[1];
+  const subject = /\b(?:it|the reference(?: solution)?)\b/i.exec(clause);
+  if (!subject) return false;
+  const tail = clause.slice(subject.index + subject[0].length);
+  const verb = /\b(?:passes|succeeds|works)\b/i.exec(tail);
+  if (!verb) return false;
+  return !/\bnever\b/i.test(tail.slice(0, verb.index));
+}
 
 
 /** The reference-failure meaning when a grading phase reports *message*; null otherwise.
@@ -97,7 +106,7 @@ export function referenceFailureMeaning(
       );
       if (
         !NEGATED_REFERENCE.test(clause) &&
-        (currentEnvironment || !QUALIFIED_AFTER.test(after))
+        (currentEnvironment || !qualifiesAfter(after))
       ) {
         return true;
       }
