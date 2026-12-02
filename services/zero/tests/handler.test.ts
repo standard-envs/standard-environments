@@ -447,7 +447,9 @@ test('the stored role reaches the org queries, so a lab viewer gets none', /** T
 test('the people directory opens only through the owner key', async () => {
   const owner = ['audience:evidence', 'audience:owner', `user:${ACCOUNT}`];
   const dev = ['audience:evidence', `user:${ACCOUNT}`];
-  const asked = ['people.accounts', 'people.invitations', 'people.state'].map(name => ({name, args: {}}));
+  const asked = ['people.accounts', 'people.invitations', 'people.state'].map(
+    /** One People query with no arguments. */ name => ({name, args: {}}),
+  );
   for (const keys of [owner, dev]) {
     const {asts} = await runsAsts(asked, keys);
     for (const ast of asts) requireScalar(ast, 'owner_key', 'IN', keys);

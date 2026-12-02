@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.identity_lifecycle import IdentityLifecycle, WorkOSEventFeed
-from ge_api.services.people import invitation_epoch, store_directory_state
+from ge_api.services.people import begin_invitation_snapshot, store_directory_state
 from ge_api.services.workos_invitations import (
     InvitationRefused,
     InvitationsUnavailable,
@@ -54,9 +54,10 @@ async def sync_identities(
     filled = await repository.recover_missing_profiles()
     pending = None
     captured = None
+    token = None
     if invitations is not None:
         async with sessions() as session, session.begin():
-            captured = await invitation_epoch(session)
+            captured, token = await begin_invitation_snapshot(session)
         try:
             pending = await invitations.pending()
         except (InvitationsUnavailable, InvitationRefused) as exc:
@@ -66,6 +67,7 @@ async def sync_identities(
             )
             pending = None
             captured = None
+            token = None
     async with sessions() as session, session.begin():
         await store_directory_state(
             session,
@@ -74,5 +76,6 @@ async def sync_identities(
             interval_seconds=interval_seconds or _SYNC_INTERVAL,
             pending=pending,
             replace_epoch=captured,
+            snapshot_token=token,
         )
     return IdentitySync(deleted, revoked, filled)

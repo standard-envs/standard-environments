@@ -98,6 +98,29 @@ async def invitation_epoch(session: AsyncSession) -> int:
     return 0 if state is None else state.invitation_epoch
 
 
+async def begin_invitation_snapshot(session: AsyncSession) -> tuple[int, int]:
+    """Issue the next snapshot token and return it with the invitation epoch.
+
+    The identity sync commits this before it calls WorkOS.
+    """
+    state = await _directory_state(session)
+    if state is None:
+        state = await _insert_directory(
+            session,
+            PeopleDirectoryState(
+                state_id=DIRECTORY_STATE_ID,
+                owner_key=OWNER_AUDIENCE_KEY,
+                invitation_epoch=0,
+                snapshot_issued=0,
+                snapshot_stored=0,
+                interval_seconds=0,
+                configured=False,
+            ),
+        )
+    state.snapshot_issued = int(state.snapshot_issued or 0) + 1
+    return state.invitation_epoch, state.snapshot_issued
+
+
 async def _directory_state(session: AsyncSession) -> PeopleDirectoryState | None:
     """The directory row as committed, locked until this transaction ends."""
     return await session.get(
@@ -140,6 +163,8 @@ async def _insert_directory(
             configured=state.configured,
             invitations_at=state.invitations_at,
             invitation_epoch=state.invitation_epoch,
+            snapshot_issued=state.snapshot_issued or 0,
+            snapshot_stored=state.snapshot_stored or 0,
             owner_key=state.owner_key,
         )
         .on_conflict_do_nothing(index_elements=["state_id"])
@@ -201,10 +226,13 @@ async def store_directory_state(
     interval_seconds: int,
     pending: list[Invitation] | None,
     replace_epoch: int | None = None,
+    snapshot_token: int | None = None,
 ) -> None:
     """Write the deletion-sync row, and the pending list when WorkOS answered."""
-    cursor = await session.get(IdentityEventCursor, provider) if provider else None
     state = await _directory_state(session)
+    # The cursor is read after the directory lock, so a commit we waited on is visible.
+    cursor = await session.get(IdentityEventCursor, provider) if provider else None
+    incoming = cursor.checked_at if cursor is not None else None
     if state is None:
         state = await _insert_directory(
             session,
@@ -212,12 +240,19 @@ async def store_directory_state(
                 state_id=DIRECTORY_STATE_ID,
                 owner_key=OWNER_AUDIENCE_KEY,
                 invitation_epoch=0,
+                snapshot_issued=0,
+                snapshot_stored=0,
                 interval_seconds=interval_seconds,
                 configured=configured,
-                checked_at=cursor.checked_at if cursor is not None else None,
+                checked_at=incoming,
             ),
         )
-    state.checked_at = cursor.checked_at if cursor is not None else None
+    if not (
+        incoming is not None
+        and state.checked_at is not None
+        and incoming < state.checked_at
+    ):
+        state.checked_at = incoming
     state.interval_seconds = interval_seconds
     state.configured = configured
     state.owner_key = OWNER_AUDIENCE_KEY
@@ -226,5 +261,14 @@ async def store_directory_state(
     # A send or revoke that committed during the fetch keeps its row.
     if replace_epoch is not None and state.invitation_epoch != replace_epoch:
         return
+    # A fetch that started earlier does not put its list back over a later one.
+    # Review finding (page reads should take a snapshot token too), left as is:
+    # the approved condition is that only a sync that calls WorkOS issues one.
+    # A page read stays unversioned so it cannot advance snapshot_issued.
+    stored = int(state.snapshot_stored or 0)
+    if snapshot_token is not None and snapshot_token < stored:
+        return
     await replace_pending_invitations(session, pending)
+    if snapshot_token is not None:
+        state.snapshot_stored = snapshot_token
     state.invitations_at = datetime.now(UTC)

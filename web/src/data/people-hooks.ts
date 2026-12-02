@@ -90,6 +90,38 @@ function invitationFromZero(row: ZeroPersonInvitation): Invitation {
   };
 }
 
+/** Whether this account's replica role moved after the expired write's baseline. */
+function roleMoved(userId: string, previous: unknown, replica: unknown): boolean {
+  if (!Array.isArray(previous) || !Array.isArray(replica)) return false;
+  const before = previous.find(
+    /** This account's row in the expiry baseline. */ (row) =>
+      (row as ZeroPersonAccount).userId === userId,
+  ) as ZeroPersonAccount | undefined;
+  const after = replica.find(
+    /** This account's row in the later replica. */ (row) =>
+      (row as ZeroPersonAccount).userId === userId,
+  ) as ZeroPersonAccount | undefined;
+  // Review finding (an account missing from the expiry baseline should supersede
+  // when it later appears), left as is: that row may still be the pre-write role.
+  // matches clears the write when the replica shows the stored role.
+  return before !== undefined && (after === undefined || before.role !== after.role);
+}
+
+/** Whether this invitation's replica row moved after the expired write's baseline. */
+function invitationMoved(id: string, previous: unknown, replica: unknown): boolean {
+  if (!Array.isArray(previous) || !Array.isArray(replica)) return false;
+  const before = previous.find(
+    /** This invitation's row in the expiry baseline. */ (row) =>
+      (row as ZeroPersonInvitation).invitationId === id,
+  ) as ZeroPersonInvitation | undefined;
+  const after = replica.find(
+    /** This invitation's row in the later replica. */ (row) =>
+      (row as ZeroPersonInvitation).invitationId === id,
+  ) as ZeroPersonInvitation | undefined;
+  if (before === undefined || after === undefined) return before !== after;
+  return before.expiresAt !== after.expiresAt || before.state !== after.state;
+}
+
 /** The deletion facts on the state row, or null when WorkOS is not configured. */
 function syncInput(row: ZeroPeopleState): { checkedAt: string | null; intervalSeconds: number } | null {
   if (!row.configured) return null;
@@ -116,11 +148,10 @@ export function usePeople() {
     queryFn: ({ signal }) => fetchPeople(signal),
     enabled: !refused && !fromReplica && !pending,
   });
-  const syncSource = expired && rest.data
-    ? rest.data.deletionSync
-    : ownerReady
-      ? syncInput(stateRow)
-      : rest.data?.deletionSync ?? null;
+  let syncSource: { checkedAt: string | null; intervalSeconds: number } | null = null;
+  if (expired && rest.data) syncSource = rest.data.deletionSync;
+  else if (ownerReady) syncSource = syncInput(stateRow);
+  else syncSource = rest.data?.deletionSync ?? null;
   const live = useLiveDeletionSync(syncSource);
   const answered = rest.data ? { ...rest.data, deletionSync: live } : undefined;
   /** The list on screen: a refusal, the replica, or the REST answer. */
@@ -141,9 +172,9 @@ export function usePeople() {
 export function useSetPersonRole() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ userId, role }: { userId: string; role: "contributor" | "dev" }) =>
+    mutationFn: /** Ask the API to store this role. */ ({ userId, role }: { userId: string; role: "contributor" | "dev" }) =>
       setPersonRole(userId, role),
-    onMutate: () => ({ sequence: nextWriteSequence() }),
+    onMutate: /** Remember the order this request started. */ () => ({ sequence: nextWriteSequence() }),
     onSuccess: (person, _vars, context) => {
       // The role label beside a name elsewhere (Owner column) is now stale too.
       /** The changed account, with the role the request returned. */
@@ -155,9 +186,15 @@ export function useSetPersonRole() {
         subject: `role:${person.userId}`,
         sequence: context?.sequence,
         apply,
-        matches: (replica) => Array.isArray(replica) && replica.some(
+        matches: /** The replica shows this account in the role the request stored. */ (replica) => Array.isArray(replica) && replica.some(
           (row) => (row as ZeroPersonAccount).userId === person.userId && (row as ZeroPersonAccount).role === person.role,
         ),
+        // Review finding (a change during the pending window should supersede), left as is:
+        // the shared baseline is the replica at expiry, not at the write.
+        // pending-writes.test.ts: a change before the one shot does not supersede.
+        // A later change after that snapshot still clears the REST fallback.
+        supersedes: /** A later replica role for this account, so the expired write is no longer the answer. */ (previous, replica) =>
+          roleMoved(person.userId, previous, replica),
       });
       if (accepted) queryClient.setQueryData<People>(peopleKeys.all, apply);
       void queryClient.invalidateQueries({ queryKey: personNamesKeys.all });
@@ -176,7 +213,8 @@ export function useInvitations() {
   const inviteRows = Array.isArray(invitations) ? invitations : undefined;
   const refused = accountRows !== undefined && accountRows.length === 0 && stateRows !== undefined && stateRows.length === 0;
   const stateRow = stateRows?.length === 1 ? stateRows[0] : undefined;
-  const synced = accountRows !== undefined && accountRows.length > 0 && stateRow !== undefined && stateRow.invitationsAt !== null && inviteRows !== undefined;
+  const synced = accountRows !== undefined && accountRows.length > 0 && stateRow !== undefined
+    && stateRow.configured && stateRow.invitationsAt !== null && inviteRows !== undefined;
   const expired = useWriteExpired(INVITE_WRITES, inviteRows);
   const pending = accounts === ZERO_PENDING || state === ZERO_PENDING || invitations === ZERO_PENDING;
   const fromReplica = !refused && synced && !expired;
@@ -194,15 +232,20 @@ export function useInvitations() {
   const held = heldInvitations();
   const writes = usePendingWrites<Invitation[] | undefined>(INVITE_WRITES, inviteRows);
   const data = applyPending(expired ? rest.data ?? held : held, writes);
-  return { ...rest, ...zeroQueryStatus(refused || fromReplica, rest, pending), data };
+  return {
+    ...rest,
+    ...zeroQueryStatus(refused || fromReplica, rest, pending),
+    isSuccess: fromReplica || rest.isSuccess,
+    data,
+  };
 }
 
 /** Send an invitation and refresh the pending list. */
 export function useSendInvitation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (email: string) => sendInvitation(email),
-    onMutate: () => ({ sequence: nextWriteSequence() }),
+    mutationFn: /** Ask WorkOS to send this invitation. */ (email: string) => sendInvitation(email),
+    onMutate: /** Remember the order this request started. */ () => ({ sequence: nextWriteSequence() }),
     onSuccess: (created, _email, context) => {
       /** The sent invitation first, once. */
       const apply = (base: Invitation[] | undefined) => [
@@ -213,9 +256,11 @@ export function useSendInvitation() {
         subject: `invite:${created.id}`,
         sequence: context?.sequence,
         apply,
-        matches: (replica) => Array.isArray(replica) && replica.some(
+        matches: /** The replica lists the invitation this request sent. */ (replica) => Array.isArray(replica) && replica.some(
           (row) => (row as ZeroPersonInvitation).invitationId === created.id,
         ),
+        supersedes: /** A later replica row for this invitation, so the expired send is no longer the answer. */ (previous, replica) =>
+          invitationMoved(created.id, previous, replica),
       });
       if (accepted) queryClient.setQueryData<Invitation[]>(peopleKeys.invitations, apply);
       return queryClient.invalidateQueries({ queryKey: peopleKeys.invitations });
@@ -227,24 +272,28 @@ export function useSendInvitation() {
 export function useChangeInvitation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, action }: { id: string; action: "resend" | "revoke" }) =>
+    mutationFn: /** Ask WorkOS to resend or revoke this invitation. */ ({ id, action }: { id: string; action: "resend" | "revoke" }) =>
       changeInvitation(id, action),
-    onMutate: () => ({ sequence: nextWriteSequence() }),
+    onMutate: /** Remember the order this request started. */ () => ({ sequence: nextWriteSequence() }),
     onSuccess: (changed, { id, action }, context) => {
       /** A revoke drops the row; a resend replaces it with the answer. */
-      const apply = (base: Invitation[] | undefined) => action === "revoke"
-        ? (base ?? []).filter((row) => row.id !== id)
-        : [changed, ...(base ?? []).filter((row) => row.id !== id)];
+      const apply = (base: Invitation[] | undefined): Invitation[] => {
+        const rest = (base ?? []).filter((row) => row.id !== id);
+        if (action === "revoke") return rest;
+        return [changed, ...rest];
+      };
       const accepted = addPendingWrite<Invitation[] | undefined>(INVITE_WRITES, {
         subject: `invite:${id}`,
         sequence: context?.sequence,
         apply,
-        matches: (replica) => {
+        matches: /** A revoke is gone from the replica; a resend shows the expiry the request stored. */ (replica) => {
           if (!Array.isArray(replica)) return false;
           const row = replica.find((each) => (each as ZeroPersonInvitation).invitationId === id);
           if (action === "revoke") return row === undefined;
           return row !== undefined && (row as ZeroPersonInvitation).expiresAt === Date.parse(changed.expiresAt);
         },
+        supersedes: /** A later replica row for this invitation, so the expired change is no longer the answer. */ (previous, replica) =>
+          invitationMoved(id, previous, replica),
       });
       if (accepted) queryClient.setQueryData<Invitation[]>(peopleKeys.invitations, apply);
       return queryClient.invalidateQueries({ queryKey: peopleKeys.invitations });

@@ -494,12 +494,12 @@ export const queries = defineQueries({
       const rows = zql.peopleDirectory.orderBy('createdAt', 'asc').orderBy('userId', 'asc');
       return keys ? rows.where('ownerKey', 'IN', keys) : rows;
     }),
-    invitations: defineQuery(viewerArgs, ({ctx}) => {
+    invitations: defineQuery(viewerArgs, /** The owner's pending invitations, kept when the viewer holds the owner key. */ ({ctx}) => {
       const keys = ctx.keys;
       const rows = zql.peopleInvitations.orderBy('createdAt', 'desc');
       return keys ? rows.where('ownerKey', 'IN', keys) : rows;
     }),
-    state: defineQuery(viewerArgs, ({ctx}) => {
+    state: defineQuery(viewerArgs, /** The owner's deletion-sync row, kept when the viewer holds the owner key. */ ({ctx}) => {
       const keys = ctx.keys;
       const rows = zql.peopleDirectoryState;
       return keys ? rows.where('ownerKey', 'IN', keys) : rows;

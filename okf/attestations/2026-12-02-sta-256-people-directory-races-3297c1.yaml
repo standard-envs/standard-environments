@@ -1,0 +1,116 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent8"
+  at: "2026-12-02T13:22:38.931662Z"
+  kind: reread
+  status: pass
+  method: "Read the People snapshot sentence against begin_invitation_snapshot and store_directory_state: a later token is kept and checked_at does not move backward. The rest of each note was not re-read."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "agent8"
+  at: "2026-12-02T13:22:38.931662Z"
+  kind: reread
+  status: pass
+  method: "Read the People snapshot sentence against begin_invitation_snapshot and store_directory_state: a later token is kept and checked_at does not move backward. The rest of each note was not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "agent8"
+  at: "2026-12-02T13:22:40.411048Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for people_directory, snapshot_issued, has_identity and the People invitation list. No claim names the snapshot token, the checked_at order, or the user-row has_identity write. Not re-read otherwise."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent8"
+  at: "2026-12-02T13:22:40.411048Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for people_directory, snapshot_issued, has_identity and the People invitation list. No claim names the snapshot token, the checked_at order, or the user-row has_identity write. Not re-read otherwise."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "agent8"
+  at: "2026-12-02T13:22:40.411048Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for people_directory, snapshot_issued, has_identity and the People invitation list. No claim names the snapshot token, the checked_at order, or the user-row has_identity write. Not re-read otherwise."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent8"
+  at: "2026-12-02T13:22:40.411048Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for people_directory, snapshot_issued, has_identity and the People invitation list. No claim names the snapshot token, the checked_at order, or the user-row has_identity write. Not re-read otherwise."
+- note: "okf/architectures/live-events.md"
+  by: "agent8"
+  at: "2026-12-02T13:22:40.411048Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for people_directory, snapshot_issued, has_identity and the People invitation list. No claim names the snapshot token, the checked_at order, or the user-row has_identity write. Not re-read otherwise."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent8"
+  at: "2026-12-02T13:23:28.007784Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for people_directory, invitation, and has_identity. The People sentence names the three tables and audience:owner. It does not name snapshot tokens, checked_at order, or the user-row has_identity write. Not re-read otherwise."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent8"
+  at: "2026-12-02T14:46:25.984053Z"
+  kind: reread
+  status: pass
+  method: "Read the new STA-256 sentences against useInvitations and 20261202_people_snapshot_order.py: an unconfigured directory stays on REST, and a seed with checked_at null is stored unconfigured. The snapshot-token and checked_at sentences still match begin_invitation_snapshot and store_directory_state. The rest of each note was not re-read."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "agent8"
+  at: "2026-12-02T14:46:25.984053Z"
+  kind: reread
+  status: pass
+  method: "Read the new STA-256 sentences against useInvitations and 20261202_people_snapshot_order.py: an unconfigured directory stays on REST, and a seed with checked_at null is stored unconfigured. The snapshot-token and checked_at sentences still match begin_invitation_snapshot and store_directory_state. The rest of each note was not re-read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent8"
+  at: "2026-12-02T16:49:57.530121Z"
+  kind: reread
+  status: pass
+  method: "Read the downgrade sentence against downgrade() in 20261202_people_snapshot_order.py: an unchecked directory stays unconfigured. The earlier snapshot and seed sentences still match. The rest of each note was not re-read."
+  details: "Downgrade no longer sets configured true when checked_at is null."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "agent8"
+  at: "2026-12-02T16:49:57.530121Z"
+  kind: reread
+  status: pass
+  method: "Read the downgrade sentence against downgrade() in 20261202_people_snapshot_order.py: an unchecked directory stays unconfigured. The earlier snapshot and seed sentences still match. The rest of each note was not re-read."
+  details: "Downgrade no longer sets configured true when checked_at is null."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent8"
+  at: "2026-12-02T16:57:55.625594Z"
+  kind: reread
+  status: pass
+  method: "Read the has_identity sentence against upgrade() in 20261202_people_snapshot_order.py: the upgrade repairs people_directory_rows from identities. The downgrade sentence still matches downgrade(). The rest of the note was not re-read."
+  details: "The upgrade repairs has_identity values the old user-row trigger already cleared."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent8"
+  at: "2026-12-02T20:06:55.811645Z"
+  kind: reread
+  status: pass
+  method: "Read the has_identity repair sentence against upgrade() in 20261202_people_snapshot_order.py: the directory table is locked before the EXISTS update. The rest of the note was not re-read."
+  details: "The has_identity repair locks people_directory_rows before it reads identities."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent8"
+  at: "2026-12-02T20:38:44.281492Z"
+  kind: reread
+  status: pass
+  method: "Read the People seed sentence against the upgrade: it copies the cursor check time and does not clear configured. The rest of each note was not re-read."
+  details: "The seeded directory keeps configured and takes the cursor's check time."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "agent8"
+  at: "2026-12-02T20:38:44.281492Z"
+  kind: reread
+  status: pass
+  method: "Read the People seed sentence against the upgrade: it copies the cursor check time and does not clear configured. The rest of each note was not re-read."
+  details: "The seeded directory keeps configured and takes the cursor's check time."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent8"
+  at: "2026-12-02T22:50:27.441032Z"
+  kind: reread
+  status: pass
+  method: "Read the People seed sentence against the upgrade: it copies checked_at only when identity_event_cursors has one row. The rest of each note was not re-read."
+  details: "The seeded check time is copied only when one identity cursor exists."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "agent8"
+  at: "2026-12-02T22:50:27.441032Z"
+  kind: reread
+  status: pass
+  method: "Read the People seed sentence against the upgrade: it copies checked_at only when identity_event_cursors has one row. The rest of each note was not re-read."
+  details: "The seeded check time is copied only when one identity cursor exists."
