@@ -24,6 +24,8 @@ def driver() -> ModuleType:
     if str(REPLAY) not in sys.path:
         sys.path.insert(0, str(REPLAY))
     module = importlib.import_module("closing")
+    # Review finding shown invalid: every importer of `replay` in this suite (this file, `generate.py`) loads it from
+    # this folder, and the check below fails by name if another copy ever came first.
     for name in ("closing", "replay"):
         assert Path(sys.modules[name].__file__ or "").parent == REPLAY, f"{name} came from {sys.modules[name].__file__}"
     return module

@@ -22,9 +22,10 @@ from ge_core.run_plugins import Plugin
 AGENT_EXCEPTION = "HARBOR_AGENT_EXCEPTION"
 
 
-# Review finding shown invalid: this runs on the pinned plugin-run image's `ge_core`, which has no shared helper to
-# import, so the timeout text is copied and `test_eval_closing.py` holds it to the real `_finish_role`. Harbor hands
-# over only the error's type, not the agent's exit code or stderr, so a non-zero exit is reported as 1.
+# Review findings shown invalid: this runs on the pinned plugin-run image's `ge_core`, which has no shared helper to
+# import, so the timeout text is copied and `test_eval_closing.py` holds it to the real `_finish_role`. Harbor passes
+# only the error's type, so a non-zero exit is 1 with no runner text to match (the runner's is the stderr tail), and
+# no alert-triage step or rubric reads a role's exit code.
 def unfinished(plugin: Plugin, kind: str) -> tuple[int, str]:
     """The exit code and error of a role whose agent run Harbor recorded as ending in `kind`, a timeout worded as
     `_finish_role` words it; a type not named here, such as a setup error, is an unfinished run too."""
