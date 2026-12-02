@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import json
 import shutil
 import subprocess
+import sys
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -238,6 +240,17 @@ def test_the_kit_is_beside_the_skill_unless_the_environment_names_it():
     assert triage_run.kit_dir(GRAPH, {}) == GRAPH.parents[1]
     assert triage_run.kit_dir(harbor_project, {"GE_KIT_DIR": "/opt/kit"}) == Path("/opt/kit")
     assert triage_run.kit_dir(harbor_project, {"GE_KIT_DIR": ""}) == harbor_project.parents[1]
+
+
+def test_a_graph_loaded_with_the_kit_variable_set_binds_its_kit_to_it(monkeypatch):
+    """`KIT` is bound from `os.environ` at import, so a copy loaded with `GE_KIT_DIR` set takes that folder."""
+    monkeypatch.setenv("GE_KIT_DIR", "/opt/kit")
+    spec = importlib.util.spec_from_file_location("alert_triage._triage_run_kit", triage_run.__file__)
+    assert spec is not None and spec.loader is not None
+    fresh = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, fresh)
+    spec.loader.exec_module(fresh)
+    assert Path("/opt/kit") == fresh.KIT
 
 
 def test_a_fixer_that_stopped_without_publishing_still_has_its_change_published(run_for):
