@@ -304,7 +304,7 @@ def _review_state(url: str) -> tuple[dict[str, Any] | None, str]:
                 "oid": None,
             }
         elif any(pull[key] != head[key] for key in ("state", "isDraft", "mergeStateStatus")):
-            return None, "the pull request's head moved during the read"
+            return None, "the pull request's state changed during the read"
         if not threads_done:
             page = _connection(pull.get("reviewThreads"))
             if page is None:

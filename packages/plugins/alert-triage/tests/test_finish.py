@@ -42,6 +42,7 @@ class FakeGh:
         self.check_rest: list[dict[str, object]] = []
         self.oid = "abc"
         self.oid_rest = "abc"
+        self.merge_state_rest: str | None = None
         self.checks: list[dict[str, object]] = [
             {"__typename": "CheckRun", "name": "review", "status": "COMPLETED", "conclusion": "SUCCESS"},
             {"__typename": "CheckRun", "name": "CodeRabbit", "status": "COMPLETED", "conclusion": "NEUTRAL"},
@@ -103,7 +104,9 @@ class FakeGh:
         pull = {
             "state": self.pr_state,
             "isDraft": self.draft,
-            "mergeStateStatus": self.merge_state,
+            "mergeStateStatus": self.merge_state_rest
+            if (thread_after or check_after) and self.merge_state_rest is not None
+            else self.merge_state,
             "reviewThreads": {"pageInfo": {"hasNextPage": threads_more, "endCursor": thread_cursor}, "nodes": threads},
             "commits": {
                 "nodes": [
@@ -475,6 +478,17 @@ def test_a_head_that_moves_during_the_read_is_needs_you(run_dir, gh):
     _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
     done = report(run_dir / "out", state="ready", rounds=1, note="")
     assert done.state == "needs_you" and "head moved" in done.note
+
+
+def test_a_merge_state_that_changes_during_the_read_is_needs_you(run_dir, gh):
+    """A merge state that changes between pages is named as the pull request changing, not a new head."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    gh.thread_rest = [{"isResolved": True}]
+    gh.merge_state_rest = "BEHIND"
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    done = report(run_dir / "out", state="ready", rounds=1, note="")
+    assert done.state == "needs_you" and "state changed" in done.note
 
 
 def test_the_review_state_read_names_this_pull_request(run_dir, gh):
