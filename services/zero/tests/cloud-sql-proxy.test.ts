@@ -1,19 +1,26 @@
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
+import {readFileSync} from 'node:fs';
 import {mkdtemp, rm} from 'node:fs/promises';
 import {connect, type Socket} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Duplex} from 'node:stream';
 import test from 'node:test';
+import ts from 'typescript';
 import {serveCloudSql} from '../src/cloud-sql-proxy.ts';
 
 /** A stand-in for one Cloud SQL socket that announces each chunk Zero sent through the proxy. */
 function fakeUpstream(): Duplex {
-  const upstream = new Duplex({read() {}, write(chunk: Buffer, _encoding, done) {
-    upstream.emit('received', chunk);
-    done();
-  }});
+  const upstream = new Duplex({
+    /** Push nothing until a test does. */
+    read() {},
+    /** Accept the chunk and announce it. */
+    write(chunk: Buffer, _encoding, done) {
+      upstream.emit('received', chunk);
+      done();
+    },
+  });
   return upstream;
 }
 
@@ -22,17 +29,16 @@ function reset(): NodeJS.ErrnoException {
   return Object.assign(new Error('read ECONNRESET'), {code: 'ECONNRESET', errno: -104, syscall: 'read'});
 }
 
-/** Start the proxy on a private socket with fake upstreams, removed when the test ends. */
-async function proxy(t: import('node:test').TestContext) {
+/** Start the proxy on a private socket with fake upstreams, failing the first open when asked. */
+async function proxy(t: import('node:test').TestContext, failFirstOpen = false) {
   const directory = await mkdtemp(join(tmpdir(), 'ge-zero-proxy-'));
   const path = join(directory, '.s.PGSQL.5432');
   const upstreams: Duplex[] = [];
-  const served = await serveCloudSql(path, /** Hand each connection its own fake. */ () => {
-    const upstream = fakeUpstream();
-    upstreams.push(upstream);
-    return upstream;
+  const served = await serveCloudSql(path, /** Hand each connection its own fake, as the connector would. */ () => {
+    if (upstreams.push(fakeUpstream()) === 1 && failFirstOpen) throw new Error('Invalid Cloud SQL Instance info');
+    return upstreams.at(-1)!;
   });
-  t.after(async () => {
+  t.after(/** Close the proxy and remove its socket folder. */ async () => {
     served.close();
     await rm(directory, {recursive: true, force: true});
   });
@@ -47,6 +53,31 @@ async function client(path: string, served: Awaited<ReturnType<typeof serveCloud
   return [socket, proxied as Socket];
 }
 
+/** Check that a connection relays bytes both ways through its own upstream. */
+async function relays(socket: Socket, upstream: Duplex): Promise<void> {
+  const arrived = once(upstream, 'received', {signal: AbortSignal.timeout(1000)});
+  socket.write('ping');
+  assert.equal(String((await arrived)[0]), 'ping');
+  const echoed = once(socket, 'data', {signal: AbortSignal.timeout(1000)});
+  upstream.push('pong');
+  assert.equal(String((await echoed)[0]), 'pong');
+}
+
+/** Whether launcher source serves Zero's socket through serveCloudSql and never the connector's own proxy. */
+function servesThroughPipelineProxy(source: string): boolean {
+  const tree = ts.createSourceFile('launcher.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  let serves = false;
+  let connectorProxy = false;
+  /** Note each proxy call in the tree. */
+  function visit(node: ts.Node): void {
+    if (ts.isPropertyAccessExpression(node) && node.name.text === 'startLocalProxy') connectorProxy = true;
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'serveCloudSql') serves = true;
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  return serves && !connectorProxy;
+}
+
 test('a reset on a Zero connection ends only that connection and its Cloud SQL stream', async t => {
   const {path, served, upstreams} = await proxy(t);
   const [first, proxied] = await client(path, served);
@@ -56,15 +87,9 @@ test('a reset on a Zero connection ends only that connection and its Cloud SQL s
   proxied.destroy(reset());
   await Promise.all([upstreamEnded, clientClosed]);
   assert.equal(upstreams[0]!.destroyed, true);
-
   const [second] = await client(path, served);
-  t.after(() => second.destroy());
-  const arrived = once(upstreams[1]!, 'received', {signal: AbortSignal.timeout(1000)});
-  second.write('ping');
-  assert.equal(String((await arrived)[0]), 'ping');
-  const echoed = once(second, 'data', {signal: AbortSignal.timeout(1000)});
-  upstreams[1]!.push('pong');
-  assert.equal(String((await echoed)[0]), 'pong');
+  t.after(/** Close the second client. */ () => second.destroy());
+  await relays(second, upstreams[1]!);
 });
 
 test('a reset on the Cloud SQL stream closes its Zero connection without ending the launcher', async t => {
@@ -77,21 +102,27 @@ test('a reset on the Cloud SQL stream closes its Zero connection without ending 
 });
 
 test('a Cloud SQL stream that cannot open closes only the Zero connection that asked for it', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'ge-zero-proxy-'));
-  const upstreams: Duplex[] = [];
-  const served = await serveCloudSql(join(directory, '.s.PGSQL.5432'), /** Fail the first open, as the connector does without instance info. */ () => {
-    if (upstreams.push(fakeUpstream()) === 1) throw new Error('Invalid Cloud SQL Instance info');
-    return upstreams.at(-1)!;
-  });
-  t.after(async () => {
-    served.close();
-    await rm(directory, {recursive: true, force: true});
-  });
-  const [first] = await client(join(directory, '.s.PGSQL.5432'), served);
+  const {path, served, upstreams} = await proxy(t, true);
+  const [first] = await client(path, served);
   await once(first, 'close', {signal: AbortSignal.timeout(1000)});
-  const [second] = await client(join(directory, '.s.PGSQL.5432'), served);
-  t.after(() => second.destroy());
-  const arrived = once(upstreams[1]!, 'received', {signal: AbortSignal.timeout(1000)});
-  second.write('ping');
-  assert.equal(String((await arrived)[0]), 'ping');
+  const [second] = await client(path, served);
+  t.after(/** Close the second client. */ () => second.destroy());
+  await relays(second, upstreams[1]!);
+});
+
+test('closing the proxy ends its open connections without logging them as failures', async t => {
+  const {path, served, upstreams} = await proxy(t);
+  const [socket] = await client(path, served);
+  const logged = t.mock.method(console, 'error', /** Record instead of printing. */ () => undefined);
+  const closed = Promise.all([once(upstreams[0]!, 'close', {signal: AbortSignal.timeout(1000)}),
+    once(socket, 'close', {signal: AbortSignal.timeout(1000)})]);
+  served.close();
+  await closed;
+  assert.equal(logged.mock.callCount(), 0);
+});
+
+test("the launcher serves its socket through serveCloudSql, never the connector's own proxy", () => {
+  assert.equal(servesThroughPipelineProxy(readFileSync(new URL('../src/launcher.ts', import.meta.url), 'utf8')), true);
+  assert.equal(servesThroughPipelineProxy('await connector.startLocalProxy({listenOptions: {path}});'), false);
+  assert.equal(servesThroughPipelineProxy('proxy = await serveCloudSql(path, stream); connector.startLocalProxy(opts);'), false);
 });

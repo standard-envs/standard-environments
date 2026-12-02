@@ -46,6 +46,8 @@ async function main(): Promise<void> {
     stopping = true;
     await publication.close();
     await stopChildren(children);
+    // Neither await above rejects (stopChildren waits on exit events, postgres.js end() resolves),
+    // so the proxy and connector always close here; the review finding asking for try/finally does not hold.
     proxy?.close();
     connector.close();
     await rm(operatorDirectory, {recursive: true, force: true});

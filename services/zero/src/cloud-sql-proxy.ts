@@ -8,6 +8,7 @@ export type CloudSqlProxy = {server: Server; close(): void};
 /** Serve each Zero connection on `path` over its own `connect()` Cloud SQL stream. */
 export async function serveCloudSql(path: string, connect: () => Duplex): Promise<CloudSqlProxy> {
   const open = new Set<Duplex>();
+  let closing = false;
   const server = createServer(/** Join one Zero connection to its own Cloud SQL stream. */ client => {
     let upstream: Duplex;
     try {
@@ -22,13 +23,14 @@ export async function serveCloudSql(path: string, connect: () => Duplex): Promis
     pipeline(client, upstream, client, /** End only this pair, and say why. */ error => {
       open.delete(client);
       open.delete(upstream);
-      if (error) console.error(`cloud sql proxy: a connection ended: ${error.message}`);
+      if (error && !closing) console.error(`cloud sql proxy: a connection ended: ${error.message}`);
     });
   });
   server.listen(path);
   await once(server, 'listening');
   server.on('error', /** Keep the connector's log-only handling of a later server error. */ error => console.error(error));
-  return {server, close() {
+  return {server, /** Stop accepting and end every open pair; a shutdown is not reported as a failure. */ close() {
+    closing = true;
     server.close();
     for (const stream of open) stream.destroy();
   }};
