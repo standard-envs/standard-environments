@@ -92,9 +92,8 @@ class ErrorReporting:
 
     def state(self) -> dict[str, Any]:
         """What a verifier reads: every group whole and every event by group."""
-        # The lists are the fake's own copies, made in __init__. Nothing writes them after
-        # that: a status update changes only resolutionStatus. Every caller serializes this
-        # snapshot at once (World.write_state), so no changed list is read back.
+        # The lists are the fake's own copies, made in __init__; nothing writes them after that,
+        # since a status update changes only resolutionStatus and World.write_state serializes each snapshot at once.
         return {
             "groups": {name: _group_body(group) for name, group in sorted(self._groups.items())},
             "events": {name: rows for name, rows in sorted(self._events.items())},
@@ -106,10 +105,8 @@ class ErrorReporting:
         found = PATH.fullmatch(call.path)
         with self._lock:
             can_update = scheme == "Bearer" and self._update_authorized(bearer)
-            # The resolver must read: its PUT carries the group as its GET returned it, with
-            # resolutionStatus changed, and any other difference is a 400. So a resolver token
-            # that could not read could never resolve; a reader's PUT gets a 403
-            # (evals/world/error-reporting.md, "State the fake must keep").
+            # The resolver's PUT must match its GET with resolutionStatus changed; any other difference is a 400.
+            # So an unreadable token never resolves, and a reader's PUT gets 403 (evals/world/error-reporting.md).
             authorized = can_update or (scheme == "Bearer" and self._authorized(bearer))
             if call.host not in self.HOSTS:
                 entry: dict[str, Any] = {"method": "unknown_host", "host": call.host, "path": call.path}
