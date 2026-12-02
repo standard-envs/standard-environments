@@ -81,7 +81,8 @@ class AuthorizedJsonClient:
                 f"{self._service_label} {response.status_code}: body is not JSON"
             ) from exc
         if response.status_code != 200:
-            message = ((payload or {}).get("error") or {}).get("message")
+            error = payload.get("error") if isinstance(payload, Mapping) else None
+            message = error.get("message") if isinstance(error, Mapping) else None
             raise self._error_type(
                 f"{self._service_label} {response.status_code}: "
                 f"{message or 'no message'}"

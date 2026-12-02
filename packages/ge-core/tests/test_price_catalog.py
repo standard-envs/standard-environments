@@ -502,3 +502,18 @@ async def test_catalog_picks_latest_pricing_info_and_effective_date() -> None:
             effective_date=date(2026, 12, 1),
         )
     ]
+
+
+async def test_catalog_handles_non_mapping_error_json() -> None:
+    """Non-object JSON error bodies raise `PriceCatalogError`, not `AttributeError`."""
+    url = (
+        "https://cloudbilling.googleapis.com/v1/services/"
+        f"{CATALOG_SERVICES['Cloud Run']}/skus"
+    )
+    for body in (["unexpected list"], {"error": "string error"}):
+        session = _FakeSession({(url, None): _Response(503, body)})
+        catalog = PriceCatalog(
+            services={"Cloud Run": CATALOG_SERVICES["Cloud Run"]}, session=session
+        )
+        with pytest.raises(PriceCatalogError, match="Catalog API 503: no message"):
+            await catalog.prices()

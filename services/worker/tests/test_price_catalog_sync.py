@@ -269,13 +269,17 @@ async def test_run_pass_continues_bill_import_when_catalog_fails(
     monkeypatch,
     caplog,  # noqa: ANN001
 ) -> None:
-    """A Catalog API failure is logged and does not block bill import or allocation."""
+    """A `PriceCatalogError` logs and continues; unexpected DB errors propagate."""
+    import pytest
+
+    from ge_core.adapters.price_catalog import PriceCatalogError
+
     order: list[str] = []
 
     async def _fail_catalog(_sessions, _catalog, *, today: date) -> int:  # noqa: ANN001
         """Simulate a Catalog API outage."""
         del today
-        raise RuntimeError("catalog unavailable")
+        raise PriceCatalogError("catalog unavailable")
 
     async def _sync_billing(_sessions, _export, *, now: datetime) -> int:  # noqa: ANN001
         """Record bill import still running."""
@@ -303,6 +307,20 @@ async def test_run_pass_continues_bill_import_when_catalog_fails(
     assert got == (4, 2)
     assert order == ["billing", "allocate"]
     assert "catalog price sync failed" in caplog.text
+
+    async def _db_bug(_sessions, _catalog, *, today: date) -> int:  # noqa: ANN001
+        """Simulate an unexpected persistence error during catalog sync."""
+        del today
+        raise RuntimeError("db write failed")
+
+    monkeypatch.setattr(billing_job, "sync_catalog_prices", _db_bug)
+    with pytest.raises(RuntimeError, match="db write failed"):
+        await billing_job.run_pass(
+            object(),  # type: ignore[arg-type]
+            object(),  # type: ignore[arg-type]
+            now=datetime(2026, 12, 1, 10, 0, tzinfo=UTC),
+            catalog=object(),  # type: ignore[arg-type]
+        )
 
 
 async def test_billing_job_main_wires_price_catalog_with_export_project(

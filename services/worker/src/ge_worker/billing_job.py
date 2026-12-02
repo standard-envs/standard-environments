@@ -15,7 +15,7 @@ from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_core.adapters.billing_export import BillingExport
-from ge_core.adapters.price_catalog import PriceCatalog
+from ge_core.adapters.price_catalog import PriceCatalog, PriceCatalogError
 from ge_core.metering.usage import BILL_DAY
 from ge_worker.billing_sync import Export, sync_billing, watermark
 from ge_worker.cost_jumps import jump_report
@@ -79,7 +79,7 @@ async def run_pass(
             synced = await sync_catalog_prices(
                 sessions, catalog, today=now.astimezone(BILL_DAY).date()
             )
-        except Exception:  # noqa: BLE001 -- catalog outage must not halt bill import
+        except PriceCatalogError:
             logger.exception("catalog price sync failed; continuing with bill import")
         else:
             logger.info("catalog price sync wrote=%d", synced)

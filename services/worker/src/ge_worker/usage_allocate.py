@@ -33,6 +33,7 @@ from ge_core.metering.payer import Payer
 from ge_core.metering.pricing import (
     CLOUD_RUN_LANE,
     LANE_SERVICE,
+    MICROS_PER_CENT,
     OTHER_PART,
     AttemptShape,
     PriceRow,
@@ -118,7 +119,9 @@ def split_cents(total: int, weights: Sequence[Decimal]) -> list[int]:
 
 def _cents(micros: int) -> int:
     """Micro-dollars as whole cents, half up."""
-    return int((Decimal(micros) / 10_000).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    return int(
+        (Decimal(micros) / MICROS_PER_CENT).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+    )
 
 
 async def _attempts(

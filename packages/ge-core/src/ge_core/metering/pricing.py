@@ -60,7 +60,7 @@ SERVICE_MINIMUM_SECONDS: dict[str, Decimal] = {
     LANE_SERVICE[CLOUD_RUN_LANE]: Decimal(0),
 }
 MICROS_PER_DOLLAR = Decimal(1_000_000)
-MICROS_PER_CENT = Decimal(10_000)
+MICROS_PER_CENT = 10_000
 #: The parts a bill line charges for; a GPU part names its model (`gpu:<SKU name>`).
 CPU_PART, MEMORY_PART, DISK_PART, OTHER_PART = "cpu", "memory", "disk", "other"
 GPU_PART = "gpu:{model}"

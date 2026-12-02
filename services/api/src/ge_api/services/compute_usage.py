@@ -38,6 +38,7 @@ from ge_core.metering.payer import AttemptOutcome, Payer
 from ge_core.metering.pricing import (
     CLOUD_RUN_LANE,
     LANE_SERVICE,
+    MICROS_PER_CENT,
     OTHER_PART,
     is_gpu_part,
     part_of,
@@ -49,8 +50,6 @@ from ge_core.metering.usage import (
     AmountKind,
     month_of,
 )
-
-MICROS_PER_CENT = 10_000
 
 
 class InvoiceTotals(Protocol):

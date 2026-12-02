@@ -192,7 +192,8 @@ next billing pass, while live closes write their estimate at close). Accounting 
 the worker on 2026-10-30, after a pass starved the dispatcher and no job started for 22
 minutes. Since 2026-11-14 a failed or timed-out execution emails the "GE billing pass
 failed" alert in `alerting.tf`; the next pass starts from the import's watermark.
-Catalog sync writes `source='catalog'` rows dated on the pass's bill day and diffs only
+Catalog sync writes `source='catalog'` rows dated `min(effectiveTime's BILL_DAY date, pass's bill day)`
+(falling back to the pass's bill day when `effectiveTime` is absent) and diffs only
 against earlier `catalog` rows via `same_price()`, while `_refresh_prices` writes and diffs
 only `source='bill_export'` rows, so the two streams never silently overwrite or ping-pong
 each other.
