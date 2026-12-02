@@ -45,7 +45,6 @@ from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.platform_catalogs import PlatformCatalogUnavailable
 from ge_api.services.plugin_events import launch_event
 from ge_api.services.repo_sources import github_app_config
-from ge_api.services.review_runners import runner_settings
 from ge_api.services.round_registry_ask import (
     ask_marked_beside,
     set_round_registry_starter,
@@ -577,10 +576,6 @@ async def serve(settings: WorkerSettings) -> None:
                 identity_sync=identity_sync_every(
                     get_api_settings(), get_settings().identity
                 ),
-                review_runners=runner_settings(
-                    get_api_settings(), get_settings().gcpbatch
-                )
-                is not None,
             )
             await start_dispatcher(
                 client, temporal, settings.activity_heartbeat_seconds

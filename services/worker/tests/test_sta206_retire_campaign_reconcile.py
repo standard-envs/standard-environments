@@ -44,10 +44,9 @@ def test_campaign_reconcile_row_retired_across_deployments() -> None:
             plugin_trigger_project="proj-1",
             usage_close_enabled=True,
         ),
-        review_runners=True,
     )
 
-    assert len(unconditional) == 2
+    assert len(unconditional) == 1
     assert "campaign-reconcile" not in {row.schedule_id for row in full}
     assert "reconcile_campaigns" not in {row.method for row in full}
     remote = next(row for row in full if row.schedule_id == "remote-lane-reconcile")
@@ -174,7 +173,9 @@ async def test_residual_campaign_reconcile_runs_expiries_and_comparisons_when_du
     assert calls == ["reconcile_campaigns", "reconcile_comparisons"]
 
 
-async def test_reconcile_steps_run_campaigns_before_remote_lanes() -> None:
+async def test_reconcile_steps_run_campaigns_before_remote_lanes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Campaign recovery runs before remote provider scans and isolates failures."""
     ran: list[str] = []
     service = AsyncMock()
@@ -190,6 +191,8 @@ async def test_reconcile_steps_run_campaigns_before_remote_lanes() -> None:
         ran.append("image_build_progress") or 2
     )
     service.reconcile_remote_lanes.side_effect = lambda: ran.append("remote_lanes") or 3
+    service.close_usage_attempts.return_value = 0
+    service.relaunch_review_runners.return_value = 0
 
     async def fail_campaigns() -> int:
         """Simulate a residual campaign reconcile failure."""
@@ -202,6 +205,7 @@ async def test_reconcile_steps_run_campaigns_before_remote_lanes() -> None:
     client = AsyncMock()
     client.list_workflows = lambda _query: _empty_iter()
     activities = JobActivities(service, client, TemporalSettings(), host_queue=None)
+    monkeypatch.setattr(activities, "reconcile_orphans", AsyncMock(return_value=0))
 
     total = await activities.reconcile_remote_lanes()
 

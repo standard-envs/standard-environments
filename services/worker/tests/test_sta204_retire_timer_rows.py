@@ -179,7 +179,9 @@ async def test_idle_wake_gateway_sync_asks_checks_exists_without_notify() -> Non
     session.execute.assert_not_awaited()
 
 
-async def test_reconcile_steps_isolate_individual_recovery_failures() -> None:
+async def test_reconcile_steps_isolate_individual_recovery_failures(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A failing folded recovery step logs and never skips later reconcile steps."""
     ran: list[str] = []
     service = AsyncMock()
@@ -201,9 +203,12 @@ async def test_reconcile_steps_isolate_individual_recovery_failures() -> None:
     )
     service.reconcile_remote_lanes.side_effect = lambda: ran.append("remote_lanes") or 3
     service.reconcile_campaigns_residual.return_value = 0
+    service.close_usage_attempts.return_value = 0
+    service.relaunch_review_runners.return_value = 0
     client = AsyncMock()
     client.list_workflows = lambda _query: _empty_iter()
     activities = JobActivities(service, client, TemporalSettings(), host_queue=None)
+    monkeypatch.setattr(activities, "reconcile_orphans", AsyncMock(return_value=0))
 
     result = await activities.reconcile_remote_lanes()
 
@@ -291,7 +296,9 @@ class _CandidateRow(NamedTuple):
     stamped_at: datetime
 
 
-async def test_slow_human_reviews_runs_after_gateway_image_and_remote_steps() -> None:
+async def test_slow_human_reviews_runs_after_gateway_image_and_remote_steps(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Review prep runs last; gateway wake runs first ahead of local/image/remote."""
     started: list[str] = []
     finished: list[str] = []
@@ -332,10 +339,13 @@ async def test_slow_human_reviews_runs_after_gateway_image_and_remote_steps() ->
     service.prepare_human_reviews.side_effect = slow_reviews
     service.reconcile_remote_lanes.side_effect = _make_fast("remote_lanes", 3)
     service.reconcile_campaigns_residual.return_value = 0
+    service.close_usage_attempts.return_value = 0
+    service.relaunch_review_runners.return_value = 0
 
     client = AsyncMock()
     client.list_workflows = lambda _query: _empty_iter()
     activities = JobActivities(service, client, TemporalSettings(), host_queue=None)
+    monkeypatch.setattr(activities, "reconcile_orphans", AsyncMock(return_value=0))
 
     task = asyncio.create_task(activities.reconcile_remote_lanes())
     try:

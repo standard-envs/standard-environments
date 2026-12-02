@@ -8661,13 +8661,15 @@ class JobService:
         )
 
     async def close_usage_attempts(self) -> int:
-        """One `usage-close` pass: close finished jobs' open attempts, which the
-        `ge-billing` job then prices; the jobs closed."""
+        """Close finished jobs' open attempts when enabled, skipping commit if idle."""
+        if not self._settings.usage_close_enabled:
+            return 0
         async with self._sessionmaker() as session:
             closed = await close_terminal_attempts(
                 session, self._phase_report, datetime.now(UTC)
             )
-            await session.commit()
+            if closed:
+                await session.commit()
         return closed
 
     async def renew_plugin_triggers(self) -> int:

@@ -1336,21 +1336,25 @@ authorization and durable evidence rules.
   rule 10 allows. The one `reconcile.<deployment>` workflow, `ReconcileWorkflow`, is the
   one recurring timer: its tick is 30 s, the dispatcher's nudge period, and it starts the
   registry rows whose periods it crossed as `HousekeepingWorkflow` children without
-  awaiting them. The registry has two unconditional rows and six settings-gated rows.
+  awaiting them. The registry has one unconditional row and four settings-gated rows.
   `remote-lane-reconcile` is unconditional (default every 300 s) and runs `gateway-sync-asks`
   via `wake_gateway_sync_asks` first, followed sequentially by `local-recovery`,
   `image-build-progress` via `recover_image_build_progress`,
   `campaign-reconcile` via `reconcile_campaigns_residual` (one read-only 7-arm `EXISTS` check
   when idle across live/unpublished campaigns, stale cells, deleted-trial/lost carries, missing
   verdicts, and overdue starts/claims past 15 minutes as an expiry fallback if
-  `campaign_expiries` lost `LISTEN`), remote provider scans, and
+  `campaign_expiries` lost `LISTEN`), `orphans` via `reconcile_orphans` (one read when idle),
+  `usage_close` via `close_usage_attempts` (returns `0` immediately when `usage_close_enabled`
+  is false, else one read with zero commits when idle), remote provider scans,
+  `review_runners` via `relaunch_review_runners` (returns `0` immediately when review-runner
+  settings are unset), and
   `human-review-repair` via `prepare_human_reviews` as isolated steps so tenant-amplifiable
   local recovery or review storage I/O cannot delay revocation wakes; at
   `reconcile_interval_seconds=0` it still runs those local recovery and
   repair steps every 300 s while skipping remote provider scans. Control workers also run one
   full `reconcile_campaigns` pass asynchronously at startup (with failure-only backoff). Secret GC and
-  harness release sync are enabled by default, while usage close, WorkOS identity sync,
-  plugin-trigger renewal and review-runner relaunch need their settings. The 10 s
+  harness release sync are enabled by default, while WorkOS identity sync and
+  plugin-trigger renewal need their settings. The 10 s
   `batch-status-sweep` row was removed on 2026-11-27. Before this
   change, a settings revoke canceled queued plugin rows but asked for a dispatcher pass only
   when it marked a live Task QA chat. It marks local launched plugin runs before cancelling
@@ -1373,7 +1377,8 @@ authorization and durable evidence rules.
   launched runs and access lost with no write that marks or cancels the row wait up to that
   long, plus the run's own time; a run still open at a tick is not started again until it
   ends, within its activity's 30-minute limit and heartbeat timeout. The legacy
-  `recover_local`, `sweep_batch_status` and `reconcile_relay_lapses` activities remain
+  `recover_local`, `sweep_batch_status`, `reconcile_relay_lapses`, `reconcile_orphans`,
+  `relaunch_review_runners`, and `close_usage_attempts` sweep entry points remain
   callable for histories already open at deploy.
   Analysis and custom-benchmark delete routes wake every exact workflow concurrently after
   commit; `remote-lane-reconcile`'s local-recovery step signals a deleted row's still-open

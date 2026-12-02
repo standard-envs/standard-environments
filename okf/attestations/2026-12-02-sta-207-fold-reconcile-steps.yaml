@@ -1,0 +1,63 @@
+- note: "okf/architectures/live-events.md"
+  by: "gemini/sta-207-fold-reconcile-steps"
+  at: "2026-12-02T11:12:00.000000Z"
+  kind: reread
+  status: pass
+  method: "Read edited paragraphs on folding orphan-reconcile, review-runner-relaunch, and usage-close into _reconcile_steps (and 1 unconditional + 4 gated schedule rows) against schedules.py, main.py, activities.py, orphan_reconcile.py, and service.py; other sections not re-read."
+  details: "Folded orphan release (reconcile_orphans), usage closing (close_usage_attempts, no-op when disabled/idle), and review-runner relaunch (relaunch_review_runners, no-op when unconfigured) into remote-lane-reconcile."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "gemini/sta-207-fold-reconcile-steps"
+  at: "2026-12-02T11:12:00.000000Z"
+  kind: reread
+  status: pass
+  method: "Read edited paragraphs on folding orphan-reconcile, review-runner-relaunch, and usage-close into _reconcile_steps (and remaining 4 gated rows) against schedules.py, main.py, activities.py, orphan_reconcile.py, and service.py; other sections not re-read."
+  details: "Folded orphan release, usage close, and review-runner relaunch into remote-lane-reconcile steps."
+- note: "okf/architectures/review-runners.md"
+  by: "gemini/sta-207-fold-reconcile-steps"
+  at: "2026-12-02T11:12:00.000000Z"
+  kind: reread
+  status: pass
+  method: "Read edited recovery paragraph against service.py:relaunch_review_runners and activities.py:_reconcile_steps; other sections not re-read."
+  details: "Review-runner recovery now runs as a folded remote-lane-reconcile step after remote_lanes, returning 0 when unconfigured."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "gemini/sta-207-fold-reconcile-steps"
+  at: "2026-12-02T11:12:00.000000Z"
+  kind: reread
+  status: pass
+  method: "Read edited usage-close paragraphs against service.py:close_usage_attempts and activities.py:_reconcile_steps; other sections not re-read."
+  details: "Usage closing runs as a folded step before remote_lanes, returning 0 when disabled and skipping commits when idle."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "gemini/sta-207-fold-reconcile-steps"
+  at: "2026-12-02T11:12:00.000000Z"
+  kind: reread
+  status: pass
+  method: "Read edited Billing job sentence against service.py:close_usage_attempts and billing_job.py; other sections not re-read."
+  details: "Updated Billing job description to reference the folded usage_close step."
+- note: "okf/runbooks/worker-loop.md"
+  by: "gemini/sta-207-fold-reconcile-steps"
+  at: "2026-12-02T11:12:00.000000Z"
+  kind: reread
+  status: pass
+  method: "Read edited orphan-release and compute-usage bullets against orphan_reconcile.py, activities.py, and service.py; other sections not re-read."
+  details: "Updated worker-loop runbook to reference folded orphans and usage_close steps."
+- note: "okf/runbooks/temporal-server.md"
+  by: "gemini/sta-207-fold-reconcile-steps"
+  at: "2026-12-02T11:12:00.000000Z"
+  kind: reread
+  status: pass
+  method: "Read edited Operating jobs paragraph against activities.py:reconcile_orphans and orphan_reconcile.py; other sections not re-read."
+  details: "Updated Operating jobs runbook to reference the folded orphans step of remote-lane-reconcile."
+- note: "okf/architectures/in-app-docs.md"
+  by: "gemini/sta-207-fold-reconcile-steps"
+  at: "2026-12-02T11:12:00.000000Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched in-app-docs.md and docs_seed JSONs for orphan-reconcile, review-runner-relaunch, usage-close, reconcile_orphans, relaunch_review_runners, close_usage_attempts, and unconditional row (0 matches). Full note was not re-read."
+  details: "Folding these three schedule rows into remote-lane-reconcile does not change in-app documentation targets."
+- note: "okf/architectures/capacity-model.md"
+  by: "gemini/sta-207-fold-reconcile-steps"
+  at: "2026-12-02T11:12:00.000000Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched capacity-model.md for orphan-reconcile, review-runner-relaunch, usage-close, reconcile_orphans, relaunch_review_runners, close_usage_attempts, and unconditional row (0 matches). Full note was not re-read."
+  details: "Folding these three schedule rows into remote-lane-reconcile does not affect capacity-model limits."
