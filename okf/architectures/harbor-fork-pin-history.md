@@ -841,3 +841,23 @@ did not move, and `harbor` outside `packages/rewardkit` is unchanged.
   paths remain readable.
 - `test_pinned_rewardkit_builtins_refuse_symlinks_and_escapes` in
   `packages/ge-core/tests/test_harbor_pin_criteria.py` fails on `766a95a2` and passes on `c21d007a`.
+
+## 2026-12-02 pin move for collect hooks told the agent error
+
+The pin moved from `c21d007a` to `03c7a8d5` (`harbor-patches#114`, `STA-236`); upstream's base
+did not move, and RewardKit is unchanged.
+`packages/ge-core/pyproject.toml` (both `harbor[dspy]` and `harbor-rewardkit`),
+`packages/ge-criteria/pyproject.toml`, and `uv.lock` all name `03c7a8d5`.
+
+- **#114 (`Trial._run_collect_hooks`).** When the trial recorded an error for the agent run (a
+  timeout, a non-zero exit, a setup error), every verifier collect hook, on `main` and on sidecars,
+  runs with `HARBOR_AGENT_EXCEPTION` set to that error's type name
+  (`harbor.constants.AGENT_EXCEPTION_ENV`); with no recorded error it gets no env, as before.
+  Single-step trials read the trial's `exception_info`, multi-step trials each step's. Harbor
+  still runs the hooks and the verifier after such an error; the alert-triage eval's
+  `closing.py` reads the variable and files no report, so `after` ends the run needing you.
+  Upstream Harbor has nothing like it; the patch is one constant and one argument.
+- `test_pinned_harbor_tells_a_collect_hook_the_agent_error` in
+  `packages/ge-core/tests/test_harbor_pin.py` and
+  `test_the_driver_reads_the_variable_the_pinned_harbor_sets` in
+  `packages/plugins/alert-triage/tests/test_eval_closing.py` fail on `c21d007a` and pass on `03c7a8d5`.

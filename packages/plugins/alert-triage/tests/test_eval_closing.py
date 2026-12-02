@@ -20,11 +20,12 @@ REPLAY = PLUGIN / "evals" / "generator" / "replay"
 
 
 def driver() -> ModuleType:
-    """The closing driver, imported from its own folder as `python closing.py` runs it."""
+    """The closing driver, imported from its own folder as `python closing.py` runs it, with the `replay` it imports."""
     if str(REPLAY) not in sys.path:
         sys.path.insert(0, str(REPLAY))
     module = importlib.import_module("closing")
-    assert Path(module.__file__ or "").parent == REPLAY, f"closing came from {module.__file__}"
+    for name in ("closing", "replay"):
+        assert Path(sys.modules[name].__file__ or "").parent == REPLAY, f"{name} came from {sys.modules[name].__file__}"
     return module
 
 
@@ -32,14 +33,13 @@ def closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harbor_error: str | 
     """Run the driver over a HOME holding a ready-looking triage report, with `harbor_error` as Harbor's variable;
     the outcome `after` was handed."""
     closing = driver()
-    replay = sys.modules["replay"]
     home = tmp_path / "home"
-    out = home / replay.found().report.folder
+    out = home / closing.found().report.folder
     out.mkdir(parents=True)
     (out / "decision.json").write_text(json.dumps(DECISION))
     (out / "SUMMARY.md").write_text(REPORT)
     settings = tmp_path / "settings.json"
-    replay.Replay.made("dependency-bump", "m-1", tmp_path, home).write(settings)
+    closing.Replay.made("dependency-bump", "m-1", tmp_path, home).write(settings)
     handed: list[Any] = []
 
     def after(ctx: Any, outcome: Any) -> dict[str, Any]:
@@ -60,7 +60,7 @@ def closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harbor_error: str | 
 
 def runner_timeout_error() -> str | None:
     """The error the runner's own `_finish_role` gives a first role whose agent ran past the plugin's timeout."""
-    job = SimpleNamespace(found=sys.modules["replay"].found())
+    job = SimpleNamespace(found=driver().found())
     role = SimpleNamespace(exited=SimpleNamespace(timed_out=True, material=(), exit_code=-1))
     finished = asyncio.run(_finish_role(cast(Any, job), cast(Any, role), first=True, input_digest=None))
     assert finished.exit_code == -1
@@ -105,3 +105,10 @@ def test_a_finished_agent_files_its_report(tmp_path, monkeypatch) -> None:
     assert (triage.exit_code, triage.error, triage.report) == (0, None, tmp_path / "home" / "alert-triage")
     assert triage.scanned == frozenset({"SUMMARY.md", "decision.json"})
     assert outcome.error is None
+
+
+def test_the_driver_reads_the_variable_the_pinned_harbor_sets() -> None:
+    """The driver's variable is the one the pinned Harbor sets on each collect hook (harbor-patches#114)."""
+    from harbor.constants import AGENT_EXCEPTION_ENV
+
+    assert driver().AGENT_EXCEPTION == AGENT_EXCEPTION_ENV

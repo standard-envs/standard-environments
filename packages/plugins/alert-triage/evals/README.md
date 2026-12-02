@@ -172,7 +172,7 @@ holds when the run is over.
   did not finish: the driver files no report and fails the step as `_finish_role` does. A
   timeout (`AgentTimeoutError`) gets exit -1 and the runner's own "the agent did not finish in
   <timeout>s", a non-zero exit (`NonZeroAgentExitCodeError`) gets exit 1 and "the agent exited
-  non-zero" (the runner's stderr tail is not available here), and any other type, a setup error
+  non-zero" (Harbor passes neither the agent's exit code nor its stderr), and any other type, a setup error
   included, gets exit 1 and its name. Whatever the agent left in its HOME, `after` then ends the
   run needing you. Otherwise the driver builds triage's outcome as the runner does for a
   first role that exited 0: its report folder and the recorded files in it, or "the role wrote

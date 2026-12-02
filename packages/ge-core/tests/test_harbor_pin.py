@@ -958,3 +958,26 @@ def test_pinned_harbor_muse_code_accepts_a_task_s_mcp_servers() -> None:
     from harbor.agents.installed.muse_code import MuseCode
 
     assert MuseCode.capabilities.mcp_servers is True
+
+
+async def test_pinned_harbor_tells_a_collect_hook_the_agent_error() -> None:
+    """A collect hook gets the type of the agent run's recorded error, which the
+    alert-triage closing driver reads to withhold the report (harbor-patches#114)."""
+    from unittest.mock import AsyncMock, Mock
+
+    from harbor.models.task.config import VerifierCollectConfig
+    from harbor.models.trial.result import ExceptionInfo
+    from harbor.trial.errors import AgentTimeoutError
+    from harbor.trial.trial import Trial
+
+    run = AsyncMock(return_value=Mock(return_code=0))
+    trial = Mock(agent_environment=Mock(service_exec=run))
+    error = ExceptionInfo.from_exception(AgentTimeoutError("ran past the timeout"))
+    hook = VerifierCollectConfig(command="close", service="main")
+    await Trial._run_collect_hooks(trial, [hook], agent_exception=error)
+
+    run.assert_awaited_once()
+    assert run.await_args is not None
+    assert run.await_args.kwargs["env"] == {
+        "HARBOR_AGENT_EXCEPTION": "AgentTimeoutError"
+    }

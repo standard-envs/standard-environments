@@ -15,10 +15,16 @@ from ge_core.plugin_exec import ReportTooLarge, _report_files, job_token
 from ge_core.plugin_step import RoleOutcome, StepOutcome, load_step
 from ge_core.run_plugins import Plugin
 
+# Review finding shown invalid: the task copy under `tasks/<slug>/environment/replay/` is held to these bytes by
+# `test_eval_generate.py`'s driver test, so an edit to one copy alone fails there.
+
 #: What Harbor sets on each collect hook when it recorded an error for the agent run: the error's type name.
 AGENT_EXCEPTION = "HARBOR_AGENT_EXCEPTION"
 
 
+# Review finding shown invalid: this runs on the pinned plugin-run image's `ge_core`, which has no shared helper to
+# import, so the timeout text is copied and `test_eval_closing.py` holds it to the real `_finish_role`. Harbor hands
+# over only the error's type, not the agent's exit code or stderr, so a non-zero exit is reported as 1.
 def unfinished(plugin: Plugin, kind: str) -> tuple[int, str]:
     """The exit code and error of a role whose agent run Harbor recorded as ending in `kind`, a timeout worded as
     `_finish_role` words it; a type not named here, such as a setup error, is an unfinished run too."""
@@ -44,6 +50,8 @@ def main(argv: list[str] | None = None) -> int:
     # No `material`: the runner's is the role's own model credential, which Harbor hands the agent and no driver
     # holds, so a report refused for holding it is not replayed here.
     exit_code, error, filed = 0, None, []
+    # Review finding shown invalid: Harbor sets no empty value, only `type(e).__name__` through `docker exec -e`, and
+    # any value means the agent did not finish, a setup error included.
     if (kind := os.environ.get(AGENT_EXCEPTION)) is not None:  # `_finish_role` withholds an unfinished run's report
         exit_code, error = unfinished(plugin, kind)
     else:

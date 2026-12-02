@@ -201,6 +201,6 @@ Skill2Env was removed on 2026-11-21 (#2571), including its `skill2env` batch ima
 
 ## Pin move history
 
-Current pin: `c21d007a69b0a0737146430ad668073542fed487` (`2026-12-01`, `harbor-patches#113` / `STA-142` -- RewardKit file-reading built-in path refusals, `file_not_exists` `lstat`, and `image_similarity` `path2` reference resolution, verified by `packages/ge-core/tests/test_harbor_pin_criteria.py`).
+Current pin: `03c7a8d5edaead5a6a016c0cd208208fd3a15b88` (`2026-12-02`, `harbor-patches#114` / `STA-236` -- every verifier collect hook gets `HARBOR_AGENT_EXCEPTION`, the type of the error the trial recorded for the agent run, verified by `packages/ge-core/tests/test_harbor_pin.py`).
 
-Earlier dated pin-move narratives (2026-10-29 through 2026-12-01) live in [Harbor fork pin history](harbor-fork-pin-history.md).
+Earlier dated pin-move narratives (2026-10-29 through 2026-12-02) live in [Harbor fork pin history](harbor-fork-pin-history.md).

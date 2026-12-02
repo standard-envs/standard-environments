@@ -5,3 +5,17 @@
   status: pass
   method: "Re-read the generator/replay paragraph (closing.py) and the generate.py paragraph's collect-hook sentences against evals/generator/replay/closing.py, plugin_exec._finish_role and run_plugin's failed-role branch, and Harbor's _run_collect_hooks on harbor-patches#114; the note's other sections were not re-read."
   details: "closing.py reads HARBOR_AGENT_EXCEPTION: any value withholds triage's report and fails the step as _finish_role does (timeout text held to the real _finish_role by tests/test_eval_closing.py), so after ends the run needing you."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/sta-236-closing-agent-outcome"
+  at: "2026-12-02T07:19:40.545448Z"
+  kind: reread
+  status: pass
+  method: "Read Changing the pin, Pin move history and the 2026-12-01/2026-12-02 pin-move sections against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml, uv.lock (only the five harbor/harbor-rewardkit git entries moved) and harbor-patches diff c21d007a..03c7a8d5 (8 files, src/harbor/constants.py and src/harbor/trial/{trial,single_step,multi_step}.py plus tests); test_harbor_pin.py (76 with test_eval_closing.py) and cli/tests/test_dependency_policy.py (33) pass after the move. Remaining sections were not re-read."
+  details: "pin c21d007a -> 03c7a8d5 for harbor-patches#114 (STA-236): collect hooks get HARBOR_AGENT_EXCEPTION"
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-236-closing-agent-outcome"
+  at: "2026-12-02T07:19:40.545448Z"
+  kind: reread
+  status: pass
+  method: "Read Changing the pin, Pin move history and the 2026-12-01/2026-12-02 pin-move sections against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml, uv.lock (only the five harbor/harbor-rewardkit git entries moved) and harbor-patches diff c21d007a..03c7a8d5 (8 files, src/harbor/constants.py and src/harbor/trial/{trial,single_step,multi_step}.py plus tests); test_harbor_pin.py (76 with test_eval_closing.py) and cli/tests/test_dependency_policy.py (33) pass after the move. Remaining sections were not re-read."
+  details: "pin c21d007a -> 03c7a8d5 for harbor-patches#114 (STA-236): collect hooks get HARBOR_AGENT_EXCEPTION"
