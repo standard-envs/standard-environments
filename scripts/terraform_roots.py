@@ -209,7 +209,7 @@ def _evaluated(path: Path, text: str) -> Iterator[tuple[int, str, bool]]:
 
 def _through_link(repo: Path, read: str, pattern: str | None = None) -> bool:
     """Whether *read*, a folder on its path or a path below it is a symlink; a one-part
-    fileset *pattern* reads only the folder's own files, so only matched files count."""
+    fileset *pattern* reads only the folder's own files, so only its matches count."""
     folder = repo / read
     on_path = (folder, *(repo / part for part in Path(read).parents[:-1]))
     below: Iterable[Path]
@@ -218,7 +218,11 @@ def _through_link(repo: Path, read: str, pattern: str | None = None) -> bool:
     elif pattern is None or "/" in pattern or "**" in pattern:
         below = folder.rglob("*")
     else:
-        below = (path for path in folder.glob(pattern) if not path.is_dir())
+        # Review (#3227), shown invalid: "a matched link to a folder is refused, though
+        # fileset skips it". Its target folder can later become a file. fileset then
+        # reads that file while the pre-push selection sees no change, so every match
+        # counts.
+        below = folder.glob(pattern)
     return any(path.is_symlink() for path in chain(on_path, below))
 
 

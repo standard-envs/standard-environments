@@ -40,3 +40,10 @@
   status: pass
   method: "Reread the reads paragraph (from 'It also adds it for each file a tested root reads' to 'The pushed tree's registry and Terraform files decide') against scripts/terraform_roots.py (NEXT_STRING, PATTERN, _code, _read_calls, _through_link) and Terraform 1.17.0 probes of fileset over symlinks and file() over link/..; the rest of the runbook was not reread."
   details: "A one-part fileset pattern counts only the files it selects, so a matched link to a folder is not refused (Terraform's fileset skips it; a ** pattern follows it); a comment beside the pattern no longer hides it; a path's .. is resolved by name before the link check, as Terraform does."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-185-reads-followup"
+  at: "2026-12-02T13:04:45.023372Z"
+  kind: reread
+  status: pass
+  method: "Reread the reads paragraph (from 'It also adds it for each file a tested root reads' to 'The pushed tree's registry and Terraform files decide') against scripts/terraform_roots.py (_through_link, NEXT_STRING, PATTERN, _read_calls); the rest of the runbook was not reread."
+  details: "A one-part fileset pattern counts every path it selects again, a matched link to a folder included, since its target can later become a file the selection does not see change (reverts the round-5 folder-link skip)."

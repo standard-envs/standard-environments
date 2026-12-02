@@ -452,7 +452,7 @@ def test_a_read_through_a_symlink_is_refused(
         ("**/*.json", "sub", "shared", True),
         ("{a,b}.txt", "notes.md", "shared/a.sh", True),
         ("**/*.json", "sub", "other", True),
-        ("*.json", "assets.json", "shared", False),
+        ("*.json", "assets.json", "shared", True),
     ],
     ids=[
         "unselected",
@@ -466,8 +466,8 @@ def test_a_read_through_a_symlink_is_refused(
 def test_a_fileset_refuses_only_links_its_pattern_selects(
     tmp_path: Path, pattern: str, link: str, target: str, refused: bool
 ) -> None:
-    """A one-segment fileset pattern limits the link check to the files it selects; one
-    that can reach a subfolder, or a `{a,b}` set, checks the whole folder."""
+    """A one-segment fileset pattern limits the link check to what it selects; one that
+    can reach a subfolder, or a `{a,b}` set, checks the whole folder."""
     call = f'fileset("${{path.module}}/conf", "{pattern}")'
     repo = _repo(tmp_path, **{"infra/app/reads.tf": f"locals {{\n  x = {call}\n}}\n"})
     files = ("infra/app/conf/a.json", "shared/a.sh", "shared/a.json", "other/a.sh")
