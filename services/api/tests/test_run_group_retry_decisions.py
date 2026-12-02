@@ -7,10 +7,11 @@ from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from functools import partial
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
+from regrade_decisions_support import FAILED_REFUSAL, failed, principal, raised, ran
 
 from ge_api.db.tables import (
     JobGatewayRoute,
@@ -73,7 +74,7 @@ from ge_core.harbor.regrade_policy import (
 )
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.trial import CostMeasurementSource
-from ge_core.ports.identity import Principal, Role
+from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.runner import RunStatus
 from ge_core.retry_policy import (
     REGRADE_ERROR,
@@ -83,7 +84,6 @@ from ge_core.retry_policy import (
     classify_retry_outcome,
 )
 
-FAILED_REFUSAL = "source agent failed; rerun the agent"
 UNAVAILABLE = "retained source agent outcome is unavailable"
 _NOW = datetime(2026, 12, 1, tzinfo=UTC)
 _OWNER = "owner"
@@ -98,24 +98,8 @@ _SUCCEEDED = {"outcome": "succeeded", "trial_id": str(UUID(int=7))}
 _AGENT_FAILURE = AttemptFailure("agent", "agent_environment_error", None, False)
 
 
-def _ran(**extra: Any) -> dict[str, Any]:
-    """A trial payload whose agent finished, reached a model and recorded its result."""
-    return {
-        "agent_result": {
-            "n_input_tokens": 120,
-            "n_cache_tokens": 0,
-            "n_output_tokens": 40,
-        },
-        "agent_execution": {"finished_at": "2026-11-21T00:00:00Z"},
-        "exception_info": None,
-        **extra,
-    }
-
-
-_FAILED = _ran(
-    _ge_attempt_failure={"phase": "agent", "code": "agent_environment_error"}
-)
-_TIMED_OUT = _ran(exception_info={"exception_type": "AgentTimeoutError"})
+_FAILED = failed()
+_TIMED_OUT = ran(exception_info=raised("AgentTimeoutError", "agent timed out"))
 
 
 def _source(**fields: Any) -> JobSubmission:
@@ -188,18 +172,30 @@ def test_only_an_original_batch_grader_failure_reads_its_tree_before_the_lock(
     assert _batch_grader_source(source) is reads_tree
 
 
-def test_a_retained_failure_retries_only_as_a_classified_registry_row() -> None:
-    """An unclassified failure is pending, never refused; a non-retryable or
-    unregistered one is refused, and a registry row retries under its kind."""
-    with pytest.raises(RunGroupRetryPending):
-        _retained_retry_classification(_source())
-    for fields in (
+@pytest.mark.parametrize(
+    "fields",
+    [
         {**_RATE_LIMITED, "failure_retryable": False},
         {**_RATE_LIMITED, "failure_reason": "made_up"},
-    ):
-        with pytest.raises(RunGroupRefused, match="no retained retryable") as refused:
-            _retained_retry_classification(_source(**fields))
-        assert not isinstance(refused.value, RunGroupRetryPending)
+    ],
+    ids=["not-retryable", "unregistered"],
+)
+def test_a_retained_failure_retries_only_as_a_classified_registry_row(
+    fields: dict[str, Any],
+) -> None:
+    """A non-retryable or unregistered retained failure is refused outright, never
+    left pending as if its classification were still to come."""
+    with pytest.raises(RunGroupRefused, match="no retained retryable") as refused:
+        _retained_retry_classification(_source(**fields))
+
+    assert not isinstance(refused.value, RunGroupRetryPending)
+
+
+def test_an_unclassified_retained_failure_waits_and_a_registry_row_retries() -> None:
+    """A failure with no stored stage, reason or retryability is pending, and a
+    retryable registry row retries under its own kind."""
+    with pytest.raises(RunGroupRetryPending):
+        _retained_retry_classification(_source())
 
     classification = _retained_retry_classification(_source(**_RATE_LIMITED))
 
@@ -348,37 +344,35 @@ def _launch(**run: Any) -> dict[str, Any]:
     return {"run": {"agents": ["nop"], "sandbox": {"provider": "docker"}, **run}}
 
 
-def _person(user_id: str) -> Principal:
-    """A signed-in contributor."""
-    return Principal(user_id=user_id, role=Role.CONTRIBUTOR)
-
-
 def test_a_stored_launch_replays_without_the_fields_the_form_retired() -> None:
-    """A launch kept before the form dropped a field still replays; a missing launch
-    or one the form no longer reads is refused with its own reason."""
+    """A launch kept before the form dropped a field still replays."""
     retired = _launch(max_spend_per_run_usd=5, continue_until_budget=True)
     group = RunGroup(submitted_by=_OWNER, launch_request=retired)
 
-    [run] = stored_launch_runs(group, [group], _person(_OWNER))
+    [run] = stored_launch_runs(group, [group], principal(_OWNER))
 
     assert run.agents == ["nop"]
-    for launch, refusal in (
+
+
+@pytest.mark.parametrize(
+    ("launch", "refusal"),
+    [
         (None, "before runs kept their launch"),
         ({"runs": {}}, "no longer fits the launch form"),
         (_launch(sandbox="docker"), "no longer fits the launch form"),
-    ):
-        stale = RunGroup(submitted_by=_OWNER, launch_request=launch)
-        with pytest.raises(RunGroupRefused, match=refusal):
-            stored_launch_runs(stale, [stale], _person(_OWNER))
+        ({"run": ["nop"]}, "no longer fits the launch form"),
+    ],
+    ids=["missing", "no-run", "retired-shape", "run-not-an-object"],
+)
+def test_a_missing_or_unreadable_stored_launch_is_refused_not_raised(
+    launch: dict[str, Any] | None, refusal: str
+) -> None:
+    """A missing launch, or one the form no longer reads, is refused with its own
+    reason, never raised as an error the caller cannot answer."""
+    stale = RunGroup(submitted_by=_OWNER, launch_request=launch)
 
-
-def test_a_stored_launch_whose_run_is_not_an_object_is_refused_not_raised() -> None:
-    """A malformed stored launch is refused as no longer fitting the form, never
-    raised as an error the caller cannot answer."""
-    stale = RunGroup(submitted_by=_OWNER, launch_request={"run": ["nop"]})
-
-    with pytest.raises(RunGroupRefused, match="no longer fits the launch form"):
-        stored_launch_runs(stale, [stale], _person(_OWNER))
+    with pytest.raises(RunGroupRefused, match=refusal):
+        stored_launch_runs(stale, [stale], principal(_OWNER))
 
 
 @pytest.mark.parametrize(
@@ -415,10 +409,10 @@ def test_only_the_submitter_replays_a_launch_bound_to_their_keys_or_drafts(
     group = RunGroup(submitted_by=_OWNER, launch_request=_launch(**run), **sibling)
 
     if forbidden is None:
-        assert len(stored_launch_runs(group, [group], _person(user))) == 1
+        assert len(stored_launch_runs(group, [group], principal(user))) == 1
     else:
         with pytest.raises(RunGroupForbidden, match=forbidden):
-            stored_launch_runs(group, [group], _person(user))
+            stored_launch_runs(group, [group], principal(user))
 
 
 def test_a_schedule_refusal_stores_its_registry_reason_and_any_other_one_code() -> None:
@@ -582,21 +576,30 @@ def test_an_unmeasured_jobs_paid_judge_counts_only_what_it_read_past_its_share(
     assert _judge_above_share(judge, share, 2.0, selector, judge_key) == above
 
 
-def test_a_kept_agent_keeps_only_its_own_frozen_compaction() -> None:
+@pytest.mark.parametrize(
+    ("frozen", "agent", "kept", "left"),
+    [
+        (
+            {"codex": True, "claude": False},
+            {"name": "claude"},
+            True,
+            {"gateway_compaction": {"claude": False}},
+        ),
+        ({"codex": True}, {"name": "gemini"}, False, {}),
+        ({"codex": True}, "codex", False, {}),
+        (True, {"name": "codex"}, False, {}),
+    ],
+    ids=["narrowed", "no-entry", "agent-not-a-record", "map-not-a-map"],
+)
+def test_a_kept_agent_keeps_only_its_own_frozen_compaction(
+    frozen: object, agent: object, kept: bool, left: dict[str, Any]
+) -> None:
     """A retry of one agent narrows the frozen compaction map to that agent, and
     drops the key when it has no entry or the map is not one."""
-    config: dict[str, Any] = {"gateway_compaction": {"codex": True, "claude": False}}
+    config: dict[str, Any] = {"gateway_compaction": frozen}
 
-    assert _keep_compaction_of(config, {"name": "claude"}) is True
-    assert config["gateway_compaction"] == {"claude": False}
-    for frozen, agent in (
-        ({"codex": True}, {"name": "gemini"}),
-        ({"codex": True}, "codex"),
-        (True, {"name": "codex"}),
-    ):
-        dropped: dict[str, Any] = {"gateway_compaction": frozen}
-        assert _keep_compaction_of(dropped, agent) is False
-        assert "gateway_compaction" not in dropped
+    assert _keep_compaction_of(config, agent) is kept
+    assert config == left
 
 
 def test_a_cloned_model_route_runs_its_slots_target_alone_on_the_slot_estimate() -> (
@@ -646,27 +649,32 @@ class _Lifecycle:
         return f"secret/{job_id}"
 
 
+def _lifecycle(gateway_id: str = "gw-1") -> GatewayRouteLifecycle:
+    """The deployment double, typed as the port a clone reads its two members from."""
+    return cast(GatewayRouteLifecycle, _Lifecycle(gateway_id))
+
+
 @pytest.mark.parametrize(
     ("lifecycle", "fields", "refusal"),
     [
         (None, {}, "gateway route is unavailable"),
-        (_Lifecycle("gw-retired"), {}, "gateway route is unavailable"),
+        (_lifecycle("gw-retired"), {}, "gateway route is unavailable"),
         (
-            _Lifecycle(),
+            _lifecycle(),
             {"credential_id": uuid4(), "provider": CredentialProvider.OPENROUTER},
             "OpenRouter BYOK retries require a fresh model admission",
         ),
     ],
 )
 def test_a_gateway_route_clones_only_onto_its_own_gateway_and_never_for_byok(
-    lifecycle: _Lifecycle | None, fields: dict[str, Any], refusal: str
+    lifecycle: GatewayRouteLifecycle | None, fields: dict[str, Any], refusal: str
 ) -> None:
     """A replacement needs the gateway its source ran on, and a caller's own key needs
     a fresh admission, so the clone refuses both instead of running elsewhere."""
     route = JobGatewayRoute(gateway_id="gw-1", model="m", **fields)
 
     with pytest.raises(RunGroupRefused, match=refusal):
-        _clone_gateway_route(route, lifecycle, uuid4())  # type: ignore[arg-type]
+        _clone_gateway_route(route, lifecycle, uuid4())
 
 
 def test_a_replacements_gateway_route_has_its_own_key_and_the_kept_compaction() -> None:
@@ -675,8 +683,8 @@ def test_a_replacements_gateway_route_has_its_own_key_and_the_kept_compaction() 
     route = JobGatewayRoute(gateway_id="gw-1", model="m", compaction=True)
     job = uuid4()
 
-    clone = _clone_gateway_route(route, _Lifecycle(), job, compaction=False)  # type: ignore[arg-type]
-    kept = _clone_gateway_route(route, _Lifecycle(), job)  # type: ignore[arg-type]
+    clone = _clone_gateway_route(route, _lifecycle(), job, compaction=False)
+    kept = _clone_gateway_route(route, _lifecycle(), job)
 
     assert clone is not None and kept is not None
     assert (clone.key_alias, clone.secret_ref) == (f"ge-job-{job}", f"secret/{job}")
@@ -709,11 +717,11 @@ _NO_TRIALS = _SourceEvidence([], None)
     [
         ({**_SUCCEEDED, "outcome": "failed"}, None, [], [], FAILED_REFUSAL),
         (_SUCCEEDED, _AGENT_FAILURE, [], [], FAILED_REFUSAL),
-        (_SUCCEEDED, None, [_ran(), _ran()], [], SOURCE_AGENT_OUTCOME_UNAVAILABLE),
-        (_SUCCEEDED, None, [_ran()], [_FAILED], None),
-        (None, None, [_FAILED], [_ran()], FAILED_REFUSAL),
-        (None, None, [_ran()], [_FAILED], FAILED_REFUSAL),
-        (None, None, [], [_ran()], None),
+        (_SUCCEEDED, None, [ran(), ran()], [], SOURCE_AGENT_OUTCOME_UNAVAILABLE),
+        (_SUCCEEDED, None, [ran()], [_FAILED], None),
+        (None, None, [_FAILED], [ran()], FAILED_REFUSAL),
+        (None, None, [ran()], [_FAILED], FAILED_REFUSAL),
+        (None, None, [], [ran()], None),
     ],
 )
 def test_a_source_only_regrade_trusts_its_provenance_then_its_trials(
@@ -738,7 +746,7 @@ def test_a_source_only_regrade_trusts_its_provenance_then_its_trials(
 def test_a_one_trial_sources_gateway_calls_prove_a_zero_token_agent_ran() -> None:
     """A source agent's zero-token record is cleared only by the answered calls of a
     job that ran one trial; an unproven count or two payloads prove nothing."""
-    quiet = _ran(
+    quiet = ran(
         agent_result={"n_input_tokens": 0, "n_cache_tokens": 0, "n_output_tokens": 0},
         _ge_gateway_usage={"requests": 3, "failed_requests": 1, "scope": "job"},
     )
@@ -820,7 +828,7 @@ class _Run:
             trial_id=uuid4(),
             job_id=self.source.job_id,
             task_id=self.task.task_id,
-            harbor_payload=_ran(),
+            harbor_payload=ran(),
         )
         self.candidate: dict[str, Any] = {}
         self.evidence: dict[str, Any] = {
@@ -922,7 +930,7 @@ def test_a_regrade_whose_source_job_is_gone_or_purged_has_no_outputs(lose: Any) 
 @pytest.mark.parametrize(
     ("payload", "provenance", "withheld"),
     [
-        (_ran(agent_result=None), None, RETAINED_AGENT_RESULT_MISSING),
+        (ran(agent_result=None), None, RETAINED_AGENT_RESULT_MISSING),
         (_TIMED_OUT, None, UNAVAILABLE),
         (_TIMED_OUT, _SUCCEEDED, None),
     ],
@@ -1028,10 +1036,7 @@ def test_harbors_recorded_refusal_withholds_the_version_its_record_ran(
         trial_id=uuid4(),
         task_id=run.task.task_id,
         harbor_payload={
-            "exception_info": {
-                "exception_type": REGRADE_ERROR,
-                "exception_message": "verifier input missing",
-            },
+            "exception_info": raised(REGRADE_ERROR, "verifier input missing"),
             HARBOR_COMMIT_KEY: recorded_by,
         },
     )
@@ -1054,9 +1059,8 @@ def test_a_source_only_regrade_is_withheld_by_its_source_agents_failure() -> Non
         provenance={"outcome": "failed", "trial_id": str(uuid4())},
     )
     tree_only = _Run()
-    tree_only.trial = None  # type: ignore[assignment]
-    tree_only.candidate["source_id"] = source
-    tree_only.evidence["trial_payloads"] = {source: [_ran()]}
+    tree_only.candidate.update(trial=None, source_id=source)
+    tree_only.evidence["trial_payloads"] = {source: [ran()]}
 
     assert run.withheld() == FAILED_REFUSAL
     assert tree_only.withheld() is None

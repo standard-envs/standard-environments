@@ -10,6 +10,15 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
+from regrade_decisions_support import (
+    FAILED_REFUSAL,
+    FINISHED,
+    failed,
+    principal,
+    raised,
+    ran,
+    step_raised,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobSubmission, RunnerHandle, Task, Trial
@@ -39,41 +48,12 @@ from ge_api.services.regrade import (
 from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 from ge_core.harbor.attempt_outcome import AttemptFailure
-from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
 from ge_core.task_tree import NotFetched, StoredTreeCorrupt
 
 UNKNOWN = "source_agent_outcome_unknown"
 AGENT_ERROR = "agent_environment_error"
-FAILED_REFUSAL = "source agent failed; rerun the agent"
 _TRIAL = str(uuid4())
-_FINISHED = "2026-11-21T00:00:00Z"
-
-
-def _ran(**extra: Any) -> dict[str, Any]:
-    """A trial payload whose agent finished, reached a model and recorded its result."""
-    return {
-        "agent_result": {
-            "n_input_tokens": 120,
-            "n_cache_tokens": 0,
-            "n_output_tokens": 40,
-        },
-        "agent_execution": {"finished_at": _FINISHED},
-        "exception_info": None,
-        **extra,
-    }
-
-
-def _failed() -> dict[str, Any]:
-    """A finished agent's payload carrying the platform's stored agent failure."""
-    return _ran(
-        _ge_attempt_failure={
-            "phase": "agent",
-            "code": AGENT_ERROR,
-            "message": "sandbox exited",
-            "retryable": False,
-        }
-    )
 
 
 def _code(failure: AttemptFailure | None) -> str | None:
@@ -160,8 +140,8 @@ def test_only_a_successful_record_names_its_source_trial() -> None:
         lambda session: source_agent_trial_payloads(session, []),
         lambda session: source_job_trial_counts(session, []),
         lambda session: regrade_refusals(session, []),
-        lambda session: latest_runnable_versions(session, [], _principal()),
-        lambda session: latest_regrade_choice(session, [], _principal()),
+        lambda session: latest_runnable_versions(session, [], principal()),
+        lambda session: latest_regrade_choice(session, [], principal()),
     ],
 )
 async def test_an_empty_batch_answers_empty_without_a_query(read: Any) -> None:
@@ -175,13 +155,13 @@ async def test_a_grader_trials_failure_is_charged_to_the_source_trial_it_regrade
     """A Batch grader trial names the source trial it graded, so its recorded agent
     failure counts against that source; a clean trial records nothing."""
     job, source_trial, grader_trial, clean_trial = uuid4(), uuid4(), uuid4(), uuid4()
-    grader = {**_failed(), "config": {"source_trial": {"trial_id": str(source_trial)}}}
+    grader = {**failed(), "config": {"source_trial": {"trial_id": str(source_trial)}}}
     session = _session(
         execute=AsyncMock(
             return_value=[
                 (job, grader_trial, grader),
-                (job, clean_trial, _ran()),
-                (None, uuid4(), _failed()),
+                (job, clean_trial, ran()),
+                (None, uuid4(), failed()),
             ]
         )
     )
@@ -198,19 +178,13 @@ async def test_a_grader_trials_failure_is_charged_to_the_source_trial_it_regrade
 @pytest.mark.parametrize(
     ("payload", "expected"),
     [
-        (_ran(), None),
-        (_failed(), AGENT_ERROR),
+        (ran(), None),
+        (failed(), AGENT_ERROR),
+        (ran(exception_info=raised("VerifierTimeoutError")), AGENT_ERROR),
         (
-            _ran(exception_info={"exception_type": "VerifierTimeoutError"}),
-            AGENT_ERROR,
-        ),
-        (
-            _ran(
-                finished_at=_FINISHED,
-                exception_info={
-                    "exception_type": "AgentTimeoutError",
-                    "exception_message": "ran out of time",
-                },
+            ran(
+                finished_at=FINISHED,
+                exception_info=raised("AgentTimeoutError", "ran out of time"),
                 verifier_result={"rewards": {"reward": 1.0}},
             ),
             UNKNOWN,
@@ -228,13 +202,8 @@ def test_an_agent_phase_with_a_reward_counting_exception_waits_for_its_grade(
 def test_a_steps_reward_counting_exception_also_waits_for_its_grade() -> None:
     """An exception whose reward Harbor counts defers the verdict in any step too,
     and a step that is not a record does not break the check."""
-    overflowed = {
-        "exception_info": {
-            "exception_type": "ContextLengthExceededError",
-            "exception_message": "context window full",
-        }
-    }
-    payload = _ran(finished_at=_FINISHED, step_results=[overflowed, "not-a-step"])
+    overflowed = step_raised("ContextLengthExceededError", "context window full")
+    payload = ran(finished_at=FINISHED, step_results=[overflowed, "not-a-step"])
 
     assert _code(agent_phase_failure(payload)) == UNKNOWN
 
@@ -253,7 +222,7 @@ async def test_a_replacement_keeps_its_stored_provenance_without_reclassifying(
     trial = Trial(
         trial_id=uuid4(),
         job_id=source.job_id,
-        harbor_payload=_ran(_ge_evidence_authority="host_attested"),
+        harbor_payload=ran(_ge_evidence_authority="host_attested"),
     )
     session = _session(scalars=AsyncMock(return_value=[trial]))
 
@@ -265,13 +234,13 @@ async def test_a_replacement_keeps_its_stored_provenance_without_reclassifying(
 @pytest.mark.parametrize(
     ("payload", "outcome"),
     [
-        (_ran(_ge_evidence_authority="host_attested"), "succeeded"),
-        ({**_failed(), "_ge_evidence_authority": "batch_attested"}, "failed"),
+        (ran(_ge_evidence_authority="host_attested"), "succeeded"),
+        ({**failed(), "_ge_evidence_authority": "batch_attested"}, "failed"),
         (
-            {**_ran(agent_result=None), "_ge_evidence_authority": "host_attested"},
+            {**ran(agent_result=None), "_ge_evidence_authority": "host_attested"},
             "unknown",
         ),
-        (_ran(), "unknown"),
+        (ran(), "unknown"),
     ],
 )
 async def test_an_original_sources_one_trial_is_classified_only_when_attested(
@@ -348,7 +317,7 @@ async def test_a_trialless_source_is_classified_only_from_a_batch_tree(
 ) -> None:
     """With no trial row, only a Batch source with storage and a runner handle is read
     from its retained tree; any other has no evidence and no trial to name."""
-    batch = _BatchSource(monkeypatch, _ran())
+    batch = _BatchSource(monkeypatch, ran())
     source = JobSubmission(
         job_id=batch.job_id,
         environment=environment,
@@ -390,7 +359,7 @@ async def test_retained_evidence_that_does_not_match_the_handle_is_unknown(
 ) -> None:
     """The tree is read only for a Batch handle whose agent digest and owner match
     the retained CAS ref; any mismatch is unknown even if the tree looks clean."""
-    source = _BatchSource(monkeypatch, _ran())
+    source = _BatchSource(monkeypatch, ran())
     spoil(source)
 
     assert await source.provenance() == {"outcome": "unknown", "trial_id": None}
@@ -399,19 +368,14 @@ async def test_retained_evidence_that_does_not_match_the_handle_is_unknown(
 @pytest.mark.parametrize(
     ("raw", "outcome", "names_trial"),
     [
-        (_ran(), "succeeded", True),
+        (ran(), "succeeded", True),
         (
-            _ran(
-                exception_info={
-                    "exception_type": "NonZeroAgentExitCodeError",
-                    "exception_message": "exit 1",
-                }
-            ),
+            ran(exception_info=raised("NonZeroAgentExitCodeError", "exit 1")),
             "failed",
             True,
         ),
-        (_failed(), "succeeded", True),
-        (_ran(agent_result=None), "unknown", True),
+        (failed(), "succeeded", True),
+        (ran(agent_result=None), "unknown", True),
         (["not", "a", "record"], "unknown", True),
         (None, "unknown", False),
     ],
@@ -449,7 +413,7 @@ async def test_a_storage_outage_reading_the_tree_is_raised_not_called_unknown(
 ) -> None:
     """An outage is retried by the caller; reading it as unknown would withhold a
     grade the source may well have earned."""
-    source = _BatchSource(monkeypatch, _ran())
+    source = _BatchSource(monkeypatch, ran())
     monkeypatch.setattr(
         regrade, "load_phase_tree", AsyncMock(side_effect=ConnectionError("reset"))
     )
@@ -462,10 +426,10 @@ async def test_trial_payloads_are_grouped_by_their_source_job() -> None:
     """Each job gets every payload it holds, so a two-trial job reads as ambiguous;
     a trial with no job belongs to none."""
     one, two = uuid4(), uuid4()
-    first, second, third = _ran(), _failed(), _ran(agent_result=None)
+    first, second, third = ran(), failed(), ran(agent_result=None)
     session = _session(
         execute=AsyncMock(
-            return_value=[(one, first), (one, second), (two, third), (None, _ran())]
+            return_value=[(one, first), (one, second), (two, third), (None, ran())]
         )
     )
 
@@ -490,7 +454,7 @@ async def test_only_a_one_trial_job_with_its_own_judge_route_counts() -> None:
 
 
 @pytest.mark.parametrize(
-    ("payload", "refusal"), [(_ran(), None), (_failed(), FAILED_REFUSAL)]
+    ("payload", "refusal"), [(ran(), None), (failed(), FAILED_REFUSAL)]
 )
 def test_a_single_sources_recorded_failure_refuses_its_regrade(
     payload: dict[str, Any], refusal: str | None
@@ -502,14 +466,14 @@ def test_a_single_sources_recorded_failure_refuses_its_regrade(
 
 @pytest.mark.parametrize(
     ("agent_record", "expected"),
-    [(_ran(), None), (_ran(agent_result=None), UNKNOWN), (None, UNKNOWN)],
+    [(ran(), None), (ran(agent_result=None), UNKNOWN), (None, UNKNOWN)],
 )
 def test_a_multi_trial_source_needs_ingests_agent_record(
     agent_record: dict[str, Any] | None, expected: str | None
 ) -> None:
     """Two source trials are ambiguous, so only ingest's retained agent record with
     recorded outputs can clear them."""
-    payloads = [_ran(), _ran()]
+    payloads = [ran(), ran()]
 
     failure = source_agent_trial_failure(payloads, agent_record=agent_record)
 
@@ -519,7 +483,7 @@ def test_a_multi_trial_source_needs_ingests_agent_record(
 def test_a_lineage_stores_its_source_agents_failure_before_the_roots_own() -> None:
     """`whole` is the source agent's failure when there is one, else the root
     trial's recorded failure, else none."""
-    failed_root = Trial(trial_id=uuid4(), harbor_payload=_failed())
+    failed_root = Trial(trial_id=uuid4(), harbor_payload=failed())
     source_failure = AttemptFailure("agent", UNKNOWN, None, False)
 
     assert RegradeRoot(failed_root, uuid4(), source_failure).whole is source_failure
@@ -543,7 +507,7 @@ def test_a_lineage_failure_is_the_roots_own_unless_its_source_agent_failed(
     """The root's own run made `whole` when it ran the agent, when its failure was
     read from its own trial, or when its source agent passed."""
     root = RegradeRoot(
-        Trial(trial_id=uuid4(), harbor_payload=_ran()),
+        Trial(trial_id=uuid4(), harbor_payload=ran()),
         uuid4() if source_agent_job else None,
         AttemptFailure("agent", AGENT_ERROR, None, False) if source_failure else None,
         own_failure=own_failure,
@@ -616,22 +580,19 @@ async def test_a_version_without_a_bundle_or_toml_names_what_is_missing(
     assert await task_toml_regrade_reasons(task, task_toml) == reasons
 
 
-def _principal() -> Principal:
-    """A signed-in contributor."""
-    return Principal(user_id="user-1", role=Role.CONTRIBUTOR)
-
-
-async def test_a_taskless_or_deleted_trial_task_offers_no_versions() -> None:
+@pytest.mark.parametrize("task_id", [None, uuid4()], ids=["taskless", "deleted"])
+async def test_a_taskless_or_deleted_trial_task_offers_no_versions(
+    task_id: UUID | None,
+) -> None:
     """A trial with no task, or whose task row is gone, has no version to regrade."""
     session = _session(get=AsyncMock(return_value=None))
-    taskless = Trial(trial_id=uuid4(), task_id=None)
-    deleted = Trial(trial_id=uuid4(), task_id=uuid4())
+    trial = Trial(trial_id=uuid4(), task_id=task_id)
 
-    for trial in (taskless, deleted):
-        choices = await regrade_task_choices(
-            session, trial, principal=_principal(), storage=_STORE
-        )
-        assert choices == []
+    choices = await regrade_task_choices(
+        session, trial, principal=principal(), storage=_STORE
+    )
+
+    assert choices == []
 
 
 async def test_the_session_hook_runs_before_any_bundle_is_read(
@@ -666,7 +627,7 @@ async def test_the_session_hook_runs_before_any_bundle_is_read(
     monkeypatch.setattr(regrade, "stored_task_regrade_reasons", read)
 
     await regrade_task_choices(
-        session, trial, principal=_principal(), storage=_STORE, before_io=release
+        session, trial, principal=principal(), storage=_STORE, before_io=release
     )
 
     assert events[:2] == ["read refusals", "release"]
