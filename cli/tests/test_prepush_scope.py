@@ -2034,13 +2034,25 @@ def test_a_guard_that_parses_every_source_file_runs_for_each_of_them(
 
 
 @pytest.mark.parametrize(
+    "tail",
+    [
+        "tasks/new-case/environment/collect_report.py",
+        "tasks/new-case/steps/helper-1/workdir/setup.sh",
+    ],
+)
+def test_a_generated_eval_task_file_is_owned_by_the_generator_test(tail: str) -> None:
+    """The generator test rebuilds every eval task and compares it, so it owns each task
+    file no test names; a new task's code is not refused as unmapped."""
+    # Joined here: naming the path in this file would alone count as an owner.
+    path = "packages/plugins/run-analysis/evals/" + tail
+    roots, _, unknown = gate.touched_surfaces([path])
+    assert "packages/plugins/run-analysis/tests/test_eval_generator.py" in roots
+    assert path not in unknown
+
+
+@pytest.mark.parametrize(
     ("plugin", "owner", "tail"),
     [
-        (
-            "run-analysis",
-            "test_eval_generator.py",
-            "tasks/new-case/environment/collect_report.py",
-        ),
         (
             "run-analysis",
             "test_eval_generator.py",
@@ -2058,16 +2070,14 @@ def test_a_guard_that_parses_every_source_file_runs_for_each_of_them(
         ),
     ],
 )
-def test_a_generated_eval_task_file_is_owned_by_the_generator_test(
+def test_each_plugins_eval_tasks_are_owned_by_its_own_generator_test(
     plugin: str, owner: str, tail: str
 ) -> None:
-    """The generator test rebuilds every eval task and compares it, so it owns each task
-    file no test names; a new task's code is not refused as unmapped."""
+    """Each plugin's task files are owned by the test that rebuilds and compares that
+    plugin's tasks, never another plugin's."""
     # Joined here: naming the path in this file would alone count as an owner.
     path = f"packages/plugins/{plugin}/evals/" + tail
-    roots, _, unknown = gate.touched_surfaces([path])
-    assert f"packages/plugins/{plugin}/tests/{owner}" in roots
-    assert path not in unknown
+    assert gate._tree_owners(path) == [f"packages/plugins/{plugin}/tests/{owner}"]
 
 
 def test_a_file_beside_the_plugins_selects_no_folder_that_does_not_exist() -> None:
