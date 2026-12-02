@@ -11,6 +11,7 @@ from typing import Annotated
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
@@ -275,18 +276,18 @@ def validate_cmd(
             table.add_row(
                 "[bold red]ERROR[/bold red]",
                 err.rule_id,
-                err.file_path,
+                escape(err.file_path),
                 str(err.line_number or "-"),
-                err.message,
+                escape(err.message),
             )
 
         for warn in report.warnings:
             table.add_row(
                 "[bold yellow]WARN[/bold yellow]",
                 warn.rule_id,
-                warn.file_path,
+                escape(warn.file_path),
                 str(warn.line_number or "-"),
-                warn.message,
+                escape(warn.message),
             )
 
         console.print(table)

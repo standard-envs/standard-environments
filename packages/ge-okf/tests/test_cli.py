@@ -8,8 +8,10 @@ from pathlib import Path
 from typer.testing import CliRunner
 
 from ge_cli.main import app as ge_app
+from ge_okf import cli as cli_module
 from ge_okf.cli import app
 from ge_okf.graph import graph_export_formats
+from ge_okf.models import ValidationErrorItem, ValidationReport
 
 runner = CliRunner()
 
@@ -41,6 +43,31 @@ def test_cli_validate_failure(temp_okf_workspace: Path):
 
     result = runner.invoke(app, ["validate", str(temp_okf_workspace)])
     assert result.exit_code == 1
+
+
+def test_cli_validate_table_prints_markup_in_findings_literally(
+    tmp_path: Path, monkeypatch
+):
+    """A finding whose text looks like Rich markup prints it as written."""
+    report = ValidationReport(
+        file_count=1,
+        errors=[
+            ValidationErrorItem(
+                rule_id="LNK-007",
+                message="[bold red]X[/bold red]",
+                file_path="[b]f[/b].md",
+                line=3,
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        cli_module, "validate_directory", lambda *args, **kwargs: report
+    )
+
+    result = runner.invoke(app, ["validate", str(tmp_path)])
+
+    assert "[bold red]X[/bold red]" in result.output
+    assert "[b]f[/b].md" in result.output
 
 
 def test_cli_validate_missing_target():
