@@ -162,6 +162,15 @@ def _judge_by_halves(root: Path, candidates: list[str]) -> set[str]:
     )
 
 
+def _parts_below(path: Path, real_root: Path) -> tuple[str, ...] | None:
+    """Return path's parts below the real repo root, however spelled, else None."""
+    parts = path.parts
+    for depth in range(1, len(parts) + 1):
+        if Path(os.path.realpath(Path(*parts[:depth]))) == real_root:
+            return parts[depth:]
+    return None
+
+
 class OKFValidator:
     """Validator for OKF v0.2 schemas, cross-references, and graph integrity."""
 
@@ -1001,7 +1010,7 @@ class OKFValidator:
             return None
         return real.relative_to(real_root).as_posix()
 
-    def _literal_symlink_spelling(
+    def _literal_symlink_spellings(
         self,
         source: Path,
         target: str,
@@ -1009,19 +1018,36 @@ class OKFValidator:
         bundle_root: Path | None = None,
         *,
         resource: bool = False,
-    ) -> str | None:
-        """Return the first in-repository symlink the pointer's path runs through."""
+    ) -> list[str]:
+        """Return each in-repository symlink hop the pointer's path runs through."""
         chosen = self._judged_candidate(
             source, target, root, bundle_root, resource=resource
         )
         if chosen is None:
-            return None
-        parts = chosen.relative_to(root).parts
-        for depth in range(1, len(parts) + 1):
-            prefix = root.joinpath(*parts[:depth])
-            if prefix.is_symlink():
-                return prefix.relative_to(root).as_posix()
-        return None
+            return []
+        real_root = Path(os.path.realpath(root))
+        hops: list[str] = []
+        pending = [chosen.relative_to(root).parts]
+        while pending:
+            parts = pending.pop()
+            for depth in range(1, len(parts) + 1):
+                link = real_root.joinpath(*parts[:depth])
+                if not link.is_symlink():
+                    continue
+                spelling = link.relative_to(real_root).as_posix()
+                # A link met twice is a loop: it was judged the first time.
+                if spelling in hops:
+                    break
+                hops.append(spelling)
+                try:
+                    pointed = Path(os.path.normpath(link.parent / os.readlink(link)))
+                except OSError:
+                    break
+                below = _parts_below(pointed, real_root)
+                if below is not None:
+                    pending.append(below + parts[depth:])
+                break
+        return hops
 
     def _gitignore_spellings(
         self,
@@ -1034,7 +1060,7 @@ class OKFValidator:
     ) -> list[str]:
         """Return every repo-relative path git must judge for a pointer or link."""
         spellings = [
-            self._literal_symlink_spelling(
+            *self._literal_symlink_spellings(
                 source, target, root, bundle_root, resource=resource
             ),
             self._gitignore_spelling(
