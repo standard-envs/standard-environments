@@ -161,17 +161,22 @@ async def test_summed_trial_costs_take_their_sources() -> None:
     assert mixed == {"cost_usd": 0.75, "cost_measurement_source": _HARNESS}
 
 
-@pytest.mark.parametrize("trial_source", [_GATEWAY, _ATIF, None])
+@pytest.mark.parametrize(
+    ("trial_cost", "trial_source"),
+    [(0.5, _GATEWAY), (0.5, _ATIF), (None, None)],
+)
 async def test_an_imported_job_takes_its_trials_cost_source(
+    trial_cost: float | None,
     trial_source: CostMeasurementSource | None,
 ) -> None:
-    """The CLI import replaces the job's cost source with its one trial's, even none."""
+    """The CLI import replaces the job's cost and source with its one trial's pair, a
+    trial with no cost carrying no source."""
     job = SimpleNamespace(cost_usd=9.0, cost_measurement_source=_HARNESS)
     trial = SimpleNamespace(
         n_input_tokens=10,
         n_cache_tokens=0,
         n_output_tokens=2,
-        cost_usd=0.5,
+        cost_usd=trial_cost,
         cost_measurement_source=trial_source,
         retained_metrics=None,
         started_at=None,
@@ -186,7 +191,7 @@ async def test_an_imported_job_takes_its_trials_cost_source(
         uuid4(),
     )
 
-    assert (job.cost_usd, job.cost_measurement_source) == (0.5, trial_source)
+    assert (job.cost_usd, job.cost_measurement_source) == (trial_cost, trial_source)
 
 
 class _Upserted(Exception):
