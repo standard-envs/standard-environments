@@ -32,6 +32,10 @@ test("privacy policy route, contact facts, and navigation are documented", /** C
   assert.match(privacy, /MAILING_ADDRESS/);
   assert.match(privacy, /does not store a copy/);
   assert.match(privacy, /Model calls on the hosted platform/);
+  assert.match(privacy, /request as your client sent it, including system prompts and tool definitions/);
+  assert.match(privacy, /response, token counts, cost, timings and status/);
+  assert.match(privacy, /Turning recording off stops new call records after the gateway applies the change; records already stored remain/);
+  assert.match(privacy, /Provider API keys and SE keys are not written into call records/);
   assert.match(terms, /<a\b(?=[^>]*href="\/privacy\/")(?=[^>]*class="button")[^>]*>privacy policy<\/a>/);
   for (const [name, source] of footerPages) {
     const footer = source.match(/<footer\b[^>]*>[\s\S]*?<\/footer>/)?.[0] ?? "";

@@ -5,3 +5,10 @@
   status: pass
   method: "Re-read the changed public-route paragraph against landing/src/pages/privacy.astro, landing/src/pages/terms.astro and all public footer sources; checked the contact form and provider statements against landing/src/components/ContactForm.astro, landing/worker/contact.ts, landing/worker/smtp.ts and landing/README.md. The rest of the runbook was not re-read."
   details: "Documents /privacy/ and its footer and Terms links; adds direct landing sources for those routes and verified contact handling."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/agent6"
+  at: "2026-12-02T00:30:21.135779Z"
+  kind: reread
+  status: pass
+  method: "Re-read the landing route paragraph and added source paths against the privacy page, public footers, Terms, contact form and Worker/SMTP, plus the API keys guide, settings endpoint, identity switch and gateway call-record schema; other main-vm claims were not re-read."
+  details: "Documents /privacy/, its public footer and Terms links, verified contact handling, and hosted-gateway call-record fields and switch behavior."
