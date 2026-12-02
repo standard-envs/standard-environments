@@ -570,10 +570,18 @@ async def store_report(
     )
 
 
-def _trace_files(
-    home: Path, logs: Path, globs: Sequence[str]
-) -> list[tuple[str, Path, tuple[int, int]]]:
-    """Each trace file, the name it is kept under and its identity (device, inode):
+@dataclass(frozen=True, slots=True)
+class _TraceFile:
+    """One checked trace file: kept display name, filesystem root, path and inode."""
+
+    name: str
+    root: Path
+    path: Path
+    identity: tuple[int, int]
+
+
+def _trace_files(home: Path, logs: Path, globs: Sequence[str]) -> list[_TraceFile]:
+    """Each trace file, its display name, root, path and identity (device, inode):
     the CLI's own output from *logs*, then each link-free file a row's glob names."""
     candidates: list[tuple[Path, str, Path]] = [
         (logs, f"cli/{path.name}", path) for path in sorted(logs.iterdir())
@@ -583,7 +591,7 @@ def _trace_files(
             (home, f"home/{path.relative_to(home).as_posix()}", path)
             for path in sorted(home.glob(pattern))
         )
-    files: list[tuple[str, Path, tuple[int, int]]] = []
+    files: list[_TraceFile] = []
     for root, name, path in candidates:
         try:
             stream = open_plain_file(root, path)
@@ -593,7 +601,7 @@ def _trace_files(
                 info = os.fstat(stream.fileno())
         except OSError:
             continue
-        files.append((name, path, (info.st_dev, info.st_ino)))
+        files.append(_TraceFile(name, root, path, (info.st_dev, info.st_ino)))
     return files
 
 
@@ -918,16 +926,18 @@ def convert_traces(
         # Traces never fail a run: with no sessions read, usage falls back to stdout.
         logger.warning("sessions not listed: %s", type(exc).__name__)
         return conversions
-    for name, path, identity in files:
-        if not name.startswith("home/") or identity in conversions:
+    for entry in files:
+        if not entry.name.startswith("home/") or entry.identity in conversions:
             continue  # the CLI's own output, or a hard link to a converted file
         try:
-            converted = convert(path, identity)
+            converted = convert(entry.path, entry.identity)
             if converted is not None:
-                conversions[identity] = converted
+                conversions[entry.identity] = converted
         except Exception as exc:
-            logger.warning("session %s not converted: %s", name, type(exc).__name__)
-            conversions[identity] = Converted(None, error=type(exc).__name__)
+            logger.warning(
+                "session %s not converted: %s", entry.name, type(exc).__name__
+            )
+            conversions[entry.identity] = Converted(None, error=type(exc).__name__)
     return conversions
 
 
@@ -975,14 +985,13 @@ async def store_traces(
     kept = 0
     used: set[str] = set()
     seen: set[tuple[int, int]] = set()
-    for index, (raw_name, path, identity) in enumerate(_trace_files(home, logs, globs)):
-        if identity in seen:
+    for index, entry in enumerate(_trace_files(home, logs, globs)):
+        if entry.identity in seen:
             continue  # a hard link to a file already kept
-        seen.add(identity)
-        root = logs if raw_name.startswith("cli/") else home
-        safe = _masked(raw_name, material)  # the agent names the files it writes
+        seen.add(entry.identity)
+        safe = _masked(entry.name, material)  # the agent names the files it writes
         # A masked name, or one already taken, gets the file's index until it is unique.
-        name = safe if safe == raw_name else f"{safe}.{index}"
+        name = safe if safe == entry.name else f"{safe}.{index}"
         while name in used:
             name = f"{name}.{index}"
         used.add(name)
@@ -991,12 +1000,12 @@ async def store_traces(
             # checked under HOME, and the sandbox sees only HOME, so no outside file
             # can be linked in. A trace the agent spoils is skipped, never the run's
             # failure: the principal's rule that traces never fail a run.
-            raw = open_plain_file(root, path)
+            raw = open_plain_file(entry.root, entry.path)
             if raw is None:
                 raise ValueError("not the file that was checked")
             with raw:
                 opened = os.fstat(raw.fileno())
-                if (opened.st_dev, opened.st_ino) != identity:
+                if (opened.st_dev, opened.st_ino) != entry.identity:
                     raise ValueError("not the file that was checked")
                 # Masked straight into the upload: no second copy in the job's memory.
                 # Review (PR 883), edge case: a stream failing midway leaves its masked
@@ -1006,10 +1015,10 @@ async def store_traces(
                     trace_name(analysis_id, f"{prefix}{name}")
                 ) as target:
                     mask_native(
-                        path,
+                        entry.path,
                         target,
                         material,
-                        identity=identity,
+                        identity=entry.identity,
                         directory=logs.parent,
                         stream=raw,
                     )
@@ -1019,13 +1028,13 @@ async def store_traces(
             continue
         if (
             conversions is not None
-            and identity in conversions
+            and entry.identity in conversions
             and name.startswith("home/")
         ):
             kept += _keep_trajectory(
                 analysis_id,
                 f"{prefix}{name}",
-                conversions.get(identity),
+                conversions.get(entry.identity),
                 material,
                 store,
             )

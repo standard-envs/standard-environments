@@ -3763,7 +3763,7 @@ def test_report_prompt_and_trace_readers_refuse_fifos_and_linked_parents(
     assert _prompt_text(out, "SUMMARY.md", ()) == "clean report\n"
 
     traces = _trace_files(home, logs, ("linked/*",))
-    assert [name for name, _, _ in traces] == ["cli/stdout.log"]
+    assert [entry.name for entry in traces] == ["cli/stdout.log"]
 
 
 def test_report_files_propagates_operational_open_errors(
@@ -3792,3 +3792,71 @@ def test_report_files_propagates_operational_open_errors(
     with pytest.raises(OSError) as exc_info:
         _report_files(found, out)  # type: ignore[arg-type]
     assert exc_info.value.errno == errno.EMFILE
+
+
+async def test_store_traces_uses_recorded_root_from_trace_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`store_traces` reopens each trace under the `root` `_trace_files` recorded,
+    never deriving the filesystem root from the trace's display-name prefix."""
+    from ge_core import plugin_exec
+
+    home, logs = tmp_path / "home", tmp_path / "logs"
+    home.mkdir()
+    logs.mkdir()
+    stdout = logs / "stdout.log"
+    stdout.write_text("cli output\n", encoding="utf-8")
+    info = stdout.lstat()
+    record = plugin_exec._TraceFile(
+        name="custom/stdout.log",
+        root=logs,
+        path=stdout,
+        identity=(info.st_dev, info.st_ino),
+    )
+    monkeypatch.setattr(plugin_exec, "_trace_files", lambda *_: [record])
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+
+    kept = await plugin_exec.store_traces(
+        uuid4(), home=home, logs=logs, globs=(), material=(), store=store
+    )
+
+    assert kept == 1
+    assert list(_kept(tmp_path / "bucket").values()) == ["cli output\n"]
+
+
+def test_prompt_text_pins_dir_fd_across_mid_walk_parent_swap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_prompt_text` opens through one `dir_fd`-walked `O_NOFOLLOW | O_NONBLOCK`
+    descriptor and stays anchored to the opened parent across a mid-walk swap."""
+    from ge_core.plugin_exec import _prompt_text
+
+    out = tmp_path / "out"
+    sub = out / "sub"
+    sub.mkdir(parents=True)
+    (sub / "prompt.md").write_text("clean prompt\n", encoding="utf-8")
+    decoy = tmp_path / "decoy"
+    decoy.mkdir()
+    (decoy / "prompt.md").write_text("leaked prompt\n", encoding="utf-8")
+    moved = tmp_path / "moved-sub"
+    real_open = os.open
+    swapped: list[bool] = []
+    leaf_flags: list[int] = []
+
+    def swap_parent_mid_walk(path, flags, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        """Replace `sub` with a symlink after its `dir_fd` opens."""
+        fd = real_open(path, flags, *args, **kwargs)
+        if str(path) == "sub" and "dir_fd" in kwargs and not swapped:
+            sub.rename(moved)
+            sub.symlink_to(decoy)
+            swapped.append(True)
+        elif str(path) == "prompt.md" and "dir_fd" in kwargs:
+            leaf_flags.append(flags)
+        return fd
+
+    monkeypatch.setattr(os, "open", swap_parent_mid_walk)
+    assert _prompt_text(out, "sub/prompt.md", ()) == "clean prompt\n"
+    assert swapped == [True]
+    assert len(leaf_flags) == 1
+    required = os.O_NOFOLLOW | os.O_NONBLOCK
+    assert (leaf_flags[0] & required) == required
