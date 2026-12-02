@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { StrictMode, type ReactElement } from "react";
+import { createRef, StrictMode, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GateCheck, Task } from "@/contracts";
@@ -17,6 +17,7 @@ import {
   TaskEnvironment,
   TaskFiles,
   TaskGateEvidence,
+  TaskPageSection,
   TaskRunsSection,
 } from "./task-sections";
 
@@ -623,14 +624,12 @@ describe("TaskRunsSection", () => {
     expect(within(farRow).queryByRole("button", { name: "SE analyze" })).toBeNull();
   });
 
-  it("reveals the offscreen row and opens the Harbor report linked in the URL", async () => {
+  it("scrolls to the linked Harbor report after a run row grows", async () => {
     const linked = analyzable(USER).items[0];
     const analysisId = "40d7460c-4d0f-48e1-b2d8-a9ea175f9a2e";
     const initialUrl = window.location.href;
     const scrollIntoView = vi.fn();
-    let notify!: (entries: Pick<IntersectionObserverEntry, "target" | "isIntersecting">[]) => void;
     vi.stubGlobal("IntersectionObserver", class {
-      constructor(callback: typeof notify) { notify = callback; }
       observe = vi.fn();
       unobserve = vi.fn();
       disconnect = vi.fn();
@@ -642,25 +641,35 @@ describe("TaskRunsSection", () => {
       jobId: analysisId, sourceTrialId: linked.trialId, status: "succeeded",
       agent: "codex", model: "gpt-5.4-mini", reportAvailable: true, report: null, error: null,
     });
-    const report = vi.spyOn(trialStream, "fetchTrialAnalysisReport").mockResolvedValue("## Saved Harbor report");
+    const reportBody = Promise.withResolvers<string>();
+    const report = vi.spyOn(trialStream, "fetchTrialAnalysisReport").mockReturnValue(reportBody.promise);
     stubLaunchOptions();
     Element.prototype.scrollIntoView = scrollIntoView;
     window.history.replaceState(null, "", `?analysisTrial=${linked.trialId}&analysis=${analysisId}`);
 
     try {
-      show(<TaskRunsSection task={task()} devUserId={USER} />);
+      const pane = createRef<HTMLDivElement>();
+      show(
+        <div ref={pane}>
+          <TaskPageSection id="runs" label="Runs" root={pane} focused>
+            <TaskRunsSection task={task()} devUserId={USER} scrollRoot={pane} />
+          </TaskPageSection>
+        </div>,
+      );
 
       const row = (await screen.findByRole("link", { name: "Open codex run" })).closest("tr")!;
-      expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: "nearest" });
-      expect(scrollIntoView.mock.contexts[0]).toBe(row);
-      expect(report).not.toHaveBeenCalled();
+      expect(scrollIntoView.mock.contexts[0]).toBe(screen.getByRole("region", { name: "Runs" }));
 
-      act(() => notify([{ target: row, isIntersecting: true }]));
-
+      await waitFor(() => expect(report).toHaveBeenCalledWith(linked.trialId, analysisId));
       const panel = await screen.findByRole("region", { name: "Harbor analysis" });
+      expect(scrollIntoView.mock.contexts).not.toContain(panel);
+      row.style.height = "180px";
+      reportBody.resolve("## Saved Harbor report");
+
       expect(await within(panel).findByRole("heading", { name: "Saved Harbor report" })).toBeVisible();
+      expect(scrollIntoView.mock.contexts.at(-1)).toBe(panel);
+      expect(scrollIntoView.mock.contexts).not.toContain(row);
       expect(attempt).toHaveBeenCalledWith(linked.trialId, analysisId);
-      expect(report).toHaveBeenCalledWith(linked.trialId, analysisId);
     } finally {
       window.history.replaceState(null, "", initialUrl);
       Reflect.deleteProperty(Element.prototype, "scrollIntoView");

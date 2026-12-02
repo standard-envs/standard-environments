@@ -423,20 +423,18 @@ function RunsTable({ runs, devUserId, scrollRoot }: {
       if (near.length) setSeenActions((seen) => new Set([...seen, ...near]));
     }, { root: scrollRoot?.current, rootMargin: "100px 0px" });
     for (const row of body.querySelectorAll("tr[data-pending-run-actions]")) observer.observe(row);
-    /** Bring a linked Harbor report's row into view to restore the report. */
-    function revealLinkedAnalysis() {
+    /** A direct report link can load its row's analysis while the row is offscreen. */
+    function mountLinkedAnalysis() {
       const params = new URLSearchParams(window.location.search);
-      const trial = params.has("analysis") ? params.get("analysisTrial") : null;
-      if (!trial) return;
-      const rows = body?.querySelectorAll<HTMLTableRowElement>("tr[data-pending-run-actions]");
-      const row = Array.from(rows ?? []).find((entry) => entry.dataset.pendingRunActions === trial);
-      row?.scrollIntoView({ block: "nearest" });
+      const trial = params.get("analysisTrial");
+      if (!trial || !params.get("analysis") || !runs.items.some((run) => run.canAnalyze && run.trialId === trial)) return;
+      setSeenActions((seen) => seen.has(trial) ? seen : new Set([...seen, trial]));
     }
-    revealLinkedAnalysis();
-    window.addEventListener("popstate", revealLinkedAnalysis);
+    mountLinkedAnalysis();
+    window.addEventListener("popstate", mountLinkedAnalysis);
     return () => {
       observer.disconnect();
-      window.removeEventListener("popstate", revealLinkedAnalysis);
+      window.removeEventListener("popstate", mountLinkedAnalysis);
     };
   }, [eagerActions, runs.items, scrollRoot]);
   /** Open or close one trial's votes row under its run. */
@@ -534,6 +532,7 @@ function RunAnalysisActions({ run, devUserId, harborShown, onHarborShow }: { run
       {run.canAnalyze ? (
         <TrialAnalysisControl
           panelTargetId="harbor-task-analysis-panel"
+          revealLinkedReport
           trialId={run.trialId}
           devUserId={devUserId}
           agent={run.agent}
