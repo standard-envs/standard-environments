@@ -639,8 +639,8 @@ def test_record_work_is_isolated_from_the_legacy_gateway_sync_table() -> None:
     assert "gateway_sync_asks" not in sql
 
 
-def test_record_work_migration_wakes_the_existing_gateway_subject() -> None:
-    """Each new record ask notifies the existing gateway-sync event subject."""
+def _record_work_migration_sql() -> str:
+    """The deletion migration's upgrade SQL, lowercased with whitespace collapsed."""
     import importlib.util
     from pathlib import Path
     from unittest.mock import patch
@@ -661,13 +661,29 @@ def test_record_work_migration_wakes_the_existing_gateway_subject() -> None:
         patch.object(module.op, "f", side_effect=str),
     ):
         module.upgrade()
-    statements = " ".join(str(call.args[0]).lower() for call in execute.call_args_list)
+    return " ".join(
+        " ".join(str(call.args[0]) for call in execute.call_args_list).lower().split()
+    )
+
+
+def test_record_work_migration_wakes_the_existing_gateway_subject() -> None:
+    """Each new record ask notifies the existing gateway-sync event subject."""
+    statements = _record_work_migration_sql()
     assert "gateway_call_work" in statements
     assert "pg_notify('ge_worker_queues', 'queue:gateway-sync')" in statements
     assert "when (new.object_created_at is null)" in statements
-    assert "values ('backfill', 'legacy')" in statements
     assert "where provider = new.provider and subject = new.subject" in statements
     assert "account_deleted = true, pending = true" in statements
+
+
+def test_a_repeated_ask_adds_no_row_while_one_waits() -> None:
+    """Repeated deletion requests or legacy inserts queue one work row, not one each."""
+    statements = _record_work_migration_sql()
+    for kind, subject in (("delete", "new.user_id"), ("backfill", "'legacy'")):
+        assert (
+            f"select '{kind}', {subject} where not exists ( select 1 from "
+            f"gateway_call_work where kind = '{kind}' and subject = {subject})"
+        ) in statements
 
 
 def test_metadata_listing_requires_exact_name_not_just_prefix() -> None:

@@ -56,7 +56,9 @@ def upgrade() -> None:
         LANGUAGE plpgsql AS $$
         BEGIN
             INSERT INTO gateway_call_work (kind, subject)
-            VALUES ('backfill', 'legacy');
+            SELECT 'backfill', 'legacy' WHERE NOT EXISTS (
+                SELECT 1 FROM gateway_call_work
+                WHERE kind = 'backfill' AND subject = 'legacy');
             RETURN NULL;
         END; $$;
         CREATE TRIGGER gateway_call_record_missing_time AFTER INSERT
@@ -75,9 +77,13 @@ def upgrade() -> None:
         CREATE FUNCTION gateway_call_deletion_ask() RETURNS trigger
         LANGUAGE plpgsql AS $$
         BEGIN
+            -- One waiting ask per user: a request changed mid-cleanup fails the
+            -- generation fence, so the waiting row is retried with the new request.
             IF NEW.pending THEN
                 INSERT INTO gateway_call_work (kind, subject)
-                VALUES ('delete', NEW.user_id);
+                SELECT 'delete', NEW.user_id WHERE NOT EXISTS (
+                    SELECT 1 FROM gateway_call_work
+                    WHERE kind = 'delete' AND subject = NEW.user_id);
             END IF;
             RETURN NULL;
         END; $$;

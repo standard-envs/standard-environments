@@ -1716,7 +1716,9 @@ caller's objects created through the request and `GET` reports whether the reque
 Account tombstones ask for every owned record to be removed. The worker checks each object's
 original owner metadata because owner path sanitization can collide, deletes with a generation
 precondition, and removes index rows only for objects confirmed absent. A missing bucket grant,
-missing owner metadata, or failed storage operation leaves the request pending.
+missing owner metadata, or failed storage operation leaves the request pending. A request, or a
+legacy insert asking for backfill, queues a work row only when none of its kind waits for the same
+subject. Repeating a request while one waits adds no row and no wake.
 
 The index insert excludes a tombstoned owner and an object at or before its owner's deletion
 cutoff. A notice lacking its creation time is retried because its age is unknown. A post-commit check requeues a deletion that raced the insert; a generation compare-and-set
