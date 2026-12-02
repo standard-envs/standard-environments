@@ -70,7 +70,7 @@ function qualifiesAfter(after: string): boolean {
       const before = tail.slice(0, verb.index);
       const afterVerb = tail.slice(verb.index + verb[0].length);
       if (!/(?:\b(?:never|not)\b|n't|no longer)/i.test(before) &&
-          !/^\s*(?:no|not|nothing|zero)\b/i.test(afterVerb)) {
+          !/^\s*(?:no|not|nothing|zero|none)\b/i.test(afterVerb)) {
         return true;
       }
     }
@@ -114,7 +114,7 @@ export function referenceFailureMeaning(
         clause + failurePart,
       );
       const otherEnvironment =
-        /\b(?:under|on|with|in)\b[^.;]*\b(?:python|version|platform)\b/i.test(
+        /\b(?:under|on|with|in)\b\s+(?!(?:this|the current|the same)\b)[^.;]*\b(?:python|version|platform|environment)\b/i.test(
           after,
         );
       const qualified =

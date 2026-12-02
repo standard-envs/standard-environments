@@ -165,6 +165,63 @@ it("finds a verifier log after the first listing batch", async () => {
   expect(saveBlob).toHaveBeenCalledWith(file.filename, file.blob);
 });
 
+/** An incomplete verifier listing could hide another log, so nothing is downloaded. */
+it("refuses a step log when a verifier listing is incomplete", async () => {
+  vi.mocked(client.fetchApiTrial).mockResolvedValue({
+    trial_name: TRIAL_FOLDER,
+  } as Awaited<ReturnType<typeof client.fetchApiTrial>>);
+  vi.mocked(trialStream.fetchTrialFileDownload).mockRejectedValue(
+    new client.ApiRequestError("missing", 404),
+  );
+  vi.mocked(trialStream.fetchTrialFiles).mockImplementation(
+    /** One verifier has stdout; the second verifier listing is unavailable. */
+    async (_trialId, directory) => ({
+      files: directory.endsWith("/step-0/verifier")
+        ? [
+            {
+              path: `${directory}/test-stdout.txt`,
+              mediaType: "text/plain",
+              sizeBytes: 12,
+              modifiedAt: null,
+              previewable: true,
+              downloadable: true,
+            },
+          ]
+        : [],
+      truncated: false,
+      unavailable: directory.endsWith("/step-one/verifier"),
+      directories:
+        directory === `${TRIAL_FOLDER}/steps`
+          ? [`${TRIAL_FOLDER}/steps/step-0`, `${TRIAL_FOLDER}/steps/step-one`]
+          : directory.endsWith("/verifier")
+            ? []
+            : [`${directory}/verifier`],
+    }),
+  );
+  render(
+    <FailureTrace
+      stage="grader"
+      reason="verifier_not_scored"
+      message="the verifier refused"
+      trialId={TRIAL}
+      devUserId="dev-contributor"
+      canReadRunFolder
+    />,
+  );
+
+  await userEvent.click(
+    screen.getByRole("button", { name: "Download verifier log" }),
+  );
+
+  expect(await screen.findByText("Download failed")).toBeVisible();
+  expect(
+    vi
+      .mocked(trialStream.fetchTrialFileDownload)
+      .mock.calls.some(([, path]) => path.includes("/steps/")),
+  ).toBe(false);
+  expect(saveBlob).not.toHaveBeenCalled();
+});
+
 /** An unavailable step listing could hide another log, so nothing is downloaded. */
 it("refuses a step log when another step listing is unavailable", async () => {
   vi.mocked(client.fetchApiTrial).mockResolvedValue({
