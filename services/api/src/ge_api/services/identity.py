@@ -233,8 +233,7 @@ async def apply_workos_profile(
     session_revoked: sa.Exists | None = None,
 ) -> bool:
     """Apply a verified profile in one statement and report whether it changed."""
-    # Every writer rejects empty names and email. Production held none on 2026-10-26.
-    # Use coalesce to fill only NULL names.
+    # Writers reject empty names and email. Use coalesce to fill only NULL names.
     first = sa.func.coalesce(User.first_name, profile.first_name)
     last = sa.func.coalesce(User.last_name, profile.last_name)
     display = sa.func.coalesce(

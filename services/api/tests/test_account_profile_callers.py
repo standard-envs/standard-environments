@@ -53,19 +53,30 @@ async def test_save_profile_writes_all_five_saved_fields() -> None:
 
 
 async def test_a_workos_name_fill_writes_the_stored_names_and_link() -> None:
-    """A fill that changed a name writes the names and link `users` now holds."""
+    """Project the stored names and link while preserving the signed email."""
     session = AsyncMock()
     written = MagicMock()
     written.one_or_none.return_value = ("Ada", "Lovelace", LINKEDIN, True, False)
     session.execute.return_value = written
-    workos = WorkOSUser(id="w", email="a@b.c", first_name="Ada", last_name="Lovelace")
+    signed_email = "signed@example.com"
+    workos = WorkOSUser(
+        id="w", email="fetched@example.com", first_name="Ada", last_name="Lovelace"
+    )
 
     with patch("ge_api.services.identity.write_account_profile", AsyncMock()) as write:
         changed = await apply_workos_profile(
-            session, "user-1", workos, token_email="a@b.c", lookup_email=None
+            session,
+            "user-1",
+            workos,
+            token_email=signed_email,
+            lookup_email=signed_email,
+            session_revoked=_session_revoked("oidc:x", "session-a"),
         )
 
     assert changed
+    session.execute.assert_awaited_once()
+    update = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    assert "email=" not in str(update).partition(" WHERE ")[0]
     write.assert_awaited_once_with(
         session,
         "user-1",
