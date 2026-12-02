@@ -1,0 +1,7 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "sta-98-call-record-followup"
+  at: "2026-12-02T03:05:55.539334Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Read the gateway call-record deletion paragraph against settle_deletion in services/worker/src/ge_worker/call_record_deletion.py: the absence check is scoped to the request's cutoff (all rows for an account deletion or no cutoff), the missing-row removal commits before the generation compare-and-set, and a zero-row compare-and-set queues a fresh delete ask instead of raising; the deletion-ask trigger comment in 20261201_gateway_call_deletion.py says the same."
