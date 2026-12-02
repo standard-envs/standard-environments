@@ -13,6 +13,8 @@ import pytest
 from ge_api.db.tables.harbor import Job
 from ge_api.schemas import RunRead
 from ge_api.services import run_list_rows, runs
+from ge_api.services.public_run_labels import cost_label
+from ge_api.services.retained_job_metrics import PARTIAL_TRIAL_COST_KEY
 from ge_api.services.runs import (
     DERIVED_RUN_FIELDS,
     FailureTrialEvidence,
@@ -23,6 +25,8 @@ from ge_api.services.runs import (
     subset_run_read,
 )
 from ge_core.harbor.attempt_outcome import exception_detail
+from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
+from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.identity import Principal, Role
 
 
@@ -115,6 +119,48 @@ def test_run_public_read_distinguishes_spend_from_result_counters(cost: float) -
     stats.harbor_payload = {"n_total_trials": 0}
     ingested = run_public_read(replace(row, stats=stats))
     assert [getattr(ingested, field) for field in fields] == [0] * len(fields)
+
+
+@pytest.mark.parametrize(
+    ("stored", "provisional", "expected_cost", "label"),
+    [
+        (0.0, False, 1.25, "$1.25"),
+        (0.75, True, None, "$1.2500 recorded · partial"),
+        (1.50, False, 1.50, "$1.50"),
+    ],
+    ids=["stale-zero", "provisional-subtotal", "existing-job-total"],
+)
+def test_runs_cost_after_matching_receipt_backfill(
+    stored: float, provisional: bool, expected_cost: float | None, label: str
+) -> None:
+    """Use newly recovered coverage while preserving an independent job total."""
+    row = _fake_run_row(trial_ids=(), failure_trial_id=None)
+    retained = {
+        "total_trajectories": 2,
+        "observed_trajectories": 2,
+        "known_cost_usd": 1.25,
+        "cost_usd_covered_trajectories": 2,
+        "recorded_cost_scope": "job",
+    }
+    payload = {"n_total_trials": 2, RETAINED_METRICS_KEY: retained}
+    if provisional:
+        payload[PARTIAL_TRIAL_COST_KEY] = True
+    stats = Job(
+        job_id=row.job.job_id,
+        cost_usd=stored,
+        cost_measurement_source=(
+            CostMeasurementSource.ATIF_FINAL_METRICS
+            if provisional
+            else CostMeasurementSource.HARBOR_CONTEXT
+        ),
+        harbor_payload=payload,
+    )
+
+    read = run_public_read(replace(row, stats=stats, retained_metrics=retained))
+
+    assert cost_label(read) == label
+    assert read.cost_usd == expected_cost
+    assert stats.cost_usd == stored
 
 
 def test_matching_failure_trial_correlates_multi_trial_and_ambiguous_failures() -> None:
