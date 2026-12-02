@@ -17,6 +17,7 @@ sources:
   - resource: ".github/workflows/migrate-database.yml"
   - resource: ".github/workflows/deploy.yml"
   - resource: "scripts/build_hosted_image.py"
+  - resource: "scripts/retry_network.sh"
   - resource: "scripts/zero_runtime_inputs.py"
   - resource: ".github/workflows/deploy-landing.yml"
   - resource: "scripts/prod_logs.py"
@@ -799,6 +800,21 @@ by the released commit or by its `pending` job deciding `deploy=false` (its `app
 skipped). Never infer a no-op from the merge's own paths: `pending` diffs everything since
 the last successful release and retries a failed one. Report build, migrate, deploy and browser checks separately, and keep
 following a run that is still going.
+
+A network blip on beast no longer fails a stage by itself. `scripts/retry_network.sh` runs
+a `gh` read or Deployment status POST, a `terraform init`, plan (a root's and its re-plan,
+and the gateway's) or state read, or the `docker buildx build` again, after pauses of 2, 4
+and 8 seconds (three retries, four tries), when the command failed and its stderr names a
+network error (`network is unreachable`, `Temporary failure in name resolution`,
+`error connecting to`, a timeout or a reset). Each retry prints a `::warning title=Network retry::` line, so a green run that
+retried says so in its log; any other failure, or a blip that outlasts the last retry, fails
+the step as it did before. The helper never wraps `terraform apply` (a drop mid-apply can
+leave a held state lock or a partial apply), the three Deployment-create POSTs (a repeat
+would open a second Deployment), the `terraform` job's two status POSTs (that job checks out
+the deployed commit, which can predate the helper), `gcloud`, `uv`, or the other calls in
+`build_hosted_image.py`. The incidents behind it were Deploy 46799254696 (two attempts) and
+Build images 46801298160 on 2026-12-02 (STA-198); the issue puts beast on Wi-Fi only,
+which was not re-checked here.
 
 For a superseded Build, find the two SHAs in its admission summary or its run ID
 in the replacement Build's summary. If the newer tip's CI fails, the superseded

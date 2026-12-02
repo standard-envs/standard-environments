@@ -979,3 +979,40 @@ def test_a_failed_listing_aborts_instead_of_reading_as_nothing_open(
     assert reached.is_file(), done.stdout + done.stderr
     assert done.returncode != 0, done.stdout + done.stderr
     assert "inherit_errexit" not in done.stdout + done.stderr
+
+
+# A `gh` that answers the `sha` lookup from canned text, failing its first call once.
+CANNED_GH = """#!/usr/bin/env bash
+if [[ ! -f "$STATE/blipped" ]]; then
+  touch "$STATE/blipped"; echo "error connecting to api.github.com" >&2; exit 1
+fi
+case "$*" in *statuses*) echo success ;; *) echo "2:$NEW" ;; esac
+"""
+
+
+def test_a_network_blip_on_a_lookup_is_retried_not_failed(tmp_path: Path) -> None:
+    """Deploy 46799254696 attempt 2 died on one `error connecting to api.github.com`
+    in the skip check's lookup; the lookup now reads again and answers."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name, body in (
+        ("gh", CANNED_GH),
+        ("sleep", "#!/usr/bin/env bash\n"),
+    ):
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "GITHUB_REPOSITORY": "davidbzyk/general-environments",
+        "STATE": str(tmp_path),
+        "NEW": NEW,
+    }
+
+    done = _last(env, "sha")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == NEW
+    assert "::warning title=Network retry::gh failed on 'error connecting to'" in (
+        done.stderr
+    )

@@ -1371,6 +1371,10 @@ def test_the_retry_branch_copies_the_marked_checkpoint_to_the_fresh_object(
     ]
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "retry_network.sh").symlink_to(
+        ROOT / "scripts" / "retry_network.sh"
+    )
     log = tmp_path / "calls.log"
     group = "projects/p/groups/g1"
 

@@ -102,6 +102,9 @@ def _guard(
     guard = workspace / ".migration-guard" / SCRIPT
     guard.parent.mkdir(parents=True, exist_ok=True)
     guard.symlink_to(ROOT / SCRIPT)
+    helper = workspace / ".migration-guard" / "scripts" / "retry_network.sh"
+    helper.parent.mkdir(parents=True, exist_ok=True)
+    helper.symlink_to(ROOT / "scripts" / "retry_network.sh")
     return subprocess.run(
         ["bash", "-c", step["run"]],
         cwd=workspace,

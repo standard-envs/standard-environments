@@ -8,6 +8,9 @@ if [ "${1:-}" = "--check" ]; then
   shift
 fi
 root="${1:?usage: terraform_apply_root.sh [--check] <root>}"
+# init and both plans only read, so a network blip retries (STA-198); apply never does,
+# since a drop mid-apply can leave a held state lock.
+retry="$(dirname "$0")/retry_network.sh"
 
 # Prints an error annotation naming the root and exits 1.
 fail() {
@@ -30,10 +33,10 @@ mkdir -p "$TF_DATA_DIR"
 plan="$TF_DATA_DIR/deploy.tfplan"
 
 mint "Terraform not applied"
-terraform -chdir="$root" init -input=false -no-color -backend-config="bucket=${project}-tfstate" \
+"$retry" --stream terraform -chdir="$root" init -input=false -no-color -backend-config="bucket=${project}-tfstate" \
   || fail "Terraform not applied" "init failed"
 if [ "$check" = false ]; then
-  terraform -chdir="$root" plan -input=false -no-color -detailed-exitcode -out="$plan"
+  "$retry" --stream terraform -chdir="$root" plan -input=false -no-color -detailed-exitcode -out="$plan"
   planned=$?
   case $planned in
     0 | 2) ;;
@@ -51,7 +54,7 @@ if [ "$check" = false ]; then
   terraform -chdir="$root" apply -input=false -no-color "$plan" || fail "Terraform not applied" "apply failed"
 fi
 mint "Terraform drift"
-terraform -chdir="$root" plan -input=false -no-color -detailed-exitcode
+"$retry" --stream terraform -chdir="$root" plan -input=false -no-color -detailed-exitcode
 case $? in
   0) echo "$root: a fresh plan after the apply shows no changes" ;;
   2) fail "Terraform drift" "a fresh plan after the apply still shows changes" ;;

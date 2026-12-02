@@ -52,6 +52,8 @@ from ge_core.runner_contract import runner_contract_digest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REGISTRY = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
 _APT_PROGRAM = Path("scripts/hosted_image_apt.sh")
+# Reruns a build a network blip failed (STA-198); cached layers make that cheap.
+RETRY_NETWORK = REPO_ROOT / "scripts" / "retry_network.sh"
 _RUNNER_METADATA = Path("runner-code/runner-contract.json")
 #: The services the control-plane image runs; their workspace members come along.
 CONTROL_PLANE_PACKAGES = ("ge-api", "ge-worker", "ge-orchestrator")
@@ -934,7 +936,7 @@ def main(argv: list[str] | None = None) -> int:
                 build_environment=environment,
             )
             print(shlex.join(command), flush=True)
-            return subprocess.call(command)
+            return subprocess.call([str(RETRY_NETWORK), "--stream", *command])
 
         displaced = local_image_id(tag) if push else None
         status = build(tag, offered)

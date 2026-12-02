@@ -171,6 +171,39 @@ def test_a_push_prints_the_digest_reference_buildx_reported(
     )
 
 
+def test_the_buildx_build_runs_through_the_network_retry_helper(monkeypatch) -> None:
+    """Build images 46801298160 died on one DNS blip in a Dockerfile download; the build
+    now goes through the helper, streaming, so a blip reruns it on cached layers."""
+    mod = _load()
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
+    monkeypatch.setitem(
+        mod.IMAGES,
+        "web",
+        mod.HostedImage("web", mod.IMAGES["web"].dockerfile, lambda _context: None),
+    )
+    commands: list[list[str]] = []
+
+    def build(command: list[str]) -> int:
+        commands.append(command)
+        Path(command[command.index("--metadata-file") + 1]).write_text(
+            json.dumps({"containerimage.digest": "sha256:" + "a" * 64})
+        )
+        return 0
+
+    monkeypatch.setattr(mod.subprocess, "call", build)
+
+    mod.main(["web", "--registry", "r.example/p/ge", "--image-version", "v1"])
+
+    assert commands[0][:5] == [
+        str(mod.RETRY_NETWORK),
+        "--stream",
+        "docker",
+        "buildx",
+        "build",
+    ]
+    assert mod.RETRY_NETWORK.is_file()
+
+
 def test_the_control_plane_image_installs_the_anthropic_usage_sdk() -> None:
     """The API image verifies locked artifacts, including the Agent SDK."""
     mod = _load()
