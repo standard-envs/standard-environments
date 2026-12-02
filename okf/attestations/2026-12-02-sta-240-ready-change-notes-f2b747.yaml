@@ -33,3 +33,10 @@
   status: pass
   method: "Reread the note's verifier sentence on okf files against _added, _is_note and ready_change_is_the_fix after review round 4: an attestation passes only when the patch creates it; did not re-read the note's other sections."
   details: "The verifier now lets an okf/attestations/*.yaml file pass only when the patch shows it as a new file, so an edit to an older stamp misses; the note said the changed-file list could not tell them apart."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-240-ready-change-notes"
+  at: "2026-12-02T10:22:33.163285Z"
+  kind: reread
+  status: pass
+  method: "Reread the two sentences this PR adds to the note's 'The eval' section ([fix] notes and the verifier's okf-file rule) against _is_note, _added, ready_change_is_the_fix and the notes check in test_eval_world.py after a rebase that took main's text and re-applied them; did not re-read the note's other sections."
+  details: "Main's change to the same paragraph (the gh fake's GraphQL rule) was kept; the notes sentence and the verifier's okf rule (notes the case names, a new attestation) were re-applied on top."
