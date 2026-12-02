@@ -1527,8 +1527,9 @@ def _ignoring(monkeypatch, *names: str) -> None:
     )
 
 
-# Review note (ej3_, invalid): these LNK-007 tests use helpers defined in this file,
-# so splitting them is a refactor; see the ej32 note in validator.py.
+# Review note (ej3_, invalid): these LNK-007 tests use helpers defined in this file.
+# Splitting the file is a refactor, not a defect: test_validator.py was 1,716 lines
+# at 59b2bf5e3f, before this PR.
 def test_lnk007_flags_an_ignored_symlink_in_the_middle_of_a_link_chain(
     tmp_path, monkeypatch
 ):
@@ -1633,6 +1634,33 @@ def test_lnk007_ends_a_self_loop_reached_after_a_repeated_link(tmp_path, monkeyp
     report = validate_directory(okf_dir, repo_root=tmp_path)
 
     assert len(_lnk007(report)) == 1
+
+
+def test_lnk007_reads_each_link_of_a_branching_chain_once(tmp_path, monkeypatch):
+    """Each link in a branching chain is read once, not once per path to it."""
+    links = 30
+    for index in range(links):
+        (tmp_path / f"a{index}").symlink_to(f"a{index + 1}/a{index + 1}")
+    (tmp_path / f"a{links}").symlink_to(".")
+    budget = 4 * (links + 1)
+    reads = 0
+    real_readlink = os.readlink
+
+    def bounded_readlink(path, *args, **kwargs):
+        """Read a link, failing fast once the walk has read more than it needs."""
+        nonlocal reads
+        reads += 1
+        if reads > budget:
+            raise AssertionError(f"the walk read links more than {budget} times")
+        return real_readlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "readlink", bounded_readlink)
+    hops = OKFValidator(repo_root=tmp_path)._literal_symlink_spellings(
+        tmp_path / "doc.md", "a0", tmp_path, resource=True
+    )
+
+    assert reads <= 2 * (links + 1)
+    assert hops == [f"a{index}" for index in range(links + 1)]
 
 
 def test_lnk007_judges_an_ignored_alias_behind_a_link_outside_the_repository(

@@ -1051,25 +1051,32 @@ class OKFValidator:
         # Walk as the OS does: a `..` steps up from where the path really is, so it
         # runs only after the links before it are followed, inside or outside the repo.
 
-        # Each pending part carries the links whose expansion produced it.
-        todo: list[tuple[str, tuple[str, ...]]] = [
-            (part, ()) for part in reversed(chosen.relative_to(root).parts)
-        ]
+        # One entry per link, keyed by its real parent and name: None while the link
+        # is open, where a repeat is a loop, then the place the walk stands after it.
+        expanded: dict[Path, Path | None] = {}
+        # A pending item is a name, or a link whose expansion ends when it is reached.
+        todo: list[str | Path] = list(reversed(chosen.relative_to(root).parts))
         while todo:
-            name, chain = todo.pop()
-            if name == "..":
+            item = todo.pop()
+            if isinstance(item, Path):
+                expanded[item] = here
+                continue
+            if item == "..":
                 here = here.parent
                 continue
-            ahead = here / name
+            ahead = here / item
             if not ahead.is_symlink():
                 here = ahead
                 continue
+            if ahead in expanded:
+                # A finished link reuses its end; an open one is a loop.
+                end = expanded[ahead]
+                if end is None:
+                    break
+                here = end
+                continue
             inside = ahead.is_relative_to(real_root)
-            # Outside links are keyed by absolute path, so the loop guard covers them.
             spelling = ahead.relative_to(real_root).as_posix() if inside else str(ahead)
-            # A link met inside its own expansion is a loop; a repeat elsewhere is not.
-            if spelling in chain:
-                break
             if inside and spelling not in hops:
                 hops.append(spelling)
             try:
@@ -1079,7 +1086,9 @@ class OKFValidator:
             parts = pointed.parts[1:] if pointed.is_absolute() else pointed.parts
             if pointed.is_absolute():
                 here = Path(pointed.anchor)
-            todo.extend((part, (*chain, spelling)) for part in reversed(parts))
+            expanded[ahead] = None
+            todo.append(ahead)
+            todo.extend(reversed(parts))
         return hops
 
     def _gitignore_spellings(
