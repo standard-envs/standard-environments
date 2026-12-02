@@ -522,3 +522,63 @@ def test_shared_contracts_run_terraform_in_an_older_pushed_tree(
     ran = calls.read_text().splitlines() if calls.exists() else []
     tested = ["init -backend=false -input=false", "test -no-color"]
     assert ran == [f"-chdir=infra/app {step}" for step in tested if registered]
+
+
+TERRAFORM_STEPS = ["init -backend=false -input=false", "test -no-color"]
+
+
+def _run_contracts_terraform(
+    tmp_path: Path, roots: list[str], fails: str = ""
+) -> tuple[int, list[str]]:
+    """Run contracts-terraform on a tree registering *roots*, each with tests, under a
+    stand-in Terraform that exits 1 on a call whose arguments contain *fails*."""
+    calls = tmp_path / "calls"
+    fake = tmp_path / "terraform"
+    fake.write_text(
+        f'#!/bin/sh\necho "$*" >> "{calls}"\n'
+        f"test -z '{fails}' || case \"$*\" in *'{fails}'*) exit 1;; esac\n"
+    )
+    fake.chmod(0o755)
+    tree = tmp_path / "tree"
+    (tree / "infra").mkdir(parents=True)
+    (tree / "infra/terraform-roots.toml").write_text(
+        "".join(f'[[roots]]\npath = "{root}"\njob = "x"\n\n' for root in roots)
+    )
+    for root in roots:
+        (tree / root / "tests").mkdir(parents=True)
+        (tree / root / "main.tf").write_text("")
+
+    result = subprocess.run(
+        ["make", "-s", "-f", str(ROOT / "Makefile"), "-C", str(tree)]
+        + ["contracts-terraform", f"TERRAFORM={fake}"],
+        capture_output=True,
+        text=True,
+        env=os.environ | {"PLUGIN_UNIX_SOCKET_DIR": str(tmp_path / "sockets")},
+    )
+    return result.returncode, calls.read_text().splitlines() if calls.exists() else []
+
+
+def test_contracts_terraform_keeps_a_root_path_with_a_space_whole(
+    tmp_path: Path,
+) -> None:
+    """`tested` prints one root per line, so a registered path with a space reaches
+    Terraform as one -chdir instead of two words."""
+    assert _run_contracts_terraform(tmp_path, ["infra/control plane"]) == (
+        0,
+        [f"-chdir=infra/control plane {step}" for step in TERRAFORM_STEPS],
+    )
+
+
+@pytest.mark.parametrize("step", TERRAFORM_STEPS, ids=["init", "test"])
+def test_a_failed_terraform_step_fails_the_contract_before_a_later_root(
+    tmp_path: Path, step: str
+) -> None:
+    """A failed init or test in the first root exits red and starts no later root, so a
+    root that passes after it cannot turn the contract green."""
+    code, ran = _run_contracts_terraform(
+        tmp_path, ["infra/a", "infra/b"], fails=f"infra/a {step}"
+    )
+
+    assert code != 0
+    assert ran[-1] == f"-chdir=infra/a {step}"
+    assert not any("infra/b" in call for call in ran)

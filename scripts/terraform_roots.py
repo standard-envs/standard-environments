@@ -93,6 +93,9 @@ def deployed(repo: Path = REPO_ROOT, job: str = "terraform") -> list[str]:
 
 def tested(repo: Path = REPO_ROOT) -> list[str]:
     """Each registry root, applied or exempt, that has a tests/ folder, in order."""
+    # Review (Open Code Review), shown invalid: the registry is a reviewed file of the
+    # same tree as the Makefile that runs this list, so a root outside infra/ runs only
+    # that tree's own code, and Deploy's `check` refuses it as holding no .tf files.
     roots = _registry(repo).get("roots", [])
     return [
         entry["path"] for entry in roots if (repo / entry["path"] / "tests").is_dir()

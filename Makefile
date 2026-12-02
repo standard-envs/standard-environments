@@ -49,9 +49,9 @@ contracts-okf:
 contracts-terraform:
 	test -f infra/terraform-roots.toml || exit 0; \
 	roots="$$(uv run --quiet python "$(dir $(abspath $(lastword $(MAKEFILE_LIST))))scripts/terraform_roots.py" tested --repo .)" || exit 1; \
-	for root in $$roots; do \
-		$(TF_RUN) -chdir="$$root" init -backend=false -input=false || exit 1; \
-		$(TF_RUN) -chdir="$$root" test -no-color || exit 1; \
+	printf '%s\n' "$$roots" | while IFS= read -r root; do \
+		$(TF_RUN) -chdir="$$root" init -backend=false -input=false </dev/null || exit 1; \
+		$(TF_RUN) -chdir="$$root" test -no-color </dev/null || exit 1; \
 	done
 
 contracts-locks:
