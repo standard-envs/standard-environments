@@ -1027,9 +1027,9 @@ class OKFValidator:
             return None
         return real.relative_to(real_root).as_posix()
 
-    # Review note (ej32, invalid): the walk stays beside the candidate filter it feeds.
-    # Module size is a refactor, not a defect: validator.py was 1,763 lines at
-    # 59b2bf5e3f, before this PR.
+    # Review note (ej32, invalid): the walk stays beside _gitignore_spellings,
+    # which it feeds. Module size is a refactor, not a defect: validator.py was
+    # 1,763 lines at 59b2bf5e3f, before this PR.
     def _literal_symlink_spellings(
         self,
         source: Path,
@@ -1049,7 +1049,7 @@ class OKFValidator:
         hops: list[str] = []
         here = real_root
         # Walk as the OS does: a `..` steps up from where the path really is, so it
-        # runs only after the links before it are followed, inside the repo or out.
+        # runs only after the links before it are followed, inside or outside the repo.
 
         # Each pending part carries the links whose expansion produced it.
         todo: list[tuple[str, tuple[str, ...]]] = [
