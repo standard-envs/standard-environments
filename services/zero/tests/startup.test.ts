@@ -278,8 +278,8 @@ esac
     }
   });
 
-test('startup installs scripts atomically, restarts active poller synchronously, and stamps ge/startup-hash on success',
-  /** Verify startup.sh atomic writes, active-service restart, and guest-attribute stamp. */
+test('startup installs scripts atomically, locks active poller restart, handles inactive boot, and stamps ge/startup-hash',
+  /** Verify startup.sh atomic writes, swap-locked restart, inactive --no-block path, and stamp. */
   () => {
     const directory = mkdtempSync(join(tmpdir(), 'ge-zero-startup-hash-'));
     const bin = join(directory, 'bin');
@@ -300,7 +300,7 @@ test('startup installs scripts atomically, restarts active poller synchronously,
     const runner = join(directory, 'tail.sh');
     writeFileSync(
       runner,
-      `#!/usr/bin/env bash\nset -euo pipefail\nreadonly md="http://metadata.test"\nmetadata() { curl -fsS -H 'Metadata-Flavor: Google' "$md/instance/attributes/$1"; }\n${tail}`,
+      `#!/usr/bin/env bash\nset -euo pipefail\nreadonly md="http://metadata.test"\nreadonly swap_lock="$TEST_STATE/swap.lock"\nmetadata() { curl -fsS -H 'Metadata-Flavor: Google' "$md/instance/attributes/$1"; }\n${tail}`,
     );
     const expectedHash = 'f'.repeat(64);
     writeFileSync(join(bin, 'curl'), `#!/usr/bin/env bash
@@ -309,7 +309,9 @@ for url in "$@"; do :; done
 case "$url" in
   */attributes/ge-startup-hash) echo '${expectedHash}' ;;
   */attributes/ge-zero-compose) echo 'services: {}' ;;
-  */attributes/ge-zero-release) test ! -f "$TEST_STATE/fail-release" || exit 22; echo '#!/usr/bin/env bash' ;;
+  */attributes/ge-zero-release)
+    test ! -f "$TEST_STATE/fail-release" || exit 22
+    printf '#!/usr/bin/env bash\\nprintf "%%s\\\\n" "$*" >>"$TEST_STATE/release-calls"\\n' ;;
   */attributes/ge-zero-start) echo '#!/usr/bin/env bash' ;;
   */guest-attributes/ge/startup-hash)
     prev=; for a in "$@"; do [ "$prev" = --data ] && printf '%s' "$a" >"$TEST_STATE/stamped"; prev="$a"; done ;;
@@ -327,16 +329,24 @@ exit 0
       const ok = spawnSync('bash', [runner], {encoding: 'utf8', env});
       assert.equal(ok.status, 0, ok.stderr);
       assert.equal(readFileSync(join(directory, 'stamped'), 'utf8'), expectedHash);
-      const calls = readFileSync(join(directory, 'systemctl-calls'), 'utf8');
-      assert.match(calls, /^restart ge-zero-release\.service$/m);
+      assert.match(readFileSync(join(directory, 'release-calls'), 'utf8'), /^--lock-fd$/m);
+      assert.match(readFileSync(join(directory, 'systemctl-calls'), 'utf8'), /^restart ge-zero-release\.service$/m);
       assert.equal(existsSync(join(localBin, 'ge-zero-release.new')), false);
+      rmSync(join(directory, 'systemctl-calls'));
+      rmSync(join(directory, 'stamped'));
+      writeFileSync(join(directory, 'inactive'), '');
+      const inactive = spawnSync('bash', [runner], {encoding: 'utf8', env});
+      assert.equal(inactive.status, 0, inactive.stderr);
+      assert.match(readFileSync(join(directory, 'systemctl-calls'), 'utf8'), /^restart --no-block ge-zero-release\.service$/m);
+      assert.equal(readFileSync(join(directory, 'stamped'), 'utf8'), expectedHash);
+      rmSync(join(directory, 'inactive'));
       rmSync(join(directory, 'stamped'));
       writeFileSync(join(directory, 'fail-release'), '');
       const failed = spawnSync('bash', [runner], {encoding: 'utf8', env});
       assert.notEqual(failed.status, 0);
       assert.equal(existsSync(join(directory, 'stamped')), false);
       assert.equal(existsSync(join(localBin, 'ge-zero-release.new')), false);
-      assert.equal(readFileSync(join(localBin, 'ge-zero-release'), 'utf8').trim(), '#!/usr/bin/env bash');
+      assert.match(readFileSync(join(localBin, 'ge-zero-release'), 'utf8'), /^#!\/usr\/bin\/env bash/);
     } finally {
       rmSync(directory, {recursive: true, force: true});
     }

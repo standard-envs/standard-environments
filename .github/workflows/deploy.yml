@@ -782,7 +782,10 @@ jobs:
         run: |
           set -euo pipefail
           # A delayed merge from before STA-197 lacks the helper; a newer merge syncs it.
-          [ -f scripts/sync_vm_startup.sh ] || exit 0
+          if [ ! -f scripts/sync_vm_startup.sh ]; then
+            echo "::notice title=Zero startup sync skipped::checkout predates scripts/sync_vm_startup.sh"
+            exit 0
+          fi
           project="$(awk -F'"' '/^project_id *=/ {print $2}' infra/control-plane/dev/*.auto.tfvars)"
           test -n "$project"
           test -n "$MAIN_VM_INSTANCE"

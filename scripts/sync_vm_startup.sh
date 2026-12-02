@@ -14,10 +14,23 @@ fail() {
   exit 1
 }
 
-# Read the Zero VM's applied ge/startup-hash guest attribute, empty when absent.
+# Read ge/startup-hash; print nothing when absent, fail on any other gcloud error.
 read_applied() {
-  gcloud compute instances get-guest-attributes "$instance" --zone "$zone" \
-    --project "$project" --query-path=ge/startup-hash --format='value(value)' 2>/dev/null || true
+  local out err_file err rc=0
+  err_file="$(mktemp)"
+  out="$(gcloud compute instances get-guest-attributes "$instance" --zone "$zone" \
+    --project "$project" --query-path=ge/startup-hash --format='value(value)' 2>"$err_file")" || rc=$?
+  err="$(cat "$err_file")"
+  rm -f "$err_file"
+  if [ "$rc" -eq 0 ]; then
+    printf '%s\n' "$out"
+    return 0
+  fi
+  if grep -Eqi 'was not found|NOT_FOUND' <<<"$err"; then
+    return 0
+  fi
+  echo "$err" >&2
+  return "$rc"
 }
 
 main_items="$(gcloud compute instances describe "$main_instance" --zone "$main_zone" \
@@ -40,7 +53,7 @@ desired="$(jq -er '.[] | select(.key == "ge-startup-hash") | .value // ""' <<<"$
   || fail "$instance metadata names no ge-startup-hash"
 [[ "$desired" =~ ^[0-9a-f]{64}$ ]] || fail "$instance ge-startup-hash is not a sha256: ${desired:-empty}"
 
-applied="$(read_applied)"
+applied="$(read_applied)" || fail "could not read ge/startup-hash from $instance"
 if [ "$applied" = "$desired" ]; then
   echo "sync-vm-startup: $instance startup is current ($desired)"
   exit 0
@@ -52,7 +65,7 @@ gcloud compute ssh "$instance" --zone "$zone" --project "$project" \
   --command 'sudo google_metadata_script_runner startup' < /dev/null \
   || fail "startup rerun failed on $instance"
 
-applied="$(read_applied)"
+applied="$(read_applied)" || fail "could not read ge/startup-hash from $instance after rerun"
 if [ "$applied" != "$desired" ]; then
   fail "$instance reported ge/startup-hash=${applied:-none} after rerun; expected $desired"
 fi

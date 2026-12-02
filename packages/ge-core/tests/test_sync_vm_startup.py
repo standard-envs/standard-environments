@@ -26,6 +26,7 @@ def _run_sync(
     zero_metadata: list[dict[str, str]],
     initial_applied: str | None = None,
     post_ssh_applied: str | None = None,
+    read_error: str | None = None,
     ssh_exit: int = 0,
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     """Run sync_vm_startup.sh with a stub gcloud and return the result and calls."""
@@ -37,6 +38,8 @@ def _run_sync(
         (state / "applied").write_text(initial_applied)
     if post_ssh_applied is not None:
         (state / "post_applied").write_text(post_ssh_applied)
+    if read_error is not None:
+        (state / "read_error").write_text(read_error)
     (state / "main.json").write_text(json.dumps({"metadata": {"items": main_metadata}}))
     (state / "zero.json").write_text(json.dumps({"metadata": {"items": zero_metadata}}))
     gcloud = bin_dir / "gcloud"
@@ -51,10 +54,13 @@ def _run_sync(
         f'      cat "{state}/zero.json"\n'
         "    fi ;;\n"
         '  "compute instances get-guest-attributes")\n'
-        f'    if [ -f "{state}/applied" ]; then\n'
+        f'    if [ -f "{state}/read_error" ]; then\n'
+        f'      cat "{state}/read_error" >&2; exit 1\n'
+        f'    elif [ -f "{state}/applied" ]; then\n'
         f'      cat "{state}/applied"\n'
         "    else\n"
-        '      echo "not found" >&2; exit 1\n'
+        "      echo \"ERROR: The resource 'ge/startup-hash' was not found\" >&2\n"
+        "      exit 1\n"
         "    fi ;;\n"
         '  "compute ssh"*)\n'
         f"    if [ {ssh_exit} -ne 0 ]; then\n"
@@ -193,6 +199,25 @@ def test_missing_or_invalid_startup_hash_metadata_fails(tmp_path: Path) -> None:
             {"key": "ge-zero-zone", "value": "us-east1-b"},
         ],
         zero_metadata=[{"key": "ge-startup-hash", "value": "not-a-hash"}],
+    )
+
+    assert done.returncode == 1
+    assert not any(call.startswith("compute ssh ") for call in calls)
+    assert "::error title=Zero startup not synced::" in done.stdout
+
+
+def test_transient_guest_attribute_read_error_fails_without_ssh(
+    tmp_path: Path,
+) -> None:
+    """A non-404 guest-attribute read failure stops without forcing an SSH rerun."""
+    done, calls = _run_sync(
+        tmp_path,
+        main_metadata=[
+            {"key": "ge-zero-instance", "value": "ge-dev-zero"},
+            {"key": "ge-zero-zone", "value": "us-east1-b"},
+        ],
+        zero_metadata=[{"key": "ge-startup-hash", "value": HASH_A}],
+        read_error="ERROR: (gcloud) HTTPError 503: Service Unavailable",
     )
 
     assert done.returncode == 1

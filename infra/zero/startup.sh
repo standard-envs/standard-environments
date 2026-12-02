@@ -3,6 +3,24 @@
 set -euo pipefail
 
 readonly md="${GE_METADATA_URL:-http://metadata.google.internal/computeMetadata/v1}"
+readonly startup_lock="${GE_ZERO_STARTUP_LOCK_FILE:-/run/ge-zero-startup.lock}"
+readonly swap_lock="${GE_ZERO_LOCK_FILE:-/run/ge-zero-swap.lock}"
+
+# Acquire an exclusive advisory lock on open file descriptor 8.
+acquire_lock_fd8() {
+  if command -v flock >/dev/null 2>&1; then
+    flock 8 8<&8
+  else
+    python3 -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX)' 8<&8
+  fi
+}
+
+# Serialize concurrent boot and SSH reruns so apt and file installs never race.
+if [ "${GE_ZERO_STARTUP_LOCKED:-0}" != 1 ] && [ -w "$(dirname "$startup_lock")" ]; then
+  exec 8>"$startup_lock"
+  acquire_lock_fd8
+  export GE_ZERO_STARTUP_LOCKED=1
+fi
 
 # Read one non-secret instance attribute from the GCE metadata service.
 metadata() {
@@ -90,9 +108,13 @@ WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload
 systemctl enable --now --no-block ge-zero.service ge-zero-release.service
-# Wait for the poller swap when ge-zero is already active so Deploy sees the new script.
+# Hold the swap lock while restarting an active poller so no in-flight swap is cut off.
 if systemctl is-active --quiet ge-zero.service; then
-  systemctl restart ge-zero-release.service
+  (
+    exec 9>"$swap_lock"
+    /usr/local/bin/ge-zero-release --lock-fd 9<&9
+    systemctl restart ge-zero-release.service
+  )
 else
   systemctl restart --no-block ge-zero-release.service
 fi
