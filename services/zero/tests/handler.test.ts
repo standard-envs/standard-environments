@@ -483,17 +483,19 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'people.names', args: {userIds: [ACCOUNT]}},
     {name: 'organizations.named', args: {}}, {name: 'organizations.github', args: {}}, {name: 'githubOrganizations.own', args: {}},
     {name: 'people.accounts', args: {}}, {name: 'people.invitations', args: {}}, {name: 'people.state', args: {}},
+    {name: 'activity.inFlight', args: {}}, {name: 'activity.inFlightDeltas', args: {}}, {name: 'activity.launches', args: {}},
     {name: 'datasetPipelines.definitions', args: {limit: 50}}, {name: 'datasetPipelines.definitionCount', args: {}},
     {name: 'datasetPipelines.runs', args: {limit: 25}}, {name: 'datasetPipelines.runCount', args: {}},
     {name: 'customBenchmarks.get', args: {benchmarkId}}, {name: 'customBenchmarks.community', args: {}},
     {name: 'datasets.list', args: {}}, {name: 'datasets.get', args: {datasetId: taskId}}];
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
   // The own run-group list uses the viewer's own key. The reads below need no permission keys.
-  // The People directory filters `owner_key` itself; that test is above, not an EXISTS on a key table.
+  // The People and Activity tables filter `owner_key` directly; those tests are elsewhere, not an EXISTS on a key table.
   const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'repoSources.own', 'people.names',
     'vault.credentials', 'vault.options', 'vault.endpoints', 'datasets.list', 'datasets.get',
     'organizations.named', 'organizations.github', 'githubOrganizations.own',
     'people.accounts', 'people.invitations', 'people.state',
+    'activity.inFlight', 'activity.inFlightDeltas', 'activity.launches',
     'datasetPipelines.definitions', 'datasetPipelines.definitionCount', 'datasetPipelines.runs', 'datasetPipelines.runCount'];
   const expected = /** The keys each query opens to while the stored list is *held*. */ (held: string[]) =>
     asked.map(query => noKeys.includes(query.name) ? [] : [query.name === 'runGroups.ownForSource' ? [`user:${ACCOUNT}`] : held]);
@@ -888,3 +890,29 @@ for (const [name, start, invalidCursors] of [
     }
   });
 }
+
+test('activity queries require owner keys, bound launch history to 30 days, and refuse arguments', /** Pin owner-key scoping and 30-day server cutoff on Activity count queries. */ async () => {
+  const ownerAccess: Access = {secret: SECRET, held: async () => ({keys: [...KEYS, 'audience:owner'], role: 'admin'})};
+  const nonOwnerAccess: Access = {secret: SECRET, held: async () => ({keys: ['audience:public', 'audience:signed_in', 'audience:evidence'], role: 'dev'})};
+  for (const [name, table] of [
+    ['activity.inFlight', 'activity_in_flight_counts'],
+    ['activity.inFlightDeltas', 'activity_in_flight_deltas'],
+    ['activity.launches', 'activity_launch_buckets'],
+  ] as const) {
+    assert.equal((await handleRequest(request(name, {days: 7}), unread)).status, 400, `${name} rejects args`);
+    const ownerRes = await handleRequest(request(name, {}), ownerAccess);
+    assert.equal(ownerRes.status, 200, `${name} owner`);
+    const ownerAst: QueryAST = (await ownerRes.json()).queries[0].ast;
+    assert.equal(ownerAst.table, table);
+    requireScalar(ownerAst, 'owner_key', 'IN', [...KEYS, 'audience:owner']);
+
+    const devRes = await handleRequest(request(name, {}), nonOwnerAccess);
+    assert.equal(devRes.status, 200, `${name} non-owner`);
+    const devAst: QueryAST = (await devRes.json()).queries[0].ast;
+    requireScalar(devAst, 'owner_key', 'IN', ['audience:public', 'audience:signed_in', 'audience:evidence']);
+    if (name === 'activity.launches') {
+      const gePred = conjuncts(ownerAst.where).find(c => c.type === 'simple' && c.op === '>=' && c.left?.name === 'bucket_at');
+      assert.ok(gePred && typeof gePred.right?.value === 'number', 'activity.launches must constrain bucket_at >= cutoff');
+    }
+  }
+});

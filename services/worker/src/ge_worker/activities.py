@@ -800,6 +800,7 @@ class JobActivities:
             ("remote_lanes", self._service.reconcile_remote_lanes),
             ("review_runners", self._service.relaunch_review_runners),
             ("human_reviews", self._service.prepare_human_reviews),
+            ("activity_counts", self._service.maintain_activity_counts),
         )
 
     async def reconcile_remote_lanes(self) -> int:

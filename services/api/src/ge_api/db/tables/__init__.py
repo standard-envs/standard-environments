@@ -421,6 +421,9 @@ __all__ = [
     "TASK_VISIBILITY_TRIGGER",
     "UNKNOWN_PROVIDER",
     "AccessGrant",
+    "ActivityInFlightCount",
+    "ActivityInFlightDelta",
+    "ActivityLaunchBucket",
     "Agent",
     "Base",
     "CalibrationPoint",
@@ -654,6 +657,11 @@ __all__ = [
     "ZeroPublicationRevision",
 ]
 
+from ge_api.db.tables.activity import (
+    ActivityInFlightCount,
+    ActivityInFlightDelta,
+    ActivityLaunchBucket,
+)
 from ge_api.db.tables.benchmark_facets import BenchmarkFacetPair, BenchmarkFacetStale
 from ge_api.db.tables.catalog_search import CatalogSearchIndexVersion
 from ge_api.db.tables.leaderboard_model_groups import (

@@ -1,11 +1,10 @@
-"""The owner's activity view: work in flight and plugin launches, read from rows the
-platform already writes; it adds no table and writes nothing."""
+"""The owner's activity view and maintenance for its Zero projection tables."""
 
 from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import sqlalchemy as sa
@@ -14,8 +13,41 @@ from sqlalchemy.orm import QueryableAttribute
 from sqlalchemy.sql.elements import ColumnElement
 
 from ge_api.analysis_targets import AnalysisStatus
-from ge_api.db.tables import Analysis, JobSubmission, Skill2EnvGeneration, TaskQaSession
+from ge_api.db.tables import (
+    ActivityInFlightCount,
+    ActivityInFlightDelta,
+    ActivityLaunchBucket,
+    Analysis,
+    JobSubmission,
+    Skill2EnvGeneration,
+    TaskQaSession,
+)
 from ge_core.ports.runner import RunStatus
+
+#: Widest rolling launch window kept in `activity_launch_buckets` (days).
+ACTIVITY_WINDOW_DAYS = 30
+_FOLD_DELTAS_SQL = sa.text("""
+WITH taken AS (
+    DELETE FROM activity_in_flight_deltas
+    RETURNING source_table, source, name, status, delta
+),
+summed AS (
+    SELECT source_table, source, name, status, sum(delta)::integer AS delta
+    FROM taken
+    GROUP BY source_table, source, name, status
+),
+upserted AS (
+    INSERT INTO activity_in_flight_counts (
+        source_table, source, name, status, count, owner_key
+    )
+    SELECT source_table, source, name, status, delta, 'audience:owner'
+    FROM summed
+    WHERE delta <> 0
+    ON CONFLICT (source_table, source, name, status)
+    DO UPDATE SET count = activity_in_flight_counts.count + EXCLUDED.count
+)
+SELECT COALESCE((SELECT count(*) FROM taken), 0)::integer
+""")
 
 _ACTIVE_JOBS = (RunStatus.PENDING, RunStatus.RUNNING)
 #: A mapped column or a SQL expression; a source row may name either.
@@ -151,3 +183,33 @@ async def read_activity(session: AsyncSession, since: datetime) -> Activity:
             key=lambda row: (row.plugin, -row.launches, row.user_id or ""),
         ),
     )
+
+
+async def maintain_activity_counts(
+    session: AsyncSession, *, now: datetime | None = None
+) -> int:
+    """Fold pending in-flight deltas and prune 1ms launch buckets past 30 days."""
+    cutoff = (now or datetime.now(UTC)) - timedelta(days=ACTIVITY_WINDOW_DAYS)
+    has_work = await session.scalar(
+        sa.select(sa.literal(1)).where(
+            sa.or_(
+                sa.exists(sa.select(ActivityInFlightDelta.delta_id)),
+                sa.exists(
+                    sa.select(ActivityLaunchBucket.bucket_at).where(
+                        ActivityLaunchBucket.bucket_at < cutoff
+                    )
+                ),
+            )
+        )
+    )
+    if not has_work:
+        return 0
+    folded = int((await session.scalar(_FOLD_DELTAS_SQL)) or 0)
+    if folded:
+        await session.execute(
+            sa.delete(ActivityInFlightCount).where(ActivityInFlightCount.count <= 0)
+        )
+    pruned = await session.execute(
+        sa.delete(ActivityLaunchBucket).where(ActivityLaunchBucket.bucket_at < cutoff)
+    )
+    return folded + int(getattr(pruned, "rowcount", 0) or 0)

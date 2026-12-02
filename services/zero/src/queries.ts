@@ -143,9 +143,13 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'leaderboards.modelPage': modelPageArgs, 'leaderboards.datasetModelPage': modelPageArgs, 'leaderboards.evidence': evidenceArgs,
   'campaigns.get': campaignArgs, 'campaigns.viewport': campaignViewportArgs, 'campaigns.tasks': campaignArgs, 'campaigns.comparison': campaignArgs, 'people.names': personNamesArgs,
   'people.accounts': viewerArgs, 'people.invitations': viewerArgs, 'people.state': viewerArgs,
+  'activity.inFlight': viewerArgs, 'activity.inFlightDeltas': viewerArgs, 'activity.launches': viewerArgs,
   'customBenchmarks.get': benchmarkArgs, 'customBenchmarks.community': viewerArgs,
   'datasets.list': viewerArgs, 'datasets.get': datasetArgs,
 };
+/** Widest rolling plugin-launch window served to the owner's Activity section (30 days). */
+export const ACTIVITY_WINDOW_DAYS = 30;
+export const ACTIVITY_WINDOW_MS = ACTIVITY_WINDOW_DAYS * 24 * 60 * 60 * 1000;
 // Review finding (RUN_WINDOW is a cap with no incident) does not hold: a page size refuses nothing, and every later page starts after its cursor row.
 // `GET /runs` pages with `limit` the same way: default 50 and no server maximum (routers/runs.py); the Runs table asks for 50 (PAGE_SIZE in
 // runs-table.tsx) and its client clamps at 200 (MAX_RUN_PAGE in runs-client.ts), so 51 is that page and the one row that says a next page exists.
@@ -518,6 +522,24 @@ export const queries = defineQueries({
     state: defineQuery(viewerArgs, /** The owner's deletion-sync row, kept when the viewer holds the owner key. */ ({ctx}) => {
       const keys = ctx.keys;
       const rows = zql.peopleDirectoryState;
+      return keys ? rows.where('ownerKey', 'IN', keys) : rows;
+    }),
+  },
+  activity: {
+    // Owner-only in-flight work counts, unfolded deltas, and 30d 1ms launch buckets.
+    inFlight: defineQuery(viewerArgs, ({ctx}) => {
+      const keys = ctx.keys;
+      const rows = zql.activityInFlightCounts;
+      return keys ? rows.where('ownerKey', 'IN', keys) : rows;
+    }),
+    inFlightDeltas: defineQuery(viewerArgs, ({ctx}) => {
+      const keys = ctx.keys;
+      const rows = zql.activityInFlightDeltas;
+      return keys ? rows.where('ownerKey', 'IN', keys) : rows;
+    }),
+    launches: defineQuery(viewerArgs, ({ctx}) => {
+      const keys = ctx.keys;
+      const rows = zql.activityLaunchBuckets.where('bucketAt', '>=', Date.now() - ACTIVITY_WINDOW_MS);
       return keys ? rows.where('ownerKey', 'IN', keys) : rows;
     }),
   },

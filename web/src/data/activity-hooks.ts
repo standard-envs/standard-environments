@@ -1,8 +1,31 @@
+import { useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { MAX_TIMEOUT_MS } from "@/lib/timers";
+import { ZERO_PENDING } from "@/lib/zero-connection";
+import { zeroQueryStatus } from "@/lib/zero-query";
+import {
+  useZeroActivityInFlight,
+  useZeroActivityInFlightDeltas,
+  useZeroActivityLaunches,
+  type ZeroActivityInFlightCount,
+  type ZeroActivityInFlightDelta,
+  type ZeroActivityLaunchBucket,
+} from "@/lib/zero-reads";
 
-import { fetchActivity } from "./activity-client";
+import {
+  fetchActivity,
+  type Activity,
+  type InFlight,
+  type PluginUse,
+  type PluginUserUse,
+} from "./activity-client";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Code-unit string comparator matching PostgreSQL `COLLATE "C"` / Python order. */
+const byCodeUnit = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
 
 export const activityKeys = {
   all: ["activity"] as const,
@@ -12,16 +35,119 @@ export const activityKeys = {
 
 /** The start of a window `days` long that ends now, as the API reads `since`. */
 function sinceDaysAgo(days: number): string {
-  return new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  return new Date(Date.now() - days * DAY_MS).toISOString();
 }
 
-/** The owner's activity over the last `days`, re-read whenever work starts, ends or launches;
- * each read takes its cutoff as it starts, so a page left open keeps a true window. */
+/** Inputs needed to fold Zero Activity projections into the REST `Activity` shape. */
+export type ZeroActivityInput = {
+  readonly inFlight: readonly ZeroActivityInFlightCount[];
+  readonly inFlightDeltas: readonly ZeroActivityInFlightDelta[];
+  readonly launches: readonly ZeroActivityLaunchBucket[];
+  readonly days: number;
+  readonly now: number;
+};
+
+/** Aggregate replicated base counts, unfolded deltas, and 1ms launch buckets into `Activity`. */
+export function activityFromZero({ inFlight, inFlightDeltas, launches, days, now }: ZeroActivityInput): Activity {
+  const cutoff = now - days * DAY_MS;
+  const activeCounts = new Map<string, InFlight>();
+  /** Accumulate an in-flight delta or folded count by `(source, name, status)`. */
+  const addInFlight = (source: string, name: string, status: string, delta: number) => {
+    if ((source !== "jobs" && source !== "plugins") || delta === 0) return;
+    const key = JSON.stringify([source, name, status]);
+    const existing = activeCounts.get(key);
+    if (existing) activeCounts.set(key, { ...existing, count: existing.count + delta });
+    else activeCounts.set(key, { source, name, status, count: delta });
+  };
+  for (const row of inFlight) addInFlight(row.source, row.name, row.status, row.count);
+  for (const row of inFlightDeltas) addInFlight(row.source, row.name, row.status, row.delta);
+
+  const sortedInFlight = [...activeCounts.values()]
+    .filter(/** Drop groups whose deltas cancelled their folded count. */ (row) => row.count > 0)
+    .sort(/** Match `read_activity`: source asc, count desc, name asc, status asc. */ (left, right) =>
+      byCodeUnit(left.source, right.source)
+      || right.count - left.count
+      || byCodeUnit(left.name, right.name)
+      || byCodeUnit(left.status, right.status));
+
+  const byUser = new Map<string, { plugin: string; userId: string | null; launches: number }>();
+  for (const bucket of launches) {
+    if (bucket.bucketAt < cutoff || bucket.launches <= 0) continue;
+    const userId = bucket.userId ?? null;
+    const key = JSON.stringify([bucket.plugin, userId]);
+    const existing = byUser.get(key);
+    if (existing) existing.launches += bucket.launches;
+    else byUser.set(key, { plugin: bucket.plugin, userId, launches: bucket.launches });
+  }
+
+  const pluginTotals = new Map<string, { launches: number; users: number }>();
+  for (const entry of byUser.values()) {
+    const totals = pluginTotals.get(entry.plugin) ?? { launches: 0, users: 0 };
+    totals.launches += entry.launches;
+    if (entry.userId !== null) totals.users += 1;
+    pluginTotals.set(entry.plugin, totals);
+  }
+
+  const pluginUse: PluginUse[] = [...pluginTotals.entries()]
+    .map(/** Shape per-plugin rollup matching `PluginUse`. */ ([plugin, stats]) => ({ plugin, launches: stats.launches, users: stats.users }))
+    .sort(/** Match `read_activity`: launches desc, plugin asc. */ (left, right) =>
+      right.launches - left.launches || byCodeUnit(left.plugin, right.plugin));
+
+  const pluginUseByUser: PluginUserUse[] = [...byUser.values()]
+    .map(/** Shape per-person launch count matching `PluginUserUse`. */ (entry) => ({ plugin: entry.plugin, userId: entry.userId, launches: entry.launches }))
+    .sort(/** Match `read_activity`: plugin asc, launches desc, userId asc. */ (left, right) =>
+      byCodeUnit(left.plugin, right.plugin)
+      || right.launches - left.launches
+      || byCodeUnit(left.userId ?? "", right.userId ?? ""));
+
+  return { since: new Date(cutoff).toISOString(), inFlight: sortedInFlight, pluginUse, pluginUseByUser };
+}
+
+/** The owner's activity over the last `days`, reading Zero first and falling back to REST
+ *  only when Zero cannot answer; arms one one-shot expiry at the nearest window boundary. */
 export function useActivity(days: number) {
-  useLiveSubjects([liveSubject.activity], activityKeys.all);
-  return useQuery({
+  const inFlight = useZeroActivityInFlight(true);
+  const inFlightDeltas = useZeroActivityInFlightDeltas(true);
+  const launches = useZeroActivityLaunches(true);
+  const fromZero = Array.isArray(inFlight) && Array.isArray(inFlightDeltas) && Array.isArray(launches);
+  const zeroPending = [inFlight, inFlightDeltas, launches].some(/** Check whether any Activity replica view is pending. */ (rows) => rows === ZERO_PENDING);
+  const fallback = !fromZero && !zeroPending;
+
+  const [now, setNow] = useState(/** Initialize rolling window clock at mount. */ () => Date.now());
+
+  const windowMs = days * DAY_MS;
+  const nextExpiry = useMemo(/** Earliest future instant when a launch bucket leaves this window. */ () => {
+    if (!Array.isArray(launches)) return undefined;
+    let earliest: number | undefined;
+    for (const row of launches) {
+      if (row.launches <= 0) continue;
+      const expiry = row.bucketAt + windowMs + 1;
+      if (expiry > now && (earliest === undefined || expiry < earliest)) earliest = expiry;
+    }
+    return earliest;
+  }, [launches, windowMs, now]);
+
+  // One-shot expiry timer: re-arms only when a clamped MAX_TIMEOUT_MS step or new bucket remains.
+  useEffect(() => {
+    if (nextExpiry === undefined) return;
+    const delay = Math.max(0, nextExpiry - Date.now());
+    const timer = setTimeout(/** Advance clock to next clamped step or window exit boundary. */ () => {
+      setNow(delay <= MAX_TIMEOUT_MS ? Math.max(Date.now(), nextExpiry) : Date.now());
+    }, Math.min(delay, MAX_TIMEOUT_MS));
+    return /** Cancel pending boundary timeout cleanly. */ () => clearTimeout(timer);
+  }, [nextExpiry, now]);
+
+  useLiveSubjects([fallback && liveSubject.activity], activityKeys.all);
+  const rest = useQuery({
     queryKey: activityKeys.window(days),
-    queryFn: ({ signal }) => fetchActivity(sinceDaysAgo(days), signal),
+    queryFn: /** Fetch REST fallback snapshot for the current window. */ ({ signal }) => fetchActivity(sinceDaysAgo(days), signal),
+    enabled: fallback,
+    staleTime: 0,
     placeholderData: keepPreviousData,
   });
+
+  const replicaData = useMemo(/** Derive `Activity` snapshot cleanly from Zero slices. */ () => (fromZero ? activityFromZero({ inFlight, inFlightDeltas, launches, days, now }) : undefined), [fromZero, inFlight, inFlightDeltas, launches, days, now]);
+  const data = replicaData ?? rest.data;
+  const status = zeroQueryStatus(fromZero, rest, zeroPending);
+  return { ...rest, ...status, isPlaceholderData: fromZero ? false : rest.isPlaceholderData, data };
 }

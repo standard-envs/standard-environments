@@ -1,0 +1,144 @@
+"""Unit tests for owner-only Activity Zero projections, fold/prune, and migration."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from sqlalchemy.dialects import postgresql
+
+from ge_api.db.tables.activity import (
+    ActivityInFlightCount,
+    ActivityInFlightDelta,
+    ActivityLaunchBucket,
+)
+from ge_api.services.activity import (
+    ACTIVITY_WINDOW_DAYS,
+    PLUGIN_USE_SOURCES,
+    maintain_activity_counts,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+MIGRATION_PATH = (
+    REPO_ROOT / "services/api/migrations/versions/20261202_activity_counts.py"
+)
+PUBLICATION_PATH = REPO_ROOT / "services/zero/publication.json"
+
+
+def _load_migration():
+    """Load `20261202_activity_counts.py` as a module for offline op inspection."""
+    spec = importlib.util.spec_from_file_location(
+        "mig_20261202_activity_counts", MIGRATION_PATH
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.asyncio
+async def test_maintain_activity_counts_idle_runs_one_read_only() -> None:
+    """Idle ticks short-circuit on the single existence check without writing."""
+    session = MagicMock()
+    session.scalar = AsyncMock(return_value=None)
+    session.execute = AsyncMock()
+    now = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
+
+    changed = await maintain_activity_counts(session, now=now)
+
+    assert changed == 0
+    assert session.scalar.await_count == 1
+    assert session.execute.await_count == 0
+    stmt = session.scalar.await_args_list[0].args[0]
+    compiled = str(stmt.compile(dialect=postgresql.dialect()))
+    assert "activity_in_flight_deltas" in compiled
+    assert "activity_launch_buckets" in compiled
+    assert "bucket_at <" in compiled
+
+
+@pytest.mark.asyncio
+async def test_maintain_activity_counts_folds_deltas_and_prunes_past_30d() -> None:
+    """Dirty ticks fold deltas, purge <=0 count rows, and prune >30d launch buckets."""
+    session = MagicMock()
+    session.scalar = AsyncMock(side_effect=[1, 4])
+    session.execute = AsyncMock(
+        side_effect=[SimpleNamespace(rowcount=1), SimpleNamespace(rowcount=3)]
+    )
+    now = datetime(2026, 12, 2, 12, 0, 0, 123000, tzinfo=UTC)
+
+    changed = await maintain_activity_counts(session, now=now)
+
+    assert changed == 7
+    assert session.scalar.await_count == 2
+    fold_sql = str(session.scalar.await_args_list[1].args[0].text)
+    assert "DELETE FROM activity_in_flight_deltas" in fold_sql
+    assert "ON CONFLICT (source_table, source, name, status)" in fold_sql
+    assert "'audience:owner'" in fold_sql
+
+    assert session.execute.await_count == 2
+    zero_clean_stmt = session.execute.await_args_list[0].args[0]
+    assert "DELETE FROM activity_in_flight_counts" in str(
+        zero_clean_stmt.compile(dialect=postgresql.dialect())
+    )
+    assert "count <= " in str(zero_clean_stmt.compile(dialect=postgresql.dialect()))
+
+    delete_stmt = session.execute.await_args_list[1].args[0]
+    compiled = delete_stmt.compile(dialect=postgresql.dialect())
+    assert "DELETE FROM activity_launch_buckets" in str(compiled)
+    assert compiled.params["bucket_at_1"] == now - timedelta(days=ACTIVITY_WINDOW_DAYS)
+
+
+def test_migration_triggers_cover_activity_sources_and_downgrade_cleanly() -> None:
+    """Migration wires every activity source table, uses 1ms buckets, and downgrades."""
+    mig = _load_migration()
+    fake_op = MagicMock()
+
+    with patch.object(mig, "op", fake_op):
+        mig.upgrade()
+        mig.downgrade()
+
+    created_tables = [call.args[0] for call in fake_op.create_table.call_args_list]
+    assert created_tables == [
+        "activity_in_flight_counts",
+        "activity_in_flight_deltas",
+        "activity_launch_buckets",
+    ]
+    fake_op.create_index.assert_called_once_with(
+        "ix_activity_launch_buckets_bucket_at",
+        "activity_launch_buckets",
+        ["bucket_at"],
+    )
+
+    executed_sql = [call.args[0] for call in fake_op.execute.call_args_list]
+    trigger_tables = {table for table, _, _ in mig._TRIGGERS}
+    expected_tables = {"job_submissions"} | {
+        src.created.class_.__tablename__
+        for src in PLUGIN_USE_SOURCES  # type: ignore[union-attr]
+    }
+    assert trigger_tables == expected_tables
+    assert any("date_trunc('milliseconds'" in sql for sql in executed_sql)
+    assert any("'audience:owner'" in sql for sql in executed_sql)
+    for table, name, _ in mig._TRIGGERS:
+        assert f"DROP TRIGGER {name} ON {table}" in executed_sql
+
+    dropped_tables = [call.args[0] for call in fake_op.drop_table.call_args_list]
+    assert dropped_tables == list(reversed(created_tables))
+
+
+def test_zero_publication_publishes_all_activity_projection_columns() -> None:
+    """Every Activity projection column is listed in Zero publication.json."""
+    publication = json.loads(PUBLICATION_PATH.read_text(encoding="utf-8"))
+    by_table = {
+        entry["table"]: set(entry["columns"]) for entry in publication["tables"]
+    }
+    models = (ActivityInFlightCount, ActivityInFlightDelta, ActivityLaunchBucket)
+    for model in models:
+        table_name = model.__tablename__
+        assert table_name in by_table
+        model_cols = {col.name for col in model.__table__.columns}
+        assert model_cols <= by_table[table_name]

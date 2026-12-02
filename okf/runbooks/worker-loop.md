@@ -1612,7 +1612,7 @@ An event run reaches `PluginRunWorkflow` like a click's: `dispatch_start_plugin_
 
 ## Compute usage metering (2026-10-18)
 
-Every Batch and Cloud Run attempt is written to the compute usage books before its machine starts, and `_ack_terminal` closes the ones still open; a failed write is logged and never refuses the launch. Where `usage_close_enabled` is set, `remote-lane-reconcile`'s folded `usage_close` step (`close_usage_attempts`) closes the open attempts of jobs that finished without the ack (no-op when disabled or idle); the `ge-billing` Cloud Run job imports the bill and prices the books. The Task QA close runs inside the finish guard so its secret is always deleted (`compute-usage-metering.md`).
+Every Batch and Cloud Run attempt is written to the compute usage books before its machine starts, and `_ack_terminal` closes the ones still open; a failed write is logged and never refuses the launch. Where `usage_close_enabled` is set, `remote-lane-reconcile`'s folded `usage_close` step (`close_usage_attempts`) closes the open attempts of jobs that finished without the ack (no-op when disabled or idle), and `activity_counts` (`maintain_activity_counts`) atomically folds `activity_in_flight_deltas` and prunes 1 ms `activity_launch_buckets` past 30 days (one read, zero commits when idle); the `ge-billing` Cloud Run job imports the bill and prices the books. The Task QA close runs inside the finish guard so its secret is always deleted (`compute-usage-metering.md`).
 
 ## Prepared display queue (2026-10-18)
 
