@@ -8,7 +8,7 @@ from typing import Any, Protocol
 
 from exchange import Answer
 from fake_github_rounds import Rounds, association, page
-from graphql_cut import NoSuchField, cut, read
+from graphql_cut import NoSuchField, Pick, cut, read
 
 #: What the plugin's sign-in asks for and no more (`intake/github_sign_in.py` refuses a `workflow` grant).
 # Review (bot, 2026-11-14), not changed: not read from the plugin. A fake imports none of the code it
@@ -30,6 +30,29 @@ ROOT = {
     "user_url": "https://api.github.com/users/{user}",
 }
 REACTIONS = ("THUMBS_UP", "THUMBS_DOWN", "LAUGH", "HOORAY", "CONFUSED", "HEART", "ROCKET", "EYES")
+ROOT_FIELDS: dict[str, tuple[str, frozenset[str]]] = {
+    "query": ("Query", frozenset({"repository", "viewer"})),
+    "mutation": ("Mutation", frozenset({"createPullRequest", "resolveReviewThread"})),
+}
+
+
+def _root_fields(
+    picks: list[Pick],
+    root_type: str,
+    fragments: dict[str, tuple[str, list[Pick]]],
+    seen: set[str] | None = None,
+) -> list[str]:
+    """Top-level field names selected directly or via fragments matching `root_type`."""
+    fields: list[str] = []
+    visited = seen or set()
+    for kind, name, inner in picks:
+        if kind == "field":
+            fields.append(name)
+        elif kind == "on" and name == root_type:
+            fields.extend(_root_fields(inner, root_type, fragments, visited))
+        elif kind == "spread" and name in fragments and name not in visited and fragments[name][0] == root_type:
+            fields.extend(_root_fields(fragments[name][1], root_type, fragments, visited | {name}))
+    return fields
 
 
 class Git(Protocol):
@@ -101,18 +124,18 @@ class Gh:
         self._rounds = rounds
         #: Takes back what the running operation changed, for an answer that could not be given.
         self._undo: Callable[[], None] | None = None
-        # Review (bot, 2026-11-14), not changed: an operation is known by its name alone, not by `query` or
-        # `mutation` or by what it selects. A document with a recorded name is taken to be the recorded
-        # one; any other name is refused, a hand-written resolve included (`github-git-and-cli.md`).
-        self._operations = {
-            "RepositoryInfo": self._repository_info,
-            "PullRequestForBranch": self._for_branch,
-            "PullRequestByNumber": self._by_number,
-            "PullRequestCreate": self._create,
-            "Threads": self._by_number,
-            "Comments": self._by_number,
-            "Reviews": self._by_number,
-            "ResolveReviewThread": self._resolve,
+        # Each operation requires both its recorded operation type (`query` or `mutation`) and name.
+        self._operations: dict[
+            str, tuple[str, Callable[[Mapping[str, Any], Mapping[str, Any]], tuple[Any, dict[str, Any]]]]
+        ] = {
+            "RepositoryInfo": ("query", self._repository_info),
+            "PullRequestForBranch": ("query", self._for_branch),
+            "PullRequestByNumber": ("query", self._by_number),
+            "PullRequestCreate": ("mutation", self._create),
+            "Threads": ("query", self._by_number),
+            "Comments": ("query", self._by_number),
+            "Reviews": ("query", self._by_number),
+            "ResolveReviewThread": ("mutation", self._resolve),
         }
 
     def refresh(self) -> None:
@@ -150,13 +173,27 @@ class Gh:
         before, self._undo = set(self._pulls), None
         self.refresh()
         try:
-            name, top, fragments = read(query if isinstance(query, str) else "")
+            op_type, name, top, fragments = read(query if isinstance(query, str) else "")
             entry["operation"] = name
-            if name not in self._operations:
+            if op_type in ROOT_FIELDS:
+                root_type, _ = ROOT_FIELDS[op_type]
+                _, wrong_fields = ROOT_FIELDS["mutation" if op_type == "query" else "query"]
+                for field in _root_fields(top, root_type, fragments):
+                    if field in wrong_fields:
+                        entry["refused"] = "undefinedField"
+                        error = {
+                            "path": [f"{op_type} {name}".strip(), field],
+                            "extensions": {"code": "undefinedField", "typeName": root_type, "fieldName": field},
+                            "locations": [{"line": 1, "column": 1}],
+                            "message": f"Field '{field}' doesn't exist on type '{root_type}'",
+                        }
+                        return entry, Answer(200, {"errors": [error]})
+            if op_type not in ROOT_FIELDS or name not in self._operations or self._operations[name][0] != op_type:
                 raise Refused("NOT_FOUND", f"this fake has no operation named {name!r}")
             if not isinstance(variables, dict | None):
                 raise Refused("BAD_VARIABLE", "the variables must be an object")
-            data, said = self._operations[name](viewer, variables or {})
+            _, handler = self._operations[name]
+            data, said = handler(viewer, variables or {})
             answer = Answer(200, {"data": cut(data, top, fragments)})
             return entry | said, answer
         except IndexError:

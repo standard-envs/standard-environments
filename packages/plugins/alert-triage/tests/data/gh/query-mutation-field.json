@@ -1,0 +1,30 @@
+{
+ "recorded": "2026-12-02, gh api graphql against github.com; nonexistent repositoryId R_1, no variables",
+ "method": "POST",
+ "url": "https://api.github.com/graphql",
+ "status": 200,
+ "query": "query PullRequestCreate { createPullRequest(input: {repositoryId: \"R_1\", baseRefName: \"a\", headRefName: \"b\", title: \"t\"}) { clientMutationId } }",
+ "variables": {},
+ "answer": {
+  "errors": [
+   {
+    "path": [
+     "query PullRequestCreate",
+     "createPullRequest"
+    ],
+    "extensions": {
+     "code": "undefinedField",
+     "typeName": "Query",
+     "fieldName": "createPullRequest"
+    },
+    "locations": [
+     {
+      "line": 1,
+      "column": 27
+     }
+    ],
+    "message": "Field 'createPullRequest' doesn't exist on type 'Query'"
+   }
+  ]
+ }
+}

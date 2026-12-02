@@ -20,6 +20,7 @@ from step_world import step_module
 Call, Log = world_module("exchange").Call, world_module("exchange").Log
 GithubRest = world_module("fake_github_rest").GithubRest
 GithubGit = world_module("fake_github_git").GithubGit
+read_graphql = world_module("graphql_cut").read
 
 REPO = "davidbzyk/general-environments"
 OWNER = "gho_eval" + "1" * 28
@@ -877,3 +878,158 @@ def test_an_app_token_reads_a_round_only_on_the_repositories_it_was_minted_for(w
 
     assert (reviews(token), reviews(OWNER)) == (404, 200)
     assert world.logged()[-2]["call"] == "reviews" and world.logged()[-2]["repo"] == other
+
+
+class _StubGit:
+    """In-memory git stand-in for fast Gh unit tests without spawning git subprocesses."""
+
+    def refs(self, repo: str) -> dict[str, str]:
+        """Return main and a head branch ahead of it."""
+        return {"refs/heads/main": "a" * 40, f"refs/heads/{HEAD}": "b" * 40}
+
+    def holds(self, repo: str) -> bool:
+        """Say the target repository is served."""
+        return repo == REPO
+
+    def default_branch(self, repo: str) -> str:
+        """Return `main` as the opening branch."""
+        return "main"
+
+    def commits(self, repo: str, base: str, head: str) -> list[dict[str, str]]:
+        """Return one commit between main and the head branch."""
+        if base == "a" * 40 and head == "b" * 40:
+            return [
+                {
+                    "oid": "b" * 40,
+                    "headline": "Fix: stub",
+                    "body": "",
+                    "name": WRITER["name"],
+                    "email": WRITER["email"],
+                    "authored": "2026-12-02T00:00:00Z",
+                    "committed": "2026-12-02T00:00:00Z",
+                }
+            ]
+        return []
+
+
+def _fast_rest(tmp_path: Path) -> tuple[Any, Any]:
+    """Build a GithubRest backed by _StubGit so tests run in milliseconds."""
+    log = Log(tmp_path / "calls.jsonl")
+    fake = GithubRest(
+        log,
+        app_id="42",
+        public_key=PUBLIC,
+        installations={1: [REPO]},
+        users={OWNER: {"login": "davidbzyk", "id": 7, "name": "Owner"}},
+        clock=lambda: 1764652800.0,
+        git=_StubGit(),
+    )
+    return fake, log
+
+
+def test_graphql_read_keeps_operation_type_and_handles_anonymous_or_shorthand_queries() -> None:
+    """`read` returns the operation keyword alongside name, selection and fragments."""
+    assert read_graphql("query PullRequestCreate { createPullRequest { id } }")[0:2] == ("query", "PullRequestCreate")
+    assert read_graphql("mutation ResolveReviewThread($id: ID!) { resolveReviewThread { thread { id } } }")[0:2] == (
+        "mutation",
+        "ResolveReviewThread",
+    )
+    assert read_graphql("query { repository { id } }")[0:2] == ("query", "")
+    assert read_graphql("{ repository { id } }")[0:2] == ("query", "")
+    assert read_graphql("subscription Foo { bar }")[0:2] == ("subscription", "Foo")
+
+
+def test_a_mutation_field_under_query_is_refused_and_changes_nothing(tmp_path: Path) -> None:
+    """Sending a mutation under `query` returns GitHub's recorded `undefinedField` error and mutates nothing."""
+    fake, log = _fast_rest(tmp_path)
+    headers = {"authorization": f"token {OWNER}"}
+
+    def ask(query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        """Post one GraphQL request to the fast fake."""
+        body = json.dumps({"query": query, "variables": variables}).encode()
+        answer = fake.answer(Call("POST", "api.github.com", "/graphql", headers, body))
+        assert answer.status == 200
+        return answer.body
+
+    rec = recorded("query-mutation-field")
+    recorded_ans = ask(rec["query"], rec["variables"])
+    assert shape(recorded_ans) == shape(rec["answer"])
+    assert recorded_ans["errors"][0]["extensions"] == {
+        "code": "undefinedField",
+        "typeName": "Query",
+        "fieldName": "createPullRequest",
+    }
+    assert recorded_ans["errors"][0]["message"] == "Field 'createPullRequest' doesn't exist on type 'Query'"
+    assert "data" not in recorded_ans
+
+    repo_id = ask(recorded("repository-info")["query"], recorded("repository-info")["variables"])["data"]["repository"][
+        "id"
+    ]
+    create_call = recorded("create-pull-request")
+    create_vars = {"input": create_call["variables"]["input"] | {"repositoryId": repo_id, "baseRefName": "main"}}
+    as_query = ask(create_call["query"].replace("mutation ", "query ", 1), create_vars)
+    shorthand = ask("{ createPullRequest(input: $input) { pullRequest { id } } }", create_vars)
+    assert as_query["errors"][0]["extensions"]["code"] == "undefinedField"
+    assert shorthand["errors"][0]["extensions"]["code"] == "undefinedField"
+    assert (
+        ask(
+            recorded("view-pull-request-for-branch")["query"],
+            recorded("view-pull-request-for-branch")["variables"] | {"headRefName": HEAD},
+        )["data"]["repository"]["pullRequests"]["nodes"]
+        == []
+    )
+
+    fake.open_pull(REPO, 1864, head=HEAD, title="t", author="davidbzyk")
+    thread = fake.add_thread(REPO, 1864, author="gitar-bot", body="x", path="README.md", line=1)
+    resolve_call = recorded("review-resolve")
+    resolve_as_query = ask(resolve_call["query"].replace("mutation ", "query ", 1), {"threadId": thread})
+    anon_resolve = ask(
+        "query ($threadId: ID!) { resolveReviewThread(input: {threadId: $threadId}) { thread { id } } }",
+        {"threadId": thread},
+    )
+    assert resolve_as_query["errors"][0]["extensions"] == {
+        "code": "undefinedField",
+        "typeName": "Query",
+        "fieldName": "resolveReviewThread",
+    }
+    assert anon_resolve["errors"][0]["extensions"]["fieldName"] == "resolveReviewThread"
+    threads = ask(recorded("review-threads")["query"], recorded("review-threads")["variables"] | {"pr": 1864})["data"][
+        "repository"
+    ]["pullRequest"]["reviewThreads"]["nodes"]
+    assert [node["isResolved"] for node in threads] == [False]
+
+    entries = [json.loads(line) for line in log.path.read_text().splitlines()]
+    assert [e.get("refused") for e in entries[-3:-1]] == ["undefinedField", "undefinedField"]
+    assert entries[-1]["operation"] == "Threads"
+
+
+def test_a_query_field_under_mutation_or_mismatched_operation_type_is_refused(tmp_path: Path) -> None:
+    """Sending a query field under `mutation` or an unknown operation type returns an error."""
+    fake, _ = _fast_rest(tmp_path)
+    headers = {"authorization": f"token {OWNER}"}
+
+    def ask(query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        """Post one GraphQL request to the fast fake."""
+        body = json.dumps({"query": query, "variables": variables}).encode()
+        return fake.answer(Call("POST", "api.github.com", "/graphql", headers, body)).body
+
+    repo_call = recorded("repository-info")
+    as_mutation = ask(repo_call["query"].replace("query ", "mutation ", 1), repo_call["variables"])
+    assert as_mutation["errors"][0]["extensions"] == {
+        "code": "undefinedField",
+        "typeName": "Mutation",
+        "fieldName": "repository",
+    }
+    assert as_mutation["errors"][0]["message"] == "Field 'repository' doesn't exist on type 'Mutation'"
+    assert "data" not in as_mutation
+
+    inline_frag = ask("query { ... on Query { createPullRequest(input: {}) { pullRequest { id } } } }", {})
+    assert inline_frag["errors"][0]["extensions"]["fieldName"] == "createPullRequest"
+
+    wrong_name = ask(
+        'query PullRequestCreate { repository(owner: "davidbzyk", name: "general-environments") { id } }', {}
+    )
+    assert wrong_name["errors"][0]["type"] == "NOT_FOUND"
+
+    sub = ask("subscription PullRequestCreate { createPullRequest { pullRequest { id } } }", {})
+    assert sub["errors"]

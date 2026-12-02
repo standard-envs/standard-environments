@@ -18,10 +18,10 @@ class NoSuchField(KeyError):
     """The query selects a field the fake's data does not hold."""
 
 
-def read(query: str) -> tuple[str, list[Pick], dict[str, tuple[str, list[Pick]]]]:
-    """A document's operation name, its selection, and its named fragments as (type, selection)."""
+def read(query: str) -> tuple[str, str, list[Pick], dict[str, tuple[str, list[Pick]]]]:
+    """A document's operation type and name, its selection, and its named fragments as (type, selection)."""
     words = WORD.findall(query)
-    at, name, top, fragments = 0, "", [], {}
+    at, op_type, name, top, fragments = 0, "", "", [], {}
 
     def skip_arguments() -> None:
         """Step over a balanced `( ... )`."""
@@ -59,14 +59,22 @@ def read(query: str) -> tuple[str, list[Pick], dict[str, tuple[str, list[Pick]]]
             fragment, kind = words[at + 1], words[at + 3]
             at += 4
             fragments[fragment] = (kind, selection())
-        elif words[at] in ("query", "mutation"):
-            name = words[at + 1]
-            at += 2
+        elif words[at] in ("query", "mutation", "subscription"):
+            op_type = words[at]
+            if words[at + 1] in ("(", "{"):
+                name = ""
+                at += 1
+            else:
+                name = words[at + 1]
+                at += 2
             skip_arguments()
+            top = selection()
+        elif words[at] == "{" and not op_type:
+            op_type, name = "query", ""
             top = selection()
         else:
             at += 1
-    return name, top, fragments
+    return op_type, name, top, fragments
 
 
 def _merged(old: Any, new: Any) -> Any:
