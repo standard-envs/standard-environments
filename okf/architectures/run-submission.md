@@ -4308,6 +4308,9 @@ Version 5 (2026-11-30) asks for every row once more so each gains `trial_outcome
 migration adds the `trial_outcomes` ask (`ASK_TABLES`, seeded by the outcome's own `job_id`,
 with JIT off like every ask function), so a projection that changes an outcome rewrites its
 run's row.
+Version 8 asks again at worker start so completed receipt replays also show their measured
+cost in stored run rows on Docker, GKE and GCP Batch. REST uses the live calculation until
+the new shape is built. Zero receives the corrected rows as the worker commits them.
 Both this consumer and `run_group_summaries` run one loop,
 `serve_asks` in `services/ask_consumer.py`: start ask, drain, failure-only backoff, and an idle
 wait with no timer; only the summaries pass a gap after a pass that did work.

@@ -12,3 +12,10 @@
   status: pass
   method: "Check complete and partial replay coverage against the Runs read and its red-first review regression."
   details: "Complete measured coverage can replace a provisional amount or a historical zero in the read. An incomplete provisional amount stays in retained usage."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-02T19:22:37.740508Z"
+  kind: reread
+  status: pass
+  method: "Read worker startup, stored row digest and REST fallback against the projection-version regression."
+  details: "Version 8 uses the existing worker startup asks to rebuild previously stored run costs after receipt replay. REST falls back while the new shape builds and Zero receives updated rows after commit."
