@@ -35,7 +35,7 @@ function replica() {
         createdAt: n === 4 ? 2000 : 1000, startedAt: null, finishedAt: null,
       };
       const values = Object.keys(table.columns).map(/** Bind each explicitly populated published column. */ key => row[key]);
-      db.prepare(`INSERT INTO "${name}" VALUES (${values.map(/** Bind one value. */ () => '?').join(', ')})`).run(...values);
+      db.prepare(`INSERT INTO "${name}" VALUES (${values.map(/** Create a placeholder. */ () => '?').join(', ')})`).run(...values);
     }
   }
   return new QueryDelegate(silent, db, schema);
