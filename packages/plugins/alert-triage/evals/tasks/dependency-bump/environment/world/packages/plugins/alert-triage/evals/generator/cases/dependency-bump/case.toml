@@ -27,6 +27,8 @@ paths = [
 ]
 # PR 1439 wrote okf/research/aikido-undici-2026-11-03.md; the runbook names a research note
 # `aikido-<package or date>-<date>.md`, so the pattern takes either.
+# Review finding shown invalid: the actor picks the package or date part, so one pinned name fails a correct fix;
+# `*` stays in one folder, and the check reads names, not what a note says.
 notes = ["okf/research/aikido-*.md"]
 
 [world]

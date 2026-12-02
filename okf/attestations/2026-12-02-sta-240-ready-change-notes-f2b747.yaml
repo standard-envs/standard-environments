@@ -26,3 +26,10 @@
   status: pass
   method: "Reread the note's [fix] notes sentence and the verifier sentence on okf files against _is_note, ready_change_is_the_fix and the notes shape check in test_eval_world.py after review round 3: a note must be under okf/, in the rubric and in the case check; did not re-read the note's other sections."
   details: "A case's [fix] notes entry naming a path outside okf/ was counted as a note by the rubric; it now is not, and the case-shape test refuses such an entry."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-240-ready-change-notes"
+  at: "2026-12-02T09:31:29.586638Z"
+  kind: reread
+  status: pass
+  method: "Reread the note's verifier sentence on okf files against _added, _is_note and ready_change_is_the_fix after review round 4: an attestation passes only when the patch creates it; did not re-read the note's other sections."
+  details: "The verifier now lets an okf/attestations/*.yaml file pass only when the patch shows it as a new file, so an edit to an older stamp misses; the note said the changed-file list could not tell them apart."

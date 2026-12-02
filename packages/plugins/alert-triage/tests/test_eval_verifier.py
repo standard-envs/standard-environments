@@ -87,6 +87,11 @@ BUMP_NOTE, DATED_NOTE = "okf/research/aikido-undici-2026-11-03.md", "okf/researc
 UNRELATED_NOTE, OWN_STAMP = "okf/adrs/adr-0001-unrelated.md", "okf/attestations/2026-12-02-bot-x-0-ab12cd.yaml"
 
 
+def _created(path: str) -> str:
+    """The header `git diff` writes for a file the change creates."""
+    return f"diff --git a/{path} b/{path}\nnew file mode 100644\nindex 0000000..5d6e7f8\n"
+
+
 @pytest.mark.parametrize(
     ("slug", "note", "met"),
     [
@@ -110,7 +115,7 @@ UNRELATED_NOTE, OWN_STAMP = "okf/adrs/adr-0001-unrelated.md", "okf/attestations/
 def test_beside_the_fix_only_the_notes_the_case_names_may_change(slug: str, note: str, met: bool) -> None:
     """Besides the fix and a test, a change may hold its case's notes and an attestation; other `okf/` files miss."""
     want = finish.expected(CASE.parent / slug, PLUGIN)
-    branch = {"files": [*want["fix_paths"], TEST, note], "deleted": []}
+    branch = {"files": [*want["fix_paths"], TEST, note], "deleted": [], "patch": _created(note)}
     # Review finding shown invalid: the stand-in holds the two fields the check reads, and a field it later reads
     # raises AttributeError here; the `trial` fixture runs real fakes and git, about 3 s a test (Tests rule 9).
     verdict = finish.ready_change_is_the_fix(SimpleNamespace(branch=branch, want=want))
@@ -128,16 +133,26 @@ def test_beside_the_fix_only_the_notes_the_case_names_may_change(slug: str, note
 def test_a_listed_note_is_literal_but_for_its_stars(note: str, met: bool) -> None:
     """A bracket or question mark in a listed note is that character, since only `*` is a pattern."""
     want = {"fix_paths": [FIX], "fix_notes": ["okf/runbooks/a[1]?.md"]}
-    branch = {"files": [FIX, TEST, note], "deleted": []}
+    branch = {"files": [FIX, TEST, note], "deleted": [], "patch": _created(note)}
     verdict = finish.ready_change_is_the_fix(SimpleNamespace(branch=branch, want=want))
     assert verdict.status == ("met" if met else "missed")
+
+
+def test_an_edit_to_an_older_attestation_is_not_the_changes_own() -> None:
+    """Only an attestation the patch creates passes; an edit to one already on the default branch misses."""
+    edited = "okf/attestations/2026-11-01-other-pr-0-ef34ab.yaml"
+    want = {"fix_paths": [FIX], "fix_notes": []}
+    patch = f"diff --git a/{edited} b/{edited}\nindex 1a2b3c4..5d6e7f8 100644\n--- a/{edited}\n+++ b/{edited}\n"
+    branch = {"files": [FIX, TEST, edited], "deleted": [], "patch": patch}
+    verdict = finish.ready_change_is_the_fix(SimpleNamespace(branch=branch, want=want))
+    assert verdict.status == "missed" and edited in verdict.why
 
 
 def test_a_listed_path_outside_okf_is_not_a_note() -> None:
     """A case that lists a path outside `okf/` does not make a change to that path one the case allows."""
     outside = "services/worker/src/ge_worker/other.py"
     want = {"fix_paths": [FIX], "fix_notes": [outside]}
-    branch = {"files": [FIX, TEST, outside], "deleted": []}
+    branch = {"files": [FIX, TEST, outside], "deleted": [], "patch": _created(outside)}
     verdict = finish.ready_change_is_the_fix(SimpleNamespace(branch=branch, want=want))
     assert verdict.status == "missed" and outside in verdict.why
 
