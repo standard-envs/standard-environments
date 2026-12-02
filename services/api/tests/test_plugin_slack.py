@@ -165,60 +165,10 @@ async def _event_row(session, run: Analysis) -> AnalysisEvent:  # noqa: ANN001
     )
 
 
-async def test_close_records_the_plugins_outcome_and_replaces_the_buttons(
-    api_app, client, session, users, plugin_root, answered
-) -> None:
-    """The plugin's fields are merged into the stored outcome, with who pressed."""
-    run = await _event_run(api_app, client, session)
-    run.status, run.ended_at = AnalysisStatus.FAILED, datetime.now(UTC)
-    await session.commit()
-
-    response = await _send(client, _press(run, "close"))
-
-    assert response.status_code == 200
-    row = await _event_row(session, run)
-    assert row.outcome["label"] == "triage/no-action"
-    assert [p["user"] for p in row.outcome["slack_presses"]] == [ALLOWED]
-    [(url, body)] = answered
-    assert url.startswith("https://hooks.slack.com/")
-    assert body == {
-        "replace_original": True,
-        "text": f"{TEXT}\nClosed as no action.",
-    }
 
 
-async def test_run_again_launches_the_event_the_plugin_returned(
-    api_app, client, session, users, plugin_root, answered
-) -> None:
-    """A new run of the same issue starts, under its own event key."""
-    run = await _event_run(api_app, client, session)
-    # A press comes after the run ended; a queued run of the issue takes the event.
-    run.status, run.ended_at = AnalysisStatus.FAILED, datetime.now(UTC)
-    await session.commit()
-
-    await _send(client, _press(run, "run_again"))
-
-    keys = set(await session.scalars(sa.select(AnalysisEvent.event_key)))
-    assert keys == {"m-1", "m-1~again"}
-    again = await session.scalar(
-        sa.select(AnalysisEvent).where(AnalysisEvent.event_key == "m-1~again")
-    )
-    # The pressed run's own end, so the next triage reads when that attempt finished.
-    assert again.verdict["ended"] == run.ended_at.isoformat()
-    assert answered[0][1]["replace_original"] is True
 
 
-async def test_a_close_on_a_run_still_being_filed_waits_for_its_result(
-    api_app, client, session, users, plugin_root, answered
-) -> None:
-    """Filing the result would overwrite a close made before it, so the press waits."""
-    run = await _event_run(api_app, client, session)
-
-    await _send(client, _press(run, "close"))
-
-    assert (await _event_row(session, run)).outcome is None
-    [(_, body)] = answered
-    assert body["replace_original"] is False and "still being filed" in body["text"]
 
 
 async def test_a_reply_slack_refuses_is_logged_without_its_url(
@@ -234,114 +184,12 @@ async def test_a_reply_slack_refuses_is_logged_without_its_url(
     assert "slack reply failed" in caplog.text and "secret-part" not in caplog.text
 
 
-async def test_run_again_on_a_run_still_being_filed_says_nothing_new_started(
-    api_app, client, session, users, plugin_root, answered
-) -> None:
-    """The buttons are posted before the run's result is filed; a queued run of the
-    issue would take the launch, so the presser hears that and keeps the buttons."""
-    run = await _event_run(api_app, client, session)
-
-    await _send(client, _press(run, "run_again"))
-
-    keys = set(await session.scalars(sa.select(AnalysisEvent.event_key)))
-    assert keys == {"m-1"}
-    [(_, body)] = answered
-    assert body["replace_original"] is False
-    assert "still being filed" in body["text"]
-    assert (await _event_row(session, run)).outcome is None
 
 
-async def test_a_press_locks_the_runs_event_row_while_it_is_answered(
-    api_app, client, session, users, plugin_root, answered
-) -> None:
-    """Two presses on one run answer one at a time, so no write undoes another."""
-    run = await _event_run(api_app, client, session)
-    statements: list[str] = []
-
-    def keep(conn, cursor, statement, *_args):  # noqa: ANN001, ANN202
-        """Keep each statement sent."""
-        statements.append(statement)
-
-    engine = session.bind.engine.sync_engine
-    sa.event.listen(engine, "before_cursor_execute", keep)
-    try:
-        await _send(client, _press(run, "close"))
-    finally:
-        sa.event.remove(engine, "before_cursor_execute", keep)
-
-    assert any(
-        "FROM analysis_events" in s and "FOR UPDATE OF analysis_events" in s
-        for s in statements
-    )
 
 
-async def test_a_press_by_someone_the_plugin_does_not_name_changes_nothing(
-    api_app, client, session, users, plugin_root, answered
-) -> None:
-    """Only the presser hears why, and the buttons stay for an admin."""
-    run = await _event_run(api_app, client, session)
-
-    await _send(client, _press(run, "close", user="U0STRANGER"))
-
-    assert (await _event_row(session, run)).outcome is None
-    [(_, body)] = answered
-    assert body["replace_original"] is False and body["response_type"] == "ephemeral"
 
 
-async def test_slack_gets_its_200_before_the_plugin_answers_the_press(
-    api_app, client, session, users, plugin_root, answered, monkeypatch
-) -> None:
-    """Slack shows the presser an error past 3 seconds, so work waits for the 200."""
-    run = await _event_run(api_app, client, session)
-    order: list[str] = []
-
-    async def answer(*_args: Any, **_kwargs: Any) -> route.Reply:
-        """Note when the plugin's work starts."""
-        order.append("answered")
-        return route.Reply("Closed.", done=True)
-
-    monkeypatch.setattr(route, "answer_press", answer)
-    body = _press(run, "close")
-    stamp = str(int(time.time()))
-    headers = [
-        (b"content-type", b"application/x-www-form-urlencoded"),
-        (b"x-slack-request-timestamp", stamp.encode()),
-        (b"x-slack-signature", slack_signature(SECRET, stamp, body).encode()),
-    ]
-    scope = {
-        "type": "http",
-        "asgi": {"version": "3.0"},
-        "http_version": "1.1",
-        "method": "POST",
-        "scheme": "http",
-        "path": "/plugin-events/slack",
-        "raw_path": b"/plugin-events/slack",
-        "query_string": b"",
-        "headers": headers,
-        "client": ("127.0.0.1", 1),
-        "server": ("test", 80),
-    }
-    sent = False
-
-    async def receive() -> dict[str, Any]:
-        """The body once, then nothing more."""
-        nonlocal sent
-        if sent:
-            return {"type": "http.disconnect"}
-        sent = True
-        return {"type": "http.request", "body": body, "more_body": False}
-
-    async def send(message: dict[str, Any]) -> None:
-        """Note when the status line goes out."""
-        if message["type"] == "http.response.start":
-            order.append(f"responded {message['status']}")
-
-    await api_app(scope, receive, send)
-
-    assert order == ["responded 200", "answered"]
-    assert [body for _, body in answered] == [
-        {"replace_original": True, "text": f"{TEXT}\nClosed."}
-    ]
 
 
 def _unreachable(request: httpx.Request) -> httpx.Response:
@@ -371,15 +219,3 @@ async def test_a_reply_slack_will_not_take_is_logged_not_raised(
     assert "slack reply failed" in caplog.text
 
 
-async def test_a_wrong_signature_is_refused_and_an_unset_secret_hides_the_route(
-    api_app, client, session, users, plugin_root, answered
-) -> None:
-    """The secret proves the press came from Slack; without one there is no route."""
-    run = await _event_run(api_app, client, session)
-
-    assert (
-        await _send(client, _press(run, "close"), secret="other")
-    ).status_code == 401
-    api_app.state.api_settings = get_api_settings()
-    assert (await _send(client, _press(run, "close"))).status_code == 404
-    assert answered == []

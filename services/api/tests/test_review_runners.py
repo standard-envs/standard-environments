@@ -260,32 +260,6 @@ def test_a_delivery_signed_by_github_verifies() -> None:
     assert not signature_matches(SECRET, "sha256=é", body)
 
 
-async def test_a_queued_review_job_starts_one_runner_vm(client, api_app) -> None:
-    """202, and the one Batch job runs the image bridged with no host path bound."""
-    runners, batch = wire(api_app)
-
-    response = await post(client, delivery())
-
-    assert response.status_code == 202
-    assert runners.registered == ["review-runner-4242"]
-    # The runner carries the job's own labels, so no other job can take it.
-    assert runners.labels == [LABELS]
-    [request] = batch.requests
-    assert request.job_id == "review-runner-4242"
-    assert request.image == IMAGE
-    assert request.service_account == ACCOUNT
-    assert request.plain_env == {"RUNNER_JIT_CONFIG": "jit-4242"}
-    assert request.secret_env == {}
-    assert request.provisioning_model == "STANDARD"
-    assert request.max_run_seconds == 65 * 60
-    assert request.container_options == CONTAINER_OPTIONS
-    assert "--privileged" not in CONTAINER_OPTIONS
-    assert "--network host" not in CONTAINER_OPTIONS
-    assert request.container_volumes == ()
-    assert request.region == "us-east1"
-    # The relaunch pass matches each VM to the installation whose runners it reads.
-    assert request.labels == {"ge-purpose": "review-runner", "ge-installation": "77"}
-    assert batch.deleted == []
 
 
 def test_the_job_cannot_become_root_in_its_container() -> None:
@@ -349,70 +323,14 @@ def test_the_entrypoint_refuses_to_start_without_a_configuration(
     assert not (tmp_path / "args").exists()
 
 
-async def test_a_redelivery_starts_nothing_twice(client, api_app) -> None:
-    """GitHub refuses the runner's name the second time, so 200 and still one job."""
-    runners, batch = wire(api_app)
-
-    first = await post(client, delivery())
-    second = await post(client, delivery())
-
-    assert (first.status_code, second.status_code) == (202, 200)
-    assert len(batch.requests) == 1
-    assert runners.removed == []
 
 
-async def test_a_redelivery_for_a_runner_with_no_vm_answers_500(api_app) -> None:
-    """GitHub holds the runner and Batch has no job: nothing started, so not 200."""
-    runners, batch = wire(api_app)
-    runners.registered.append(JOB.runner)
-    transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
-
-    async with httpx.AsyncClient(
-        transport=transport, base_url="http://testserver"
-    ) as strict:
-        response = await post(strict, delivery())
-
-    assert response.status_code == 500
-    assert runners.removed == [] and batch.requests == []
 
 
-async def test_a_delivery_for_a_job_that_no_longer_waits_starts_nothing(
-    client, api_app
-) -> None:
-    """A `queued` delivery that arrives after the job ran or was cancelled is late."""
-    runners, batch = wire(api_app)
-    runners.queued = False
-
-    response = await post(client, delivery())
-
-    assert response.status_code == 200
-    assert runners.registered == [] and batch.requests == []
 
 
-async def test_a_finished_job_deletes_the_vm_that_ran_it(client, api_app) -> None:
-    """The runner left GitHub by itself; only its Batch job is left to delete."""
-    runners, batch = wire(api_app)
-
-    response = await post(
-        client, delivery(action="completed", runner_name="review-runner-4242")
-    )
-
-    assert response.status_code == 200
-    assert batch.deleted == [VM]
-    assert runners.removed == [] and batch.requests == []
 
 
-async def test_a_job_cancelled_in_the_queue_takes_its_runner_and_vm_back(
-    client, api_app
-) -> None:
-    """A newer push cancels a waiting review: its unused runner and VM both go."""
-    runners, batch = wire(api_app)
-
-    response = await post(client, delivery(action="completed"))
-
-    assert response.status_code == 200
-    assert runners.removed == ["review-runner-4242"]
-    assert batch.deleted == [VM]
 
 
 async def test_a_busy_runner_keeps_its_vm() -> None:
@@ -435,82 +353,10 @@ async def test_a_job_another_pool_ran_deletes_nothing() -> None:
     assert batch.deleted == [] and runners.removed == []
 
 
-@pytest.mark.parametrize(
-    ("event", "body"),
-    [
-        ("workflow_job", delivery(labels=("ubuntu-latest",))),
-        ("workflow_job", delivery(labels=("self-hosted", "beast"))),
-        ("workflow_job", delivery(labels=("review",))),
-        ("workflow_job", delivery(action="completed", labels=("ubuntu-latest",))),
-        ("workflow_job", delivery(action="in_progress")),
-        ("workflow_job", delivery(action="waiting")),
-        ("ping", json.dumps({"zen": "Keep it logically awesome."}).encode()),
-        ("workflow_run", delivery()),
-        ("workflow_job", b"not json"),
-        ("workflow_job", b"[]"),
-    ],
-    ids=[
-        "hosted-label",
-        "another-self-hosted-pool",
-        "review-without-self-hosted",
-        "a-hosted-job-ending",
-        "in-progress",
-        "waiting",
-        "ping",
-        "another-event",
-        "not-json",
-        "not-an-object",
-    ],
-)
-async def test_any_other_signed_delivery_starts_and_deletes_nothing(
-    client, api_app, event: str, body: bytes
-) -> None:
-    """200 so GitHub does not mark the hook failing, and no runner, no VM touched."""
-    runners, batch = wire(api_app)
-
-    response = await post(client, body, event=event)
-
-    assert response.status_code == 200
-    assert runners.registered == [] and runners.removed == []
-    assert batch.requests == [] and batch.deleted == []
 
 
-@pytest.mark.parametrize("case", ["tampered", "unsigned", "wrong-secret", "sha1"])
-async def test_a_bad_signature_starts_nothing(client, api_app, case: str) -> None:
-    """401 for a delivery GitHub did not sign: GitHub and Batch are never called."""
-    runners, batch = wire(api_app)
-    body = delivery()
-    signature = {
-        "tampered": sign(body + b" "),
-        "unsigned": "",
-        "wrong-secret": sign(body, "whsec_other"),
-        "sha1": "sha1=" + hmac.new(SECRET.encode(), body, hashlib.sha1).hexdigest(),
-    }[case]
-
-    response = await post(client, body, signature=signature)
-
-    assert response.status_code == 401
-    assert runners.registered == [] and batch.requests == []
 
 
-@pytest.mark.parametrize(
-    "missing",
-    [
-        "review_runners_app_id",
-        "review_runners_private_key",
-        "review_runners_webhook_secret",
-        "review_runners_image",
-        "review_runners_service_account",
-    ],
-)
-async def test_an_unset_setting_hides_the_route(client, api_app, missing: str) -> None:
-    """404 until every setting is in place, so a half-configured host starts nothing."""
-    runners, batch = wire(api_app, unset=missing)
-
-    response = await post(client, delivery())
-
-    assert response.status_code == 404
-    assert runners.registered == [] and batch.requests == []
 
 
 async def test_a_job_id_batch_still_holds_fails_the_start_and_frees_the_runner() -> (

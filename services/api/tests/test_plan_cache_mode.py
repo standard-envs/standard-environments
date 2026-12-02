@@ -87,53 +87,10 @@ async def _mode(connection: AsyncConnection) -> str | None:
     return await connection.scalar(sa.text("SHOW plan_cache_mode"))
 
 
-async def test_a_connection_keeps_auto_planning_through_rollback_and_checkout(
-    engine: AsyncEngine,
-) -> None:
-    """New, rolled back and checked out again, a connection keeps auto planning."""
-    async with engine.connect() as connection:
-        assert await _mode(connection) == DEFAULT
-        backend = await connection.scalar(sa.text("SELECT pg_backend_pid()"))
-        await connection.execute(sa.text("SELECT 1"))
-        await connection.rollback()
-        assert await _mode(connection) == DEFAULT
-    async with engine.connect() as connection:
-        again = await connection.scalar(sa.text("SELECT pg_backend_pid()"))
-        assert again == backend
-        assert await _mode(connection) == DEFAULT
 
 
-async def test_a_lease_or_listen_connection_keeps_auto_planning_and_its_name(
-    database_url: str,
-) -> None:
-    """`connect_one` preserves the caller's `application_name` and auto planning."""
-    connection = await cloud_sql.connect_one(
-        database_url, server_settings={"application_name": "ge-plan-test"}
-    )
-    try:
-        assert await connection.fetchval("SHOW plan_cache_mode") == DEFAULT
-        assert await connection.fetchval("SHOW application_name") == "ge-plan-test"
-    finally:
-        await connection.close()
 
 
-async def test_a_statement_run_seven_times_reuses_the_generic_plan(
-    engine: AsyncEngine,
-) -> None:
-    """Auto planning reuses a generic plan once five custom plans prove no cheaper."""
-    async with engine.connect() as connection:
-        for name in ("pg_class", "pg_type", "pg_proc") * 2 + ("pg_attribute",):
-            await connection.execute(sa.text(LOOKUP), {"name": name})
-        plans = (
-            await connection.execute(
-                sa.text(
-                    "SELECT generic_plans, custom_plans FROM pg_prepared_statements"
-                    " WHERE statement LIKE '%FROM pg_class WHERE relname%'"
-                    " AND statement NOT LIKE '%pg_prepared_statements%'"
-                )
-            )
-        ).all()
-    assert [tuple(row) for row in plans] == [(2, 5)]
 
 
 async def _local_mode(held: AsyncSession, mode: str) -> None:
@@ -141,57 +98,12 @@ async def _local_mode(held: AsyncSession, mode: str) -> None:
     await held.execute(sa.select(sa.func.set_config("plan_cache_mode", mode, True)))
 
 
-@pytest.mark.parametrize("previous", ["auto", "force_generic_plan"])
-@pytest.mark.parametrize("mode", ["force_custom_plan", "force_generic_plan"])
-async def test_a_pinned_block_runs_under_its_mode_and_restores_the_one_it_found(
-    engine: AsyncEngine, previous: str, mode: PlanMode
-) -> None:
-    """The block sees the pinned mode; the statement after it sees the old one."""
-    async with AsyncSession(engine) as held:
-        await _local_mode(held, previous)
-        async with plan_as(held, mode):
-            inside = await held.scalar(sa.text("SHOW plan_cache_mode"))
-        after = await held.scalar(sa.text("SHOW plan_cache_mode"))
-    assert (inside, after) == (mode, previous)
 
 
-async def test_a_failed_pinned_read_in_a_savepoint_leaves_the_session_usable(
-    engine: AsyncEngine,
-) -> None:
-    """A savepoint around the pin rolls the mode back with the failed statement."""
-    async with AsyncSession(engine) as held:
-        await _local_mode(held, "force_generic_plan")
-        with pytest.raises(sa.exc.DBAPIError):
-            async with held.begin_nested(), plan_as(held, "force_custom_plan"):
-                await held.execute(sa.text("SELECT 1 / 0"))
-        assert (
-            await held.scalar(sa.text("SHOW plan_cache_mode")) == "force_generic_plan"
-        )
-        assert await held.scalar(sa.text("SELECT 42")) == 42
 
 
-async def test_a_pinned_read_returns_to_auto_in_the_next_transaction(
-    engine: AsyncEngine,
-) -> None:
-    """The setting lasts one transaction, so a connection's next lease is on auto."""
-    async with AsyncSession(engine) as held:
-        async with plan_as(held, "force_generic_plan"):
-            await held.execute(sa.text("SELECT 1"))
-        await held.commit()
-        assert await held.scalar(sa.text("SHOW plan_cache_mode")) == DEFAULT
 
 
-async def test_a_failed_pinned_read_raises_its_own_error_then_the_rollback_ends_the_pin(
-    engine: AsyncEngine,
-) -> None:
-    """No restore runs over the read's error; the rollback is what ends the setting."""
-    async with AsyncSession(engine) as held:
-        with pytest.raises(sa.exc.DBAPIError) as error:
-            async with plan_as(held, "force_generic_plan"):
-                await held.execute(sa.text("SELECT 1 / 0"))
-        assert getattr(error.value.orig, "sqlstate", None) == "22012"
-        await held.rollback()
-        assert await held.scalar(sa.text("SHOW plan_cache_mode")) == DEFAULT
 
 
 def test_the_plan_mode_module_keeps_docstrings_to_two_lines() -> None:

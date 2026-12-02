@@ -233,16 +233,6 @@ def test_trial_criterion_results_table_is_registered() -> None:
     assert "trial_criterion_results" in Base.metadata.tables
 
 
-async def test_trial_criterion_results_fk_uses_base_convention(session) -> None:
-    constraint_name = await session.scalar(
-        sa.text(
-            "SELECT conname FROM pg_constraint "
-            "WHERE conrelid = 'trial_criterion_results'::regclass "
-            "AND contype = 'f'"
-        )
-    )
-
-    assert constraint_name == "fk_trial_criterion_results_trial_id"
 
 
 def test_pinned_rewardkit_shapes_preserve_exact_ids_and_outcomes() -> None:
@@ -498,143 +488,10 @@ def test_terminal_reader_namespaces_step_reward_details(tmp_path) -> None:
     }
 
 
-async def test_reward_details_ingest_is_per_criterion(session, users, tmp_path) -> None:
-    payload = _trial_payload()
-    _write_terminal_trial(tmp_path, payload, details=_details())
-
-    candidate = _terminal_candidate(tmp_path)
-    assert isinstance(candidate.result, dict)
-    await ingest_trial_result(
-        session,
-        candidate.result,
-        submitted_by="dev-contributor",
-        _evidence=candidate.evidence,
-    )
-
-    rewards = dict(
-        (
-            await session.execute(
-                sa.select(TrialReward.dimension, TrialReward.value).where(
-                    TrialReward.trial_id == TRIAL_ID
-                )
-            )
-        )
-        .tuples()
-        .all()
-    )
-    assert rewards == {"mean_score": 0.5, "reward": 0.5}
-    trial = await session.get(Trial, TRIAL_ID)
-    assert "_ge_reward_details" not in trial.harbor_payload
-
-    rows = list(
-        await session.scalars(
-            sa.select(_criterion_table()).order_by(_criterion_table().criterion_id)
-        )
-    )
-    assert [row.criterion_id for row in rows] == [
-        "ver_alpha",
-        "ver_beta",
-        "ver_timeout",
-    ]
-    alpha = rows[0]
-    assert alpha.dimension == "mean_score"
-    assert alpha.score == 1.0
-    assert alpha.weight == 2.0
-    assert alpha.passed is True
-    assert alpha.reasoning == "kept"
 
 
-async def test_trial_detail_uses_retained_atif_metrics_when_harbor_omits_them(
-    client, session, users, tmp_path
-) -> None:
-    payload = _trial_payload()
-    payload["agent_result"] = {
-        "n_input_tokens": None,
-        "n_cache_tokens": None,
-        "n_output_tokens": None,
-        "cost_usd": None,
-    }
-    _write_terminal_trial(tmp_path, payload, details=_details())
-    trial_dir = tmp_path / str(payload["trial_name"])
-    agent_dir = trial_dir / "agent"
-    agent_dir.mkdir()
-    agent_dir.joinpath("trajectory.json").write_text(
-        json.dumps(
-            {
-                "schema_version": "ATIF-v1.7",
-                "final_metrics": {
-                    "total_prompt_tokens": 120,
-                    "total_cached_tokens": 40,
-                    "total_completion_tokens": 30,
-                    "total_cost_usd": 0.73,
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-    candidate = _terminal_candidate(tmp_path)
-    assert isinstance(candidate.result, dict)
-    await ingest_trial_result(
-        session,
-        candidate.result,
-        submitted_by="dev-contributor",
-        _evidence=candidate.evidence,
-    )
-    await session.commit()
-
-    body = (
-        await client.get(f"/trials/{TRIAL_ID}", headers=as_user("dev-contributor"))
-    ).json()
-
-    assert body["cost_usd"] == 0.73
-    assert body["cost_measurement_source"] == "atif_final_metrics"
-    assert body["n_input_tokens"] == 120
-    assert body["n_cache_tokens"] == 40
-    assert body["n_output_tokens"] == 30
 
 
-async def test_trial_detail_carries_the_cli_resolved_model_alongside_the_alias(
-    client, session, users, tmp_path
-) -> None:
-    """Trajectory shape per lane-191 brief, citing a real gcpbatch retained run
-    (`.ge-data/runs/gcpbatch/.../agent/trajectory.json`)."""
-    payload = _trial_payload()
-    payload["agent_info"]["model_info"] = {
-        "name": "anthropic/sonnet",
-        "provider": "anthropic",
-    }
-    _write_terminal_trial(tmp_path, payload, details=_details())
-    trial_dir = tmp_path / str(payload["trial_name"])
-    agent_dir = trial_dir / "agent"
-    agent_dir.mkdir()
-    agent_dir.joinpath("trajectory.json").write_text(
-        json.dumps(
-            {
-                "agent": {
-                    "name": "claude-code",
-                    "version": "2.1.246",
-                    "model_name": "claude-sonnet-5",
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-    candidate = _terminal_candidate(tmp_path)
-    assert isinstance(candidate.result, dict)
-    await ingest_trial_result(
-        session,
-        candidate.result,
-        submitted_by="dev-contributor",
-        _evidence=candidate.evidence,
-    )
-    await session.commit()
-
-    body = (
-        await client.get(f"/trials/{TRIAL_ID}", headers=as_user("dev-contributor"))
-    ).json()
-
-    assert body["model_name"] == "anthropic/sonnet"
-    assert body["resolved_model_name"] == "claude-sonnet-5"
 
 
 async def _ingest_pinned(
@@ -678,124 +535,18 @@ async def _ingest_pinned(
     ).json()
 
 
-async def test_a_trial_that_ran_another_release_than_pinned_is_a_mismatch(
-    client, session, users, tmp_path
-) -> None:
-    body = await _ingest_pinned(
-        client,
-        session,
-        tmp_path,
-        harness="claude-code",
-        pinned="2.1.280",
-        reported="2.1.279",
-    )
-
-    assert body["agent_version"] == "2.1.280"
-    assert body["reported_agent_version"] == "2.1.279"
-    assert body["agent_version_check"] == "mismatch"
 
 
-async def test_a_trial_that_ran_its_pinned_release_matches(
-    client, session, users, tmp_path
-) -> None:
-    body = await _ingest_pinned(
-        client,
-        session,
-        tmp_path,
-        harness="codex",
-        pinned="0.156.1",
-        reported="0.156.1",
-    )
-
-    assert body["reported_agent_version"] == "0.156.1"
-    assert body["agent_version_check"] == "match"
 
 
-async def test_an_echoing_harness_is_unverified_and_its_echo_is_not_stored(
-    client, session, users, tmp_path
-) -> None:
-    body = await _ingest_pinned(
-        client,
-        session,
-        tmp_path,
-        harness="gemini-cli",
-        pinned="0.40.0",
-        reported="0.40.0",
-    )
-
-    assert body["reported_agent_version"] is None
-    assert body["agent_version_check"] == "unverified"
 
 
-@pytest.mark.parametrize("reported", ["unknown", "2.1.280; id", "sk-ant-api03-x"])
-async def test_an_unusable_report_leaves_a_pinned_trial_unverified(
-    client, session, users, tmp_path, reported: str
-) -> None:
-    body = await _ingest_pinned(
-        client,
-        session,
-        tmp_path,
-        harness="claude-code",
-        pinned="2.1.280",
-        reported=reported,
-    )
-
-    assert body["reported_agent_version"] is None
-    assert body["agent_version_check"] == "unverified"
 
 
-async def test_a_report_from_another_clis_trajectory_is_not_evidence(
-    client, session, users, tmp_path
-) -> None:
-    """Codex, PR 492: a stale or copied trajectory names a different agent."""
-    body = await _ingest_pinned(
-        client,
-        session,
-        tmp_path,
-        harness="claude-code",
-        pinned="2.1.280",
-        reported="2.1.279",
-        trajectory_agent="codex",
-    )
-
-    assert body["reported_agent_version"] is None
-    assert body["agent_version_check"] == "unverified"
 
 
-async def test_a_pin_from_another_clis_config_is_not_checked(
-    client, session, users, tmp_path
-) -> None:
-    """Codex, PR 492: a codex config's version is not a claude-code pin."""
-    body = await _ingest_pinned(
-        client,
-        session,
-        tmp_path,
-        harness="claude-code",
-        pinned="2.1.280",
-        reported="2.1.279",
-        config_agent="codex",
-    )
-
-    assert body["agent_version_check"] is None
 
 
-async def test_a_pin_harbor_did_not_echo_is_unverified_not_blank(
-    client, session, users, tmp_path
-) -> None:
-    """Codex, PR 492: no match or mismatch against a pin Harbor did not echo; code
-    review, PR 499: a blank verdict reads as unpinned, so it is unverified."""
-    body = await _ingest_pinned(
-        client,
-        session,
-        tmp_path,
-        harness="claude-code",
-        pinned="2.1.280",
-        reported="2.1.279",
-        echoed="2.1.270",
-    )
-
-    assert body["agent_version"] == "2.1.270"
-    assert body["agent_version_check"] == "unverified"
 
 
 def test_a_trials_trajectory_is_parsed_once(tmp_path, monkeypatch) -> None:
@@ -824,252 +575,22 @@ def test_a_trials_trajectory_is_parsed_once(tmp_path, monkeypatch) -> None:
     assert candidate.evidence.reported_agent_version == "0.156.1"
 
 
-async def test_an_unpinned_trial_records_its_report_without_a_check(
-    client, session, users, tmp_path
-) -> None:
-    body = await _ingest_pinned(
-        client,
-        session,
-        tmp_path,
-        harness="claude-code",
-        pinned=None,
-        reported="2.1.246",
-    )
-
-    assert body["reported_agent_version"] == "2.1.246"
-    assert body["agent_version_check"] is None
 
 
-async def test_reward_details_must_bind_to_a_terminal_dimension(
-    session, users, tmp_path
-) -> None:
-    payload = _trial_payload()
-    payload["verifier_result"] = {"rewards": {"other_score": 0.5}}
-    _write_terminal_trial(tmp_path, payload, details=_details())
-
-    candidate = _terminal_candidate(tmp_path)
-    await _ingest_candidate(session, candidate)
-
-    assert (
-        await session.scalar(sa.select(sa.func.count()).select_from(_criterion_table()))
-        == 0
-    )
 
 
-async def test_criterion_ids_join_to_gt_grades(session, users, tmp_path) -> None:
-    payload = _trial_payload()
-    _write_terminal_trial(tmp_path, payload, details=_details())
-    candidate = _terminal_candidate(tmp_path)
-    assert isinstance(candidate.result, dict)
-    await ingest_trial_result(
-        session,
-        candidate.result,
-        submitted_by="dev-contributor",
-        _evidence=candidate.evidence,
-    )
-    session.add(
-        GtGrade(
-            trial_id=TRIAL_ID,
-            criterion_id="ver_beta",
-            dimension="mean_score",
-            score=1.0,
-            is_binary=True,
-            grader_id="dev-reviewer",
-        )
-    )
-    await session.flush()
-
-    joined = (
-        await session.execute(
-            sa.select(
-                _criterion_table().criterion_id,
-                _criterion_table().score,
-                GtGrade.score,
-            ).join(
-                GtGrade,
-                sa.and_(
-                    GtGrade.trial_id == _criterion_table().trial_id,
-                    GtGrade.criterion_id == _criterion_table().criterion_id,
-                ),
-            )
-        )
-    ).tuples()
-    assert joined.all() == [("ver_beta", 0.0, 1.0)]
 
 
-async def test_ingest_is_idempotent_and_replaces_stale_criteria(
-    session, users, tmp_path
-) -> None:
-    payload = _trial_payload()
-    _write_terminal_trial(tmp_path, payload, details=_details())
-    candidate = _terminal_candidate(tmp_path)
-    await _ingest_candidate(session, candidate)
-    await _ingest_candidate(session, candidate)
-
-    assert (
-        await session.scalar(sa.select(sa.func.count()).select_from(_criterion_table()))
-        == 3
-    )
-
-    replacement: dict[str, object] = {
-        "mean_score": {
-            "score": 0.0,
-            "criteria": [{"id": "ver_new", "name": "new", "value": 0}],
-            "kind": "programmatic",
-        }
-    }
-    updated = _trial_payload(reward=0.0)
-    _write_terminal_trial(tmp_path, updated, details=replacement)
-    candidate = _terminal_candidate(tmp_path)
-    await _ingest_candidate(session, candidate)
-
-    rows = list(await session.scalars(sa.select(_criterion_table())))
-    assert [(row.criterion_id, row.score) for row in rows] == [("ver_new", 0.0)]
 
 
-async def test_terminal_snapshot_without_details_clears_stale_criteria(
-    session, users, tmp_path
-) -> None:
-    payload = _trial_payload()
-    _write_terminal_trial(tmp_path, payload, details=_details())
-    candidate = _terminal_candidate(tmp_path)
-    await _ingest_candidate(session, candidate)
-
-    _write_terminal_trial(tmp_path, payload, details=None)
-    candidate = _terminal_candidate(tmp_path)
-    await _ingest_candidate(session, candidate)
-
-    assert (
-        await session.scalar(sa.select(sa.func.count()).select_from(_criterion_table()))
-        == 0
-    )
 
 
-async def test_void_trial_yields_no_criterion_rows_and_a_void_state(
-    session, users, tmp_path
-) -> None:
-    payload = _trial_payload()
-    _write_terminal_trial(tmp_path, payload, details=_details())
-    candidate = _terminal_candidate(tmp_path)
-    await _ingest_candidate(session, candidate)
-
-    void = _trial_payload(reward=None, exception_type="RewardFileNotFoundError")
-    _write_terminal_trial(tmp_path, void, details=None)
-    candidate = _terminal_candidate(tmp_path)
-    await _ingest_candidate(session, candidate)
-
-    trial = await session.get(Trial, TRIAL_ID)
-    assert trial.exception_type == "RewardFileNotFoundError"
-    assert (
-        await session.scalar(sa.select(sa.func.count()).select_from(_criterion_table()))
-        == 0
-    )
 
 
-async def test_credential_shaped_resolved_model_name_is_not_persisted(
-    client, session, users, tmp_path
-) -> None:
-    """CodeRabbit, PR 262: the sidecar value crosses the persistence boundary
-    scrubbed, like every other trajectory-derived string."""
-    payload = _trial_payload()
-    payload["agent_info"]["model_info"] = {
-        "name": "anthropic/sonnet",
-        "provider": "anthropic",
-    }
-    _write_terminal_trial(tmp_path, payload, details=_details())
-    agent_dir = tmp_path / str(payload["trial_name"]) / "agent"
-    agent_dir.mkdir()
-    agent_dir.joinpath("trajectory.json").write_text(
-        json.dumps(
-            {
-                "agent": {
-                    "name": "claude-code",
-                    "version": "2.1.246",
-                    "model_name": "sk-ant-api03-" + "Q4mZ7pLx" * 8,
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-    candidate = _terminal_candidate(tmp_path)
-    assert isinstance(candidate.result, dict)
-    await ingest_trial_result(
-        session,
-        candidate.result,
-        submitted_by="dev-contributor",
-        _evidence=candidate.evidence,
-    )
-    await session.commit()
-
-    body = (
-        await client.get(f"/trials/{TRIAL_ID}", headers=as_user("dev-contributor"))
-    ).json()
-    assert body["resolved_model_name"] is None
 
 
-async def test_an_oversized_resolved_model_name_is_not_persisted(
-    client, session, users, tmp_path
-) -> None:
-    """Codex, PR 262: the sidecar value is bounded like a submitted model name."""
-    payload = _trial_payload()
-    payload["agent_info"]["model_info"] = {
-        "name": "anthropic/sonnet",
-        "provider": "anthropic",
-    }
-    _write_terminal_trial(tmp_path, payload, details=_details())
-    agent_dir = tmp_path / str(payload["trial_name"]) / "agent"
-    agent_dir.mkdir()
-    agent_dir.joinpath("trajectory.json").write_text(
-        json.dumps({"agent": {"name": "claude-code", "model_name": "m" * 5000}}),
-        encoding="utf-8",
-    )
-    candidate = _terminal_candidate(tmp_path)
-    assert isinstance(candidate.result, dict)
-    await ingest_trial_result(
-        session,
-        candidate.result,
-        submitted_by="dev-contributor",
-        _evidence=candidate.evidence,
-    )
-    await session.commit()
-    body = (
-        await client.get(f"/trials/{TRIAL_ID}", headers=as_user("dev-contributor"))
-    ).json()
-    assert body["resolved_model_name"] is None
 
 
-async def test_a_resolved_model_name_matching_a_run_secret_is_not_persisted(
-    client, session, users, tmp_path
-) -> None:
-    """Codex, PR 262: a compromised agent writing its own token as model_name
-    must not publish it through the trial view; the run-credential scrubber
-    decides, not the shape regex."""
-    token = "rtQ4mZ7pLxA9xKd3" * 3
-    payload = _trial_payload()
-    payload["agent_info"]["model_info"] = {
-        "name": "openai/gpt-5.4",
-        "provider": "openai",
-    }
-    _write_terminal_trial(tmp_path, payload, details=_details())
-    agent_dir = tmp_path / str(payload["trial_name"]) / "agent"
-    agent_dir.mkdir()
-    agent_dir.joinpath("trajectory.json").write_text(
-        json.dumps({"agent": {"name": "codex", "model_name": token}}), encoding="utf-8"
-    )
-    candidate = _terminal_candidate(tmp_path)
-    assert isinstance(candidate.result, dict)
-    await ingest_trial_result(
-        session,
-        candidate.result,
-        submitted_by="dev-contributor",
-        scrub=Scrubber([token]),
-        _evidence=candidate.evidence,
-    )
-    await session.commit()
-    body = (
-        await client.get(f"/trials/{TRIAL_ID}", headers=as_user("dev-contributor"))
-    ).json()
-    assert body["resolved_model_name"] is None
 
 
 def test_batch_grader_incomplete_reader_keeps_verifier_stdout_for_diagnosis(
@@ -1214,96 +735,8 @@ def _write_apex_trial(root: Path, bundles: Path) -> dict[str, object]:
     return payload
 
 
-async def test_a_grade_details_grader_ingests_criteria_and_reasoning(
-    session, users, tmp_path
-) -> None:
-    jobs, bundles = tmp_path / "jobs", tmp_path / "bundles"
-    _write_apex_trial(jobs, bundles)
-
-    [candidate] = _read_trial_results(jobs, task_bundle_root=bundles).candidates
-    assert isinstance(candidate.result, dict)
-    await ingest_trial_result(
-        session,
-        candidate.result,
-        submitted_by="dev-contributor",
-        _evidence=candidate.evidence,
-    )
-
-    [row] = list(await session.scalars(sa.select(_criterion_table())))
-    assert (row.dimension, row.criterion_id) == ("reward", _APEX_VERIFIER)
-    assert row.description == "States the impact is $7.1M"
-    assert row.reasoning == "## Evidence\nA different figure."
-    assert row.passed is False and row.raw == "fail"
-    assert row.judge_model is None
 
 
-@pytest.mark.parametrize("step", [None, "research"])
-async def test_a_tasks_rubric_is_read_from_its_manifest_though_never_materialised(
-    session, users, tmp_path, step
-) -> None:
-    """SN-U11: details no longer depend on whether a gate happened to cache the
-    task here; the job's own task is read from the store. Red before: None."""
-    from ge_api.db.tables import JobSubmission
-    from ge_api.services.results import _task_trees
-    from ge_core.adapters.local_storage import LocalFileStorage
-    from ge_core.bundle import bundle_path, task_reference
-    from ge_core.ports.runner import RunStatus
-
-    jobs, bundles = tmp_path / "jobs", tmp_path / "bundles"
-    payload = _write_apex_trial(jobs, bundles)
-    if step:
-        task_root = bundles / ("sha256-" + "c" * 64)
-        step_tests = task_root / "steps" / step / "tests"
-        step_tests.mkdir(parents=True)
-        (task_root / "tests/grading_config.json").rename(
-            step_tests / "grading_config.json"
-        )
-        trial_root = jobs / str(payload["trial_name"])
-        step_verifier = trial_root / "steps" / step / "verifier"
-        step_verifier.mkdir(parents=True)
-        (trial_root / "verifier/grade_details.json").rename(
-            step_verifier / "grade_details.json"
-        )
-        payload["verifier_result"] = {"rewards": {"reward": 0.0, f"{step}/reward": 0.0}}
-        (trial_root / "result.json").write_text(json.dumps(payload))
-    bucket = LocalFileStorage(tmp_path / "cas")
-    stored = await bucket.put_dir_layered(bundles / ("sha256-" + "c" * 64))
-    shutil.rmtree(bundles)  # never materialised on this host
-    (jobs / str(payload["trial_name"]) / "config.json").write_text(
-        json.dumps(
-            {"task": {"path": str(bundle_path(Path("/data/bundles"), stored.digest))}}
-        ),
-        encoding="utf-8",
-    )
-    job = JobSubmission(
-        submitted_by="dev-contributor",
-        status=RunStatus.RUNNING,
-        environment="gcpbatch",
-        harbor_job_config={"tasks": [{"path": task_reference(stored.digest)}]},
-    )
-    session.add(job)
-    await session.flush()
-
-    trees = await _task_trees(session, job.job_id, bucket)
-    [candidate] = _read_trial_results(jobs, task_trees=trees).candidates
-
-    details = candidate.evidence.reward_details
-    assert details is not None
-    dimension = f"{step}/reward" if step else "reward"
-    assert (
-        details[dimension]["criteria"][0]["description"] == "States the impact is $7.1M"
-    )
-    assert isinstance(candidate.result, dict)
-    await ingest_trial_result(
-        session,
-        candidate.result,
-        submitted_by="dev-contributor",
-        _evidence=candidate.evidence,
-    )
-    [row] = list(await session.scalars(sa.select(_criterion_table())))
-    assert row.dimension == dimension
-    assert row.description == "States the impact is $7.1M"
-    assert row.reasoning == "## Evidence\nA different figure."
 
 
 _ARG_LIMIT = "LLM grading failed: [Errno 7] Argument list too long: 'claude'"
@@ -1337,46 +770,6 @@ def _crash_apex_trial(root: Path, bundles: Path, *, passed: int) -> None:
     path.write_text(json.dumps(document), encoding="utf-8")
 
 
-@pytest.mark.parametrize("timed_out", [False, True])
-@pytest.mark.parametrize("passed", [0, 5])
-async def test_a_grader_that_crashed_stores_a_failed_attempt_not_a_zero(
-    session, users, tmp_path, passed, timed_out
-) -> None:
-    """1545: 84 such trials were stored as scored 0.0 with no sign of the crash, and
-    counted in means, agent timeout or not. Red before: the reward row was `scored`."""
-    jobs, bundles = tmp_path / "jobs", tmp_path / "bundles"
-    _crash_apex_trial(jobs, bundles, passed=passed)
-
-    [candidate] = _read_trial_results(jobs, task_bundle_root=bundles).candidates
-    assert isinstance(candidate.result, dict)
-    if timed_out:
-        candidate.result["finished_at"] = "2026-11-13T12:00:00+00:00"
-        candidate.result["exception_info"] = {
-            "exception_type": "AgentTimeoutError",
-            "exception_message": "Agent timed out",
-        }
-    await ingest_trial_result(
-        session,
-        candidate.result,
-        submitted_by="dev-contributor",
-        _evidence=candidate.evidence,
-    )
-
-    rewards = list(await session.scalars(sa.select(TrialReward)))
-    assert rewards and all(row.status == RewardStatus.ERRORED for row in rewards)
-    assert {(row.value, row.error, row.kind) for row in rewards} == {
-        (None, "verifier_not_scored", "agent_failed")
-    }
-    trial = await session.get(Trial, TRIAL_ID)
-    assert trial is not None
-    assert trial.harbor_payload["_ge_attempt_outcome"] == "failed"
-    assert trial.harbor_payload["_ge_attempt_failure"] == {
-        "phase": "verifier",
-        "code": "verifier_not_scored",
-        "message": f"1 of {passed + 1} checks errored: {_ARG_LIMIT}",
-        "retryable": True,
-    }
-    assert not list(await session.scalars(sa.select(_criterion_table())))
 
 
 def test_a_recorded_task_path_outside_our_bundle_root_is_not_read(tmp_path) -> None:

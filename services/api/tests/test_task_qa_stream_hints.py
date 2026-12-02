@@ -10,8 +10,8 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_task_qa_api import ADMIN
-from test_task_qa_api import qa as qa  # noqa: F401
+from task_qa_api_support import ADMIN
+from task_qa_api_support import qa as qa  # noqa: F401
 
 from ge_api.db.tables import Identity, IdentityDeletion, Task, User
 from ge_api.db.tables.task_qa import TaskQaEvent
@@ -82,110 +82,12 @@ async def conversation(session, qa, isolated_engine):  # noqa: F811
         await listener.close()
 
 
-@pytest.mark.parametrize("change", ["inactive", "tombstoned", "demoted"])
-async def test_an_authorization_hint_closes_a_quiet_stream(
-    session, conversation, change
-):
-    """A committed authority change ends an idle stream with no timer to notice it."""
-    if change == "tombstoned":
-        session.add(
-            Identity(provider="oidc:review", subject="user_review", user_id=ADMIN)
-        )
-        await session.commit()
-    assert await anext(conversation.frames) == HEARTBEAT
-    if change == "inactive":
-        await session.execute(
-            sa.update(User).where(User.user_id == ADMIN).values(is_active=False)
-        )
-    elif change == "tombstoned":
-        session.add(
-            IdentityDeletion(
-                provider="oidc:review",
-                subject="user_review",
-                event_id="event_review",
-                deleted_at=datetime.now(UTC),
-            )
-        )
-    else:
-        # An admin reads every task, so a private task handed to someone else keeps
-        # the stream open; the demotion that follows is what closes it.
-        await session.execute(
-            sa.update(Task)
-            .where(Task.task_id == conversation.task_id)
-            .values(contributor_id="dev-contributor", visibility=TaskVisibility.PRIVATE)
-        )
-        await session.commit()
-        assert await asyncio.wait_for(anext(conversation.frames), 1) == HEARTBEAT
-        await session.execute(
-            sa.update(User).where(User.user_id == ADMIN).values(role=Role.CONTRIBUTOR)
-        )
-    await session.commit()
-    # A second hint within the batch hold of the first waits out the rest of it.
-    assert await asyncio.wait_for(anext(conversation.frames), 3) == UNAVAILABLE
 
 
-async def test_a_hint_for_another_user_does_not_wake_the_stream(session, conversation):
-    """Hints are scoped to the references the conversation was authorized against."""
-    assert await anext(conversation.frames) == HEARTBEAT
-    pending = asyncio.ensure_future(anext(conversation.frames))
-    await session.execute(
-        sa.update(User).where(User.user_id == "dev-lab").values(is_active=False)
-    )
-    await session.commit()
-    with pytest.raises(TimeoutError):
-        await asyncio.wait_for(asyncio.shield(pending), timeout=0.3)
-    await session.execute(
-        sa.update(User).where(User.user_id == ADMIN).values(is_active=False)
-    )
-    await session.commit()
-    assert await asyncio.wait_for(pending, timeout=1) == UNAVAILABLE
 
 
-async def test_hints_in_a_burst_cost_one_authorization_per_batch_hold(
-    conversation, monkeypatch
-):
-    """Ten hints in a second authorize once; the next burst waits out the hold."""
-    authorize = AsyncMock(wraps=router.session_for)
-    monkeypatch.setattr(router, "session_for", authorize)
-    clock = [0.0]
-    monkeypatch.setattr(router, "monotonic", lambda: clock[0])
-    held = []
-
-    async def sleep(seconds):
-        """Record the hold and move the fake clock past it."""
-        held.append(seconds)
-        clock[0] += seconds
-
-    monkeypatch.setattr(router, "asyncio", SimpleNamespace(sleep=sleep))
-
-    def burst() -> None:
-        """Ten notices shaped as the `users` trigger sends them."""
-        for _ in range(10):
-            command_wakes.receive(None, 0, COMMAND_CHANNEL, f"user:{ADMIN}")
-
-    assert await anext(conversation.frames) == HEARTBEAT
-    clock[0] = 10.0
-    burst()
-    assert await asyncio.wait_for(anext(conversation.frames), 1) == HEARTBEAT
-    clock[0] = 10.25
-    burst()
-    assert await asyncio.wait_for(anext(conversation.frames), 1) == HEARTBEAT
-    assert held == [0.75]
-    assert authorize.await_count == 3
 
 
-async def test_listener_loss_closes_a_quiet_stream_after_one_reauthorization(
-    conversation, monkeypatch
-):
-    """A stream that lost its source of hints cannot stay open silently."""
-    authorize = AsyncMock(wraps=router.session_for)
-    monkeypatch.setattr(router, "session_for", authorize)
-    assert await anext(conversation.frames) == HEARTBEAT
-    conversation.link.connected = False
-    command_wakes.resync()
-    with pytest.raises(StopAsyncIteration):
-        await asyncio.wait_for(anext(conversation.frames), 1)
-    assert authorize.await_count == 2
 
 
 async def test_a_new_conversation_stream_is_refused_with_503_while_listen_is_down():

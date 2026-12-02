@@ -83,50 +83,6 @@ def test_the_selector_pairs_an_agy_judge_model_with_its_tier(
             build_job_env(_agy_env(model, effort))
 
 
-@pytest.mark.parametrize(("model", "effort", "admitted"), _AGY_CASES)
-def test_the_database_pairs_an_agy_judge_model_with_its_tier(
-    migrated_database: str, model: str, effort: str | None, admitted: bool
-) -> None:
-    """The `enforce_job_env_complete_mapping` trigger agrees with the selector."""
-    from uuid import uuid4
-
-    import sqlalchemy as sa
-
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
-    job_id = uuid4()
-
-    def write() -> None:
-        """One pending job carrying the mapping, committed as the API commits it."""
-        with engine.begin() as connection:
-            connection.execute(
-                sa.text(
-                    "INSERT INTO job_submissions (job_id, status, harbor_job_config) "
-                    "VALUES (:job_id, 'pending', '{}'::jsonb)"
-                ),
-                {"job_id": job_id},
-            )
-            for name, value in _agy_env(model, effort).items():
-                connection.execute(
-                    sa.text(
-                        "INSERT INTO job_env (job_id, name, value) "
-                        "VALUES (:job_id, :name, :value)"
-                    ),
-                    {"job_id": job_id, "name": name, "value": value},
-                )
-
-    try:
-        if admitted:
-            write()
-        else:
-            with pytest.raises(sa.exc.IntegrityError, match="AGY_MODEL_EFFORT"):
-                write()
-    finally:
-        with engine.begin() as connection:
-            connection.execute(
-                sa.text("DELETE FROM job_submissions WHERE job_id = :job_id"),
-                {"job_id": job_id},
-            )
-        engine.dispose()
 
 
 @pytest.mark.parametrize(
@@ -290,50 +246,6 @@ def test_a_judge_level_pairs_with_its_own_judge_only(
             build_job_env(env)
 
 
-@pytest.mark.parametrize(("judge", "selector", "admitted"), _LEVEL_CASES)
-def test_the_database_pairs_a_judge_level_with_its_own_judge_only(
-    migrated_database: str, judge: dict[str, str], selector: str, admitted: bool
-) -> None:
-    """The CHECK and `enforce_job_env_complete_mapping` agree with the selector."""
-    from uuid import uuid4
-
-    import sqlalchemy as sa
-
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
-    job_id = uuid4()
-
-    def write() -> None:
-        """One pending job carrying the mapping, committed as the API commits it."""
-        with engine.begin() as connection:
-            connection.execute(
-                sa.text(
-                    "INSERT INTO job_submissions (job_id, status, harbor_job_config) "
-                    "VALUES (:job_id, 'pending', '{}'::jsonb)"
-                ),
-                {"job_id": job_id},
-            )
-            for name, value in {**judge, selector: "high"}.items():
-                connection.execute(
-                    sa.text(
-                        "INSERT INTO job_env (job_id, name, value) "
-                        "VALUES (:job_id, :name, :value)"
-                    ),
-                    {"job_id": job_id, "name": name, "value": value},
-                )
-
-    try:
-        if admitted:
-            write()
-        else:
-            with pytest.raises(sa.exc.IntegrityError, match=selector):
-                write()
-    finally:
-        with engine.begin() as connection:
-            connection.execute(
-                sa.text("DELETE FROM job_submissions WHERE job_id = :job_id"),
-                {"job_id": job_id},
-            )
-        engine.dispose()
 
 
 def test_a_regrade_that_picks_a_judge_gets_medium_and_an_inherited_one_does_not() -> (

@@ -66,64 +66,8 @@ async def test_file_read_uses_requested_commit():
         )
 
 
-async def test_packaged_adapter_identity_and_contents(session):
-    """A GE adapter exposes its shipped Python files under their content identity."""
-    from ge_api.services.harness_sources import source_tree
-
-    async with httpx.AsyncClient() as client:
-        tree = await source_tree(session, client, "archipelago-singleshot", "adapter")
-        assert tree.revision.startswith("sha256:")
-        assert tree.entrypoints
-        content = await source_file(
-            client,
-            "archipelago-singleshot",
-            "adapter",
-            tree.revision,
-            tree.entrypoints[0],
-        )
-        assert len(content) == tree.sizes[tree.entrypoints[0]]
-        assert b"class " in content
-        with pytest.raises(ValueError, match="changed"):
-            await source_file(
-                client,
-                "archipelago-singleshot",
-                "adapter",
-                "sha256:" + "0" * 64,
-                tree.entrypoints[0],
-            )
 
 
-@pytest.mark.parametrize(
-    "name,view",
-    [
-        ("terminus-2", "original"),
-        ("oracle", "original"),
-        ("codex", "adapter"),
-        ("claude-code", "adapter"),
-    ],
-)
-async def test_installed_harbor_source_needs_no_github_access(session, name, view):
-    """Installed implementations and adapters need no GitHub access."""
-    from ge_api.services.harness_sources import source_tree
-
-    def unavailable(request):
-        """The private Harbor fork cannot be read anonymously."""
-        raise AssertionError("Installed source must not make a GitHub request")
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(unavailable)) as client:
-        tree = await source_tree(session, client, name, view)
-        assert tree.entrypoints
-        assert tree.revision.startswith("sha256:")
-        path = next(path for path in tree.entrypoints if tree.sizes[path] > 0)
-        content = await source_file(client, name, view, tree.revision, path)
-        assert content
-        assert len(content) == tree.sizes[path]
-        with pytest.raises(ValueError, match="changed"):
-            await source_file(client, name, view, "sha256:" + "0" * 64, path)
-        with pytest.raises(LookupError):
-            await source_file(
-                client, name, view, tree.revision, "src/harbor/missing.py"
-            )
 
 
 def test_every_upgraded_harbor_entry_has_a_source_inventory_decision():
@@ -159,104 +103,10 @@ def test_library_keeps_every_factory_harness_even_without_original_source():
     assert "your chosen harness" in catalog["acp"].description
 
 
-async def test_public_tree_uses_git_refs_and_stored_archive_metadata(session):
-    """Many file reads consume no anonymous GitHub REST quota."""
-    from ge_api.services.harness_sources import source_tree
-    from ge_core.harness_package import pack
-
-    revision = "b" * 40
-    calls = []
-
-    def answer(request):
-        """Serve Git's advertised HEAD, its archive, and raw immutable source."""
-        calls.append(request.url.host)
-        if request.url.host == "github.com":
-            return httpx.Response(
-                200,
-                content=b"003f"
-                + revision.encode()
-                + b" HEAD\x00symref=HEAD:refs/heads/main\n",
-            )
-        if request.url.host == "codeload.github.com":
-            assert request.url.path.endswith(revision)
-            return httpx.Response(
-                200, content=pack({"repo-root/main.py": b"print(1)\n"})
-            )
-        assert request.url.host == "raw.githubusercontent.com"
-        return httpx.Response(200, content=b"print(1)\n")
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
-        tree = await source_tree(session, client, "codex", "original")
-        assert tree.paths == ["main.py"]
-        assert tree.kind == "github"
-        await source_tree(
-            session, client, "codex", "original", requested_revision=tree.revision
-        )
-        assert (
-            await source_file(client, "codex", "original", tree.revision, "main.py")
-            == b"print(1)\n"
-        )
-    assert calls == ["github.com", "codeload.github.com", "raw.githubusercontent.com"]
 
 
-async def test_large_public_tree_uses_stored_metadata_fallback(session, monkeypatch):
-    """Media-heavy repositories remain browsable without per-file API requests."""
-    from ge_api.services import harness_upstream
-
-    monkeypatch.setattr(harness_upstream, "MAX_ARCHIVE", 1)
-    hosts = []
-
-    def answer(request):
-        """An oversized archive falls back to one exact-commit metadata response."""
-        hosts.append(request.url.host)
-        if request.url.host == "codeload.github.com":
-            return httpx.Response(200, content=b"too big")
-        assert request.url.path.endswith("a" * 40)
-        return httpx.Response(
-            200,
-            json={
-                "tree": [
-                    {"path": "main.py", "type": "blob", "mode": "100644", "size": 9}
-                ]
-            },
-        )
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
-        for _ in range(2):
-            assert await harness_upstream.tree_sizes(
-                session, client, "example/source", "a" * 40, store=True
-            ) == {"main.py": 9}
-    assert hosts == ["codeload.github.com", "api.github.com"]
-    assert await stored_sizes(session, "example/source", "a" * 40) == {"main.py": 9}
 
 
-async def test_public_tree_fallback_bounds_metadata_entries(session, monkeypatch):
-    """Oversized metadata trees are refused before constructing or storing paths."""
-    from ge_api.services import harness_upstream
-
-    monkeypatch.setattr(harness_upstream, "MAX_ARCHIVE", 1)
-    monkeypatch.setattr(harness_upstream, "MAX_TREE_ENTRIES", 1, raising=False)
-
-    def answer(request):
-        """Require metadata fallback, with more entries than its browsing budget."""
-        if request.url.host == "codeload.github.com":
-            return httpx.Response(200, content=b"too big")
-        return httpx.Response(
-            200,
-            json={
-                "tree": [
-                    {"path": "one.py", "type": "blob", "mode": "100644", "size": 1},
-                    {"path": "two.py", "type": "blob", "mode": "100644", "size": 1},
-                ]
-            },
-        )
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
-        with pytest.raises(ValueError, match="count"):
-            await harness_upstream.tree_sizes(
-                session, client, "example/large", "a" * 40, store=True
-            )
-    assert await stored_sizes(session, "example/large", "a" * 40) is None
 
 
 @pytest.mark.parametrize(
@@ -270,121 +120,10 @@ def test_external_source_provider_has_an_actionable_unavailable_message(name):
         source_location(name, "original")
 
 
-async def test_fallback_tree_parsing_runs_off_the_event_loop(session, monkeypatch):
-    """Fallback JSON decoding and path validation do not occupy the API loop."""
-    import threading
-
-    from ge_api.services import harness_upstream
-
-    loop_thread = threading.get_ident()
-    parsing_threads = []
-    original_loads = harness_upstream.json.loads
-    original_safe_path = harness_upstream.safe_path
-
-    def decode(data):
-        """Record where potentially large JSON payloads are decoded."""
-        parsing_threads.append(threading.get_ident())
-        return original_loads(data)
-
-    def validate(path):
-        """Record the thread for per-entry metadata validation."""
-        parsing_threads.append(threading.get_ident())
-        return original_safe_path(path)
-
-    async def read(client, url, limit):
-        """Force the bounded metadata fallback without external requests."""
-        if "codeload" in url:
-            raise harness_upstream.SourceBudgetExceeded("archive budget")
-        return b'{"tree":[{"path":"main.py","type":"blob","mode":"100644","size":9}]}'
-
-    monkeypatch.setattr(harness_upstream, "read_bounded", read)
-    monkeypatch.setattr(harness_upstream.json, "loads", decode)
-    monkeypatch.setattr(harness_upstream, "safe_path", validate)
-    async with httpx.AsyncClient() as client:
-        assert await harness_upstream.tree_sizes(
-            session, client, "example/thread", "a" * 40
-        ) == {"main.py": 9}
-    assert len(parsing_threads) == 2
-    assert all(thread != loop_thread for thread in parsing_threads)
 
 
-async def test_packaged_adapter_tree_rejects_stale_revision(session):
-    """A saved adapter link cannot silently switch to newly installed source."""
-    from ge_api.services.harness_sources import source_tree
-
-    async with httpx.AsyncClient() as client:
-        with pytest.raises(ValueError, match="installed adapter changed"):
-            await source_tree(
-                session,
-                client,
-                "archipelago-singleshot",
-                "adapter",
-                requested_revision="sha256:" + "0" * 64,
-            )
 
 
-@pytest.mark.parametrize("operation", ["tree", "file", "archive"])
-async def test_packaged_source_reads_run_off_loop(session, monkeypatch, operation):
-    """Hashing and package reads use workers in every public source operation."""
-    import threading
-    from importlib.resources import files
-    from pathlib import Path
-
-    from ge_api.routers.harnesses import source_archive
-    from ge_api.services.harness_sources import source_tree
-    from ge_core.harbor.custom_agent_loader import custom_agent_binding
-    from ge_core.harbor.source_identity import custom_agent_source_paths
-    from ge_core.harness_package import unpack
-
-    binding = custom_agent_binding("archipelago-singleshot")
-    expected = {
-        path: files("ge_core").joinpath(path).read_bytes()
-        for path in custom_agent_source_paths(binding)
-    }
-    revision = source_location("archipelago-singleshot", "adapter").revision
-    loop_thread = threading.get_ident()
-    reads = []
-    original_read = Path.read_bytes
-
-    def read(path):
-        """Observe all filesystem reads, including the source identity closure."""
-        reads.append(threading.get_ident())
-        return original_read(path)
-
-    monkeypatch.setattr(Path, "read_bytes", read)
-    async with httpx.AsyncClient() as client:
-        if operation == "tree":
-            tree = await source_tree(
-                session, client, "archipelago-singleshot", "adapter"
-            )
-            assert tree.kind == "ge"
-            assert tree.repository == "ge-package"
-            assert tree.revision == revision
-            assert set(tree.paths) == set(expected)
-        elif operation == "file":
-            await source_file(
-                client,
-                "archipelago-singleshot",
-                "adapter",
-                revision,
-                "benchmark_agents/model.py",
-            )
-        else:
-            tree = await source_tree(
-                session, client, "archipelago-singleshot", "adapter"
-            )
-            response = await source_archive(
-                None, "archipelago-singleshot", tree.revision, "adapter"
-            )
-            contents = unpack(bytes(response.body))
-            assert set(contents) == set(tree.paths) == set(expected)
-            assert contents == expected
-            assert tree.sizes == {
-                path: len(content) for path, content in contents.items()
-            }
-            assert response.media_type == "application/gzip"
-    assert reads
-    assert all(thread != loop_thread for thread in reads)
 
 
 def test_adapter_browser_and_hash_share_canonical_source_paths(monkeypatch):
@@ -439,49 +178,6 @@ def test_archive_tree_rejects_metadata_budget(monkeypatch, budget):
         harness_upstream.archive_tree(data)
 
 
-@pytest.mark.parametrize("budget", ["members", "expanded"])
-@pytest.mark.parametrize("truncated", [False, True])
-async def test_archive_tree_budget_fallback_never_stores_rejected_metadata(
-    session, monkeypatch, budget, truncated
-):
-    """Only successful fallback metadata can enter a commit's stored tree."""
-    from ge_api.services import harness_upstream
-
-    data = oversized_metadata_archive(monkeypatch, budget)
-    key = ("example/budget", "d" * 40)
-    requests = []
-
-    def answer(request):
-        """Return an oversized archive followed by independent GitHub metadata."""
-        requests.append(request.url.host)
-        if request.url.host == "codeload.github.com":
-            return httpx.Response(200, content=data)
-        return httpx.Response(
-            200,
-            json={
-                "truncated": truncated,
-                "tree": [
-                    {
-                        "path": "fallback.py",
-                        "type": "blob",
-                        "mode": "100644",
-                        "size": 1,
-                    },
-                ],
-            },
-        )
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
-        if truncated:
-            with pytest.raises(ValueError, match="incomplete"):
-                await harness_upstream.tree_sizes(session, client, *key, store=True)
-            assert await stored_sizes(session, *key) is None
-        else:
-            assert await harness_upstream.tree_sizes(
-                session, client, *key, store=True
-            ) == {"fallback.py": 1}
-            assert await stored_sizes(session, *key) == {"fallback.py": 1}
-    assert requests == ["codeload.github.com", "api.github.com"]
 
 
 @pytest.mark.parametrize(

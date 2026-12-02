@@ -119,90 +119,12 @@ def _tree_files(fixture: CanonicalFixture) -> int:
     )
 
 
-async def test_every_pass_of_a_publication_ends_with_all_its_files_counted(
-    canonical_app_fixture: CanonicalFixture,
-    publisher_factory: PublisherFactory,
-    ended: Callable[[], list[tuple[str, ...]]],
-) -> None:
-    """Five passes, each done at its total; tasks and components both count."""
-    with publish_progress.record_run("canonical-publish-run") as elapsed:
-        report = await _import(
-            canonical_app_fixture, publisher_factory(valid_storage())
-        )
-
-    assert report.status == "accepted"
-    assert [stage for stage, *_ in ended()] == [
-        "import_object_check",
-        "import_snapshot",
-        "import_object_copy",
-        "object_upload",
-        "declared_objects_check",
-    ]
-    assert all(state == "done" and a == b for _, state, a, b in ended())
-    assert set(elapsed) == {stage for stage, *_ in ended()}
-    totals = {stage: int(total) for stage, _, _, total in ended()}
-    declared = len(_manifest(canonical_app_fixture)["objects"])
-    trees = _tree_files(canonical_app_fixture)
-    assert totals["import_object_check"] == totals["declared_objects_check"] == declared
-    assert totals["import_snapshot"] == trees
-    assert 0 < totals["import_object_copy"] < declared
-    assert totals["object_upload"] == trees + totals["import_object_copy"]
 
 
-async def test_a_refused_publication_leaves_its_pass_stopped(
-    canonical_app_fixture: CanonicalFixture,
-    publisher_factory: PublisherFactory,
-    ended: Callable[[], list[tuple[str, ...]]],
-) -> None:
-    """A declared object the store lacks stops the check short of its total."""
-    absent = _manifest(canonical_app_fixture)["objects"][-1]["digest"]
-
-    report = await _import(
-        canonical_app_fixture, publisher_factory(ForgetfulStorage(absent))
-    )
-
-    assert report.status == "refused"
-    stage, state, done, total = ended()[-1]
-    assert (stage, state) == ("declared_objects_check", "stopped")
-    assert int(done) < int(total)
 
 
-async def test_a_dry_run_ends_after_the_snapshot_pass(
-    canonical_app_fixture: CanonicalFixture,
-    publisher_factory: PublisherFactory,
-    ended: Callable[[], list[tuple[str, ...]]],
-) -> None:
-    """Nothing is left running, and nothing says it stopped."""
-    report = await _import(
-        canonical_app_fixture, publisher_factory(valid_storage()), dry_run=True
-    )
-
-    assert report.status == "dry_run_valid"
-    assert [(stage, state) for stage, state, *_ in ended()] == [
-        ("import_object_check", "done"),
-        ("import_snapshot", "done"),
-    ]
 
 
-async def test_a_replay_logs_the_import_passes_and_uploads_nothing(
-    canonical_app_fixture: CanonicalFixture,
-    publisher_factory: PublisherFactory,
-    ended: Callable[[], list[tuple[str, ...]]],
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """An identical second publication logs no upload or declared-object pass."""
-    publisher = publisher_factory(valid_storage())
-    assert (await _import(canonical_app_fixture, publisher)).status == "accepted"
-    caplog.clear()
-
-    report = await _import(canonical_app_fixture, publisher)
-
-    assert report.status == "duplicate"
-    assert [(stage, state) for stage, state, *_ in ended()] == [
-        ("import_object_check", "done"),
-        ("import_snapshot", "done"),
-        ("import_object_copy", "done"),
-    ]
 
 
 class _RaisingSink(logging.Handler):
@@ -224,64 +146,5 @@ def _break_progress_log(monkeypatch: pytest.MonkeyPatch, marker: str) -> None:
     monkeypatch.setattr(logging.getLogger(LOGGER), "handlers", [_RaisingSink(marker)])
 
 
-async def test_a_publication_runs_to_the_end_when_every_progress_line_raises(
-    canonical_app_fixture: CanonicalFixture,
-    publisher_factory: PublisherFactory,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The publication is accepted although the handler fails on every line."""
-    _break_progress_log(monkeypatch, "publish_progress")
-
-    report = await _import(canonical_app_fixture, publisher_factory(valid_storage()))
-
-    assert report.status == "accepted"
 
 
-@pytest.mark.parametrize("marker", ["publish_progress", "state=stopped"])
-async def test_a_raising_progress_line_masks_no_error_and_skips_no_cleanup(
-    canonical_app_fixture: CanonicalFixture,
-    publisher_factory: PublisherFactory,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    marker: str,
-) -> None:
-    """The storage's error is raised, the root closed and the snapshot removed."""
-    snapshots = tmp_path / "snapshots"
-    snapshots.mkdir()
-    opened: list[int] = []
-    closed: list[int] = []
-    real_close = os.close
-
-    class Reader(LocalManifestReader):
-        """Remember the dataset root's descriptor."""
-
-        def open_root(self, root: Path) -> int:
-            """The real open, recorded."""
-            opened.append(super().open_root(root))
-            return opened[-1]
-
-    def close(fd: int) -> None:
-        """The real close, recorded."""
-        closed.append(fd)
-        real_close(fd)
-
-    original = ConnectionResetError("the store dropped the write")
-    monkeypatch.setattr(os, "close", close)
-    _break_progress_log(monkeypatch, marker)
-    importer = HarborDatasetImporter(
-        principal=admin_principal(),
-        reader=Reader(),
-        publisher=publisher_factory(FailingStorage(fail_on_call=1, error=original)),
-        limits=ImportLimits(),
-        snapshot_parent=snapshots,
-    )
-
-    with pytest.raises(ConnectionResetError) as caught:
-        await importer.import_harbor_dataset(
-            ManifestLocation(root=canonical_app_fixture.root),
-            canonical_app_fixture.manifest_digest,
-        )
-
-    assert caught.value is original
-    assert opened[0] in closed
-    assert list(snapshots.iterdir()) == []

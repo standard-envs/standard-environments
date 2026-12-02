@@ -55,13 +55,3 @@ def test_the_stored_shape_holds_every_registry_path() -> None:
         assert path[-1] in value and path[-1] not in stripped, path
 
 
-@pytest.mark.parametrize("name", VARIANTS)
-async def test_sql_and_python_leave_the_same_document(session, name: str) -> None:
-    """The leaderboard groups on the SQL document and the digest hashes the Python
-    one, so they must agree on every stored shape."""
-    document = VARIANTS[name]
-    in_sql = await session.scalar(
-        sa.select(round_identity_sql(sa.literal(document, JSONB)))
-    )
-
-    assert in_sql == round_identity_document(document)

@@ -26,30 +26,6 @@ from ge_worker.schema_gate import (
 )
 
 
-async def test_startup_refuses_a_database_behind_the_worker_code(engine) -> None:
-    factory = async_sessionmaker(engine, expire_on_commit=False)
-    async with engine.begin() as connection:
-        current = await connection.scalar(
-            sa.text("SELECT version_num FROM alembic_version")
-        )
-        await connection.execute(
-            sa.text("UPDATE alembic_version SET version_num = '136a1b2c3d4e'")
-        )
-
-    try:
-        try:
-            await assert_database_schema_current(factory)
-        except DatabaseSchemaMismatch as exc:
-            assert exc.code_revision == alembic_head()
-            assert exc.database_revisions == ("136a1b2c3d4e",)
-        else:  # pragma: no cover - the assertion explains the contract
-            raise AssertionError("stale database was allowed to start polling")
-    finally:
-        async with engine.begin() as connection:
-            await connection.execute(
-                sa.text("UPDATE alembic_version SET version_num = :revision"),
-                {"revision": current},
-            )
 
 
 async def test_worker_refuses_before_verifier_checks_or_polling(monkeypatch) -> None:

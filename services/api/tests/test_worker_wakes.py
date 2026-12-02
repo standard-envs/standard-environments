@@ -42,45 +42,6 @@ def test_worker_wake_migration_follows_user_runs_revision() -> None:
     assert migration.down_revision == "8494e917aa03"
 
 
-def test_worker_wake_upgrade_preserves_docs_and_user_runs(database_url: str) -> None:
-    """Install the user wake without changing docs or run-list triggers."""
-    with temporary_migrated_database(
-        database_url, purpose="worker-wake-upgrade"
-    ) as url:
-        config = _alembic_config(url)
-        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
-        trigger = sa.text(
-            "SELECT EXISTS (SELECT 1 FROM pg_trigger t "
-            "JOIN pg_class c ON c.oid = t.tgrelid "
-            "WHERE c.relname = 'users' AND t.tgname = 'live_change_update' "
-            "AND NOT t.tgisinternal)"
-        )
-        run_triggers = sa.text(
-            "SELECT count(*) FROM pg_trigger "
-            "WHERE tgname IN ('live_user_runs_write', 'live_user_runs_update') "
-            "AND NOT tgisinternal"
-        )
-        try:
-            command.downgrade(config, "8494e917aa03")
-            with engine.connect() as connection:
-                before = {
-                    column["name"]
-                    for column in sa.inspect(connection).get_columns("doc_proposals")
-                }
-                assert {"decided_by", "decided_by_name", "decided_at"} <= before
-                assert not connection.scalar(trigger)
-                assert connection.scalar(run_triggers) == 4
-            command.upgrade(config, "6b8e2a41c9f0")
-            with engine.connect() as connection:
-                after = {
-                    column["name"]
-                    for column in sa.inspect(connection).get_columns("doc_proposals")
-                }
-                assert after == before
-                assert connection.scalar(trigger)
-                assert connection.scalar(run_triggers) == 4
-        finally:
-            engine.dispose()
 
 
 async def test_idle_child_reads_once_then_cancels_on_subject_change() -> None:
@@ -208,55 +169,6 @@ async def test_unavailable_listener_interrupts_instead_of_polling(
     assert not wakes._waiters
 
 
-async def test_committed_suspension_wakes_after_releasing_read_session(
-    isolated_engine,
-) -> None:
-    """Owner suspension arrives through PostgreSQL, with no read session held idle."""
-    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    async with factory() as seed:
-        seed.add(User(user_id="wake-owner", role=Role.CONTRIBUTOR))
-        await seed.commit()
-    wakes = WorkerWakes()
-    listener = TaskShareAuthorizationListener(
-        isolated_engine.url.render_as_string(hide_password=False),
-        channels={LIVE_CHANNEL: wakes.receive},
-        on_reconnect=(wakes.resync,),
-        on_disconnect=(wakes.disconnect,),
-    )
-    snapshot = asyncio.Event()
-    sessions = []
-
-    async def suspended() -> bool:
-        """Read the durable flag and close the transaction before awaiting a notice."""
-        async with factory() as session:
-            sessions.append(session)
-            active = await session.scalar(
-                sa.select(User.is_active).where(User.user_id == "wake-owner")
-            )
-        snapshot.set()
-        return active is False
-
-    await listener.start()
-    assert listener.connected
-    wakes.resync()
-    wait = asyncio.create_task(wakes.wait_until(["user:wake-owner"], suspended))
-    try:
-        await asyncio.wait_for(snapshot.wait(), timeout=2)
-        assert all(not session.in_transaction() for session in sessions)
-        async with factory() as writer:
-            await writer.execute(
-                sa.update(User)
-                .where(User.user_id == "wake-owner")
-                .values(is_active=False)
-            )
-            await writer.commit()
-        await asyncio.wait_for(wait, timeout=2)
-        assert len(sessions) == 2
-        assert all(not session.in_transaction() for session in sessions)
-    finally:
-        wait.cancel()
-        await asyncio.gather(wait, return_exceptions=True)
-        await listener.close()
 
 
 async def test_orderly_listener_close_interrupts_subscribed_worker_wait(

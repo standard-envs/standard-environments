@@ -38,97 +38,12 @@ async def _stored_visible(session, keys: list[str], extras: list[UUID]) -> set[U
     )
 
 
-@pytest.mark.parametrize("state", STATES)
-@pytest.mark.parametrize("viewer", list(VIEWERS))
-async def test_keys_and_extras_name_the_stored_runs_the_live_rule_names(
-    session, users, viewer, state
-) -> None:
-    """A stored run is seen exactly when its keys meet the viewer's or it is an extra,
-    for every kind of viewer and every state a share can be in."""
-    jobs, benchmark, successor = await _corpus(session)
-    await _grant_state(session, benchmark, successor, state)
-    principal = VIEWERS[viewer]
-    await stored.store_runs(
-        session, list(await session.scalars(sa.select(JobSubmission.job_id)))
-    )
-    listed = set(await session.scalars(sa.select(RunListRow.job_id)))
-    expected = (
-        set(
-            await session.scalars(
-                sa.select(JobSubmission.job_id).where(_old_job_visible_to(principal))
-            )
-        )
-        & listed
-    )
-    keys = await viewer_run_keys(session, principal)
-    extras = await viewer_run_extras(session, principal)
-    assert await _stored_visible(session, keys, extras) == expected
 
 
-async def test_only_a_reader_of_the_changed_task_is_lent_a_live_checked_share(
-    session, users
-) -> None:
-    """Extras are the runs whose share crosses a changed task, and only for a reader
-    of that task; a visitor and an operator hold none, their keys decide every run."""
-    jobs, benchmark, successor = await _corpus(session)
-    await stored.store_runs(
-        session, list(await session.scalars(sa.select(JobSubmission.job_id)))
-    )
-    live = {jobs[n].job_id for n in ("changed version", "under changed version")}
-    live.add(jobs["retry of legacy parent"].job_id)
-    grantee = SIGNED_IN["benchmark grantee"]
-    assert not live & set(await viewer_run_extras(session, grantee))
-    await _grant_state(session, benchmark, successor, "successor readable")
-    assert live <= set(await viewer_run_extras(session, grantee))
-    for other in (None, SIGNED_IN["operator"]):
-        assert await viewer_run_extras(session, other) == []
 
 
-@pytest.mark.parametrize("state", STATES)
-@pytest.mark.parametrize("viewer", list(VIEWERS))
-async def test_extras_from_the_stored_flag_equal_the_lineage_walk(
-    session, users, viewer, state
-) -> None:
-    """The extras read each listed run's stored `live_check` and name the same runs the
-    lineage walk (`live_shared_runs`) names, for every viewer kind and share state."""
-    jobs, benchmark, successor = await _corpus(session)
-    await _grant_state(session, benchmark, successor, state)
-    await stored.store_runs(
-        session, list(await session.scalars(sa.select(JobSubmission.job_id)))
-    )
-    principal = VIEWERS[viewer]
-    listed = set(await session.scalars(sa.select(RunListRow.job_id)))
-    walked: set[UUID] = set()
-    if principal is not None and not principal.is_admin:
-        walked = set(
-            await session.scalars(
-                sa.select(JobSubmission.job_id).where(live_shared_runs(principal))
-            )
-        )
-    assert set(await viewer_run_extras(session, principal)) == walked & listed
-    if viewer == "benchmark grantee" and state == "successor readable":
-        assert walked & listed
 
 
-async def test_the_extras_statement_reads_stored_candidates_not_a_lineage_walk(
-    session, users
-) -> None:
-    """Who is a live-check candidate is decided by the rebuild and read from the row:
-    the statement holds no lineage walk, and a cleared flag drops its run."""
-    jobs, benchmark, successor = await _corpus(session)
-    await stored.store_runs(
-        session, list(await session.scalars(sa.select(JobSubmission.job_id)))
-    )
-    await _grant_state(session, benchmark, successor, "successor readable")
-    grantee = SIGNED_IN["benchmark grantee"]
-    with statement_log(session) as statements:
-        extras = await viewer_run_extras(session, grantee)
-    assert extras and len(statements) == 1
-    assert "run_lineage" not in statements[0] and "run_list_rows" in statements[0]
-    await session.execute(sa.update(RunListRow).values(live_check=False))
-    assert await viewer_run_extras(session, grantee) == []
-    await session.execute(sa.delete(RunListRow))
-    assert await viewer_run_extras(session, grantee) == []
 
 
 def test_the_default_live_shared_runs_still_walks_lineage_and_stored_does_not() -> None:

@@ -4,7 +4,7 @@ from uuid import UUID
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
-from test_plugin_runs_api import ADMIN
+from plugin_runs_api_support import ADMIN
 from test_prompt_workspaces_api import ORCHESTRATOR, TEMPLATE, _linked, _listing, _view
 from test_task_qa_prompt_selection import conversation
 

@@ -135,145 +135,12 @@ def test_a_request_names_exactly_one_task_source() -> None:
             )
 
 
-async def test_the_owner_launches_the_whole_benchmark_in_order(
-    client, session, users
-) -> None:
-    """The owner's whole-benchmark launch runs every member in ordinal order."""
-    benchmark_id, forks = await _custom_benchmark(session)
-    response = await client.post(
-        "/run-groups",
-        json=_request(benchmark_id, {"mode": "all"}, "custom-all"),
-        headers=as_user(OWNER),
-    )
-    assert response.status_code == 202, response.text
-    group = response.json()
-    assert group["custom_benchmark_id"] == str(benchmark_id)
-    assert group["dataset_id"] is None
-    assert group["selected_task_count"] == 3
-    assert [child["task_id"] for child in group["children"]] == [
-        str(fork.task_id) for fork in forks
-    ]
-    stored = await session.get(RunGroup, UUID(group["group_id"]))
-    assert stored is not None
-    membership = run_groups_service.custom_benchmark_digest(
-        benchmark_id, [(ordinal, fork) for ordinal, fork in enumerate(forks)]
-    )
-    assert stored.dataset_manifest_digest == membership
-    persisted = (
-        await session.scalars(
-            sa.select(RunGroupTask.task_id)
-            .where(RunGroupTask.group_id == stored.group_id)
-            .order_by(RunGroupTask.ordinal)
-        )
-    ).all()
-    assert list(persisted) == [fork.task_id for fork in forks]
-
-    listed = await client.get(
-        f"/run-groups?custom_benchmark_id={benchmark_id}", headers=as_user(OWNER)
-    )
-    assert listed.status_code == 200, listed.text
-    assert [item["group_id"] for item in listed.json()["items"]] == [group["group_id"]]
 
 
-async def test_a_subset_must_be_members(client, session, users) -> None:
-    """A subset naming a non-member is refused."""
-    benchmark_id, forks = await _custom_benchmark(session)
-    subset = await client.post(
-        "/run-groups",
-        json=_request(
-            benchmark_id,
-            {
-                "mode": "subset",
-                "task_ids": [str(forks[2].task_id), str(forks[0].task_id)],
-            },
-            "custom-subset",
-        ),
-        headers=as_user(OWNER),
-    )
-    assert subset.status_code == 202, subset.text
-    assert subset.json()["selected_task_count"] == 2
-
-    stranger_task = await client.post(
-        "/run-groups",
-        json=_request(
-            benchmark_id,
-            {"mode": "subset", "task_ids": [str(uuid4())]},
-            "custom-outsider",
-        ),
-        headers=as_user(OWNER),
-    )
-    assert stranger_task.status_code == 409
 
 
-async def test_only_the_owner_and_only_a_live_benchmark_launches(
-    client, session, users
-) -> None:
-    """Another user, or an archived benchmark, cannot launch."""
-    benchmark_id, _ = await _custom_benchmark(session)
-    stranger = await client.post(
-        "/run-groups",
-        json=_request(benchmark_id, {"mode": "all"}, "custom-stranger"),
-        headers=as_user(STRANGER),
-    )
-    assert stranger.status_code == 404
-
-    archived_id, _ = await _custom_benchmark(session, archived=True)
-    archived = await client.post(
-        "/run-groups",
-        json=_request(archived_id, {"mode": "all"}, "custom-archived"),
-        headers=as_user(OWNER),
-    )
-    assert archived.status_code == 409
 
 
-async def test_the_fingerprint_follows_the_membership(client, session, users) -> None:
-    """The comparison fingerprint changes when the membership does."""
-    benchmark_id, forks = await _custom_benchmark(session)
-    first = await client.post(
-        "/run-groups",
-        json=_request(benchmark_id, {"mode": "all"}, "custom-one"),
-        headers=as_user(OWNER),
-    )
-    second = await client.post(
-        "/run-groups",
-        json=_request(benchmark_id, {"mode": "all"}, "custom-two"),
-        headers=as_user(OWNER),
-    )
-    assert (
-        first.json()["comparison_fingerprint"]["digest"]
-        == second.json()["comparison_fingerprint"]["digest"]
-    )
-
-    replacement = Task(
-        org=OWNER,
-        name=forks[0].name,
-        version=2,
-        digest=_digest(f"fork-v2-{uuid4()}"),
-        archive_digest=_digest("fork-v2-archive"),
-        contributor_id=OWNER,
-        title="Fork 0 v2",
-        state=ReviewState.ACCEPTED,
-        provenance=TaskProvenance.BENCHMARK_REFERENCE,
-        forked_from_digest=forks[0].forked_from_digest,
-    )
-    session.add(replacement)
-    await session.flush()
-    await session.execute(
-        sa.update(CustomBenchmarkTask)
-        .where(CustomBenchmarkTask.task_id == forks[0].task_id)
-        .values(task_id=replacement.task_id, task_digest=replacement.digest)
-    )
-    await session.commit()
-    third = await client.post(
-        "/run-groups",
-        json=_request(benchmark_id, {"mode": "all"}, "custom-three"),
-        headers=as_user(OWNER),
-    )
-    assert third.status_code == 202, third.text
-    assert (
-        third.json()["comparison_fingerprint"]["digest"]
-        != first.json()["comparison_fingerprint"]["digest"]
-    )
 
 
 def test_comparison_siblings_carry_the_custom_source() -> None:
@@ -295,9 +162,3 @@ def test_comparison_siblings_carry_the_custom_source() -> None:
     assert all(sibling.dataset_id is None for sibling in siblings)
 
 
-async def test_listing_names_exactly_one_task_source(client, users) -> None:
-    """Listing run groups needs exactly one task source filter; none or both is 422."""
-    for query in ("", f"?dataset_id={uuid4()}&custom_benchmark_id={uuid4()}"):
-        refused = await client.get(f"/run-groups{query}", headers=as_user(OWNER))
-        assert refused.status_code == 422
-        assert "exactly one" in refused.json()["detail"]

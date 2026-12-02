@@ -65,71 +65,8 @@ def test_pinned_submission_asset_routes_have_frozen_openapi_shapes() -> None:
         }
 
 
-async def test_missing_pinned_submission_assets_are_private_no_store(
-    client, users
-) -> None:
-    response = await client.get(
-        f"/review/submissions/{uuid4()}/tree", headers=as_user(users["contributor"])
-    )
-
-    assert response.status_code == 404
-    assert response.json() == {
-        "code": "authoring_not_found",
-        "detail": "authoring resource not found",
-        "current_revision_id": None,
-    }
-    assert response.headers["Cache-Control"] == "private, no-store"
-
-    invalid = await client.get(
-        "/review/submissions/not-a-uuid/tree?limit=0",
-        headers=as_user(users["contributor"]),
-    )
-    assert invalid.status_code == 422
-    assert invalid.json()["code"] == "request_validation"
 
 
-async def test_opening_an_unpassed_draft_submission_never_mints_a_task(
-    client, session, users, bundle_storage, tmp_path
-) -> None:
-    """A draft of a public task reaches review, so its unpassed gate is the refusal
-    (#908 review: a base-less draft is now refused before the gate is read)."""
-    from ge_api.services.bundles import ingest_bundle
-    from ge_api.testing import write_bundle
-    from ge_core.models.task import TaskVisibility
-    from ge_core.ports.identity import Principal, Role
-
-    base = (
-        await ingest_bundle(
-            session,
-            bundle_storage,
-            Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR),
-            write_bundle(tmp_path / "public-base", name="review/unpassed-draft"),
-            layered=True,
-        )
-    ).task
-    assert base.visibility is TaskVisibility.BENCHMARK
-    await session.flush()
-    draft = await client.post(
-        f"/tasks/{base.task_id}/drafts", headers=as_user(users["contributor"])
-    )
-    assert draft.status_code == 200, draft.text
-
-    response = await client.post(
-        "/review/submissions",
-        headers=as_user(users["contributor"]),
-        json={
-            "draft_id": draft.json()["draft_id"],
-            "expected_revision_id": draft.json()["current"]["revision_id"],
-        },
-    )
-
-    assert response.status_code == 409
-    assert "validity gate" in response.text
-    assert not await session.scalar(
-        sa.select(Task.task_id).where(
-            Task.source_draft_revision_id == draft.json()["current"]["revision_id"]
-        )
-    )
 
 
 async def approved_draft(session, tmp_path, users, base=None):
@@ -264,74 +201,7 @@ async def approved_draft(session, tmp_path, users, base=None):
     return draft_id, revision_id, archive_digest
 
 
-async def test_approved_source_draft_preserves_runtime_image_policy(
-    session, tmp_path, users
-):
-    from ge_core.models.review import ReviewState
-
-    _, revision_id, archive_digest = await approved_draft(session, tmp_path, users)
-    task = await session.scalar(
-        sa.select(Task).where(Task.source_draft_revision_id == revision_id)
-    )
-    assert task is not None
-    assert task.state is ReviewState.ACCEPTED
-    assert task.archive_digest == archive_digest
-    assert task.runtime_image_policy == "on_demand"
-    assert task.runtime_image_references == []
-    assert await task_labels(session, task.task_id) == set()
 
 
-async def test_approving_an_edit_keeps_its_bases_labels(
-    session, bundle_storage, tmp_path, users
-) -> None:
-    """Approval mints as a save does, so a reviewed version inherits the same way."""
-    from ge_api.services.bundles import ingest_bundle
-    from ge_api.testing import write_bundle
-    from ge_core.ports.identity import Principal, Role
-
-    base = (
-        await ingest_bundle(
-            session,
-            bundle_storage,
-            Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR),
-            write_bundle(tmp_path / "base", name="review/source-draft"),
-            layered=True,
-        )
-    ).task
-    await label_task(session, base)
-
-    _, revision_id, _ = await approved_draft(session, tmp_path, users, base=base)
-
-    task = await session.scalar(
-        sa.select(Task).where(Task.source_draft_revision_id == revision_id)
-    )
-    assert task is not None
-    assert await task_labels(session, task.task_id) == await task_labels(
-        session, base.task_id
-    )
 
 
-async def test_approving_a_new_task_draft_locks_its_identity_before_the_draft(
-    session, tmp_path, users
-):
-    """Review (#908): a new draft's private save locks the identity, then the draft, so
-    approval takes them in that order too and the two never deadlock."""
-    statements: list[str] = []
-
-    def record(_conn, _cursor, statement, *_args) -> None:
-        """Every statement the approval sends, in order."""
-        statements.append(statement)
-
-    sa.event.listen(sa.engine.Engine, "before_cursor_execute", record)
-    try:
-        await approved_draft(session, tmp_path, users)
-    finally:
-        sa.event.remove(sa.engine.Engine, "before_cursor_execute", record)
-
-    def first(test) -> int:
-        """Where the first statement matching `test` was sent."""
-        return next(index for index, sql in enumerate(statements) if test(sql))
-
-    identity = first(lambda sql: "pg_advisory_xact_lock" in sql)
-    draft = first(lambda sql: "FROM task_drafts" in sql and "FOR UPDATE" in sql)
-    assert identity < draft

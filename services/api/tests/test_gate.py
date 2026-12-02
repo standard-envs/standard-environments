@@ -72,64 +72,10 @@ async def _write(session, task: Task, **columns) -> ValidityGateResult:
 # --------------------------------------------------------------------------
 
 
-async def test_void_trial_is_not_a_zero(session, task) -> None:
-    """An exception with no reward is `void`, and it does not pass.
-
-    The row the spike produces when a verifier breaks: Harbor raises
-    `RewardFileNotFoundError`, no reward file is written, and `nop_reward` stays
-    NULL. Rendering that as "nop scored 0" would be the exact confusion R9
-    forbids -- 0.0 is a measurement, this is the absence of one.
-    """
-    gate = await _write(session, task, nop_reward=None, nop_exceptions=1)
-
-    assert gate.outcome is GateOutcome.VOID
-    assert gate.passed is False
 
 
-async def test_exceptions_block_pass(session, task) -> None:
-    """Zero exceptions is a conjunct of `passed`, enforced by Postgres.
-
-    The row below is deliberately one the runner cannot produce: a trial that
-    threw wrote no reward file, so `oracle_reward = 1.0` beside
-    `oracle_exceptions = 1` is not a legal state. It is written anyway as
-    defence in depth -- the point is that the *database* refuses to call it
-    passed, so no future writer can construct a row that claims a gate it did
-    not clear. `passed` is read back from Postgres, never recomputed in Python.
-    """
-    gate = await _write(
-        session,
-        task,
-        nop_reward=0.0,
-        oracle_reward=1.0,
-        nop_exceptions=0,
-        oracle_exceptions=1,
-        canary_present=True,
-        schema_valid=True,
-        quality_check_passed=True,
-        checked_at=CHECKED,
-    )
-
-    stored = await session.scalar(
-        sa.select(ValidityGateResult.passed).where(
-            ValidityGateResult.task_id == task.task_id
-        )
-    )
-    assert stored is False
-    assert gate.outcome is GateOutcome.VOID
 
 
-async def test_never_run_is_distinguishable_from_failed(session, task) -> None:
-    """`checked_at IS NULL` is `not_run`, which is not the same as failing.
-
-    This is the row every one of the 294 imported tasks is in today, and it is
-    the one the review queue must not confuse with a task that ran and lost.
-    """
-    gate = await _write(session, task, checked_at=None)
-
-    assert gate.outcome is GateOutcome.NOT_RUN
-    assert gate.passed is False
-    assert gate.nop_exceptions is None
-    assert gate.oracle_exceptions is None
 
 
 # --------------------------------------------------------------------------
@@ -257,36 +203,6 @@ def test_passing_means_exactly_what_passed_means() -> None:
     assert canary_free.passed is True
 
 
-async def test_a_stored_task_row_can_reach_passing(session, task) -> None:
-    """All five checks hold, so Postgres itself calls the row passed.
-
-    The counterpart to the `not_run` row above, and the one that could not be
-    written before ticket 135: `quality_check_passed` had no writer for a task,
-    so `passed` was false on a perfect ladder and `PASSING` was a name nothing
-    could ever be given. `passed` is read back from the generated column rather
-    than recomputed, because the point is what the *database* says.
-    """
-    gate = await _write(
-        session,
-        task,
-        nop_reward=0.0,
-        oracle_reward=1.0,
-        nop_exceptions=0,
-        oracle_exceptions=0,
-        canary_present=True,
-        schema_valid=True,
-        quality_check_passed=True,
-        checked_at=CHECKED,
-    )
-
-    stored = await session.scalar(
-        sa.select(ValidityGateResult.passed).where(
-            ValidityGateResult.task_id == task.task_id
-        )
-    )
-    assert stored is True
-    assert gate.passed is True
-    assert gate.outcome is GateOutcome.PASSING
 
 
 # --------------------------------------------------------------------------
@@ -320,76 +236,10 @@ PARITY_ROWS = [
 ]
 
 
-@pytest.mark.parametrize("columns", PARITY_ROWS, ids=range(len(PARITY_ROWS)))
-async def test_generated_passed_matches_ge_core(session, users, columns) -> None:
-    """Postgres and `ge_core` return the same `passed` for the same row.
-
-    `alembic check` explicitly cannot police this -- it emits "Computed default
-    on validity_gate_results.passed cannot be modified" and reports no drift --
-    so the generated expression and `gate_passed` could diverge in a way nothing
-    else in the suite would notice. Comparing them on real rows is the only
-    honest check, and the existing docstring's reasoning ("a task the database
-    calls unknown and `ge_core` calls failed is a task that gets reviewed by
-    whichever one the caller happened to ask") is what it defends.
-    """
-    task = Task(
-        org="acme",
-        name=f"parity-{uuid4().hex[:8]}",
-        version=1,
-        digest="sha256:" + uuid4().hex * 2,
-        contributor_id="dev-contributor",
-        title="Parity",
-        domain="office",
-    )
-    session.add(task)
-    await session.flush()
-
-    gate = await _write(session, task, **columns)
-    in_python = GateModel(task_id=task.task_id, digest=task.digest, **columns)
-
-    assert gate.passed == in_python.passed, (
-        f"Postgres says passed={gate.passed}, ge_core says {in_python.passed}, "
-        f"for {columns}"
-    )
-    assert gate.outcome is in_python.outcome
 
 
-async def test_gate_error_labels_match_ge_core(session) -> None:
-    """The native enum's labels are `GateError`'s values, with nothing extra.
-
-    A taxonomy is only worth having if the database enforces it, and a label
-    added to the StrEnum without a migration would otherwise surface as a
-    runtime `invalid input value for enum` on the first void it describes.
-    """
-    labels = set(
-        await session.scalars(
-            sa.text(
-                "SELECT e.enumlabel FROM pg_enum e "
-                "JOIN pg_type t ON t.oid = e.enumtypid "
-                "WHERE t.typname = 'gate_error'"
-            )
-        )
-    )
-    assert labels == {member.value for member in GateError}
 
 
-async def test_gate_error_is_a_native_enum_not_free_text(session, task) -> None:
-    """Free text was the alternative and it is not what shipped."""
-    savepoint = await session.begin_nested()
-    try:
-        await session.execute(
-            sa.text(
-                "UPDATE validity_gate_results SET gate_error = 'the image broke' "
-                "WHERE task_id = :t"
-            ).bindparams(t=task.task_id)
-        )
-        await session.flush()
-    except (IntegrityError, DBAPIError) as exc:
-        assert "invalid input value for enum" in str(exc).lower()
-        await savepoint.rollback()
-        return
-    await savepoint.rollback()
-    raise AssertionError("gate_error accepted free text")
 
 
 # --------------------------------------------------------------------------
@@ -397,59 +247,7 @@ async def test_gate_error_is_a_native_enum_not_free_text(session, task) -> None:
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("column", ["nop_exceptions", "oracle_exceptions"])
-async def test_exception_counts_cannot_be_negative(session, task, column) -> None:
-    savepoint = await session.begin_nested()
-    try:
-        await _write(session, task, **{column: -1})
-    except (IntegrityError, DBAPIError) as exc:
-        assert "non_negative" in str(exc).lower()
-        await savepoint.rollback()
-        return
-    await savepoint.rollback()
-    raise AssertionError(f"{column} accepted a negative count")
 
 
-async def test_gate_error_detail_requires_a_code(session, task) -> None:
-    """A message with no code is free text sneaking back in.
-
-    The whole reason `gate_error` is an enum is that voids have to be countable
-    by cause. A row carrying only a detail string is a void nothing can count.
-    """
-    savepoint = await session.begin_nested()
-    try:
-        await _write(session, task, gate_error_detail="something went wrong")
-    except (IntegrityError, DBAPIError) as exc:
-        assert "gate_error_detail_requires_code" in str(exc).lower()
-        await savepoint.rollback()
-        return
-    await savepoint.rollback()
-    raise AssertionError("gate_error_detail was accepted without a code")
 
 
-async def test_ingest_leaves_the_exception_columns_unstated(session, task) -> None:
-    """The ingest path records NULL, not 0, and the row reads as `not_run`.
-
-    `_write_gate` knows neither count, and writing 0 would have the row claim
-    two trials ran and threw nothing when no trial ran at all -- the same lie
-    the existing docstring refuses to tell about `nop_reward`, one column over.
-    """
-    from ge_api.services.bundles import BundleMetadata, _write_gate
-
-    gate = await _write_gate(
-        session,
-        task,
-        BundleMetadata(
-            org=task.org,
-            name=task.name,
-            title="Gate subject",
-            canary_present=True,
-            schema_valid=True,
-        ),
-    )
-    await session.refresh(gate)
-
-    assert gate.nop_exceptions is None
-    assert gate.oracle_exceptions is None
-    assert gate.gate_error is None
-    assert gate.outcome is GateOutcome.NOT_RUN

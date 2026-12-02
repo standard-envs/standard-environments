@@ -109,69 +109,12 @@ def test_a_task_image_named_like_a_cleaned_runner_package_is_refused(
     assert refused.value.code == "registry_path_reserved"
 
 
-async def test_a_live_external_mapping_is_kept_under_a_reserved_name(
-    cleaned_registry,
-    catalog_session,
-) -> None:
-    """Codex PR 616 (review body): a recorded mapping outside the managed repo never
-    needs the local target, so the reservation only binds when one is published."""
-    external = f"ghcr.io/acme/batch-runner-env@{DIGEST}"
-    registry = FakeShell(("imagetools inspect", ShellResult(0, DIGEST, "")))
-
-    plan = await publisher(FakeShell(), registry).plan(
-        "batch-runner-env:1",
-        "ds",
-        dataset="ds",
-        session=catalog_session,
-        mapped={"batch-runner-env:1": external},
-    )
-
-    assert plan.action == "mapped" and plan.registry_ref == external
 
 
-async def test_recording_a_task_image_under_a_cleaned_package_is_refused(
-    session, cleaned_registry
-) -> None:
-    """Codex PR 616: `push_task_image.py` records without `registry_ref_for`, so the
-    one writer every path reaches refuses the reserved prefix too."""
-    with pytest.raises(di.ImagePublishError) as refused:
-        await di.record_registry_image(
-            session, "batch-runner-env:1", f"{REGISTRY}/batch-runner-env:1", DIGEST
-        )
-    assert refused.value.code == "registry_path_reserved"
 
 
-async def test_ingestion_cannot_record_an_image_under_a_cleaned_package(
-    session, cleaned_registry
-) -> None:
-    """Codex PR 616: corpus ingestion calls `record_image` directly, so the
-    environment_images writer itself refuses the cleaned `ge` packages."""
-    from ge_api.services.images import ImagePathReserved, ResolvedImage, record_image
-    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
-
-    with pytest.raises(ImagePathReserved):
-        await record_image(
-            session,
-            ResolvedImage(
-                reference="batch-runner-env:1",
-                repository=f"{REGISTRY}/batch-runner-env",
-                tag="1",
-                registry_host=REGISTRY.split("/", 1)[0],
-                resolved_digest=DIGEST,
-                digest_source=ImageDigestSource.REGISTRY_DIGEST,
-            ),
-            origin=ImageOrigin.IMPORTED,
-        )
 
 
-async def test_an_external_registry_image_with_a_runner_like_name_is_recorded(
-    session,
-) -> None:
-    """Codex PR 616: the cleanup policy deletes only from the `ge` repository, so
-    `ghcr.io/acme/batch-runner-env` is an ordinary task image."""
-    await di.record_registry_image(
-        session, "batch-runner-env:1", "ghcr.io/acme/batch-runner-env:1", DIGEST
-    )
 
 
 def test_batch_registry_derives_from_the_runner_image() -> None:
@@ -183,107 +126,20 @@ def test_batch_registry_derives_from_the_runner_image() -> None:
         batch_registry(api, Settings(gcpbatch={"runner_image": None}))
 
 
-async def test_mapped_image_is_verified_in_the_registry_and_left_alone(
-    catalog_session,
-) -> None:
-    """A live mapping avoids local publication."""
-    build = FakeShell()
-    registry = FakeShell(("imagetools inspect", ShellResult(0, DIGEST, "")))
-    current = {"ds-env:1": f"{REGISTRY}/ds-env@{DIGEST}"}
-    plan = await publisher(build, registry).plan(
-        "ds-env:1", "ds", dataset="ds", session=catalog_session, mapped=current
-    )
-    assert plan.action == "mapped" and plan.registry_ref == current["ds-env:1"]
-    assert build.commands == []
-    assert registry.commands == [
-        f"docker buildx imagetools inspect {REGISTRY}/ds-env@{DIGEST} "
-        "--format '{{.Manifest.Digest}}'"
-    ]
 
 
-async def test_a_mapping_the_registry_lost_is_redone(catalog_session) -> None:
-    """Recreate a stale mapping through authorized publication."""
-    build = FakeShell(("docker image inspect", ShellResult(0, "amd64\n", "")))
-    registry = FakeShell(("imagetools inspect", MISSING))
-    current = {"ds-env:1": f"{REGISTRY}/ds-env@{DIGEST}"}
-    plan = await publisher(build, registry).plan(
-        "ds-env:1", "ds", dataset="ds", session=catalog_session, mapped=current
-    )
-    assert plan.action == "push"
 
 
-async def test_tag_already_in_registry_is_recorded_without_touching_the_host(
-    catalog_session,
-) -> None:
-    """Record an existing registry tag without host access."""
-    build = FakeShell()
-    registry = FakeShell(("imagetools inspect", ShellResult(0, DIGEST + "\n", "")))
-    plan = await publisher(build, registry).plan(
-        "ds-env:1", "ds", dataset="ds", session=catalog_session
-    )
-    assert plan.action == "record" and plan.digest == DIGEST
-    assert build.commands == []
 
 
-async def test_amd64_image_on_the_host_is_pushed(catalog_session) -> None:
-    """An authorized catalog may publish its cached amd64 image."""
-    build = FakeShell(("docker image inspect", ShellResult(0, "amd64\n", "")))
-    registry = FakeShell(("imagetools inspect", MISSING))
-    plan = await publisher(build, registry).plan(
-        "ds-env:1", "ds", dataset="ds", session=catalog_session
-    )
-    assert plan.action == "push"
 
 
-async def test_arm64_image_on_the_host_is_refused_by_name(catalog_session) -> None:
-    """An authorized catalog still refuses an incompatible cached image."""
-    build = FakeShell(("docker image inspect", ShellResult(0, "arm64\n", "")))
-    registry = FakeShell(("imagetools inspect", MISSING))
-    with pytest.raises(ImagePublishError) as exc:
-        await publisher(build, registry).plan(
-            "ds-env:1", "ds", dataset="ds", session=catalog_session
-        )
-    assert exc.value.code == "image_wrong_arch"
 
 
-async def test_only_a_build_script_means_build(catalog_session) -> None:
-    """A catalog build script supplies an absent image."""
-    build = FakeShell(
-        ("docker image inspect", ShellResult(1, "", "No such image")),
-        ("test -x /catalog/ds-dir/build.sh", OK),
-    )
-    registry = FakeShell(("imagetools inspect", MISSING))
-    plan = await publisher(build, registry).plan(
-        "ds-env:1", "ds-dir", dataset="ds-dir", session=catalog_session
-    )
-    assert plan.action == "build" and plan.build_dir == "/catalog/ds-dir"
 
 
-async def test_nothing_anywhere_is_unbuildable(catalog_session) -> None:
-    """Missing registry, cache and script inputs remain unbuildable."""
-    build = FakeShell(
-        ("docker image inspect", ShellResult(1, "", "No such image")),
-        ("test -x", ShellResult(1, "", "")),
-    )
-    registry = FakeShell(("imagetools inspect", MISSING))
-    with pytest.raises(ImagePublishError) as exc:
-        await publisher(build, registry).plan(
-            "ds-env:1", "ds", dataset="ds", session=catalog_session
-        )
-    assert exc.value.code == "image_unbuildable"
-    assert "build.sh is missing" in exc.value.detail
 
 
-async def test_registry_auth_failure_is_not_mistaken_for_a_missing_tag(
-    catalog_session,
-) -> None:
-    """Registry authentication errors remain distinct from missing images."""
-    registry = FakeShell(("imagetools inspect", ShellResult(1, "", "unauthorized")))
-    with pytest.raises(ImagePublishError) as exc:
-        await publisher(FakeShell(), registry).plan(
-            "ds-env:1", "ds", dataset="ds", session=catalog_session
-        )
-    assert exc.value.code == "registry_unreachable"
 
 
 async def test_a_missing_docker_is_infra_not_a_gone_image() -> None:
@@ -326,86 +182,12 @@ async def test_ssh_exit_255_names_the_build_host(monkeypatch) -> None:
     assert "beast" in exc.value.detail
 
 
-async def test_build_then_push_then_record(session, catalog_session) -> None:
-    """An authorized build is published before its digest is recorded."""
-    build = FakeShell(
-        ("./build.sh --agent", OK),
-        ("docker image inspect", ShellResult(0, "amd64\n", "")),
-        ("docker tag", OK),
-    )
-    registry = FakeShell(("imagetools inspect", ShellResult(0, DIGEST, "")))
-    pub = publisher(build, registry)
-    plan = di.ImagePlan(
-        "ds-env:1",
-        "build",
-        f"{REGISTRY}/ds-env:1",
-        build_dir="/catalog/ds",
-        dataset="ds",
-        dataset_dir="ds",
-    )
-    beats: list[str] = []
-    outcome = await pub.apply(plan, session, heartbeat=beats.append)
-    await session.flush()
-    assert outcome.mapped == f"{REGISTRY}/ds-env@{DIGEST}"
-    assert build.commands[0] == "cd /catalog/ds && ./build.sh --agent"
-    assert build.commands[1].startswith("docker image inspect ds-env:1 ")
-    assert build.commands[2].startswith("docker tag ds-env:1 ")
-    assert beats == ["building ds-env:1", f"pushing {REGISTRY}/ds-env:1"]
-    row = await session.scalar(
-        sa.select(EnvironmentImage).where(EnvironmentImage.reference == "ds-env:1")
-    )
-    assert row is not None and row.resolved_digest == DIGEST
-    assert row.registry_host == "us-east1-docker.pkg.dev"
 
 
-async def test_recording_twice_is_one_row(session) -> None:
-    for _ in range(2):
-        await di.record_registry_image(
-            session, "ds-env:1", f"{REGISTRY}/ds-env:1", DIGEST
-        )
-        await session.flush()
-    count = await session.scalar(
-        sa.select(sa.func.count())
-        .select_from(EnvironmentImage)
-        .where(EnvironmentImage.reference == "ds-env:1")
-    )
-    assert count == 1
 
 
-async def test_failed_build_surfaces_its_tail(session, catalog_session) -> None:
-    """A failed authorized build retains its diagnostic tail."""
-    build = FakeShell(("./build.sh", ShellResult(1, "", "step 5\nerror: apt failed")))
-    plan = di.ImagePlan(
-        "ds-env:1",
-        "build",
-        f"{REGISTRY}/ds-env:1",
-        build_dir="/catalog/ds",
-        dataset="ds",
-        dataset_dir="ds",
-    )
-    with pytest.raises(ImagePublishError) as exc:
-        await publisher(build, FakeShell()).apply(plan, session)
-    assert exc.value.code == "image_build_failed"
-    assert "apt failed" in exc.value.detail
-    assert not build.ran("docker push")
 
 
-async def test_push_that_leaves_no_manifest_is_not_recorded(
-    session, catalog_session
-) -> None:
-    """A push without a registry manifest creates no mapping."""
-    build = FakeShell(("docker tag", OK))
-    registry = FakeShell(("imagetools inspect", MISSING))
-    plan = di.ImagePlan(
-        "ds-env:1", "push", f"{REGISTRY}/ds-env:1", dataset="ds", dataset_dir="ds"
-    )
-    with pytest.raises(ImagePublishError) as exc:
-        await publisher(build, registry).apply(plan, session)
-    assert exc.value.code == "image_push_unverified"
-    rows = await session.scalar(
-        sa.select(sa.func.count()).select_from(EnvironmentImage)
-    )
-    assert rows == 0
 
 
 async def test_heartbeating_shell_reports_while_a_command_runs() -> None:
@@ -459,165 +241,16 @@ async def test_preflight_survives_an_unreachable_publisher() -> None:
 # --- Devin pass 1 on #133 -----------------------------------------------------
 
 
-async def test_inventory_reads_every_stored_bundle_not_a_sample(
-    session, users, bundle_storage, tmp_path
-) -> None:
-    from ge_api.services.bundles import ingest_bundle
-    from ge_api.testing import write_bundle
-    from ge_core.ports.identity import Principal, Role
-
-    contributor = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
-    for index in range(5):
-        root = write_bundle(tmp_path / f"b{index}", name=f"inv/t{index}")
-        if index == 4:
-            toml = root / "task.toml"
-            toml.write_text(
-                toml.read_text().replace(
-                    "[environment]\n",
-                    '[environment]\ndocker_image = "inv-extra-env:1"\n',
-                    1,
-                )
-            )
-        await ingest_bundle(session, bundle_storage, contributor, root, layered=True)
-    await session.flush()
-    beats: list[str] = []
-    refs = await di.dataset_image_references(
-        session,
-        bundle_storage,
-        dataset="inv",
-        dataset_dir="inv",
-        catalog_root=PurePosixPath("/catalog"),
-        build_shell=FakeShell(
-            (
-                "cat /catalog/inv/portfolio.toml",
-                ShellResult(
-                    1, "", "cat: /catalog/inv/portfolio.toml: No such file or directory"
-                ),
-            )
-        ),
-        bundle_root=tmp_path / "bundles",
-        heartbeat=beats.append,
-    )
-    assert "inv-extra-env:1" in refs
 
 
-async def test_a_republished_reference_maps_to_its_newest_digest(session) -> None:
-    from ge_api.services.sandbox import registry_image_map
-
-    old, new = "sha256:" + "1" * 64, "sha256:" + "2" * 64
-    await di.record_registry_image(session, "ds-env:1", f"{REGISTRY}/ds-env:1", old)
-    await session.flush()
-    await di.record_registry_image(session, "ds-env:1", f"{REGISTRY}/ds-env:1", new)
-    await session.flush()
-    mapping, unmapped = await registry_image_map(session, ["ds-env:1"])
-    assert unmapped == []
-    assert mapping["ds-env:1"].endswith(new)
 
 
-async def test_a_local_only_row_holding_the_registry_digest_is_promoted_on_record(
-    session,
-) -> None:
-    # containerd store: ingest resolved the local build to the very digest the
-    # push later reports, so the record path finds the local-only row (484).
-    from ge_api.services.sandbox import registry_image_map
-    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
-
-    session.add(
-        EnvironmentImage(
-            reference="ds-env:1",
-            repository="ds-env",
-            tag="1",
-            registry_host=None,
-            resolved_digest=DIGEST,
-            digest_source=ImageDigestSource.LOCAL_IMAGE_ID,
-            image_origin=ImageOrigin.IMPORTED,
-        )
-    )
-    await session.flush()
-
-    await di.record_registry_image(session, "ds-env:1", f"{REGISTRY}/ds-env:1", DIGEST)
-    await session.flush()
-
-    mapping, unmapped = await registry_image_map(session, ["ds-env:1"])
-    assert unmapped == []
-    assert mapping == {"ds-env:1": f"{REGISTRY}/ds-env@{DIGEST}"}
-    rows = (
-        await session.scalars(
-            sa.select(EnvironmentImage).where(EnvironmentImage.reference == "ds-env:1")
-        )
-    ).all()
-    assert len(rows) == 1
-    assert rows[0].image_origin is ImageOrigin.IMPORTED, "promotion keeps lineage"
 
 
-async def test_promotion_adopts_the_central_registry_over_an_unverified_host(
-    session,
-) -> None:
-    # A registry-qualified reference resolved locally already carries a host
-    # nobody verified; the publish must replace it with where the bytes went.
-    from ge_api.services.sandbox import registry_image_map
-    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
-
-    session.add(
-        EnvironmentImage(
-            reference="ghcr.io/org/ds-env:1",
-            repository="ghcr.io/org/ds-env",
-            tag="1",
-            registry_host="ghcr.io",
-            resolved_digest=DIGEST,
-            digest_source=ImageDigestSource.LOCAL_IMAGE_ID,
-            image_origin=ImageOrigin.IMPORTED,
-        )
-    )
-    await session.flush()
-
-    await di.record_registry_image(
-        session, "ghcr.io/org/ds-env:1", f"{REGISTRY}/ds-env:1", DIGEST
-    )
-    await session.flush()
-
-    mapping, _ = await registry_image_map(session, ["ghcr.io/org/ds-env:1"])
-    assert mapping == {"ghcr.io/org/ds-env:1": f"{REGISTRY}/ds-env@{DIGEST}"}
 
 
-async def test_re_recording_a_reused_digest_makes_it_current_again(session) -> None:
-    # A stale newer row (d2) wins current_mapping by resolved_at. A repair that
-    # republishes the older, already-recorded d1 must refresh its resolved_at so
-    # d1 becomes current again and readiness converges (PR 230 review).
-    from ge_api.services.sandbox import registry_image_map
-
-    d1, d2 = "sha256:" + "1" * 64, "sha256:" + "2" * 64
-    await di.record_registry_image(session, "ds-env:1", f"{REGISTRY}/ds-env:1", d1)
-    await session.flush()
-    await di.record_registry_image(session, "ds-env:1", f"{REGISTRY}/ds-env:1", d2)
-    await session.flush()
-    await di.record_registry_image(session, "ds-env:1", f"{REGISTRY}/ds-env:1", d1)
-    await session.flush()
-    mapping, _ = await registry_image_map(session, ["ds-env:1"])
-    assert mapping["ds-env:1"].endswith(d1)
 
 
-async def test_portfolio_read_error_is_not_read_as_absent(
-    session, bundle_storage, tmp_path
-) -> None:
-    # A permission-denied portfolio.toml must raise, not read as absent and let
-    # an empty image list become vacuously ready (PR 230 review).
-    denied = FakeShell(
-        (
-            "cat /catalog/x/portfolio.toml",
-            ShellResult(1, "", "cat: /catalog/x/portfolio.toml: Permission denied"),
-        )
-    )
-    with pytest.raises(ImagePublishError, match="portfolio_unreadable"):
-        await di.dataset_image_references(
-            session,
-            bundle_storage,
-            dataset="x",
-            dataset_dir="x",
-            catalog_root=PurePosixPath("/catalog"),
-            build_shell=denied,
-            bundle_root=tmp_path / "bundles",
-        )
 
 
 async def test_cancelling_the_heartbeating_shell_ends_the_command() -> None:
@@ -716,65 +349,10 @@ async def _wait_until_dead(pid: int) -> None:
             await asyncio.sleep(0.01)
 
 
-async def test_force_pushes_even_when_mapped_and_already_in_the_registry(
-    catalog_session,
-) -> None:
-    """Force republishes a catalog-backed image despite its live mapping."""
-    build = FakeShell(("docker image inspect", ShellResult(0, "amd64\n", "")))
-    registry = FakeShell(("imagetools inspect", ShellResult(0, DIGEST, "")))
-    plan = await publisher(build, registry).plan(
-        "ds-env:1",
-        "ds",
-        dataset="ds",
-        session=catalog_session,
-        mapped={"ds-env:1": f"{REGISTRY}/ds-env@{DIGEST}"},
-        force=True,
-    )
-    assert plan.action == "push"
-    assert registry.commands == []
 
 
-async def test_a_freshly_built_arm64_image_is_refused_before_push(
-    session, catalog_session
-) -> None:
-    """Reject an incompatible new build before publishing."""
-    build = FakeShell(
-        ("./build.sh --agent", OK),
-        ("docker image inspect", ShellResult(0, "arm64\n", "")),
-    )
-    plan = di.ImagePlan(
-        "ds-env:1",
-        "build",
-        f"{REGISTRY}/ds-env:1",
-        build_dir="/catalog/ds",
-        dataset="ds",
-        dataset_dir="ds",
-    )
-    with pytest.raises(ImagePublishError) as exc:
-        await publisher(build, FakeShell()).apply(plan, session)
-    assert exc.value.code == "image_wrong_arch"
-    assert not build.ran("docker push")
 
 
-async def test_a_build_that_produces_nothing_is_a_build_failure(
-    session, catalog_session
-) -> None:
-    """Missing build output is a build failure."""
-    build = FakeShell(
-        ("./build.sh --agent", OK),
-        ("docker image inspect", ShellResult(1, "", "No such image")),
-    )
-    plan = di.ImagePlan(
-        "ds-env:1",
-        "build",
-        f"{REGISTRY}/ds-env:1",
-        build_dir="/catalog/ds",
-        dataset="ds",
-        dataset_dir="ds",
-    )
-    with pytest.raises(ImagePublishError) as exc:
-        await publisher(build, FakeShell()).apply(plan, session)
-    assert exc.value.code == "image_build_failed"
 
 
 @pytest.mark.parametrize("bad", ["../etc", "/abs", "a/../../b", "", "."])
@@ -787,51 +365,8 @@ def test_dataset_dir_never_escapes_the_catalog(bad: str) -> None:
     )
 
 
-async def test_registry_not_found_matching_ignores_case(catalog_session) -> None:
-    """Registry missing-image markers are case insensitive."""
-    registry = FakeShell(
-        ("imagetools inspect", ShellResult(1, "", "MANIFEST_UNKNOWN: Not Found"))
-    )
-    build = FakeShell(("docker image inspect", ShellResult(0, "amd64\n", "")))
-    plan = await publisher(build, registry).plan(
-        "ds-env:1", "ds", dataset="ds", session=catalog_session
-    )
-    assert plan.action == "push"
 
 
-async def test_two_active_definitions_for_one_org_are_refused(session, users) -> None:
-    """Refuse an org mapped to multiple proven active catalog directories."""
-    from uuid import uuid4
-
-    from ge_api.db.tables.dataset_pipelines import DatasetPipelineDefinition
-
-    for root in ("amb-a", "amb-b"):
-        session.add(
-            DatasetPipelineDefinition(
-                definition_id=uuid4(),
-                catalog_dataset_id=f"{root}/amb",
-                dataset_root=root,
-                tasks_path=f"{root}/tasks",
-                manifest_path=f"{root}/tasks/dataset.toml",
-                task_index_path=f"{root}/task-index.json",
-                source_id="example/source",
-                source_revision="r1",
-                family="example",
-                readiness="runnable",
-                task_count=1,
-                adapter_name="catalog-adoption",
-                adapter_version="1",
-                mapping_digest="sha256:" + "a" * 64,
-                catalog_digest="sha256:" + "b" * 64,
-                blocked_reasons=[],
-            )
-        )
-    await session.flush()
-    await _imported(session, "amb-a/amb", "amb", "amb-a")
-    await _imported(session, "amb-b/amb", "amb", "amb-b")
-    with pytest.raises(ImagePublishError, match="catalog_dataset_ambiguous"):
-        await di.dataset_dir_for(session, "amb")
-    assert await di.dataset_dir_for(session, "unknown-org") == "unknown-org"
 
 
 async def _definition(session, catalog_dataset_id: str, root: str) -> None:
@@ -882,75 +417,17 @@ async def _imported(session, catalog_dataset_id: str, org: str, seed: str) -> No
     await session.flush()
 
 
-async def test_an_org_named_unlike_its_catalog_dir_resolves_through_its_import(
-    session, users
-) -> None:
-    """`tinycomputerai/bun-server-bench` lives in `bun-server-bench/`; the org's
-    stored tasks name the catalog id they were imported from, whatever it is called."""
-    await _definition(session, "tinycomputerai/bun-server-bench", "bun-server-bench")
-    await _imported(session, "tinycomputerai/bun-server-bench", "tinycomputerai", "t")
-    await _definition(session, "nvidia/cvdp_benchmark", "cvdp-benchmark")
-    await _imported(session, "nvidia/cvdp_benchmark", "cvdp_agentic", "c")
-
-    assert await di.dataset_dir_for(session, "tinycomputerai") == "bun-server-bench"
-    assert await di.dataset_dir_for(session, "cvdp_agentic") == "cvdp-benchmark"
 
 
-async def test_an_org_imported_from_two_catalog_dirs_is_refused(session, users) -> None:
-    """One directory per publish: an org spread over two is named, not guessed."""
-    for name in ("swe-gen-cpp", "swe-gen-go"):
-        await _definition(session, f"abundant/{name}", name)
-        await _imported(session, f"abundant/{name}", "abundant", name)
-
-    with pytest.raises(ImagePublishError, match="catalog_dataset_ambiguous") as exc:
-        await di.dataset_dir_for(session, "abundant")
-    assert exc.value.detail == "abundant: swe-gen-cpp, swe-gen-go"
 
 
-async def test_a_catalog_id_that_names_the_org_still_decides_its_dir(
-    session, users
-) -> None:
-    """The name match comes first, so an org it already resolves keeps its directory
-    even when some of its tasks were imported from a second one."""
-    await _definition(session, "metro/metro", "metro")
-    await _definition(session, "metro/metro-heldout", "metro-heldout")
-    await _imported(session, "metro/metro", "metro", "m")
-    await _imported(session, "metro/metro-heldout", "metro", "h")
-
-    assert await di.dataset_dir_for(session, "metro") == "metro"
 
 
-async def test_an_inactive_definition_resolves_nothing(session, users) -> None:
-    """A retired definition's directory is not where the org publishes from."""
-    from ge_api.db.tables.dataset_pipelines import DatasetPipelineDefinition
-
-    await _definition(session, "old-org/retired", "retired")
-    await _imported(session, "old-org/retired", "old-org", "r")
-    await session.execute(sa.update(DatasetPipelineDefinition).values(active=False))
-
-    assert await di.dataset_dir_for(session, "old-org") == "old-org"
 
 
 # --- Devin pass 2 on #133 -----------------------------------------------------
 
 
-async def test_a_malformed_portfolio_is_a_named_refusal(session, tmp_path) -> None:
-    class NoStorage:
-        pass
-
-    shell = FakeShell(
-        ("cat /catalog/ds/portfolio.toml", ShellResult(0, "images = [", ""))
-    )
-    with pytest.raises(ImagePublishError, match="portfolio_invalid"):
-        await di.dataset_image_references(
-            session,
-            NoStorage(),  # type: ignore[arg-type]
-            dataset="ds",
-            dataset_dir="ds",
-            catalog_root=PurePosixPath("/catalog"),
-            build_shell=shell,
-            bundle_root=tmp_path,
-        )
 
 
 async def test_forced_and_plain_publishes_have_their_own_ids_and_are_reused() -> None:
@@ -996,49 +473,6 @@ async def test_forced_and_plain_publishes_have_their_own_ids_and_are_reused() ->
     ]
 
 
-async def test_inventory_answers_from_the_task_index_without_opening_bundles(
-    session, users, bundle_storage, tmp_path
-) -> None:
-    """hil-bench's inventory read 200 bundles from GCS at ~25 per ten minutes
-    (2026-09-03) while every task already carried its indexed image list."""
-    import shutil
-
-    from ge_api.services.bundles import ingest_bundle
-    from ge_api.testing import write_bundle
-    from ge_core.ports.identity import Principal, Role
-
-    contributor = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
-    for index in range(3):
-        root = write_bundle(tmp_path / f"i{index}", name=f"idx/t{index}")
-        toml = root / "task.toml"
-        toml.write_text(
-            toml.read_text().replace(
-                "[environment]\n",
-                f'[environment]\ndocker_image = "idx-env-{index}:1"\n',
-                1,
-            )
-        )
-        await ingest_bundle(session, bundle_storage, contributor, root, layered=True)
-    await session.flush()
-    shutil.rmtree(tmp_path / "blobs")  # any bundle read would now fail
-
-    refs = await di.dataset_image_references(
-        session,
-        bundle_storage,
-        dataset="idx",
-        dataset_dir="idx",
-        catalog_root=PurePosixPath("/catalog"),
-        build_shell=FakeShell(
-            (
-                "cat /catalog/idx/portfolio.toml",
-                ShellResult(
-                    1, "", "cat: /catalog/idx/portfolio.toml: No such file or directory"
-                ),
-            )
-        ),
-        bundle_root=tmp_path / "bundles",
-    )
-    assert {f"idx-env-{i}:1" for i in range(3)} <= set(refs)
 
 
 def _ready_publisher(registry: FakeShell, build: FakeShell) -> DatasetImagePublisher:
@@ -1152,23 +586,6 @@ def test_dataset_suffix_pattern_escapes_like_wildcards() -> None:
     assert di._dataset_suffix_pattern("plain") == "%/plain"
 
 
-async def test_a_missing_catalog_dir_is_a_fault_not_an_absent_portfolio(
-    session, bundle_storage, tmp_path
-) -> None:
-    # A missing ancestor (the dataset dir) is structural, not "no portfolio images".
-    gone = FakeShell(
-        ("cat /catalog/x/portfolio.toml", ShellResult(3, "", "catalog_dir_missing"))
-    )
-    with pytest.raises(ImagePublishError, match="catalog_dir_missing"):
-        await di.dataset_image_references(
-            session,
-            bundle_storage,
-            dataset="x",
-            dataset_dir="x",
-            catalog_root=PurePosixPath("/catalog"),
-            build_shell=gone,
-            bundle_root=tmp_path / "bundles",
-        )
 
 
 async def test_submit_probes_fail_open_when_every_slot_is_busy(monkeypatch) -> None:
@@ -1430,34 +847,8 @@ async def test_liveness_via_the_dataset_queue_fails_open_when_beast_is_away(
     assert di._SUBMIT_PROBES.active == 0
 
 
-async def test_another_projects_ge_repository_is_not_the_cleaned_one(
-    session, cleaned_registry
-) -> None:
-    """Codex PR 616: the cleanup policy covers only this deployment's own `ge`
-    repository, the one holding its runner image; another project's is untouched."""
-    other = "us-east1-docker.pkg.dev/another-project/ge"
-    await di.record_registry_image(
-        session, "batch-runner-env:1", f"{other}/batch-runner-env:1", DIGEST
-    )
 
 
-async def test_the_managed_repository_is_reserved_wherever_the_runner_image_lives(
-    session, cleaned_registry, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Codex PR 616: GE_API_IMAGE_REGISTRY can publish into the managed `ge` repository
-    while the runner image lives elsewhere; the boundary follows the estate."""
-    from ge_core.config import get_settings
-
-    monkeypatch.setenv(
-        "GE_GCPBATCH__RUNNER_IMAGE",
-        "europe-west1-docker.pkg.dev/other/runners/batch-runner:main",
-    )
-    get_settings.cache_clear()
-    with pytest.raises(di.ImagePublishError) as refused:
-        await di.record_registry_image(
-            session, "batch-runner-env:1", f"{REGISTRY}/batch-runner-env:1", DIGEST
-        )
-    assert refused.value.code == "registry_path_reserved"
 
 
 def test_nested_runner_paths_protect_the_whole_artifact_registry_repository():

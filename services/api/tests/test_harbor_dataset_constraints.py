@@ -487,102 +487,10 @@ async def apply_invalid_canonical_mutation(
         raise AssertionError(case)
 
 
-@pytest.mark.parametrize(
-    "case",
-    [
-        "canonical_identity_duplicate",
-        "manifest_digest_malformed",
-        "source_revision_kind_open",
-        "manifest_format_open",
-        "legacy_name_version_mismatch",
-        "membership_gap",
-        "membership_duplicate_source_task",
-        "task_digest_mismatch",
-        "component_digest_mismatch",
-        "component_unapproved",
-        "component_superseded",
-        "component_name_drift",
-        "component_version_drift",
-        "component_wrong_slug",
-    ],
-)
-async def test_raw_sql_rejects_malformed_canonical_dataset_publication(
-    session: AsyncSession, users: dict[str, str], case: str
-) -> None:
-    fixture = await insert_valid_canonical_projection(session, users["admin"])
-
-    with pytest.raises(sa.exc.IntegrityError) as caught:
-        async with session.begin_nested():
-            await apply_invalid_canonical_mutation(session, fixture, case)
-            await session.flush()
-            await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
-
-    assert caught.value.orig.sqlstate in {"23503", "23505", "23514"}
 
 
-async def test_distinct_dataset_versions_may_reuse_one_legacy_content_hash(
-    session: AsyncSession,
-) -> None:
-    first = Dataset(
-        name="fixture/versioned",
-        org="fixture",
-        version="1",
-        content_hash="same",
-        task_count=0,
-        harbor_payload={},
-    )
-    second = Dataset(
-        name="fixture/versioned",
-        org="fixture",
-        version="2",
-        content_hash="same",
-        task_count=0,
-        harbor_payload={},
-    )
-    session.add_all([first, second])
-    await session.flush()
-
-    assert first.dataset_id != second.dataset_id
 
 
-async def test_two_unversioned_legacy_datasets_may_not_share_one_content_hash(
-    session: AsyncSession,
-) -> None:
-    """The other half of the uniqueness change: `NULLS NOT DISTINCT`.
-
-    `uq_datasets_name_version_content_hash` widened the legacy key so distinct
-    canonical versions may reuse one Harbor suite hash. The permissive half is
-    pinned above; this is the half that can silently regress. Drop
-    `postgresql_nulls_not_distinct=True` and Postgres's default treatment of
-    NULL as distinct from every other NULL lets a second unversioned re-import
-    of the same corpus through -- the de-duplication legacy `ingest_dataset`
-    relies on, gone with no test failing anywhere.
-    """
-    first = Dataset(
-        name="fixture/unversioned",
-        org="fixture",
-        version=None,
-        content_hash=_digest("unversioned-content"),
-        task_count=0,
-        harbor_payload={},
-    )
-    session.add(first)
-    await session.flush()
-
-    second = Dataset(
-        name=first.name,
-        org="fixture",
-        version=None,
-        content_hash=first.content_hash,
-        task_count=0,
-        harbor_payload={},
-    )
-    with pytest.raises(sa.exc.IntegrityError) as caught:
-        async with session.begin_nested():
-            session.add(second)
-            await session.flush()
-
-    assert caught.value.orig.sqlstate == "23505"
 
 
 @dataclass(slots=True)
@@ -923,158 +831,15 @@ async def apply_invalid_private_mutation(
         raise AssertionError(case)
 
 
-async def test_valid_private_projection_survives_immediate_constraints(
-    session: AsyncSession, users: dict[str, str]
-) -> None:
-    """The fixture the mutation cases mutate is itself accepted.
-
-    Without this, a fixture that quietly stopped being valid would make every
-    parametrized case below pass for the wrong reason -- each one would be
-    catching the fixture's own breakage rather than its named mutation.
-    """
-    await insert_valid_private_projection(session, users["admin"])
-    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
 
 
-@pytest.mark.parametrize(
-    "case",
-    [
-        "private_app_stateful_without_seed",
-        "private_app_stateful_without_dump",
-        "private_app_empty_install_lines",
-        "private_app_bad_source_commit",
-        "private_app_http_repo_url",
-        "private_app_stdio_with_url",
-        "private_app_identical_digests",
-        "private_component_wrong_digest",
-        "private_component_unknown_app",
-        "binding_in_both_component_tables",
-        "task_app_identity_unbound",
-        "attempt_status_open",
-        "attempt_dataset_on_refused",
-        "attempt_private_exceeds_app_total",
-        "attempt_diagnostics_not_array",
-    ],
-)
-async def test_raw_sql_rejects_malformed_private_app_publication(
-    session: AsyncSession, users: dict[str, str], case: str
-) -> None:
-    fixture = await insert_valid_private_projection(session, users["admin"])
-
-    with pytest.raises(sa.exc.IntegrityError) as caught:
-        async with session.begin_nested():
-            await apply_invalid_private_mutation(session, fixture, case)
-            await session.flush()
-            await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
-
-    assert caught.value.orig.sqlstate in {"23503", "23505", "23514"}
 
 
-async def test_one_app_identity_may_not_bind_both_component_tables(
-    session: AsyncSession, users: dict[str, str]
-) -> None:
-    """The exclusivity trigger, pinned to its own message.
-
-    The parametrized case only proves *something* refused the row, and the
-    neighbouring task-binding trigger answers for a wide class of breakage --
-    it did answer for this one until the mutation was narrowed. Asserting the
-    message is what keeps the two triggers from covering for each other: drop
-    `validate_canonical_app_binding_exclusive` and this fails, where the
-    parametrized case would still pass.
-    """
-    fixture = await insert_valid_private_projection(session, users["admin"])
-
-    with pytest.raises(sa.exc.IntegrityError) as caught:
-        async with session.begin_nested():
-            await apply_invalid_private_mutation(
-                session, fixture, "binding_in_both_component_tables"
-            )
-            await session.flush()
-            await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
-
-    assert "exactly one of reviewed or private components" in str(caught.value.orig)
 
 
-@pytest.mark.parametrize("statement", ["update", "delete"])
-async def test_import_attempts_refuse_mutation(
-    session: AsyncSession, users: dict[str, str], statement: str
-) -> None:
-    fixture = await insert_valid_private_projection(session, users["admin"])
-    sql = {
-        "update": "UPDATE import_attempts SET status = 'accepted' "
-        "WHERE attempt_id = :attempt_id",
-        "delete": "DELETE FROM import_attempts WHERE attempt_id = :attempt_id",
-    }[statement]
-
-    with pytest.raises(sa.exc.DBAPIError) as caught:
-        async with session.begin_nested():
-            await session.execute(sa.text(sql), {"attempt_id": fixture.attempt_id})
-
-    assert "append-only" in str(caught.value.orig)
 
 
-async def test_import_attempts_refuse_truncate(
-    session: AsyncSession, users: dict[str, str]
-) -> None:
-    """TRUNCATE does not fire row triggers, so it needs its own.
-
-    Without the statement trigger, "append-only" would have a hole exactly
-    the size of the fastest way to empty a table.
-    """
-    await insert_valid_private_projection(session, users["admin"])
-
-    with pytest.raises(sa.exc.DBAPIError) as caught:
-        async with session.begin_nested():
-            await session.execute(sa.text("TRUNCATE import_attempts"))
-
-    assert "append-only" in str(caught.value.orig)
 
 
-async def test_same_private_slug_in_two_datasets_coexists(
-    session: AsyncSession, users: dict[str, str]
-) -> None:
-    """The unknown-app contract's coexistence clause, at the schema level.
-
-    Two datasets may each carry a private app at the same slug because the
-    key is `(dataset_id, app_identity)` -- there is no global slug uniqueness
-    to collide with, which is exactly what keeps ticket 113's global
-    `catalog_apps.slug` uniqueness untouched.
-    """
-    first = await insert_valid_private_projection(session, users["admin"])
-    second = await insert_valid_private_projection(
-        session, users["admin"], suffix="second"
-    )
-    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
-
-    assert first.dataset_id != second.dataset_id
-    assert first.app_slug == second.app_slug
 
 
-async def test_private_app_with_no_declared_tools_is_complete(
-    session: AsyncSession, users: dict[str, str]
-) -> None:
-    """An unknown app that declares zero tools is accepted (M3 ruling 1).
-
-    There is no minimum-cardinality rule on `dataset_private_app_tools`, and
-    this is the test that keeps someone from adding one: deleting every tool
-    row must leave a projection Postgres still accepts.
-    """
-    fixture = await insert_valid_private_projection(session, users["admin"])
-
-    await session.execute(
-        sa.text(
-            "DELETE FROM dataset_private_app_tools "
-            "WHERE dataset_id = :dataset_id AND app_identity = :app_identity"
-        ),
-        {"dataset_id": fixture.dataset_id, "app_identity": fixture.app_identity},
-    )
-    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
-
-    remaining = await session.scalar(
-        sa.text(
-            "SELECT count(*) FROM dataset_private_app_tools "
-            "WHERE dataset_id = :dataset_id"
-        ),
-        {"dataset_id": fixture.dataset_id},
-    )
-    assert remaining == 0

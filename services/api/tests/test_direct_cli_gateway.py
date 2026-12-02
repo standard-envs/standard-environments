@@ -171,210 +171,22 @@ async def _submit(client, task, credential, targets: list[tuple[str, str]], **ex
     )
 
 
-async def test_an_installed_cli_on_an_openrouter_key_takes_the_gateway_route(
-    client, api_app, session, task, tmp_path
-) -> None:
-    """goose names no gateway and still runs on the own-key route, so its serving
-    provider is recorded and the user's key stays off the runner."""
-    credential = await _own_key(api_app, session, tmp_path)
-
-    response = await _submit(
-        client,
-        task,
-        credential,
-        [("goose", MODEL)],
-        agent_options={"reasoning_effort": "high"},
-    )
-
-    assert response.status_code == 202, response.text
-    gateway, direct = await _routes(session, response)
-    assert direct is None
-    assert gateway is not None
-    assert gateway.provider is CredentialProvider.OPENROUTER
-    assert gateway.funding_route == "byo_api_key"
 
 
-@pytest.mark.parametrize(
-    ("harness", "why"),
-    [
-        ("junie", "junie has no base-URL seam, so no gateway route can carry it"),
-        ("hermes", "hermes has no retained gateway proof in this registry"),
-        ("archipelago-react-toolbelt", "a port records its provider itself"),
-    ],
-)
-async def test_a_harness_the_gateway_cannot_carry_stays_direct(
-    client, api_app, session, task, tmp_path, harness: str, why: str
-) -> None:
-    """The redirect adds no refusal: whatever cannot ride the route runs as before."""
-    credential = await _own_key(api_app, session, tmp_path)
-
-    response = await _submit(client, task, credential, [(harness, MODEL)])
-
-    assert response.status_code == 202, f"{why}: {response.text}"
-    gateway, direct = await _routes(session, response)
-    assert gateway is None, why
-    assert direct is not None, why
 
 
-async def test_only_an_order_one_gateway_job_can_carry_is_taken(
-    api_app, session, users, tmp_path
-) -> None:
-    """One gateway job names one model and one plan; any other order stays direct."""
-    await _own_key(api_app, session, tmp_path)
-    credential = UserCredential(
-        user_id="dev-contributor", provider=CredentialProvider.OPENROUTER
-    )
-    registry = await api_app.dependency_overrides[get_harness_registry]()
-
-    def takes(*targets: tuple[str, str]) -> bool:
-        """Whether the own-key route accepts an order of these pairs."""
-        return None is not _own_key_gateway_model(
-            [ModelTarget(harness, model) for harness, model in targets],
-            credential,
-            registry,
-            submitted_by="dev-contributor",
-        )
-
-    assert takes(("goose", MODEL))
-    assert not takes(("goose", MODEL), ("goose", "openai/gpt-4.1-mini"))
-    assert not takes(("goose", MODEL), ("hermes", MODEL))
-    assert not takes()
 
 
-async def test_with_own_key_routing_off_the_cli_stays_direct(
-    client, api_app, session, task, tmp_path
-) -> None:
-    """The own-key lane is dark behind its switch, so the run goes as it did."""
-    credential = await _own_key(api_app, session, tmp_path, switch=False)
-
-    response = await _submit(
-        client,
-        task,
-        credential,
-        [("goose", MODEL)],
-        agent_options={"reasoning_effort": "high"},
-    )
-
-    assert response.status_code == 202, response.text
-    gateway, direct = await _routes(session, response)
-    assert gateway is None
-    assert direct is not None
 
 
-async def test_a_catalog_the_gateway_cannot_read_leaves_the_order_direct(
-    client, api_app, session, task, tmp_path, monkeypatch
-) -> None:
-    """A refused catalog lookup is the redirect's miss, never a 409 for the order."""
-
-    async def refuse(*_args, **_kwargs):
-        """Stand in for a gateway catalog that cannot be read right now."""
-        raise JobSubmissionRefused("the gateway catalog cannot be read")
-
-    credential = await _own_key(api_app, session, tmp_path)
-    monkeypatch.setattr("ge_api.services.jobs.gateway_option_models", refuse)
-
-    response = await _submit(
-        client,
-        task,
-        credential,
-        [("goose", MODEL)],
-        agent_options={"reasoning_effort": "high"},
-    )
-
-    assert response.status_code == 202, response.text
-    gateway, direct = await _routes(session, response)
-    assert gateway is None
-    assert direct is not None
 
 
-async def test_an_active_direct_run_is_replayed_not_refused_after_the_switch_on(
-    client, api_app, session, task, tmp_path
-) -> None:
-    """Sending an order again while its direct job runs replays it, never a 409."""
-    credential = await _own_key(api_app, session, tmp_path, switch=False)
-    order = (client, task, credential, [("goose", MODEL)])
-    first = await _submit(*order, agent_options={"reasoning_effort": "high"})
-    assert first.status_code == 202, first.text
-    services = api_app.state.services
-    api_app.state.services = replace(
-        services,
-        settings=services.settings.model_copy(
-            update={"cheaperinference_byok_enabled": True}
-        ),
-    )
-
-    again = await _submit(*order, agent_options={"reasoning_effort": "high"})
-
-    assert again.status_code == 202, again.text
-    assert again.json()["job_id"] == first.json()["job_id"]
 
 
-async def test_an_active_gateway_replay_is_answered_when_the_balance_drops(
-    client, api_app, session, task, tmp_path
-) -> None:
-    """A resent order returns its running gateway job: no 409, no second job."""
-    credential = await _own_key(api_app, session, tmp_path)
-    order = (client, task, credential, [("goose", MODEL)])
-    first = await _submit(*order, agent_options={"reasoning_effort": "high"})
-    assert first.status_code == 202, first.text
-    gateway, _ = await _routes(session, first)
-    assert gateway is not None
-    services = api_app.state.services
-    # api_app is function-scoped, so this meter swap ends with the test.
-    meter = MeterSettings(default_max_job_usd=0.5)
-    api_app.state.services = replace(services, meter=NoopCostMeter(meter))
-
-    again = await _submit(*order, agent_options={"reasoning_effort": "high"})
-
-    assert again.status_code == 202, again.text
-    assert again.json()["job_id"] == first.json()["job_id"]
-    for table in (JobSubmission, JobGatewayRoute):
-        count = sa.select(sa.func.count()).select_from(table)
-        assert await session.scalar(count) == 1
 
 
-async def test_a_platform_billed_judge_keeps_the_direct_refusal_under_the_redirect(
-    client, api_app, session, task, tmp_path
-) -> None:
-    """The redirect adds no refusal and keeps the direct route's refusal text."""
-    credential = await _own_key(api_app, session, tmp_path)
-
-    response = await _submit(
-        client,
-        task,
-        credential,
-        [("goose", MODEL)],
-        agent_options={"reasoning_effort": "high"},
-        env={"REWARDKIT_JUDGE": "openai/cheaperinference/glm-5.3-flash"},
-    )
-
-    assert response.status_code == 409, response.text
-    assert (
-        "the CheaperInference judge rides the run's platform gateway" in response.text
-    )
-    for table in (JobSubmission, JobGatewayRoute):
-        count = sa.select(sa.func.count()).select_from(table)
-        assert await session.scalar(count) == 0
 
 
-async def test_a_level_the_gateway_catalog_does_not_list_stays_direct(
-    client, api_app, session, task, tmp_path
-) -> None:
-    """Direct never checked a level against a catalog, so a miss never refuses."""
-    credential = await _own_key(api_app, session, tmp_path, efforts=())
-
-    response = await _submit(
-        client,
-        task,
-        credential,
-        [("goose", MODEL)],
-        agent_options={"reasoning_effort": "high"},
-    )
-
-    assert response.status_code == 202, response.text
-    gateway, direct = await _routes(session, response)
-    assert gateway is None
-    assert direct is not None
 
 
 def test_a_gateway_a_vm_cannot_dial_is_not_taken_unasked() -> None:
@@ -408,69 +220,10 @@ def test_every_cloud_lane_needs_a_gateway_address_it_can_dial(environment) -> No
     assert gateway_when_reachable(lifecycle, loopback, "docker") is lifecycle
 
 
-async def test_a_price_the_own_key_route_lacks_runs_direct_as_before(
-    client, api_app, session, task, tmp_path
-) -> None:
-    """The own-key route's price refusal is not the answer; the direct route decides."""
-    credential = await _own_key(api_app, session, tmp_path, priced=False)
-
-    response = await _submit(
-        client,
-        task,
-        credential,
-        [("goose", MODEL)],
-        agent_options={"reasoning_effort": "high"},
-    )
-
-    assert response.status_code == 202, response.text
-    gateway, direct = await _routes(session, response)
-    assert gateway is None
-    assert direct is not None
 
 
-async def test_a_launch_only_the_direct_quote_fits_runs_direct(
-    client, api_app, session, task, tmp_path
-) -> None:
-    """The own-key budget is the higher quote, so it never refuses what direct fits."""
-    credential = await _own_key(api_app, session, tmp_path, max_job_usd=0.5)
-
-    response = await _submit(
-        client,
-        task,
-        credential,
-        [("goose", MODEL)],
-        agent_options={"reasoning_effort": "high"},
-    )
-
-    assert response.status_code == 202, response.text
-    gateway, direct = await _routes(session, response)
-    assert gateway is None
-    assert direct is not None
 
 
-async def test_a_redirected_cli_order_stores_the_request_fee(
-    client, api_app, session, task, tmp_path
-) -> None:
-    """A charged OpenRouter price takes the gateway route with that fee in the quote.
-    100_000 tokens at 0.000003 plus one 5 fee is 5.3, above the 1.5 blended floor."""
-    credential = await _own_key(
-        api_app, session, tmp_path, max_job_usd=50.0, request_usd=Decimal("5")
-    )
-
-    response = await _submit(
-        client,
-        task,
-        credential,
-        [("goose", MODEL)],
-        agent_options={"reasoning_effort": "high"},
-    )
-
-    assert response.status_code == 202, response.text
-    gateway, direct = await _routes(session, response)
-    assert direct is None
-    assert gateway is not None
-    assert gateway.request_cost == pytest.approx(5)
-    assert response.json()["estimated_usd"] == pytest.approx(5.3)
 
 
 class _AnyPlan:

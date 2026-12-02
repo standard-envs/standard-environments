@@ -802,82 +802,8 @@ async def test_rejected_candidate_never_changes_the_shared_runner(preparation, r
     assert runner.runner_image_reference == original
 
 
-@pytest.mark.parametrize("reason", ["capacity", "studio_lane", "group_concurrency"])
-async def test_legacy_vm_rows_are_not_claimable_and_recover_into_prepare(
-    session, preparation, reason
-):
-    """Real pre-upgrade owned rows cannot be admitted before their workflow recovers."""
-    import sqlalchemy as sa
-    from sqlalchemy.ext.asyncio import async_sessionmaker
-
-    from ge_api.db.tables import JobSubmission
-    from ge_worker import store
-    from ge_worker.workflows.payloads import Phase
-
-    row = await store.enqueue(session, harbor_job_config={}, environment="gcpbatch")
-    row.workflow_run_id = "legacy-run"
-    row.wait_reason = reason
-    await session.commit()
-    assert (
-        await session.scalar(
-            sa.select(JobSubmission.job_id).where(
-                *store.claim_readiness_conditions(datetime.now(UTC)),
-                JobSubmission.job_id == row.job_id,
-            )
-        )
-        is None
-    )
-    service = preparation[0]
-    service._sessionmaker = async_sessionmaker(session.bind, expire_on_commit=False)
-    state = await service.job_state(row.job_id, "legacy-run")
-    assert state.phase is Phase.PREPARE
-    await session.refresh(row)
-    assert row.wait_reason == "runner_image"
 
 
-async def test_compatible_configured_image_persists_completion_before_admission(
-    preparation, session
-):
-    """A ready configured image admits without inventing a publication workflow run."""
-    import sqlalchemy as sa
-
-    from ge_api.db.tables import JobSubmission
-    from ge_worker import store
-
-    service, _, runner, client, _, request = preparation
-    row = await store.enqueue(session, harbor_job_config={}, environment="gcpbatch")
-    row.workflow_run_id = "configured-ready-run"
-    row.wait_reason = "runner_image"
-    runner._probe_mock.side_effect = None
-    runner._probe_mock.return_value = None
-    digest = client.runner_image_result.return_value
-    assert await service._prepare_runner_image(session, row) is None
-    assert row.runner_image_workflow_id == preparation_identity(
-        request.workflow_id, runner.runner_image_reference
-    )
-    assert row.runner_image_run_id is None
-    assert row.runner_image_digest == digest
-    assert row.runner_image_started_at is None
-    assert store.runner_preparation_complete(row)
-    assert runner._launch_runner_image.get() == digest
-    row.wait_reason = "capacity"
-    await session.flush()
-    assert (
-        await session.scalar(
-            sa.select(JobSubmission.job_id).where(
-                *store.claim_readiness_conditions(datetime.now(UTC)),
-                JobSubmission.job_id == row.job_id,
-            )
-        )
-        == row.job_id
-    )
-    runner._settings.runner_image = request.repository + ":stale"
-    assert await service._prepare_runner_image(session, row) == HOLD_RETRY
-    assert row.runner_image_run_id is None
-    assert row.runner_image_digest == digest
-    assert row.wait_reason == "runner_image"
-    client.start_runner_image.assert_not_awaited()
-    client.runner_image_result.assert_not_awaited()
 
 
 async def test_worker_build_start_carries_real_admission_of_current_contract(

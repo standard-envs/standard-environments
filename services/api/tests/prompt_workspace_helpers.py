@@ -11,7 +11,7 @@ from custom_benchmarks_api_support import BODY as BENCHMARK
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from test_repo_imports_api import COMMIT, REPO, FakeRepo, _import, _source, task_folder
 from test_repo_imports_api import repo as repo
-from test_repo_sources_api import OWNER, VALID_MANIFEST, recorded
+from repo_sources_api_support import OWNER, VALID_MANIFEST, recorded
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, IssueState
 from ge_api.db.tables import (

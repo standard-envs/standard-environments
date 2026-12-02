@@ -4,7 +4,7 @@ from analyze_board_support import THREE, _scored
 from custom_benchmark_rounds_api_support import (
     _trial,
 )
-from test_run_ends import _fail_retryably, _slot
+from run_ends_support import _fail_retryably, _slot
 
 from ge_api.testing import drain_score_queue
 from ge_core.ports.runner import RunStatus

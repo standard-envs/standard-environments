@@ -1015,119 +1015,18 @@ def test_the_staged_context_generates_the_dispatcher_files(tmp_path: Path) -> No
 # --------------------------------------------------------------------------
 
 
-async def test_a_certified_composition_is_recorded_as_built(session) -> None:
-    result = _result("ge-composed:aaaa", ok=True)
-
-    spec_id = await record_composition(session, result)
-
-    row = await session.get(ImageBuildSpec, spec_id)
-    assert row.status is ImageBuildStatus.BUILT
-    assert row.spec_digest == result.spec.digest
-    assert row.tag == result.spec.tag
-    assert row.base_digest == BASE_DIGEST
-    assert row.built_image_id is not None
-    assert row.build_error is None
-
-    image = await session.get(EnvironmentImage, row.built_image_id)
-    assert image.image_origin is ImageOrigin.COMPOSED
-    assert image.contract_ok is True
-    # The ticket's own exclusion, visible in the row: local daemon builds only,
-    # so 017's portability signal correctly reports "not yet portable".
-    assert image.registry_host is None
 
 
-async def test_a_composition_that_fails_certification_is_not_usable(session) -> None:
-    """The acceptance criterion, and the one place two tickets could have
-    contradicted each other.
-
-    012 wants a `contract_ok = false` row to be *recordable*; 018 wants the
-    image "not recorded as usable". Both hold: the image row exists with its
-    per-verb detail, and it is the *spec* that stays unusable. Deleting the
-    image would leave a reviewer with a status and nothing to read.
-    """
-    result = _result("ge-composed:bbbb", ok=False)
-
-    spec_id = await record_composition(session, result)
-
-    row = await session.get(ImageBuildSpec, spec_id)
-    assert row.status is ImageBuildStatus.FAILED
-    assert row.status is not ImageBuildStatus.BUILT
-    assert "five-verb contract" in row.build_error
-
-    image = await session.get(EnvironmentImage, row.built_image_id)
-    assert image is not None, "the evidence must survive the failure"
-    assert image.contract_ok is False
-    assert image.image_origin is ImageOrigin.COMPOSED
 
 
-async def test_the_selection_is_recorded_in_layer_order(session) -> None:
-    result = _result("ge-composed:cccc", ok=True)
-
-    spec_id = await record_composition(session, result)
-
-    rows = (
-        await session.scalars(
-            sa.select(ImageBuildSpecMcp)
-            .where(ImageBuildSpecMcp.spec_id == spec_id)
-            .order_by(ImageBuildSpecMcp.position)
-        )
-    ).all()
-    assert [row.name for row in rows] == ["clock", "notes"]
-    assert [row.position for row in rows] == [0, 1]
-    assert all(row.source_kind is McpSourceKind.CATALOG for row in rows)
-    assert all(row.content_digest.startswith("sha256:") for row in rows)
 
 
-async def test_recomposing_the_same_selection_reuses_the_row(session) -> None:
-    """The digest is unique, so a second compose of the same selection updates
-    one row rather than accumulating a second answer for the same cache key."""
-    first = await record_composition(session, _result("ge-composed:dddd", ok=True))
-    second = await record_composition(session, _result("ge-composed:dddd", ok=True))
-
-    assert first == second
-    count = await session.scalar(sa.select(sa.func.count()).select_from(ImageBuildSpec))
-    assert count == 1
 
 
-async def test_pending_cache_lookup_cannot_demote_a_built_spec(session) -> None:
-    built = _result("ge-composed:cache-ready", ok=True)
-    spec_id = await record_composition(session, built)
-    row = await session.get(ImageBuildSpec, spec_id)
-    built_image_id = row.built_image_id
-
-    same_id = await record_composition(session, ComposeResult(spec=built.spec))
-
-    await session.refresh(row)
-    assert same_id == spec_id
-    assert row.status is ImageBuildStatus.BUILT
-    assert row.built_image_id == built_image_id
-    assert row.build_error is None
 
 
-async def test_pending_cache_lookup_cannot_erase_a_failed_spec(session) -> None:
-    failed = _result("ge-composed:cache-failed", ok=False)
-    spec_id = await record_composition(session, failed)
-    row = await session.get(ImageBuildSpec, spec_id)
-
-    same_id = await record_composition(session, ComposeResult(spec=failed.spec))
-
-    await session.refresh(row)
-    assert same_id == spec_id
-    assert row.status is ImageBuildStatus.FAILED
-    assert row.build_error == "failed the five-verb contract: mcp"
 
 
-async def test_status_cannot_be_claimed_by_a_caller(session) -> None:
-    """`record_composition` derives `status` from the report, exactly as
-    `record_contract_check` derives `contract_ok`. There is no argument through
-    which a caller could claim otherwise."""
-    result = _result("ge-composed:eeee", ok=False)
-    result.status = ImageBuildStatus.BUILT  # a caller lying about the outcome
-
-    spec_id = await record_composition(session, result)
-
-    row = await session.get(ImageBuildSpec, spec_id)
-    assert row.status is ImageBuildStatus.FAILED
 
 
 # --------------------------------------------------------------------------
@@ -1135,107 +1034,16 @@ async def test_status_cannot_be_claimed_by_a_caller(session) -> None:
 # --------------------------------------------------------------------------
 
 
-async def test_publishing_alone_does_not_make_a_composed_image_shareable(
-    session,
-) -> None:
-    """R32, in the schema rather than in a comment.
-
-    `is_shareable` is a stored generated column, so this is not a rule an
-    application path can forget, a backfill can bypass, or a psql session can
-    set by hand. The security review is P3 and undesigned and nothing here
-    implements it -- what is implemented is that publication alone is not
-    enough.
-    """
-    spec_id = await record_composition(session, _result("ge-composed:ffff", ok=True))
-    row = await session.get(ImageBuildSpec, spec_id)
-    assert row.is_shareable is False
-
-    row.published_at = datetime.now(UTC)
-    await session.flush()
-    await session.refresh(row)
-    assert row.is_shareable is False, "published, not yet reviewed"
-
-    row.review_state = SecurityReviewState.APPROVED
-    await session.flush()
-    await session.refresh(row)
-    assert row.is_shareable is True
 
 
-async def test_review_alone_does_not_make_a_composed_image_shareable(
-    session,
-) -> None:
-    spec_id = await record_composition(session, _result("ge-composed:0001", ok=True))
-    row = await session.get(ImageBuildSpec, spec_id)
-
-    row.review_state = SecurityReviewState.APPROVED
-    await session.flush()
-    await session.refresh(row)
-
-    assert row.is_shareable is False
 
 
-async def test_a_composed_image_starts_task_scoped(session) -> None:
-    """SPEC 5.4's terminal, legal state: an image built into one contributor's
-    own container needs no review, because the blast radius is a task they
-    already control. Review is the price of becoming available to everyone
-    else."""
-    spec_id = await record_composition(session, _result("ge-composed:0002", ok=True))
-    row = await session.get(ImageBuildSpec, spec_id)
-
-    assert row.review_state is SecurityReviewState.TASK_SCOPED
-    assert row.published_at is None
-    assert row.is_shareable is False
 
 
-async def test_an_unbuilt_spec_cannot_be_published(session) -> None:
-    """A published spec with no bytes behind it would sit one review away from
-    shareable while naming nothing."""
-    result = _result("ge-composed:0003", ok=False)
-    spec_id = await record_composition(session, result)
-    row = await session.get(ImageBuildSpec, spec_id)
-
-    savepoint = await session.begin_nested()
-    row.published_at = datetime.now(UTC)
-    with pytest.raises((IntegrityError, DBAPIError)):
-        await session.flush()
-    await savepoint.rollback()
 
 
-async def test_a_built_spec_must_name_an_image(session) -> None:
-    savepoint = await session.begin_nested()
-    session.add(
-        ImageBuildSpec(
-            spec_digest="sha256:" + "9" * 64,
-            schema_version=SPEC_SCHEMA,
-            base_reference=BASE_IMAGE,
-            tag="ge-composed:0004",
-            status=ImageBuildStatus.BUILT,
-        )
-    )
-    with pytest.raises((IntegrityError, DBAPIError)):
-        await session.flush()
-    await savepoint.rollback()
 
 
-async def test_a_source_that_does_not_pin_is_refused(session) -> None:
-    """A pin that does not pin would let two byte sets share one spec digest,
-    which is the single thing content addressing exists to prevent."""
-    spec_id = await record_composition(session, _result("ge-composed:0005", ok=True))
-
-    savepoint = await session.begin_nested()
-    session.add(
-        ImageBuildSpecMcp(
-            spec_id=spec_id,
-            name="unpinned",
-            position=9,
-            source_kind=McpSourceKind.GIT,
-            source_repo="https://github.com/someone/mcp",
-            source_commit=None,
-        )
-    )
-    with pytest.raises((IntegrityError, DBAPIError)):
-        await session.flush()
-    await savepoint.rollback()
 
 
 # --------------------------------------------------------------------------

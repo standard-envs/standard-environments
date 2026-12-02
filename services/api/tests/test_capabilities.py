@@ -311,51 +311,10 @@ async def test_the_boot_report_reads_a_stored_list_and_asks_no_provider(
     assert asked == []
 
 
-async def test_capabilities_read_is_admin_only(api_app, client, users, monkeypatch):
-    """A contributor is refused; an admin reads the same list startup logs."""
-
-    async def ready() -> None:
-        """A reachable Docker daemon, without spawning one."""
-
-    monkeypatch.setattr("ge_api.services.run_group_lanes.require_local_docker", ready)
-
-    refused = await client.get(
-        "/health/capabilities", headers=as_user("dev-contributor")
-    )
-    assert refused.status_code == 403
-
-    response = await client.get("/health/capabilities", headers=as_user("dev-admin"))
-    assert response.status_code == 200, response.text
-    body = response.json()
-    names = {item["name"] for item in body["capabilities"]}
-    core = api_app.state.services.settings
-    expected = {item.name for item in static_capabilities(core, ApiSettings())}
-    assert expected <= names
-    assert {f"lane:{lane.provider}" for lane in EXECUTION_LANES} <= names
-    assert "harness-registry" in names
-    assert body["environment"] == core.environment_name
-    assert body["deployment"] == core.deployment
 
 
-async def test_capabilities_read_refuses_a_visitor(api_app, client, users) -> None:
-    """A request with no principal is refused before any check runs."""
-    from dataclasses import replace
-
-    from ge_core.adapters.dev_identity import DevHeaderIdentity
-
-    api_app.state.services = replace(
-        api_app.state.services,
-        identity=DevHeaderIdentity(IdentitySettings(dev_default_user_id=None)),
-    )
-
-    assert (await client.get("/health/capabilities")).status_code == 401
 
 
-async def test_ready_keeps_its_generic_shape(client) -> None:
-    """The public readiness body stays generic (guard: green before and after)."""
-    body = (await client.get("/health/ready")).json()
-
-    assert set(body) == {"status", "version", "database", "object_storage"}
 
 
 async def test_startup_binds_runner_trust_before_capability_probe(

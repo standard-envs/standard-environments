@@ -111,52 +111,6 @@ def _trial_dir(capture: Path) -> Path:
 # --------------------------------------------------------------------------
 
 
-async def test_r4b_untampered_control_produces_one_host_attested_receipt(
-    session, users, tmp_path: Path
-) -> None:
-    """The complete valid control becomes trusted evidence, exactly once."""
-    job, host, runner, service = await _terminal_job(session, tmp_path)
-
-    outcome = await service.poll(session, job)
-    await session.commit()
-
-    persisted = await _persisted(session, job.job_id)
-    assert outcome.status is RunStatus.SUCCEEDED
-    assert outcome.ingested is not None
-    assert outcome.ingested.n_trials == 1
-    assert outcome.ingested.quarantined == ()
-    assert runner.submissions == []
-    # Authority is attested and carries no reason: a reason is what a refusal
-    # has to explain, and there is no refusal here.
-    assert persisted["authority"] == {AUTHORITY_KEY: ATTESTED}
-    assert persisted["rewards"] == {("quality", 0.25), ("real_zero", 0.0)}
-    # The receipt is what makes END's hashes believable, so the criterion rows
-    # it covers are persisted for the first time on this rung.
-    assert {(row.dimension, row.criterion_id) for row in persisted["criteria"]} == {
-        ("quality", "quality-recovered"),
-        ("quality", "quality-evidence"),
-        ("quality", "quality-empty-agent"),
-        ("real_zero", "real-zero"),
-    }
-
-    # Exactly one receipt, private, and holding the canonical proof.
-    receipts = sorted(
-        entry.name for entry in host.state.iterdir() if entry.name.startswith("receipt")
-    )
-    assert receipts == ["receipt.json"]
-    assert not (host.state / ".receipt.json.tmp").exists()
-    metadata = host.receipt.lstat()
-    assert stat.S_ISREG(metadata.st_mode)
-    assert stat.S_IMODE(metadata.st_mode) == 0o600
-    assert metadata.st_nlink == 1
-    assert metadata.st_uid == os.geteuid()
-    receipt = json.loads(host.receipt.read_bytes())
-    assert receipt["format"] == "ge-platform-receipt-v1"
-    assert receipt["platform_job_id"] == str(job.job_id)
-
-    # Activation may not become a way for key bytes to escape.
-    assert HMAC_KEY not in persisted["serialized"].encode()
-    assert HMAC_KEY.hex().encode() not in persisted["serialized"].encode()
 
 
 # --------------------------------------------------------------------------

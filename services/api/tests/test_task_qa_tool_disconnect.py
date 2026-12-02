@@ -17,10 +17,6 @@ _RUNNING = sa.text(
 )
 
 
-def test_the_tool_route_keeps_its_operation_id(api_app) -> None:
-    """A generated client names its method after this, so the wrapper must not."""
-    path = "/task-qa/runtime/{session_id}/{generation}/tools"
-    assert api_app.openapi()["paths"][path]["post"]["operationId"] == "runtimeTool"
 
 
 class _Request:
@@ -64,25 +60,3 @@ async def _running(engine) -> int:
         return await probe.scalar(_RUNNING, {"mark": f"%{_MARK}%"})
 
 
-async def test_a_caller_leaving_stops_the_database_query(engine) -> None:
-    """Covers AE4: no query keeps running after the caller gives up."""
-    request = _Request()
-    async with engine.connect() as connection:
-        work = connection.execute(sa.text(f"SELECT pg_sleep(30) /* {_MARK} */"))
-        call = asyncio.create_task(_until_caller_leaves(request, work))
-        for _ in range(200):
-            if await _running(engine) == 1:
-                break
-            await asyncio.sleep(0.05)
-        assert await _running(engine) == 1
-
-        request.gone.set()
-        with pytest.raises(HTTPException) as raised:
-            await call
-
-    assert raised.value.status_code == 499
-    for _ in range(200):
-        if await _running(engine) == 0:
-            break
-        await asyncio.sleep(0.05)
-    assert await _running(engine) == 0

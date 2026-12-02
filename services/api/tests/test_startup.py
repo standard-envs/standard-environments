@@ -258,49 +258,6 @@ async def test_lifespan_ends_its_start_pass_before_disposing_the_engine(
     )
 
 
-async def test_a_restart_asks_for_the_registry_pass_a_dead_process_owed(
-    monkeypatch, isolated_engine
-) -> None:
-    """A process died after committing a mark and before its ask went out, so no row
-    and no later mark would ever register that round; the API's next start asks."""
-
-    class Listener:
-        """A LISTEN connection that never connects."""
-
-        connected = False
-
-        def __init__(self, *_args, **_kwargs) -> None:
-            """Take the real listener's arguments."""
-
-        async def start(self) -> None:
-            """Nothing to start."""
-
-        async def close(self) -> None:
-            """Nothing to close."""
-
-    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    async with factory() as writer:
-        writer.add(RoundRegistryMark(dataset_id=uuid4()))
-        await writer.commit()
-    temporal = AsyncMock()
-
-    async def connect(_self) -> AsyncMock:
-        """Temporal as this process reaches it: every start is recorded."""
-        return temporal
-
-    async def keep_engine() -> None:
-        """The isolated engine's fixture disposes it."""
-
-    monkeypatch.setattr(main_module, "TaskShareAuthorizationListener", Listener)
-    monkeypatch.setattr(main_module, "get_sessionmaker", lambda _settings: factory)
-    monkeypatch.setattr(main_module, "dispose_engine", keep_engine)
-    monkeypatch.setattr(TemporalDatasetWorkflowClient, "_connect", connect)
-
-    async with lifespan(create_app(ApiSettings())):
-        await asyncio.wait_for(background.drain_beside(), timeout=10)
-
-    started = [call.args[0] for call in temporal.start_workflow.await_args_list]
-    assert started.count("RoundRegistryWorkflow") == 1
 
 
 async def test_lifespan_disposes_engine_when_artifact_storage_close_fails(

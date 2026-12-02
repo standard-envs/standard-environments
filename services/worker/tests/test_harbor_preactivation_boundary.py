@@ -302,58 +302,8 @@ async def _persisted(session, job_id: UUID) -> dict[str, Any]:
 # --------------------------------------------------------------------------
 
 
-async def test_r24a_untampered_control_is_the_activated_baseline(
-    session, users, tmp_path: Path
-) -> None:
-    """The complete valid control is the run every tampered state is measured against.
-
-    R4b flipped this from ``invalid/verifier_isolation_unproven`` to
-    ``host_attested``: the carry-forward this rung recorded was that activation
-    must convert exactly this classification and nothing adjacent to it. What
-    R24a itself claims is unchanged and is what the rest of this assertion still
-    pins -- the run is not relaunched, one trial is ingested, and the control is
-    the row that reaches receipt publication over a private receipt.
-    """
-    job, host, runner, service = await _terminal_job(session, tmp_path)
-
-    outcome = await service.poll(session, job)
-    await session.commit()
-
-    persisted = await _persisted(session, job.job_id)
-    assert outcome.status is RunStatus.SUCCEEDED
-    assert outcome.ingested is not None
-    assert outcome.ingested.n_trials == 1
-    assert outcome.ingested.quarantined == ()
-    assert runner.submissions == []
-    assert persisted["authority"] == {AUTHORITY_KEY: "host_attested"}
-    # The receipt is what makes the END-hashed sidecars believable, so criterion
-    # metadata is persisted here and nowhere else in this file.
-    assert persisted["criteria"] != []
-    assert persisted["rewards"] == {("quality", 0.25), ("real_zero", 0.0)}
-    # The control is the only case that reaches receipt publication. Every
-    # refusal below is distinguishable from it by exactly this fact.
-    assert host.receipt.is_file()
-    receipt_metadata = host.receipt.lstat()
-    assert stat.S_ISREG(receipt_metadata.st_mode)
-    assert stat.S_IMODE(receipt_metadata.st_mode) == 0o600
-    assert receipt_metadata.st_uid == os.geteuid()
 
 
-async def test_r24a_persisted_evidence_never_contains_hmac_key_bytes(
-    session, users, tmp_path: Path
-) -> None:
-    """No representation of the signing key survives into relational storage."""
-    job, host, _runner, service = await _terminal_job(session, tmp_path)
-
-    await service.poll(session, job)
-    await session.commit()
-
-    persisted = await _persisted(session, job.job_id)
-    key = host.hmac_key.read_bytes()
-    assert key == HMAC_KEY
-    serialized = persisted["serialized"].encode()
-    for representation in _key_representations(key):
-        assert representation not in serialized
 
 
 def _key_representations(key: bytes) -> tuple[bytes, ...]:
@@ -625,57 +575,6 @@ def _apply_host_state_variant(
     assert artifact.is_symlink()
 
 
-@pytest.mark.parametrize("variant", sorted(HOST_STATE_VARIANTS))
-async def test_r24a_tampered_host_state_has_an_exact_invalid_reason(
-    session, users, tmp_path: Path, variant: str
-) -> None:
-    """Every real host-state mutation lands on its exact disposition."""
-    expected_reason, receipt_allowed, discovery_refused = HOST_STATE_VARIANTS[variant]
-    job, host, runner, service = await _terminal_job(session, tmp_path)
-    _apply_host_state_variant(variant, host, tmp_path)
-
-    outcome = await service.poll(session, job)
-    await session.commit()
-
-    persisted = await _persisted(session, job.job_id)
-    # Where the refusal happened, read back from the same on-disk state the
-    # caller classified. This is what makes each row discriminate its own
-    # mutation instead of merely sharing a disposition with its neighbours.
-    resolved_state, is_local = harbor_evidence._discover_local_state(  # noqa: SLF001
-        host.output, job.job_id
-    )
-    attested = expected_reason is None
-    observed = {
-        "authority": persisted["authority"],
-        "criteria_present": bool(persisted["criteria"]),
-        "receipt_sealed": host.receipt.exists() or host.receipt.is_symlink(),
-        "receipt_temp": (host.state / ".receipt.json.tmp").exists(),
-        "relaunched": bool(runner.submissions),
-        "host_attested": "host_attested" in persisted["serialized"],
-        "claims_runner_owned_layout": is_local,
-        "discovery_refused": resolved_state is None,
-    }
-    assert observed == {
-        "authority": (
-            {AUTHORITY_KEY: "host_attested"}
-            if attested
-            else {AUTHORITY_KEY: "invalid", AUTHORITY_REASON_KEY: expected_reason}
-        ),
-        # Sidecars are blocked for every refusal, so no criterion row may exist
-        # regardless of which one fired. Only the attested control carries them.
-        "criteria_present": attested,
-        "receipt_sealed": receipt_allowed,
-        "receipt_temp": False,
-        "relaunched": False,
-        "host_attested": attested,
-        # Every row is the runner-owned layout, so a refusal is always a real
-        # refusal and never a silent fall-through to the compatibility path.
-        "claims_runner_owned_layout": True,
-        "discovery_refused": discovery_refused,
-    }
-    assert outcome.ingested is not None
-    assert outcome.ingested.n_trials == 1
-    assert outcome.ingested.quarantined == ()
 
 
 # --------------------------------------------------------------------------

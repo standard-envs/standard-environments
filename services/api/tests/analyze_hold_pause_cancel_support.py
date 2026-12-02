@@ -1,7 +1,7 @@
 """Helpers for tests of boards when a pause or cancel ends a run."""
 
 from analyze_board_marks_support import _trialless_job
-from test_run_ends import _slot
+from run_ends_support import _slot
 
 from ge_api.db.tables import (
     RunGroupJob,

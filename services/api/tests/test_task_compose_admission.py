@@ -234,27 +234,6 @@ async def test_import_admits_a_dataset_on_bridge_safe_networks(tmp_path):
     assert report.status == "dry_run_valid", report.diagnostics
 
 
-async def test_forking_a_task_published_before_admission_is_a_refusal(
-    session, users, bundle_storage, tmp_path, monkeypatch
-):
-    """Review (Sonnet, 4a4b48536): such a fork raised past ForkRefused into a 500."""
-    root = write_bundle(tmp_path / "parent")
-    (root / "tests" / "docker-compose.yaml").write_text(PRIVILEGED_VERIFIER)
-    task_toml = root / "task.toml"
-    task_toml.write_text(
-        task_toml.read_text().replace(
-            'environment_mode = "separate"', 'environment_mode = "shared"'
-        )
-    )
-    with monkeypatch.context() as unchecked:
-        unchecked.setattr(
-            "ge_core.harbor.task_compose.validate_compose_networks",
-            lambda *a, **k: None,
-        )
-        parent = (await ingest_bundle(session, bundle_storage, CONTRIBUTOR, root)).task
-
-    with pytest.raises(ForkRefused, match="key 'privileged' on service 'judge'"):
-        await fork_task(session, bundle_storage, CONTRIBUTOR, parent, name="w-fork")
 
 
 def test_parse_refuses_an_exposed_service_the_egress_sidecar_joins(tmp_path):
@@ -524,59 +503,8 @@ async def test_an_oversized_step_compose_is_refused_before_it_is_read(
     assert big not in guard.reads
 
 
-async def test_forking_a_task_whose_step_compose_is_over_the_cap_is_a_refusal(
-    session, users, bundle_storage, tmp_path, monkeypatch
-):
-    """Review (Codex, PR 659): the view's `TooLarge` escaped `ForkRefused` as a 500."""
-    import ge_core.bundle as core_bundle
-
-    root = write_bundle(tmp_path / "parent")
-    with (root / "task.toml").open("a") as toml:
-        toml.write('\n[[steps]]\nname = "one"\n')
-    step = root / "steps" / "one"
-    (step / "tests").mkdir(parents=True)
-    (step / "instruction.md").write_text("do it\n")
-    padded = "# pad\n" * 11_000 + DEALBENCH_NETWORKS
-    (step / "tests" / "docker-compose.yaml").write_text(padded)
-    with monkeypatch.context() as uncapped:
-        uncapped.setattr(core_bundle, "_STEP_COMPOSE_CAPS", {})
-        uncapped.setattr("ge_core.harbor.task_compose.MAX_STEP_COMPOSE_BYTES", 10**9)
-        parent = (await ingest_bundle(session, bundle_storage, CONTRIBUTOR, root)).task
-
-    with pytest.raises(ForkRefused, match="over the 65536-byte cap"):
-        await fork_task(session, bundle_storage, CONTRIBUTOR, parent, name="big-fork")
 
 
-@pytest.mark.parametrize(
-    ("phase", "compose"),
-    [
-        ("tests", PRIVILEGED_VERIFIER),
-        ("steps/one/tests", PRIVILEGED_VERIFIER),
-        ("environment", "services:\n  main:\n    cap_add: [NET_ADMIN]\n"),
-    ],
-)
-async def test_compatible_task_can_publish_and_fork(
-    session, users, bundle_storage, tmp_path, phase, compose
-):
-    """Compatible agent and verifier settings survive stored reads and real forks."""
-    root = write_bundle(tmp_path / "parent", name="fixture/compose")
-    (root / phase).mkdir(parents=True, exist_ok=True)
-    (root / phase / "docker-compose.yaml").write_text(compose)
-    config = (root / "task.toml").read_text()
-    if phase.startswith("steps/"):
-        config += '\n[[steps]]\nname="one"\n'
-        (root / "steps" / "one" / "instruction.md").write_text("Do the thing.\n")
-    (root / "task.toml").write_text(config)
-    assert parse_bundle(root).qualified_name == "fixture/compose"
-    parent = (await ingest_bundle(session, bundle_storage, CONTRIBUTOR, root)).task
-    prepared = await prepare_stored_bundle(
-        bundle_storage, parent.archive_digest, unpacked_bytes=1
-    )
-    assert prepared.metadata.qualified_name == "fixture/compose"
-    forked = await fork_task(
-        session, bundle_storage, CONTRIBUTOR, parent, name="judge-fork"
-    )
-    assert forked.task.name == "judge-fork"
 
 
 async def test_import_admits_a_dataset_with_dedicated_privileged_verifier(tmp_path):

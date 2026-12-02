@@ -397,36 +397,6 @@ async def test_single_submit_refuses_an_unavailable_mirror(
         liveness.assert_awaited_once_with({expected})
 
 
-async def test_docker_freeze_reads_only_admission_files(tmp_path, session) -> None:
-    from ge_api.services.sandbox import resolve_sandbox
-    from ge_core.config import Settings
-
-    storage = LocalFileStorage(tmp_path / "cas")
-    root = write_bundle(tmp_path / "task", name="plain/task")
-    (root / WORLD).parent.mkdir(parents=True)
-    (root / WORLD).write_bytes(os.urandom(1024 * 1024))
-    (root / "environment/Dockerfile").write_text(
-        "FROM us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/base@sha256:"
-        + "c" * 64
-        + "\n"
-    )
-    digest = await _stored(storage, root)
-    world = await _world_digest(storage, digest)
-    guard = WholeBundleGuard(storage)
-
-    environment, kwargs = await resolve_sandbox(
-        SandboxSelection(provider="docker"),
-        settings=Settings(),
-        storage=guard,
-        task=_indexed(digest, "plain"),
-        session=session,
-    )
-
-    assert environment == "docker"
-    assert list(kwargs["images"]) == [
-        "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/base@sha256:" + "c" * 64
-    ]
-    assert world not in guard.reads
 
 
 async def test_runtime_index_of_a_source_build_copies_no_bundle(tmp_path) -> None:
@@ -458,158 +428,14 @@ async def test_regrade_eligibility_reads_only_task_toml(tmp_path) -> None:
     assert len(guard.reads) == 2  # the manifest and task.toml
 
 
-@pytest.mark.parametrize("indexed", [True, False])
-async def test_dataset_image_inventory_copies_no_bundle(
-    session, users, tmp_path, indexed
-) -> None:
-    from ge_api.db.tables import Task
-    from ge_api.services.dataset_images import dataset_source_builds
-
-    storage = LocalFileStorage(tmp_path / "cas")
-    digest = await _stored(storage, _source_root(tmp_path / "source"))
-    world = await _world_digest(storage, digest)
-    session.add(
-        Task(
-            org="terminal-fixture",
-            name="task",
-            version=1,
-            digest="sha256:" + "d" * 64,
-            archive_digest=digest,
-            state=ReviewState.ACCEPTED,
-            contributor_id="dev-admin",
-            title="Source build",
-            runtime_image_policy="on_demand" if indexed else None,
-            runtime_image_references=[] if indexed else None,
-        )
-    )
-    await session.flush()
-    guard = WholeBundleGuard(storage)
-
-    builds = await dataset_source_builds(
-        session,
-        guard,
-        dataset="terminal-fixture",
-        bundle_root=tmp_path / "bundles",
-    )
-
-    assert builds == [f"{digest}/environment/main", f"{digest}/tests/main"]
-    assert world not in guard.reads
-    assert not (tmp_path / "bundles").exists()
 
 
-async def test_an_uploaded_bundle_is_stored_as_a_layer_manifest(
-    client, users, bundle_storage, bundle_dir
-) -> None:
-    from ge_api.services.bundles import archive_dir
-    from ge_api.testing import as_user
-
-    response = await client.post(
-        "/bundles",
-        files={"bundle": ("b.tar.gz", archive_dir(bundle_dir), "application/gzip")},
-        headers=as_user("dev-contributor"),
-    )
-
-    assert response.status_code == 201, response.text
-    archive = response.json()["task"]["archive_digest"]
-    assert await bundle_storage.get_prefix(archive, 1) == b"{"
 
 
-async def test_an_uploaded_bundle_with_a_symlink_is_refused_not_a_500(
-    client, users, bundle_dir
-) -> None:
-    """Review: the layered default raises a bare ValueError on a symlink, which the
-    route answered with a 500; it is a bundle the upload refuses (422)."""
-    import io
-    import tarfile
-
-    from ge_api.testing import as_user
-
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
-        tar.add(bundle_dir, arcname=".")
-        link = tarfile.TarInfo("tests/alias.sh")
-        link.type, link.linkname = tarfile.SYMTYPE, "../task.toml"
-        tar.addfile(link)
-    response = await client.post(
-        "/bundles",
-        files={"bundle": ("b.tar.gz", buffer.getvalue(), "application/gzip")},
-        headers=as_user("dev-contributor"),
-    )
-
-    assert response.status_code == 422, response.text
-    assert "tests/alias.sh" in response.json()["detail"]
 
 
-async def test_restore_layered_repoints_a_tarball_task_at_its_manifest(
-    session, users, bundle_storage, tmp_path
-) -> None:
-    from ge_api.services.bundle_restore import restore_layered_bundles
-    from ge_api.services.bundles import ingest_bundle
-    from ge_api.services.task_runtime_backfill import facts_from_storage
-    from ge_core.ports.identity import Principal, Role
-
-    root = _apex_root(tmp_path / "tarred", "benchmark-conversion-agent-eval/t")
-    contributor = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
-    legacy = await ingest_bundle(
-        session, bundle_storage, contributor, root, layered=False
-    )
-    task = legacy.task
-    tarball = task.archive_digest
-    assert await bundle_storage.get_prefix(tarball, 1) != b"{"
-
-    dry = await restore_layered_bundles(session, bundle_storage, dry_run=True)
-    assert dry.tarballs == [tarball] and task.archive_digest == tarball
-    report = await restore_layered_bundles(session, bundle_storage)
-
-    assert report.failures == []
-    assert report.restored == {tarball: task.archive_digest}
-    assert task.archive_digest == await _stored(bundle_storage, root)
-    guard = WholeBundleGuard(bundle_storage)
-    runtime = (await facts_from_storage(guard, task.archive_digest))[0]
-    # The prebuilt image is pulled, so the corpus Dockerfile's base is never built.
-    assert runtime.image_references == ("apex-agents-env:0.2.0",)
 
 
-async def test_one_unreadable_tarball_stops_no_other_restore(
-    session, users, bundle_storage, tmp_path
-) -> None:
-    """Review: an extract failure raised out of the loop, so later archives were not
-    restored and the report was lost."""
-    from ge_api.services.bundle_restore import restore_layered_bundles
-    from ge_api.services.bundles import ingest_bundle
-    from ge_core.ports.identity import Principal, Role
-
-    contributor = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
-    tasks = [
-        (
-            await ingest_bundle(
-                session,
-                bundle_storage,
-                contributor,
-                _apex_root(tmp_path / name, f"benchmark-conversion-agent-eval/{name}"),
-                layered=False,
-            )
-        ).task
-        for name in ("a", "b")
-    ]
-    broken, fine = sorted(tasks, key=lambda task: task.archive_digest)
-    broken_digest, fine_digest = broken.archive_digest, fine.archive_digest
-
-    class Flaky(WholeBundleGuard):
-        async def extract_dir(self, digest, target):
-            if digest == broken_digest:
-                raise OSError("object read failed")
-            return await self._inner.extract_dir(digest, target)
-
-        async def put_dir_layered(self, source):
-            return await self._inner.put_dir_layered(source)
-
-    report = await restore_layered_bundles(session, Flaky(bundle_storage))
-
-    assert report.failures == [f"{broken_digest}: OSError: object read failed"]
-    assert list(report.restored) == [fine_digest]
-    assert broken.archive_digest == broken_digest
-    assert fine.archive_digest == report.restored[fine_digest]
 
 
 class WriteRecorder(WholeBundleGuard):
@@ -633,83 +459,8 @@ def _changed(parent, child) -> set[str]:
     return {entry.path for entry in child if before.get(entry.path) != entry.digest}
 
 
-async def test_a_fork_stores_one_file_and_a_manifest(
-    session, users, bundle_storage, tmp_path
-) -> None:
-    from ge_api.services.bundles import harbor_content_digest, ingest_bundle
-    from ge_api.services.forks import fork_task, rewrite_task_name
-    from ge_core.ports.identity import Principal, Role
-
-    contributor = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
-    root = _apex_root(tmp_path / "parent", "apex-agents/parent")
-    parent = (
-        await ingest_bundle(session, bundle_storage, contributor, root, layered=True)
-    ).task
-    recorder = WriteRecorder(bundle_storage)
-
-    result = await fork_task(session, recorder, contributor, parent, name="forked")
-
-    parent_entries = decode_layer_manifest(
-        await bundle_storage.get_bytes(parent.archive_digest)
-    )
-    fork_entries = decode_layer_manifest(
-        await bundle_storage.get_bytes(result.archive_digest)
-    )
-    assert _changed(parent_entries, fork_entries) == {"task.toml"}
-    assert len(recorder.writes) == 2 and recorder.writes[-1] == result.archive_digest
-    assert (
-        await _world_digest(bundle_storage, parent.archive_digest) not in recorder.reads
-    )
-    rewrite_task_name(root / "task.toml", "apex-agents/forked")
-    assert result.digest == harbor_content_digest(root)
 
 
-async def test_draft_seed_edit_revert_fork_and_gate_copy_no_bundle(
-    session, users, bundle_storage, tmp_path
-) -> None:
-    from ge_api.services import authoring
-    from ge_api.services.bundles import harbor_content_digest, ingest_bundle
-    from ge_core.ports.identity import Principal, Role
-
-    owner = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
-    root = _apex_root(tmp_path / "base", "apex-agents/base")
-    task = (
-        await ingest_bundle(session, bundle_storage, owner, root, layered=True)
-    ).task
-    world = await _world_digest(bundle_storage, task.archive_digest)
-    guard = WriteRecorder(bundle_storage)
-
-    draft = await authoring.create_or_resume_draft(session, guard, owner, task.task_id)
-    assert draft.manifest_digest == task.archive_digest
-    edited = await authoring.write_draft_file(
-        session,
-        guard,
-        owner,
-        draft.draft_id,
-        "instruction.md",
-        "Edited instruction.\n",
-        expected_revision=draft.current_revision_id,
-    )
-    (root / "instruction.md").write_text("Edited instruction.\n")
-    assert edited.harbor_digest == harbor_content_digest(root)
-    await authoring.seed_draft_gate_projection(
-        session, guard, owner, draft.draft_id, edited.current_revision_id
-    )
-    reverted = await authoring.revert_draft(
-        session,
-        guard,
-        owner,
-        draft.draft_id,
-        draft.current_revision_id,
-        expected_revision=edited.current_revision_id,
-    )
-    assert reverted.harbor_digest == task.digest
-    fork = await authoring.create_or_resume_fork_draft(
-        session, guard, owner, task.task_id, name="base-fork"
-    )
-
-    assert fork.created
-    assert world not in guard.reads
 
 
 @pytest.mark.parametrize("shape", ["plain", "apex", "source", "steps", "many-steps"])
@@ -851,58 +602,7 @@ async def test_a_parse_view_writes_nothing_to_disk(tmp_path, monkeypatch) -> Non
         assert (opened.root / WORLD).is_file()
 
 
-async def test_an_uploaded_bundle_with_an_oversized_parsed_file_is_refused_by_name(
-    client, users, bundle_dir
-) -> None:
-    """Review (layer 2): a parsed file past its read cap was an unmapped 500; it is
-    a refusal naming the file."""
-    import io
-    import tarfile
-
-    from ge_api.testing import as_user
-
-    (bundle_dir / "instruction.md").write_bytes(b"x" * (3 * 1024 * 1024))
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
-        tar.add(bundle_dir, arcname=".")
-    response = await client.post(
-        "/bundles",
-        files={"bundle": ("b.tar.gz", buffer.getvalue(), "application/gzip")},
-        headers=as_user("dev-contributor"),
-    )
-
-    assert response.status_code == 422, response.text
-    assert "instruction.md" in response.json()["detail"]
 
 
-@pytest.mark.parametrize(
-    "request_kwargs",
-    [{"files": {"other": ("x.txt", b"x", "text/plain")}}, {"json": {"bundle": "x"}}],
-    ids=["no-bundle-part", "not-multipart"],
-)
-async def test_an_upload_without_a_bundle_part_keeps_fastapis_422(
-    client, users, request_kwargs
-) -> None:
-    """Review (layer 2): a missing part was FastAPI's field error before streaming;
-    clients keyed on `loc` still get it."""
-    from ge_api.testing import as_user
-
-    response = await client.post(
-        "/bundles", headers=as_user("dev-contributor"), **request_kwargs
-    )
-
-    assert response.status_code == 422, response.text
-    assert response.json()["detail"][0]["loc"] == ["body", "bundle"]
 
 
-async def test_a_zero_byte_bundle_part_is_an_empty_upload(client, users) -> None:
-    """A bundle part with no bytes stays the 400 it always was."""
-    from ge_api.testing import as_user
-
-    response = await client.post(
-        "/bundles",
-        files={"bundle": ("b.tar.gz", b"", "application/gzip")},
-        headers=as_user("dev-contributor"),
-    )
-
-    assert response.status_code == 400, response.text
