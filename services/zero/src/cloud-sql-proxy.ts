@@ -1,9 +1,24 @@
 import {once} from 'node:events';
 import {createServer, type Server} from 'node:net';
+import {join} from 'node:path';
 import {pipeline, type Duplex} from 'node:stream';
+import {AuthTypes, IpAddressTypes} from '@google-cloud/cloud-sql-connector';
 
 /** The local Unix-socket server Zero dials, and how the launcher shuts it down. */
 export type CloudSqlProxy = {server: Server; shuttingDown(): void; close(): void};
+
+/** The one connector call the proxy needs, which `Connector` and a test's fake both provide. */
+export type StreamSource = {
+  getOptions(options: {instanceConnectionName: string; authType: AuthTypes; ipType: IpAddressTypes}): Promise<{stream: () => Duplex}>;
+};
+
+/** Serve the `.s.PGSQL.5432` socket in `socketDir` over IAM streams to `instance`, and return its path. */
+export async function serveConnector(connector: StreamSource, instance: string, ipType: keyof typeof IpAddressTypes,
+  socketDir: string): Promise<{proxy: CloudSqlProxy; path: string}> {
+  const {stream} = await connector.getOptions({instanceConnectionName: instance, authType: AuthTypes.IAM, ipType: IpAddressTypes[ipType]});
+  const path = join(socketDir, '.s.PGSQL.5432');
+  return {proxy: await serveCloudSql(path, stream), path};
+}
 
 /** Serve each Zero connection on `path` over its own `connect()` Cloud SQL stream. */
 export async function serveCloudSql(path: string, connect: () => Duplex): Promise<CloudSqlProxy> {

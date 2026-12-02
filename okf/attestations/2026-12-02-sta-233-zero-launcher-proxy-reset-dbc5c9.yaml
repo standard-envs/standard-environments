@@ -24,3 +24,10 @@
   status: pass
   method: "Re-read the launcher connector sentence in the pinned Zero image paragraph against services/zero/src/cloud-sql-proxy.ts (shuttingDown, close) and services/zero/src/launcher.ts stop(); the rest of the note was not re-read this round."
   details: "The sentence now says shuttingDown() stops the per-pair reset log once stop() begins, before close() ends the remaining pairs (CodeRabbit round 1 on #3204)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-233-zero-launcher-proxy-reset"
+  at: "2026-12-02T06:41:29.498919Z"
+  kind: reread
+  status: pass
+  method: "Re-read the launcher connector sentence in the pinned Zero image paragraph against services/zero/src/cloud-sql-proxy.ts (serveConnector, serveCloudSql), services/zero/src/launcher.ts and services/zero/src/config.ts cloudSqlEnvironment; the rest of the note was not re-read this round."
+  details: "The sentence now names serveConnector, which asks getOptions for the IAM stream and serves the .s.PGSQL.5432 socket the children's PGHOST/PGPORT name (review round 2 on #3204)."

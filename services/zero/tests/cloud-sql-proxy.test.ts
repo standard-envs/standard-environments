@@ -8,7 +8,9 @@ import {join} from 'node:path';
 import {Duplex} from 'node:stream';
 import test from 'node:test';
 import ts from 'typescript';
-import {serveCloudSql} from '../src/cloud-sql-proxy.ts';
+import {AuthTypes, IpAddressTypes} from '@google-cloud/cloud-sql-connector';
+import {serveCloudSql, serveConnector} from '../src/cloud-sql-proxy.ts';
+import {cloudSqlEnvironment} from '../src/config.ts';
 
 /** A stand-in for one Cloud SQL socket that announces each chunk Zero sent through the proxy. */
 function fakeUpstream(): Duplex {
@@ -63,7 +65,7 @@ async function relays(socket: Socket, upstream: Duplex): Promise<void> {
   assert.equal(String((await echoed)[0]), 'pong');
 }
 
-/** Whether launcher source serves Zero's socket through serveCloudSql and never the connector's own proxy. */
+/** Whether launcher source serves Zero's socket through serveConnector and never the connector's own proxy. */
 function servesThroughPipelineProxy(source: string): boolean {
   const tree = ts.createSourceFile('launcher.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   let serves = false;
@@ -71,7 +73,7 @@ function servesThroughPipelineProxy(source: string): boolean {
   /** Note each proxy call in the tree. */
   function visit(node: ts.Node): void {
     if (ts.isPropertyAccessExpression(node) && node.name.text === 'startLocalProxy') connectorProxy = true;
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'serveCloudSql') serves = true;
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'serveConnector') serves = true;
     ts.forEachChild(node, visit);
   }
   visit(tree);
@@ -93,7 +95,8 @@ function quietsBeforeStoppingChildren(source: string): boolean {
   return quiet >= 0 && children >= 0 && quiet < children;
 }
 
-test('a reset on a Zero connection ends only that connection and its Cloud SQL stream', async t => {
+test('a reset on a Zero connection ends only that connection and its Cloud SQL stream',
+  /** Reset the proxy's Zero side, then check the next connection still relays. */ async t => {
   const {path, served, upstreams} = await proxy(t);
   const [first, proxied] = await client(path, served);
   // The proxy passes the reset to the Cloud SQL stream it ends; the Zero side just closes.
@@ -107,7 +110,8 @@ test('a reset on a Zero connection ends only that connection and its Cloud SQL s
   await relays(second, upstreams[1]!);
 });
 
-test('a reset on the Cloud SQL stream closes its Zero connection without ending the launcher', async t => {
+test('a reset on the Cloud SQL stream closes its Zero connection without ending the launcher',
+  /** Reset the Cloud SQL side and wait for its Zero client to close. */ async t => {
   const {path, served, upstreams} = await proxy(t);
   const [socket] = await client(path, served);
   const closed = once(socket, 'close', {signal: AbortSignal.timeout(1000)});
@@ -116,7 +120,8 @@ test('a reset on the Cloud SQL stream closes its Zero connection without ending 
   assert.equal(socket.destroyed, true);
 });
 
-test('a Cloud SQL stream that cannot open closes only the Zero connection that asked for it', async t => {
+test('a Cloud SQL stream that cannot open closes only the Zero connection that asked for it',
+  /** Fail the first open, then check the second connection relays. */ async t => {
   const {path, served, upstreams} = await proxy(t, true);
   const [first] = await client(path, served);
   await once(first, 'close', {signal: AbortSignal.timeout(1000)});
@@ -125,7 +130,8 @@ test('a Cloud SQL stream that cannot open closes only the Zero connection that a
   await relays(second, upstreams[1]!);
 });
 
-test('closing the proxy ends its open connections without logging them as failures', async t => {
+test('closing the proxy ends its open connections without logging them as failures',
+  /** Close with one pair open and count the error logs. */ async t => {
   const {path, served, upstreams} = await proxy(t);
   const [socket] = await client(path, served);
   const logged = t.mock.method(console, 'error', /** Record instead of printing. */ () => undefined);
@@ -136,7 +142,8 @@ test('closing the proxy ends its open connections without logging them as failur
   assert.equal(logged.mock.callCount(), 0);
 });
 
-test('once shutdown starts, a reset is not reported and the other pairs stay open until close', async t => {
+test('once shutdown starts, a reset is not reported and the other pairs stay open until close',
+  /** Start shutdown, reset one pair, and check the log stays empty and the other pair relays. */ async t => {
   const {path, served, upstreams} = await proxy(t);
   const [first, proxied] = await client(path, served);
   const [second] = await client(path, served);
@@ -151,14 +158,38 @@ test('once shutdown starts, a reset is not reported and the other pairs stay ope
   await relays(second, upstreams[1]!);
 });
 
-test('the launcher tells the proxy it is shutting down before it stops the Zero children', () => {
+test('the launcher tells the proxy it is shutting down before it stops the Zero children',
+  /** Check the launcher's call order and two out-of-order samples. */ () => {
   assert.equal(quietsBeforeStoppingChildren(readFileSync(new URL('../src/launcher.ts', import.meta.url), 'utf8')), true);
   assert.equal(quietsBeforeStoppingChildren('await stopChildren(children); proxy?.shuttingDown();'), false);
   assert.equal(quietsBeforeStoppingChildren('await stopChildren(children); proxy?.close();'), false);
 });
 
-test("the launcher serves its socket through serveCloudSql, never the connector's own proxy", () => {
-  assert.equal(servesThroughPipelineProxy(readFileSync(new URL('../src/launcher.ts', import.meta.url), 'utf8')), true);
-  assert.equal(servesThroughPipelineProxy('await connector.startLocalProxy({listenOptions: {path}});'), false);
-  assert.equal(servesThroughPipelineProxy('proxy = await serveCloudSql(path, stream); connector.startLocalProxy(opts);'), false);
-});
+test('the connector wiring serves IAM streams on the socket the Zero children dial',
+  /** Serve through a fake connector and relay one connection on the children's PGHOST/PGPORT socket. */ async t => {
+    const directory = await mkdtemp(join(tmpdir(), 'ge-zero-connector-'));
+    const asked: unknown[] = [];
+    const upstreams: Duplex[] = [];
+    const connector = {/** Record the options and hand out one fake stream per connection. */ async getOptions(options: unknown) {
+      asked.push(options);
+      return {stream: /** A new fake for each Zero connection. */ () => upstreams[upstreams.push(fakeUpstream()) - 1]!};
+    }};
+    const served = await serveConnector(connector, 'project:region:instance', 'PRIVATE', directory);
+    t.after(/** Close the proxy and remove its socket folder. */ async () => {
+      served.proxy.close();
+      await rm(directory, {recursive: true, force: true});
+    });
+    assert.deepEqual(asked, [{instanceConnectionName: 'project:region:instance', authType: AuthTypes.IAM, ipType: IpAddressTypes.PRIVATE}]);
+    const children = cloudSqlEnvironment(directory, 'zero', 'ge');
+    assert.equal(served.path, join(children.PGHOST!, `.s.PGSQL.${children.PGPORT}`));
+    const [socket] = await client(served.path, served.proxy);
+    t.after(/** Close the client. */ () => socket.destroy());
+    await relays(socket, upstreams[0]!);
+  });
+
+test("the launcher serves its socket through serveConnector, never the connector's own proxy",
+  /** Check the launcher source and two samples that use the connector's proxy. */ () => {
+    assert.equal(servesThroughPipelineProxy(readFileSync(new URL('../src/launcher.ts', import.meta.url), 'utf8')), true);
+    assert.equal(servesThroughPipelineProxy('await connector.startLocalProxy({listenOptions: {path}});'), false);
+    assert.equal(servesThroughPipelineProxy('await serveConnector(connector, i, t, dir); connector.startLocalProxy(opts);'), false);
+  });

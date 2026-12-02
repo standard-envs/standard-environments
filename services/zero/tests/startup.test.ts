@@ -200,7 +200,8 @@ test('startup installs nftables even when Docker is already present',
     const bin = join(directory, 'bin');
     mkdirSync(bin);
     const source = readFileSync(new URL('../../../infra/zero/startup.sh', import.meta.url), 'utf8');
-    const install = source.slice(0, source.indexOf('install -d -m 0700 /etc/ge-zero'));
+    // startup.sh also skips the install when /usr/sbin/nft exists, so point that check at a missing file.
+    const install = source.slice(0, source.indexOf('install -d -m 0700 /etc/ge-zero')).replaceAll('/usr/sbin/nft', join(directory, 'nft'));
     const script = join(directory, 'install-nft.sh');
     writeFileSync(script, `command() { if test "$1" = -v && test "$2" = docker; then return 0; fi; if test "$1" = -v && test "$2" = nft; then return 1; fi; builtin command "$@"; }\n${install}`);
     writeFileSync(join(bin, 'apt-get'), '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >>"$TEST_STATE/apt-calls"\n');
