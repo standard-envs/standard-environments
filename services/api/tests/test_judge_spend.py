@@ -82,20 +82,19 @@ async def test_a_protected_replay_raises_the_judge_spend_but_never_lowers_it(
     candidate = results._TrialCandidate(
         result={"id": str(trial_id)},
         evidence=results._TrialEvidence(
-            authority="host_attested", receipt_digest="digest"
+            authority="host_attested",
+            receipt_digest="digest",
+            replay_payload_hmac=lambda _payload: "receipt",
         ),
     )
 
     async def replay(usage: GatewayUsage) -> Any:
-        """Replay the matching receipt with *usage* as the judge key's reading."""
-        return await results._receipt_replay_outcome(
+        """Ingest the matching receipt again with *usage* as the judge key's reading."""
+        return await results.ingest_job_result(
             session,
-            job_id=uuid4(),
-            job_payload={},
-            job_replay_hmac="receipt",
-            candidates=[candidate],
-            n_unreadable=0,
-            scrub=lambda text: text,
+            uuid4(),
+            {"id": str(uuid4())},
+            _trial_candidates=[candidate],
             judge_usage=usage,
         )
 
