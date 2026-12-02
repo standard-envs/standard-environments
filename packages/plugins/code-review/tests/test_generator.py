@@ -293,6 +293,27 @@ def test_the_oracle_places_each_issue_at_its_own_lines(made, tmp_path):
     assert COLLECT.collect(GEN.SKILLS, out, artifacts) == 2
 
 
+def test_a_team_harbor_says_did_not_finish_still_hands_over_its_findings(tmp_path, monkeypatch):
+    """Production posts the review it rebuilds after a timeout (`run-review.sh`), so the hook
+    ignores the agent error the pinned Harbor names and hands over what finalize wrote."""
+    from harbor.constants import AGENT_EXCEPTION_ENV
+
+    out, artifacts = tmp_path / "review", tmp_path / "artifacts"
+    out.mkdir()
+    finding = {"file": "cache.py", "line_start": 3, "line_end": 3, "severity": "P1",
+               "title": "Issue", "description": "defect"}  # fmt: skip
+
+    def finalize(argv, check):
+        """The aggregator's finalize, which writes the final findings file."""
+        (out / "findings.json").write_text(json.dumps({"findings": [finding]}))
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(COLLECT.subprocess, "run", finalize)
+    monkeypatch.setenv(AGENT_EXCEPTION_ENV, "AgentTimeoutError")
+    assert COLLECT.collect(GEN.SKILLS, out, artifacts) == 1
+    assert json.loads((artifacts / "findings.json").read_text())[0]["severity"] == "high"
+
+
 def test_a_team_that_writes_nothing_scores_zero_with_no_judge_call(made, tmp_path):
     """No findings scores 0.0 without calling the judge."""
     task, _, _ = made

@@ -1162,13 +1162,19 @@ def test_collect_hands_over_no_report_from_an_agent_harbor_says_did_not_finish(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
     """As the app files no report for an unfinished agent run, any error Harbor names leaves the
-    grader none: no file is copied, no check runs, and `finish` scores the trial as having no report."""
+    grader none: the agent's output is never walked, no check runs, and `finish` sees no report."""
     out = tmp_path / "analysis"
     out.mkdir()
     (out / "SUMMARY.md").write_text("a report that would pass")
     marker = tmp_path / "checked"
     plugin = _plugin_toml(tmp_path / "plugin.toml", f"open({str(marker)!r}, 'w')", "pass")
     monkeypatch.setenv("HARBOR_AGENT_EXCEPTION", kind)
+
+    def walked(*_args: object) -> list[Path]:
+        """Fail the test: `_finish_role` reads none of an unfinished run's files."""
+        raise AssertionError("the hook walked an unfinished agent's output")
+
+    monkeypatch.setattr(collect_report, "recorded", walked)
     collect_report.collect(plugin, tmp_path, tmp_path, _order(tmp_path), out, tmp_path / "a")
     verdict = json.loads((tmp_path / "a" / "check.json").read_text())
     assert verdict == {"passed": False, "steps": {"collect": {
