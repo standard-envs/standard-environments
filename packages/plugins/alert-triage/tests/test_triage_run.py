@@ -105,6 +105,25 @@ class Run:
         def gh(repo, *args, stdin=None):
             """`gh` signed in, finding no open pull request and opening one at PR_URL."""
             self.seen.setdefault("gh", []).append((args, stdin))
+            if args[:2] == ("api", "graphql"):
+                pull = {
+                    "isDraft": False,
+                    "mergeStateStatus": "CLEAN",
+                    "reviewThreads": {"pageInfo": {"hasNextPage": False}, "nodes": []},
+                    "commits": {
+                        "nodes": [
+                            {
+                                "commit": {
+                                    "statusCheckRollup": {
+                                        "contexts": {"pageInfo": {"hasNextPage": False}, "nodes": []},
+                                    }
+                                }
+                            }
+                        ]
+                    },
+                }
+                body = json.dumps({"data": {"repository": {"pullRequest": pull}}})
+                return subprocess.CompletedProcess(args, 0, body, "")
             found = args[:2] != ("pr", "view")
             return subprocess.CompletedProcess(args, 0 if found else 1, f"{PR_URL}\n" if found else "", "")
 
