@@ -2,6 +2,13 @@
   by: "agent10/sta-261-dataset-facets"
   at: "2026-12-02T17:26:32.750627Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread the facets paragraphs of okf/datasets/dataset-taxonomy-publication.md against services/dataset_facets.py and services/dataset_filters.py after the change; also searched for facet_pairs, _live_pairs, stored pairs, marked publications and viewer-only members and read each paragraph they name. Not read: the leaderboard, completion and Analyze sections of the same note, which the change does not touch."
-  details: "The text-search live path is now driven by the catalog index's task ids, ordered by task id; the stored pairs, the marked publications' live pairs, the viewer-only addition and the pre-build read are unchanged, and the counts were compared read-only on the shared catalog."
+  details: "The text-search live path is now driven by the catalog index's task ids, ordered by task id; the stored pairs, the marked publications' live pairs, the viewer-only addition and the pre-build read are unchanged, and the counts were compared read-only on the shared catalog.\nRetraction: Superseded by the reread recorded after the review's wording fixes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent10/sta-261-dataset-facets"
+  at: "2026-12-02T17:41:07.914209Z"
+  kind: reread
+  status: pass
+  method: "Reread the facets paragraphs of okf/datasets/dataset-taxonomy-publication.md against services/dataset_facets.py and services/dataset_filters.py after the review's wording fixes; searched for facet_pairs, _live_pairs, stored pairs, marked publications and viewer-only members and read each paragraph they name. Not read: the leaderboard, completion and Analyze sections, which the change does not touch."
+  details: "The text-search live path is driven by the catalog index's task ids, ordered by task id; the note now records the measured statement time, the catalog sizes and the run count behind it, and the counts-parity check. The stored pairs, marked publications, viewer-only addition and pre-build read are unchanged."
