@@ -58,7 +58,7 @@ const NEGATED_REFERENCE =
   /\b(?:could not|couldn't|cannot|can't|not)\s+(?:confirm|verify|establish)\b|\bwas unable to\s+(?:confirm|verify|establish)\b|\bno evidence\b|\bdid not fail\b/i;
 /** A phrase that says the reference failed before, but passes now. */
 const QUALIFIED_AFTER =
-  /\b(?:but|however)\b(?![^.;]*\bnever\b)[^.;]*\b(?:it|the reference(?: solution)?)\b[^.;]*\b(?:passes|succeeds|works)\b/i;
+  /\b(?:but|however)\b[^.;]*\b(?:it|the reference(?: solution)?)\b[^.;]*?(?<!never )(?:passes|succeeds|works)\b/i;
 
 
 /** The reference-failure meaning when a grading phase reports *message*; null otherwise.

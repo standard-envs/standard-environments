@@ -123,6 +123,13 @@ it("names a reference failure only when a grading phase's line does", () => {
     ).toBe(REFERENCE_FAILURE_MEANING);
     expect(
       referenceFailureMeaning(
+        "[grade] HARD FAIL: the reference solution failed previously, but it passes now and never times out",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBeNull();
+    expect(
+      referenceFailureMeaning(
         "[grade] HARD FAIL: the reference solution failed previously, but it passes now; the reference solution failed again",
         "verifier",
         "verifier_not_scored",
