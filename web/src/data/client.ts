@@ -1843,10 +1843,8 @@ const credentialOptionWireSchema = z
     taskSecretEnv: task_secret_env,
   }));
 
-/** Convert the same credential option payload on the REST and replica paths. */
-export function credentialOptionsFromWire(payload: unknown): readonly CredentialOption[] {
-  return z.array(credentialOptionWireSchema).parse(payload);
-}
+/** The deployment option list shared by REST and Zero. */
+export const credentialOptionsWireSchema = z.array(credentialOptionWireSchema);
 
 export async function fetchCredentialOptions(
   signal?: AbortSignal,
@@ -1862,7 +1860,7 @@ export async function fetchCredentialOptions(
       response.status,
     );
   }
-  return credentialOptionsFromWire(payload);
+  return credentialOptionsWireSchema.parse(payload);
 }
 
 function refuseShortSecret(secret: string): void {
@@ -2007,42 +2005,44 @@ async function credentialUsageResponse(
       response.status,
     );
   }
-  return credentialUsageFromWire(payload);
+  return credentialUsageListWireSchema.parse(payload);
 }
 
-/** Convert stored usage answers from either REST or Zero. */
-export function credentialUsageFromWire(payload: unknown): readonly CredentialUsage[] {
-  return z.array(credentialUsageWireSchema).parse(payload).map((wire) => ({
-    credentialId: wire.credential_id,
-    status: wire.status,
-    detail: wire.detail,
-    windows: wire.windows.map((window) => ({
-      label: window.label,
-      usedPercent: window.used_percent,
-      remainingPercent: window.remaining_percent,
-      ...(window.resets_at ? { resetsAt: window.resets_at } : {}),
-    })),
-    ...(wire.balance
-      ? {
-          balance: {
-            amount: wire.balance.amount,
-            currency: wire.balance.currency,
-            label: wire.balance.label,
-          },
-        }
-      : {}),
-    ...(wire.spent
-      ? {
-          spent: {
-            amount: wire.spent.amount,
-            currency: wire.spent.currency,
-            label: wire.spent.label,
-          },
-        }
-      : {}),
-    checkedAt: wire.checked_at,
-  }));
-}
+/** Validate and map a saved usage feed once on REST and replica reads. */
+export const credentialUsageListWireSchema = z.array(credentialUsageWireSchema).transform(
+  /** Preserve the existing domain shape after the wire list validates. */ (rows): readonly CredentialUsage[] => rows.map(
+    /** Map one saved report without retaining its wire names. */ (wire) => ({
+      credentialId: wire.credential_id,
+      status: wire.status,
+      detail: wire.detail,
+      windows: wire.windows.map(/** Keep each window's percentages and reset time. */ (window) => ({
+        label: window.label,
+        usedPercent: window.used_percent,
+        remainingPercent: window.remaining_percent,
+        ...(window.resets_at ? { resetsAt: window.resets_at } : {}),
+      })),
+      ...(wire.balance
+        ? {
+            balance: {
+              amount: wire.balance.amount,
+              currency: wire.balance.currency,
+              label: wire.balance.label,
+            },
+          }
+        : {}),
+      ...(wire.spent
+        ? {
+            spent: {
+              amount: wire.spent.amount,
+              currency: wire.spent.currency,
+              label: wire.spent.label,
+            },
+          }
+        : {}),
+      checkedAt: wire.checked_at,
+    }),
+  ),
+);
 
 const credentialModelsRefreshWireSchema = z.object({
   requested: z.array(z.object({ harness: z.string(), version: z.string() })),

@@ -245,7 +245,9 @@ stored health in Settings, Plugins and the run launchers. Each query uses the
 verified viewer, including for operators. The Zero publication keeps fingerprints,
 secret references, display generations and usage versions off the replica. The
 deployment options and safe display facts come from the same settings and
-registry as REST. A disconnected browser can read the same metadata from REST.
+registry as REST. A disconnected browser or one that cannot parse a replica
+response falls back to REST. When an older writer leaves health pending, the
+page waits for the repair up to the Zero deadline before falling back.
 
 **Saved key names (2026-11-09).** A saved key's `label` is its address on the gateway
 (`/k/<name>`, `platform-gateway.md`), so `POST` and `PATCH` refuse anything but lowercase letters,
@@ -341,7 +343,22 @@ matches (2026-11-21: 256 KiB of `eyJ-` had taken 17 s in the browser).
 
 ## Provider allowance (2026-11-05)
 
-Settings → Credentials offers **Check usage** in the header when a live credential exists, on the settings layout only. One click calls `POST /settings/credentials/usage`. The handler loads the caller's live credentials, reads allowance for the pairs that have a reader, returns that allowance, and upserts it into `credential_usage_reads`. In Settings, Zero reads the current safe usage answer beside the owner's credential. The REST fallback uses the same private usage version guard. A replacement or entered-balance change clears the old answer, including a check already in flight. Restoring an earlier entered balance requires another check. A platform OAuth refresh keeps the fingerprint and the answer. Revoked rows are skipped. A provider that fails stays in the list as `unavailable` and does not drop the others.
+Settings → Credentials offers **Check usage** in the header when a live credential
+exists, on the settings layout only. One click calls `POST /settings/credentials/usage`.
+The handler loads the caller's live credentials, reads allowance for the pairs
+that have a reader, returns that allowance, and upserts it into
+`credential_usage_reads`. In Settings, Zero reads the current safe usage answer
+beside the owner's credential. The REST fallback uses the same private usage
+version guard. A replacement or entered-balance change clears the old answer,
+including a check already in flight. Restoring an earlier entered balance
+requires another check. Within one input version, the stored answer keeps the
+latest recorded check start time. A platform OAuth refresh keeps the fingerprint
+and the answer. Revoked rows are skipped. A provider that fails stays in the list
+as `unavailable` and does not drop the others.
+
+During a rolling deployment, if a credential's inputs changed, a result from an
+older API appears only in the immediate check response. Check again once the
+updated API is serving to save the new result.
 
 **Stored-list and catalog refresh (2026-11-18).** The settings layout also turns on `allowModelsRefresh` and `allowCatalogRefresh`. Each live row has **Refresh models** (`POST /settings/credentials/{id}/models/refresh`). The row names each queued harness and version, or says there is no stored list to refresh. A revoked row has no button. The click does not wait for the listing. **Refresh catalog** is shown only to an admin, between Check usage and Add credential, and calls `POST /settings/credentials/catalogs/refresh` with no provider. The page names every catalog id the server cleared. The same call also fetches each public provider list (OpenRouter) and each direct provider list that has a platform key (OpenAI, Anthropic, Google) and stores it for every picker; when the provider does not answer, the page shows the reason and the stored list stays. A call that names an unknown provider answers 404. A call that names a provider that is not a gateway provider and has no stored list or cache answers 409 (`claude-code`, whose list is the user's own, is one); a named gateway provider with no LiteLLM wired answers 502. The launcher card does not offer Refresh models. The self-hosted **Refresh models** button probes that server and is a different control.
 

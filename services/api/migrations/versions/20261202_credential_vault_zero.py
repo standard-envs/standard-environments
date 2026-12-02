@@ -24,18 +24,15 @@ def upgrade() -> None:
     op.add_column(
         "user_credentials",
         sa.Column(
-            "usage_changed_at",
-            sa.DateTime(timezone=True),
+            "usage_inputs_edited",
+            sa.Boolean(),
             nullable=False,
-            server_default=sa.func.now(),
+            server_default=sa.false(),
         ),
     )
     # Stable ADD COLUMN defaults keep existing rows on PostgreSQL's fast-default path.
     op.alter_column(
         "user_credentials", "usage_version", server_default=sa.text("gen_random_uuid()")
-    )
-    op.alter_column(
-        "user_credentials", "usage_changed_at", server_default=sa.func.clock_timestamp()
     )
     op.add_column("user_credentials", sa.Column("vault_usage", JSONB, nullable=True))
     op.add_column(
@@ -81,7 +78,7 @@ def upgrade() -> None:
                 (NEW.fingerprint, NEW.stated_balance, NEW.stated_balance_on,
                  NEW.revoked_at) THEN
                 NEW.usage_version := gen_random_uuid();
-                NEW.usage_changed_at := clock_timestamp();
+                NEW.usage_inputs_edited := true;
                 NEW.vault_usage := NULL;
             END IF;
             NEW.vault_stated_balance := CASE
@@ -119,7 +116,6 @@ def upgrade() -> None:
         LANGUAGE plpgsql AS $$
         DECLARE
             credential user_credentials%ROWTYPE;
-            legacy boolean;
         BEGIN
             SELECT * INTO credential FROM user_credentials
                 WHERE credential_id = NEW.credential_id FOR UPDATE;
@@ -130,21 +126,20 @@ def upgrade() -> None:
             THEN
                 RETURN NULL;
             END IF;
-            legacy := NEW.usage_version IS NULL;
-            IF TG_OP = 'UPDATE' THEN
-                -- An old UPSERT does not assign the version on its UPDATE arm.
-                legacy := legacy OR (
-                    NEW.usage_version IS NOT DISTINCT FROM OLD.usage_version
-                    AND NEW.checked_at IS DISTINCT FROM OLD.checked_at);
-            END IF;
-            IF legacy THEN
-                -- Legacy processes timestamp checks in UTC. This rolling-deploy
-                -- path assumes their clocks and the database clock are synchronized.
-                IF NEW.checked_at < credential.usage_changed_at THEN
+            IF NEW.usage_version IS NULL THEN
+                -- BEFORE INSERT fences old UPSERTs before their UPDATE arm.
+                -- After any edit, only a check with a captured version can save.
+                IF credential.usage_inputs_edited THEN
                     RETURN NULL;
                 END IF;
             ELSIF NEW.usage_version <> credential.usage_version THEN
                 RETURN NULL;
+            END IF;
+            IF TG_OP = 'UPDATE' THEN
+                IF OLD.usage_version = credential.usage_version
+                    AND NEW.checked_at <= OLD.checked_at THEN
+                    RETURN NULL;
+                END IF;
             END IF;
             NEW.usage_version := credential.usage_version;
             RETURN NEW;
@@ -191,7 +186,7 @@ def downgrade() -> None:
     for column in (
         "vault_stated_balance",
         "vault_usage",
-        "usage_changed_at",
+        "usage_inputs_edited",
         "usage_version",
     ):
         op.drop_column("user_credentials", column)

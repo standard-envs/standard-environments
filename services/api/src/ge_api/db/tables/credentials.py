@@ -169,9 +169,9 @@ class UserCredential(Base):
     usage_version: Mapped[UUID] = mapped_column(
         sa.Uuid, nullable=False, server_default=sa.text("gen_random_uuid()")
     )
-    #: Legacy writers have no version; their check must begin after the last edit.
-    usage_changed_at: Mapped[datetime] = mapped_column(
-        Timestamp, nullable=False, server_default=sa.func.clock_timestamp()
+    #: After an input edit, only version-aware checks can save another answer.
+    usage_inputs_edited: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
     )
     #: Safe replica answer, cleared by the same transaction that changes its inputs.
     vault_usage: Mapped[dict | None] = mapped_column(JSONB)

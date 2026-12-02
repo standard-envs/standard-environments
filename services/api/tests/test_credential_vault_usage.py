@@ -1,7 +1,7 @@
 """Vault usage belongs to the credential inputs that began the provider check."""
 
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -131,6 +131,39 @@ async def test_usage_projection_guards_legacy_writes_and_restores(session) -> No
     assert len(await usage.stored_usage_reports(session, user_id=owner)) == 1
     assert await usage.stored_usage_reports(session, user_id="another-owner") == []
 
+    newer = replace(
+        original,
+        checked_at=original.checked_at + timedelta(seconds=1),
+        read=UsageRead(UsageStatus.OK, "newer answer"),
+    )
+    await usage.store_usage_reports(session, [newer])
+    await usage.store_usage_reports(session, [original])
+    await usage.store_usage_reports(
+        session, [replace(newer, read=UsageRead(UsageStatus.OK, "equal-time answer"))]
+    )
+    await session.refresh(credential)
+    assert credential.vault_usage["detail"] == "newer answer"
+
+    # Old deployed code omits the version on INSERT and its UPSERT update arm.
+    legacy = sa.text(
+        "INSERT INTO credential_usage_reads"
+        " (credential_id, fingerprint, status, detail,"
+        " windows, checked_at, stated_balance, stated_balance_on) VALUES"
+        " (:id, 'synthetic-fingerprint', 'ok', 'legacy answer', '[]',"
+        " :checked_at, :balance, '2026-12-01')"
+        " ON CONFLICT (credential_id) DO UPDATE SET"
+        " detail = excluded.detail, checked_at = excluded.checked_at"
+    )
+    legacy_at = newer.checked_at + timedelta(seconds=1)
+    legacy_values = {
+        "id": credential_id,
+        "checked_at": legacy_at,
+        "balance": credential.stated_balance,
+    }
+    await session.execute(legacy, legacy_values)
+    await session.refresh(credential)
+    assert credential.vault_usage["detail"] == "legacy answer"
+
     # A provider refresh preserves its fingerprint and the saved usage answer.
     credential.secret_ref = f"synthetic:{uuid4()}"
     await session.flush()
@@ -151,29 +184,19 @@ async def test_usage_projection_guards_legacy_writes_and_restores(session) -> No
     assert credential.vault_usage is None
     assert await usage.stored_usage_reports(session, user_id=owner) == []
 
-    # Both the captured UUID and a legacy check's start time reject the stale check.
+    # Neither a stale UUID nor a versionless legacy writer can cross an input edit.
     await usage.store_usage_reports(session, [report()])
     await usage.store_usage_reports(session, [original])
     await usage.store_usage_reports(session, [replace(original, usage_version=None)])
     await session.refresh(credential)
     assert credential.vault_usage is None
 
-    # Old deployed code omits the version on both INSERT and the UPSERT update arm.
-    legacy = sa.text(
-        "INSERT INTO credential_usage_reads"
-        " (credential_id, fingerprint, status, detail,"
-        " windows, checked_at, stated_balance, stated_balance_on) VALUES"
-        " (:id, 'synthetic-fingerprint', 'ok', 'legacy answer', '[]',"
-        " clock_timestamp(),"
-        " 100.1200, '2026-12-01') ON CONFLICT (credential_id) DO UPDATE SET"
-        " detail = excluded.detail, checked_at = excluded.checked_at"
+    await session.execute(
+        legacy,
+        {**legacy_values, "checked_at": legacy_at + timedelta(days=365)},
     )
-    await session.execute(legacy, {"id": credential_id})
     await session.refresh(credential)
-    assert credential.vault_usage["detail"] == "legacy answer"
-    assert (await usage.stored_usage_reports(session, user_id=owner))[
-        0
-    ].read.detail == "legacy answer"
+    assert credential.vault_usage is None
 
     await session.execute(
         sa.text(
@@ -191,6 +214,10 @@ async def test_usage_projection_guards_legacy_writes_and_restores(session) -> No
     assert credential.vault_usage is not None
     fresh_usage = credential.vault_usage
     await usage.store_usage_reports(session, [original])
+    legacy_values.update(
+        balance=credential.stated_balance, checked_at=legacy_at + timedelta(days=365)
+    )
+    await session.execute(legacy, legacy_values)
     await session.refresh(credential)
     assert credential.vault_usage == fresh_usage
     await session.execute(
@@ -200,12 +227,133 @@ async def test_usage_projection_guards_legacy_writes_and_restores(session) -> No
     await session.refresh(credential)
     assert credential.vault_usage is None
     assert await usage.stored_usage_reports(session, user_id=owner) == []
+    await session.execute(legacy, legacy_values)
+    await session.refresh(credential)
+    assert credential.vault_usage is None
+    assert await usage.stored_usage_reports(session, user_id=owner) == []
     await usage.store_usage_reports(session, [report(credential.usage_version)])
     credential.revoked_at = datetime.now(UTC)
     await session.flush()
     await session.refresh(credential)
     assert credential.vault_usage is None
     assert await usage.stored_usage_reports(session, user_id=owner) == []
+
+
+def test_migration_backfills_only_matching_live_legacy_reports(
+    migrated_database,
+) -> None:
+    """Upgrade preserves exact saved answers and balances while hiding stale reports."""
+    from decimal import Decimal
+    from pathlib import Path
+    from runpy import run_path
+
+    import sqlalchemy as sa
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy.orm import Session
+
+    migration = run_path(
+        str(
+            Path(__file__).parents[1]
+            / "migrations/versions/20261202_credential_vault_zero.py"
+        )
+    )
+
+    def apply(sync_session, direction):
+        """Apply this revision inside the fixture's rollback-only transaction."""
+        with Operations.context(MigrationContext.configure(sync_session.connection())):
+            migration[direction]()
+
+    url = sa.make_url(migrated_database).set(drivername="postgresql+psycopg")
+    assert url.database and url.database.startswith("ge_test")
+    engine = sa.create_engine(url)
+    try:
+        with engine.connect() as connection, Session(connection) as session:
+            session.execute(sa.text("SET LOCAL timezone = 'UTC'"))
+            apply(session, "downgrade")
+            storage_node = session.scalar(
+                sa.text("SELECT pg_relation_filenode('user_credentials')")
+            )
+            owner = f"usage-backfill-{uuid4()}"
+            session.execute(
+                sa.text(
+                    "INSERT INTO users(user_id,role) VALUES (:owner,'contributor')"
+                ),
+                {"owner": owner},
+            )
+            ids = [uuid4() for _ in range(5)]
+            checked_at = datetime(2026, 12, 1, 12, tzinfo=UTC)
+            for case, credential_id in enumerate(ids):
+                session.execute(
+                    sa.text(
+                        "INSERT INTO user_credentials"
+                        " (credential_id,user_id,provider,kind,label,secret_ref,"
+                        " fingerprint,hint,stated_balance,stated_balance_on,revoked_at)"
+                        " VALUES"
+                        " (:id,:owner,'openai','admin_key',:label,:ref,:fp,'hint',"
+                        " 100.1200,'2026-12-01',:revoked)"
+                    ),
+                    {
+                        "id": credential_id,
+                        "owner": owner,
+                        "ref": f"synthetic:{credential_id}",
+                        "fp": f"fp-{case}",
+                        "label": f"synthetic-{case}",
+                        "revoked": checked_at if case == 4 else None,
+                    },
+                )
+                session.execute(
+                    sa.text(
+                        "INSERT INTO credential_usage_reads"
+                        " (credential_id,fingerprint,status,detail,windows,checked_at,"
+                        " stated_balance,stated_balance_on) VALUES"
+                        " (:id,:fp,'ok','saved answer','[]',:checked_at,:balance,:day)"
+                    ),
+                    {
+                        "id": credential_id,
+                        "fp": "stale" if case == 1 else f"fp-{case}",
+                        "checked_at": checked_at,
+                        "balance": Decimal("99" if case == 2 else "100.1200"),
+                        "day": datetime(2026, 12, 2 if case == 3 else 1).date(),
+                    },
+                )
+            apply(session, "upgrade")
+            assert (
+                session.scalar(
+                    sa.text("SELECT pg_relation_filenode('user_credentials')")
+                )
+                == storage_node
+            )
+            rows = (
+                session.scalars(
+                    sa.select(UserCredential).where(
+                        UserCredential.credential_id.in_(ids)
+                    )
+                )
+            ).all()
+            by_id = {row.credential_id: row for row in rows}
+            assert by_id[ids[0]].vault_usage == {
+                "credential_id": str(ids[0]),
+                "status": "ok",
+                "detail": "saved answer",
+                "windows": [],
+                "balance": None,
+                "spent": None,
+                "checked_at": "2026-12-01T12:00:00+00:00",
+            }
+            assert all(
+                by_id[credential_id].vault_usage is None for credential_id in ids[1:]
+            )
+            assert all(
+                row.vault_stated_balance
+                == {
+                    "amount": "100.1200",
+                    "on": "2026-12-01",
+                }
+                for row in rows
+            )
+    finally:
+        engine.dispose()
 
 
 def test_usage_cascade_keeps_registry_before_row_lock_order(migrated_database) -> None:

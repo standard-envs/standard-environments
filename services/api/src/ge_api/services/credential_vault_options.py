@@ -40,6 +40,11 @@ class CredentialDisplayFact(TypedDict):
     gateway_env: dict[str, str] | None
 
 
+def _credential_option_sort_key(option: CredentialOptionRead) -> str:
+    """Sort the Settings options by their case-insensitive display label."""
+    return option.label.lower()
+
+
 def build_credential_options(
     *, cheaperinference_byok_enabled: bool
 ) -> list[CredentialOptionRead]:
@@ -100,7 +105,7 @@ def build_credential_options(
             if row.credential_provider is option.provider
             for name in row.env_names
         ]
-    return sorted(by_provider.values(), key=lambda option: option.label.lower())
+    return sorted(by_provider.values(), key=_credential_option_sort_key)
 
 
 def credential_gateway_base_url(services: Services) -> str | None:

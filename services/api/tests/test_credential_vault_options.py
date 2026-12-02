@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from sqlalchemy.dialects import postgresql
 
 from ge_api.routers import settings as settings_router
@@ -14,6 +16,7 @@ from ge_api.services.credential_vault_options import (
     build_credential_display_facts,
     build_credential_options,
     credential_gateway_base_url,
+    persist_deployment_credential_options,
 )
 from ge_core.models.credential import CredentialKind, CredentialProvider
 
@@ -94,6 +97,65 @@ def test_deployment_snapshot_upsert_updates_only_changed_payloads() -> None:
         "credential_vault_options.display_facts IS DISTINCT FROM excluded.display_facts"
         in sql
     )
+
+
+@pytest.mark.anyio
+async def test_startup_persists_the_current_deployment_snapshot() -> None:
+    """Startup commits each changed options payload to the deployment singleton."""
+    commits = 0
+
+    async def record_commit(exc_type, _exc, _traceback) -> bool:
+        """Count transactions that complete without an exception."""
+        nonlocal commits
+        assert exc_type is None
+        commits += 1
+        return False
+
+    session = MagicMock()
+    session.__aenter__ = AsyncMock(return_value=session)
+    session.__aexit__ = AsyncMock(return_value=False)
+    session.execute = AsyncMock()
+    transaction = MagicMock()
+    transaction.__aenter__ = AsyncMock(return_value=transaction)
+    transaction.__aexit__ = AsyncMock(side_effect=record_commit)
+    session.begin.return_value = transaction
+    sessions = MagicMock(return_value=session)
+    services = SimpleNamespace(
+        gateway_route_lifecycle=object(),
+        settings=SimpleNamespace(
+            cheaperinference_byok_enabled=False,
+            meter=SimpleNamespace(
+                litellm_public_base_url="https://gateway.test",
+                litellm_runtime_base_url="https://runtime.test",
+            ),
+        ),
+    )
+
+    await persist_deployment_credential_options(sessions, services)
+    services.settings.cheaperinference_byok_enabled = True
+    await persist_deployment_credential_options(sessions, services)
+
+    saved_payloads = [
+        call.args[0].compile(dialect=postgresql.dialect()).params
+        for call in session.execute.await_args_list
+    ]
+    assert len(saved_payloads) == 2
+    assert [payload["id"] for payload in saved_payloads] == [
+        "deployment",
+        "deployment",
+    ]
+    disabled, enabled = saved_payloads
+    assert CredentialProvider.CHEAPERINFERENCE.value not in {
+        option["provider"] for option in disabled["options"]
+    }
+    assert CredentialProvider.CHEAPERINFERENCE.value in {
+        option["provider"] for option in enabled["options"]
+    }
+    assert disabled["options"] != enabled["options"]
+    assert disabled["display_facts"] != enabled["display_facts"]
+    assert session.execute.await_count == 2
+    assert session.begin.call_count == 2
+    assert commits == 2
 
 
 def test_gateway_template_url_refuses_userinfo_query_and_fragment() -> None:

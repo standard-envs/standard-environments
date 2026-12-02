@@ -7,20 +7,20 @@ import { ZERO_PENDING } from "@/lib/zero-connection";
 import * as api from "./client";
 import { useVault } from "./hooks";
 
-const zero = vi.hoisted(() => ({
+const zero = vi.hoisted(/** Share the mocked replica feeds across hook mounts. */ () => ({
   credentials: vi.fn(),
   options: vi.fn(),
 }));
 
-vi.mock("@/lib/zero-reads", async (importOriginal) => ({
+vi.mock("@/lib/zero-reads", /** Keep other Zero hooks real while controlling the Vault feeds. */ async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/zero-reads")>(),
   useZeroVaultCredentials: zero.credentials,
   useZeroVaultOptions: zero.options,
 }));
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(/** Restore the per-test browser transport. */ () => vi.unstubAllGlobals());
 
-it("loads the ready Vault from Zero without credential, options, or usage GETs", async () => {
+it("loads the ready Vault from Zero without credential, options, or usage GETs", /** Ready replica feeds avoid their REST reads. */ async () => {
   installFakeEventSource();
   zero.credentials.mockReturnValue([]);
   zero.options.mockReturnValue({
@@ -34,14 +34,14 @@ it("loads the ready Vault from Zero without credential, options, or usage GETs",
   const endpoints = vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
   const roster = vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [], unreadable: [] });
   const { Wrapper, client } = liveWrapper();
-  const vault = renderHook(() => useVault("dev-contributor", {
+  const vault = renderHook(/** Mount the public Vault data hook. */ () => useVault("dev-contributor", {
     credentialOptions: true,
     credentialUsage: true,
     agentRoster: true,
   }), { wrapper: Wrapper });
 
   try {
-    await waitFor(() => expect(vault.result.current.resources.endpoints).toEqual([]));
+    await waitFor(/** Observe the asynchronous REST result. */ () => expect(vault.result.current.resources.endpoints).toEqual([]));
     expect(credentials).not.toHaveBeenCalled();
     expect(options).not.toHaveBeenCalled();
     expect(usage).not.toHaveBeenCalled();
@@ -56,7 +56,7 @@ it("loads the ready Vault from Zero without credential, options, or usage GETs",
   }
 });
 
-it("uses the owner's current Zero fields and drops a replaced usage answer", () => {
+it("uses the owner's current Zero fields and drops a replaced usage answer", /** Metadata and saved allowance follow the current replica fields. */ () => {
   installFakeEventSource();
   const id = "e53f6c38-ffd8-4680-9216-465264bd5809";
   const checkedAt = "2026-12-02T00:00:00.000Z";
@@ -95,7 +95,7 @@ it("uses the owner's current Zero fields and drops a replaced usage answer", () 
   const usage = vi.spyOn(api, "fetchStoredCredentialUsage").mockResolvedValue([]);
   vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
   const { Wrapper, client } = liveWrapper();
-  const vault = renderHook(() => useVault("dev-contributor", { credentialUsage: true }), { wrapper: Wrapper });
+  const vault = renderHook(/** Mount the public Vault data hook. */ () => useVault("dev-contributor", { credentialUsage: true }), { wrapper: Wrapper });
 
   try {
     expect(vault.result.current.resources.credentials).toMatchObject([{
@@ -122,7 +122,7 @@ it("uses the owner's current Zero fields and drops a replaced usage answer", () 
   }
 });
 
-it("holds Vault GETs while Zero is pending and reads REST once when it cannot answer", async () => {
+it("holds Vault GETs while Zero is pending and reads REST once when it cannot answer", /** Pending rows wait before selecting REST. */ async () => {
   installFakeEventSource();
   zero.credentials.mockReturnValue(ZERO_PENDING);
   zero.options.mockReturnValue(ZERO_PENDING);
@@ -131,7 +131,7 @@ it("holds Vault GETs while Zero is pending and reads REST once when it cannot an
   const options = vi.spyOn(api, "fetchCredentialOptions").mockResolvedValue([]);
   vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
   const { Wrapper, client } = liveWrapper();
-  const vault = renderHook(() => useVault("dev-contributor", {
+  const vault = renderHook(/** Mount the public Vault data hook. */ () => useVault("dev-contributor", {
     credentialOptions: true, credentialUsage: true,
   }), { wrapper: Wrapper });
 
@@ -143,11 +143,81 @@ it("holds Vault GETs while Zero is pending and reads REST once when it cannot an
     zero.credentials.mockReturnValue(undefined);
     zero.options.mockReturnValue(undefined);
     vault.rerender();
-    await waitFor(() => expect(vault.result.current.resources.credentials).toEqual([]));
+    await waitFor(/** Observe the asynchronous REST result. */ () => expect(vault.result.current.resources.credentials).toEqual([]));
     expect(vault.result.current.isLoading).toBe(false);
     expect(credential).toHaveBeenCalledOnce();
     expect(usage).toHaveBeenCalledOnce();
     expect(options).toHaveBeenCalledOnce();
+  } finally {
+    vault.unmount();
+    client.clear();
+  }
+});
+
+it.each([
+  ["future credential kind", { kind: "future_kind" }, {}, "metadata"],
+  ["invalid balance", { vaultStatedBalance: { amount: 42, on: "2026-12-01" } }, {}, "metadata"],
+  ["invalid timestamp", { createdAt: Number.POSITIVE_INFINITY }, {}, "metadata"],
+  ["invalid optional timestamp", { expiresAt: Number.POSITIVE_INFINITY }, {}, "metadata"],
+  ["future option kind", {}, { options: [{ provider: "openai", label: "OpenAI", kinds: ["future_kind"], delivery: "env" }] }, "options"],
+  ["invalid usage", { vaultUsage: { status: "future_status" } }, {}, "usage"],
+])("falls back to REST for %s without throwing during render", /** Exercise invalid replica data through the normal Vault entry point. */ async (_name, rowPatch, optionsPatch, fallback) => {
+  installFakeEventSource();
+  const fact = { credential_source: "byo_api_key", default_max_concurrency: null, lists_models: true, gateway_env: null };
+  zero.credentials.mockReturnValue([{
+    credentialId: "e53f6c38-ffd8-4680-9216-465264bd5809", userId: "dev-contributor",
+    provider: "openai", kind: "api_key", label: "inference", hint: "saved key",
+    isDefault: false, createdAt: Date.parse("2026-12-02T00:00:00.000Z"),
+    lastUsedAt: null, expiresAt: null, revokedAt: null, adminCredentialId: null,
+    displayHealth: "valid", displayUnusableReason: null, vaultStatedBalance: null,
+    vaultUsage: null, ...rowPatch,
+  }]);
+  zero.options.mockReturnValue({
+    id: "deployment", options: [],
+    displayFacts: { "openai:api_key": fact, "openai:future_kind": fact }, ...optionsPatch,
+  });
+  const credentials = vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  const options = vi.spyOn(api, "fetchCredentialOptions").mockResolvedValue([]);
+  const usage = vi.spyOn(api, "fetchStoredCredentialUsage").mockResolvedValue([]);
+  vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+  const { Wrapper, client } = liveWrapper();
+  const vault = renderHook(/** Read every Vault replica feed. */ () => useVault("dev-contributor", {
+    credentialOptions: true, credentialUsage: true,
+  }), { wrapper: Wrapper });
+  try {
+    await waitFor(/** Wait for the affected fallback to settle. */ () => {
+      expect(credentials).toHaveBeenCalledTimes(fallback === "metadata" ? 1 : 0);
+      expect(options).toHaveBeenCalledTimes(fallback === "options" ? 1 : 0);
+      expect(usage).toHaveBeenCalledTimes(fallback === "usage" ? 1 : 0);
+      expect(vault.result.current.isLoading).toBe(false);
+    });
+    expect(vault.result.current.error).toBeNull();
+    expect(vault.result.current.credentialUsageError).toBeNull();
+  } finally {
+    vault.unmount();
+    client.clear();
+  }
+});
+
+it("keeps REST validation failures in the Vault error state after replica fallback", /** A REST response this bundle cannot read remains a settled query error. */ async () => {
+  installFakeEventSource();
+  zero.credentials.mockReturnValue([{ userId: "dev-contributor", provider: "openai", kind: "future_kind", vaultUsage: {} }]);
+  zero.options.mockReturnValue({ id: "deployment", displayFacts: {}, options: [] });
+  const metadataError = new Error("REST credential contract changed");
+  const usageError = new Error("REST usage contract changed");
+  vi.spyOn(api, "fetchCredentials").mockRejectedValue(metadataError);
+  vi.spyOn(api, "fetchStoredCredentialUsage").mockRejectedValue(usageError);
+  vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+  const { Wrapper, client } = liveWrapper();
+  const vault = renderHook(/** Mount the public hook through replica and REST failures. */ () => useVault("dev-contributor", {
+    credentialUsage: true,
+  }), { wrapper: Wrapper });
+  try {
+    await waitFor(/** Observe both settled fallback errors. */ () => {
+      expect(vault.result.current.error).toBe(metadataError);
+      expect(vault.result.current.credentialUsageError).toBe(usageError);
+      expect(vault.result.current.isLoading).toBe(false);
+    });
   } finally {
     vault.unmount();
     client.clear();

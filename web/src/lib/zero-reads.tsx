@@ -400,7 +400,7 @@ const pickVaultCredential = (row: ZeroVaultCredential): ZeroVaultCredential => r
 export function useZeroVaultCredentials(userId: string) {
   const rows = useZeroRows(userId, openVaultCredentials, pickVaultCredential, !!userId,
     { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "vault.credentials" });
-  const repairing = Array.isArray(rows) && rows.some((row) => row.displayHealth === null);
+  const repairing = Array.isArray(rows) && rows.some(/** Wait for any credential whose committed display repair is pending. */ (row) => row.displayHealth === null);
   const health = useZeroPendingDeadline(repairing ? ZERO_PENDING : undefined,
     `vault-health:${userId}`, false, "vault.credentials");
   return repairing ? health : rows;
