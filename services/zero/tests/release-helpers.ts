@@ -139,6 +139,22 @@ exec /bin/mv "$@"
 `);
 }
 
+/** Write the rm stub script allowing tests to fail stale-marker deletion deterministically. */
+function writeRmStub(bin: string): void {
+  writeFileSync(join(bin, 'rm'), `#!/usr/bin/env bash
+if [ -f "$TEST_STATE/rm-stale-fails" ]; then
+  for arg in "$@"; do
+    case "$arg" in
+      *ge-zero-stale-standby)
+        echo "rm failed for $arg" >&2
+        exit 1 ;;
+    esac
+  done
+fi
+exec /bin/rm "$@"
+`);
+}
+
 /** Write the nft stub script modeling atomic table updates, listing, and deletion. */
 function writeNftStub(bin: string): void {
   writeFileSync(join(bin, 'nft'), `#!/usr/bin/env bash
@@ -212,8 +228,9 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
   writeDockerStub(bin, dockerFailsOn);
   writeNftStub(bin);
   writeMvStub(bin);
+  writeRmStub(bin);
 
-  for (const name of ['curl', 'docker', 'nft', 'mv']) chmodSync(join(bin, name), 0o700);
+  for (const name of ['curl', 'docker', 'nft', 'mv', 'rm']) chmodSync(join(bin, name), 0o700);
 
   /** One poll of the release script against this VM's stubs. */
   const run = () => spawnSync('bash', [script, '--once'], {encoding: 'utf8',
@@ -296,6 +313,8 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     failNftList: () => writeFileSync(join(directory, 'nft-list-fails'), ''),
     /** Restore nftables list probes after testing transient probe failures. */
     fixNftList: () => rmSync(join(directory, 'nft-list-fails'), {force: true}),
+    /** Fail rm deletions targeting ge-zero-stale-standby independently of user privileges. */
+    failStaleRm: () => writeFileSync(join(directory, 'rm-stale-fails'), ''),
     /** Configure the nft stub to SIGKILL the poller immediately after updating rules. */
     killAtNft: () => writeFileSync(join(directory, 'kill-on-nft'), ''),
     /** Configure the docker stub to fail stop/rm on a specific service container. */
