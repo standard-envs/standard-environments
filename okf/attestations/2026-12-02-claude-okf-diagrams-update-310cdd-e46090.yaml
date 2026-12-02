@@ -1,0 +1,7 @@
+- note: "okf/README.md"
+  by: "claude/okf-diagrams-update-310cdd"
+  at: "2026-12-02T01:12:14.033314Z"
+  kind: reread
+  status: pass
+  method: "Re-read only section 7 (Diagrams) against okf/diagrams/ at ea34a0a: the edited ge-okf-architecture.excalidraw and its PNG re-rendered at --scale 1 (4270x3620, read whole and as crops of sections 0 and 2), the new ge-system-design.excalidraw and PNG (read whole and in two crops), and the edited lines of system-design.html. Facts read from code: ge_core config RunnerEnvironment and lanes.LANES (docker, gke, gcpbatch), env.example GE_RUNNER__ALLOWED_LANES (gcpbatch), infra/gcpbatch, infra/control-plane/dev and infra/litellm/gcp google_pubsub_* resources, services/worker batch_events.py and plugin_triggers.py, services/zero/package.json (@rocicorp/zero 1.12.0), infra/beast units and scripts/release_healer.py, infra/runner-builder/provision.sh (signer on the Temporal VM), commit ab8078f614 (status sweep removed). Not read: the live project, so deployed state stands as of the 2026-11-11 live read; the rest of the index was not re-read."
+  details: "Diagrams section: the platform architecture entry names the 2026-12-01 refresh (retired ec2 and awsbatch lanes removed, six Pub/Sub sources, Zero 1.12, Beast's release healer, the NOTIFY/LISTEN/SSE live path); a new System overview entry links ge-system-design.excalidraw and its PNG; the system design entry notes its 2026-12-01 text fixes."
