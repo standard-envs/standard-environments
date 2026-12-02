@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-236-closing-agent-outcome"
+  at: "2026-12-02T07:09:18.529084Z"
+  kind: reread
+  status: pass
+  method: "Re-read the generator/replay paragraph (closing.py) and the generate.py paragraph's collect-hook sentences against evals/generator/replay/closing.py, plugin_exec._finish_role and run_plugin's failed-role branch, and Harbor's _run_collect_hooks on harbor-patches#114; the note's other sections were not re-read."
+  details: "closing.py reads HARBOR_AGENT_EXCEPTION: any value withholds triage's report and fails the step as _finish_role does (timeout text held to the real _finish_role by tests/test_eval_closing.py), so after ends the run needing you."

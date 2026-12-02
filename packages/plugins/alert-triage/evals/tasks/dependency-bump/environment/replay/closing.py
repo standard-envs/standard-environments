@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -12,11 +13,25 @@ from replay import Replay, found, job_project
 
 from ge_core.plugin_exec import ReportTooLarge, _report_files, job_token
 from ge_core.plugin_step import RoleOutcome, StepOutcome, load_step
+from ge_core.run_plugins import Plugin
+
+#: What Harbor sets on each collect hook when it recorded an error for the agent run: the error's type name.
+AGENT_EXCEPTION = "HARBOR_AGENT_EXCEPTION"
+
+
+def unfinished(plugin: Plugin, kind: str) -> tuple[int, str]:
+    """The exit code and error of a role whose agent run Harbor recorded as ending in `kind`, a timeout worded as
+    `_finish_role` words it; a type not named here, such as a setup error, is an unfinished run too."""
+    if kind == "AgentTimeoutError":
+        return -1, f"the agent did not finish in {plugin.manifest.agent_timeout_sec}s"
+    if kind == "NonZeroAgentExitCodeError":
+        return 1, "the agent exited non-zero"
+    return 1, f"the agent did not finish: Harbor recorded {kind}"
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Build triage's outcome as `run_plugin` does for a first role that exited 0, call `after` and print its return;
-    an exception from `after` ends the process non-zero."""
+    """Build triage's outcome as `run_plugin` does once the first role's agent exited, call `after` and print its
+    return; an exception from `after` ends the process non-zero."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--settings", type=Path, required=True)
     replay = Replay.read(parser.parse_args(argv).settings)
@@ -28,22 +43,26 @@ def main(argv: list[str] | None = None) -> int:
     out = replay.home / plugin.report.folder  # as `_run_role` builds it, so a linked folder is refused there too
     # No `material`: the runner's is the role's own model credential, which Harbor hands the agent and no driver
     # holds, so a report refused for holding it is not replayed here.
-    try:
-        filed, refused = _report_files(plugin, out), None
-    except ReportTooLarge as exc:  # `_finish_role` ends the role this way, exit 0 and no report
-        filed, refused = [], str(exc)
+    exit_code, error, filed = 0, None, []
+    if (kind := os.environ.get(AGENT_EXCEPTION)) is not None:  # `_finish_role` withholds an unfinished run's report
+        exit_code, error = unfinished(plugin, kind)
+    else:
+        try:
+            filed = _report_files(plugin, out)
+        except ReportTooLarge as exc:  # `_finish_role` ends the role this way, exit 0 and no report
+            error = str(exc)
     ok = bool(filed)  # the first role's report must hold a recorded file
     # A role after the first stays as never run: the executor had no prompt to run on, and a `serves` role is skipped.
     roles = {name: RoleOutcome(name) for name in plugin.role_names}
     roles[first] = RoleOutcome(
         first,
         ran=True,
-        exit_code=0,
-        error=refused or (None if ok else "the role wrote no report"),
+        exit_code=exit_code,
+        error=error or (None if ok else "the role wrote no report"),
         report=out if ok else None,
         scanned=frozenset(entry.path for entry in filed),
     )
-    named = f"{first}: {refused}" if refused and many else refused
+    named = f"{first}: {error}" if error and many else error
     outcome = StepOutcome(roles, None if ok else named or "the first role wrote no report")
     print(json.dumps(after(replay.context(plugin, job_project(), job_token()), outcome), sort_keys=True))
     return 0
