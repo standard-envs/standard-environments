@@ -102,7 +102,7 @@ function renderStart(initialDatasetId = APEX.id) {
   return render(<StartForm initialDatasetId={initialDatasetId} />, { wrapper: Wrapper });
 }
 
-beforeEach(() => {
+beforeEach(/** Reset the replica, viewer and Community fallback. */ () => {
   communityReplica.rows = undefined;
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   push.mockClear();

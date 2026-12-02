@@ -118,3 +118,36 @@ it("does not show stale search matches after a failed refresh", /** A renamed ro
   await waitFor(/** A successful retry returns the current matches. */ () => expect(hook.result.current.data).toEqual([]));
   fetch.mockRestore();
 });
+
+it("clears an old REST error while the replica starts", /** A reconnect should show loading, not a stale fallback failure. */ async () => {
+  replica.rows = undefined;
+  const fetch = vi.spyOn(api, "fetchCommunityBenchmarks").mockRejectedValue(new Error("offline"));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Provide an isolated query client. */
+  function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
+  const hook = renderHook(/** Read the list through its fallback. */ () => useCommunityBenchmarks("dev-contributor"), { wrapper: Wrapper });
+  await waitFor(/** Wait for the fallback failure. */ () => expect(hook.result.current.error?.message).toBe("offline"));
+  replica.rows = ZERO_PENDING;
+  hook.rerender();
+  expect(hook.result.current.data).toBeUndefined();
+  expect(hook.result.current.error).toBeNull();
+  expect(hook.result.current.isError).toBe(false);
+  expect(hook.result.current.status).toBe("pending");
+  fetch.mockRestore();
+});
+
+it("waits for search matches before showing replicated rows", /** A search with no answer must not show the unfiltered list. */ async () => {
+  replica.rows = [zeroCustomBenchmark({ name: "Other", visibility: "public", publishedAt: 10 })];
+  let answer!: (rows: ReturnType<typeof customBenchmark>[]) => void;
+  const pending = new Promise<ReturnType<typeof customBenchmark>[]>(/** Hold the search until the assertions run. */ resolve => { answer = resolve; });
+  const fetch = vi.spyOn(api, "fetchCommunityBenchmarks").mockReturnValue(pending);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Provide an isolated query client. */
+  function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
+  const hook = renderHook(/** Search while the replica has an unrelated row. */ () => useCommunityBenchmarks("dev-contributor", { q: "Visible" }), { wrapper: Wrapper });
+  expect(hook.result.current.isPending).toBe(true);
+  expect(hook.result.current.data).toBeUndefined();
+  answer([]);
+  await waitFor(/** An empty answer shows no matches. */ () => expect(hook.result.current.data).toEqual([]));
+  fetch.mockRestore();
+});

@@ -117,6 +117,8 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
 export const RUN_WINDOW = 51;
 // Review finding (a five-second authorization check bounds revocation), shown invalid: permission-generation events
 // refresh the token; zero-cache retains its own 300-second check (`config.ts` and `zero-display-sync.md`).
+// Review finding (public benchmark keys do not match the viewer) is invalid: custom_benchmark_keys.py uses
+// OPEN_BENCHMARK_KEY (`bench:open`), which user_permissions.py grants signed-in viewers.
 /** Scope benchmark rows and their access metadata identically for lists and detail. */
 function visibleCustomBenchmarks(rows: Query<'customBenchmarks', Schema>, ctx: SyncContext | undefined) {
   const keys = ctx?.keys;

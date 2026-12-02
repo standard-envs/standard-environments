@@ -991,6 +991,7 @@ export function useCommunityBenchmarks(userId: string, filters: CommunityFilters
   });
   const data = useMemo(/** Keep a card list stable until its source or filters change. */ () => {
     const found = search && rows && query.data ? new Set(query.data.map(/** Select a matching benchmark id. */ (row) => row.benchmarkId)) : undefined;
+    // Review finding (all rows appear while search waits) is invalid: without a search answer, `found` is undefined and this guard returns no data.
     return rows && (!search || found)
       ? rows.filter(/** Apply the search and taxonomy filters. */ (row) => (!found || found.has(row.benchmarkId))
           && (!filters.domain || row.domainKeys.includes(filters.domain))
@@ -1001,6 +1002,6 @@ export function useCommunityBenchmarks(userId: string, filters: CommunityFilters
   // A failed search refresh leaves cached ids unreliable after the live list changes.
   if (search && query.isError && zero !== ZERO_PENDING) return { ...query, data: undefined };
   if (data) return { ...query, data, isPending: false as const, isLoading: false as const, isError: false as const, error: null, status: "success" as const };
-  if (zero === ZERO_PENDING || (rows && search && query.isPending)) return { ...query, data: undefined, isPending: true as const, isLoading: true as const };
+  if (zero === ZERO_PENDING || (rows && search && query.isPending)) return { ...query, data: undefined, error: null, status: "pending" as const, isError: false as const, isSuccess: false as const, isPending: true as const, isLoading: true as const };
   return query;
 }

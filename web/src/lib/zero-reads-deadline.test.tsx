@@ -6,7 +6,7 @@ import { useActiveRuns, useRuns } from "@/data/runs-hooks";
 import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
 import { fallbacks, visitFresh } from "@/test/beacons";
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
-import { ZeroReadProvider, useZeroBoardParts, useZeroReplica, useZeroRows, useZeroRunList, useZeroTrialDisplay } from "./zero-reads";
+import { ZeroReadProvider, useZeroBoardParts, useZeroCommunityBenchmarks, useZeroReplica, useZeroRows, useZeroRunList, useZeroTrialDisplay } from "./zero-reads";
 import { connectTo, openRows, pickRow, resetSync, runRow, sync } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
@@ -80,6 +80,31 @@ it("falls back on connection loss and waits for a fresh answer when requested", 
     expect(screen.getByTestId("rows")).toHaveTextContent("rest");
     act(/** The new complete list no longer contains the unpublished item. */ () => sync.listeners[1]([], "complete"));
     expect(screen.getByTestId("rows")).toHaveTextContent("empty");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("the Community hook falls back on disconnect until its new snapshot completes", /** Exercise the real Community query and its disconnect option. */ async () => {
+  slowReplica();
+  try {
+    /** Show the Community read's benchmark ids or fallback state. */
+    function Probe() {
+      const rows = useZeroCommunityBenchmarks(true);
+      return <span data-testid="community">{rows === undefined ? "rest" : rows === ZERO_PENDING ? "pending" : Array.isArray(rows) ? rows.map(/** Pick the id. */ row => row.benchmarkId).join(",") || "empty" : "revoked"}</span>;
+    }
+    render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    await waitFor(/** Wait for the Community query. */ () => expect(sync.listeners).toHaveLength(1));
+    expect(sync.queries).toContainEqual({ community: {} });
+    act(/** Deliver a published benchmark. */ () => sync.listeners[0]([{ benchmarkId: "published", viewerShare: [], unapprovedCounts: [] }], "complete"));
+    expect(screen.getByTestId("community")).toHaveTextContent("published");
+    act(/** Lose the replica. */ () => connectTo("disconnected", "offline"));
+    expect(screen.getByTestId("community")).toHaveTextContent("rest");
+    act(/** Reconnect the replica. */ () => connectTo("connected"));
+    await waitFor(/** Wait for the new view. */ () => expect(sync.listeners).toHaveLength(2));
+    act(/** A partial answer cannot replace REST. */ () => sync.listeners[1]([{ benchmarkId: "published", viewerShare: [], unapprovedCounts: [] }], "unknown"));
+    expect(screen.getByTestId("community")).toHaveTextContent("rest");
+    act(/** The complete list has no published benchmark. */ () => sync.listeners[1]([], "complete"));
+    expect(screen.getByTestId("community")).toHaveTextContent("empty");
   } finally {
     vi.useRealTimers();
   }
