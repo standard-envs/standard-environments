@@ -92,6 +92,8 @@ from ge_core.gcp_batch.testing import (
     image_labels,
 )
 from ge_core.gcp_batch.usage import PhaseUsage
+from ge_core.harbor.batch_evidence import inspect_batch_runs
+from ge_core.harbor.evidence import FilesystemEvidence
 from ge_core.models.market import CredentialSource
 from ge_core.ports.runner import (
     LaunchRecord,
@@ -1208,7 +1210,8 @@ async def test_an_agent_phase_whose_collection_failed_ends_as_a_platform_failure
     tmp_path: Path, usage: PhaseUsage
 ) -> None:
     """When every trial either lost its artifact copy (a full boot disk, 3a9217b9) or
-    recorded no agent output, the job fails at the agent phase and places no grader."""
+    recorded no agent output, the job fails at the agent phase, places no grader, and
+    its agent tree is the result ingest reads, so each trial keeps its page."""
     h = Harness(tmp_path)
     spec = h.spec()
     handle = await h.launch(spec)
@@ -1226,8 +1229,25 @@ async def test_an_agent_phase_whose_collection_failed_ends_as_a_platform_failure
         handle.failure_reason,
         handle.failure_retryable,
     ) == ("agent", "artifact_collection_failed", False)
-    assert _typed(handle).grader is None
+    assert (await h.runner.collect(handle))["phase"] == "agent"
+    typed = _typed(handle)
+    assert typed.settled_at_agent
+    assert typed.grader is None
     assert len(h.batch.requests) == 1
+    assert handle.output_dir == h.runner.job_dir(spec.job_id) / "agent" / "jobs" / str(
+        spec.job_id
+    )
+    assert (await h.runner.status(handle)).status is RunStatus.FAILED
+    assert len(h.batch.requests) == 1
+    trial_id = uuid4()
+    evidence = inspect_batch_runs(
+        await h.runner.phase_tree(handle),
+        expected_platform_job_id=spec.job_id,
+        trial_ids=[trial_id],
+    )
+    assert evidence[trial_id] == FilesystemEvidence(
+        "invalid", "batch_phase_not_succeeded", False
+    )
     row = retry_policy_row("artifact_collection_failed", "agent")
     assert row is not None and not row.automatic
 

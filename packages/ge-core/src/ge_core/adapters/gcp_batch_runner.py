@@ -4177,6 +4177,10 @@ class GcpBatchRunner:
                 typed, RunStatus.FAILED, f"batch job in unexpected state {view.state}"
             )
 
+        if typed.settled_at_agent and typed.terminal_status is not None:
+            # A re-poll reads back how the agent phase settled the job: as agent-only,
+            # the checks below skip the lost copy and would turn its failure to success.
+            return self._settled(typed)
         done = await self._done(typed, typed.phase)
         if done is None:
             return await self._terminal(
@@ -4223,8 +4227,9 @@ class GcpBatchRunner:
                 return await self._terminal(typed, RunStatus.SUCCEEDED, None)
             if _collection_lost_every_gradable_trial(record.usage):
                 # Harbor's regrade refuses a record whose copy failed, so the agent
-                # phase fails instead of placing a grader with nothing it can score.
+                # phase fails and settles the job: ingest stores its trials unscored.
                 typed = _with_record(typed, record.model_copy(update={"state": FAILED}))
+                typed = typed.model_copy(update={"settled_at_agent": True})
                 return await self._terminal(
                     typed,
                     RunStatus.FAILED,

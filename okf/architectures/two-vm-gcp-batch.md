@@ -438,7 +438,11 @@ left out, since Harbor also collects from its dead container and its exception i
 cause. When every trial of a split job's agent phase either lost its copy this way or
 recorded no agent output, and the no-agent-output rule above did not settle it, the
 adapter places no grader VM, marks the agent phase FAILED and fails the job at stage
-`agent` with `artifact_collection_failed`. A packed job with only some trials lost still
+`agent` with `artifact_collection_failed`. It also records `settled_at_agent`, so
+`collect()` reads the agent tree and ingest stores each trial and its page. Evidence
+refuses them as `batch_phase_not_succeeded`, so none is scored. A re-poll of a job its
+agent phase settled reads its stored decision back (`_settled`) instead of deriving it
+again. A packed job with only some trials lost still
 goes to the grader: its other trials are graded, and the lost ones are refused there as
 before (`verifier_not_scored`). That reason's retry-policy
 row is `platform_failure` and not automatic, because a rerun on a disk of the same size
