@@ -105,6 +105,37 @@ async def test_a_protected_replay_raises_the_judge_spend_but_never_lowers_it(
     assert stored.judge_cost_usd == 0.07
 
 
+async def test_a_conflicting_replay_never_raises_the_judge_spend() -> None:
+    """A replay quarantined for a changed receipt leaves the stored judge spend as it
+    was, however large its judge reading, since that spend feeds the retry ceiling."""
+    trial_id = uuid4()
+    stored = SimpleNamespace(
+        harbor_payload={results._EVIDENCE_JOB_HMAC: "receipt"}, judge_cost_usd=0.02
+    )
+    session: Any = SimpleNamespace(
+        get=AsyncMock(return_value=stored), scalar=AsyncMock(return_value=0)
+    )
+    candidate = results._TrialCandidate(
+        result={"id": str(trial_id)},
+        evidence=results._TrialEvidence(
+            authority="host_attested",
+            receipt_digest="digest",
+            replay_payload_hmac=lambda _payload: "changed",
+        ),
+    )
+    outcome = await results.ingest_job_result(
+        session,
+        uuid4(),
+        {"id": str(uuid4())},
+        _trial_candidates=[candidate],
+        judge_usage=_usage(3, 0.07),
+    )
+    assert [(q.trial_id, q.reason) for q in outcome.quarantined] == [
+        (trial_id, "receipt_payload_conflict")
+    ]
+    assert stored.judge_cost_usd == 0.02
+
+
 #: Judge selectors as `job_env` stores them: one the platform pays per token, one on
 #: the caller's own endpoint and one on the caller's own key.
 _PAID_JUDGE = "openai/cheaperinference/glm-5.3-flash"
