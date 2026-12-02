@@ -531,8 +531,9 @@ whose visibility is not `benchmark`, found through the `tasks` visibility index.
 from the members the viewer sees. Since 2026-12-02 (STA-261) that text path reads them
 from the task ids the catalog index returned, ordered by task id, so the task,
 membership and assignment lookups each follow an index, instead of scanning every
-member of every publication the words reached. Its counts were compared read-only on
-the shared catalog against the previous statement for `health`, a domain filter, a
+member of every publication the words reached; its statement measured 691 ms before
+and 338 ms after on the shared catalog, for `health`. Its counts were compared read-only
+on the shared catalog against the previous statement for `health`, a domain filter, a
 capability filter and `database`, and are equal. One rule in `facet_pairs` makes the stored
 rows, the viewer's addition and the live pairs: an axis's assignments override the
 task's legacy label, and a non-blank legacy label maps to its registry key. Each

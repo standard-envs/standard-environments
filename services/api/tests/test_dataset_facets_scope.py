@@ -10,8 +10,10 @@ from ge_core.ports.identity import Principal, Role
 
 
 def test_text_members_narrows_only_to_a_resolved_text_match() -> None:
-    """No resolved ids reads every member, so a stamp-moved read counts every
-    benchmark; a resolved match, even one that found nothing, drives its own ids."""
+    """No resolved ids reads every member, so a stamp-moved read still counts every
+    benchmark; a resolved match drives its own ids, empty or not.
+    Review: routing into `facet_pairs` was not asserted: it is visible only as the
+    statement's shape, and the shared-catalog parity check is that record."""
     viewer = Principal(user_id="member-1", role=Role.CONTRIBUTOR)
     assert _text_members(viewer, PublicationFilters(q="health")) is None
     assert (

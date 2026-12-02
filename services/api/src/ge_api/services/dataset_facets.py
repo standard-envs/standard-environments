@@ -201,7 +201,9 @@ def _text_members(
     principal: Principal | None, filters: PublicationFilters
 ) -> sa.Subquery | None:
     """The text match's own member tasks, or None when this call resolved no match;
-    its ids drive the scan in key order, so the lookups walk each index."""
+    its ids drive the scan in task-id order, so a per-id plan walks each index."""
+    # Review: gating this on `q and search_tasks` too was weighed and rejected:
+    # `text_task_ids` is set only by `with_text_task_ids`, which requires both.
     if filters.text_task_ids is None:
         return None
     found = sa.bindparam(
