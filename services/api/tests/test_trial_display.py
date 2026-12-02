@@ -686,7 +686,7 @@ def test_a_trial_with_no_trajectory_and_no_transcript_to_fold_has_no_playback(
     """Nothing read and an agent with no native transcript gives no playback."""
     readers = _Readers(monkeypatch)
     assert display.extract_playback(RESOLVED, display.DEFAULT_ARTIFACT, _scrub) is None
-    assert readers.calls == [("sealed", readers.calls[0][1])]
+    assert readers.calls == [("sealed", {"max_bytes": display.MAX_PLAYBACK_BYTES})]
 
 
 def test_a_single_step_trajectory_takes_the_agents_native_transcript_over_its_own(
