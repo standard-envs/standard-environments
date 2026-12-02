@@ -7,7 +7,7 @@ from typing import Any
 
 # Review (headless, 2026-11-14), not changed: an alias or a directive is read as a field and refused
 # as one the fake does not hold. No recorded operation uses either, and the refusal names the word.
-WORD = re.compile(r"\.\.\.|[A-Za-z_]\w*|[{}()]")
+TOKEN = re.compile(r'#[^\n]*|"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|\.\.\.|[A-Za-z_]\w*|[{}()]')
 #: The object types a fragment may name here; one on any other type is not something this cut can judge.
 OBJECTS = ("Repository", "PullRequest", "User", "Bot", "Organization", "Mannequin", "EnterpriseUserAccount")
 #: One selected field or fragment: ("field", name, selection), ("on", type, selection) or ("spread", name, None).
@@ -18,10 +18,20 @@ class NoSuchField(KeyError):
     """The query selects a field the fake's data does not hold."""
 
 
-def read(query: str) -> tuple[str, str, list[Pick], dict[str, tuple[str, list[Pick]]]]:
-    """A document's operation type and name, its selection, and its named fragments as (type, selection)."""
-    words = WORD.findall(query)
+def _location(query: str, offset: int) -> dict[str, int]:
+    """One-based line and column of `offset` in `query`."""
+    return {"line": query.count("\n", 0, offset) + 1, "column": offset - query.rfind("\n", 0, offset)}
+
+
+def _parse(
+    query: str,
+) -> tuple[str, str, list[Pick], dict[str, tuple[str, list[Pick]]], dict[str, int]]:
+    """Parse operation type, name, top selection, fragments, and root field offsets."""
+    pairs = [(m.group(), m.start()) for m in TOKEN.finditer(query) if not m.group().startswith("#")]
+    words = [word for word, _ in pairs]
+    offsets = [offset for _, offset in pairs]
     at, op_type, name, top, fragments = 0, "", "", [], {}
+    root_offsets: dict[str, int] = {}
 
     def skip_arguments() -> None:
         """Step over a balanced `( ... )`."""
@@ -33,7 +43,7 @@ def read(query: str) -> tuple[str, str, list[Pick], dict[str, tuple[str, list[Pi
             depth += {"(": 1, ")": -1}.get(words[at], 0)
             at += 1
 
-    def selection() -> list[Pick]:
+    def selection(record: bool = False) -> list[Pick]:
         """Read one `{ ... }`."""
         nonlocal at
         at += 1
@@ -42,12 +52,14 @@ def read(query: str) -> tuple[str, str, list[Pick], dict[str, tuple[str, list[Pi
             if words[at] == "..." and words[at + 1] == "on":
                 kind = words[at + 2]
                 at += 3
-                picks.append(("on", kind, selection()))
+                picks.append(("on", kind, selection(record and kind in ("Query", "Mutation"))))
             elif words[at] == "...":
                 picks.append(("spread", words[at + 1], None))
                 at += 2
             else:
                 field = words[at]
+                if record and field not in root_offsets:
+                    root_offsets[field] = offsets[at]
                 at += 1
                 skip_arguments()
                 picks.append(("field", field, selection() if words[at] == "{" else None))
@@ -58,23 +70,41 @@ def read(query: str) -> tuple[str, str, list[Pick], dict[str, tuple[str, list[Pi
         if words[at] == "fragment":
             fragment, kind = words[at + 1], words[at + 3]
             at += 4
-            fragments[fragment] = (kind, selection())
+            fragments[fragment] = (kind, selection(kind in ("Query", "Mutation")))
         elif words[at] in ("query", "mutation", "subscription"):
-            op_type = words[at]
+            was_set = bool(op_type)
+            op_type = "multiple" if was_set else words[at]
             if words[at + 1] in ("(", "{"):
-                name = ""
+                if not was_set:
+                    name = ""
                 at += 1
             else:
-                name = words[at + 1]
+                if not was_set:
+                    name = words[at + 1]
                 at += 2
             skip_arguments()
-            top = selection()
+            parsed = selection(not was_set)
+            if not was_set:
+                top = parsed
         elif words[at] == "{" and not op_type:
             op_type, name = "query", ""
-            top = selection()
+            top = selection(True)
         else:
             at += 1
-    return op_type, name, top, fragments
+    return op_type, name, top, fragments, root_offsets
+
+
+def read(query: str) -> tuple[str, str, list[Pick], dict[str, tuple[str, list[Pick]]]]:
+    """A document's operation type and name, its selection, and its named fragments as (type, selection)."""
+    return _parse(query)[:4]
+
+
+def read_located(
+    query: str,
+) -> tuple[str, str, list[Pick], dict[str, tuple[str, list[Pick]]], dict[str, dict[str, int]]]:
+    """`read(query)` with each root field's 1-based line and column location."""
+    op_type, name, top, fragments, offsets = _parse(query)
+    return op_type, name, top, fragments, {field: _location(query, offset) for field, offset in offsets.items()}
 
 
 def _merged(old: Any, new: Any) -> Any:

@@ -8,7 +8,7 @@ from typing import Any, Protocol
 
 from exchange import Answer
 from fake_github_rounds import Rounds, association, page
-from graphql_cut import NoSuchField, Pick, cut, read
+from graphql_cut import NoSuchField, Pick, cut, read_located
 
 #: What the plugin's sign-in asks for and no more (`intake/github_sign_in.py` refuses a `workflow` grant).
 # Review (bot, 2026-11-14), not changed: not read from the plugin. A fake imports none of the code it
@@ -173,7 +173,7 @@ class Gh:
         before, self._undo = set(self._pulls), None
         self.refresh()
         try:
-            op_type, name, top, fragments = read(query if isinstance(query, str) else "")
+            op_type, name, top, fragments, locations = read_located(query if isinstance(query, str) else "")
             entry["operation"] = name
             if op_type in ROOT_FIELDS:
                 root_type, _ = ROOT_FIELDS[op_type]
@@ -184,7 +184,7 @@ class Gh:
                         error = {
                             "path": [f"{op_type} {name}".strip(), field],
                             "extensions": {"code": "undefinedField", "typeName": root_type, "fieldName": field},
-                            "locations": [{"line": 1, "column": 1}],
+                            "locations": [locations.get(field, {"line": 1, "column": 1})],
                             "message": f"Field '{field}' doesn't exist on type '{root_type}'",
                         }
                         return entry, Answer(200, {"errors": [error]})
