@@ -42,8 +42,9 @@ opened = "/run/opened"
 
 # Both containers' health checks: the interval and retries the benchmark-builder sidecar waits with.
 [healthcheck]
-# Review (STA-191), not changed: compose and Harbor have no ready event, so a health check is how they wait; it tests a
-# file written once at start-up, never application state, and stops after `retries` (Code rules 10 and 11). How long
-# `main`'s opening driver takes is not measured, so whether 120 s fits it is open, as the README's open items say.
+# Harbor's check on `main` stops at its first success; the sidecar's Docker HEALTHCHECK keeps probing every interval for
+# the container's life (`--retries` counts only failures), which STA-234 replaces with a wait on an event.
 interval_sec = 2
+# Review (STA-191), not changed: how long `main`'s opening driver takes is not measured, so whether 120 s fits it is
+# open, as the README's open items say.
 retries = 60
