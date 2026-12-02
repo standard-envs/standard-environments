@@ -143,7 +143,8 @@ def prices_sku(sku: str) -> bool:
 
 
 def same_price(learned: Decimal, held: Decimal) -> bool:
-    """Whether *learned* is *held* within the export's rounding jitter."""
+    """Whether *learned* matches *held* within `PRICE_TOLERANCE`; shared by
+    bill-export and Catalog refreshes to skip sub-0.1% rounding noise."""
     if held == 0:
         return learned == 0
     return abs(learned - held) / held < PRICE_TOLERANCE

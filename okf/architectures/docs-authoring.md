@@ -122,8 +122,10 @@ a dataset has one unfinished import: a retry re-sends a queued one, and any othe
 (`dataset-loading-pipeline.md`). It also says a cancel that cannot read how the stopped workflow ended returns 503
 `cancellation_dispatch_failed` and can be retried, and that publication for a finished run is refused with
 `publication_run_finished`. Its Compute usage "The three amounts" paragraph (`settings-admin-compute-usage-amounts-p`,
-2026-12-01, STA-66 PR 1) states that estimates fix a per-second rate at launch, write at close, bill every positive
-Compute Engine runtime for at least 60 seconds (never-started stays $0.00), and bill Cloud Run by exact seconds.
+2026-12-01, STA-66 PR 1 & PR 2) states that estimates fix a per-second rate at launch (preferring bill-export prices
+and falling back to GCP's public Cloud Billing Catalog list prices for SKUs the bill has not yet seen), write at close,
+bill every positive Compute Engine runtime for at least 60 seconds (never-started stays $0.00), and bill Cloud Run by
+exact seconds.
 `test_docs_seed.py` holds the import and update tests. `test_docs_seed_content.py` holds the checks of what
 the guides say and runs without the database. It checks the Round row, that the roles table has one row for each
 `Role`, every row of the readers table and the words of its rule (the audience rows widest first, the reverse of

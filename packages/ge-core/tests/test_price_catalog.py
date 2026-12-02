@@ -50,8 +50,9 @@ class _FakeSession:
         headers: dict[str, Any] | None = None,
         timeout: Any = None,
     ) -> _Response:
-        """Record the call and return the matching canned response."""
+        """Record the GET call and return the matching canned response."""
         del timeout
+        assert method == "GET", f"expected GET, got {method}"
         p = dict(params or {})
         h = dict(headers or {})
         self.calls.append((method, url, p, h))
