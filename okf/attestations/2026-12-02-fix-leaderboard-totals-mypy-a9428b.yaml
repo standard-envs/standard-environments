@@ -1,0 +1,7 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-leaderboard-totals-mypy"
+  at: "2026-12-02T13:56:59.534861Z"
+  kind: reread
+  status: pass
+  method: "Reread analyze-board.md lines 938-952 (owner rows drain, owner_scope narrowed to a family's slots before rounds are numbered) against store_owner_totals in services/api/src/ge_api/services/leaderboard_totals.py lines 316-327 at 1c000543bb. Not reread: the rest of the note."
+  details: "No text change to the note. The one-line change unpacks sorted(families) into a new list for mypy; the same families are visited in the same order, so the paragraph still holds."
