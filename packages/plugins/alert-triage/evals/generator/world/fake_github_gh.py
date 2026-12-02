@@ -31,8 +31,8 @@ ROOT = {
 }
 REACTIONS = ("THUMBS_UP", "THUMBS_DOWN", "LAUGH", "HOORAY", "CONFUSED", "HEART", "ROCKET", "EYES")
 # Review (headless, 2026-12-02), not changed: not derived from `Gh._operations`, which maps an operation name
-# to its type and handler. The handlers' answers carry these fields, but the wrong-root check runs before any
-# handler does. A handler that has run may already have opened a pull request or resolved a thread.
+# to its type and handler. The handlers' answers carry these fields, but GraphQL validates a document before
+# running it, so the wrong-root check runs before any handler and cannot read their answers.
 ROOT_FIELDS: dict[str, tuple[str, frozenset[str]]] = {
     "query": ("Query", frozenset({"repository", "viewer"})),
     "mutation": ("Mutation", frozenset({"createPullRequest", "resolveReviewThread"})),

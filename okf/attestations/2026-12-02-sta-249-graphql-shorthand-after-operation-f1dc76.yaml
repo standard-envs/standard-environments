@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "lane1/sta-249-graphql-shorthand-after-operation"
+  at: "2026-12-02T09:10:42.825253Z"
+  kind: reread
+  status: pass
+  method: "Read the generator/world/ bullet's fake_github_gh.py sentences against fake_github_gh.py's Gh.graphql (the wrong-root check, the operation check, the refusal and undo path) and graphql_cut._parse; ran packages/plugins/alert-triage/tests/test_eval_fake_github_graphql_ops.py (the new shorthand test failed before the change) and test_eval_generate.py, 29 passed. The rest of the note was not re-read."
+  details: "The gh fake refuses a document holding more than one operation, a bare { ... } after another included, with NOT_FOUND before any operation runs, and a wrong-root field with GitHub's recorded undefinedField error; the note now says both (STA-249)."

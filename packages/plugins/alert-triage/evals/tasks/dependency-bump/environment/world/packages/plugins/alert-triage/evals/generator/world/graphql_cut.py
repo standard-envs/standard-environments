@@ -6,8 +6,8 @@ import re
 from typing import Any
 
 # Review (headless, 2026-11-14 and 2026-12-02), not changed: an alias or a directive, on a field, a fragment
-# or an operation, is read as a field and refused as one the fake does not hold. No recorded operation uses
-# either, the refusal names the word, and a directive fragment selecting a mutation field under `query` runs nothing.
+# or an operation, is read as a field and refused as one the fake does not hold, naming the misread word
+# (`...include`, `{`). No recorded operation uses either, and a create or resolve refused this way is undone.
 TOKEN = re.compile(r'#[^\n]*|"""(?:\\"""|(?!""")[\s\S])*"""|"(?:\\.|[^"\\])*"|\.\.\.|[A-Za-z_]\w*|[{}()]')
 #: The object types a fragment may name here; one on any other type is not something this cut can judge.
 OBJECTS = ("Repository", "PullRequest", "User", "Bot", "Organization", "Mannequin", "EnterpriseUserAccount")
