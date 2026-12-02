@@ -19,8 +19,12 @@ if str(SPIKE) not in sys.path:
 
 import step_router  # noqa: E402
 
-STEPS = SPIKE / "task" / "steps"
 REPO = PLUGIN.parents[2]
+STAGE_PROJECT = REPO / "packages/plugins/alert-triage/evals/spike/stage_project.sh"
+STEP_SETUP = {
+    "triage": REPO / "packages/plugins/alert-triage/evals/spike/task/steps/triage/workdir/setup.sh",
+    "executor": REPO / "packages/plugins/alert-triage/evals/spike/task/steps/executor/workdir/setup.sh",
+}
 STUB = "stub_children:StubChild"
 PROMPT = "# Executor\n\nCarry out the plan.\n"
 PROMPT_PATH = "/workspace/handoff/executor-prompt.md"
@@ -233,7 +237,7 @@ def test_step_setup_writes_the_name_the_router_reads(tmp_path: Path, step: str) 
         if step == "executor"
         else {step_router.MARKER: str(marker)}
     )
-    result = run_script(STEPS / step / "workdir" / "setup.sh", swaps)
+    result = run_script(STEP_SETUP[step], swaps)
     assert (result.returncode, marker.read_text().strip()) == (0, step)
 
 
@@ -246,12 +250,12 @@ def test_executor_setup_skips_the_step_unless_triage_left_a_prompt(
     if prompt is not None:
         path.write_text(prompt)
     swaps = {step_router.MARKER: str(tmp_path / "marker"), PROMPT_PATH: str(path)}
-    assert run_script(STEPS / "executor" / "workdir" / "setup.sh", swaps).returncode == code
+    assert run_script(STEP_SETUP["executor"], swaps).returncode == code
 
 
 def test_stage_project_builds_the_tree_the_langgraph_child_loads(tmp_path: Path) -> None:
     """The staged project holds the graph, its `langgraph.json` and the three `ge_core` files the graph reads."""
-    result = run_script(SPIKE / "stage_project.sh", {".review/spike-project": str(tmp_path / "project")}, cwd=REPO)
+    result = run_script(STAGE_PROJECT, {".review/spike-project": str(tmp_path / "project")}, cwd=REPO)
     staged = {
         path.relative_to(tmp_path / "project").as_posix()
         for path in (tmp_path / "project").rglob("*")
