@@ -87,6 +87,8 @@ for _file in (
     "scripts/polling_parser_install.py",
     "scripts/suite_lock.py",
     "scripts/gate_temp.py",
+    "scripts/terraform_roots.py",
+    "scripts/deploy_decide.py",
     "scripts/lanes/bounded_suite.py",
     "scripts/lanes/lane_plugin/lane_share.py",
     "scripts/lanes/lane_plugin/rss_budget.py",
