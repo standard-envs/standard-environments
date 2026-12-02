@@ -996,6 +996,8 @@ async def test_a_backfill_asks_for_trials_not_current_on_this_version(monkeypatc
     )
 
 
+# No rule caps a test file's length, and other test files here run past 1,000 lines;
+# this one keeps the tests of `trial_records.py` together, so a change is found here.
 async def test_the_startup_pass_finishes_started_records_with_the_secret_store(
     monkeypatch,
 ):
