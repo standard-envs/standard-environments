@@ -11,6 +11,8 @@ import subprocess
 import tomllib
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 import yaml
@@ -143,6 +145,45 @@ def _doctored(root: Path, edits: dict[str, tuple[str, str]]) -> None:
         (root / "cases" / slug / "case.toml").write_text(text.replace(old, new, 1))
     bundle = generate.BUNDLE.read_text().replace('tasks = ["dependency-bump"]', f"tasks = {json.dumps(list(edits))}")
     (root / "bundle.toml").write_text(bundle)
+
+
+#: A written case whose mail carries its policy in the body, its subject naming the condition instead.
+GCP_CASE = "error-reporting-group"
+
+
+def _gcp_case(**alert: str) -> dict[str, Any]:
+    """`error-reporting-group`'s case as the generator reads it, with any of its alert's fields replaced."""
+    case: dict[str, Any] = tomllib.loads((generate.CASES / GCP_CASE / "case.toml").read_text())
+    case["alert"].update(alert)
+    return case
+
+
+def test_a_gcp_mail_carrying_the_case_policy_is_accepted() -> None:
+    """A case's policy is its Monitoring policy name, which the mail's body carries, so this one is accepted."""
+    assert generate.mail_refusal(generate.found(), _gcp_case()) is None
+
+
+def test_a_gcp_mail_naming_another_policy_is_refused() -> None:
+    """A case whose policy its mail does not carry is refused, naming the case's policy and the mail's own."""
+    why = generate.mail_refusal(generate.found(), _gcp_case(policy="GE missed job events"))
+    assert why == (
+        "tests/data/gmail/message-error-reporting-group.json does not carry the case's policy "
+        "GE missed job events (it carries GE error log lines)"
+    )
+
+
+def test_a_body_with_no_policy_label_names_no_policy_and_its_case_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A mail whose body carries no `Policy` label names no policy, so its case is refused with `nothing`."""
+    body = SimpleNamespace(text="Alert firing\nCondition\nERROR lines by service and logger")
+    assert generate._policy_of(body) is None
+    monkeypatch.setattr(generate, "_policy_of", lambda _message: None)
+    why = generate.mail_refusal(generate.found(), _gcp_case())
+    assert why == (
+        "tests/data/gmail/message-error-reporting-group.json does not carry the case's policy "
+        "GE error log lines (it carries nothing)"
+    )
 
 
 REFUSED = {

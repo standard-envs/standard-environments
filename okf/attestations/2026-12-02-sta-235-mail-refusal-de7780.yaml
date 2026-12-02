@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "lane10/sta-235-mail-refusal"
+  at: "2026-12-02T06:31:19.243642Z"
+  kind: reread
+  status: pass
+  method: "Read the generator/generate.py bullet's refusal and empty-folder sentences against generate.py's mail_refusal, _policy_of and the rebased generate(), and the two GCP mail fixtures' visible text (the body's Policy label, its subject's condition); ran packages/plugins/alert-triage/tests/test_eval_generate.py (22 passed after the rebase onto 0d93568cd3; the two new tests failed before the change). The rest of the note was not re-read."
+  details: "A GCP case's policy is its Monitoring policy name, which the mail's body carries under its Policy label, which the generator reads itself since the subject names the condition; the policy is no longer compared with the subject's line (follow-up to PR 3185)."
