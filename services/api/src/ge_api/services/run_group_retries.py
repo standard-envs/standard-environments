@@ -158,6 +158,7 @@ from ge_core.harbor.regrade_policy import (
     source_agent_refusal,
 )
 from ge_core.models.credential import CredentialRole, provider_display_name
+from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import CostMeter, enforce_ceiling, total_estimated_usd
@@ -2370,6 +2371,7 @@ async def _retained_group_spend(
                     # it needs no share floor; that floor is for a judge-only key
                     # read apart from the agent's.
                     JobGatewayRoute.judge_token_id.is_not(None).label("judge_key"),
+                    Job.cost_measurement_source,
                 )
                 .select_from(JobSubmission)
                 .join(lineage_jobs, lineage_jobs.c.job_id == JobSubmission.job_id)
@@ -2390,13 +2392,21 @@ async def _retained_group_spend(
     # holds; an unmeasured retry counts its estimate plus judge spend past its share.
     return sum(
         (
-            Decimal(str(actual)) + _paid_judge_spend(judge, share, selector, judge_key)
+            Decimal(str(actual))
+            + _paid_judge_spend(judge, share, selector, judge_key, cost_source)
             if actual is not None
             else Decimal(str(estimate))
             + _judge_above_share(judge, share, estimate, selector, judge_key)
-            for actual, judge, estimate, share, attempt_number, selector, judge_key in (
-                retained
-            )
+            for (
+                actual,
+                judge,
+                estimate,
+                share,
+                attempt_number,
+                selector,
+                judge_key,
+                cost_source,
+            ) in retained
             if (not initial_only or attempt_number == 0)
             and (actual is not None or (estimate is not None and attempt_number > 0))
         ),
@@ -2405,15 +2415,21 @@ async def _retained_group_spend(
 
 
 def _paid_judge_spend(
-    judge: float | None, share: float | None, selector: str | None, judge_key: bool
+    judge: float | None,
+    share: float | None,
+    selector: str | None,
+    judge_key: bool,
+    cost_source: CostMeasurementSource | None,
 ) -> Decimal:
-    """A measured job's platform-paid judge spend, no less than its share when the judge
-    has its own key; on the agent's key it is already in that key's metered cost."""
+    """A measured paid judge's spend, no less than its share on its own key or beside a
+    harness cost; a gateway-metered cost already holds a shared key's calls."""
     if not _billed_gateway_judge(selector):
         return Decimal(0)
-    # A shared-key judge with a harness-reported cost_usd stays uncounted, as before:
-    # jobs record no cost source (only trials do), so it can't be told apart (STA-177).
-    floor = share if judge_key else None
+    harness_cost = cost_source not in (
+        None,
+        CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT,
+    )
+    floor = share if judge_key or harness_cost else None
     return Decimal(str(max(judge or 0.0, floor or 0.0)))
 
 

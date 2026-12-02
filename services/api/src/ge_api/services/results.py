@@ -1383,11 +1383,14 @@ async def ingest_job_result(
     for column in _JOB_STAT_COLUMNS:
         if stats.get(column) is not None:
             values[column] = stats[column]
+    if "cost_usd" in values:
+        values["cost_measurement_source"] = CostMeasurementSource.HARBOR_CONTEXT
 
     previous_job = (
         await session.execute(
             sa.select(
                 Job.cost_usd,
+                Job.cost_measurement_source,
                 Job.judge_cost_usd,
                 Job.harbor_payload["stats"]["cost_usd"].label("reported_cost"),
                 Job.harbor_payload[GATEWAY_USAGE_KEY]["spend_usd"].label(
@@ -1409,6 +1412,7 @@ async def ingest_job_result(
         if previous_job
         else None
     )
+    previous_source = previous_job.cost_measurement_source if previous_job else None
     reported_cost = atif_number(values, "cost_usd")
     if (
         previous_cost is not None
@@ -1416,6 +1420,7 @@ async def ingest_job_result(
         and (reported_cost is None or reported_cost < previous_cost)
     ):
         values["cost_usd"] = previous_cost
+        values["cost_measurement_source"] = previous_source
     values.update(
         _judge_cost_values(
             judge_usage, previous_job.judge_cost_usd if previous_job else None
@@ -1639,6 +1644,7 @@ async def ingest_job_result(
         previous_cost=previous_cost,
         previous_reported_cost=previous_reported_cost,
         previous_gateway_cost=previous_gateway_cost,
+        previous_source=previous_source,
         gateway_usage=gateway_usage,
         harbor_replay_costs=harbor_replay_costs,
     )

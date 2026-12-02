@@ -722,6 +722,7 @@ async def test_job_stats_are_promoted_and_the_payload_kept(
     assert job.n_total_trials == 2
     assert job.n_input_tokens == 2400
     assert job.cost_usd == pytest.approx(0.84)
+    assert job.cost_measurement_source == "harbor_context"
 
 
 async def test_quality_association_is_locked_once_per_multi_trial_job(
@@ -1770,6 +1771,8 @@ async def test_recorded_job_cost_survives_retained_trial_aggregation(
     )
     job = await session.get(Job, submission.job_id, populate_existing=True)
     assert job.cost_usd == 1.5
+    # A kept earlier cost keeps its source (none here); a reported one is Harbor's.
+    assert job.cost_measurement_source == (None if existing else "harbor_context")
     summary = job.harbor_payload["_ge_retained_metrics"]
     assert summary["known_cost_usd"] == 1.5
     assert summary["cost_usd_covered_trajectories"] == 2
@@ -1860,6 +1863,14 @@ async def test_copied_job_harness_estimate_yields_to_gateway_receipt(
     job = await session.get(Job, submission.job_id, populate_existing=True)
     expected = 0.26 if source_agent else gateway_spend
     assert job.cost_usd == expected
+    # STA-177: the harness's own cost beside a gateway receipt stays the harness's.
+    assert job.cost_measurement_source == (
+        "harbor_context"
+        if source_agent
+        else None
+        if gateway_spend is None
+        else "model_gateway_snapshot"
+    )
     assert job.judge_cost_usd == 0.07
     summary = job.harbor_payload["_ge_retained_metrics"]
     assert summary["estimated_cost_usd"] == (0.26 if gateway_spend is None else None)

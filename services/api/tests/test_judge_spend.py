@@ -26,6 +26,7 @@ from ge_api.services.run_group_retries import (
     _build_version_regrade_retry,
     _retained_group_spend,
 )
+from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.gateway_route import GatewayUsage
 
 
@@ -148,10 +149,12 @@ def _lineage(
         float | None, float | None, Decimal | None, float | None, int, str | None
     ],
     judge_key: bool = True,
+    cost_source: CostMeasurementSource | None = None,
 ) -> Any:
     """A session whose lineage read yields (cost, judge cost, estimate, judge share,
-    attempt, judge selector), each job's route holding a judge-only key or not."""
-    keyed = tuple((*row, judge_key) for row in rows)
+    attempt, judge selector), each job's route holding a judge-only key or not and its
+    cost recorded from one source."""
+    keyed = tuple((*row, judge_key, cost_source) for row in rows)
     return SimpleNamespace(
         execute=AsyncMock(return_value=SimpleNamespace(tuples=lambda: keyed))
     )
@@ -301,6 +304,55 @@ async def test_the_ceiling_joins_hold_their_predicates() -> None:
         "LEFT OUTER JOIN job_gateway_routes "
         "ON job_gateway_routes.job_id = job_submissions.job_id"
     ) in sql
+
+
+async def test_a_shared_key_judge_counts_its_share_over_a_harness_cost() -> None:
+    """STA-177: the agent key's metered cost holds a shared-key judge's calls (TN0b), a
+    harness-reported one does not, and a cost with no recorded source adds nothing."""
+    rows = ((1.0, None, Decimal("2"), 0.5, 0, _PAID_JUDGE),)
+    harness = (
+        CostMeasurementSource.HARBOR_CONTEXT,
+        CostMeasurementSource.ATIF_FINAL_METRICS,
+    )
+
+    for source in harness:
+        session = _lineage(*rows, judge_key=False, cost_source=source)
+        assert await _retained_group_spend(session, uuid4()) == Decimal("1.5")
+        session = _lineage(*rows, judge_key=False, cost_source=source)
+        assert await _retained_group_spend(session, uuid4(), initial_only=True) == (
+            Decimal("1.5")
+        )
+    for source in (CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT, None):
+        session = _lineage(*rows, judge_key=False, cost_source=source)
+        assert await _retained_group_spend(session, uuid4()) == Decimal("1.0")
+
+
+async def test_a_shared_key_judge_with_a_harness_cost_counts_what_it_read() -> None:
+    """A read above the share counts as read, and a judge the platform does not pay for
+    adds nothing whatever the cost's source."""
+    harness = CostMeasurementSource.HARBOR_CONTEXT
+    paid = ((1.0, 0.75, Decimal("2"), 0.5, 1, _PAID_JUDGE),)
+    own_key = ((1.0, None, Decimal("2"), 0.5, 1, _OWN_KEY_JUDGE),)
+
+    session = _lineage(*paid, judge_key=False, cost_source=harness)
+    assert await _retained_group_spend(session, uuid4()) == Decimal("1.75")
+    session = _lineage(*own_key, judge_key=False, cost_source=harness)
+    assert await _retained_group_spend(session, uuid4()) == Decimal("1.0")
+
+
+async def test_the_ceiling_reads_the_jobs_cost_source() -> None:
+    """The ceiling's existing query reads the source from the job's own row."""
+    session = _lineage((1.0, None, Decimal("2"), None, 0, _PAID_JUDGE))
+
+    await _retained_group_spend(session, uuid4())
+
+    statement = session.execute.await_args.args[0]
+    (source,) = [
+        column
+        for column in statement.selected_columns
+        if column.name == "cost_measurement_source"
+    ]
+    assert source.table.name == "jobs"
 
 
 async def test_the_share_floor_needs_a_minted_judge_key() -> None:

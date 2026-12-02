@@ -955,6 +955,7 @@ async def _set_one_trial_stats(
     job.n_cache_tokens = trial.n_cache_tokens
     job.n_output_tokens = trial.n_output_tokens
     job.cost_usd = trial.cost_usd
+    job.cost_measurement_source = trial.cost_measurement_source
     if trial.retained_metrics is not None:
         await patch_payload(
             session, job, {RETAINED_METRICS_KEY: trial.retained_metrics}

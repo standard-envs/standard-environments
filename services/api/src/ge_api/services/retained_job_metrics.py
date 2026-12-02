@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -21,6 +21,7 @@ from ge_core.harbor.trajectory_metrics import (
     metric_sum,
     with_recorded_job_cost,
 )
+from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.gateway_route import GatewayUsage
 
 if TYPE_CHECKING:
@@ -154,6 +155,19 @@ def _int_or_none(value: float | None) -> int | None:
     return None if value is None else int(value)
 
 
+def summed_cost_source(
+    sources: Iterable[CostMeasurementSource | None],
+) -> CostMeasurementSource | None:
+    """The one source of the trial costs a job sums; a mix counts as the harness's,
+    since only a wholly gateway-metered cost holds a shared-key judge's calls."""
+    distinct = set(sources)
+    if not distinct or None in distinct:
+        return None
+    if len(distinct) == 1:
+        return distinct.pop()
+    return CostMeasurementSource.HARBOR_CONTEXT
+
+
 async def project_retained_job_metrics(
     session: AsyncSession,
     job_id: UUID,
@@ -167,6 +181,7 @@ async def project_retained_job_metrics(
     previous_cost: float | None,
     previous_reported_cost: float | None,
     previous_gateway_cost: float | None,
+    previous_source: CostMeasurementSource | None,
     gateway_usage: GatewayUsage | None,
     harbor_replay_costs: Mapping[UUID, tuple[float, bool] | None],
 ) -> None:
@@ -185,6 +200,7 @@ async def project_retained_job_metrics(
                     Trial.n_cache_tokens,
                     Trial.n_output_tokens,
                     Trial.cost_usd,
+                    Trial.cost_measurement_source,
                 ).where(Trial.job_id == job_id)
             )
         ).all()
@@ -194,14 +210,15 @@ async def project_retained_job_metrics(
         ):
             summary = combine_summaries(retained_rows)
             if summary is not None:
-                recorded_cost = atif_number(
-                    {
-                        "cost": await session.scalar(
-                            sa.select(Job.cost_usd).where(Job.job_id == job_id)
+                recorded = (
+                    await session.execute(
+                        sa.select(Job.cost_usd, Job.cost_measurement_source).where(
+                            Job.job_id == job_id
                         )
-                    },
-                    "cost",
-                )
+                    )
+                ).one()
+                recorded_cost = atif_number({"cost": recorded.cost_usd}, "cost")
+                recorded_source = recorded.cost_measurement_source
                 copied_costs = [
                     _token_cost_totals(
                         dict(candidate.evidence.agent_record)
@@ -269,6 +286,7 @@ async def project_retained_job_metrics(
                     )
                 )
                 if copied_partial or (previous_partial_copy and not reported_cost):
+                    recorded_source = previous_source
                     recorded_cost = (
                         previous_cost
                         if previous_cost is not None
@@ -277,6 +295,7 @@ async def project_retained_job_metrics(
                         else None
                     )
                 if copied_estimate and reported_cost is not None:
+                    recorded_source = previous_source
                     recorded_cost = (
                         previous_cost
                         if previous_cost is not None
@@ -301,6 +320,7 @@ async def project_retained_job_metrics(
                     )
                 ):
                     recorded_cost = gateway_cost
+                    recorded_source = CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
                 if recorded_cost is not None and recorded_cost > 0:
                     summary = with_recorded_job_cost(summary, recorded_cost)
                     assert summary is not None
@@ -319,6 +339,9 @@ async def project_retained_job_metrics(
                         if all(value is not None for value in measurements)
                         else None
                     )
+                aggregate_values["cost_measurement_source"] = summed_cost_source(
+                    row[5] for row in retained_trials
+                )
                 # A job-scope summary with no surviving job receipt keeps the trials'
                 # summed cost instead of clearing it.
                 if (
@@ -326,6 +349,7 @@ async def project_retained_job_metrics(
                     and recorded_cost is not None
                 ):
                     aggregate_values["cost_usd"] = recorded_cost
+                    aggregate_values["cost_measurement_source"] = recorded_source
                 await session.execute(
                     sa.update(Job)
                     .where(Job.job_id == job_id)

@@ -1,0 +1,70 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-177-job-cost-source"
+  at: "2026-12-02T02:07:04.648681Z"
+  kind: reread
+  status: pass
+  method: "Read the retry-ceiling passage against _retained_group_spend and _paid_judge_spend in run_group_retries.py, summed_cost_source and project_retained_job_metrics in retained_job_metrics.py, and the Job upsert in ingest_job_result (results.py). The rest of the note was not re-read."
+  details: "STA-177: a job records where its cost_usd came from in jobs.cost_measurement_source; a shared-key judge floors at its share when the harness reported the cost, and a job with no recorded source adds nothing."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-177-job-cost-source"
+  at: "2026-12-02T02:07:06.367077Z"
+  kind: reread
+  status: pass
+  method: "Read the Ingest bullet against ingest_job_result's Job upsert and its project_retained_job_metrics call in results.py, and _set_one_trial_stats in cli_run_import.py. The rest of the note was not re-read."
+  details: "STA-177: the Ingest bullet now says the job's cost source is recorded in jobs.cost_measurement_source, and an imported CLI run copies its trial's."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-177-job-cost-source"
+  at: "2026-12-02T02:07:08.114057Z"
+  kind: reread
+  status: pass
+  method: "Read the judge-key paragraph's retry-ceiling sentence against _paid_judge_spend in run_group_retries.py. The rest of the note was not re-read."
+  details: "STA-177: a judge on the agent's key floors at its share when the harness reported the job's cost."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-177-job-cost-source"
+  at: "2026-12-02T02:07:09.812419Z"
+  kind: reread
+  status: pass
+  method: "Read the TM-26 row's retry-ceiling sentence against _paid_judge_spend in run_group_retries.py. Other rows were not re-read."
+  details: "STA-177: TM-26's mitigation says a judge on the agent's key floors at its share when the harness reported the job's cost."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-177-job-cost-source"
+  at: "2026-12-02T02:07:16.254313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for cost_measurement, judge_cost, spend ceiling, spend limit, retained_group_spend, cost_usd and judge spend; the hits (temporal-orchestration line 833, campaigns lines 64, 67, 139, and worker-loop's trials-table watch at line 1658) concern retries, claims and the trials table, not the jobs column added here. Not re-read otherwise."
+  details: "Attestation only (STA-177): run-submission.md, which these notes depend on, gained sentences on jobs.cost_measurement_source and the retry ceiling's shared-key judge floor; nothing these notes describe changes."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-177-job-cost-source"
+  at: "2026-12-02T02:07:16.254313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for cost_measurement, judge_cost, spend ceiling, spend limit, retained_group_spend, cost_usd and judge spend; the hits (temporal-orchestration line 833, campaigns lines 64, 67, 139, and worker-loop's trials-table watch at line 1658) concern retries, claims and the trials table, not the jobs column added here. Not re-read otherwise."
+  details: "Attestation only (STA-177): run-submission.md, which these notes depend on, gained sentences on jobs.cost_measurement_source and the retry ceiling's shared-key judge floor; nothing these notes describe changes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-177-job-cost-source"
+  at: "2026-12-02T02:07:16.254313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for cost_measurement, judge_cost, spend ceiling, spend limit, retained_group_spend, cost_usd and judge spend; the hits (temporal-orchestration line 833, campaigns lines 64, 67, 139, and worker-loop's trials-table watch at line 1658) concern retries, claims and the trials table, not the jobs column added here. Not re-read otherwise."
+  details: "Attestation only (STA-177): run-submission.md, which these notes depend on, gained sentences on jobs.cost_measurement_source and the retry ceiling's shared-key judge floor; nothing these notes describe changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-177-job-cost-source"
+  at: "2026-12-02T02:07:16.254313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for cost_measurement, judge_cost, spend ceiling, spend limit, retained_group_spend, cost_usd and judge spend; the hits (temporal-orchestration line 833, campaigns lines 64, 67, 139, and worker-loop's trials-table watch at line 1658) concern retries, claims and the trials table, not the jobs column added here. Not re-read otherwise."
+  details: "Attestation only (STA-177): run-submission.md, which these notes depend on, gained sentences on jobs.cost_measurement_source and the retry ceiling's shared-key judge floor; nothing these notes describe changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-177-job-cost-source"
+  at: "2026-12-02T02:07:16.254313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for cost_measurement, judge_cost, spend ceiling, spend limit, retained_group_spend, cost_usd and judge spend; the hits (temporal-orchestration line 833, campaigns lines 64, 67, 139, and worker-loop's trials-table watch at line 1658) concern retries, claims and the trials table, not the jobs column added here. Not re-read otherwise."
+  details: "Attestation only (STA-177): run-submission.md, which these notes depend on, gained sentences on jobs.cost_measurement_source and the retry ceiling's shared-key judge floor; nothing these notes describe changes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-177-job-cost-source"
+  at: "2026-12-02T02:07:17.991231Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for run-setup and Automatic retries; the one hit (line 283, the run-setup slug among split targets) still holds, and no target binding changed. Not re-read otherwise."
+  details: "Attestation only (STA-177): the run-setup guide's Automatic retries row now says a shared-key judge counts at least its share when the harness reported the run's cost; no seeding, target or authoring rule changes."

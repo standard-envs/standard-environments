@@ -125,6 +125,10 @@ class Job(Base):
     n_cache_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     n_output_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     cost_usd: Mapped[float | None] = mapped_column(sa.Float)
+    #: Where `cost_usd` came from (STA-177); NULL on a row written before the column.
+    cost_measurement_source: Mapped[CostMeasurementSource | None] = mapped_column(
+        pg_enum(CostMeasurementSource, "cost_measurement_source")
+    )
     #: What the gateway metered on the job's judge key (STA-101); never in `cost_usd`.
     judge_cost_usd: Mapped[float | None] = mapped_column(sa.Float)
 
