@@ -15,6 +15,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services import dataset_reads
 from ge_api.services.dataset_filters import PublicationFilters
+from ge_api.services.run_list_rows import SHAPE
 
 #: The key a stored run carries for each publication it counts toward.
 DATASET_KEY = "dataset:"
@@ -33,9 +34,10 @@ class _Session:
 
     # The mock checks what the statement reads. STA-68 records read-only PostgreSQL
     # parity for exact run counts and ranking under operator and contributor visibility.
-    def __init__(self) -> None:
-        """Initialize the captured statement list."""
+    def __init__(self, stored_shape: str = SHAPE) -> None:
+        """Initialize the captured statement list and the stored projection's shape."""
         self.statements: list[sa.Executable] = []
+        self.stored_shape = stored_shape
 
     async def execute(
         self, statement: sa.Executable, parameters: object = None
@@ -43,6 +45,10 @@ class _Session:
         """Record a statement and return an empty fake result."""
         self.statements.append(statement)
         return _Rows()
+
+    async def scalar(self, statement: sa.Executable) -> str:
+        """Answer the stored-projection shape this build reads before ranking."""
+        return self.stored_shape
 
 
 def _walk(statement: object):
@@ -100,7 +106,9 @@ def _run_counts_cte(statement: object) -> CTE | None:
     return None
 
 
-async def _ranked(monkeypatch: pytest.MonkeyPatch) -> tuple[sa.Executable, object]:
+async def _ranked(
+    monkeypatch: pytest.MonkeyPatch, stored_shape: str = SHAPE
+) -> tuple[sa.Executable, object]:
     """Rank one keyword search whose only matched publication is the returned id."""
     matched_publication_id = uuid4()
     filters = PublicationFilters(
@@ -116,7 +124,7 @@ async def _ranked(monkeypatch: pytest.MonkeyPatch) -> tuple[sa.Executable, objec
         return resolved
 
     monkeypatch.setattr(dataset_reads, "with_text_counts", use_precomputed_matches)
-    session = _Session()
+    session = _Session(stored_shape)
     await dataset_reads.list_publications(
         session, None, limit=1, offset=0, filters=filters
     )
@@ -187,4 +195,28 @@ async def test_unstored_runs_are_counted_through_their_members(
     assert members, (
         "a run with no stored row must fall back to its pinned member, as the "
         "unfiltered list counts it"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_stale_projection_ranks_from_the_member_probe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A projection rebuild due leaves the old member join counting, never zero."""
+    ranked, _ = await _ranked(monkeypatch, stored_shape="sha256:older")
+    counts = _run_counts_cte(ranked)
+    assert counts is not None
+
+    probed = [
+        node
+        for node in _walk(counts.element)
+        if isinstance(node, CTE) and node.name == "catalog_matched_members"
+    ]
+    assert probed, (
+        "with the stored rows of another shape, the count must still probe the "
+        "matched members, so a rebuild never reports zero scored runs"
+    )
+    assert not any(
+        isinstance(node, CTE) and node.name == "catalog_unstored_runs"
+        for node in _walk(counts.element)
     )

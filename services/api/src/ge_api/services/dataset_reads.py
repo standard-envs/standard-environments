@@ -189,6 +189,8 @@ async def list_publications(
     filters: PublicationFilters | None = None,
 ) -> PublicationListing:
     """Current named publications ordered by scored runs, upstream date, and name."""
+    from ge_api.services.run_list_rows import SHAPE
+
     filters = await with_text_counts(filters or PublicationFilters())
     rank_params: dict[str, str | list[str]] = {
         _RANK_FALLBACK_KEYS: fallback_run_keys(principal)
@@ -208,7 +210,12 @@ async def list_publications(
                 .cte("catalog_matched_publications")
                 .prefix_with("MATERIALIZED")
             )
-            run_counts = _matched_publication_run_counts(principal, publications)
+            projected = await session.scalar(sa.select(RunListState.shape)) == SHAPE
+            run_counts = (
+                _matched_publication_run_counts(principal, publications)
+                if projected
+                else _member_probe_run_counts(principal, publications)
+            )
             conditions = [
                 CanonicalDatasetPublication.dataset_id.in_(
                     sa.select(publications.c.dataset_id)
@@ -488,13 +495,57 @@ def _live_publication_run_counts(
     )
 
 
+def _member_probe_run_counts(
+    principal: Principal | None, publications: sa.CTE
+) -> sa.CTE:
+    """Count a keyword search's eligible runs by probing their member tasks."""
+    # Materializing task families for all current publications slowed the unfiltered
+    # list in paired Cloud SQL runs (STA-68), so that path uses the global join.
+    members = (
+        sa.select(CanonicalDatasetTask.dataset_id, CanonicalDatasetTask.task_id)
+        .join(
+            publications,
+            publications.c.dataset_id == CanonicalDatasetTask.dataset_id,
+        )
+        .distinct()
+        .subquery()
+    )
+    ran = run_family("ran")
+    pinned = sa.orm.aliased(Task)
+    matched_members = (
+        sa.select(members.c.dataset_id, ran.c.task_id)
+        .select_from(members)
+        .join(pinned, pinned.task_id == members.c.task_id)
+        .join(ran, pinned_version_of(ran.c, pinned))
+        .cte("catalog_matched_members")
+        .prefix_with("MATERIALIZED")
+    )
+    jobs = (
+        sa.select(JobSubmission.job_id, JobSubmission.task_id)
+        .where(
+            JobSubmission.task_id.in_(sa.select(matched_members.c.task_id)),
+            *_scored_run_conditions(principal),
+        )
+        .cte("catalog_graded_jobs")
+        .prefix_with("MATERIALIZED")
+    )
+    # Distinct pinned members can map to the same ran task; each contributes a count.
+    return (
+        sa.select(matched_members.c.dataset_id, sa.func.count().label("run_count"))
+        .select_from(jobs)
+        .join(matched_members, matched_members.c.task_id == jobs.c.task_id)
+        .group_by(matched_members.c.dataset_id)
+        .cte("catalog_run_counts")
+    )
+
+
 def _matched_publication_run_counts(
     principal: Principal | None, publications: sa.CTE
 ) -> sa.CTE:
     """Count eligible runs only for the publications matched by a keyword search.
 
     Each run's `dataset:` keys hold the mapping, so the count reads them once; a run
-    with no row of this shape goes through the member join, as the unfiltered list does.
+    with no row of this shape still counts through its pinned member.
     """
     from ge_api.services.run_list_rows import SHAPE
 
@@ -510,7 +561,7 @@ def _matched_publication_run_counts(
         .group_by(key)
     )
     pending = (
-        sa.select(jobs.c.task_id)
+        sa.select(jobs.c.job_id, jobs.c.task_id)
         .where(
             ~sa.exists(
                 sa.select(sa.literal(1)).where(
@@ -523,8 +574,11 @@ def _matched_publication_run_counts(
     )
     ran = run_family("ran")
     pinned = sa.orm.aliased(Task)
-    live = (
-        sa.select(CanonicalDatasetTask.dataset_id, sa.func.count().label("run_count"))
+    unstored = (
+        sa.select(
+            CanonicalDatasetTask.dataset_id,
+            sa.func.count(sa.distinct(pending.c.job_id)).label("run_count"),
+        )
         .select_from(pending)
         .join(ran, ran.c.task_id == pending.c.task_id)
         .join(pinned, pinned_version_of(ran.c, pinned))
@@ -532,7 +586,7 @@ def _matched_publication_run_counts(
         .where(CanonicalDatasetTask.dataset_id.in_(matched))
         .group_by(CanonicalDatasetTask.dataset_id)
     )
-    return sa.union_all(stored, live).cte("catalog_run_counts")
+    return sa.union_all(stored, unstored).cte("catalog_run_counts")
 
 
 def _scored_run_count(principal: Principal | None) -> sa.ScalarSelect[int]:

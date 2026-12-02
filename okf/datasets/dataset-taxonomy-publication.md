@@ -970,7 +970,8 @@ Missing rows, older rows and jobs awaiting a rebuild use live eligibility. Durin
 a projection shape rebuild, or when only task facets are selected, the list uses
 live ranking for all jobs.
 The list and detail apply the same eligibility policy. Ordering digests and
-filtered totals retain their existing meaning.
+filtered totals retain their existing meaning, except the keyword count's
+once-per-publication rule the section below states.
 
 ## Keyword run counts read the stored keys (2026-12-02, STA-258)
 
@@ -980,16 +981,19 @@ publication: on the shared catalog a search matching five publications probed
 234,775 member tasks and took 4.7 to 9.1 s. The count now reads each eligible run's
 `dataset:` keys — written by `_keys` from `run_datasets`, so they hold the same
 pinned-member mapping the search used — and narrows them to the matched publications:
-the same searches take 0.36 and 0.37 s with the identical per-publication counts (348
+the same searches take 0.36 and 0.39 s with the identical per-publication counts (348
 publications, 0 differing rows, measured read-only on the shared database).
 
 The count reads `catalog_ranked_jobs`, so its source is only the runs the viewer's
 `run_list_keys` open; a run a viewer cannot open carries no key and is never counted. A
-run with no row of this build's shape still counts through its pinned member, as the
-unfiltered list counts it (77 such jobs on the measured catalog). Because the keys name
-a publication once per run, a run counts once in a publication that pins two versions of
-one family, where the member probe counted it twice; no publication pins two versions
-today, and that is the rule this note now states. The unfiltered list is unchanged.
+run with no row of this build's shape still counts once through its pinned member (77
+such jobs on the measured catalog), and while a projection rebuild is due — a bumped
+`SHAPE` whose rows are not yet written — the search takes the member probe again rather
+than reporting zero counts. Because a key names a publication once per run, a run counts
+once in a publication that pins two members of one family (a returned fork and its
+parent, or two versions); the unfiltered list still counts once per pinned member, so the
+two lists can differ for such a publication, by design until that list moves to the same
+rule. No publication pins two members of one family today, which is why the counts match.
 
 The browser reads completed rounds from `GET /datasets/{id}/leaderboard/snapshot`,
 which returns at most 1,000 rows and a generation timestamp. Progress is a separate

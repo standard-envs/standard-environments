@@ -5,3 +5,10 @@
   status: pass
   method: "Read 'Benchmark discovery' and 'Catalog query work' against dataset_reads.list_publications, _matched_publication_run_counts, run_datasets and run_list_rows._keys; re-measured the filtered counts read-only on the shared database. Taxonomy registry and pipeline sections were not re-read."
   details: "Keyword run counts now read each run's stored dataset: keys instead of probing a job per member task; added the 2026-12-02 section with the measured before/after and the once-per-publication rule."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "deepseek/sta-258-dataset-run-counts"
+  at: "2026-12-02T14:53:23.691815Z"
+  kind: reread
+  status: pass
+  method: "Read 'Benchmark discovery' and 'Catalog query work' against dataset_reads.list_publications, _matched_publication_run_counts, _member_probe_run_counts, run_datasets and run_list_rows._keys; re-measured the filtered counts read-only on the shared database. Taxonomy registry and pipeline sections were not re-read."
+  details: "Keyword run counts read each run's stored dataset: keys when the projection is current, keep the member probe while a rebuild is due, and state the once-per-publication rule and its one difference from the unfiltered list."
