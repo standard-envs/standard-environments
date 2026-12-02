@@ -98,6 +98,7 @@ export function useCampaignComparison(
         return result;
       } catch (error) {
         // The comparison route also returns 404 for an unreadable campaign.
+        // The server can check access for an older request after a newer one succeeds.
         if (!signal.aborted && error instanceof ApiRequestError && [401, 403, 404].includes(error.status)) {
           queryClient.setQueryData<ComparisonRefusals>(
             refusalsKey, /** Keep other campaigns' outstanding refusals. */ (current) => new Map(current).set(campaignId, error),

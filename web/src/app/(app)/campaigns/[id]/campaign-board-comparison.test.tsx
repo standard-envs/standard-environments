@@ -1,12 +1,14 @@
 // Install the replica mock before importing the board.
 import { campaign, deferred, finished, ID, renderBoard, run, tileAt, zero } from "./campaign-board.test-support";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { PropsWithChildren } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import * as campaignsApi from "@/data/campaigns-client";
 import type { Campaign } from "@/data/campaigns-client";
+import { useCampaignComparison } from "@/data/campaigns-hooks";
 import { ApiRequestError } from "@/data/client";
 
 import { CampaignBoard } from "./campaign-board";
@@ -227,6 +229,47 @@ describe("refreshing the comparison", () => {
     fireEvent.click(refresh);
     expect(await screen.findByText("openai/first replica")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  /** A success can clear only the refusal that was current when its request started. */
+  it("keeps a newer refusal when an older comparison read succeeds", async () => {
+    const olderResult = deferred<campaignsApi.CampaignComparison>();
+    const rows = { rows: [run("authorized", 1, 0.7)], outsideTrials: 0 };
+    const read = vi.spyOn(campaignsApi, "fetchCampaignComparison")
+      .mockRejectedValueOnce(new ApiRequestError("First refusal", 403))
+      .mockReturnValueOnce(olderResult.promise)
+      .mockRejectedValueOnce(new ApiRequestError("Newer refusal", 403))
+      .mockResolvedValueOnce(rows);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    /** Observe both status keys for the same viewer and campaign. */
+    function Cache({ children }: PropsWithChildren) {
+      return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    }
+    const earlier = renderHook((fallbackNeeded: boolean) => useCampaignComparison("viewer", ID, "open", {
+      canRead: true, fallbackNeeded,
+    }), { wrapper: Cache, initialProps: true });
+    await waitFor(() => expect(earlier.result.current.refusal?.message).toBe("First refusal"));
+    earlier.rerender(false);
+
+    const olderRead = earlier.result.current.comparison.refetch();
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    const later = renderHook(() => useCampaignComparison("viewer", ID, "complete", {
+      canRead: true, fallbackNeeded: false,
+    }), { wrapper: Cache });
+    await act(async () => { await later.result.current.comparison.refetch(); });
+    await waitFor(() => expect(later.result.current.refusal?.message).toBe("Newer refusal"));
+
+    await act(async () => {
+      olderResult.resolve(rows);
+      await olderRead;
+    });
+    await waitFor(() => expect(earlier.result.current.comparison.isSuccess).toBe(true));
+    expect(earlier.result.current.refusal?.message).toBe("Newer refusal");
+    expect(earlier.result.current.usesRest).toBe(true);
+
+    await act(async () => { await later.result.current.comparison.refetch(); });
+    await waitFor(() => expect(earlier.result.current.refusal).toBeUndefined());
+    expect(earlier.result.current.usesRest).toBe(false);
   });
 
   it.each(["filling", "open"] as const)("retries a failed comparison while %s with live tiles", async (status) => {

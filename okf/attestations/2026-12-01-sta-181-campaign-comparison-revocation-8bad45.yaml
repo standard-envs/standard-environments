@@ -26,3 +26,10 @@
   status: pass
   method: "Read the withdrawal and reopen paragraphs against the revised scope key and regression cases."
   details: "Check that a continuing marker and a separate withdrawal each start a fresh scope."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-181-campaign-comparison-revocation"
+  at: "2026-12-02T01:27:17.807285Z"
+  kind: reread
+  status: pass
+  method: "Read the comparison refusal contract against deferred REST requests that settle out of order."
+  details: "An older success keeps a newer denial in place until a fresh authorized read succeeds."
