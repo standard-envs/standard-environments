@@ -12,3 +12,10 @@
   status: pass
   method: "Read the refusal lifetime clause against the tab-scoped cache and expiration regression."
   details: "An unresolved refusal outlives ordinary board entries and clears on fresh authorization."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-181-campaign-comparison-revocation"
+  at: "2026-12-02T00:37:39.103233Z"
+  kind: reread
+  status: pass
+  method: "Read campaign comparison refusal lifetime and scope against the two-campaign test."
+  details: "Authorizing the second campaign preserves the first campaign\u2019s outstanding refusal."

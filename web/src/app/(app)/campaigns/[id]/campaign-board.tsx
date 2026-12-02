@@ -161,8 +161,9 @@ export function CampaignBoard({
   const sameBoard = authorization.userId === identity.userId && authorization.campaignId === campaignId;
   const newWithdrawal = markers.some((marker, index) => marker !== undefined && (!sameBoard || marker !== authorization.markers[index]));
   const sequence = authorization.sequence + Number(newWithdrawal);
+  const priorRevocation = sameBoard ? authorization.revocation : undefined;
   // Equal timestamps can mark successive withdrawals. Reopening the board starts a separate scope.
-  const revoked = newWithdrawal ? `${boardInstance}:${sequence}` : sameBoard ? authorization.revocation : undefined;
+  const revoked = newWithdrawal ? `${boardInstance}:${sequence}` : priorRevocation;
   if (!sameBoard || markers.some((marker, index) => marker !== authorization.markers[index])) {
     setAuthorization({ userId: identity.userId, campaignId, markers, sequence, revocation: revoked });
   }

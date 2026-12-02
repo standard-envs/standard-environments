@@ -182,6 +182,53 @@ describe("refreshing the comparison", () => {
     expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(1);
   });
 
+  /** Authorizing one campaign leaves another campaign's outstanding refusal in place. */
+  it("clears only the refusal for the campaign that was authorized", async () => {
+    const secondId = "88888888-8888-4888-8888-888888888888";
+    const authorized = new Set<string>();
+    vi.spyOn(campaignsApi, "fetchCampaign").mockImplementation(async (campaignId) => campaign({ campaignId }));
+    vi.spyOn(campaignsApi, "fetchCampaignComparison").mockImplementation(
+      /** Each campaign can regain access independently. */ async (campaignId) => {
+        if (!authorized.has(campaignId)) throw new ApiRequestError("Comparison refused", 403);
+        return { rows: [run("authorized", 1, 0.7)], outsideTrials: 0 };
+      },
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+    /** Open each campaign for the same viewer over the same query cache. */
+    function open(campaignId: string) {
+      zero.tiles = [finished(0, 1, { campaignId })];
+      return render(
+        <QueryClientProvider client={client}>
+          <CampaignBoard campaignId={campaignId} duplicateOf={null} />
+        </QueryClientProvider>,
+      );
+    }
+    const first = open(ID);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Comparison refused");
+    first.unmount();
+
+    const second = open(secondId);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Comparison refused");
+    authorized.add(secondId);
+    const secondRefresh = screen.getByRole("button", { name: "Refresh" });
+    await waitFor(() => expect(secondRefresh).toBeEnabled());
+    fireEvent.click(secondRefresh);
+    expect(await screen.findByText("openai/authorized")).toBeInTheDocument();
+    second.unmount();
+
+    zero.comparison = replicaStandings("first replica");
+    open(ID);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Comparison refused");
+    expect(screen.queryByText("openai/first replica")).toBeNull();
+
+    authorized.add(ID);
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    await waitFor(() => expect(refresh).toBeEnabled());
+    fireEvent.click(refresh);
+    expect(await screen.findByText("openai/first replica")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it.each(["filling", "open"] as const)("retries a failed comparison while %s with live tiles", async (status) => {
     zero.campaign = { status };
     zero.comparison = { zeroReadRevokedAt: Date.now() };

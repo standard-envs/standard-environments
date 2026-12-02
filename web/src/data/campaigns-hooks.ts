@@ -67,7 +67,8 @@ export function useCampaignComparison(
   const queryClient = useQueryClient();
   const key = [...campaignKeys.comparison(userId, campaignId), status];
   const refusalsKey = campaignKeys.comparisonRefusals(userId);
-  // Only unresolved refusals survive ordinary board cache eviction.
+  // A comparison starts only once REST or Zero supplies a campaign status.
+  // Keep unresolved refusals for the tab so cache eviction cannot restore hidden standings.
   const { data: refusal } = useQuery<ComparisonRefusals, Error, ApiRequestError | undefined>({
     queryKey: refusalsKey,
     queryFn: skipToken,
