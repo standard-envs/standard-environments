@@ -509,6 +509,8 @@ function openPipelinePage<Row, Item, Cursor>(page: PipelinePageRequest, countVie
       const truncate = (depth: number) => { for (const held of windows.splice(depth)) { held.stop?.(); held.view.destroy(); } };
       /** Follow a window and rebuild its successors when its last sort key changes. */
       const follow = (position: number, depth: number, start?: Cursor) => {
+        // Review (split the prefix into bounded windows): all earlier rows must stay live for exact offsets, so splitting retains the same
+        // prefix and enough windows exceed the transform request limit; STA-219 accepted growth with offset (PR #3225).
         const limit = position < page.offset ? page.offset - position : page.limit;
         const held = { view: window(limit, start), complete: false, stop: undefined as (() => void) | undefined, boundary: undefined as string | undefined };
         windows[depth] = held;

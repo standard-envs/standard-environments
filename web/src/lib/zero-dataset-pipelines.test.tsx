@@ -117,3 +117,31 @@ it("falls back after a stalled read and recovers an unchanged prefix after a par
     expect(hook.result.current).toMatchObject({ total: 4, offset: 2, items: [{ definitionId: id(3) }, { definitionId: id(4) }] });
   } finally { vi.useRealTimers(); }
 });
+
+it("pages tied run timestamps by id and follows a live prefix boundary change", async () => {
+  prepare();
+  /** Match the replica's run row shape while keeping every creation timestamp tied. */
+  const run = (n: number) => ({ runId: id(n), definitionId: id(99), workflowId: `workflow-${n}`, status: "running", stage: "prepare",
+    requestedBy: "dev-admin", forceAdd: false, conversionIdentity: `sha256:${"c".repeat(64)}`, manifestDigest: null,
+    publicationDatasetId: null, taskTotal: null, failureTotal: null, logicalBytes: null, uniqueBytes: null, dedupRatio: null,
+    walkSeconds: null, uploadSeconds: null, replayVerified: null, errorCode: null, errorDetail: null,
+    createdAt: 1000, startedAt: null, finishedAt: null });
+  const hook = renderHook(() => useZeroDatasetPipelineRuns({ limit: 2, offset: 2 }, true), { wrapper: Wrapper });
+  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  expect(sync.queries[1]).toEqual({ kind: "runs", args: { limit: 2, start: undefined } });
+  act(() => { sync.listeners[0](5, "complete"); sync.listeners[1]([run(1), run(2)], "complete"); });
+  expect(sync.queries[2]).toEqual({ kind: "runs", args: { limit: 2, start: { createdAt: 1000, runId: id(2) } } });
+  expect(hook.result.current).toBe(ZERO_PENDING);
+  act(() => sync.listeners[2]([run(3), run(4)], "complete"));
+  expect(hook.result.current).toMatchObject({ total: 5, limit: 2, offset: 2,
+    items: [{ runId: id(3), createdAt: "1970-01-01T00:00:01.000Z" }, { runId: id(4), createdAt: "1970-01-01T00:00:01.000Z" }] });
+  act(() => sync.listeners[1]([run(0), run(1)], "complete"));
+  expect(sync.destroy).toHaveBeenCalledTimes(1);
+  expect(sync.queries[3]).toEqual({ kind: "runs", args: { limit: 2, start: { createdAt: 1000, runId: id(1) } } });
+  act(() => sync.listeners[2]([run(99)], "complete"));
+  expect(hook.result.current).toMatchObject({ items: [{ runId: id(3) }, { runId: id(4) }] });
+  act(() => sync.listeners[3]([run(2), run(3)], "complete"));
+  expect(hook.result.current).toMatchObject({ total: 5, limit: 2, offset: 2, items: [{ runId: id(2) }, { runId: id(3) }] });
+  hook.unmount();
+  expect(sync.destroy).toHaveBeenCalledTimes(4);
+});
