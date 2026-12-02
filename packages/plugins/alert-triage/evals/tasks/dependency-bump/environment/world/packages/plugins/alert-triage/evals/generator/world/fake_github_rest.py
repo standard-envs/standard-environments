@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import copy
 import re
+import shlex
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
+from urllib.parse import parse_qs
 
 import jwt
 from exchange import Access, Answer, Call, Log, path_number, stamp
@@ -198,6 +200,8 @@ class GithubRest:
             return self._mint(path_number(mint.group(1)), bearer if scheme == "Bearer" else "", call.json())
         if call.method == "GET" and pull:
             return {"call": "pull"}, self._read_pull(pull.group(1), path_number(pull.group(2)), bearer)
+        if call.method == "GET" and call.path in ("/search/issues", "/api/v3/search/issues"):
+            return self._search_issues(call.query, bearer)
         round_call = self._rounds.match(call.method, call.path)
         if round_call:
             return self._round(*round_call, bearer, call.json())
@@ -309,3 +313,85 @@ class GithubRest:
                 "head": {"ref": found["head"]},
             },
         )
+
+    def _search_issues(self, query: str, bearer: str) -> tuple[dict[str, Any], Answer]:
+        """Search pull requests visible to `bearer` using GitHub's `/search/issues` response shape."""
+        q = parse_qs(query).get("q", [""])[0]
+        entry = {"call": "search_issues", "query": q}
+        user, token = self._users.get(bearer), self._tokens.get(bearer)
+        login: str | None = None
+        allowed: set[str] = set()
+        if user is None:
+            if token is None or self._clock() >= token["expiry"]:
+                return entry, Answer(401, BAD_CREDENTIALS)
+            if "pull_requests" not in token["permissions"]:
+                return entry, Answer(403, FORBIDDEN)
+            allowed = set(token["repositories"])
+        else:
+            login = str(user["login"])
+        items = [
+            _search_item(repo, number, row)
+            for (repo, number), row in sorted(self._pulls.items())
+            if (repo.split("/")[0] == login if login is not None else repo in allowed) and _matches_query(repo, row, q)
+        ]
+        body = {"total_count": len(items), "incomplete_results": False, "items": items, "search_type": "lexical"}
+        return entry, Answer(200, body)
+
+
+def _matches_query(repo: str, row: Mapping[str, Any], query: str) -> bool:
+    """Whether pull request `row` in `repo` matches GitHub search query `query`."""
+    try:
+        tokens = shlex.split(query)
+    except ValueError:
+        tokens = query.split()
+    haystack = f"{row['title']}\n{row['body']}\n{row['head']}".lower()
+    for token in tokens:
+        if ":" in token:
+            key, _, val = token.partition(":")
+            low_key, low_val = key.lower(), val.lower()
+            if low_key == "repo" and repo.lower() != low_val:
+                return False
+            if (low_key, low_val) in {("is", "issue"), ("type", "issue")}:
+                return False
+            if (low_key, low_val) in {("is", "open"), ("state", "open")} and row["state"] != "open":
+                return False
+            if (low_key, low_val) in {("is", "closed"), ("state", "closed")} and row["state"] != "closed":
+                return False
+            if (low_key, low_val) == ("is", "merged") and not row["merged"]:
+                return False
+            if (low_key, low_val) == ("is", "unmerged") and row["merged"]:
+                return False
+            if low_key == "head" and row["head"] != val:
+                return False
+            if low_key == "base" and row["base"] != val:
+                return False
+        elif token.lower() not in haystack:
+            return False
+    return True
+
+
+def _search_item(repo: str, number: int, row: Mapping[str, Any]) -> dict[str, Any]:
+    """One pull request formatted as a `/search/issues` item, matching the recorded search body."""
+    created = row["created"]
+    return {
+        "url": f"https://api.github.com/repos/{repo}/issues/{number}",
+        "repository_url": f"https://api.github.com/repos/{repo}",
+        "html_url": f"https://github.com/{repo}/pull/{number}",
+        "number": number,
+        "title": row["title"],
+        "user": {"login": row["author"]},
+        "state": row["state"],
+        "draft": row["draft"],
+        "body": row["body"],
+        "comments": len(row["comments"]),
+        "created_at": created,
+        "updated_at": created,
+        "closed_at": created if row["state"] == "closed" else None,
+        "pull_request": {
+            "url": f"https://api.github.com/repos/{repo}/pulls/{number}",
+            "html_url": f"https://github.com/{repo}/pull/{number}",
+            "diff_url": f"https://github.com/{repo}/pull/{number}.diff",
+            "patch_url": f"https://github.com/{repo}/pull/{number}.patch",
+            "merged_at": created if row["merged"] else None,
+        },
+    }

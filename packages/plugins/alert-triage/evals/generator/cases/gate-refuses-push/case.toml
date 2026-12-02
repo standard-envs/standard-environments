@@ -11,6 +11,7 @@ ref = "0.oex80nt0th5v"
 email = "tests/data/gmail/message-google-cloud-error-messages.json"
 policy = "GE missed job events"
 state = "OPEN"
+template = true
 
 [repository]
 commit = "0f05f4ec5e940162259ee23a7239eada5a1c9556"

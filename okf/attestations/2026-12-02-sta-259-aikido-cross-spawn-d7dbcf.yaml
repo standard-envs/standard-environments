@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "agy/sta-259-aikido-cross-spawn"
+  at: "2026-12-02T19:45:08.653868Z"
+  kind: reread
+  status: pass
+  method: "Read The eval section of okf/architectures/alert-triage.md against evals/generator/world/world.py, fake_github_rest.py, generate.py, bundle.toml, and cases/aikido-cross-spawn/case.toml."
+  details: "Documented aikido-cross-spawn case, template mail rendering via world.MAIL_FIELDS/render_mail, and GET /search/issues in fake_github_rest.py."

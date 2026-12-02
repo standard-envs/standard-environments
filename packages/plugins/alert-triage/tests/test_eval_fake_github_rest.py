@@ -359,3 +359,32 @@ def test_an_app_assertion_sent_with_the_token_scheme_mints_nothing(wired):
     wrong = Call(call.method, call.host, call.path, {"authorization": f"token {_assertion()}"}, call.body)
 
     assert wired.fake.answer(wrong).status == 401
+
+
+def test_issue_search_answers_from_pulls_in_the_recorded_shape(wired):
+    """`GET /search/issues` searches the world's pulls by ref and repo in the recorded search-aikido shape."""
+    recorded = json.loads((DATA / "github" / "search-aikido-52083655.json").read_text())
+    token = wired.app().token(REPO, READ)
+    headers = {"authorization": f"Bearer {token}"}
+
+    empty = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", headers, b"", f"q=90000259+repo:{REPO}+is:pr")
+    )
+    assert empty.status == 200 and set(empty.body) == set(recorded)
+    assert empty.body["total_count"] == 0 and empty.body["items"] == []
+
+    wired.fake.open_pull(REPO, 10, head="bot/aikido-90000259", title="Fix cross-spawn (aikido 90000259)", author="octo")
+    wired.fake.open_pull(REPO, 11, head="bot/aikido-52083655", title="Fix undici (aikido 52083655)", author="octo")
+    hit = wired.fake.answer(
+        Call("GET", "api.github.com", "/api/v3/search/issues", headers, b"", f"q=90000259+repo:{REPO}+is:pr")
+    )
+    assert hit.status == 200 and [item["number"] for item in hit.body["items"]] == [10]
+    assert set(hit.body["items"][0]) <= set(recorded["items"][0])
+    assert set(hit.body["items"][0]["pull_request"]) == set(recorded["items"][0]["pull_request"])
+
+    no_auth = wired.fake.answer(Call("GET", "api.github.com", "/search/issues", {}, b"", "q=90000259"))
+    no_perm = wired.app().token(REPO, {"contents": "read"})
+    denied = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", {"authorization": f"Bearer {no_perm}"}, b"", "q=90000259")
+    )
+    assert [no_auth.status, denied.status] == [401, 403]

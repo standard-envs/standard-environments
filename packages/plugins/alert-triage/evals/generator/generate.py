@@ -102,9 +102,13 @@ def _policy_of(message: Any) -> str | None:
 
 
 def mail_refusal(plugin_: Plugin, case: dict[str, Any]) -> str | None:
-    """Why the case's recorded mail does not carry the case's own fields for its sender, read as intake reads it."""
+    """Why the case's recorded or template mail does not carry its sender's `MAIL_FIELDS`, read as intake reads it."""
     alert = case["alert"]
     raw = json.loads((PLUGIN / alert["email"]).read_text(encoding="utf-8"))
+    try:
+        raw = world.render_mail(raw, alert)
+    except ValueError as error:
+        return f"{alert['email']}: {error}"
     senders = _intake(plugin_, "senders")
     rows = senders.senders_from_rows(_intake(plugin_, "sources").stored_rows({}))
     answer = httpx.MockTransport(lambda request: httpx.Response(200, json=raw))
@@ -113,15 +117,18 @@ def mail_refusal(plugin_: Plugin, case: dict[str, Any]) -> str | None:
     verdict = senders.check(message, rows)
     if verdict.sender is None or not verdict.passed or verdict.sender.source != alert["source"]:
         return f"{alert['email']} is not a passing mail from the {alert['source']} sender"
-    ref = senders.alert_ref(message, verdict.sender)
-    wanted = {"ref": (ref == alert["ref"], ref)}
-    if alert["source"] == "aikido":
-        wanted["package"] = (alert["package"] in message.text, "nothing")
-    if alert["source"] == "gcp":
-        policy = _policy_of(message)
-        wanted["policy"] = (policy == alert["policy"], policy or "nothing")
-        if "logger" in alert:
-            wanted["logger"] = (alert["logger"] in message.text, "nothing")
+    wanted: dict[str, tuple[bool, Any]] = {}
+    for field in world.MAIL_FIELDS.get(alert["source"], ()):
+        if field.optional and field.key not in alert:
+            continue
+        if field.key == "ref":
+            ref = senders.alert_ref(message, verdict.sender)
+            wanted["ref"] = (ref == alert["ref"], ref)
+        elif field.key == "policy":
+            policy = _policy_of(message)
+            wanted["policy"] = (policy == alert["policy"], policy or "nothing")
+        else:
+            wanted[field.key] = (alert[field.key] in message.text, "nothing")
     missed = [f"{key} {alert[key]} (it carries {found_})" for key, (held, found_) in wanted.items() if not held]
     return f"{alert['email']} does not carry the case's {', '.join(missed)}" if missed else None
 

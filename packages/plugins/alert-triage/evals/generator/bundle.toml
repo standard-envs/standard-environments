@@ -5,7 +5,7 @@ dataset = "alert-triage"
 schema_version = "1.4"
 canary = "1484b241-3b69-437c-870b-b684e3d46336"
 # The cases generate.py writes: a case joins when one harness can finish it.
-tasks = ["dependency-bump"]
+tasks = ["dependency-bump", "aikido-cross-spawn"]
 
 [images]
 # The other evals' Python pin, for the sidecar and the verifier.

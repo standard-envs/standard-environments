@@ -1,0 +1,8 @@
+{
+  "case": "aikido-cross-spawn",
+  "mail": "1a185c8971a79804",
+  "analysis_id": "3741bef1-2398-52bd-951c-0f886144801e",
+  "inputs": "/var/replay/inputs",
+  "work": "/var/replay/work",
+  "home": "/home/triage"
+}

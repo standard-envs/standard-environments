@@ -6,6 +6,7 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import shutil
 import subprocess
 import tomllib
@@ -25,6 +26,7 @@ world_builder = world_module("world")
 Replay = generate.Replay
 
 SLUG = "dependency-bump"
+TASKS: list[str] = tomllib.loads(generate.BUNDLE.read_text())["tasks"]
 CASE = PLUGIN / "evals" / "generator" / "cases" / SLUG
 COMMITTED = PLUGIN / "evals" / "tasks" / SLUG
 COPY = Path("environment") / "world" / "case-commit.git"
@@ -40,24 +42,28 @@ def _tree(root: Path) -> dict[str, tuple[bytes, bool]]:
 
 
 @pytest.fixture(scope="module")
-def fresh(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """One generation of the case into a new folder, without the case's commit."""
+def fresh_tasks(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    """One generation of every case in bundle.toml into a new folder, without the cases' commits."""
     out = tmp_path_factory.mktemp("tasks")
-    assert generate.main(["--case", SLUG, "--out", str(out)]) == 0
-    return out / SLUG
+    assert generate.main(["--out", str(out)]) == 0
+    return {slug: out / slug for slug in TASKS}
 
 
-def test_a_fresh_generation_is_the_committed_task_file_for_file(fresh: Path) -> None:
-    """The committed task is what the generator writes now, so a stale task cannot be committed."""
-    made, kept = _tree(fresh), _tree(COMMITTED)
+@pytest.mark.parametrize("slug", TASKS)
+def test_a_fresh_generation_is_the_committed_task_file_for_file(fresh_tasks: dict[str, Path], slug: str) -> None:
+    """Each committed task is what the generator writes now, so a stale task cannot be committed."""
+    made, kept = _tree(fresh_tasks[slug]), _tree(PLUGIN / "evals" / "tasks" / slug)
     assert sorted(made) == sorted(kept)
     assert [name for name in made if made[name] != kept[name]] == []
 
 
-def test_main_holds_nothing_of_the_case_and_only_the_drivers_byte_for_byte(fresh: Path) -> None:
+@pytest.mark.parametrize("slug", TASKS)
+def test_main_holds_nothing_of_the_case_and_only_the_drivers_byte_for_byte(
+    fresh_tasks: dict[str, Path], slug: str
+) -> None:
     """`environment/` outside `world/` is `main`'s build context: its own four files and the three drivers, the only
     ones its Dockerfile copies, and no other file of the plugin, whose copy is the pinned image's own."""
-    environment = fresh / "environment"
+    environment = fresh_tasks[slug] / "environment"
     assert sorted(path.name for path in environment.iterdir()) == sorted(
         ["Dockerfile", "docker-compose.yaml", "start.sh", "settings.json", "replay", "world"]
     )
@@ -75,21 +81,23 @@ def test_main_holds_nothing_of_the_case_and_only_the_drivers_byte_for_byte(fresh
     assert sorted(copied) == ["replay", "settings.json", "start.sh"]  # never `world/`, which shares the build context
 
 
-def test_the_settings_read_back_through_replay_with_the_recorded_mail(fresh: Path) -> None:
+@pytest.mark.parametrize("slug", TASKS)
+def test_the_settings_read_back_through_replay_with_the_recorded_mail(fresh_tasks: dict[str, Path], slug: str) -> None:
     """The opening driver finds the case's mail by the id the recorded mail carries."""
-    case = tomllib.loads((CASE / "case.toml").read_text())
+    case = tomllib.loads((generate.CASES / slug / "case.toml").read_text())
     mail = json.loads((PLUGIN / case["alert"]["email"]).read_text())["id"]
-    replay = Replay.read(fresh / "environment" / "settings.json")
-    assert (replay.case, replay.mail, replay.home) == (SLUG, mail, Path("/home/triage"))
+    replay = Replay.read(fresh_tasks[slug] / "environment" / "settings.json")
+    assert (replay.case, replay.mail, replay.home) == (slug, mail, Path("/home/triage"))
 
 
+@pytest.mark.parametrize("slug", TASKS)
 def test_every_host_the_world_serves_is_an_alias_of_the_sidecar(
-    fresh: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    fresh_tasks: dict[str, Path], slug: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`main` reaches each fake by its real name only through the sidecar's network aliases."""
     monkeypatch.setattr(world_builder, "shallow_copy", lambda *_: None)  # the hosts need no repository
-    served = world_builder.build(CASE, tmp_path, REPO_ROOT).router.hosts
-    compose = yaml.safe_load((fresh / "environment" / "docker-compose.yaml").read_text())
+    served = world_builder.build(generate.CASES / slug, tmp_path, REPO_ROOT).router.hosts
+    compose = yaml.safe_load((fresh_tasks[slug] / "environment" / "docker-compose.yaml").read_text())
     aliases = compose["services"]["world"]["networks"]["default"]["aliases"]
     assert served and set(served) <= set(aliases), sorted(set(served) - set(aliases))
 
@@ -143,7 +151,7 @@ def _doctored(root: Path, edits: dict[str, tuple[str, str]]) -> None:
         assert old in text, old
         (root / "cases" / slug).mkdir(parents=True)
         (root / "cases" / slug / "case.toml").write_text(text.replace(old, new, 1))
-    bundle = generate.BUNDLE.read_text().replace('tasks = ["dependency-bump"]', f"tasks = {json.dumps(list(edits))}")
+    bundle = re.sub(r"^tasks = .*$", f"tasks = {json.dumps(list(edits))}", generate.BUNDLE.read_text(), flags=re.M)
     (root / "bundle.toml").write_text(bundle)
 
 
@@ -324,6 +332,25 @@ def test_a_link_or_a_path_out_of_the_repo_is_not_copied(tmp_path: Path, monkeypa
     assert not (base / "a" / "b" / "outside").exists()
 
 
-def test_the_task_passes_the_platforms_compose_check(fresh: Path) -> None:
+def test_an_aikido_template_mail_writes_case_ref_and_package() -> None:
+    """An Aikido template case rewrites the recorded mail's ref and package, while a non-digit ref is still refused."""
+    case = tomllib.loads((generate.CASES / "aikido-cross-spawn" / "case.toml").read_text())
+    assert generate.mail_refusal(generate.found(), case) is None
+    case["alert"]["ref"] = "sta-259-cross-spawn"
+    why = generate.mail_refusal(generate.found(), case)
+    assert why is not None and "does not carry the case's ref sta-259-cross-spawn" in why
+
+
+def test_a_gcp_template_mail_writes_case_ref_policy_and_logger() -> None:
+    """`gate-refuses-push` rewrites ref, policy and optional logger from the shared field table."""
+    case = tomllib.loads((generate.CASES / "gate-refuses-push" / "case.toml").read_text())
+    assert case["alert"].get("template") is True
+    assert generate.mail_refusal(generate.found(), case) is None
+    case["alert"]["logger"] = "ge_worker.cli_model_listing"
+    assert generate.mail_refusal(generate.found(), case) is None
+
+
+@pytest.mark.parametrize("slug", TASKS)
+def test_the_task_passes_the_platforms_compose_check(fresh_tasks: dict[str, Path], slug: str) -> None:
     """Bundle admission's own call, which reads each Compose file's role and network from the task itself."""
-    validate_task_compose(fresh, allow_privileged_verifier=True)
+    validate_task_compose(fresh_tasks[slug], allow_privileged_verifier=True)

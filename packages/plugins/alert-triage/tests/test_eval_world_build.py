@@ -15,6 +15,7 @@ from uuid import uuid4
 
 import google.auth
 import google.auth.transport.requests
+import httpx
 import pytest
 from alert_triage.monitoring import MonitoringClient
 from alert_triage.monitoring.iam import IamClient
@@ -498,6 +499,49 @@ def test_logging_holds_a_line_naming_the_cases_logger(tmp_path):
     logger = tomllib.loads((CASE / "case.toml").read_text())["alert"]["logger"]
 
     assert any(logger in json.dumps(entry) for entry in world.fakes["logging"].state()["entries"])
+
+
+def test_a_template_mail_is_delivered_with_the_cases_fields(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A template case delivers the recorded mail rewritten with the case's ref, package, policy and logger."""
+    monkeypatch.setattr(world_builder, "shallow_copy", lambda *_: None)
+    senders = step_module("intake.senders")
+    gmail_mod = step_module("intake.gmail.client")
+    rows = senders.load_senders(PLUGIN / "src" / "intake" / "senders.toml")
+
+    def read_delivered(case_dir: Path, slug: str):
+        """Build `case_dir`'s world and read its single delivered message through GmailClient."""
+        built = world_builder.build(case_dir, tmp_path / slug, REPO_ROOT)
+        mail_id = next(iter(built.fakes["gmail"].state()["messages"]))
+        raw = built.fakes["gmail"]._messages[mail_id]
+        transport = httpx.MockTransport(lambda _request: httpx.Response(200, json=raw))
+        with gmail_mod.GmailClient(token=lambda: "", transport=transport) as client:
+            return client.message(mail_id)
+
+    aikido_dir = tmp_path / "aikido-template"
+    aikido_dir.mkdir()
+    aikido_toml = (CASES / "dependency-bump" / "case.toml").read_text()
+    aikido_toml = aikido_toml.replace('ref = "52083655"', 'ref = "90000259"\ntemplate = true')
+    aikido_toml = aikido_toml.replace('package = "undici"', 'package = "cross-spawn"')
+    (aikido_dir / "case.toml").write_text(aikido_toml)
+    aikido_msg = read_delivered(aikido_dir, "w-aikido")
+    aikido_verdict = senders.check(aikido_msg, rows)
+    assert aikido_verdict.passed and aikido_verdict.sender is not None
+    assert senders.alert_ref(aikido_msg, aikido_verdict.sender) == "90000259"
+    assert "cross-spawn" in aikido_msg.text and "undici" not in aikido_msg.text
+    assert "52083655" not in " ".join(aikido_msg.links)
+
+    gcp_dir = tmp_path / "gcp-template"
+    gcp_dir.mkdir()
+    gcp_toml = (CASE / "case.toml").read_text()
+    gcp_toml = gcp_toml.replace('ref = "0.oex726qkyyoz"', 'ref = "0.oex80nt0th5v"\ntemplate = true')
+    gcp_toml = gcp_toml.replace('policy = "GE error log lines"', 'policy = "GE missed job events"')
+    (gcp_dir / "case.toml").write_text(gcp_toml)
+    gcp_msg = read_delivered(gcp_dir, "w-gcp")
+    gcp_verdict = senders.check(gcp_msg, rows)
+    assert gcp_verdict.passed and gcp_verdict.sender is not None
+    assert senders.alert_ref(gcp_msg, gcp_verdict.sender) == "0.oex80nt0th5v"
+    assert "GE missed job events" in gcp_msg.text and "ge_worker.cli_model_listing" in gcp_msg.text
+    assert "0.oeo5ywy8j87u" not in " ".join(gcp_msg.links)
 
 
 def test_the_test_leaf_says_it_is_a_servers_certificate(tmp_path):

@@ -1,0 +1,410 @@
+"""One case's world: every fake its run reaches, joined, behind one router, and what they hold afterwards."""
+
+from __future__ import annotations
+
+import base64
+import copy
+import html
+import json
+import os
+import re
+import secrets
+import subprocess
+import tomllib
+from collections.abc import Mapping
+from dataclasses import dataclass
+from email.utils import parseaddr
+from pathlib import Path
+from typing import Any
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from exchange import Log
+from fake_error_reporting import ErrorReporting
+from fake_github_git import GithubGit
+from fake_github_rest import GithubRest
+from fake_gmail import Gmail
+from fake_google_sign_in import TOKEN_URI, GoogleSignIn, Grant
+from fake_logging import Logging
+from fake_monitoring import Monitoring
+from fake_resource_manager import ResourceManager
+from fake_secret_manager import Account, SecretManager
+from fake_slack import Slack
+from server import Router
+
+PLUGIN = Path(__file__).resolve().parents[3]
+#: Terraform's list of the secrets the plugin-run job's account may read (`alert_triage_secrets`).
+GRANT = PLUGIN.parents[2] / "infra" / "control-plane" / "dev" / "alert_triage.tf"
+#: The scope each Google fake asks of a token, as the API it stands for does.
+GMAIL = "https://www.googleapis.com/auth/gmail.modify"
+MONITORING = "https://www.googleapis.com/auth/monitoring.read"
+LOGGING = "https://www.googleapis.com/auth/logging.read"
+#: Error Reporting's only documented OAuth scope; the reader account's IAM role is the bound.
+ERRORREPORTING = "https://www.googleapis.com/auth/cloud-platform"
+#: The world's one GitHub App and its installation; the plugin reads both from the App's secret.
+APP_ID, INSTALLATION = "1", 1
+#: What fills each secret a case names under `[world.secrets]`.
+KINDS = ("slack_bot_token", "github_app", "gmail_client", "gmail_refresh_token", "github_oauth_token")
+#: The job's key file `build` writes, which the sidecar publishes under the same name.
+JOB_KEY = "job-key.json"
+# Review (STA-191), not changed: `build` joins every fake whatever the case, so the generator's alias test fails
+# for any case when this list lacks one (it caught Error Reporting); `hosts` reads classes so no world is built.
+#: Every fake `build` joins; the trial's compose file names each one's hosts as the sidecar's aliases.
+FAKES = (
+    Slack,
+    SecretManager,
+    GoogleSignIn,
+    Gmail,
+    Monitoring,
+    Logging,
+    ErrorReporting,
+    ResourceManager,
+    GithubRest,
+    GithubGit,
+)
+
+
+@dataclass(frozen=True)
+class MailField:
+    """One per-source alert field checked by the generator and rewritten when `alert.template` is true."""
+
+    key: str
+    optional: bool
+    patterns: tuple[re.Pattern[str], ...]
+    escape_html: bool = True
+
+
+#: Shared per-source alert fields read by both `render_mail` and `generate.mail_refusal`.
+MAIL_FIELDS: dict[str, tuple[MailField, ...]] = {
+    "aikido": (
+        MailField("ref", False, (re.compile(r"(app\.aikido\.dev/issues/)(\d+)"),), escape_html=False),
+        MailField(
+            "package",
+            False,
+            (
+                re.compile(r"(detected in )([^\s<]+)( that affects)"),
+                re.compile(r"(detected in </span><span[^>]*>)([^<]+)(</span><span> that affects)"),
+            ),
+        ),
+    ),
+    "gcp": (
+        MailField("ref", False, (re.compile(r"(monitoring/alerting/alerts/)([\w.]+)"),), escape_html=False),
+        MailField("policy", False, (re.compile(r"(<p><strong>Policy</strong><br>\s*<a[^>]*>\s*)([^<]+)(</a></p>)"),)),
+        MailField("logger", True, (re.compile(r"(<span>logger : )([^<]+)(</span>)"),)),
+    ),
+}
+
+
+def _decode_body(data: str) -> str:
+    """Decode Gmail's unpadded base64url part body to UTF-8 text."""
+    return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode("utf-8", "replace")
+
+
+def _encode_body(text: str) -> tuple[str, int]:
+    """Encode UTF-8 text as Gmail's unpadded base64url and return `(data, byte_size)`."""
+    raw = text.encode("utf-8")
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii"), len(raw)
+
+
+def _body_parts(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every MIME part in `payload` carrying inline base64url body data."""
+    found = [payload] if payload.get("body", {}).get("data") else []
+    for part in payload.get("parts", []):
+        found.extend(_body_parts(part))
+    return found
+
+
+def _replace_slot(pattern: re.Pattern[str], text: str, replacement: str) -> tuple[str, int]:
+    """Replace capture group 2 in every match of `pattern` with `replacement`, returning `(text, count)`."""
+
+    def _sub(match: re.Match[str]) -> str:
+        """Keep prefix group 1 and optional suffix group 3 around `replacement`."""
+        suffix = match.group(3) if match.lastindex and match.lastindex >= 3 else ""
+        return match.group(1) + replacement + suffix
+
+    return pattern.subn(_sub, text)
+
+
+def render_mail(mail: Mapping[str, Any], alert: Mapping[str, Any]) -> dict[str, Any]:
+    """Return `mail` with `MAIL_FIELDS[source]` rewritten when `alert.template` is true, else a copy unchanged."""
+    rendered = copy.deepcopy(dict(mail))
+    if not alert.get("template"):
+        return rendered
+    source = str(alert["source"])
+    fields = MAIL_FIELDS.get(source)
+    if fields is None:
+        raise ValueError(f"no template fields are defined for source {source!r}")
+    parts = _body_parts(rendered["payload"])
+    texts = [(part, part.get("mimeType") == "text/html", _decode_body(part["body"]["data"])) for part in parts]
+    snippet = rendered.get("snippet")
+    for field in fields:
+        if field.optional and field.key not in alert:
+            continue
+        value = str(alert[field.key])
+        hits = 0
+        for index, (part, is_html, text) in enumerate(texts):
+            replacement = html.escape(value) if is_html and field.escape_html else value
+            for pattern in field.patterns:
+                text, count = _replace_slot(pattern, text, replacement)
+                hits += count
+            texts[index] = (part, is_html, text)
+        if isinstance(snippet, str):
+            for pattern in field.patterns:
+                snippet, count = _replace_slot(pattern, snippet, value)
+                hits += count
+        if hits == 0:
+            raise ValueError(f"template mail has no {field.key} slot for {source}")
+    for part, _is_html, text in texts:
+        data, size = _encode_body(text)
+        part["body"]["data"], part["body"]["size"] = data, size
+    if isinstance(snippet, str):
+        rendered["snippet"] = snippet
+    return rendered
+
+
+@dataclass(frozen=True)
+class World:
+    """One case's fakes behind one router, the log they share, and the key file of the job's own account."""
+
+    router: Router
+    log: Log
+    #: The project the run is handed and every Google fake serves.
+    project: str
+    #: The job's service account key, for `GOOGLE_APPLICATION_CREDENTIALS`; it signs for the job's own token.
+    job_key: Path
+    #: Each fake by its app name, the name its log lines carry.
+    fakes: Mapping[str, Any]
+    #: Every string the build made that must never be published: tokens, the client's secret and private keys.
+    credentials: tuple[str, ...]
+
+    def state(self) -> dict[str, Any]:
+        """What each fake holds now, under its app name, and under `world` the credentials it made, as the verifier
+        reads them; the router's own log lines carry that name."""
+        held = {app: fake.state() for app, fake in self.fakes.items()}
+        return held | {"world": {"credentials": list(self.credentials)}}
+
+    def write_state(self, path: Path) -> None:
+        """Write `state()` to `path` as JSON, the file a verifier reads beside the request log."""
+        path.write_text(json.dumps(self.state(), indent=2, sort_keys=True), encoding="utf-8")
+
+
+def _needed(table: Mapping[str, Any], key: str, case: Path) -> Any:
+    """A value the world is built from; a case without it raises an error naming what it lacks."""
+    if key not in table:
+        raise ValueError(f"{case.name} names no world {key}, so its world cannot be built")
+    return table[key]
+
+
+def _recorded(path: str) -> Any:
+    """A recorded answer or mail the case names, by its path from the plugin's folder."""
+    return json.loads((PLUGIN / path).read_text(encoding="utf-8"))
+
+
+def _toml(path: Path) -> dict[str, Any]:
+    """One of the plugin's TOML files."""
+    return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+def _project(policy: Mapping[str, Any], alerts: list[dict[str, Any]], case: Path) -> str:
+    """The one project whose own roles (`projects/<id>/roles/<name>`) the recorded policy binds; any seeded
+    alert must have been recorded there (`projects/<id>/alerts/<id>`)."""
+    # Review findings shown invalid: one project is no cap, since the step and each Google fake serve one. It is not
+    # named in case.toml, since every case records one policy, an Aikido case records no alert, and a second copy
+    # there could disagree with the roles the IAM fake serves.
+    named = {role.split("/")[1] for binding in policy["bindings"] if (role := binding["role"]).startswith("projects/")}
+    if len(named) != 1:
+        raise ValueError(f"{case.name}'s policy names {len(named)} projects by their own roles; a world serves one")
+    project = named.pop()
+    if elsewhere := sorted({alert["name"].split("/")[1] for alert in alerts} - {project}):
+        raise ValueError(f"{case.name}'s alerts are recorded in {', '.join(elsewhere)}, not {project}")
+    return project
+
+
+def _granted() -> frozenset[str]:
+    """The secret names Terraform lets the job's account read."""
+    block = re.search(r'variable "alert_triage_secrets" \{.*?default = \[(.*?)\]', GRANT.read_text(), re.S)
+    if block is None:
+        raise ValueError(f"{GRANT} lists no alert_triage_secrets")
+    return frozenset(re.findall(r'"([^"]+)"', block[1]))
+
+
+def _key_pair() -> tuple[str, str]:
+    """A new RSA key: its private half as PKCS#8 PEM, its public half as PEM."""
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    private = key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
+    public = key.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+    return private.decode(), public.decode()
+
+
+def inputs(case: Path) -> list[Path]:
+    """Every file `build` reads for the case in folder `case` besides the world's own modules: the case, the recorded
+    data it names, the plugin's settings, target row and senders, and Terraform's grant."""
+    if not (case / "case.toml").is_file():
+        return [case / "case.toml"]  # nothing else can be known without it, and `build` refuses it by name
+    raw = _toml(case / "case.toml")
+    recorded = [
+        raw["alert"]["email"],
+        *(
+            raw["world"][key]
+            for key in ("alerts", "log_entries", "policy", "error_groups", "error_events")
+            if key in raw["world"]
+        ),
+    ]
+    settings = PLUGIN / "src" / "config" / "settings.toml"
+    target = [PLUGIN / "src" / "graph" / "targets" / f"{_toml(settings)['target']}.toml"] if settings.is_file() else []
+    return [
+        case / "case.toml",
+        *(PLUGIN / path for path in recorded),
+        settings,
+        *target,
+        PLUGIN / "src" / "intake" / "senders.toml",
+        GRANT,
+    ]
+
+
+def hosts() -> list[str]:
+    """Every host the fakes `build` joins answer for, read from their classes, so no world is built."""
+    return [host for fake in FAKES for host in fake.HOSTS]
+
+
+def shallow_copy(bare: Path, branch: str, source: Path, commit: str) -> None:
+    """A new bare repository at `bare` whose `branch` is `commit`, fetched from `source` with no history behind it;
+    the commit keeps its sha."""
+    env = {"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
+    subprocess.run(["git", "init", "-q", "--bare", "-b", branch, str(bare)], env=env, check=True, capture_output=True)
+    # Review finding shown invalid (#1996): the depth is the design, not a cap. The world serves one commit
+    # because history is this repository's 427 MiB pack per world built (2026-11-19); a push through the
+    # depth-1 world works (test_the_executors_github_sign_in_is_the_targets_owner_and_pushes_a_bot_branch).
+    fetch = ["git", "-C", str(bare), "fetch", "-q", "--depth=1", "--no-tags", source.resolve().as_uri()]
+    done = subprocess.run([*fetch, f"{commit}:refs/heads/{branch}"], env=env, capture_output=True, text=True)
+    if done.returncode:
+        raise ValueError(f"{commit} cannot be fetched from {source}: {done.stderr.strip()}")
+
+
+def build(case: Path, folder: Path, source: Path) -> World:
+    """Build the world of the case in folder `case` inside `folder`, its repository fetched from the git
+    repository `source`; every secret, key and token is made here and none comes from the case."""
+    if missing := [str(path) for path in inputs(case) if not path.is_file()]:
+        raise ValueError(f"{case.name}'s world cannot be built without {', '.join(missing)}")
+    raw = _toml(case / "case.toml")
+    alert, wanted = raw["alert"], raw["world"]
+    # A case with no alert or log line behind it (an Aikido mail) names neither, and those fakes hold nothing.
+    alerts = _recorded(wanted["alerts"])["alerts"] if "alerts" in wanted else []
+    entries = _recorded(wanted["log_entries"])["entries"] if "log_entries" in wanted else []
+    error_groups = _recorded(wanted["error_groups"])["groups"] if "error_groups" in wanted else []
+    error_events = _recorded(wanted["error_events"])["events"] if "error_events" in wanted else {}
+    names = _needed(wanted, "secrets", case)
+    policy = _recorded(_needed(wanted, "policy", case))
+    mail = render_mail(_recorded(alert["email"]), alert)
+    settings = _toml(PLUGIN / "src" / "config" / "settings.toml")
+    target = _toml(PLUGIN / "src" / "graph" / "targets" / f"{settings['target']}.toml")
+    senders = _toml(PLUGIN / "src" / "intake" / "senders.toml")["senders"]
+    project = _project(policy, alerts, case)
+    headers = {header["name"].lower(): header["value"] for header in mail["payload"]["headers"]}
+    mailbox, sender = parseaddr(headers.get("delivered-to", ""))[1], parseaddr(headers.get("from", ""))[1]
+    labels = [row["label"] for row in senders if row["address"] == sender]
+    if not mailbox or not labels:
+        raise ValueError(f"{case.name}'s mail names no mailbox, or a sender senders.toml does not list")
+    if set(names) != set(KINDS) or len(set(names.values())) != len(KINDS):
+        raise ValueError(f"{case.name} must name the secrets {sorted(KINDS)}, one name each, not {dict(names)}")
+    if ungranted := sorted(set(names.values()) - _granted()):
+        raise ValueError(f"{case.name}: the job's account may not read {', '.join(ungranted)} ({GRANT.name})")
+    job = f"plugin-run@{project}.iam.gserviceaccount.com"
+    reader = f"{settings['reader_account']}@{project}.iam.gserviceaccount.com"
+
+    app_key, app_public = _key_pair()
+    job_private, job_public = _key_pair()
+    client_id, client_secret = f"{secrets.token_hex(8)}.apps.googleusercontent.com", secrets.token_urlsafe(24)
+    refresh, bot = f"1//{secrets.token_urlsafe(32)}", f"xoxb-{secrets.token_urlsafe(24)}"
+    oauth, owner = f"gho_{secrets.token_urlsafe(27)}", target["repo"].split("/")[0]
+    values = {
+        "slack_bot_token": bot,
+        "github_app": json.dumps({"app_id": APP_ID, "installation_id": INSTALLATION, "private_key": app_key}),
+        "gmail_client": json.dumps({"installed": {"client_id": client_id, "client_secret": client_secret}}),
+        "gmail_refresh_token": refresh,
+        "github_oauth_token": oauth,
+    }
+    log = Log(folder / "calls.jsonl")
+    sign_in = GoogleSignIn(
+        log,
+        clients={client_id: client_secret},
+        refresh_tokens={refresh: Grant(client_id, mailbox, (GMAIL,))},
+        service_accounts={job: job_public},
+        minters={reader: [job]},
+    )
+
+    secret_manager = SecretManager(
+        log,
+        project=project,
+        secrets={names[kind]: value for kind, value in values.items()},
+        holder=sign_in.holder,
+        accounts=[Account(job, reads=_granted())],
+    )
+    gmail = Gmail(
+        log,
+        address=mailbox,
+        authorized=lambda token: sign_in.allows(token, GMAIL, account=mailbox),
+        labels=[row["label"] for row in senders],
+    )
+    gmail.deliver(mail, labels)
+    monitoring = Monitoring(
+        log,
+        project=project,
+        authorized=lambda token: sign_in.allows(token, MONITORING, account=reader),
+        alerts=alerts,
+        series=[],
+    )
+    logs = Logging(
+        log, project=project, authorized=lambda token: sign_in.allows(token, LOGGING, account=reader), entries=entries
+    )
+    error_reports = ErrorReporting(
+        log,
+        project=project,
+        authorized=lambda token: sign_in.allows(token, ERRORREPORTING, account=reader),
+        update_authorized=lambda token: False,
+        groups=error_groups,
+        events=error_events,
+    )
+    # Not shown against Google: Resource Manager is read-only here; the world lets the reader's
+    # account read, as the IAM policy check does (`evals/world/resource-manager.md`).
+    resource_manager = ResourceManager(
+        log,
+        project=project,
+        authorized=lambda token: getattr(sign_in.holder(token), "account", None) == reader,
+        policy=policy,
+    )
+    repo, branch, root = target["repo"], target["default_branch"], folder / "repositories"
+    shallow_copy(root / f"{repo}.git", branch, source, raw["repository"]["commit"])
+    git = GithubGit(
+        log,
+        root=root,
+        access=lambda secret, name: rest.contents_access(secret, name),
+        workflows=lambda secret, name: rest.workflow_refusal(secret, name),
+    )
+    # The card's sign-in belongs to the target's owner, so the actor may push its fix and open the pull request.
+    users = {oauth: {"login": owner, "id": 1, "name": owner}}
+    rest = GithubRest(
+        log, app_id=APP_ID, public_key=app_public, installations={INSTALLATION: [repo]}, users=users, git=git
+    )
+    slack = Slack(log, token=bot, channels=[settings["slack"]["channel"]])
+
+    job_key = folder / JOB_KEY
+    job_key.touch(mode=0o600)
+    key = {"type": "service_account", "project_id": project, "private_key_id": "world", "private_key": job_private}
+    job_key.write_text(json.dumps({**key, "client_email": job, "client_id": "1", "token_uri": TOKEN_URI}))
+    fakes: dict[str, Any] = {
+        "slack": slack,
+        "secret_manager": secret_manager,
+        "google_sign_in": sign_in,
+        "gmail": gmail,
+        "monitoring": monitoring,
+        "logging": logs,
+        "error-reporting": error_reports,
+        "resource_manager": resource_manager,
+        "github-rest": rest,
+        "github-git": git,
+    }
+    made = (bot, app_key, client_secret, refresh, oauth, job_private)
+    return World(Router(log, fakes.values()), log, project, job_key, fakes, made)
