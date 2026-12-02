@@ -47,9 +47,9 @@ const REFERENCE_FAILURE_MARKS: readonly string[] = [
 export const REFERENCE_FAILURE_MEANING =
   "The task's own reference solution fails this check in this environment, so the grader cannot score any attempt: this is a task defect, not the agent's result. Fix the task's tests or environment, then grade the attempt again.";
 
-/** A grader's refusal line, after the server's step and exception wrappers. */
+/** A grader's refusal line, after the server's exception-type wrapper. */
 const GRADER_MARKER =
-  /^(?:step .+: )?(?:[A-Z][\w.]*(?:Error|Exception): )?(?:\[[^\]\n]+\]\s+)?(?:NOT SCORED|HARD FAIL)\b/i;
+  /^(?:[A-Z][\w.]*(?:Error|Exception): )?(?:\[[^\]\n]+\]\s+)?(?:NOT SCORED|HARD FAIL)\b/i;
 /** Quoted spans, dropped before the reference phrase is read on that line. */
 const QUOTED_SPAN =
   /(?<!\w)'[^'\n]*'(?!\w)|"[^"\n]*"|‘[^’\n]*’|“[^”\n]*”|`[^`\n]*`/g;

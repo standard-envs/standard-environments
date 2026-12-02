@@ -155,7 +155,14 @@ it("names a reference failure only when a grading phase's line does", () => {
         "verifier",
         "verifier_not_scored",
       ),
-    ).toBe(REFERENCE_FAILURE_MEANING);
+    ).toBeNull();
+    expect(
+      referenceFailureMeaning(
+        "step tests:unit: RuntimeError: parser output: HARD FAIL: the reference solution failed",
+        "verifier",
+        "verifier_not_scored",
+      ),
+    ).toBeNull();
     expect(
       referenceFailureMeaning(
         "step tests:unit: RuntimeError: the reference failed previously, but this failure is caused by the agent",
