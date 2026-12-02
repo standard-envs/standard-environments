@@ -36,8 +36,16 @@ LITERAL = re.compile(r'"\$\{path\.module\}/([^"$%\\]+)"')
 ARGUMENT_END = re.compile(r"\s*[,)]")
 #: A heredoc's opening `<<MARKER` or `<<-MARKER`, its template body starting next line.
 HEREDOC = re.compile(r"<<-?([A-Za-z_][\w-]*)\n")
-#: A JSON string token, key or value: an expression object's keys are templates too.
-JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
+#: A JSON string, with the `:` after it when it is a key, or a bracket or brace that
+#: opens or closes a value.
+JSON_TOKEN = re.compile(r'("(?:[^"\\]|\\.)*")(\s*:)?|[\[\]{}]')
+#: Where Terraform's JSON syntax takes a value literally. Each row lists keys from the
+#: file's top; "*" matches any name, and a list between two keys is skipped.
+LITERAL_JSON = (
+    ("variable", "*", "default"),
+    ("variable", "*", "description"),
+    ("output", "*", "description"),
+)
 #: A fileset's literal pattern after its path. A `[class]` or `{a,b}` set is left out,
 #: as Python's glob reads it differently, so the link check walks the whole folder.
 PATTERN = re.compile(r'\s*,\s*"(?!/)([^"$%\\\[\]{}]+)"\s*\)')
@@ -53,7 +61,9 @@ TEST_FILES = (
 def _tf_dirs(repo: Path) -> set[str]:
     """Every directory under infra/ with .tf files, roots and modules alike."""
     return {
-        tf.parent.relative_to(repo).as_posix() for tf in (repo / "infra").rglob("*.tf")
+        tf.parent.relative_to(repo).as_posix()
+        for tf in (repo / "infra").rglob("*.tf")
+        if tf.is_file()
     }
 
 
@@ -120,7 +130,9 @@ def _read_calls(
     files: its `file:line`, the repo path read or None, and a fileset's pattern."""
     base = folder.relative_to(repo).as_posix()
     kinds = ("*.tf", "*.tf.json", *(TEST_FILES if tests else ()))
-    for tf in sorted(path for kind in kinds for path in folder.glob(kind)):
+    for tf in sorted(
+        path for kind in kinds for path in folder.glob(kind) if path.is_file()
+    ):
         text = tf.read_text()
         for start, source, template in _evaluated(tf, text):
             code = _code(source, template)
@@ -144,18 +156,43 @@ def _read_calls(
                     yield from _template_reads(repo, read)
 
 
+def _literal(keys: list[str | None]) -> bool:
+    """Whether LITERAL_JSON names the JSON value under *keys*, None marking a list."""
+    named = [key for key in keys if key is not None]
+    return any(
+        len(named) >= len(row)
+        and all(part in ("*", key) for part, key in zip(row, named, strict=False))
+        for row in LITERAL_JSON
+    )
+
+
 def _evaluated(path: Path, text: str) -> Iterator[tuple[int, str, bool]]:
     """*path*'s evaluated text as (offset, source, is a template): a native file whole,
-    or each JSON string decoded, keys too, since an escaped quote would hide a call."""
+    or each JSON string, key or value, decoded, unless it is in a LITERAL_JSON value."""
     if path.suffix != ".json":
         yield 0, text, False
         return
-    for token in JSON_STRING.finditer(text):
+    # Each open object's current key ("" before its first) or None for an open list.
+    keys: list[str | None] = []
+    for token in JSON_TOKEN.finditer(text):
+        string, is_key = token[1], token[2]
+        if string is None:
+            if token[0] in "[{":
+                keys.append("" if token[0] == "{" else None)
+            elif keys:
+                keys.pop()
+            continue
         # A string JSON cannot decode is skipped: Terraform refuses the file anyway.
         try:
-            yield token.start(), json.loads(token[0]), True
+            source = json.loads(string)
         except ValueError:
             continue
+        within = keys
+        if is_key and keys and keys[-1] is not None:
+            keys[-1] = source
+            within = keys[:-1]
+        if not _literal(within):
+            yield token.start(), source, True
 
 
 def _through_link(repo: Path, read: str, pattern: str | None = None) -> bool:
@@ -271,7 +308,11 @@ def tested(repo: Path = REPO_ROOT) -> list[str]:
     return [
         entry["path"]
         for entry in roots
-        if any(next((repo / entry["path"]).glob(kind), None) for kind in TEST_FILES)
+        if any(
+            path.is_file()
+            for kind in TEST_FILES
+            for path in (repo / entry["path"]).glob(kind)
+        )
     ]
 
 

@@ -124,6 +124,36 @@ def test_a_root_with_a_test_file_beside_its_tf_files_is_tested(tmp_path: Path) -
 
 
 @pytest.mark.parametrize(
+    "kind",
+    ["x.tftest.hcl", "x.tftest.json", "tests/x.tftest.hcl", "tests/x.tftest.json"],
+)
+def test_each_kind_of_test_file_makes_a_root_tested_and_a_folder_so_named_does_not(
+    tmp_path: Path, kind: str
+) -> None:
+    """A test file of each kind `terraform test` reads makes a root tested. A folder of
+    that name holds no test, and `terraform test` passes a root holding only one."""
+    repo = _repo(tmp_path, **{f"infra/app/{kind}": ""})
+    (repo / "infra/app/bootstrap" / kind).mkdir(parents=True)
+
+    assert _roots().tested(repo) == ["infra/app"]
+
+
+def test_a_folder_named_like_a_terraform_file_is_not_one(tmp_path: Path) -> None:
+    """Terraform reads only files, so a folder named `x.tf` or `x.tf.json` neither makes
+    its parent a Terraform folder nor is read as a Terraform file."""
+    repo = _repo(
+        tmp_path,
+        **{
+            "infra/app/tests/app.tftest.hcl": "",
+            "infra/app/conf.tf.json/a.txt": "",
+            "infra/docs/notes.tf/b.txt": "",
+        },
+    )
+
+    assert (_roots().problems(repo), _roots().reads(repo)) == ([], [])
+
+
+@pytest.mark.parametrize(
     ("files", "code", "out"),
     [({"infra/app/tests/app.tftest.hcl": ""}, 0, "infra/app\n"), ({}, 1, "")],
     ids=["a-root", "none"],
@@ -249,6 +279,26 @@ def test_prose_that_names_a_file_function_is_not_a_read(
     assert _roots().problems(_repo(tmp_path, **{"infra/app/notes.tf": text})) == []
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"variable": {"p": {"default": '${file("a.txt")}'}}},
+        {"variable": {"p": {"default": {'${file("a.txt")}': ['${file("b.txt")}']}}}},
+        {"variable": [{"p": {"description": '${file("a.txt")}'}}]},
+        {"output": {"o": {"value": 1, "description": '${file("a.txt")}'}}},
+    ],
+    ids=["default", "nested-default", "description-in-a-list", "output-description"],
+)
+def test_a_value_terraform_json_takes_literally_is_not_a_read(
+    tmp_path: Path, body: dict[str, Any]
+) -> None:
+    """Terraform's JSON syntax takes a variable's default and description and an
+    output's description literally, so a call written in one is not a read."""
+    files = {"infra/app/notes.tf.json": json.dumps(body)}
+
+    assert _roots().problems(_repo(tmp_path, **files)) == []
+
+
 def test_a_tree_without_the_registry_reads_nothing(tmp_path: Path) -> None:
     """An older pushed tree has no registry, so the selection finds no reads in it."""
     assert _roots().reads(tmp_path) == []
@@ -320,6 +370,21 @@ UNFOLLOWED = (
             '{"locals": {"m": {"${file(var.p)}": 1}}}\n',
             UNFOLLOWED.format("infra/app/main.tf.json:1"),
         ),
+        (
+            "infra/app/main.tf.json",
+            '{"variable": {"p": {"validation": {"error_message": "${file(var.p)}"}}}}',
+            UNFOLLOWED.format("infra/app/main.tf.json:1"),
+        ),
+        (
+            "infra/app/main.tf.json",
+            '{"output": {"o": {"value": "${file(var.p)}", "description": "x"}}}\n',
+            UNFOLLOWED.format("infra/app/main.tf.json:1"),
+        ),
+        (
+            "infra/app/main.tf.json",
+            '{"locals": {"description": "${file(var.p)}"}}\n',
+            UNFOLLOWED.format("infra/app/main.tf.json:1"),
+        ),
     ],
     ids=[
         "variable",
@@ -333,6 +398,9 @@ UNFOLLOWED = (
         "root-test-json",
         "suffix",
         "json-key",
+        "json-validation",
+        "json-output-value",
+        "json-local-named-description",
     ],
 )
 def test_a_read_the_selection_cannot_follow_is_refused(
