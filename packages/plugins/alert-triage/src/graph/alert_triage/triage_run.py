@@ -48,8 +48,15 @@ from .web import WebClient
 
 #: The folder the runner loads this graph from: policy, skills and target rows sit beside the library.
 AGENT_DIR = Path(__file__).resolve().parents[1]
+
+
+def kit_dir(agent_dir: Path, env: Mapping[str, str]) -> Path:
+    """The pinned kit's folder: `GE_KIT_DIR` when set, else the role's skills folder two levels above the graph."""
+    return Path(env["GE_KIT_DIR"]) if env.get("GE_KIT_DIR") else agent_dir.parents[1]
+
+
 #: The role's skills folder: this plugin's skill and the pinned kit `install_session_kit` copied beside it.
-KIT = AGENT_DIR.parents[1]
+KIT = kit_dir(AGENT_DIR, os.environ)
 #: The round clock the executor and the fixer both run.
 CODEX_WATCHER = AGENT_DIR / "scripts" / "codex_review_watch.sh"
 #: Where the fixer's worktree and its push log live in HOME, outside the report folder.

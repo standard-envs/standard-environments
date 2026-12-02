@@ -1,0 +1,37 @@
+"""A LangGraph plugin's graph folder, staged for Harbor's LangGraph agent with the
+packages its graph imports."""
+
+from __future__ import annotations
+
+import re
+import shutil
+from importlib.metadata import requires
+from importlib.resources import files
+from pathlib import Path
+from typing import Any
+
+#: The ge_core files a graph reads; the venv Harbor builds holds no `ge_core`.
+GE_CORE_FILES = ("__init__.py", "linear_shapes.py", "sensitive-key-policy.json")
+#: The extra whose pins are what a LangGraph plugin's graph imports.
+RUNNER_EXTRA = "langgraph-runner"
+
+
+def runner_pins() -> list[str]:
+    """The pins of ge-core's `langgraph-runner` extra, read from its own metadata."""
+    marker = re.compile(rf"\s*;\s*extra\s*==\s*['\"]{RUNNER_EXTRA}['\"]\s*$")
+    return [
+        marker.sub("", pin) for pin in requires("ge-core") or () if marker.search(pin)
+    ]
+
+
+def stage_project(graph_dir: Path, dest: Path) -> dict[str, Any]:
+    """Copy the graph and its ge_core files to `dest`; the result is the Harbor
+    LangGraph agent's `project_path` and `dependency_overrides` kwargs."""
+    shutil.rmtree(dest, ignore_errors=True)
+    shutil.copytree(graph_dir, dest)
+    (dest / "ge_core").mkdir()
+    for name in GE_CORE_FILES:
+        (dest / "ge_core" / name).write_bytes(
+            files("ge_core").joinpath(name).read_bytes()
+        )
+    return {"project_path": str(dest), "dependency_overrides": runner_pins()}

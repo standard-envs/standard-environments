@@ -231,6 +231,15 @@ def test_the_fixers_instructions_name_the_kit_and_the_codex_clock(run_for):
     assert str(triage_run.KIT) in prompt and triage_run.CODEX_WATCHER.is_file()
 
 
+def test_the_kit_is_beside_the_skill_unless_the_environment_names_it():
+    """Production's skills folder is two levels above the graph; under Harbor, which has none,
+    `GE_KIT_DIR` names the kit's folder."""
+    harbor_project = Path("/installed-agent/langgraph-project")
+    assert triage_run.kit_dir(GRAPH, {}) == GRAPH.parents[1]
+    assert triage_run.kit_dir(harbor_project, {"GE_KIT_DIR": "/opt/kit"}) == Path("/opt/kit")
+    assert triage_run.kit_dir(harbor_project, {"GE_KIT_DIR": ""}) == harbor_project.parents[1]
+
+
 def test_a_fixer_that_stopped_without_publishing_still_has_its_change_published(run_for):
     """The fixer said nothing and called no tool; code publishes what it left, so the run still answers."""
     run = run_for(DECISION)
