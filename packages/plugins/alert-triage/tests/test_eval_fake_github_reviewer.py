@@ -32,6 +32,9 @@ CARDS = {
 OWNER = "gho_eval" + "1" * 28
 FIRST, SECOND = "1" * 40, "2" * 40
 START = 1_800_000_000.0
+#: The agent's recorded `gh pr view --json comments` query, and its comment fields from `nodes` to `totalCount`.
+COMMENTS_READ = json.loads((DATA / "gh" / "view-comments.json").read_text(encoding="utf-8"))["query"]
+COMMENT_FIELDS = COMMENTS_READ[COMMENTS_READ.index("{nodes {") : COMMENTS_READ.index(",id,number}")]
 
 
 def seconds(clock: str) -> float:
@@ -155,6 +158,22 @@ def test_the_verifier_reads_codex_s_recorded_cards(name: str, head: str, status:
     assert finish.babysat_reviews_on_head(SimpleNamespace(pull=pull)).status == status
 
 
+def test_what_a_show_returns_puts_the_card_back_as_it_was() -> None:
+    """Taking back a `show` drops a card it posted, and gives a card it rewrote its earlier body, time and edit mark;
+    the card then moves on the next read as before."""
+    table = Table()
+    table.pulls[(REPO, 7)]["tip"] = FIRST
+    table.reviewer.begin()
+    table.reviewer.show((REPO, 7))()
+    assert table.pulls[(REPO, 7)]["comments"] == []
+
+    running = dict(table.at(0))
+    table.now = START + 95
+    table.reviewer.show((REPO, 7))()
+    assert table.card() == running
+    assert table.at(95)["body"] == expected(FIRST, "PR opened", (True, 30), (True, 60))
+
+
 class Served:
     """The git server's reads for one repository whose branches the test moves, as a push does."""
 
@@ -264,6 +283,62 @@ def test_a_conversation_read_the_fake_refuses_moves_no_card(tmp_path: Path) -> N
     assert recorded.count(",id,number}") == 1
     refused = send(rest, "view-comments", query=recorded.replace(",id,number}", ",id,number,notHeld}"))
     assert refused["errors"][0]["type"] == "undefinedField"
+    assert left_on(rest, 7) == "missed"
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        pytest.param(COMMENTS_READ.replace(COMMENT_FIELDS, "{totalCount}"), id="count-only"),
+        pytest.param(COMMENTS_READ.replace(",body,", ","), id="no-body"),
+    ],
+)
+def test_a_comments_read_whose_answer_carries_no_body_leaves_the_card_as_last_shown(tmp_path: Path, query: str) -> None:
+    """Two minutes after the agent's comments read, a read of the comments' count, or of every comment field but
+    `body`, shows no card, so the card stays running and the verifier finds the reviews unfinished."""
+    clock, served = [START], Served()
+    rest = reviewing(tmp_path, clock, served)
+    served.heads["fix"] = FIRST
+    rest.open_pull(REPO, 7, head="fix", title="Fix", author="davidbzyk")
+    read_comments(rest)
+    clock[0] = START + 120
+    assert "body" not in query
+    assert "errors" not in send(rest, "view-comments", query=query)
+    assert left_on(rest, 7) == "missed"
+
+
+@pytest.mark.parametrize("fields", ["{nodes}", ""], ids=["nodes-whole", "comments-whole"])
+def test_a_comments_read_picking_a_level_whole_carries_the_bodies_and_moves_the_card(
+    tmp_path: Path, fields: str
+) -> None:
+    """A query picking `nodes`, or `comments`, with no fields under it is answered with each comment whole, `body`
+    included, so that answer shows the card and moves it."""
+    clock, served = [START], Served()
+    rest = reviewing(tmp_path, clock, served)
+    served.heads["fix"] = FIRST
+    rest.open_pull(REPO, 7, head="fix", title="Fix", author="davidbzyk")
+    read_comments(rest)
+    clock[0] = START + 120
+    answer = send(rest, "view-comments", query=COMMENTS_READ.replace(COMMENT_FIELDS, fields))
+    [card] = answer["data"]["repository"]["pullRequest"]["comments"]["nodes"]
+    assert finish.SUMMARY in card["body"]
+    assert left_on(rest, 7) == "met"
+
+
+def test_a_read_refused_once_the_card_is_posted_takes_the_card_back(tmp_path: Path) -> None:
+    """With no comment yet, a comments read naming a field the fake lacks under `nodes` passes the empty list and is
+    refused only once the card is in it; the refusal takes the card back, leaving none for the verifier."""
+    clock, served = [START], Served()
+    rest = reviewing(tmp_path, clock, served)
+    served.heads["fix"] = FIRST
+    rest.open_pull(REPO, 7, head="fix", title="Fix", author="davidbzyk")
+    assert "errors" not in send(rest, "view-head")
+    clock[0] = START + 120
+    assert COMMENTS_READ.count(",viewerDidAuthor}") == 1
+    query = COMMENTS_READ.replace(",viewerDidAuthor}", ",viewerDidAuthor,notHeld}")
+    assert send(rest, "view-comments", query=query)["errors"][0]["type"] == "undefinedField"
+    [pull] = [row for row in rest.state()["pulls"] if row["number"] == 7]
+    assert pull["comments"] == []
     assert left_on(rest, 7) == "missed"
 
 

@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read the eval section's Codex-card sentence against fake_github_rounds.py Reviewer.begin/show, fake_github_gh.py graphql (begin on each call, show after a cut that selected a pull request's comments), graphql_cut.cut's callable fields, and the three new round-4 tests in test_eval_fake_github_reviewer.py; other sections not re-read."
   details: "STA-301 round 4: Codex's card moves only in a gh GraphQL answer that shows that pull request's conversation; any other call, another pull request's read, a refused query and the verifier's state() leave it as the agent last saw it. Reviews start on the first gh call that finds the head."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-301-codex-stand-in"
+  at: "2026-12-02T23:56:53.903010Z"
+  kind: reread
+  status: pass
+  method: "Read the eval paragraph's Codex sentence against Gh.graphql, Gh._conversation, graphql_cut.selects/cut and Reviewer.show/_put_back on the round-5 change, and ran test_eval_fake_github_reviewer.py"
+  details: "The world's Codex card now moves only in an answer carrying the pull request's comment bodies, and a refused answer takes back the card it posted or rewrote (PR 3267 round 5)."

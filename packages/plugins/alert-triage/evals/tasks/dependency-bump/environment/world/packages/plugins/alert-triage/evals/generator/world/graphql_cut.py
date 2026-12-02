@@ -125,9 +125,16 @@ def _merged(old: Any, new: Any) -> Any:
     return new
 
 
+def selects(picks: list[Pick] | None, *path: str) -> bool:
+    """Whether an answer cut to `picks` holds the field at `path`: each name picked as a field, or a level whole."""
+    if picks is None or not path:
+        return True
+    return any(kind == "field" and name == path[0] and selects(inner, *path[1:]) for kind, name, inner in picks)
+
+
 def cut(data: Any, picks: list[Pick] | None, fragments: dict[str, tuple[str, list[Pick]]]) -> Any:
     """`data` with only the selected fields; a fragment applies where `__typename` is its type. A callable value
-    is called only when the query selects its field, as a pull request's conversation is."""
+    is called with the picks under its field, only when the query selects it, as a pull request's conversation is."""
     if isinstance(data, list):
         return [cut(item, picks, fragments) for item in data]
     if not isinstance(data, dict) or picks is None:
@@ -147,6 +154,6 @@ def cut(data: Any, picks: list[Pick] | None, fragments: dict[str, tuple[str, lis
             raise NoSuchField(name)
         else:
             value = data[name]
-            found = cut(value() if callable(value) else value, inner, fragments)
+            found = cut(value(inner) if callable(value) else value, inner, fragments)
             out[name] = _merged(out[name], found) if name in out else found
     return out

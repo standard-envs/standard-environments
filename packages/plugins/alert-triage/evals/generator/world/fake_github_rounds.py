@@ -354,18 +354,29 @@ class Reviewer:
             if row["state"] == "open" and not row["draft"] and head and (run is None or run[0] != head):
                 self._runs[key] = (head, self._clock(), "PR opened" if run is None else "New commits")
 
-    def show(self, key: tuple[str, int]) -> None:
-        """Bring one open pull request's card to the fake's clock, posting it on the first read that shows it: each
-        review ends `REVIEW_SECONDS` after it began, and the card is timed at that end, however late this runs."""
+    def show(self, key: tuple[str, int]) -> Callable[[], None]:
+        """Bring one open pull request's card to the fake's clock, posting it on the first read that shows it, and
+        return what takes that back; each review ends `REVIEW_SECONDS` after it began, and the card is timed then."""
         row, run = self._pulls[key], self._runs.get(key)
         if row["state"] != "open" or row["draft"] or run is None:
-            return
+            return lambda: None
         (head, start, trigger), now = run, self._clock()
         ends = {kind: start + wait for kind, wait in REVIEW_SECONDS.items()}
         reviews = {kind: (end <= now, end if end <= now else start) for kind, end in ends.items()}
         body, at = card(key[0], key[1], head, trigger, reviews), max(at for _, at in reviews.values())
-        comment = self._cards.get(key)
+        comment, was = self._cards.get(key), None
         if comment is None:
-            self._cards[key] = self._post(key, CODEX, body, at)
-        elif comment["body"] != body:
-            comment.update(body=body, at=at, edited=stamp(at))
+            comment = self._cards[key] = self._post(key, CODEX, body, at)
+        else:
+            was = dict(comment)
+            if comment["body"] != body:
+                comment.update(body=body, at=at, edited=stamp(at))
+        return lambda: self._put_back(key, comment, was)
+
+    def _put_back(self, key: tuple[str, int], comment: dict[str, Any], was: dict[str, Any] | None) -> None:
+        """Take back one `show`: drop the card it posted, or give the card it rewrote its earlier fields."""
+        if was is None:
+            self._pulls[key]["comments"].remove(self._cards.pop(key))
+        else:
+            comment.clear()
+            comment.update(was)
