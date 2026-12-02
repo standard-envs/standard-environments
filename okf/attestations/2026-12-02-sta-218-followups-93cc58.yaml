@@ -1,0 +1,19 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "pi/agent10-sta-218-followup"
+  at: "2026-12-02T09:10:19.301728Z"
+  kind: reread
+  status: pass
+  method: "Re-read the server_reads sentence at line 242 after adding users.role; the rest of the note was not re-read."
+  details: "STA-218 follow-up: the server_reads parenthetical now names users.role beside users.permissions."
+- note: "okf/architectures/campaigns.md"
+  by: "pi/agent10-sta-218-followup"
+  at: "2026-12-02T09:13:08.797969Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the zero-display-sync edit names users.role in its server_reads parenthetical, which this note does not describe; the note was not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "pi/agent10-sta-218-followup"
+  at: "2026-12-02T09:13:11.432424Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the zero-display-sync edit names users.role in its server_reads parenthetical, which this note does not describe; the note was not re-read."

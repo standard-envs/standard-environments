@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { apiUrl } from "@/data/test-support";
+import { PENDING_WRITE_MS } from "@/lib/pending-writes";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import type { ZeroGithubGrant, ZeroOrg } from "@/lib/zero-reads";
 import { IdentityProvider } from "@/lib/identity";
@@ -63,6 +64,17 @@ function grant(userId: string, installationId: number, accountLogin: string, ver
 }
 
 const ALICE = IDENTITY.userId;
+
+/** One org as the REST list and the organization mutations return it. */
+function wireOrg(members: string[], githubLogin: string | null = null) {
+  return {
+    name: "acme", display_name: "Acme", github_login: githubLogin, role: "owner",
+    members: members.map(/** One member of the wire org. */ (id) => ({
+      user_id: id, display_name: id === ALICE ? "Alice" : `${id[0].toUpperCase()}${id.slice(1)}`,
+      email: id === ALICE ? "me@example.test" : null, role: id === ALICE ? "owner" : "member", via_github: false,
+    })),
+  };
+}
 
 beforeEach(/** Start each case with no replica answers. */ () => {
   replica.named = [];
@@ -188,4 +200,76 @@ it("drops a GitHub member and a GitHub-only org at the grant's 30-day deadline",
   expect(screen.queryByRole("article", { name: "Org gamma" })).not.toBeInTheDocument();
   expect(screen.getByRole("article", { name: "Org acme" })).toBeInTheDocument();
   expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it("keeps the newer answer when two org changes resolve out of order", /** A late older response cannot replace a newer one. */ async () => {
+  replica.named = [{
+    name: "acme", displayName: "Acme", githubInstallationId: 7,
+    members: [{ org: "acme", userId: ALICE, role: "owner", user: { displayName: "Alice" } }],
+  }];
+  replica.grants = [grant(ALICE, 7, "acme-inc")];
+  let resolveAdd!: (value: Response) => void;
+  let resolveLink!: (value: Response) => void;
+  const fetchMock = vi.fn(/** Hold the add or link answer by its URL. */ (url: string) => url === apiUrl("/orgs/acme/members")
+    ? new Promise<Response>(/** Hold the add's answer. */ (resolve) => { resolveAdd = resolve; })
+    : new Promise<Response>(/** Hold the link's answer. */ (resolve) => { resolveLink = resolve; }));
+  vi.stubGlobal("fetch", fetchMock);
+  render(open());
+
+  const card = screen.getByRole("article", { name: "Org acme" });
+  fireEvent.change(within(card).getByLabelText("Add a member by email"), { target: { value: "dave@example.test" } });
+  fireEvent.click(within(card).getByRole("button", { name: "Add member" }));
+  await waitFor(/** The add request is in flight. */ () => expect(fetchMock).toHaveBeenCalledTimes(1));
+  fireEvent.change(within(card).getByLabelText("GitHub organization for acme"), { target: { value: "acme-inc" } });
+  await waitFor(/** The link request is in flight. */ () => expect(fetchMock).toHaveBeenCalledTimes(2));
+  expect(fetchMock.mock.calls.map(/** The two writes' URLs. */ ([url]) => url)).toEqual([
+    apiUrl("/orgs/acme/members"), apiUrl("/orgs/acme/github"),
+  ]);
+
+  await act(/** Resolve the newer link answer first. */ async () => { resolveLink(response(wireOrg([ALICE], "acme-inc"))); });
+  await act(/** Then the older add answer. */ async () => { resolveAdd(response(wireOrg([ALICE, "dave"]))); });
+
+  const linked = screen.getByRole("article", { name: "Org acme" });
+  expect(within(linked).getByText("linked to GitHub acme-inc")).toBeInTheDocument();
+  expect(within(linked).queryByText("Dave")).not.toBeInTheDocument();
+});
+
+it("keeps the replica rows while an expired write's REST refetch is in flight", /** A cached REST list is not newer than the replica. */ async () => {
+  const stale = response({ orgs: [wireOrg([ALICE])], github_organizations: [] });
+  const waiting = new Promise<Response>(/** Hold the list refetch open. */ () => {});
+  let reads = 0;
+  const fetchMock = vi.fn(/** Answer the write and the two list reads. */ (_url: string, init?: RequestInit) => {
+    if (init?.method === "POST") return Promise.resolve(/** The saved org answer. */ response(wireOrg([ALICE, "dave", "erin"])));
+    reads += 1;
+    return reads === 1 ? Promise.resolve(/** The first list read. */ stale) : /** The refetch held open. */ waiting;
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  replica.named = undefined;
+  replica.github = [];
+  replica.grants = [];
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const { rerender } = render(page(client));
+  expect(await screen.findByText("Alice")).toBeInTheDocument();
+
+  replica.named = [{
+    name: "acme", displayName: "Acme", githubInstallationId: null,
+    members: [
+      { org: "acme", userId: ALICE, role: "owner", user: { displayName: "Alice" } },
+      { org: "acme", userId: "dave", role: "member", user: { displayName: "Dave" } },
+    ],
+  }];
+  rerender(page(client));
+  expect(screen.getByText("Dave")).toBeInTheDocument();
+
+  vi.useFakeTimers();
+  const card = screen.getByRole("article", { name: "Org acme" });
+  fireEvent.change(within(card).getByLabelText("Add a member by email"), { target: { value: "erin@example.test" } });
+  fireEvent.click(within(card).getByRole("button", { name: "Add member" }));
+  await act(/** Let the write settle. */ async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(screen.getByText("Erin")).toBeInTheDocument();
+
+  await act(/** Pass the write's one shot. */ async () => { await vi.advanceTimersByTimeAsync(PENDING_WRITE_MS); });
+  expect(screen.getByText("Dave")).toBeInTheDocument();
+  expect(screen.queryByText("Erin")).not.toBeInTheDocument();
+  expect(reads).toBe(2);
 });
