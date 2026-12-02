@@ -4,8 +4,8 @@ import { test } from "node:test";
 
 const privacyPath = new URL("../src/pages/privacy.astro", import.meta.url);
 const terms = readFileSync(new URL("../src/pages/terms.astro", import.meta.url), "utf8");
-const siteFooter = readFileSync(new URL("../components/SiteFooter.astro", import.meta.url), "utf8");
-const css = readFileSync(new URL("../styles/landing.css", import.meta.url), "utf8");
+const siteFooter = readFileSync(new URL("../src/components/SiteFooter.astro", import.meta.url), "utf8");
+const css = readFileSync(new URL("../src/styles/landing.css", import.meta.url), "utf8");
 
 test("privacy policy route, contact facts, and navigation are documented", /** Checks the policy route, verified form handling, and button-styled links. */ () => {
   assert.ok(existsSync(privacyPath), "privacy page route is missing");
