@@ -1821,8 +1821,8 @@ async def _run_role(
                 for token in credential_material(current, signin=True)
                 if token not in cached_material
             )
-            if extra and len(cached_material) < 64:
-                cached_material = cached_material + extra[: 64 - len(cached_material)]
+            if extra:
+                cached_material = cached_material + extra
         return cached_material
 
     def _live_scrub(text: str) -> str:
