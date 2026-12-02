@@ -170,10 +170,17 @@ finally:
 PY
 }
 
-# Print the slot port currently targeted by nftables table ge_zero_redirect, if present.
+# Print the slot port targeted by nftables; exit 1 if nft list fails for any reason other than missing table.
 redirected_port() {
-  "$nft_bin" list table inet ge_zero_redirect 2>/dev/null \
-    | sed -n 's/.*tcp dport 4848 redirect to :\([0-9][0-9]*\).*/\1/p' | head -n 1
+  local out="" rc=0
+  out="$("$nft_bin" list table inet ge_zero_redirect 2>&1)" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    case "$out" in
+      *"No such file or directory"*) return 0 ;;
+      *) echo "ge-zero-release: nft list failed: $out" >&2; return 1 ;;
+    esac
+  fi
+  printf '%s\n' "$out" | sed -n 's/.*tcp dport 4848 redirect to :\([0-9][0-9]*\).*/\1/p' | head -n 1
 }
 
 # Restore nftables redirect back to active (or delete table for legacy) before standby teardown.
@@ -312,7 +319,7 @@ swap_to_standby() {
   local live_port="" standby_port="" running_standby=""
   verified_new_lineage=""
   standby_port="$(slot_port "$standby")"
-  live_port="$(redirected_port)"
+  live_port="$(redirected_port)" || return 1
   prev_lineage="$(cat "$config_dir/active-lineage" 2>/dev/null || true)"
   if [ "$live_port" = "$standby_port" ]; then
     running_standby="$(compose_with_images "$standby" "$new_image" "$keep_image" ps --status running --format '{{.Image}}|{{.Health}}' "zero-$standby" 2>/dev/null || true)"
@@ -333,8 +340,10 @@ swap_to_standby() {
         else
           echo "ge-zero-release: redirect rollback failed; keeping serving zero-$standby" >&2
         fi
+        rm -f "$data_dir/.stale-standby"
         return 1
       fi
+      rm -f "$data_dir/.stale-standby"
       return 0
     fi
     if [ "$active" = legacy ]; then
@@ -354,16 +363,21 @@ swap_to_standby() {
     [ ! -L "$data_dir/$standby" ] || return 1
     rm -rf "$data_dir/$standby"
   fi
-  rm -f "$config_dir/standby-cleanup-attempted"
   ensure_slot_dir "$data_dir/litestream" && ensure_slot_dir "$data_dir/$standby" || return 1
+  [ ! -L "$data_dir/.stale-standby" ] \
+    && printf '%s\n' "$standby" >"$data_dir/.stale-standby.new" \
+    && mv "$data_dir/.stale-standby.new" "$data_dir/.stale-standby" \
+    || { rm -f "$data_dir/.stale-standby.new"; return 1; }
   pre_lineages="$(list_lineages)"
   # Twice: on 2026-12-01 one exit, which Docker restarted, rolled back a good image.
   if ! wait_healthy "$standby" "$new_image" "$keep_image" && ! wait_healthy "$standby" "$new_image" "$keep_image"; then
     teardown_slot "$standby" "$new_image" "$keep_image" || true
+    rm -f "$data_dir/.stale-standby"
     return 1
   fi
   if ! apply_redirect "$standby_port"; then
     teardown_slot "$standby" "$new_image" "$keep_image" || true
+    rm -f "$data_dir/.stale-standby"
     return 1
   fi
   verified_new_lineage="$(resolve_new_lineage "$pre_lineages")"
@@ -373,9 +387,11 @@ swap_to_standby() {
     else
       echo "ge-zero-release: redirect rollback failed; keeping serving zero-$standby" >&2
     fi
+    rm -f "$data_dir/.stale-standby"
     verified_new_lineage=""
     return 1
   fi
+  rm -f "$data_dir/.stale-standby"
 }
 
 # Stop and delete the retired container and its slot working directory.
@@ -395,16 +411,18 @@ retire_active_slot() {
   fi
 }
 
-# Attempt one bounded teardown of an unredirected standby directory left by a pre-redirect crash.
+# Consume the pre-redirect crash marker before tearing down standby so cleanup never repeats across polls or crashes.
 cleanup_stale_standby() {
-  local standby="$1" current="$2"
-  [ ! -s "$config_dir/pending-retire" ] && [ ! -f "$config_dir/standby-cleanup-attempted" ] || return 0
-  [ -d "$data_dir/$standby" ] || [ -L "$data_dir/$standby" ] || return 0
-  if teardown_slot "$standby" "$current" "$current"; then
-    rm -f "$config_dir/standby-cleanup-attempted"
-  else
-    printf '%s\n' "$standby" >"$config_dir/standby-cleanup-attempted"
-    echo "ge-zero-release: stale standby $standby teardown failed; bounding to one attempt" >&2
+  local target_standby="$1" current="$2" recorded=""
+  [ ! -s "$config_dir/pending-retire" ] && [ -s "$data_dir/.stale-standby" ] && [ ! -L "$data_dir/.stale-standby" ] || return 0
+  recorded="$(cat "$data_dir/.stale-standby" 2>/dev/null || true)"
+  if ! rm -f "$data_dir/.stale-standby" 2>/dev/null || [ -e "$data_dir/.stale-standby" ]; then
+    echo "ge-zero-release: cannot remove .stale-standby marker in $data_dir; skipping teardown" >&2
+    return 0
+  fi
+  [ "$recorded" = "$target_standby" ] || return 0
+  if ! teardown_slot "$target_standby" "$current" "$current"; then
+    echo "ge-zero-release: stale standby $target_standby teardown failed; marker consumed" >&2
   fi
 }
 
@@ -412,7 +430,7 @@ cleanup_stale_standby() {
 reconcile_active_slot() {
   local active_slot="$1" standby="$2" current="$3" running="$4"
   local live_port="" active_port="" retire_entry="" target_slot="" old_slot="" old_image="" verified_new_lineage=""
-  live_port="$(redirected_port)"
+  live_port="$(redirected_port)" || return 0
   if [ "$active_slot" = legacy ]; then
     if [ "$live_port" = "$(slot_port green)" ]; then
       rollback_redirect legacy || return 0
@@ -424,8 +442,6 @@ reconcile_active_slot() {
         && mv "$config_dir/active-slot.new" "$config_dir/active-slot" \
         || { rm -f "$config_dir/active-slot.new"; return 0; }
       active_slot="blue"
-    elif [ -z "$live_port" ]; then
-      cleanup_stale_standby green "$current"
     fi
   else
     active_port="$(slot_port "$active_slot")"
@@ -434,10 +450,9 @@ reconcile_active_slot() {
       if [ -n "$live_port" ]; then
         teardown_slot "$standby" "$current" "$current" || true
       fi
-    else
-      cleanup_stale_standby "$standby" "$current"
     fi
   fi
+  cleanup_stale_standby "$standby" "$current"
   if [ -s "$config_dir/pending-retire" ]; then
     retire_entry="$(cat "$config_dir/pending-retire" 2>/dev/null || true)"
     IFS='|' read -r target_slot old_slot old_image verified_new_lineage <<<"$retire_entry"

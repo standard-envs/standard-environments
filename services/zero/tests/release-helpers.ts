@@ -117,7 +117,8 @@ case "$verb" in
     rm -f "$containers/$service.stopped"
     printf '%s\\n' "$image" >"$containers/$service"
     if [ "$image" = "$(cat "$TEST_STATE/exits-once" 2>/dev/null)" ]; then rm -f "$TEST_STATE/exits-once"; exit 1; fi
-    if [ -f "$TEST_STATE/next-lineage" ]; then mkdir -p "$GE_ZERO_DATA_DIR/litestream/$(cat "$TEST_STATE/next-lineage")"; fi ;;
+    if [ -f "$TEST_STATE/next-lineage" ]; then mkdir -p "$GE_ZERO_DATA_DIR/litestream/$(cat "$TEST_STATE/next-lineage")"; fi
+    if [ -f "$TEST_STATE/kill-after-up-$service" ]; then rm -f "$TEST_STATE/kill-after-up-$service"; kill -KILL "$PPID"; exit 1; fi ;;
 esac
 test -z "${dockerFailsOn ?? ''}" || { grep -q -- "$image" <<<"${dockerFailsOn ?? ''}" && [ "$verb" = up ] && exit 1; }
 exit 0
@@ -142,7 +143,9 @@ exec /bin/mv "$@"
 function writeNftStub(bin: string): void {
   writeFileSync(join(bin, 'nft'), `#!/usr/bin/env bash
 if [ "\${1:-}" = list ]; then
-  test -f "$TEST_STATE/nft-rule" || exit 1
+  test ! -f "$TEST_STATE/nft-fails" || { echo "nft failed" >&2; exit 1; }
+  test ! -f "$TEST_STATE/nft-list-fails" || { echo "nft list failed" >&2; exit 1; }
+  test -f "$TEST_STATE/nft-rule" || { echo "Error: No such file or directory" >&2; exit 1; }
   cat "$TEST_STATE/nft-rule"
   exit 0
 fi
@@ -288,6 +291,10 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     bootstrap: () => writeFileSync(join(config, 'zero.env'), 'ZERO_UPSTREAM_DB=postgres://zero\n', {mode: 0o600}),
     /** SIGKILL the release poller when docker reaches the named verb. */
     killAt: (verb: string) => writeFileSync(join(directory, 'kill-on'), verb),
+    /** SIGKILL the release poller immediately after compose up starts the named service. */
+    killAfterUp: (service: string) => writeFileSync(join(directory, `kill-after-up-${service}`), ''),
+    /** Fail nftables list probes without blocking rule writes. */
+    failNftList: () => writeFileSync(join(directory, 'nft-list-fails'), ''),
     /** Configure the nft stub to SIGKILL the poller immediately after updating rules. */
     killAtNft: () => writeFileSync(join(directory, 'kill-on-nft'), ''),
     /** Configure the docker stub to fail stop/rm on a specific service container. */
