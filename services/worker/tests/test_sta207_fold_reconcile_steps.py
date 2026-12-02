@@ -5,12 +5,16 @@ from __future__ import annotations
 import inspect
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from typing import NamedTuple
+from typing import Any, NamedTuple, cast
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
-from temporalio.client import WorkflowExecutionStatus
+from temporalio.client import (
+    Client,
+    ScheduleListActionStartWorkflow,
+    WorkflowExecutionStatus,
+)
 from temporalio.service import RPCError, RPCStatusCode
 
 from ge_core.config import TemporalSettings
@@ -19,7 +23,7 @@ from ge_worker import activities as worker_activities
 from ge_worker import orphan_reconcile
 from ge_worker import service as worker_service
 from ge_worker.activities import JobActivities
-from ge_worker.schedules import Kind, housekeeping
+from ge_worker.schedules import Kind, ensure_reconcile, housekeeping
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
 
@@ -59,6 +63,84 @@ def test_folded_schedule_rows_removed_while_entry_points_stay_callable() -> None
     assert inspect.iscoroutinefunction(JobActivities.reconcile_orphans)
     for method in ("relaunch_review_runners", "close_usage_attempts"):
         assert inspect.iscoroutinefunction(getattr(JobService, method))
+
+
+async def test_startup_deletes_legacy_retired_schedules_and_excludes_them() -> None:
+    """Startup cleanup deletes retired Schedules and excludes them from reconcile."""
+    retired = ("orphan-reconcile", "review-runner-relaunch", "usage-close")
+
+    def _entry(schedule_id: str) -> SimpleNamespace:
+        """Build a legacy Schedule list entry targeting `HousekeepingWorkflow`."""
+        return SimpleNamespace(
+            id=schedule_id,
+            schedule=SimpleNamespace(
+                action=ScheduleListActionStartWorkflow("HousekeepingWorkflow")
+            ),
+        )
+
+    legacy_entries = [
+        _entry("orphan-reconcile.prod"),
+        _entry("review-runner-relaunch.prod"),
+        _entry("usage-close.prod"),
+        _entry("usage-close"),
+        _entry("orphan-reconcile.staging"),
+    ]
+    deleted: list[str] = []
+    started_requests: list[Any] = []
+
+    class _ScheduleHandle:
+        """Record Schedule deletions issued by `ensure_reconcile`."""
+
+        def __init__(self, schedule_id: str) -> None:
+            self._schedule_id = schedule_id
+
+        async def delete(self) -> None:
+            """Record the deleted schedule ID."""
+            deleted.append(self._schedule_id)
+
+    async def _empty_workflows(_query: str):
+        """Yield zero retired running workflows."""
+        if False:
+            yield
+
+    async def _list_schedules():
+        """Return an async iterator over seeded legacy Schedules."""
+
+        async def _entries():
+            """Yield each legacy Schedule entry."""
+            for entry in legacy_entries:
+                yield entry
+
+        return _entries()
+
+    async def _start_workflow(_workflow: str, request: Any, **_kwargs: Any) -> None:
+        """Capture the `ReconcileInput` passed at startup."""
+        started_requests.append(request)
+
+    client = SimpleNamespace(
+        list_workflows=_empty_workflows,
+        list_schedules=_list_schedules,
+        get_schedule_handle=_ScheduleHandle,
+        start_workflow=_start_workflow,
+    )
+    await ensure_reconcile(
+        cast(Client, client),
+        "ge-runs-control",
+        WorkerSettings(reconcile_interval_seconds=300, usage_close_enabled=True),
+        deployment="prod",
+        dispatcher_id="disp-1",
+    )
+
+    assert deleted == [
+        "orphan-reconcile.prod",
+        "review-runner-relaunch.prod",
+        "usage-close.prod",
+        "usage-close",
+    ]
+    assert len(started_requests) == 1
+    row_ids = {row.row_id for row in started_requests[0].rows}
+    assert "remote-lane-reconcile" in row_ids
+    assert set(retired).isdisjoint(row_ids)
 
 
 async def test_close_usage_attempts_noop_when_disabled_or_idle(
