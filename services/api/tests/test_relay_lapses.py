@@ -150,6 +150,8 @@ async def test_next_delay_returns_none_when_no_connected_relays() -> None:
             compile_kwargs={"literal_binds": True},
         )
     )
+    assert "min(model_endpoints.last_seen_at)" in sql
+    assert "bool_or(model_endpoints.last_seen_at IS NULL)" in sql
     assert "clock_timestamp()" in sql
     assert "model_endpoints.access = 'relay'" in sql
     assert "model_endpoints.status = 'connected'" in sql
@@ -243,6 +245,45 @@ async def test_consumer_sleeps_indefinitely_when_idle_and_wakes_on_queue_notice(
     assert reconcile.await_count == 3
     for session in sessions:
         session.commit.assert_awaited_once()
+
+
+async def test_consumer_heartbeat_pushes_deadline_before_missed_heartbeat_lapses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A heartbeat pushes the armed deadline out; missing the next lapses the relay."""
+    wakes = WorkerWakes()
+    wakes.resync()
+    monkeypatch.setattr(relay_lapses, "worker_wakes", wakes)
+
+    db_now = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
+    monkeypatch.setattr(relay_lapses, "database_now", AsyncMock(return_value=db_now))
+    # Pass 1: relay connected (30s left). Pass 2: heartbeat pushed deadline out (150s).
+    # Pass 3: no further heartbeat, so reconcile disconnects 1 relay and returns idle.
+    reconcile = AsyncMock(side_effect=[0, 0, 1])
+    monkeypatch.setattr(relay_lapses, "reconcile_relay_lapses", reconcile)
+    monkeypatch.setattr(
+        relay_lapses, "_next_delay", AsyncMock(side_effect=[30.0, 150.0, None])
+    )
+
+    sessions = [SimpleNamespace(commit=AsyncMock()) for _ in range(3)]
+    recorded_delays: list[float | None] = []
+    stop = asyncio.Event()
+
+    async def advancing_wait(
+        _changed: asyncio.Event, stop_event: asyncio.Event, delay: float | None
+    ) -> None:
+        recorded_delays.append(delay)
+        if delay is None:
+            stop_event.set()
+
+    monkeypatch.setattr(relay_lapses, "wait_for_change", advancing_wait)
+
+    await asyncio.wait_for(
+        relay_lapses.relay_lapses(_session_factory(sessions), stop), 1.0
+    )
+
+    assert recorded_delays == [30.0, 150.0, None]
+    assert reconcile.await_count == 3
 
 
 async def test_consumer_skips_db_when_listener_down_and_backs_off_on_failure(

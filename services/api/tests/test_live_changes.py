@@ -480,6 +480,7 @@ async def test_reconcile_disconnects_only_lapsed_relays_and_wakes_their_owner(
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     now = datetime.now(UTC)
     stale = now - timedelta(minutes=4)
+    earlier_fresh = now - timedelta(minutes=1)
     endpoints = [
         ModelEndpoint(
             user_id="owner",
@@ -490,6 +491,16 @@ async def test_reconcile_disconnects_only_lapsed_relays_and_wakes_their_owner(
             last_seen_at=stale,
             relay_run_id="lapsed-connector",
             slot=RelaySlot(port=24000, assigned_at=stale),
+        ),
+        ModelEndpoint(
+            user_id="other",
+            label="fresh-earlier",
+            access=EndpointAccess.RELAY,
+            connector_secret_ref="file:fresh-earlier",
+            status=EndpointStatus.CONNECTED,
+            last_seen_at=earlier_fresh,
+            relay_run_id="fresh-earlier-connector",
+            slot=RelaySlot(port=24002, assigned_at=earlier_fresh),
         ),
         ModelEndpoint(
             user_id="other",
@@ -530,12 +541,17 @@ async def test_reconcile_disconnects_only_lapsed_relays_and_wakes_their_owner(
             await reconcile_relay_lapses(writer, now=await database_now(writer))
             await writer.commit()
             delay = await _next_delay(writer)
-        assert delay is not None and 0 < delay <= RELAY_LIVE.total_seconds()
+        # Must track `fresh-earlier` (1m old -> ~2m left), not `fresh` (~3m left).
+        assert (
+            delay is not None
+            and 0 < delay <= (RELAY_LIVE - timedelta(seconds=45)).total_seconds()
+        )
         states = await check.execute(
             sa.select(ModelEndpoint.label, ModelEndpoint.status)
         )
         assert dict(states.tuples().all()) == {
             "lapsed": EndpointStatus.DISCONNECTED,
+            "fresh-earlier": EndpointStatus.CONNECTED,
             "fresh": EndpointStatus.CONNECTED,
             "public": EndpointStatus.CONNECTED,
             "revoked": EndpointStatus.REVOKED,
