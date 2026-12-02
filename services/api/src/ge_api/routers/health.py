@@ -1,9 +1,10 @@
 """Liveness, readiness, and "who am I".
 
-Two health endpoints because they answer different questions. `/health` says the
+The health endpoints answer different questions. `/health` says the
 process is up and touches nothing -- a load balancer polling it every second
 must not generate a database query every second. `/health/ready` actually
 exercises Postgres and object storage, which is what a deploy gate needs.
+`/health/temporal` checks the shared Temporal client for the uptime probe.
 
 `/health/whoami` exists because of D2: with a header-trusted identity the single
 most common confusion is acting as the wrong fixture user, and the fix is being
@@ -38,6 +39,8 @@ from ge_api.services.capabilities import (
     registry_capability,
     static_capabilities,
 )
+from ge_api.services.temporal_control import dataset_workflow_client
+from ge_core.config import get_settings
 
 router = APIRouter(tags=["health"])
 
@@ -78,6 +81,18 @@ async def ready(
         database=database,
         object_storage=object_storage,
     )
+
+
+@router.get("/health/temporal", include_in_schema=False)
+async def temporal_health() -> dict[str, str]:
+    """Report the shared Temporal client's health without exposing details."""
+    try:
+        healthy = await dataset_workflow_client(
+            get_settings().job_temporal
+        ).check_health()
+    except Exception:  # noqa: BLE001 -- a failed probe is degraded
+        healthy = False
+    return {"status": "ok" if healthy else "degraded"}
 
 
 @router.get("/health/whoami", response_model=PrincipalRead)
