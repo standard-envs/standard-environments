@@ -1,0 +1,19 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-233-zero-launcher-proxy-reset"
+  at: "2026-12-02T05:50:21.878575Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph on the pinned Zero image and Node launcher (its connector sentences) and the Release swaps section against services/zero/src/launcher.ts, services/zero/src/cloud-sql-proxy.ts, infra/zero/compose.yaml, infra/zero/ge-zero-release.sh, @google-cloud/cloud-sql-connector 1.13.0 dist/mjs/connector.js and @rocicorp/zero 1.12.0 change-source-init.js; the rest of the note was not re-read."
+  details: "The launcher's Unix socket is now served by serveCloudSql over Connector.getOptions with stream.pipeline per connection (STA-233); Release swaps records the first real swap's crash loop and its cause."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-233-zero-launcher-proxy-reset"
+  at: "2026-12-02T05:50:24.471946Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed. Searched both for startLocalProxy, local proxy, launcher, connector, ECONNRESET, blue/green, lineage and swap: campaigns.md's 'launcher' is the web campaign launcher component, and the research note's 'Cloud SQL connector' is the Python connector config of a 2026-10-20 measurement; neither states the Zero launcher's proxy or release swaps. Not otherwise read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-233-zero-launcher-proxy-reset"
+  at: "2026-12-02T05:50:24.471946Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed. Searched both for startLocalProxy, local proxy, launcher, connector, ECONNRESET, blue/green, lineage and swap: campaigns.md's 'launcher' is the web campaign launcher component, and the research note's 'Cloud SQL connector' is the Python connector config of a 2026-10-20 measurement; neither states the Zero launcher's proxy or release swaps. Not otherwise read."

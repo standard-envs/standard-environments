@@ -5,6 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {cloudSqlEnvironment, cloudSqlIpType, queryServerPort, replicaDirectory, zeroEnvironment} from './config.ts';
 import {stopChildren} from './processes.ts';
 import {AuthTypes, Connector, IpAddressTypes} from '@google-cloud/cloud-sql-connector';
+import {serveCloudSql, type CloudSqlProxy} from './cloud-sql-proxy.ts';
 import {PUBLICATION_NAME} from './publication.ts';
 import {publicationConnection, reconcileReplica, watchPublication, type PublicationOptions} from './publication-fingerprint.ts';
 
@@ -18,13 +19,14 @@ async function main(): Promise<void> {
   // One env for both children: the query server never reads the ZERO_WEBSOCKET_* names.
   const env = zeroEnvironment(process.env, operatorDirectory, queryPort);
   let upstream: PublicationOptions;
+  let proxy: CloudSqlProxy | undefined;
   if (process.env.GE_API_CLOUD_SQL_INSTANCE) {
     const socketDir = process.env.GE_ZERO_SOCKET_DIR ?? '/run/ge-zero';
     await mkdir(socketDir, {recursive: true, mode: 0o700});
     await chmod(socketDir, 0o700);
-    await connector.startLocalProxy({instanceConnectionName: process.env.GE_API_CLOUD_SQL_INSTANCE,
-      authType: AuthTypes.IAM, ipType: IpAddressTypes[cloudSqlIpType(process.env)],
-      listenOptions: {path: join(socketDir, '.s.PGSQL.5432')}});
+    const {stream} = await connector.getOptions({instanceConnectionName: process.env.GE_API_CLOUD_SQL_INSTANCE,
+      authType: AuthTypes.IAM, ipType: IpAddressTypes[cloudSqlIpType(process.env)]});
+    proxy = await serveCloudSql(join(socketDir, '.s.PGSQL.5432'), stream);
     const user = process.env.GE_ZERO_DATABASE_USER;
     const database = process.env.GE_ZERO_DATABASE_NAME;
     if (!user || !database) throw new Error('GE_ZERO_DATABASE_USER and GE_ZERO_DATABASE_NAME are required');
@@ -44,6 +46,7 @@ async function main(): Promise<void> {
     stopping = true;
     await publication.close();
     await stopChildren(children);
+    proxy?.close();
     connector.close();
     await rm(operatorDirectory, {recursive: true, force: true});
     process.exitCode = code;
