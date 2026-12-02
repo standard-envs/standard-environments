@@ -58,7 +58,7 @@ const NEGATED_REFERENCE =
   /\b(?:could not|couldn't|cannot|can't|not)\s+(?:confirm|verify|establish)\b|\bwas unable to\s+(?:confirm|verify|establish)\b|\bno evidence\b|\bdid not fail\b/i;
 /** A phrase that says the reference failed before, but passes now. */
 const QUALIFIED_AFTER =
-  /\b(?:but|however)\b[^.;]*\b(?:it|the reference(?: solution)?)\b[^.;]*\b(?:passes|succeeds|works)\b/i;
+  /\b(?:but|however)\b(?![^.;]*\bnever\b)[^.;]*\b(?:it|the reference(?: solution)?)\b[^.;]*\b(?:passes|succeeds|works)\b/i;
 
 
 /** The reference-failure meaning when a grading phase reports *message*; null otherwise.
@@ -85,11 +85,9 @@ export function referenceFailureMeaning(
     .filter((marker): marker is RegExpExecArray => marker !== null)
     /** The grader's text from its marker on. */
     .map((marker) => marker.input.slice(marker.index).toLowerCase());
-  return graderLines.some((line) =>
-    /** A line is evidence only if one of its marks is not negated. */
-    REFERENCE_FAILURE_MARKS.some((mark) => {
-      /** The mark's own clause decides whether it was negated. */
-      const at = line.indexOf(mark);
+  /** Whether one occurrence of *mark* is unqualified on *line*. */
+  const hasUnqualifiedMark = (line: string, mark: string): boolean => {
+    for (let at = line.indexOf(mark); at >= 0; at = line.indexOf(mark, at + 1)) {
       const clause =
         line.slice(0, at).split(/[;:]|because|\.(?:\s|$)/).pop() ?? "";
       const after = line.slice(at + mark.length);
@@ -97,12 +95,17 @@ export function referenceFailureMeaning(
       const currentEnvironment = /in (?:this|the) environment/i.test(
         clause + failurePart,
       );
-      return (
-        at >= 0 &&
+      if (
         !NEGATED_REFERENCE.test(clause) &&
         (currentEnvironment || !QUALIFIED_AFTER.test(after))
-      );
-    }),
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+  return graderLines.some((line) =>
+    REFERENCE_FAILURE_MARKS.some((mark) => hasUnqualifiedMark(line, mark)),
   )
     ? REFERENCE_FAILURE_MEANING
     : null;
