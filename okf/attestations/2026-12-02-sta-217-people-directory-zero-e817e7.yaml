@@ -173,3 +173,17 @@
   status: unknown
   method: "Dependency-only: Searched each note for /admin/people, audience:owner, user_permission_keys, people directory and sync_identities. Hits were links or the existing workos-identity row, which still fills profiles. None of these notes was read through."
   details: "Named because a dependency changed; no People-directory claim in the search."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T07:25:49.866848Z"
+  kind: reread
+  status: pass
+  method: "Read the People directory sentence about the user.deleted webhook against workos_webhook._drain_deletions and store_directory_state(pending=None). Read the webhook catch-up sentence in the identity runbook against the same handler. The rest of each note was not re-read."
+  details: "A signed user.deleted catch-up copies the deletion cursor onto people_directory_state and leaves the invitation list."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "grok/sta-217-people-directory-zero"
+  at: "2026-12-02T07:25:49.866848Z"
+  kind: reread
+  status: pass
+  method: "Read the People directory sentence about the user.deleted webhook against workos_webhook._drain_deletions and store_directory_state(pending=None). Read the webhook catch-up sentence in the identity runbook against the same handler. The rest of each note was not re-read."
+  details: "A signed user.deleted catch-up copies the deletion cursor onto people_directory_state and leaves the invitation list."

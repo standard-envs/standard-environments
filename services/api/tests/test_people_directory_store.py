@@ -6,7 +6,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from ge_api.db.tables.identity import PeopleDirectoryState
+from ge_api.db.tables.identity import IdentityEventCursor, PeopleDirectoryState
+from ge_api.routers.workos_webhook import _drain_deletions, _Hint
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.identity_lifecycle import IdentityLifecycle
 from ge_api.services.identity_sync import sync_identities
@@ -151,3 +152,37 @@ async def test_a_refused_invitation_fetch_keeps_the_stored_list(
     ]
     assert "people_invitations" not in tables
     assert "left the stored invitation list" in caplog.text
+
+
+async def test_a_deletion_webhook_copies_the_cursor_onto_the_directory() -> None:
+    """A webhook catch-up moves the directory timestamp with the deletion cursor."""
+    checked = datetime(2026, 12, 2, tzinfo=UTC)
+    session = Session(epoch=1)
+    cursor = SimpleNamespace(checked_at=checked)
+
+    async def get(model, key):
+        """Return the cursor or the directory row, whichever was asked."""
+        del key
+        if model is IdentityEventCursor:
+            return cursor
+        return session.state
+
+    session.get = get
+    holder = MagicMock()
+    holder.__aenter__.return_value = session
+    session.begin = lambda: holder
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    hint = _Hint(
+        request=request,
+        body=b"",
+        client_id="client_test",
+        lifecycle=SimpleNamespace(drain=AsyncMock(return_value=1)),
+        feed=SimpleNamespace(fetch=AsyncMock()),
+        sessions=MagicMock(return_value=holder),
+        provider="oidc:https://api.workos.com/:client_test",
+        configured=True,
+        interval_seconds=300,
+    )
+    assert await _drain_deletions(hint) == 200
+    assert session.state is not None
+    assert session.state.checked_at == checked

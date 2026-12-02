@@ -253,7 +253,7 @@ The sync is one row of the worker's reconcile loop, `Sweep("workos-identity", <G
 
 WorkOS delivers subscribed events to `POST /api/workos/webhook`. The web route (`web/src/app/api/workos/webhook/route.ts`, outside the AuthKit matcher) reads the raw body, refuses one over the shared 256 KiB `MAX_BODY_BYTES` with 413, and forwards the bytes and `WorkOS-Signature` header with no cookie or authorization to the API's `POST /workos/webhook` (10 s, no redirect). It holds no secret and answers with the API's status and an empty body, or 503 when the API cannot be reached. The API route (`routers/workos_webhook.py`, not in the OpenAPI schema) answers 404 until both `WORKOS_WEBHOOK_SECRET` and `WORKOS_API_KEY` are set, and 401 unless the header (`t=<ms>, v1=<hex>`) is the HMAC-SHA256 of `<t>.<body>` under the secret (`signature_matches`). Duplicate and reordered deliveries can trigger another authenticated Events API read. Writes remain idempotent.
 
-The signed `user.deleted` hint uses its existing process-local lock. Revocation catch-up can
+The signed `user.deleted` hint uses its existing process-local lock, then copies the deletion cursor onto `people_directory_state` and leaves the stored invitation list as it is. Revocation catch-up can
 overlap with other deliveries. Its idempotent inserts and conditional cursor update preserve
 the results of concurrent passes.
 The signed `session.revoked` hint uses the application and session ID to decide when to acknowledge
