@@ -116,7 +116,10 @@ def test_dev_launch_preserves_a_lowercase_process_label(
 ) -> None:
     """A lowercase process label is explicit and is never overwritten."""
     monkeypatch.chdir(tmp_path)
-    environment = {"ge_environment_name": "prod"}
+    environment = {
+        "ge_environment_name": "prod",
+        "GE_IDENTITY__BACKEND": "dev_header",
+    }
     monkeypatch.setattr(os, "environ", environment)
     (tmp_path / ".env").write_text("")
     monkeypatch.setattr(sys, "argv", ["dev_launch.py", "command"])
@@ -125,7 +128,10 @@ def test_dev_launch_preserves_a_lowercase_process_label(
 
     runpy.run_path(str(ROOT / "scripts/dev_launch.py"), run_name="__main__")
 
-    assert environment == {"ge_environment_name": "prod"}
+    assert environment == {
+        "ge_environment_name": "prod",
+        "GE_IDENTITY__BACKEND": "dev_header",
+    }
 
 
 @pytest.mark.parametrize(
