@@ -1306,3 +1306,22 @@ def test_git_calls_drop_inherited_repository_location(tmp_path, monkeypatch):
     for env in seen:
         assert "GIT_DIR" not in env
         assert "GIT_WORK_TREE" not in env
+
+
+def test_git_calls_disable_repo_configured_fsmonitor(tmp_path, monkeypatch):
+    """Git calls disable a checkout's core.fsmonitor, which would run a command."""
+    seen = []
+
+    def fake_run(args, **kwargs):
+        """Record the argument list each git call would run with."""
+        seen.append(list(args))
+        return subprocess.CompletedProcess(args, 1, "", "")
+
+    monkeypatch.setattr(validator_module.subprocess, "run", fake_run)
+
+    validator_module._check_ignore(tmp_path, ["a.md"])
+    validator_module._in_git_checkout(tmp_path)
+
+    assert len(seen) == 2
+    for args in seen:
+        assert args[:3] == ["git", "-c", "core.fsmonitor=false"]

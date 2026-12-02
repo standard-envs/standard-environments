@@ -68,6 +68,8 @@ def find_repo_root(path: str | Path | None = None) -> Path:
 _REPOSITORY_LOCATION_VARS = frozenset(
     {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"}
 )
+# A checkout's core.fsmonitor command would otherwise run during git calls.
+_GIT_SAFE_CONFIG = ("-c", "core.fsmonitor=false")
 
 
 def _git_env() -> dict[str, str]:
@@ -83,7 +85,7 @@ def _check_ignore(root: Path, paths: Sequence[str]) -> set[str] | None:
     """Ask git which of these paths it ignores; None when git cannot answer for them."""
     payload = "".join(f"{path}\0" for path in paths)
     result = subprocess.run(
-        ["git", "-C", str(root), "check-ignore", "--stdin", "-z"],
+        ["git", *_GIT_SAFE_CONFIG, "-C", str(root), "check-ignore", "--stdin", "-z"],
         input=payload,
         capture_output=True,
         text=True,
@@ -98,7 +100,14 @@ def _check_ignore(root: Path, paths: Sequence[str]) -> set[str] | None:
 def _in_git_checkout(root: Path) -> bool:
     """Return whether git can use the repository at root at all."""
     result = subprocess.run(
-        ["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"],
+        [
+            "git",
+            *_GIT_SAFE_CONFIG,
+            "-C",
+            str(root),
+            "rev-parse",
+            "--is-inside-work-tree",
+        ],
         capture_output=True,
         text=True,
         check=False,
