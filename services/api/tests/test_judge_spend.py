@@ -3,13 +3,21 @@ and counted in the automatic retry's spend. Mocked, no database."""
 
 from __future__ import annotations
 
+import importlib.util
+from collections.abc import Iterator
+from contextlib import contextmanager
 from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
-from ge_api.db.tables import JobSubmission, RunGroupAttemptSlot
+import pytest
+import sqlalchemy as sa
+
+from ge_api.db.tables import Job, JobSubmission, RunGroupAttemptSlot, Trial
+from ge_api.services import results
 from ge_api.services.results import _judge_cost_values
 from ge_api.services.run_group_retries import (
     HARBOR_RUN_KIND,
@@ -51,6 +59,81 @@ def test_a_re_ingest_that_reads_less_keeps_the_stored_judge_spend() -> None:
     assert _judge_cost_values(_usage(2, 0.30), previous=None) == {
         "judge_cost_usd": 0.30
     }
+
+
+async def test_a_protected_replay_raises_the_judge_spend_but_never_lowers_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """STA-180 #5: a matching receipt keeps the agent's costs, but judge spend is the
+    gateway's reading, so a replay takes a larger one and never a smaller one."""
+    trial_id = uuid4()
+    stored = SimpleNamespace(
+        harbor_payload={results._EVIDENCE_JOB_HMAC: "receipt"}, judge_cost_usd=0.02
+    )
+    trial = SimpleNamespace(
+        harbor_payload={results._EVIDENCE_AUTHORITY: "host_attested"}
+    )
+    rows = {Job: stored, Trial: trial}
+    session: Any = SimpleNamespace(
+        get=AsyncMock(side_effect=lambda model, *_a, **_k: rows[model]),
+        scalar=AsyncMock(return_value=0),
+    )
+    monkeypatch.setattr(results, "_backfill_replayed_usage", AsyncMock())
+    candidate = results._TrialCandidate(
+        result={"id": str(trial_id)},
+        evidence=results._TrialEvidence(
+            authority="host_attested",
+            receipt_digest="digest",
+            replay_payload_hmac=lambda _payload: "receipt",
+        ),
+    )
+
+    async def replay(usage: GatewayUsage) -> Any:
+        """Ingest the matching receipt again with *usage* as the judge key's reading."""
+        return await results.ingest_job_result(
+            session,
+            uuid4(),
+            {"id": str(uuid4())},
+            _trial_candidates=[candidate],
+            judge_usage=usage,
+        )
+
+    outcome = await replay(_usage(3, 0.07))
+    assert outcome.n_trials == 1 and outcome.quarantined == ()
+    assert stored.judge_cost_usd == 0.07
+    await replay(_usage(1, 0.01))
+    assert stored.judge_cost_usd == 0.07
+
+
+async def test_a_conflicting_replay_never_raises_the_judge_spend() -> None:
+    """A replay quarantined for a changed receipt leaves the stored judge spend as it
+    was, however large its judge reading, since that spend feeds the retry ceiling."""
+    trial_id = uuid4()
+    stored = SimpleNamespace(
+        harbor_payload={results._EVIDENCE_JOB_HMAC: "receipt"}, judge_cost_usd=0.02
+    )
+    session: Any = SimpleNamespace(
+        get=AsyncMock(return_value=stored), scalar=AsyncMock(return_value=0)
+    )
+    candidate = results._TrialCandidate(
+        result={"id": str(trial_id)},
+        evidence=results._TrialEvidence(
+            authority="host_attested",
+            receipt_digest="digest",
+            replay_payload_hmac=lambda _payload: "changed",
+        ),
+    )
+    outcome = await results.ingest_job_result(
+        session,
+        uuid4(),
+        {"id": str(uuid4())},
+        _trial_candidates=[candidate],
+        judge_usage=_usage(3, 0.07),
+    )
+    assert [(q.trial_id, q.reason) for q in outcome.quarantined] == [
+        (trial_id, "receipt_payload_conflict")
+    ]
+    assert stored.judge_cost_usd == 0.02
 
 
 #: Judge selectors as `job_env` stores them: one the platform pays per token, one on
@@ -187,6 +270,18 @@ async def test_an_unmeasured_retry_counts_judge_spend_above_its_share() -> None:
     assert shared == Decimal("3")
 
 
+async def test_an_unmeasured_retry_with_no_stored_share_counts_at_least_its_judge() -> (
+    None
+):
+    """STA-180 #1: a pre-share retry's estimate holds an unknown share, so a paid judge
+    reading past the whole estimate counts in its place."""
+    rows = ((None, 1.5, Decimal("1"), None, 1, _PAID_JUDGE),)
+
+    assert await _retained_group_spend(_lineage(*rows), uuid4()) == Decimal("1.5")
+    shared = await _retained_group_spend(_lineage(*rows, judge_key=False), uuid4())
+    assert shared == Decimal("1")
+
+
 async def test_the_ceiling_joins_hold_their_predicates() -> None:
     """TLVU: the judge selector and the judge-key route join on the job, the selector
     by its name, so neither filter can drift into the WHERE clause or vanish."""
@@ -218,6 +313,62 @@ async def test_the_share_floor_needs_a_minted_judge_key() -> None:
     statement = session.execute.await_args.args[0]
     (judge_key,) = [c for c in statement.selected_columns if c.name == "judge_key"]
     assert str(judge_key.element) == "job_gateway_routes.judge_token_id IS NOT NULL"
+
+
+def test_a_job_submissions_judge_share_is_checked_nonnegative_like_its_estimate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """STA-180 #4: the migration adds the model's nonnegative CHECK on the judge share,
+    and a rerun after a failed VALIDATE first drops the unvalidated one it left."""
+    checks = {
+        constraint.name: str(constraint.sqltext)
+        for constraint in cast(sa.Table, JobSubmission.__table__).constraints
+        if isinstance(constraint, sa.CheckConstraint)
+    }
+    name = "ck_job_submissions_judge_estimated_usd_non_negative"
+    assert checks[name] == "judge_estimated_usd IS NULL OR judge_estimated_usd >= 0"
+    spec = importlib.util.spec_from_file_location("judge_share_check", _MIGRATION)
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    calls: list[tuple[Any, ...]] = []
+    op = SimpleNamespace(
+        f=lambda text: text,
+        execute=lambda sql: calls.append(("execute", str(sql))),
+        create_check_constraint=lambda *args, **kwargs: calls.append(
+            ("check", *args, kwargs)
+        ),
+        get_context=lambda: SimpleNamespace(autocommit_block=lambda: _commit(calls)),
+    )
+    monkeypatch.setattr(migration, "op", op)
+
+    migration.upgrade()
+
+    assert calls == [
+        ("execute", f"ALTER TABLE job_submissions DROP CONSTRAINT IF EXISTS {name}"),
+        (
+            "check",
+            name,
+            "job_submissions",
+            checks[name],
+            {"postgresql_not_valid": True},
+        ),
+        ("commit",),
+        ("execute", f"ALTER TABLE job_submissions VALIDATE CONSTRAINT {name}"),
+    ]
+
+
+_MIGRATION = (
+    Path(__file__).resolve().parents[1]
+    / "migrations/versions/20261202_judge_share_non_negative.py"
+)
+
+
+@contextmanager
+def _commit(calls: list[tuple[Any, ...]]) -> Iterator[None]:
+    """An autocommit block that records where the add's transaction commits."""
+    calls.append(("commit",))
+    yield
 
 
 def _frozen_source(**columns: Any) -> JobSubmission:

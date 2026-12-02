@@ -14,12 +14,14 @@ from gateway_route_stubs import GatewayRouteLifecycleStubs
 
 import ge_worker.service as worker_service
 from ge_api.db.tables import JobGatewayRoute, PluginRunGatewayRoute
+from ge_core.models.credential import CredentialRole
 from ge_core.ports.gateway_route import (
     GatewayRoute,
     GatewayRouteRequest,
     GatewayRuntime,
     GatewayUsage,
 )
+from ge_core.ports.runner import RunHandle, RunStatus
 from ge_core.run_plugins import JUDGE_ROLE, role_route_id
 from ge_worker import store
 from ge_worker.service import (
@@ -110,13 +112,18 @@ def _route(
     return JobGatewayRoute(**values)
 
 
-def _job(route: JobGatewayRoute) -> SimpleNamespace:
-    """The job row fields the gateway paths read."""
+def _job(
+    route: JobGatewayRoute, judge_credential: UUID | None = None
+) -> SimpleNamespace:
+    """The job row fields the gateway paths read, with its JUDGE binding if any."""
     return SimpleNamespace(
         job_id=route.job_id,
         submitted_by="dev-contributor",
         environment="docker",
         gateway_route=route,
+        credential_for=lambda role: (
+            judge_credential if role is CredentialRole.JUDGE else None
+        ),
     )
 
 
@@ -460,7 +467,7 @@ async def test_ingest_reads_an_own_key_judges_spend_on_its_route_key() -> None:
     session = _judge_lookup(own)
 
     usage = await _service(gateway)._judge_usage(
-        session, _job(_route(gateway, job_id, judge_key=False))
+        session, _job(_route(gateway, job_id, judge_key=False), uuid4())
     )
 
     assert usage is not None and usage.spend_usd == 0.4
@@ -468,7 +475,7 @@ async def test_ingest_reads_an_own_key_judges_spend_on_its_route_key() -> None:
     session.get.assert_awaited_once_with(PluginRunGatewayRoute, (job_id, JUDGE_ROLE))
 
 
-async def test_a_failed_judge_spend_read_still_lets_ingest_run() -> None:
+async def test_a_failed_judge_spend_read_gives_no_reading() -> None:
     """Usage is evidence, so a spend log that refuses gives None instead of raising."""
     job_id = uuid4()
     judge_id = role_route_id(job_id, JUDGE_ROLE)
@@ -479,6 +486,46 @@ async def test_a_failed_judge_spend_read_still_lets_ingest_run() -> None:
 
     assert usage is None
     assert [r.key_alias for r in gateway.read] == [f"ge-job-{judge_id}"]
+
+
+class _IngestReached(Exception):
+    """Stops terminal finish once it hands the run to ingest."""
+
+
+async def test_a_failed_judge_spend_read_still_lets_terminal_ingest_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """STA-180 #12: when the judge-only key's spend log refuses, terminal finish still
+    hands the result to ingest, with no judge reading."""
+    job_id = uuid4()
+    judge_id = role_route_id(job_id, JUDGE_ROLE)
+    gateway = Meter({}, fails=True)
+    route = _route(gateway, job_id, judge_token_id=f"token-{judge_id}")
+    job = _job(route)
+    job.kind = worker_service.HARBOR_RUN_KIND
+    job.terminalization_attempts, job.max_attempts = 0, 3
+    job.output_dir = job.litellm_key = job.task_id = None
+    service = _service(gateway)
+    service._services.storage = object()
+    service._services.settings.bundle_root = "bundles"
+    service._model_catalogs = None
+    service._credential_provenance = AsyncMock(return_value=(None, None, None))
+    service._live_preview_scrubber = AsyncMock(return_value=None)
+    runner = SimpleNamespace(collect=AsyncMock(return_value={}))
+    service._runner_for = lambda _job: runner
+    service._retry_after_terminal_error = AsyncMock(return_value="retried")
+    ingest = AsyncMock(side_effect=_IngestReached)
+    monkeypatch.setattr(worker_service, "ingest_job_result", ingest)
+    session = SimpleNamespace(
+        get=AsyncMock(return_value=None), scalars=AsyncMock(return_value=[])
+    )
+    handle = RunHandle(job_id=job_id, status=RunStatus.SUCCEEDED)
+
+    assert await service._finish_terminal(session, job, handle, handle) == "retried"
+
+    ingest.assert_awaited_once()
+    assert ingest.await_args_list[0].kwargs["judge_usage"] is None
+    assert f"ge-job-{judge_id}" in [r.key_alias for r in gateway.read]
 
 
 async def test_a_job_with_no_minted_judge_key_reads_no_judge_spend() -> None:
@@ -493,6 +540,20 @@ async def test_a_job_with_no_minted_judge_key_reads_no_judge_spend() -> None:
         is None
     )
     assert gateway.read == []
+
+
+async def test_a_job_with_no_judge_binding_never_reads_an_own_key_judge_route() -> None:
+    """STA-180 #2: an own-key judge route is frozen only from the job's JUDGE binding,
+    so a job without one skips the route lookup."""
+    gateway = Meter({})
+    session = _judge_lookup()
+
+    usage = await _service(gateway)._judge_usage(
+        session, _job(_route(gateway, uuid4(), judge_key=False))
+    )
+
+    assert usage is None
+    session.get.assert_not_awaited()
 
 
 async def test_a_partial_release_is_finished_by_the_next_release() -> None:

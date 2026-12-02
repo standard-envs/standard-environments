@@ -351,11 +351,18 @@ agent key drops its token (`_forget_agent_token_without_judge_key`), so the rela
 both again under that lock. It saves the token in `judge_token_id` and passes the key to
 the verifier as `judge_gateway_runtime`. Ingest reads that key's logged spend, or an own-key
 judge's route key's (below), and stores it in `jobs.judge_cost_usd`, never in the agent's
-`cost_usd` (`_judge_usage`, `_judge_cost_values`). A failed read leaves it unset, and ingest
-goes on; a re-ingest that reads less keeps the stored value, as `cost_usd` does. The automatic retry's spend
-ceiling counts it only for a judge the platform pays for, and never below the judge share
-the launch budgeted (`job_submissions.judge_estimated_usd`, `run-submission.md`) while the
-judge has this key; a judge on the agent's key is in that key's metered spend. Release revokes the agent's key first, then the
+`cost_usd` (`_judge_usage`, `_judge_cost_values`). A failed read records nothing:
+a first ingest leaves it unset, a re-ingest keeps the stored value, and ingest goes on. A
+re-ingest that reads less also keeps the stored value, as `cost_usd` does. A matching
+receipt's replay keeps the agent's costs but still takes a larger judge reading
+(`_receipt_replay_outcome`). The automatic retry's spend
+ceiling counts it only for a judge the platform pays for. While the judge has this key, a
+job with an agent `cost_usd` counts at least the judge share the launch budgeted
+(`job_submissions.judge_estimated_usd`, `run-submission.md`). A retry with no agent
+`cost_usd` counts its estimate, which holds that share, plus any judge reading past the
+share. A launch job with no agent `cost_usd` stays out of both the retained sum and the
+launch baseline. A judge on the agent's
+key is in that key's metered spend. Release revokes the agent's key first, then the
 judge key, and tries each even when the other fails, so a judge cleanup that keeps failing
 never leaves the agent's key live; the route stays unreleased for the cleanup pass until both
 succeed. A pause hand-back drops both tokens. A route submitted before this change has no `judge_secret_ref`, so its
