@@ -312,6 +312,8 @@ async def project_retained_job_metrics(
                         if previous_cost is not None
                         and previous_cost > 0
                         and (
+                            # A spend-only row supplies the same stored float twice.
+                            # Older rows need an exact match to show gateway spend.
                             previous_cost == previous_gateway_cost
                             or not math.isclose(
                                 previous_cost,
@@ -328,9 +330,16 @@ async def project_retained_job_metrics(
                     else None
                 )
                 if (
-                    (recorded_cost is None or recorded_cost == 0)
-                    and gateway_cost is not None
+                    gateway_cost is not None
                     and gateway_cost > 0
+                    and (
+                        recorded_cost is None
+                        or recorded_cost == 0
+                        or (
+                            recorded_cost == previous_gateway_cost
+                            and recorded_cost < gateway_cost
+                        )
+                    )
                     and not any(
                         candidate.evidence.agent_record is not None
                         for candidate in trial_candidates

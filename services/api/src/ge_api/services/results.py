@@ -3456,13 +3456,13 @@ async def record_job_spend_without_result(
     job_id: UUID,
     gateway_usage: GatewayUsage | None,
     judge_usage: GatewayUsage | None,
-) -> None:
-    """Retain each metered cost for a terminal job whose result is missing."""
+) -> bool:
+    """Retain known costs for a missing result and report whether an upsert ran."""
     costs = _judge_cost_values(judge_usage)
     if gateway_usage is not None and gateway_usage.requests > 0:
         costs["cost_usd"] = gateway_usage.spend_usd
     if not costs:
-        return
+        return False
     statement = pg_insert(Job).values(
         job_id=job_id, harbor_payload=Job.spend_only_payload(), **costs
     )
@@ -3477,6 +3477,7 @@ async def record_job_spend_without_result(
             },
         )
     )
+    return True
 
 
 def _gateway_metered_cost(

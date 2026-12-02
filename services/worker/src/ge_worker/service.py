@@ -5023,12 +5023,10 @@ class JobService:
         if job.terminalization_attempts >= job.max_attempts:
             return await self._finalize_terminalization_failure(session, job)
 
-        # Failed and cancelled jobs can resume cleanup with spend alone.
-        # A successful runner still needs collection until its result is ingested.
+        # Spend-only rows can commit while terminal bookkeeping is still pending.
+        # Only a row with an ingested result can go straight to cleanup.
         held = await session.get(Job, job.job_id, populate_existing=True)
-        if held is not None and (
-            held.has_ingested_result or current.status is not RunStatus.SUCCEEDED
-        ):
+        if held is not None and held.has_ingested_result:
             return await self._cleanup_and_ack_terminal(
                 session, job, current, ingested=None
             )
@@ -5139,9 +5137,13 @@ class JobService:
                     error,
                     missing_result_usage=(gateway_usage, judge_usage),
                 )
-            await record_job_spend_without_result(
-                session, job.job_id, gateway_usage, judge_usage
+            job_id = job.job_id
+            claimed = await self._commit_missing_result_spend(
+                session, job, gateway_usage, judge_usage
             )
+            if claimed is None:
+                return PollOutcome(job_id=job_id, status=RunStatus.RUNNING)
+            job = claimed
             await record_job_serving_providers(session, job.job_id, gateway_usage)
         except Exception as exc:  # noqa: BLE001
             if not is_schema_programming_error(exc):
@@ -5727,6 +5729,26 @@ class JobService:
         async with self._sessionmaker() as extra:
             await record_job_serving_providers(extra, job_id, usage)
             await extra.commit()
+
+    async def _commit_missing_result_spend(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        gateway_usage: GatewayUsage | None,
+        judge_usage: GatewayUsage | None,
+    ) -> JobSubmission | None:
+        """Commit spend apart from partial ingest and later terminal bookkeeping."""
+        job_id, run_id = job.job_id, job.workflow_run_id
+        await session.rollback()
+        claimed = await self._relock_owned(session, job_id, run_id)
+        if claimed is None:
+            return None
+        if await record_job_spend_without_result(
+            session, job_id, gateway_usage, judge_usage
+        ):
+            await session.commit()
+            return await self._relock_owned(session, job_id, run_id)
+        return claimed
 
     async def _retry_after_terminal_error(
         self,

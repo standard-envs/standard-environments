@@ -531,6 +531,7 @@ def _terminal_case(
     service._record_retained_evidence_digests = AsyncMock()
     service._record_terminal_failure = AsyncMock(return_value=handle)
     service._cleanup_and_ack_terminal = AsyncMock(return_value=handle)
+    service._relock_owned = AsyncMock(return_value=job)
     service._retry_after_terminal_error = AsyncMock(
         side_effect=AssertionError("metering failure aborted ingest")
     )
@@ -539,6 +540,7 @@ def _terminal_case(
         scalars=AsyncMock(return_value=[]),
         execute=AsyncMock(),
         commit=AsyncMock(),
+        rollback=AsyncMock(),
     )
     return service, job, session, handle
 
@@ -600,7 +602,7 @@ async def test_a_terminal_job_missing_its_result_keeps_agent_and_judge_spend(
 
     ingest.assert_not_awaited()
     session.execute.assert_awaited_once()
-    session.commit.assert_awaited_once()
+    assert session.commit.await_count == 2
     statement = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
     assert statement.params["job_id"] == job_id
     sql = str(statement)
@@ -709,20 +711,78 @@ async def test_a_missing_success_result_remembers_spend_across_retries(
         service._ack_terminal.assert_not_awaited()
 
 
+@pytest.mark.parametrize("status", [RunStatus.FAILED, RunStatus.CANCELLED])
+async def test_resultless_spend_survives_later_bookkeeping_rollback(
+    monkeypatch: pytest.MonkeyPatch, status: RunStatus
+) -> None:
+    """One successful read remains available even if bookkeeping and rereading fail."""
+    job_id = uuid4()
+    judge_id = role_route_id(job_id, JUDGE_ROLE)
+    gateway = Meter({f"token-{job_id}": 0.25, f"token-{judge_id}": 0.07})
+    route = _route(gateway, job_id, judge_token_id=f"token-{judge_id}")
+    service, job, session, handle = _terminal_case(
+        gateway, route, status=status, missing_result=True
+    )
+    staged: dict[str, float] = {}
+    committed: dict[str, float] = {}
+
+    async def execute(statement: Any) -> None:
+        """Capture the spend this transaction would persist."""
+        params = statement.compile(dialect=postgresql.dialect()).params
+        staged.update({key: params[key] for key in ("cost_usd", "judge_cost_usd")})
+
+    async def commit() -> None:
+        """Persist the writes that have not rolled back."""
+        committed.update(staged)
+        staged.clear()
+
+    session.execute.side_effect = execute
+    session.rollback = AsyncMock(side_effect=staged.clear)
+    session.commit.side_effect = commit
+    service._relock_owned = AsyncMock(return_value=job)
+    service._retry_after_terminal_error = (
+        JobService._retry_after_terminal_error.__get__(service)
+    )
+    service._reconcile_model_usage.side_effect = RuntimeError("late bookkeeping error")
+    monkeypatch.setattr(worker_service, "record_job_serving_providers", AsyncMock())
+
+    first = await service._finish_terminal(session, job, handle, handle)
+
+    assert first.status is RunStatus.RUNNING
+    assert committed == {"cost_usd": 0.25, "judge_cost_usd": 0.07}
+    session.get.return_value = Job(
+        job_id=job_id,
+        harbor_payload=Job.spend_only_payload(),
+        **committed,
+    )
+    gateway.fails = True
+    service._reconcile_model_usage.side_effect = None
+
+    assert await service._finish_terminal(session, job, handle, handle) is handle
+    assert service._reconcile_model_usage.await_count == 2
+    assert session.execute.await_count == 1
+    assert committed == {"cost_usd": 0.25, "judge_cost_usd": 0.07}
+
+
 @pytest.mark.parametrize(
     "status", [RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED]
 )
+@pytest.mark.parametrize(
+    "result_ingested", [False, True], ids=["spend-only", "ingested"]
+)
 async def test_a_spend_only_row_resumes_collection_or_cleanup(
-    monkeypatch: pytest.MonkeyPatch, status: RunStatus
+    monkeypatch: pytest.MonkeyPatch, status: RunStatus, result_ingested: bool
 ) -> None:
-    """A spend-only row keeps success recovery and failure cleanup distinct."""
+    """Terminal processing stops collecting after a result commits, for any status."""
     job_id = uuid4()
     gateway = Meter({f"token-{job_id}": 0.25})
     route = _route(gateway, job_id, judge_key=False)
     service, job, session, handle = _terminal_case(gateway, route, status=status)
     row = Job(
         job_id=job_id,
-        harbor_payload={"_ge_terminal_spend_only": True},
+        harbor_payload={"id": "result"}
+        if result_ingested
+        else Job.spend_only_payload(),
         cost_usd=0.25,
     )
     session.get.side_effect = lambda table, *_a, **_k: row if table is Job else None
@@ -732,7 +792,7 @@ async def test_a_spend_only_row_resumes_collection_or_cleanup(
 
     assert await service._finish_terminal(session, job, handle, handle) is handle
 
-    if status is RunStatus.SUCCEEDED:
+    if not result_ingested:
         service._runner_for(job).collect.assert_awaited_once_with(handle)
         ingest.assert_awaited_once()
         session.commit.assert_awaited_once()

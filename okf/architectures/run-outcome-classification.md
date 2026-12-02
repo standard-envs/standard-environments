@@ -607,6 +607,7 @@ Rules that keep it honest:
   the agent key's. A gateway judge's own key (`judge_usage`, STA-101) only sets
   `jobs.judge_cost_usd`, so the verifier's calls never count as the agent's.
   A failed or cancelled job with no Harbor result can retain both metered costs.
+  Those costs commit before the remaining terminal bookkeeping.
   For a run reported successful, missing-result retries retain each available
   reading. The spend-only row creates no trial or reward evidence and leaves
   result collection open.

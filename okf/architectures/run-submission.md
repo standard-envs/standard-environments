@@ -1725,8 +1725,8 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   a second press finds nothing. `retry-state` reports `recoverable_count`.
   A `jobs` row carrying only gateway spend remains eligible for collection in both
   the recovery selector and the worker. A real ingest replaces its spend-only marker.
-  Earlier recorded agent spend survives when the recovered result's copied harness
-  estimate equals the metered amount.
+  Earlier recorded agent spend survives a matching copied harness estimate in a
+  recovered result, and a larger gateway reading raises that spend.
   `GcpBatchRunner.collect` reads `result.json` from the shipped grader manifest
   (`phase_tree`, SN-U11), so any replica collects without a tree on its host.
 - **A regrade may switch to any judge.** When `REWARDKIT_JUDGE` differs from the

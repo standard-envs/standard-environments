@@ -124,3 +124,24 @@
   status: pass
   method: "Read the result recovery and recorded cost statements against the source of previous gateway cost in ingest_job_result and the copied-estimate branch in project_retained_job_metrics. Other sections were outside this read."
   details: "An equal copied harness estimate does not replace previously metered agent spend when the result is recovered."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/agent4"
+  at: "2026-12-02T06:23:07.814407Z"
+  kind: reread
+  status: pass
+  method: "Read the affected retry, retained-cost and terminal bookkeeping passages against project_retained_job_metrics, _commit_missing_result_spend, _finish_terminal and the red-first mock tests. Other sections were outside this read."
+  details: "Larger measured gateway spend wins over earlier spend. Failed and cancelled no-result jobs commit metering before later bookkeeping can roll back."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/agent4"
+  at: "2026-12-02T06:23:07.814407Z"
+  kind: reread
+  status: pass
+  method: "Read the affected retry, retained-cost and terminal bookkeeping passages against project_retained_job_metrics, _commit_missing_result_spend, _finish_terminal and the red-first mock tests. Other sections were outside this read."
+  details: "Larger measured gateway spend wins over earlier spend. Failed and cancelled no-result jobs commit metering before later bookkeeping can roll back."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-02T06:23:07.814407Z"
+  kind: reread
+  status: pass
+  method: "Read the affected retry, retained-cost and terminal bookkeeping passages against project_retained_job_metrics, _commit_missing_result_spend, _finish_terminal and the red-first mock tests. Other sections were outside this read."
+  details: "Larger measured gateway spend wins over earlier spend. Failed and cancelled no-result jobs commit metering before later bookkeeping can roll back."

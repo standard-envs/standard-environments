@@ -96,8 +96,13 @@ async def test_a_spend_only_row_does_not_make_first_ingest_a_receipt_replay() ->
     assert outcome is None
 
 
-async def test_a_copied_harness_estimate_keeps_matching_prior_gateway_spend(
+@pytest.mark.parametrize(
+    ("latest_spend", "expected"), [(None, 0.25), (0.20, 0.25), (0.50, 0.50)]
+)
+async def test_a_copied_harness_estimate_keeps_the_largest_gateway_reading(
     monkeypatch: pytest.MonkeyPatch,
+    latest_spend: float | None,
+    expected: float,
 ) -> None:
     """An equal reported estimate does not erase earlier metered agent spend."""
     session: Any = SimpleNamespace(
@@ -131,12 +136,12 @@ async def test_a_copied_harness_estimate_keeps_matching_prior_gateway_spend(
         previous_cost=0.25,
         previous_reported_cost=None,
         previous_gateway_cost=0.25,
-        gateway_usage=None,
+        gateway_usage=_usage(4, latest_spend) if latest_spend is not None else None,
         harbor_replay_costs={},
     )
 
     update = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
-    assert update.params["cost_usd"] == 0.25
+    assert update.params["cost_usd"] == expected
     assert _judge_cost_values(_usage(6, 0.70), previous=0.50) == {
         "judge_cost_usd": 0.70
     }
