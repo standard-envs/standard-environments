@@ -939,7 +939,7 @@ async def test_one_call_reads_the_fork_pairs_once_for_every_owner(monkeypatch):
 async def test_each_start_pass_backfills_the_totals(monkeypatch):
     """A process's start pass stores whole every owner a drain has not, with the pass's
     own sessions, after its other backfills."""
-    from ge_api.services import leaderboard_model_refresh
+    from ge_api.services import leaderboard_model_refresh, publication_ranking
 
     steps = {
         score_projection: (
@@ -951,6 +951,7 @@ async def test_each_start_pass_backfills_the_totals(monkeypatch):
             "_project_families",
         ),
         completed_rounds: ("mark_every_round_registry",),
+        publication_ranking: ("refresh_all_publication_run_counts",),
         analyze_stats: (
             "backfill_dataset_headers",
             "backfill_stored_pages",
