@@ -81,10 +81,14 @@ class RunnerPublicationClient:
         self._health_check: asyncio.Task[bool] | None = None
 
     async def _check_health(self) -> bool:
-        """Check the shared client within the health probe's deadline."""
+        """Check the shared client within the health probe's deadline.
+        A connection opened for this probe already passed its health RPC."""
         try:
             async with asyncio.timeout(3):
+                connected = self._connected is not None
                 client = await self._client()
+                if not connected:
+                    return True
                 return await client.service_client.check_health(
                     timeout=timedelta(seconds=3)
                 )

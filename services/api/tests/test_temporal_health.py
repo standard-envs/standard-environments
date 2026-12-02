@@ -5,9 +5,11 @@ from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 from ge_api import temporal_client
+from ge_api.main import create_app
 from ge_api.routers import health
 from ge_api.services import temporal_control
 from ge_core.config import TemporalSettings
@@ -55,6 +57,31 @@ def test_temporal_probe_is_registered_for_get() -> None:
 
 
 @pytest.mark.asyncio
+async def test_temporal_probe_answers_an_anonymous_request(monkeypatch) -> None:
+    """The uptime bridge calls this route with no credentials."""
+    check = AsyncMock(return_value=True)
+    monkeypatch.setattr(
+        health,
+        "dataset_workflow_client",
+        lambda _settings: SimpleNamespace(check_health=check),
+    )
+    monkeypatch.setattr(
+        health,
+        "get_settings",
+        lambda: SimpleNamespace(job_temporal=TemporalSettings()),
+    )
+    app = create_app()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.get("/health/temporal")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+    check.assert_awaited_once_with()
+
+
+@pytest.mark.asyncio
 async def test_temporal_connection_error_is_degraded(monkeypatch) -> None:
     """A failed connection cannot make the probe appear healthy."""
     monkeypatch.setattr(
@@ -95,7 +122,7 @@ async def test_temporal_connection_is_bounded(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_two_temporal_probes_reuse_the_shared_connection(monkeypatch) -> None:
-    """Repeated probes use the same lazy client as workflow callers."""
+    """Repeated probes share one connection; a cold probe keeps its connect check."""
     settings = TemporalSettings(endpoint="temporal.test:7233")
     check = AsyncMock(return_value=True)
     connect = AsyncMock(
@@ -114,7 +141,7 @@ async def test_two_temporal_probes_reuse_the_shared_connection(monkeypatch) -> N
     assert await health.temporal_health() == {"status": "ok"}
     assert await health.temporal_health() == {"status": "ok"}
     connect.assert_awaited_once_with(settings, lazy=True)
-    assert check.await_count == 3
+    assert check.await_count == 2
 
 
 @pytest.mark.asyncio
@@ -193,3 +220,33 @@ async def test_shared_client_coalesces_health_checks_without_caching() -> None:
     assert await second is True
     assert await shared.check_health() is True
     assert check.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_a_cold_probe_does_not_race_a_second_health_rpc(monkeypatch) -> None:
+    """The connection's own health RPC is the probe's result, inside one deadline."""
+    timeout = asyncio.timeout
+    calls = 0
+
+    async def check_health(**_kwargs):
+        """The first RPC spends the deadline; a second one would never return."""
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            await asyncio.sleep(0.05)
+            return True
+        await asyncio.Event().wait()
+
+    connect = AsyncMock(
+        return_value=SimpleNamespace(
+            service_client=SimpleNamespace(check_health=check_health)
+        )
+    )
+    monkeypatch.setattr(temporal_client, "connect_temporal", connect)
+    monkeypatch.setattr(
+        temporal_client.asyncio, "timeout", lambda _seconds: timeout(0.08)
+    )
+    shared = temporal_client.RunnerPublicationClient(TemporalSettings())
+
+    assert await shared.check_health() is True
+    assert calls == 1
