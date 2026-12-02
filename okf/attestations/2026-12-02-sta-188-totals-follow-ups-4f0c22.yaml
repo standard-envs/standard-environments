@@ -11,3 +11,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched campaigns.md for analyze-board: its one link is the round-completion section ('Round completion on a Standard saved group'), which this PR does not change; the changed passages are the totals paragraph's fork-pairs read and skip-path call, and the saved-group read's one-statement re-read. Did not read campaigns.md."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent1/sta-188-totals-follow-ups"
+  at: "2026-12-02T08:25:32.868293Z"
+  kind: reread
+  status: pass
+  method: "Re-read the saved-group read sentence on a partition the one-statement re-read finds but _flagged_row no longer does, against stored_leaderboard.stored_leaderboard_page (reads_live 'dropped', returning None). Did not re-read the rest of the note this round."
+  details: "Pre-push review fix: a partition dropped between the re-read and its flagged read reads live, logged dropped, instead of a Building page no wake would refresh."

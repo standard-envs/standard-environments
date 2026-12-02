@@ -492,6 +492,9 @@ async def stored_leaderboard_page(
         )
         # One statement reads the partition and the default, so a rebuild committing
         # between two reads cannot pair the partition's absence with an older coverage.
+        # Review (pre-push, select the named row's coverage only for the default) kept:
+        # a found partition is read again only after a build landed since the first
+        # read, and `_flagged_row` must read its flags before its row.
         group = (
             await session.execute(
                 sa.select(
@@ -514,8 +517,9 @@ async def stored_leaderboard_page(
         ):
             found = await _flagged_row(session, AnalyzeGroupStats, selection)
             if found is None:
-                # A build dropped the partition since the read; its wake re-reads.
-                return building("coverage")
+                # A build dropped it since the statement, and its wake has fired.
+                reads_live(owner, "dropped")
+                return None
         else:
             # The owner's build cannot store what only the viewer's own runs add.
             if not await viewer_sees_no_extra_run(session, principal, benchmark):

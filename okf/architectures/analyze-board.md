@@ -597,8 +597,8 @@ statement over the named row and the default row, so a missing partition is judg
 default page's coverage stored at that same moment: a rebuild landing after the first default read
 that drops the partition and leaves the viewer narrower than its new page reads live, logged
 `viewer`, where it answered `UNKNOWN_PARTITION`. A row the statement finds is read again with its
-score flags first, as every stored row is (`_flagged_row`); a build that drops it in between
-answers Building, logged `coverage`. The first default read still decides whether the group is built.
+score flags first, as every stored row is (`_flagged_row`); one a build drops in between reads
+live, logged `dropped`, since that build's wake has already fired and no build is owed. The first default read still decides whether the group is built.
 Once the default page is built, only a mark
 that owes a pass now keeps a missing partition Building (`_build_pending(..., owed=True)`): a
 going run's held score mark is built at its run's end, so it adds no partition a reader can name

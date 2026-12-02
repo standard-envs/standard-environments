@@ -2,10 +2,11 @@
 the kept-live reasons (STA-125)."""
 
 import logging
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -196,7 +197,9 @@ def _covered_row() -> SimpleNamespace:
     return row
 
 
-def _group_row(partition: str, default: bool = False, task_ids=()) -> SimpleNamespace:
+def _group_row(
+    partition: str, default: bool = False, task_ids: Sequence[UUID] = ()
+) -> SimpleNamespace:
     """A row of the group's default-and-partition re-read, with its coverage columns."""
     row = _covered_row()
     row.partition_id, row.is_default, row.task_ids = partition, default, list(task_ids)
@@ -346,12 +349,16 @@ async def test_a_dropped_partition_refuses_as_unknown(saved, monkeypatch):
         await _read(None, "gone", **_group_rows(*DEFAULT_ONLY))
 
 
-async def test_a_partition_dropped_after_the_re_read_is_building(saved, monkeypatch):
-    """A partition the re-read found but a build dropped before its flagged read is
-    Building, which the build's wake re-reads, never a stale page or a 404."""
+async def test_a_partition_dropped_after_the_re_read_reads_live(
+    saved, monkeypatch, caplog
+):
+    """A partition the re-read found but a build dropped before its flagged read reads
+    live: that build's wake has fired and no build is owed, so Building would stay."""
     _no_build_coming(monkeypatch, None, (_covered_row(), (False, False)), None)
-    page = await _read(None, "p1", **_group_rows(*DEFAULT_ONLY, _group_row("p1")))
-    assert page is not None and page.building
+    caplog.set_level(logging.INFO, logger=stored_leaderboard.logger.name)
+    built = _group_rows(*DEFAULT_ONLY, _group_row("p1"))
+    assert await _read(None, "p1", **built) is None
+    assert "reason=dropped" in caplog.text
 
 
 async def test_a_placeholder_partition_row_counts_as_absent(saved, monkeypatch):

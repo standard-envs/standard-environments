@@ -3462,8 +3462,8 @@ async def mark_family_boards(
     jobs: Iterable[UUID] | None = None,
     held_only: bool = False,
 ) -> dict[tuple[str, UUID], set[Family]]:
-    """Mark the boards of these families or a returned fork's parent (a score mark with
-    *changes*) that may count *jobs*, only held ones if *held_only*; returns owners."""
+    """Mark boards (a score mark with *changes*) of these families or returned forks'
+    parents that may count *jobs*, only held if *held_only*; returns owner families."""
     with drain_board_lap("holdings"):
         changed = await with_returned_parents(session, families)
     # A board cannot count a run its builder may not read, and a mark replicates to

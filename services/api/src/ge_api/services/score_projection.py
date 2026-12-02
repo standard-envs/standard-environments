@@ -1496,7 +1496,9 @@ async def _project_and_mark(
                 )
     # Totals move with every score, held mid-run or not, in the projection's commit.
     with _lap(tally.laps, "totals"):
-        await store_task_totals(session, dict.fromkeys([*held, *owners], {(org, name)}))
+        await store_task_totals(
+            session, {owner: {(org, name)} for owner in [*held, *owners]}
+        )
     # Review (PR 1381), kept: a start that fails after this commit loses the ask until
     # the next event. Production logged none in the 30 days to 2026-11-01, and holding
     # the row until Temporal answers needs a second commit.
