@@ -11,6 +11,7 @@ import threading
 import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import google.auth
@@ -22,6 +23,7 @@ from alert_triage.monitoring.iam import IamClient
 from alert_triage.monitoring.logs import LoggingClient
 from alert_triage.targets import load_target
 from at_support import DATA, GRAPH, PLUGIN, REPO_ROOT, certificate, send_to_loopback, world_module
+from at_verifier import finish
 from cryptography import x509
 from step_world import step_module
 
@@ -335,6 +337,64 @@ def test_a_case_without_codex_names_what_it_lacks(tmp_path):
     with pytest.raises(ValueError, match="names no world codex"):
         world_builder.build(_case(tmp_path, 'codex = "finishes"\n', ""), folder, REPO_ROOT)
     assert list(folder.iterdir()) == []
+
+
+def test_the_build_puts_a_cases_on_top_patches_on_the_branch_it_served(tmp_path, monkeypatch):
+    """`dependency-bump` names PR 1773's checker in `on_top`, so its build puts that patch on the branch the copy
+    serves; a case naming none gets no commit on top."""
+    copied: list[tuple[Any, ...]] = []
+    put: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(world_builder, "shallow_copy", lambda *given: copied.append(given))
+    monkeypatch.setattr(world_builder, "put_on_top", lambda *given: put.append(given))
+    for slug in ("dependency-bump", "error-line-right-fix"):
+        (tmp_path / slug).mkdir()
+        world_builder.build(CASES / slug, tmp_path / slug, REPO_ROOT)
+
+    patch = PLUGIN / "tests" / "data" / "gate" / "review-receipt-after-1773.patch"
+    bare, branch = copied[0][:2]
+    assert put == [(bare, branch, [patch], tmp_path / "dependency-bump", "dependency-bump")]
+
+
+def _one_fix_ahead(bare: Path, branch: str, *_: object) -> None:
+    """A served repository of one commit on `branch` and a `fix` branch one commit past it, for the case's copy."""
+    work, who = bare.with_name(f"{bare.name}-work"), ["-c", "user.name=Eval", "-c", "user.email=eval@example.com"]
+    for argv in (
+        ["init", "-q", "-b", branch, str(work)],
+        ["-C", str(work), *who, "commit", "-q", "--allow-empty", "-m", "Base"],
+        ["-C", str(work), "checkout", "-q", "-b", "fix"],
+        ["-C", str(work), *who, "commit", "-q", "--allow-empty", "-m", "Fix: a line"],
+        ["-C", str(work), "checkout", "-q", branch],
+        ["clone", "-q", "--bare", str(work), str(bare)],
+    ):
+        subprocess.run(["git", *argv], check=True, capture_output=True)
+
+
+@pytest.mark.parametrize(("codex", "cards"), [("finishes", 1), ("quota", 0)])
+def test_a_built_world_whose_codex_finishes_posts_its_card_on_a_gh_read(tmp_path, monkeypatch, codex, cards):
+    """The first `gh` read of a pull request in a built world finds Codex's card when the case's Codex finishes,
+    and none when it hits its quota, through the world's own GraphQL route."""
+    monkeypatch.setattr(world_builder, "shallow_copy", _one_fix_ahead)
+    folder = tmp_path / "world"
+    folder.mkdir()
+    world = world_builder.build(_case(tmp_path, 'codex = "finishes"\n', f'codex = "{codex}"\n'), folder, REPO_ROOT)
+    [bare] = (folder / "repositories").glob("*/*.git")
+    repo = bare.relative_to(folder / "repositories").as_posix().removesuffix(".git")
+    owner, name = repo.split("/")
+    world.fakes["github-rest"].open_pull(repo, 1, head="fix", title="Fix", author=owner)
+    [token] = [made for made in world.credentials if made.startswith("gho_")]
+    recorded = json.loads((DATA / "gh" / "view-comments.json").read_text(encoding="utf-8"))
+    asked = {
+        "query": recorded["query"],
+        "variables": recorded["variables"] | {"owner": owner, "repo": name, "pr_number": 1},
+    }
+    body, headers = json.dumps(asked).encode(), {"authorization": f"token {token}"}
+
+    answer = world.router.answer(Call("POST", "api.github.com", "/graphql", headers, body))
+
+    nodes = answer.body["data"]["repository"]["pullRequest"]["comments"]["nodes"]
+    assert [(node["author"]["login"], finish.SUMMARY in node["body"]) for node in nodes] == [
+        (finish.CODEX, True)
+    ] * cards
 
 
 def _policy(monkeypatch: pytest.MonkeyPatch, roles: list[str]) -> None:
