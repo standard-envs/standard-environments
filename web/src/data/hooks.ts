@@ -827,7 +827,6 @@ export function useTaskRuns(
     queryFn: ({ signal }) =>
       datasetApi.fetchTaskRuns(task, signal),
     enabled,
-    retry: false,
   });
 }
 

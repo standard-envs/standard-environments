@@ -252,9 +252,11 @@ showed a dash). Since 2026-11-30 (STA-114) it asks with `all_versions=true`, so 
 history across every version of the task, newest `startedAt` first with unstarted runs last.
 <!-- Review finding declined (PR 3053 r6): dated, ticket-cited notes are this note's convention
 on main; the "timeless language" line is a plugin checklist, not a repo rule. -->
-The section reads successive trial pages of 50 until it has the full visible history. Its count, mean
-duration and total cost cover the API and bundled corpus rows together. API rows take their `v<N>`
-chip from `task_version`. The paged `fetchTaskRuns` overload for sharing reads one exact task version.
+The section reads successive trial pages of 50 until it has the full visible history. The shared
+query client retries a failed load once. An HTTP 403 displays **Runs unavailable** immediately.
+The count, mean duration and total cost cover the API and bundled corpus rows together.
+API rows take their `v<N>` chip from `task_version`. The paged `fetchTaskRuns` overload for sharing
+reads one exact task version.
 Bundled corpus trials take their version chips from `GET /tasks/{org}/{name}/versions`, joined by task
 ID or digest. The version read is paged through to the end and includes readable versions with zero
 API trials. Trials from hidden versions stay subject to the API's trial visibility filter, and hidden

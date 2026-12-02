@@ -75,3 +75,10 @@
   status: pass
   method: "Read the REST inventory note against its generator and checked the regenerated path row for the task versions read."
   details: "The existing GET /tasks/{org}/{name}/versions is now a page read through dataset-client.ts."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:36:09.139831Z"
+  kind: reread
+  status: pass
+  method: "Read the Runs error and retry behavior against useTaskRuns, createQueryClient, and the second-page 503 regression."
+  details: "The task Runs read inherits the shared client retry once on a failed load. The client does not retry a 403."

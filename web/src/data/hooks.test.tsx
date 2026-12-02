@@ -21,6 +21,7 @@ import * as forkComparisonApi from "./fork-comparison-client";
 import * as streamApi from "./trial-stream";
 import { settingsLayout } from "./layouts";
 import { LISTING_DEADLINE_MS } from "@/lib/harness-versions";
+import { createQueryClient } from "@/lib/query-client";
 import { MODULE_REGISTRY } from "@/modules/registry";
 
 import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
@@ -79,6 +80,53 @@ beforeEach(() => {
   installFakeEventSource();
 });
 afterEach(() => vi.unstubAllGlobals());
+
+it("recovers the full task run history after the second page fails once", async () => {
+  const task = { ...fixtures.task, id: "22222222-2222-4222-8222-222222222222" };
+  const first = {
+    trial_id: "7111a3c9-7bea-4ca9-af72-7dc8013d7293",
+    task_id: task.id,
+    task_version: 2,
+    agent_name: "codex",
+    model_name: null,
+    exception_type: null,
+    started_at: "2026-11-20T12:00:00Z",
+    finished_at: "2026-11-20T12:01:00Z",
+    cost_usd: 1,
+  };
+  const older = {
+    ...first,
+    trial_id: "c367862a-2b74-4640-84ad-7750c18e9fcd",
+    task_id: "a9c57292-94df-4693-a799-fee3d3c73b78",
+    task_version: 1,
+    started_at: "2026-10-01T12:00:00Z",
+    finished_at: "2026-10-01T12:01:00Z",
+  };
+  let secondPageFailed = false;
+  vi.stubGlobal("fetch", vi.fn(async (request: string) => {
+    const url = new URL(request, "https://example.test");
+    if (url.pathname.endsWith("/versions")) {
+      return Response.json({ items: [], total: 0, limit: 50, offset: 0 });
+    }
+    const offset = Number(url.searchParams.get("offset"));
+    if (offset === 1 && !secondPageFailed) {
+      secondPageFailed = true;
+      return Response.json({ detail: "Service unavailable" }, { status: 503 });
+    }
+    return Response.json({ items: offset === 0 ? [first] : [older], total: 2, limit: 1, offset });
+  }));
+  const client = createQueryClient();
+  client.setQueryDefaults(queryKeys.taskRuns(task.id, "u1"), { retryDelay: 0, gcTime: 0 });
+  const { result } = renderHook(() => useTaskRuns(task, "u1", true), {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+
+  await waitFor(() => expect(result.current.isPending).toBe(false));
+  expect(result.current.data?.items.map((run) => run.trialId)).toEqual([
+    first.trial_id,
+    older.trial_id,
+  ]);
+});
 
 describe("queryKeys", () => {
   it("nests trial keys under the trial and criteria under the task", () => {
