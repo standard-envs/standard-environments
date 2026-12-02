@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from harbor.agents.base import BaseAgent
+from harbor.agents.capabilities import AgentCapabilities
 from harbor.agents.factory import AgentFactory
 from harbor.models.trial.config import AgentConfig
 
@@ -17,6 +18,9 @@ MARKER = "/tmp/ge-step"
 
 class StepRouterAgent(BaseAgent):
     """Runs the child agent the step's marker names, built from the same config Harbor builds one agent from."""
+
+    # Skills and MCP servers reach every child; resume and trajectory loading stay off, as only one child may have them.
+    capabilities = AgentCapabilities(skills=True, mcp_servers=True)
 
     def __init__(
         self, logs_dir: Path, model_name: str | None = None, *, children: dict[str, dict[str, Any]], **kwargs: Any

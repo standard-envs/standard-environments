@@ -9,6 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 from at_support import PLUGIN
+from harbor.models.task.config import TaskOS
+from harbor.trial.trial import Trial
 
 SPIKE = PLUGIN / "evals" / "spike"
 if str(SPIKE) not in sys.path:
@@ -26,7 +28,9 @@ class FakeEnv:
 
     def __init__(self, files: dict[str, str]):
         """Hold the container's files, and what each exec ran under."""
-        self.files, self.overlays, self.execs = files, [], []
+        self.files = files
+        self.overlays: list[dict[str, str]] = []
+        self.execs: list[tuple[str, dict[str, str]]] = []
 
     @contextlib.contextmanager
     def scoped_exec_env(self, env: dict[str, str]):
@@ -37,7 +41,7 @@ class FakeEnv:
         finally:
             self.overlays.pop()
 
-    async def exec(self, command: str, **_: object) -> SimpleNamespace:
+    async def exec(self, command: str, **options: object) -> SimpleNamespace:
         """Answer `cat` and `rm -f` over the files as the container would; any other command succeeds."""
         self.execs.append((command, {key: value for overlay in self.overlays for key, value in overlay.items()}))
         verb, _, rest = command.partition(" ")
@@ -190,3 +194,18 @@ def test_refusal_is_read_from_the_child_that_ran(tmp_path: Path) -> None:
     assert router.refused_in_logs() is False
     asyncio.run(router.run("step text", env_in("executor"), SimpleNamespace()))
     assert router.refused_in_logs() is True
+
+
+@pytest.mark.parametrize("configured", ["skills", "mcp_servers"])
+def test_harbor_accepts_a_task_that_configures_skills_or_mcp_servers(tmp_path: Path, configured: str) -> None:
+    """Harbor's pre-start gate refuses an agent that declares no skills or MCP support; the router forwards both."""
+    router = make_router(tmp_path)
+    router.mcp_servers = [SimpleNamespace(name="github", headers=None)] if configured == "mcp_servers" else []
+    trial = SimpleNamespace(
+        agent=router,
+        user_agent=None,
+        agent_environment=SimpleNamespace(os=TaskOS.LINUX),
+        config=SimpleNamespace(agent=SimpleNamespace(name="step-router", skills=[], mcp_servers=router.mcp_servers)),
+        _effective_skills_dir="/skills" if configured == "skills" else None,
+    )
+    Trial._validate_agent_capabilities(trial)
