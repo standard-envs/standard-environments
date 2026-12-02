@@ -273,6 +273,61 @@ async def test_retry_reads_same_cursor_if_insert_fails():
     assert session.execute.await_count == 3
 
 
+@pytest.mark.parametrize("initial_cursor", [None, "event_before"])
+async def test_overlapping_revocation_pages_preserve_the_newer_cursor(initial_cursor):
+    """A late page with a duplicate session neither rewinds nor duplicates state."""
+    sessions, session = mock_database()
+    cursor = initial_cursor
+    revoked = set()
+    lifecycle = IdentityLifecycle(sessions, PROVIDER)
+
+    async def get_cursor(model, provider):
+        """Allow only the page cursor read, never a sid existence check."""
+        assert (model, provider) == (SessionRevocationCursor, PROVIDER)
+        return SimpleNamespace(event_id=cursor) if cursor is not None else None
+
+    async def execute(statement):
+        """Apply the actual statements' conflict clauses to the mocked store."""
+        nonlocal cursor
+        query = statement.compile(dialect=postgresql.dialect())
+        params = query.params
+        if statement.table.name == SessionRevocation.__tablename__:
+            assert "ON CONFLICT DO NOTHING" in str(query)
+            revoked.update(
+                (params[key.replace("session_id", "provider")], value)
+                for key, value in params.items()
+                if key.startswith("session_id")
+            )
+            return
+        operator = "IS NULL" if initial_cursor is None else "="
+        assert f"WHERE session_revocation_cursors.event_id {operator}" in str(query)
+        if cursor is None or params.get("event_id_1") == cursor:
+            cursor = params["event_id"]
+
+    async def newer_page(after):
+        """Finish a newer page before the older catch-up can apply its response."""
+        assert after == initial_cursor
+        return [
+            SessionRevokedEvent.model_validate(revocation("session_a", "event_b")),
+            SessionRevokedEvent.model_validate(revocation("session_b", "event_c")),
+        ]
+
+    async def older_page(after):
+        """Return an older page after the concurrent catch-up commits."""
+        assert after == initial_cursor
+        await lifecycle.drain_revocations(newer_page)
+        return [SessionRevokedEvent.model_validate(revocation("session_a", "event_a"))]
+
+    session.get.side_effect = get_cursor
+    session.execute.side_effect = execute
+    await lifecycle.drain_revocations(older_page)
+
+    assert cursor == "event_c"
+    assert revoked == {(PROVIDER, "session_a"), (PROVIDER, "session_b")}
+    assert session.get.await_count == 2
+    assert session.execute.await_count == 4
+
+
 async def test_recovery_reads_past_a_full_page_of_other_applications(monkeypatch):
     """Recovery reaches a matching revocation on a later page."""
     monkeypatch.setattr("ge_api.services.identity_lifecycle.PAGE_SIZE", 2)
@@ -365,40 +420,10 @@ async def test_webhook_acks_matching_revocation_only_after_it_is_durable(
     else:
         response = await workos_webhook(request, api, services)
     assert response.status_code == expected
+    assert not hasattr(request.app.state, "workos_webhook_lock")
     if expected == 503 or (expected == 200 and client_id == "client_test"):
         fetch.assert_awaited_once_with(None)
         session.get.assert_awaited_with(SessionRevocation, (PROVIDER, "session_a"))
     else:
         fetch.assert_not_awaited()
         session.get.assert_not_awaited()
-
-
-async def test_revocation_webhook_drains_under_the_shared_catch_up_lock(monkeypatch):
-    """Hold the webhook lock while reading and acknowledging a revocation."""
-    from asyncio import Lock
-
-    body = json.dumps(revocation()).encode()
-    stamp = "1700000000000"
-    signature = hmac.new(b"synthetic", stamp.encode() + b"." + body, hashlib.sha256)
-    storage, session = mock_database()
-    lock = Lock()
-    session.get.side_effect = [None, object()]
-    request = SimpleNamespace(
-        body=AsyncMock(return_value=body),
-        headers={"workos-signature": f"t={stamp},v1={signature.hexdigest()}"},
-        app=SimpleNamespace(
-            state=SimpleNamespace(sessionmaker=storage, workos_webhook_lock=lock)
-        ),
-    )
-
-    async def fetch(*_):
-        """Observe whether another delivery would have to wait before reading."""
-        assert lock.locked()
-        return []
-
-    monkeypatch.setattr(WorkOSEventFeed, "fetch_revocations", fetch)
-    api = ApiSettings(workos_webhook_secret="synthetic", workos_api_key="synthetic")
-    services = SimpleNamespace(settings=SimpleNamespace(identity=IDENTITY))
-
-    assert (await workos_webhook(request, api, services)).status_code == 200
-    assert not lock.locked()

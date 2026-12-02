@@ -68,3 +68,31 @@
   status: pass
   method: "Read the session revocation paragraph against the post-WorkOS identity check, profile writer and mock regression. Other sections were outside this read."
   details: "Profile recovery discards a response after a recorded revocation or owner mapping change."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "codex/sta-102"
+  at: "2026-12-02T01:56:27.452530Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the ADR-0010 dependency and the reference to WorkOS invite-only sign-in in decision 2. Did not reread the hosting, network, release or deployment decisions against their sources."
+  details: "The identity port carries the signed session ID. ADR-0011 retains its hosting and invite-only decisions."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-102"
+  at: "2026-12-02T01:56:28.928411Z"
+  kind: reread
+  status: pass
+  method: "Read TM-32 and its revocation control row against the WorkOS webhook, scheduled sync, durable cursor and inserts, final OIDC principal queries, and live stream reauthentication. Compared the existing trial sharing check. Did not reread other threat rows or verify hosted lifetimes."
+  details: "Recorded revocation is enforced by the existing OIDC read. The WorkOS subscription, hosted lifetimes and API-key policy remain open on STA-102."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/sta-102"
+  at: "2026-12-02T01:56:30.403089Z"
+  kind: reread
+  status: pass
+  method: "Read the changed WorkOS webhook, revocation and stream paragraphs against the handler, scoped idempotent writes, cursor comparison, scheduled sync and final principal reads. Did not reread unrelated sections."
+  details: "This reread supersedes the shared webhook lock description. The lock is used only by deletion hints, and revocation feed reads can overlap."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-102"
+  at: "2026-12-02T01:56:30.403089Z"
+  kind: reread
+  status: pass
+  method: "Read the changed WorkOS webhook, revocation and stream paragraphs against the handler, scoped idempotent writes, cursor comparison, scheduled sync and final principal reads. Did not reread unrelated sections."
+  details: "This reread supersedes the shared webhook lock description. The lock is used only by deletion hints, and revocation feed reads can overlap."

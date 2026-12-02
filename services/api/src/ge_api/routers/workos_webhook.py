@@ -66,10 +66,11 @@ async def _drain_revocations(hint: _Hint) -> int:
             status.HTTP_400_BAD_REQUEST, "invalid session event"
         ) from None
     if event.matches_application(hint.client_id):
-        async with _lock(hint.request):
-            await hint.lifecycle.drain_revocations(hint.feed.fetch_revocations)
-            if not await hint.lifecycle.session_is_revoked(event.data.id):
-                return status.HTTP_503_SERVICE_UNAVAILABLE
+        # Revocation inserts are idempotent and cursor updates compare the old cursor.
+        # Concurrent hints may overlap without sharing the deletion lock.
+        await hint.lifecycle.drain_revocations(hint.feed.fetch_revocations)
+        if not await hint.lifecycle.session_is_revoked(event.data.id):
+            return status.HTTP_503_SERVICE_UNAVAILABLE
     return status.HTTP_200_OK
 
 
