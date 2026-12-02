@@ -11,6 +11,8 @@ from typing import Any
 from harbor.agents.base import BaseAgent
 from harbor.agents.capabilities import AgentCapabilities
 from harbor.agents.factory import AgentFactory
+from harbor.environments.base import BaseEnvironment
+from harbor.models.agent.context import AgentContext
 from harbor.models.trial.config import AgentConfig
 
 #: Each step's `setup.sh` writes its own name here; Harbor passes `run()` no step name.
@@ -78,12 +80,12 @@ class StepRouterAgent(BaseAgent):
         with (self.logs_dir / "router.jsonl").open("a") as out:
             out.write(json.dumps(fields) + "\n")
 
-    async def _read(self, environment: Any, path: str) -> str | None:
+    async def _read(self, environment: BaseEnvironment, path: str) -> str | None:
         """The text of a file in the container, or None when it is not there."""
         result = await environment.exec(command=f"cat {shlex.quote(path)}")
         return result.stdout if result.return_code == 0 else None
 
-    async def setup(self, environment: Any) -> None:
+    async def setup(self, environment: BaseEnvironment) -> None:
         """Install every child once, under its own env, because Harbor runs `setup`
         once per trial."""
         for child in self.children.values():
@@ -95,7 +97,9 @@ class StepRouterAgent(BaseAgent):
         step."""
         self._log(event="skipped")
 
-    async def run(self, instruction: str, environment: Any, context: Any) -> None:
+    async def run(
+        self, instruction: str, environment: BaseEnvironment, context: AgentContext
+    ) -> None:
         """Forward the step to the child its marker names, with that child's
         instruction file when it has one."""
         self._last = None
@@ -117,7 +121,9 @@ class StepRouterAgent(BaseAgent):
         with environment.scoped_exec_env(self._last.extra_env):
             await self._last.run(instruction, environment, context)
 
-    async def set_web_tools_disabled(self, disabled: bool, environment: Any) -> None:
+    async def set_web_tools_disabled(
+        self, disabled: bool, environment: BaseEnvironment
+    ) -> None:
         """Pass the rollout's network policy to every child, since either may run."""
         for child in self.children.values():
             with environment.scoped_exec_env(child.extra_env):
@@ -127,7 +133,7 @@ class StepRouterAgent(BaseAgent):
         """Whether the child that ran last found a model refusal in its logs."""
         return self._last is not None and self._last.refused_in_logs()
 
-    def populate_context_post_run(self, context: Any) -> None:
+    def populate_context_post_run(self, context: AgentContext) -> None:
         """Let the child that ran fill the context from its own logs."""
         if self._last is not None:
             self._last.populate_context_post_run(context)

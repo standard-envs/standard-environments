@@ -245,6 +245,21 @@ def test_a_child_takes_the_routers_model_unless_it_names_its_own(
     assert router.children["executor"].model_name == "other/model"
 
 
+def test_each_child_gets_the_routers_skills_and_mcp_servers(tmp_path: Path) -> None:
+    """Harbor hands the task's skills and MCP servers to the router only, so each
+    child must be built holding them."""
+    servers = [SimpleNamespace(name="github", headers=None)]
+    router = StepRouterAgent(
+        logs_dir=tmp_path,
+        children=children(),
+        mcp_servers=servers,
+        skills_dir="/skills",
+    )
+    for child in router.children.values():
+        assert child.mcp_servers == servers
+        assert child.skills_dir == "/skills"
+
+
 def test_setup_installs_every_child_once(tmp_path: Path) -> None:
     """Both CLIs are installed at the trial's one `setup`, which Harbor calls once,
     never per step."""
