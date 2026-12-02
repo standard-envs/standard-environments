@@ -359,3 +359,134 @@ def test_an_app_assertion_sent_with_the_token_scheme_mints_nothing(wired):
     wrong = Call(call.method, call.host, call.path, {"authorization": f"token {_assertion()}"}, call.body)
 
     assert wired.fake.answer(wrong).status == 401
+
+
+def test_issue_search_answers_from_pulls_in_the_recorded_shape(wired):
+    """`GET /search/issues` searches pulls by ref, repo, qualifiers and quoted text with ISO timestamps."""
+    recorded = json.loads((DATA / "github" / "search-aikido-52083655.json").read_text())
+    token = wired.app().token(REPO, READ)
+    headers = {"authorization": f"Bearer {token}"}
+
+    empty = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", headers, b"", f"q=90000259+repo:{REPO}+is:pr")
+    )
+    assert empty.status == 200 and set(empty.body) == set(recorded)
+    assert empty.body["total_count"] == 0 and empty.body["items"] == []
+
+    wired.fake.open_pull(
+        REPO, 10, head="bot/aikido-90000259", title="fix: cross-spawn (aikido 90000259)", author="octo"
+    )
+    wired.fake.open_pull(REPO, 11, head="bot/aikido-52083655", title="Fix undici (aikido 52083655)", author="other")
+    wired.fake.close_pull(REPO, 11, merged=True)
+    hit = wired.fake.answer(
+        Call(
+            "GET",
+            "api.github.com",
+            "/api/v3/search/issues",
+            headers,
+            b"",
+            f"q=90000259+repo:other/repo+repo:{REPO}+is:pr+-is:merged+author:octo",
+        )
+    )
+    assert hit.status == 200 and [item["number"] for item in hit.body["items"]] == [10]
+    item = hit.body["items"][0]
+    assert set(item) <= set(recorded["items"][0])
+    assert set(item["pull_request"]) == set(recorded["items"][0]["pull_request"])
+    assert isinstance(item["created_at"], str) and item["created_at"].endswith("Z")
+    assert isinstance(item["updated_at"], str) and item["updated_at"].endswith("Z")
+    assert item["closed_at"] is None and item["pull_request"]["merged_at"] is None
+
+    quoted = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", headers, b"", f'q="fix:+cross-spawn"+repo:{REPO}')
+    )
+    assert quoted.status == 200 and [row["number"] for row in quoted.body["items"]] == [10]
+    merged = wired.fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", "q=52083655+is:merged"))
+    assert merged.status == 200 and [row["number"] for row in merged.body["items"]] == [11]
+    assert isinstance(merged.body["items"][0]["closed_at"], str)
+    assert isinstance(merged.body["items"][0]["pull_request"]["merged_at"], str)
+
+    no_auth = wired.fake.answer(Call("GET", "api.github.com", "/search/issues", {}, b"", "q=90000259"))
+    no_perm = wired.app().token(REPO, {"contents": "read"})
+    denied = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", {"authorization": f"Bearer {no_perm}"}, b"", "q=90000259")
+    )
+    assert [no_auth.status, denied.status] == [401, 403]
+
+
+def test_issue_search_scope_quoted_values_and_unsupported_qualifiers(wired):
+    """Free text searches title/body/comments (not head), qualifier values unquote, and unknown qualifiers 422."""
+    token = wired.app().token(REPO, READ)
+    headers = {"authorization": f"Bearer {token}"}
+    wired.fake.open_pull(REPO, 12, head="bot/aikido-90000259", title="Upgrade cross-spawn", body="", author="octo")
+
+    by_head_only = wired.fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", "q=90000259"))
+    assert by_head_only.status == 200 and by_head_only.body["items"] == []
+
+    by_head_qual = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", headers, b"", 'q=head:"bot/aikido-90000259"')
+    )
+    assert by_head_qual.status == 200 and [row["number"] for row in by_head_qual.body["items"]] == [12]
+
+    wired.fake.add_comment(REPO, 12, author="octo", body="Addresses aikido:90000259")
+    by_comment = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", headers, b"", f'q=aikido:90000259+repo:"{REPO}"')
+    )
+    assert by_comment.status == 200 and [row["number"] for row in by_comment.body["items"]] == [12]
+
+    unsupported = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", headers, b"", "q=cross-spawn+label:security")
+    )
+    assert unsupported.status == 422
+
+
+def test_issue_search_hash_terms_sort_and_oauth_user_scope(wired):
+    """Hash terms stay searchable, `sort:` orders or refuses unknown values, and OAuth tokens see only owner repos."""
+    token = wired.app().token(REPO, READ)
+    headers = {"authorization": f"Bearer {token}"}
+    wired.fake.open_pull(REPO, 20, head="bot/a", title="Fixes #3248 first", author="octo")
+    wired.now += 60
+    wired.fake.open_pull(REPO, 21, head="bot/b", title="Fixes #3248 second", author="octo")
+    wired.fake.open_pull("octo/app", 1, head="bot/c", title="Owner PR #3248", author="octo")
+
+    by_hash = wired.fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", f"q=%233248+repo:{REPO}"))
+    assert by_hash.status == 200 and [row["number"] for row in by_hash.body["items"]] == [20, 21]
+    miss_hash = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", headers, b"", f"q=%239999+repo:{REPO}")
+    )
+    assert miss_hash.status == 200 and miss_hash.body["items"] == []
+
+    desc = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", headers, b"", f"q=%233248+repo:{REPO}+sort:created-desc")
+    )
+    asc = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", headers, b"", f"q=%233248+repo:{REPO}+sort:created-asc")
+    )
+    bad_sort = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", headers, b"", "q=%233248+sort:reactions")
+    )
+    assert [row["number"] for row in desc.body["items"]] == [21, 20]
+    assert [row["number"] for row in asc.body["items"]] == [20, 21]
+    assert bad_sort.status == 422
+
+    oauth_hit = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", {"authorization": f"Bearer {OAUTH}"}, b"", "q=%233248")
+    )
+    assert oauth_hit.status == 200 and [row["number"] for row in oauth_hit.body["items"]] == [1]
+
+    wired.now += 60
+    wired.fake.add_comment(REPO, 20, author="octo", body="Updated older PR")
+    by_upd_comment = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", headers, b"", f"q=%233248+repo:{REPO}+sort:updated-desc")
+    )
+    assert [row["number"] for row in by_upd_comment.body["items"]] == [20, 21]
+    assert by_upd_comment.body["items"][0]["updated_at"] > by_upd_comment.body["items"][0]["created_at"]
+
+    wired.now += 60
+    wired.fake.close_pull(REPO, 21, merged=True)
+    by_upd_close = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", headers, b"", f"q=%233248+repo:{REPO}+sort:updated-desc")
+    )
+    assert [row["number"] for row in by_upd_close.body["items"]] == [21, 20]
+    closed_item = by_upd_close.body["items"][0]
+    assert closed_item["closed_at"] == closed_item["pull_request"]["merged_at"] == closed_item["updated_at"]
+    assert closed_item["closed_at"] > closed_item["created_at"]

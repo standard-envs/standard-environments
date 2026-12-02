@@ -27,12 +27,13 @@ holds when the run is over.
   parent of the squash commit the merge left on `main`, which is a later `main`. A run that
   pushed no branch uses `main` as it was when the run started, and a written case uses the
   commit of the case it is built on.
-- `alert.email` is a template, the nearest recorded mail of that sender, and not the alert's
-  own mail. The world serves it as recorded, so the generator refuses a case whose mail does
-  not already carry the case's fields, as intake reads them. A `gcp` mail takes `ref` (its
-  incident link) and `policy` (the `Policy` label of its body; its subject names the
-  condition), and `logger` when the case names one; a policy that is not per logger has none.
-  An `aikido` mail takes `ref` (its issue link) and `package`.
+- `alert.email` is a recorded mail of that sender, or a template when `alert.template = true`.
+  Without `template = true`, the world serves it verbatim and the generator refuses a case whose
+  mail does not already carry its sender's fields from `world.MAIL_FIELDS`, as intake reads them.
+  With `template = true`, `world.render_mail` rewrites those same fields into the recorded mail for
+  both `mail_refusal` and `world.build`: `ref` and `package` for `aikido`; `ref`, `policy` and
+  optional `logger` for `gcp`. A rendered mail must still pass DMARC and carry a valid `ref` for
+  its sender's `ref_pattern`.
 
 - `generator/world/` holds the fakes, one module per contract, each built from its contract and
   tested by driving the plugin's own code against it. `exchange.py` is what they share: a
@@ -41,8 +42,9 @@ holds when the run is over.
   and Slack's refusals, one request at a time. It sends no button press yet, so a reply URL is
   logged and refused. Its test replaces the step's token read, which the Secret Manager
   fake answers in `world.py`'s joined world; the channel is the one `settings.toml` names. `fake_github_rest.py` is the second: App
-  tokens (it checks the assertion's signature, App id and dates), the one pull request read and
-  the account read, with a log that names the permissions asked and never a token.
+  tokens (it checks the assertion's signature, App id and dates), the one pull request read,
+  `GET /search/issues` (and `/api/v3/search/issues`) over its own pull requests in the recorded
+  search shape, and the account read, with a log that names the permissions asked and never a token.
   `fake_github_git.py` is the third, the git half of the `git` and `gh` contract: it serves
   bare repositories under one folder by running git's own `http-backend` on each request, so
   clone, fetch, `ls-remote` and push are real git. It asks the REST fake what a credential
@@ -243,8 +245,8 @@ case into `tasks/`.
 
 `uv run python packages/plugins/alert-triage/evals/generator/generate.py [--case <slug>]
 [--source <repository>] [--out <dir>]` writes `tasks/<slug>/` for each case `bundle.toml`'s
-`tasks` names; a case joins that list when one harness can finish it, and only `dependency-bump`
-is there. It checks every case before it writes anything, stages each task beside its folder and
+`tasks` names; a case joins that list when one harness can finish it (`dependency-bump` and
+`aikido-cross-spawn`). It checks every case before it writes anything, stages each task beside its folder and
 swaps it in, so a refusal leaves the folder as it was. A refused run that made the folder removes
 it only while it is empty, never a task another run swapped in. A refusal prints
 `generate: <reason>` and exits 1 with no traceback. It refuses:

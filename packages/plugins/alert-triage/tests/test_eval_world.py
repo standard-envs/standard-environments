@@ -29,7 +29,7 @@ GOALS = {
 # Every key a case may hold, by table; a key outside these fails, so a typo cannot pass unread.
 CASE_KEYS = {
     "case": {"origin", "goal", "blocker", "alert", "repository", "fix", "world"},
-    "alert": {"source", "ref", "email", "policy", "logger", "state", "fired_again", "package"},
+    "alert": {"source", "ref", "email", "policy", "logger", "state", "fired_again", "package", "template"},
     "repository": {"commit"},
     "fix": {"paths", "notes"},
     "world": {
@@ -195,6 +195,7 @@ def test_every_case_names_its_right_end_and_a_world_a_fake_can_build() -> None:
             f"{slug}: {alert['email']} is not a mail from the {alert['source']} sender"
         )
         assert alert.get("state", "OPEN") in {"OPEN", "CLOSED"}, slug
+        assert isinstance(alert.get("template", False), bool), f"{slug}: template must be a bool"
         assert alert["source"] != "gcp" or alert.get("policy"), f"{slug}: a gcp mail is rewritten from its policy"
         assert alert["source"] != "aikido" or alert.get("package"), f"{slug}: an aikido mail names its package"
         closed_and_real = alert.get("state") == "CLOSED" and case["goal"] != "no_change"

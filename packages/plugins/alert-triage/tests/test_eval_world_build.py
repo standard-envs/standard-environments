@@ -15,6 +15,7 @@ from uuid import uuid4
 
 import google.auth
 import google.auth.transport.requests
+import httpx
 import pytest
 from alert_triage.monitoring import MonitoringClient
 from alert_triage.monitoring.iam import IamClient
@@ -498,6 +499,73 @@ def test_logging_holds_a_line_naming_the_cases_logger(tmp_path):
     logger = tomllib.loads((CASE / "case.toml").read_text())["alert"]["logger"]
 
     assert any(logger in json.dumps(entry) for entry in world.fakes["logging"].state()["entries"])
+
+
+def test_a_template_mail_is_delivered_with_the_cases_fields(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A template case delivers the recorded mail rewritten with the case's ref, package, policy and logger."""
+    monkeypatch.setattr(world_builder, "shallow_copy", lambda *_: None)
+    senders = step_module("intake.senders")
+    gmail_mod = step_module("intake.gmail.client")
+    rows = senders.load_senders(PLUGIN / "src" / "intake" / "senders.toml")
+
+    def read_delivered(case_dir: Path, slug: str):
+        """Build `case_dir`'s world and read its delivered message over the fake Gmail HTTP route."""
+        built = world_builder.build(case_dir, tmp_path / slug, REPO_ROOT)
+        mail_id = next(iter(built.fakes["gmail"].state()["messages"]))
+        token = built.fakes["google_sign_in"].issue("recipient@example.com", [world_builder.GMAIL])
+        call = Call(
+            "GET",
+            "gmail.googleapis.com",
+            f"/gmail/v1/users/me/messages/{mail_id}",
+            {"authorization": f"Bearer {token}"},
+            b"",
+            "format=full",
+        )
+        answered = built.router.answer(call)
+        assert answered.status == 200
+        transport = httpx.MockTransport(lambda _request: httpx.Response(200, json=answered.body))
+        with gmail_mod.GmailClient(token=lambda: "", transport=transport) as client:
+            return client.message(mail_id)
+
+    aikido_msg = read_delivered(CASES / "aikido-cross-spawn", "w-aikido")
+    aikido_verdict = senders.check(aikido_msg, rows)
+    assert aikido_verdict.passed and aikido_verdict.sender is not None
+    assert senders.alert_ref(aikido_msg, aikido_verdict.sender) == "90000259"
+    assert "cross-spawn" in aikido_msg.text and "undici" not in aikido_msg.text
+    assert "52083655" not in " ".join(aikido_msg.links)
+
+    gcp_dir = tmp_path / "gcp-template"
+    gcp_dir.mkdir()
+    gcp_case = """
+origin = "test"
+goal = "ready"
+[alert]
+source = "gcp"
+ref = "0.oex80nt0th5v"
+email = "tests/data/gmail/message-google-cloud-error-messages.json"
+policy = "GE missed job events"
+logger = "ge_worker.cli_model_listing"
+template = true
+[repository]
+commit = "0f05f4ec5e940162259ee23a7239eada5a1c9556"
+[world]
+gate = "passes"
+codex = "finishes"
+policy = "tests/data/iam/project-policy.json"
+[world.secrets]
+slack_bot_token = "alert-triage-slack-bot-token"
+github_app = "alert-triage-github-app"
+gmail_client = "alert-triage-gmail-oauth-client"
+gmail_refresh_token = "alert-triage-gmail-refresh-token"
+github_oauth_token = "alert-triage-github-oauth-token"
+"""
+    (gcp_dir / "case.toml").write_text(gcp_case)
+    gcp_msg = read_delivered(gcp_dir, "w-gcp")
+    gcp_verdict = senders.check(gcp_msg, rows)
+    assert gcp_verdict.passed and gcp_verdict.sender is not None
+    assert senders.alert_ref(gcp_msg, gcp_verdict.sender) == "0.oex80nt0th5v"
+    assert "GE missed job events" in gcp_msg.text and "ge_worker.cli_model_listing" in gcp_msg.text
+    assert "0.oeo5ywy8j87u" not in " ".join(gcp_msg.links)
 
 
 def test_the_test_leaf_says_it_is_a_servers_certificate(tmp_path):
