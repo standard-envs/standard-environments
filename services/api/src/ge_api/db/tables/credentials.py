@@ -40,7 +40,11 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
-from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.credential import (
+    CredentialHealth,
+    CredentialKind,
+    CredentialProvider,
+)
 
 
 class UserCredential(Base):
@@ -85,6 +89,12 @@ class UserCredential(Base):
             "label",
             unique=True,
             postgresql_where=sa.text("revoked_at IS NULL"),
+        ),
+        sa.Index(
+            "ix_user_credentials_display_next_at",
+            "display_next_at",
+            "credential_id",
+            postgresql_where=sa.text("display_next_at IS NOT NULL"),
         ),
         sa.CheckConstraint("length(label) > 0", name="label_not_empty"),
         sa.CheckConstraint("length(secret_ref) > 0", name="secret_ref_not_empty"),
@@ -134,6 +144,16 @@ class UserCredential(Base):
     expires_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: Set on revocation. The row survives; the material does not.
     revoked_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: Stored display answer; NULL means the worker must repair an older write.
+    display_health: Mapped[CredentialHealth | None] = mapped_column(
+        pg_enum(CredentialHealth, "credential_display_health"),
+    )
+    #: STA-223 reads these fields for Vault. REST still evaluates current health.
+    display_unusable_reason: Mapped[str | None] = mapped_column(sa.Text)
+    #: The next display transition, or an immediate repair requested by the trigger.
+    display_next_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: Replaced on every synchronized write so the trigger recognizes new writers.
+    display_generation: Mapped[UUID | None] = mapped_column(sa.Uuid)
     #: The owner's admin key this API key reads its spend through; null when none.
     admin_credential_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid,

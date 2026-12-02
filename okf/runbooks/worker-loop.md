@@ -565,6 +565,15 @@ eligible outside scores for the reopened tiles. The compatibility sweep calls th
 expiry operations and defers firing and completion to its recount after carry repairs.
 A shared worker leaves this consumer to the control worker.
 
+The control worker serves `queue:credential-display` in the same `consumers` map.
+On startup, reconnect or a committed notice, it repairs due credential display rows
+and queries the earliest stored deadline. On startup it also repairs health that
+disagrees with the current support and refresh registries. With no deadline, it
+waits for a notice or shutdown. Shutdown cancels a blocked database operation and
+the next start recovers its uncommitted deadline. The
+[vaulting note](../architectures/oidc-byok-vaulting.md) describes which writes
+change the stored display.
+
 A job held on an image publish has `wait_reason='image_publish'` and sits in
 the PREPARE phase. Each look (`job_prepare_wait`) reads the
 dataset's images workflow (`images_workflow_id(<org>)` of the task or draft,

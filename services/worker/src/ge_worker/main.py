@@ -581,6 +581,9 @@ async def serve(settings: WorkerSettings) -> None:
     from ge_api.services.cli_evidence_storage import build_private_evidence_storage
     from ge_api.services.comparison_asks import comparison_asks
     from ge_api.services.compute_usage_stored import compute_usage_stored
+    from ge_api.services.credential_display_deadlines import (
+        credential_display_deadlines,
+    )
     from ge_api.services.display_preparation import run_display_preparation
     from ge_api.services.run_group_summaries import run_group_summaries
     from ge_api.services.run_list_rows import run_list_rows
@@ -651,6 +654,11 @@ async def serve(settings: WorkerSettings) -> None:
             )
             expiries = (
                 asyncio.create_task(campaign_expiries(sessionmaker, stop))
+                if "control" in queues
+                else None
+            )
+            credential_displays = (
+                asyncio.create_task(credential_display_deadlines(sessionmaker, stop))
                 if "control" in queues
                 else None
             )
@@ -823,6 +831,7 @@ async def serve(settings: WorkerSettings) -> None:
                     ("page key ask", page_keys),
                     ("behind fork ask", behind_forks),
                     ("campaign expiry", expiries),
+                    ("credential display deadlines", credential_displays),
                     ("compute usage", usage),
                     ("run list rows", run_rows),
                     ("gateway sync", gateway_sync),
@@ -843,6 +852,8 @@ async def serve(settings: WorkerSettings) -> None:
                         raise WorkerFailFast(f"{name} consumer stopped unexpectedly")
             finally:
                 stop.set()
+                if credential_displays is not None:
+                    credential_displays.cancel()
                 await listener.close()
                 for label, pass_task in (
                     ("score projection of queued changes", score_leftovers),
