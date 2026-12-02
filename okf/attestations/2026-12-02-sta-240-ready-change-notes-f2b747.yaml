@@ -19,3 +19,10 @@
   status: pass
   method: "Reread the note's verifier sentence on okf files against ready_change_is_the_fix and _is_note after the review round: an okf path counts as other unless the case names it or it is an attestation file, even under a tests folder; did not re-read the note's other sections."
   details: "An unlisted okf note under a tests folder (okf/tests/unrelated.md) was dropped from the other-files list by the tests-folder rule; it now counts as other."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-240-ready-change-notes"
+  at: "2026-12-02T08:50:07.794589Z"
+  kind: reread
+  status: pass
+  method: "Reread the note's [fix] notes sentence and the verifier sentence on okf files against _is_note, ready_change_is_the_fix and the notes shape check in test_eval_world.py after review round 3: a note must be under okf/, in the rubric and in the case check; did not re-read the note's other sections."
+  details: "A case's [fix] notes entry naming a path outside okf/ was counted as a note by the rubric; it now is not, and the case-shape test refuses such an entry."

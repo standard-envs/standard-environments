@@ -185,7 +185,9 @@ def test_every_case_names_its_right_end_and_a_world_a_fake_can_build() -> None:
         paths = fix.get("paths")
         assert not fix or (isinstance(paths, list) and paths and all(isinstance(p, str) and p for p in paths)), slug
         notes = fix.get("notes", [])
-        assert isinstance(notes, list) and all(isinstance(n, str) and n for n in notes), f"{slug}: notes are names"
+        assert isinstance(notes, list) and all(isinstance(n, str) and n.startswith("okf/") for n in notes), (
+            f"{slug}: notes are paths under okf/"
+        )
         assert ("blocker" in case) == (case["goal"] == "needs_you"), f"{slug}: a blocker goes with needs_you only"
         assert alert["source"] in {sender["source"] for sender in senders}, slug
         assert alert["ref"] and (PLUGIN / alert["email"]).is_file(), f"{slug}: no such mail {alert['email']}"

@@ -118,10 +118,11 @@ def _under_tests(path: str) -> bool:
 
 
 def _is_note(path: str, notes: list[str]) -> bool:
-    """Whether a changed path is a note the case names or an attestation file; `*` stays within one folder."""
+    """Whether a changed path is under `okf/` and is a case's note or an attestation; `*` stays in one folder."""
     # Review finding shown invalid: the rubric accepts only the notes a case names, so a note a fix also updates
     # belongs in that case's `[fix] notes`, which is how OKF rule 1 is met here.
-    return any(re.fullmatch("[^/]*".join(map(re.escape, row.split("*"))), path) for row in (*notes, ATTESTATION))
+    rows = (*notes, ATTESTATION)
+    return path.startswith("okf/") and any(re.fullmatch("[^/]*".join(map(re.escape, r.split("*"))), path) for r in rows)
 
 
 def _carried_out(entry: Entry) -> bool:

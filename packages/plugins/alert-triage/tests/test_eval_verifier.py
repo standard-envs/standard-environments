@@ -133,6 +133,15 @@ def test_a_listed_note_is_literal_but_for_its_stars(note: str, met: bool) -> Non
     assert verdict.status == ("met" if met else "missed")
 
 
+def test_a_listed_path_outside_okf_is_not_a_note() -> None:
+    """A case that lists a path outside `okf/` does not make a change to that path one the case allows."""
+    outside = "services/worker/src/ge_worker/other.py"
+    want = {"fix_paths": [FIX], "fix_notes": [outside]}
+    branch = {"files": [FIX, TEST, outside], "deleted": []}
+    verdict = finish.ready_change_is_the_fix(SimpleNamespace(branch=branch, want=want))
+    assert verdict.status == "missed" and outside in verdict.why
+
+
 @pytest.mark.parametrize(
     ("without", "missed"),
     [
