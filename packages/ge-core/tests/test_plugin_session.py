@@ -1295,24 +1295,51 @@ async def test_other_broker_calls_still_retry_a_read_timeout(monkeypatch):
 
 
 async def test_checkpoint_readers_skip_fifos_and_linked_parents(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`_native_digests` and `_restore_checkpoint` open via `open_plain_file`,
-    skipping FIFOs and symlinked parents without blocking or escaping."""
+    """`_native_digests`, `_stage_checkpoint`, and `_restore_checkpoint` open via
+    `open_plain_file`, skipping FIFOs/linked parents and ignoring post-open swaps."""
     import os
 
     home = tmp_path / "home"
     sessions = home / ".codex/sessions"
     sessions.mkdir(parents=True)
-    (sessions / "rollout.jsonl").write_text('{"ok": true}\n', encoding="utf-8")
+    rollout = sessions / "rollout.jsonl"
+    rollout.write_text('{"ok": true}\n', encoding="utf-8")
     os.mkfifo(sessions / "pipe.jsonl")
     outside = tmp_path / "outside"
     outside.mkdir()
-    (outside / "secret.jsonl").write_text('{"secret": true}\n', encoding="utf-8")
+    secret = outside / "secret.jsonl"
+    secret.write_text('{"secret": true}\n', encoding="utf-8")
     (sessions / "linked").symlink_to(outside)
 
     digests = runtime._native_digests(home, "codex", ())
     assert len(digests) == 1
+
+    real_open_plain = runtime.open_plain_file
+    swapped: list[bool] = []
+
+    def swap_after_open(root: Path, path: Path):  # noqa: ANN202
+        """Replace `rollout.jsonl` with a symlink after its descriptor opens."""
+        stream = real_open_plain(root, path)
+        if stream is not None and path == rollout and not swapped:
+            rollout.unlink()
+            rollout.symlink_to(secret)
+            swapped.append(True)
+        return stream
+
+    monkeypatch.setattr(runtime, "open_plain_file", swap_after_open)
+    monkeypatch.setattr(runtime, "_converter", lambda *args, **kwargs: None)
+    stage_scratch = tmp_path / "stage-scratch"
+    stage_scratch.mkdir()
+    kept = stage_scratch / "kept"
+    artifacts = runtime._stage_checkpoint(
+        kept, home, stage_scratch, "codex", "fixture", ()
+    )
+    assert swapped == [True]
+    assert [a["path"] for a in artifacts] == [".codex/sessions/rollout.jsonl"]
+    assert (kept / ".codex/sessions/rollout.jsonl").read_text() == '{"ok": true}\n'
+    monkeypatch.setattr(runtime, "open_plain_file", real_open_plain)
 
     scratch = tmp_path / "scratch"
     restored = scratch / "restore"

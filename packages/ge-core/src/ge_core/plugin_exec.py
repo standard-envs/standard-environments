@@ -1002,19 +1002,14 @@ async def store_traces(
                 with store.open_write(
                     trace_name(analysis_id, f"{prefix}{name}")
                 ) as target:
-                    if path.suffix == ".db":
-                        mask_native(
-                            path,
-                            target,
-                            material,
-                            identity=identity,
-                            directory=logs.parent,
-                        )
-                    else:
-                        with io.TextIOWrapper(
-                            raw, encoding="utf-8", errors="replace"
-                        ) as source:
-                            _mask_stream(source, target, material)
+                    mask_native(
+                        path,
+                        target,
+                        material,
+                        identity=identity,
+                        directory=logs.parent,
+                        stream=raw,
+                    )
             kept += 1
         except Exception as exc:
             logger.warning("trace %s not kept: %s", name, type(exc).__name__)
