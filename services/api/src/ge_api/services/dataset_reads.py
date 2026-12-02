@@ -542,23 +542,29 @@ def _member_probe_run_counts(
 def _matched_publication_run_counts(
     principal: Principal | None, publications: sa.CTE
 ) -> sa.CTE:
-    """Count eligible runs only for the publications matched by a keyword search.
+    """Count a keyword search's runs from their stored `dataset:` keys, or a member.
 
-    Each run's `dataset:` keys hold the mapping, so the count reads them once; a run
-    with no row of this shape still counts through its pinned member.
+    A stored key names a publication once, so no member task is probed for it; a run
+    with no row of this shape counts through the pinned member that list reads.
     """
     from ge_api.services.run_list_rows import SHAPE
 
     jobs = _ranking_jobs(principal, _ranking_viewer_keys(principal))
     matched = sa.select(publications.c.dataset_id)
-    key = sa.func.substr(RunListKey.key, len(DATASET_KEY_PREFIX) + 1)
-    dataset_id = sa.cast(key, sa.Uuid)
+    keys = sa.select(
+        (
+            sa.literal(DATASET_KEY_PREFIX) + sa.cast(publications.c.dataset_id, sa.Text)
+        ).label("key"),
+        publications.c.dataset_id.label("dataset_id"),
+    ).subquery("catalog_matched_keys")
     stored = (
-        sa.select(dataset_id.label("dataset_id"), sa.func.count().label("run_count"))
+        sa.select(keys.c.dataset_id, sa.func.count().label("run_count"))
         .select_from(jobs)
+        .join(RunListRow, RunListRow.job_id == jobs.c.job_id)
         .join(RunListKey, RunListKey.job_id == jobs.c.job_id)
-        .where(RunListKey.key.startswith(DATASET_KEY_PREFIX), dataset_id.in_(matched))
-        .group_by(key)
+        .join(keys, keys.c.key == RunListKey.key)
+        .where(RunListRow.shape == SHAPE)
+        .group_by(keys.c.dataset_id)
     )
     pending = (
         sa.select(jobs.c.job_id, jobs.c.task_id)

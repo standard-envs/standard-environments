@@ -12,3 +12,9 @@
   status: pass
   method: "Read 'Benchmark discovery' and 'Catalog query work' against dataset_reads.list_publications, _matched_publication_run_counts, _member_probe_run_counts, run_datasets and run_list_rows._keys; re-measured the filtered counts read-only on the shared database. Taxonomy registry and pipeline sections were not re-read."
   details: "Keyword run counts read each run's stored dataset: keys when the projection is current, keep the member probe while a rebuild is due, and state the once-per-publication rule and its one difference from the unfiltered list."
+- note: "okf/architectures/run-submission.md"
+  by: "deepseek/sta-258-dataset-run-counts"
+  at: "2026-12-02T15:05:36.262319Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for the run_list_keys 'dataset:' prefix and for run key writing; it states neither, so the writer's constant rename needs no text here. Read: nothing else of the note."

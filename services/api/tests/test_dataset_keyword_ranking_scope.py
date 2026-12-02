@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.sql.elements import BindParameter, ColumnElement
-from sqlalchemy.sql.selectable import CTE, CompoundSelect, Select, Subquery
+from sqlalchemy.sql.selectable import CTE, CompoundSelect, Subquery
 
 from ge_api.db.tables import (
     CanonicalDatasetTask,
@@ -78,14 +78,6 @@ def _contains_column(statement: object, column: ColumnElement[object]) -> bool:
     return any(_shares_column(node, column) for node in _walk(statement))
 
 
-def _projects_column(statement: Select, column: ColumnElement[object]) -> bool:
-    """Whether a select projects an expression built on a base table column."""
-    return any(
-        any(_shares_column(node, column) for node in _walk(projected))
-        for projected in statement.selected_columns
-    )
-
-
 def _contains_value(statement: object, value: object) -> bool:
     """Whether a SQLAlchemy bind carries a supplied scalar or expanding value."""
     for node in _walk(statement):
@@ -146,7 +138,7 @@ async def test_keyword_counts_read_the_stored_dataset_keys(
     keyed = [
         node
         for node in counts.element.selects
-        if _projects_column(node, RunListKey.key)
+        if _contains_column(node, RunListKey.key)
         and _contains_value(node, DATASET_KEY)
         and _contains_value(node, matched_publication_id)
     ]
