@@ -259,7 +259,7 @@ async def test_a_deleted_benchmark_takes_its_totals_in_its_own_commit(monkeypatc
     after = steps[gone + 1 :]
     # Review finding (#3168, a two-session test with a drain holding the lock) shown
     # invalid: the wait is Postgres's advisory lock (`lock_keys`), held to the drain's
-    # commit, and Tests rule 9 bars a test building real rows for it; this change owns
+    # commit, and Tests rule 9 bars a test building real rows for it; this test pins
     # only the order after the benchmark's commit: lock, delete again, commit.
     assert [kind for kind, _ in after] == ["commit", "lock", "execute", "commit"]
     assert after[1] == ("lock", [BENCHMARK]) and totals(after) == owned

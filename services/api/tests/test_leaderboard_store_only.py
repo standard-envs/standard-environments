@@ -2,6 +2,7 @@
 the kept-live reasons (STA-125)."""
 
 import logging
+import re
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -9,6 +10,7 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import AnalyzeGroupStats
 from ge_api.leaderboard_model_schemas import LeaderboardModelPage
@@ -388,6 +390,24 @@ async def test_a_rebuild_after_the_default_read_routes_an_excluded_viewer_live(
     rebuilt = _group_rows(_group_row("p0", default=True, task_ids=[hidden]))
     assert await _read(None, "gone", **rebuilt) is None
     assert "reason=viewer" in caplog.text
+
+
+async def test_the_re_read_takes_the_partition_and_the_default_in_one_statement(
+    saved, monkeypatch
+):
+    """The partition and the default come from one statement with the columns telling
+    them apart, so no rebuild can commit between the two."""
+    _no_build_coming(monkeypatch, None, (_covered_row(), (False, False)), None)
+    fields = _group_rows(*DEFAULT_ONLY)
+    with pytest.raises(BenchmarkRevisionNotFound, match=UNKNOWN_PARTITION):
+        await _read(None, "p1", **fields)
+    fields["execute"].assert_awaited_once()
+    statement = fields["execute"].await_args_list[0].args[0]
+    sql = str(statement.compile(dialect=postgresql.dialect()))
+    assert re.search(r"partition_id = %\(\w+\)s OR \w+\.is_default IS true", sql), sql
+    assert "p1" in statement.compile().params.values()
+    selected = {column.name for column in statement.selected_columns}
+    assert {"partition_id", "is_default", "task_ids"} <= selected
 
 
 async def test_a_named_partition_waits_on_the_groups_marked_blank_row(
