@@ -83,8 +83,9 @@ dependencies = [
     # (`safety_stop_event`, harbor-patches#100) into its own log only takes its own trial to 0, the
     # lowest grade. Harbor's verdict for a refusal is never above 0 (`ungraded_verdict`, #99), so
     # no stop event, the `informational` one included, can raise a score or reach another trial.
-    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@03c7a8d5edaead5a6a016c0cd208208fd3a15b88",
-    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@03c7a8d5edaead5a6a016c0cd208208fd3a15b88#subdirectory=packages/rewardkit",
+    # Pinned at harbor-patches#115 (STA-170): Docker directory downloads stream tar into the host.
+    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@fc9e98896a28c02b068eeb7bfdbdb874e13ff6a1",
+    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@fc9e98896a28c02b068eeb7bfdbdb874e13ff6a1#subdirectory=packages/rewardkit",
     "httpx==0.28.1",
     "jsonschema==4.26.0",
     "pydantic==2.13.4; python_version < '3.15'",

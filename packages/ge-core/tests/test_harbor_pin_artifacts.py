@@ -1,5 +1,5 @@
-"""Pins for harbor-patches#91, #93, #95, #96 and #114, read from the installed Harbor,
-so a replay that loses one of their rules fails at the pin move."""
+"""Pins for harbor-patches#91, #93, #95, #96, #114 and #115, read from the installed
+Harbor, so a replay that loses one of their rules fails at the pin move."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import os
 from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -673,3 +673,90 @@ async def test_the_pin_tells_a_collect_hook_the_agent_error(
             ("main", expected),
             ("world", expected),
         ]
+
+
+async def test_the_pin_streams_a_docker_folder_into_the_host_with_no_archive(
+    tmp_path: Path,
+) -> None:
+    """A Docker folder download pipes `tar cf -` from the container into the host, so
+    neither disk holds an archive copy of it (#115, the full boot disk of STA-170)."""
+    from harbor.environments.base import ExecResult
+    from harbor.environments.docker.docker import DockerEnvironment
+    from harbor.models.task.config import EnvironmentConfig
+    from harbor.models.trial.paths import TrialPaths
+
+    (tmp_path / "environment").mkdir()
+    (tmp_path / "environment" / "Dockerfile").write_text("FROM ubuntu:24.04\n")
+    trial_paths = TrialPaths(trial_dir=tmp_path / "trial")
+    trial_paths.mkdir()
+    with patch.object(
+        DockerEnvironment, "_detect_windows_containers", return_value=False
+    ):
+        environment = DockerEnvironment(
+            environment_dir=tmp_path / "environment",
+            environment_name="pin",
+            session_id="pin__stream",
+            trial_paths=trial_paths,
+            task_env_config=EnvironmentConfig(docker_image="ubuntu:24.04"),
+        )
+    archive_path = AsyncMock(
+        return_value=ExecResult(stdout="", stderr="", return_code=0)
+    )
+    environment._run_docker_compose_command = archive_path
+    commands: list[list[str]] = []
+
+    def invocation(command: list[str]) -> tuple[list[str], dict[str, str], None]:
+        """Run the compose command's `tar` part on this machine instead."""
+        commands.append(command)
+        return command[command.index("tar") :], dict(os.environ), None
+
+    environment._docker_compose_invocation = invocation
+    source = tmp_path / "app"
+    (source / "node_modules").mkdir(parents=True)
+    (source / "node_modules" / "dep.js").write_text("dep")
+    (source / "keep.txt").write_text("kept")
+
+    await environment.download_dir_with_exclusions(
+        source_dir=str(source), target_dir=tmp_path / "out", exclude=["./node_modules"]
+    )
+
+    assert (tmp_path / "out" / "keep.txt").read_text() == "kept"
+    assert not (tmp_path / "out" / "node_modules").exists()
+    assert commands[0][5:8] == ["tar", "cf", "-"]
+    archive_path.assert_not_awaited()
+
+
+@pytest.mark.parametrize("chained", [False, True], ids=["disk-full", "raised-from"])
+async def test_the_pin_never_copies_a_folder_whole_after_a_full_disk(
+    tmp_path: Path, chained: bool
+) -> None:
+    """After a full disk (`ENOSPC`, bare or chained) the folder is recorded as failed:
+    a whole copy moves more than the stripped one that just filled the disk (#115)."""
+    from harbor.models.trial.paths import EnvironmentPaths
+    from harbor.trial.artifact_handler import ArtifactHandler
+
+    error: Exception = OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+    if chained:
+        wrapper = RuntimeError("tar")
+        wrapper.__cause__ = error
+        error = wrapper
+    environment = _unmounted_environment()
+    environment.service_is_dir = AsyncMock(return_value=True)
+    environment.service_download_dir_with_exclusions.side_effect = error
+    handler = ArtifactHandler(artifacts=["/app"], logger=logging.getLogger(__name__))
+
+    manifest = await handler.download_artifacts(
+        environment,
+        tmp_path / "artifacts",
+        source_artifacts_dir=EnvironmentPaths().artifacts_dir,
+    )
+
+    whole = [
+        call
+        for call in environment.service_download_dir.await_args_list
+        if call.kwargs.get("source_dir") == "/app"
+    ]
+    assert whole == []
+    assert {entry.source: entry.status for entry in manifest.entries}[
+        "/app"
+    ] == "failed"
