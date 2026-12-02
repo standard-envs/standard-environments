@@ -454,6 +454,18 @@ uses = 3
 reason = "the main VM's release watcher: one poll's response, headers and token file, removed before the poll returns"
 
 [[outside]]
+path = "infra/main-vm/last-release.sh"
+names = ["mktemp"]
+uses = 1
+reason = "the release reader on beast: one Deployment read's stderr, removed on every path before commit_head returns"
+
+[[outside]]
+path = "scripts/retry_network.sh"
+names = ["mktemp"]
+uses = 1
+reason = "the release jobs' retry helper on beast: a --stream run's stderr copy, removed by an EXIT trap"
+
+[[outside]]
 path = "infra/temporal/provision.sh"
 names = ["mktemp"]
 uses = 4
