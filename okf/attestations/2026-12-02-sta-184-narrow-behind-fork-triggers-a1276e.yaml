@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "agy/sta-184-narrow-behind-fork-triggers"
+  at: "2026-12-02T01:56:41.894631Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: read lines 487-500 (behind-forks ask-queue) and 870-905 (worker queues) of okf/architectures/live-events.md against test_live_changes.py, behind_fork_state.py, and task_access.py; remaining sections of live-events.md were not re-read."
+  details: "STA-184 updates test_a_published_benchmarks_changes_wake_community_lists to assert exact _sent() subject lists including queue:behind-forks on publish/unpublish; live-events.md already accurately describes queue:behind-forks on ge_live_changes."

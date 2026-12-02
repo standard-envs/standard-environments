@@ -47,6 +47,7 @@ from ge_api.routers import live as live_router
 from ge_api.schemas import BenchmarkLeaderboardPage
 from ge_api.services import analyze_parts, analyze_stats, live_changes
 from ge_api.services.activity import PLUGIN_USE_SOURCES
+from ge_api.services.behind_fork_state import BEHIND_FORK_SUBJECT
 from ge_api.services.board_keys import PAGE_KEY_SUBJECT
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes, readable_subjects
@@ -779,8 +780,8 @@ async def test_a_committed_status_change_names_its_job_and_owner(isolated_engine
 
 
 async def test_a_published_benchmarks_changes_wake_community_lists(isolated_engine):
-    """Publishing, editing and unpublishing a benchmark each send `community` at commit;
-    a private benchmark's edit sends nothing."""
+    """Publishing and unpublishing send `community` and `queue:behind-forks`, editing a
+    published benchmark sends `community` alone, and a private edit sends nothing."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as seed:
         seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
@@ -795,27 +796,25 @@ async def test_a_published_benchmarks_changes_wake_community_lists(isolated_engi
         seed.add(benchmark)
         await seed.commit()
 
-    async def write(**values) -> None:
-        """Commit one update to the benchmark row."""
-        async with factory() as writer:
+    async with _heard(isolated_engine) as heard, factory() as writer:
+        for values, expected in (
+            ({"name": "renamed while private"}, []),
+            (
+                {"visibility": "public", "published_at": sa.func.now()},
+                ["community", BEHIND_FORK_SUBJECT],
+            ),
+            ({"name": "renamed while published"}, ["community"]),
+            (
+                {"visibility": "private", "published_at": None},
+                ["community", BEHIND_FORK_SUBJECT],
+            ),
+        ):
             await writer.execute(
                 sa.update(CustomBenchmark)
                 .where(CustomBenchmark.benchmark_id == benchmark.benchmark_id)
                 .values(**values)
             )
-            await writer.commit()
-
-    async with _heard(isolated_engine) as heard:
-        await write(name="renamed while private")
-        with pytest.raises(TimeoutError):
-            await asyncio.wait_for(heard.get(), timeout=0.3)
-        for values in (
-            {"visibility": "public", "published_at": sa.func.now()},
-            {"name": "renamed while published"},
-            {"visibility": "private", "published_at": None},
-        ):
-            await write(**values)
-            assert await asyncio.wait_for(heard.get(), timeout=5) == "community"
+            assert await _sent(writer, heard) == expected
 
 
 async def test_a_finished_leaderboard_build_wakes_a_page_waiting_on_it(
