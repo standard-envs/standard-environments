@@ -661,6 +661,42 @@ async def test_a_terminal_job_missing_result_and_usage_writes_no_spend_row(
     session.commit.assert_awaited_once()
 
 
+@pytest.mark.parametrize(
+    ("missing_at", "usage", "rollbacks"),
+    [
+        ("collection", None, 0),
+        ("collection", GatewayUsage(2, 30, 6, 0.25), 1),
+        ("ingest", None, 1),
+    ],
+    ids=["unmetered-collection", "metered-collection", "partial-ingest"],
+)
+async def test_resultless_cancellation_rolls_back_only_when_needed(
+    monkeypatch: pytest.MonkeyPatch,
+    missing_at: str,
+    usage: GatewayUsage | None,
+    rollbacks: int,
+) -> None:
+    """Keep the owned transaction until partial ingest or metering needs rollback."""
+    job_id = uuid4()
+    gateway = Meter({})
+    monkeypatch.setattr(gateway, "usage", AsyncMock(return_value=usage))
+    route = _route(gateway, job_id, judge_key=False)
+    service, job, session, handle = _terminal_case(
+        gateway,
+        route,
+        status=RunStatus.CANCELLED,
+        missing_result=missing_at == "collection",
+    )
+    ingest = AsyncMock(side_effect=FileNotFoundError("missing ingest file"))
+    monkeypatch.setattr(worker_service, "ingest_job_result", ingest)
+    monkeypatch.setattr(worker_service, "record_job_serving_providers", AsyncMock())
+
+    assert await service._finish_terminal(session, job, handle, handle) is handle
+
+    assert ingest.await_count == (1 if missing_at == "ingest" else 0)
+    assert session.rollback.await_count == rollbacks
+
+
 @pytest.mark.parametrize("exhausted", [False, True], ids=["retry", "exhausted"])
 async def test_a_missing_success_result_remembers_spend_across_retries(
     exhausted: bool,
