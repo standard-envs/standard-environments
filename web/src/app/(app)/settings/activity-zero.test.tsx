@@ -136,6 +136,20 @@ describe("activityFromZero", () => {
       { plugin: "skill2env", launches: 5, users: 1 },
       { plugin: "qa-or-analysis", launches: 2, users: 1 },
     ]);
+
+    const unicodeOrder = activityFromZero({
+      now,
+      days: 7,
+      inFlight: [],
+      inFlightDeltas: [],
+      launches: [
+        // U+1F600 (supplementary) sits after U+E001 (BMP) in Python code-point order,
+        // whereas UTF-16 code-unit order reverses them (0xD83D < 0xE001).
+        bucketRow({ sourceTable: "analyses", plugin: "p", userKey: "u1", bucketAt: now, userId: "\u{1F600}", launches: 1 }),
+        bucketRow({ sourceTable: "analyses", plugin: "p", userKey: "u2", bucketAt: now, userId: "\uE001", launches: 1 }),
+      ],
+    });
+    expect(unicodeOrder.pluginUseByUser.map(/** Ordered user ids. */ (row) => row.userId)).toEqual(["\uE001", "\u{1F600}"]);
   });
 });
 

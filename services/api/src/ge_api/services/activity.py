@@ -142,14 +142,13 @@ async def read_activity(session: AsyncSession, since: datetime) -> Activity:
     """Count work in flight now and plugin launches since `since`: one grouped query for
     jobs, and per source one for launches plus one for its in-flight status, if any."""
     count = sa.func.count().label("count")
-    in_flight = [
-        InFlight("jobs", kind, str(status), n)
-        for kind, status, n in await session.execute(
-            sa.select(JobSubmission.kind, JobSubmission.status, count)
-            .where(JobSubmission.status.in_(_ACTIVE_JOBS))
-            .group_by(JobSubmission.kind, JobSubmission.status)
-        )
-    ]
+    by_in_flight: defaultdict[tuple[str, str, str], int] = defaultdict(int)
+    for kind, status, n in await session.execute(
+        sa.select(JobSubmission.kind, JobSubmission.status, count)
+        .where(JobSubmission.status.in_(_ACTIVE_JOBS))
+        .group_by(JobSubmission.kind, JobSubmission.status)
+    ):
+        by_in_flight[("jobs", kind, str(status))] += n
     by_user: defaultdict[tuple[str, str | None], int] = defaultdict(int)
     for source in PLUGIN_USE_SOURCES:
         plugin = source.plugin.label("plugin")
@@ -160,7 +159,8 @@ async def read_activity(session: AsyncSession, since: datetime) -> Activity:
                 .where(source.launched, source.in_flight)
                 .group_by(plugin, status)
             )
-            in_flight += [InFlight("plugins", p, str(s), n) for p, s, n in rows]
+            for p, s, n in rows:
+                by_in_flight[("plugins", p, str(s))] += n
         user = source.user.label("user")
         for name, user_id, n in await session.execute(
             sa.select(plugin, user, count)
@@ -173,6 +173,9 @@ async def read_activity(session: AsyncSession, since: datetime) -> Activity:
     for (name, user_id), n in by_user.items():
         launches[name] += n
         users[name] += user_id is not None
+    in_flight = [
+        InFlight(src, name, st, n) for (src, name, st), n in by_in_flight.items()
+    ]
     return Activity(
         in_flight=sorted(
             in_flight, key=lambda row: (row.source, -row.count, row.name, row.status)

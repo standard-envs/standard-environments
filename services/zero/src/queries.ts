@@ -148,8 +148,8 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'datasets.list': viewerArgs, 'datasets.get': datasetArgs,
 };
 /** Widest rolling plugin-launch window served to the owner's Activity section (30 days). */
-export const ACTIVITY_WINDOW_DAYS = 30;
-export const ACTIVITY_WINDOW_MS = ACTIVITY_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+const ACTIVITY_WINDOW_DAYS = 30;
+const ACTIVITY_WINDOW_MS = ACTIVITY_WINDOW_DAYS * 24 * 60 * 60 * 1000;
 // Review finding (RUN_WINDOW is a cap with no incident) does not hold: a page size refuses nothing, and every later page starts after its cursor row.
 // `GET /runs` pages with `limit` the same way: default 50 and no server maximum (routers/runs.py); the Runs table asks for 50 (PAGE_SIZE in
 // runs-table.tsx) and its client clamps at 200 (MAX_RUN_PAGE in runs-client.ts), so 51 is that page and the one row that says a next page exists.

@@ -56,6 +56,7 @@ test('activity count queries answer for audience:owner within 30 days and return
   db.exec(`INSERT INTO "activityInFlightDeltas" VALUES (1, 'job_submissions', 'jobs', 'harbor_run', 'running', -1, 'audience:owner')`);
   db.exec(`INSERT INTO "activityLaunchBuckets" VALUES ('analyses', 'run-analysis', 'u1', ${recent}, 'u1', 2, 'audience:owner'), ('analyses', 'run-analysis', 'u2', ${expired}, 'u2', 9, 'audience:owner')`);
 
+  /** Run a keyed Zero query for the given permission keys. */
   const runFor = (name: string, keys: string[]): Promise<any[]> =>
     delegate.run(mustGetQuery(queries, name).fn({args: {} as any, ctx: {userId: 'u1', keys} as any}) as any) as Promise<any[]>;
 

@@ -24,8 +24,18 @@ import {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Code-unit string comparator matching PostgreSQL `COLLATE "C"` / Python order. */
-const byCodeUnit = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
+/** Unicode code-point string comparator matching Python `str` ordering. */
+function byCodePoint(left: string, right: string): number {
+  if (left === right) return 0;
+  const leftIter = left[Symbol.iterator]();
+  const rightIter = right[Symbol.iterator]();
+  for (;;) {
+    const a = leftIter.next();
+    const b = rightIter.next();
+    if (a.done || b.done) return a.done ? -1 : 1;
+    if (a.value !== b.value) return (a.value.codePointAt(0) ?? 0) - (b.value.codePointAt(0) ?? 0);
+  }
+}
 
 export const activityKeys = {
   all: ["activity"] as const,
@@ -65,10 +75,10 @@ export function activityFromZero({ inFlight, inFlightDeltas, launches, days, now
   const sortedInFlight = [...activeCounts.values()]
     .filter(/** Drop groups whose deltas cancelled their folded count. */ (row) => row.count > 0)
     .sort(/** Match `read_activity`: source asc, count desc, name asc, status asc. */ (left, right) =>
-      byCodeUnit(left.source, right.source)
+      byCodePoint(left.source, right.source)
       || right.count - left.count
-      || byCodeUnit(left.name, right.name)
-      || byCodeUnit(left.status, right.status));
+      || byCodePoint(left.name, right.name)
+      || byCodePoint(left.status, right.status));
 
   const byUser = new Map<string, { plugin: string; userId: string | null; launches: number }>();
   for (const bucket of launches) {
@@ -91,14 +101,14 @@ export function activityFromZero({ inFlight, inFlightDeltas, launches, days, now
   const pluginUse: PluginUse[] = [...pluginTotals.entries()]
     .map(/** Shape per-plugin rollup matching `PluginUse`. */ ([plugin, stats]) => ({ plugin, launches: stats.launches, users: stats.users }))
     .sort(/** Match `read_activity`: launches desc, plugin asc. */ (left, right) =>
-      right.launches - left.launches || byCodeUnit(left.plugin, right.plugin));
+      right.launches - left.launches || byCodePoint(left.plugin, right.plugin));
 
   const pluginUseByUser: PluginUserUse[] = [...byUser.values()]
     .map(/** Shape per-person launch count matching `PluginUserUse`. */ (entry) => ({ plugin: entry.plugin, userId: entry.userId, launches: entry.launches }))
     .sort(/** Match `read_activity`: plugin asc, launches desc, userId asc. */ (left, right) =>
-      byCodeUnit(left.plugin, right.plugin)
+      byCodePoint(left.plugin, right.plugin)
       || right.launches - left.launches
-      || byCodeUnit(left.userId ?? "", right.userId ?? ""));
+      || byCodePoint(left.userId ?? "", right.userId ?? ""));
 
   return { since: new Date(cutoff).toISOString(), inFlight: sortedInFlight, pluginUse, pluginUseByUser };
 }

@@ -20,7 +20,9 @@ from ge_api.db.tables.activity import (
 from ge_api.services.activity import (
     ACTIVITY_WINDOW_DAYS,
     PLUGIN_USE_SOURCES,
+    InFlight,
     maintain_activity_counts,
+    read_activity,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -128,6 +130,8 @@ def test_migration_triggers_cover_activity_sources_and_downgrade_cleanly() -> No
     assert trigger_tables == expected_tables
     assert any("date_trunc('milliseconds'" in sql for sql in executed_sql)
     assert any("'audience:owner'" in sql for sql in executed_sql)
+    assert mig._BACKFILL_IN_FLIGHT in executed_sql
+    assert mig._BACKFILL_LAUNCHES in executed_sql
     for table, name, _ in mig._TRIGGERS:
         assert f"DROP TRIGGER {name} ON {table}" in executed_sql
 
@@ -147,3 +151,23 @@ def test_zero_publication_publishes_all_activity_projection_columns() -> None:
         assert table_name in by_table
         model_cols = {col.name for col in model.__table__.columns}
         assert model_cols <= by_table[table_name]
+
+
+@pytest.mark.asyncio
+async def test_read_activity_merges_overlapping_in_flight_plugins() -> None:
+    """`read_activity` aggregates `(source, name, status)` consistently with Zero."""
+    session = MagicMock()
+    session.execute = AsyncMock(
+        side_effect=[
+            [],  # job_submissions
+            [("shared-plugin", "queued", 2)],  # analyses in_flight
+            [],  # analyses launches
+            [("shared-plugin", "queued", 3)],  # task_qa_sessions in_flight
+            [],  # task_qa_sessions launches
+            [],  # skill2env_generations launches
+        ]
+    )
+
+    result = await read_activity(session, datetime(2026, 12, 1, tzinfo=UTC))
+
+    assert result.in_flight == [InFlight("plugins", "shared-plugin", "queued", 5)]
