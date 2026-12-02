@@ -16,6 +16,33 @@ from ge_okf.cli import app
 from .attestation_test_support import NOTE, RETRACTABLE, _attest, _bundle, _tier, runner
 
 
+def test_attest_names_a_missing_note_with_bracket_tags_literally(
+    tmp_path: Path,
+) -> None:
+    """A note path holding bracket tags is reported as written, not styled."""
+    okf = _bundle(tmp_path)
+    missing = tmp_path / "[b]ghost[/b].md"
+
+    result = runner.invoke(
+        app,
+        [
+            "attest",
+            str(missing),
+            "--name",
+            "a",
+            "--okf",
+            str(okf),
+            "--by",
+            "codex/a",
+            "--method",
+            "Read the note.",
+        ],
+    )
+
+    assert result.exit_code != 0
+    assert "[b]ghost[/b].md is not a note" in result.output
+
+
 def test_attest_retracts_one_reread_and_a_later_correction_reconfirms(
     tmp_path: Path,
 ) -> None:

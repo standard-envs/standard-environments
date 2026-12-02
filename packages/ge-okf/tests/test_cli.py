@@ -5,6 +5,7 @@ import re
 import textwrap
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 from typer.testing import CliRunner
 
@@ -100,6 +101,46 @@ def test_cli_freshness_table_prints_markup_in_findings_literally(
 
     assert "[b]X[/b]" in result.output
     assert "[i]c[/i].md" in result.output
+
+
+def test_cli_graph_errors_print_markup_in_the_values_literally(tmp_path: Path):
+    """A graph format or path holding bracket tags prints as written."""
+    unknown = runner.invoke(app, ["graph", str(tmp_path), "--format", "[b]x[/b]"])
+    absent = runner.invoke(app, ["graph", str(tmp_path / "[bold]gone[/bold]")])
+
+    assert "'[b]x[/b]'" in unknown.output
+    assert "[bold]gone[/bold]" in absent.output
+
+
+def test_cli_report_error_prints_markup_in_the_path_literally(tmp_path: Path):
+    """A report path holding bracket tags prints as written."""
+    result = runner.invoke(app, ["report", str(tmp_path / "[i]gone[/i]")])
+
+    assert "[i]gone[/i]" in result.output
+
+
+def test_cli_impact_prints_markup_in_the_base_and_findings_literally(
+    tmp_path: Path, monkeypatch
+):
+    """The impact base and its missing-update lines print bracket tags as written."""
+    report = SimpleNamespace(
+        changed_paths=["[b]src[/b].py"],
+        unmapped_paths=[],
+        required_unmapped_paths=[],
+        excluded_paths=[],
+        missing_updates=[
+            SimpleNamespace(source_path="[b]src[/b].py", concept_paths=["[i]c[/i].md"])
+        ],
+        edited_dependency_only=[],
+        is_current=False,
+    )
+    monkeypatch.setattr(cli_module, "check_impact", lambda *args, **kwargs: report)
+
+    result = runner.invoke(app, ["impact", str(tmp_path), "--base", "[u]HEAD[/u]"])
+
+    assert result.exit_code == 1
+    assert "Base: [u]HEAD[/u]" in result.output
+    assert "[b]src[/b].py requires: [i]c[/i].md" in result.output
 
 
 def test_cli_validate_missing_target():
