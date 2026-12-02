@@ -191,6 +191,9 @@ def _file(path: str, *, previewable: bool = True) -> TrialFileRead:
 
 def _session(**reads: AsyncMock) -> AsyncSession:
     """A session whose awaited reads are the mocks given by name."""
+    # Review (pre-push, 2026-12-02), shown invalid: the where, order_by, offset, limit
+    # and between clauses are SQL, and STA-264 asserts no SQL text, so only a database
+    # could pin them; each test pins what the code does with the rows a query returns.
     return cast(AsyncSession, SimpleNamespace(**reads))
 
 
@@ -350,6 +353,9 @@ async def test_a_window_past_the_first_chunk_starts_inside_the_chunk_it_reads():
 @pytest.mark.parametrize(("given", "offset"), [(-5, 0), ("7", 7), (None, 0)])
 async def test_a_window_offset_is_a_whole_number_never_below_the_start(given, offset):
     """A negative or text offset from a model's tool call becomes a safe start."""
+    # Review (pre-push, 2026-12-02), shown invalid: a non-numeric offset raises at all
+    # six `int(args.get("offset", 0))` sites in Task QA, so a test for it belongs with
+    # that shared argument handling, not with this window.
     session, _ = _window_session(texts=[_chunk(100)])
     args = {} if given is None else {"offset": given}
 
@@ -905,6 +911,8 @@ async def test_saved_groups_name_the_tasks_their_definitions_hold_in_order():
 
 async def test_a_backfill_asks_for_trials_not_current_on_this_version(monkeypatch):
     """The record's extractor and scrub versions decide stale, among complete copies."""
+    # Review (pre-push, 2026-12-02), shown invalid: the expected versions are the live
+    # constants, so a bump moves both sides; a dropped key or another value still fails.
     stale = AsyncMock(return_value=[uuid4()])
     monkeypatch.setattr(trial_records, "stale_trial_ids", stale)
     session, task = _session(), uuid4()
