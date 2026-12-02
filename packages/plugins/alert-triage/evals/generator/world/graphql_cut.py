@@ -5,8 +5,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
-# Review (headless, 2026-11-14), not changed: an alias or a directive is read as a field and refused
-# as one the fake does not hold. No recorded operation uses either, and the refusal names the word.
+# Review (headless, 2026-11-14 and 2026-12-02), not changed: an alias or a directive, on a field, a fragment
+# or an operation, is read as a field and refused as one the fake does not hold. No recorded operation uses
+# either, the refusal names the word, and a directive fragment selecting a mutation field under `query` runs nothing.
 TOKEN = re.compile(r'#[^\n]*|"""(?:\\"""|(?!""")[\s\S])*"""|"(?:\\.|[^"\\])*"|\.\.\.|[A-Za-z_]\w*|[{}()]')
 #: The object types a fragment may name here; one on any other type is not something this cut can judge.
 OBJECTS = ("Repository", "PullRequest", "User", "Bot", "Organization", "Mannequin", "EnterpriseUserAccount")
@@ -87,7 +88,10 @@ def _parse(
             parsed = selection(None if was_set else "top")
             if not was_set:
                 top = parsed
-        elif words[at] == "{" and not op_type:
+        elif words[at] == "{" and op_type:
+            op_type = "multiple"  # a shorthand selection after an operation is a second operation
+            selection()
+        elif words[at] == "{":
             op_type, name = "query", ""
             top = selection("top")
         else:

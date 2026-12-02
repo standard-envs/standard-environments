@@ -30,6 +30,9 @@ ROOT = {
     "user_url": "https://api.github.com/users/{user}",
 }
 REACTIONS = ("THUMBS_UP", "THUMBS_DOWN", "LAUGH", "HOORAY", "CONFUSED", "HEART", "ROCKET", "EYES")
+# Review (headless, 2026-12-02), not changed: not derived from `Gh._operations`, which maps an operation name
+# to its type and handler. The handlers' answers carry these fields, but the wrong-root check runs before any
+# handler does. A handler that has run may already have opened a pull request or resolved a thread.
 ROOT_FIELDS: dict[str, tuple[str, frozenset[str]]] = {
     "query": ("Query", frozenset({"repository", "viewer"})),
     "mutation": ("Mutation", frozenset({"createPullRequest", "resolveReviewThread"})),
@@ -175,6 +178,8 @@ class Gh:
         try:
             op_type, name, top, fragments, locations = read_located(query if isinstance(query, str) else "")
             entry["operation"] = name
+            # Review (headless, 2026-12-02), not changed: a document of more than one operation skips this check,
+            # since its type is `multiple` and the operation check below refuses it before anything runs.
             if op_type in ROOT_FIELDS:
                 root_type, _ = ROOT_FIELDS[op_type]
                 _, wrong_fields = ROOT_FIELDS["mutation" if op_type == "query" else "query"]
