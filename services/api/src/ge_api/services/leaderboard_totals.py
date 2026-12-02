@@ -27,6 +27,7 @@ from ge_api.services.analyze_stats import BOARD_OWNERS, Family, returned_parents
 from ge_api.services.dataset_leaderboard import (
     RoundScope,
     community_scope,
+    creator_private_families,
     creator_scope,
 )
 from ge_api.services.identity import DatabasePrincipalRepository
@@ -253,10 +254,6 @@ async def with_creators(
 ) -> list[Owner]:
     """*owners* in their own scope, and the creator of each custom group or setup on a
     dataset among them or *pools* in that creator's pool (`creator_scope`), sorted."""
-    # Review finding (#3118, each creator pool rewrites the family's whole history)
-    # stands by ruling: a creator pool is the community numbered with the creator's
-    # runs, so a community score changes every pool; STA-254 stores the community once
-    # with creator deltas, before or with STA-155.
     held = set(owners)
     datasets = sorted(
         {*pools, *(owner_id for kind, owner_id in held if kind == "dataset")}
@@ -299,6 +296,45 @@ async def stored_owners(session: AsyncSession, owners: Iterable[Owner]) -> set[O
     }
 
 
+async def private_families(
+    session: AsyncSession,
+    creators: Collection[Owner],
+    families: Collection[Family] | None = None,
+) -> dict[Owner, set[Family]]:
+    """The families, of *families* or all, where each of *creators* holds a private
+    trial on their dataset, the only ones whose pool differs from the community's."""
+    if not creators or (families is not None and not families):
+        return {}
+    pairs = sorted({(owner_id, creator) for _, owner_id, creator in creators})
+    found: dict[Owner, set[Family]] = {}
+    for dataset_id, creator, org, name in await session.execute(
+        creator_private_families(pairs, families)
+    ):
+        found.setdefault(("dataset", dataset_id, creator), set()).add((org, name))
+    return found
+
+
+async def stored_families(
+    session: AsyncSession, owners: Collection[Owner]
+) -> dict[Owner, set[str]]:
+    """The family keys each of *owners* has totals rows for."""
+    key = (
+        LeaderboardTaskTotals.owner_kind,
+        LeaderboardTaskTotals.owner_id,
+        LeaderboardTaskTotals.creator,
+    )
+    if not owners:
+        return {}
+    found: dict[Owner, set[str]] = {}
+    for kind, owner_id, creator, task_key in await session.execute(
+        sa.select(*key, LeaderboardTaskTotals.task_key)
+        .where(sa.tuple_(*key).in_(sorted(set(owners))))
+        .distinct()
+    ):
+        found.setdefault((kind, owner_id, creator), set()).add(task_key)
+    return found
+
+
 async def store_owner_totals(
     session: AsyncSession, owner: Owner, families: Collection[Family] | None
 ) -> None:
@@ -334,8 +370,8 @@ async def store_task_totals(
     held: Mapping[tuple[str, UUID], Collection[Family]],
     scored: Collection[Family] = (),
 ) -> None:
-    """Rewrite each owner's *held* families and their forks' parents, and those and
-    *scored* in each holding dataset's creator pools; an unstored owner goes whole."""
+    """Rewrite each owner's *held* families and their forks' parents, an unstored one
+    whole, and those and *scored* for each holding dataset's creators."""
     asked = {*scored, *(f for fams in held.values() for f in fams)}
     if not asked:
         return
@@ -355,27 +391,60 @@ async def store_task_totals(
     pools = await datasets.holdings(session, every, None)
     await lock_owners(session, sorted(pools))
     owners = await with_creators(session, held, pools)
+    creators = [owner for owner in owners if owner[2]]
+    owners = [owner for owner in owners if not owner[2]]
     stored = await stored_owners(session, owners)
     # Review finding (PR 3077, bound this per-owner loop) stands as decided: the drain
     # already locks, reads and asks a rebuild of each owner here (`mark_family_boards`);
     # this adds one delete and one family-narrowed insert each, `totals_ms` times it,
     # and a work budget is a cap Code rule 12 allows only after a recorded incident.
     for owner in owners:
-        kind, owner_id, creator = owner
-        families = set(filled.get((kind, owner_id), ()))
-        if creator:
-            families |= pools.get(owner_id, set())
+        families = set(filled.get(owner[:2], ()))
         # Review finding (#3118, an empty owner is read whole each time) does not hold:
         # a whole store leaves an owner rowless only when its scope has no attempt, so
         # that read returns nothing; telling it from unstored needs a new marker column.
         await store_owner_totals(session, owner, families if owner in stored else None)
+    wanted = {
+        owner_id: {*filled.get(("dataset", owner_id), ()), *pools.get(owner_id, ())}
+        for _, owner_id, _ in creators
+    }
+    await _store_creators(session, creators, wanted)
+
+
+async def _store_creators(
+    session: AsyncSession,
+    creators: Collection[Owner],
+    asked: Mapping[UUID, Collection[Family]],
+) -> None:
+    """Rewrite each creator's *asked* families holding their private trial and drop the
+    creator rows of the rest: a creator keeps rows only where their pool differs."""
+    if not creators:
+        return
+    every = {family for families in asked.values() for family in families}
+    private = await private_families(session, creators, every)
+    pairs = {
+        (owner_id, family_key(*f)) for owner_id, fams in asked.items() for f in fams
+    }
+    if pairs:
+        await session.execute(
+            sa.delete(LeaderboardTaskTotals).where(
+                LeaderboardTaskTotals.owner_kind == "dataset",
+                LeaderboardTaskTotals.creator != "",
+                sa.tuple_(
+                    LeaderboardTaskTotals.owner_id, LeaderboardTaskTotals.task_key
+                ).in_(sorted(pairs)),
+            )
+        )
+    for owner, families in sorted(private.items()):
+        if mine := families & set(asked.get(owner[1], ())):
+            await store_owner_totals(session, owner, mine)
 
 
 async def unstore_new_creator(
     session: AsyncSession, dataset_id: UUID, creator: str
 ) -> None:
     """Delete *creator*'s totals on the dataset when the custom group or setup just
-    flushed is their only one, so the board rebuild stores them whole, old rows gone."""
+    flushed is their only one, so the board rebuild stores their private families."""
     # FOR KEY SHARE waits out another save's uncommitted delete of these rows, so a
     # creator whose last group goes as their first setup lands counts 1 (#3247 review).
     # Review finding (#3247, no PostgreSQL race test for this lock) does not hold: Tests
@@ -412,19 +481,41 @@ async def unstore_new_creator(
     )
 
 
+async def _unstored_private(
+    session: AsyncSession, creators: Collection[Owner]
+) -> list[tuple[Owner, set[Family]]]:
+    """Each of *creators* with the families holding their private trial that have no
+    totals rows, the only rows a creator keeps (`_store_creators`)."""
+    private = await private_families(session, creators)
+    stored = await stored_families(session, list(private))
+    pending = (
+        (owner, {f for f in fams if family_key(*f) not in stored.get(owner, ())})
+        for owner, fams in sorted(private.items())
+    )
+    return [(owner, families) for owner, families in pending if families]
+
+
 async def _store_whole(
-    sessions: async_sessionmaker[AsyncSession], pending: Iterable[Owner], caller: str
+    sessions: async_sessionmaker[AsyncSession],
+    pending: Iterable[tuple[Owner, Collection[Family] | None]],
+    caller: str,
 ) -> tuple[int, Exception | None]:
-    """Store whole each of *pending* still rowless under its owner lock, each in its own
-    commit, failures logged as *caller*'s; returns the stored count, first failure."""
+    """Store each of *pending* whole, or its families, still rowless under its owner
+    lock, each in its own commit; returns the stored count and first failure."""
     done = 0
     failed: Exception | None = None
-    for owner in pending:
+    for owner, families in pending:
         try:
             async with sessions() as session, session.begin():
                 await lock_owners(session, [owner[1]])
-                if not await stored_owners(session, [owner]):
-                    await store_owner_totals(session, owner, None)
+                left: set[Family] | None = None
+                if families is None:
+                    left = set() if await stored_owners(session, [owner]) else None
+                else:
+                    held = (await stored_families(session, [owner])).get(owner, set())
+                    left = {f for f in families if family_key(*f) not in held}
+                if left is None or left:
+                    await store_owner_totals(session, owner, left)
                     done += 1
         except Exception as exc:
             failed = failed or exc
@@ -442,23 +533,22 @@ async def _store_whole(
 async def store_new_creators(
     sessions: async_sessionmaker[AsyncSession], dataset_id: UUID
 ) -> None:
-    """Store whole each creator pool on the dataset with no totals, the dataset board
-    rebuild's step after a first custom group or setup (`unstore_new_creator`)."""
+    """Store each creator's private families on the dataset that have no totals, the
+    dataset board rebuild's first step after a first custom group or setup."""
     # Review finding (#3247, empty pools re-stored each rebuild, O(N^2) as N creators
-    # join) does not hold as a cost, as at `_rebuild_creator_totals`: a pool is empty
-    # only before the dataset's first attempt, whose drain stores every pool whole.
+    # join) no longer holds: a creator with no private trial stores nothing, after one
+    # batched read of the dataset's private families and one of its stored keys.
     async with sessions() as session:
-        owners = await with_creators(session, [], [dataset_id])
-        stored = await stored_owners(session, owners)
-    pending = [owner for owner in owners if owner not in stored]
+        creators = await with_creators(session, [], [dataset_id])
+        pending = await _unstored_private(session, creators)
     _, failed = await _store_whole(sessions, pending, "rebuild")
     if failed is not None:
         raise failed
 
 
 async def backfill_task_totals(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Store whole each board owner with no totals, each in its own commit under the
-    owner lock the drain takes, so two starts or a crash leave none half stored."""
+    """Store each rowless board owner whole and each creator's unstored private family,
+    each in its own commit under the drain's owner lock, so none is left half stored."""
     started = time.monotonic()
     # Review finding (#3118, catch a failed owner read) does not hold: `project_queued`
     # retries the whole start pass when a step raises, as for `backfill_stored_pages`'
@@ -473,8 +563,14 @@ async def backfill_task_totals(sessions: async_sessionmaker[AsyncSession]) -> in
                     for owner_id in await session.scalars(sa.select(column).distinct())
                 }
         owners = await with_creators(session, held)
-        stored = await stored_owners(session, owners)
-        pending = [owner for owner in owners if owner not in stored]
+        own = [owner for owner in owners if not owner[2]]
+        stored = await stored_owners(session, own)
+        pending: list[tuple[Owner, Collection[Family] | None]] = [
+            (owner, None) for owner in own if owner not in stored
+        ]
+        pending += await _unstored_private(
+            session, [owner for owner in owners if owner[2]]
+        )
     done, failed = await _store_whole(sessions, pending, "backfill")
     logger.info(
         "leaderboard totals backfill owners=%d stored=%d ms=%d",

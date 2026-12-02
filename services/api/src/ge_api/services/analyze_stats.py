@@ -3002,8 +3002,10 @@ async def rebuild_dataset(
 
         return Computed(partial(_lock_dataset, dataset_id=dataset_id), store, fresh)
 
-    # The header runs first, as a benchmark's setups do: its build reads no group
-    # board, so a hung group step cannot delay the rows.
+    # The totals run first, so this pass's boards read a new creator's rows; then the
+    # header, as a benchmark's setups do, so a hung group step cannot delay its rows.
+    with pass_lap("totals"):
+        totals = await _rebuild_creator_totals(sessions, dataset_id)
     rounds = await _rebuild_rounds_header(sessions, dataset_id)
     async with sessions() as session:
         unpublished = await session.get(CanonicalDatasetPublication, dataset_id) is None
@@ -3025,26 +3027,22 @@ async def rebuild_dataset(
     )
     with pass_lap("setups"):
         setups = await rebuild_model_group_settings(sessions, "dataset", dataset_id)
-    with pass_lap("totals"):
-        totals = await _rebuild_creator_totals(sessions, dataset_id)
     return remarked | setups | rounds | totals
 
 
 async def _rebuild_creator_totals(
     sessions: async_sessionmaker[AsyncSession], dataset_id: UUID
 ) -> RebuildPass:
-    """Store whole the dataset's creators with no totals, after their save commits; a
-    failure fails the pass, so the workflow reruns it."""
+    """Store the dataset creators' private families with no totals, after their save
+    commits; a failure fails the pass, so the workflow reruns it."""
     # Review finding (#3247, this import closes a cycle with leaderboard_totals) does
     # not hold as a defect: a deferred import is this module's way across that edge
     # (`mark_family_boards` defers score_projection), and moving BOARD_OWNERS out is a
     # move of its own under Git rule 3, as the #2716 note at `mark_family_boards` says.
     from ge_api.services.leaderboard_totals import store_new_creators
 
-    # Review finding (STA-255 pre-push, each pass re-stores an empty creator) does not
-    # hold as a cost: a creator pool holds the dataset's community pool, so it is empty
-    # only while the dataset has no attempt, when a pass adds a lock and an empty read
-    # per creator; telling empty from unstored needs a marker (`store_task_totals`).
+    # Review finding (STA-255 pre-push, each pass re-stores an empty creator) no longer
+    # holds: a creator with no private trial has no family to store (STA-254).
     try:
         await store_new_creators(sessions, dataset_id)
     except Exception as exc:

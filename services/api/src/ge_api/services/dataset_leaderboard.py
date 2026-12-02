@@ -343,6 +343,43 @@ def creator_scope(dataset_id: UUID, creator_id: str) -> RoundScope:
     return replace(community, restrict_rounds=rounds)
 
 
+def creator_private_families(
+    creators: Collection[tuple[UUID, str]], families: Collection[tuple[str, str]] | None
+) -> sa.Select[tuple[UUID, str, str, str]]:
+    """Each (dataset, creator) of *creators* with the slot families, of *families* or
+    all, holding an eligible member trial of their own run that is not public."""
+    # Only these trials put a creator pool (`creator_scope`) apart from the community's;
+    # the totals store a creator's rows for these families alone (STA-254).
+    ran = run_family("ran_task")
+    pinned = sa.orm.aliased(Task, name="pinned_task")
+    launched = group_job_membership(
+        group_ids=sa.select(RunGroup.group_id).where(
+            sa.tuple_(RunGroup.dataset_id, RunGroup.submitted_by).in_(sorted(creators))
+        )
+    )
+    trials = (
+        sa.select(RunGroup.dataset_id, RunGroup.submitted_by, pinned.org, pinned.name)
+        .select_from(TrialOutcome)
+        .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
+        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+        .join(launched, launched.c.job_id == TrialOutcome.root_agent_job_id)
+        .join(RunGroup, RunGroup.group_id == launched.c.group_id)
+    )
+    statement = _member_trials(
+        trials, ran, pinned, CanonicalDatasetTask.dataset_id == RunGroup.dataset_id
+    ).where(
+        TrialOutcome.eligible,
+        JobSubmission.purged_at.is_(None),
+        JobSubmission.kind == HARBOR_RUN_KIND,
+        ~public_task_trial_clause(),
+    )
+    if families is not None:
+        statement = statement.where(
+            sa.tuple_(pinned.org, pinned.name).in_(sorted(families))
+        )
+    return statement.distinct()
+
+
 def _branched(base: str, suffix: str) -> str:
     """`base`, or `base_suffix` when both round sets share one statement."""
     return base if suffix == "" else f"{base}_{suffix}"
