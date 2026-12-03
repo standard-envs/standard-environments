@@ -39,7 +39,7 @@ def _module_source(module: str) -> Path | None:
 
 @cache
 def _api_imports(module: str) -> set[str]:
-    """Return API package modules imported here, including relative imports."""
+    """Return API imports, including unresolved dynamic router imports."""
     source = _module_source(module)
     if source is None:
         return set()
@@ -81,30 +81,22 @@ def _api_imports(module: str) -> set[str]:
                 and target.value.startswith("ge_api.")
             ):
                 imports.add(target.value)
-            elif module == "ge_api.routers" or module.startswith("ge_api.routers."):
+            elif (
+                any(
+                    isinstance(part, ast.Constant)
+                    and isinstance(part.value, str)
+                    and "ge_api.routers" in part.value
+                    for part in ast.walk(target)
+                )
+                or module == "ge_api.routers"
+                or module.startswith("ge_api.routers.")
+            ):
                 imports.add(UNKNOWN_ROUTER_IMPORT)
     return imports
 
 
-@cache
-def _has_unresolved_router_import() -> bool:
-    """Detect router modules whose dynamic imports hide their destination."""
-    router_root = SOURCE / "routers"
-    for source in router_root.rglob("*.py"):
-        parts = source.relative_to(router_root).with_suffix("").parts
-        module_parts = parts[:-1] if parts[-1] == "__init__" else parts
-        module = "ge_api.routers"
-        if module_parts:
-            module += "." + ".".join(module_parts)
-        if UNKNOWN_ROUTER_IMPORT in _api_imports(module):
-            return True
-    return False
-
-
 def _imports_module(start: str, target: str) -> bool:
     """Check whether this API module can import a target through its dependencies."""
-    if _has_unresolved_router_import():
-        return True
     package_imports = _api_imports("ge_api.routers")
     if target in package_imports or UNKNOWN_ROUTER_IMPORT in package_imports:
         return True
