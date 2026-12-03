@@ -1510,13 +1510,26 @@ async def test_a_failed_probe_disconnects_a_public_endpoint() -> None:
 
 
 async def test_a_settled_relay_keeps_its_status_through_a_failed_probe() -> None:
-    """A relay heartbeat newer than the probe keeps the status the probe would clear."""
-    endpoint = _relay_endpoint(
-        status=EndpointStatus.CONNECTED,
-        last_seen_at=_MOMENT + timedelta(seconds=1),
+    """A heartbeat read under the lock keeps the status the probe would clear."""
+    endpoint = _relay_endpoint(status=EndpointStatus.CONNECTED, last_seen_at=None)
+
+    async def publish(row: ModelEndpoint) -> None:
+        """A heartbeat that committed while the probe ran."""
+        row.last_seen_at = _MOMENT + timedelta(seconds=1)
+
+    session = endpoint_session(on_refresh=publish)
+    await endpoints.refresh_endpoint(
+        session,
+        MemoryStore(),
+        _host_settings(),
+        None,
+        endpoint,
+        transport=_AskedTransport(),
+        resolver=_PublicResolver(),
+        prior_probe=_failed_probe(_MOMENT),
     )
-    await _refresh(endpoint, prior_probe=_failed_probe(_MOMENT))
     assert endpoint.status is EndpointStatus.CONNECTED
+    assert endpoint.last_seen_at == _MOMENT + timedelta(seconds=1)
     assert endpoint.probe_reason == "provider_timeout"
 
 
@@ -1596,8 +1609,9 @@ async def test_a_routing_edit_clears_the_probe_and_the_judge_mark() -> None:
         last_probe_at=_MOMENT, confirmed_server_kind=ServerKind.OPENAI_COMPATIBLE
     )
     endpoint.models = [model]
+    session = endpoint_session()
     _endpoint, _old, reprobe = await endpoints.update_endpoint(
-        endpoint_session(),
+        session,
         MemoryStore(),
         _host_settings(),
         endpoint=endpoint,
@@ -1615,8 +1629,7 @@ async def test_a_routing_edit_clears_the_probe_and_the_judge_mark() -> None:
     assert model.quantization is None
     assert model.quantization_unrecognized is False
     assert model.rejected_quantization_digest is None
-    # The studio fact fence is an increment update. The fake accepts it, and
-    # the compiled value is not a column this test can read back.
+    assert "studio_loaded_facts_version" in session.assigned
 
 
 async def test_certify_refuses_a_revoked_endpoint() -> None:
