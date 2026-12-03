@@ -324,6 +324,7 @@ function setupStudioHarness(options: StudioHarnessOptions = {}) {
     judgeRefresh,
     load,
     submit,
+    zero,
     getProgressChanged: /** Return the captured live-progress callback. */ () => progressChanged,
     renderLauncher,
     editStudioSettings,
@@ -631,7 +632,7 @@ describe("BenchmarkRunLauncher Studio reconciliation", /** Focused reconciliatio
       }
     });
 
-    it("repeats Studio verification instead of submitting stale picks when a launch on selection B joins selection A's failing save", /** Greptile P1: a joined launch after controlled selection change must re-verify instead of accepting A's discarded 503. */ async () => {
+    it("repeats Studio verification instead of submitting stale picks when a launch on selection B joins selection A's failing save", /** A joined launch after a controlled selection change re-verifies endpoint detail instead of accepting a discarded error. */ async () => {
       const h = setupStudioHarness({ detailMode: "held", taskCount: 2 });
       const firstDetail = Promise.withResolvers<Response>();
       let detailCalls = 0;
@@ -683,6 +684,100 @@ describe("BenchmarkRunLauncher Studio reconciliation", /** Focused reconciliatio
         expect(readLaunchDraft(h.slot)?.targets[0]?.providerModelId).toBe(h.currentAlias);
       } finally {
         firstDetail.resolve(Response.json({ detail: "cleanup" }, { status: 503 }));
+        h.cleanup();
+      }
+    });
+
+    it("compares repeated verification against the current launch's model alias when the feed already advanced A -> B -> C", /** Re-verifying after a stale callback must diff against the newer launch's live B alias so a B -> C rename blocks submission. */ async () => {
+      const aliasC = "sh-1a2b3c4d-muse-q6k";
+      const h = setupStudioHarness({
+        detailMode: "held",
+        pick: "judge",
+        taskCount: 2,
+        includeBothRosterAliases: true,
+        initialJudgeAliases: [PREVIOUS_ALIAS, "sh-1a2b3c4d-muse-q8"],
+      });
+      const displayB = {
+        ...h.currentDisplay,
+        models: [{ ...h.currentDisplay.models[0]!, judge_certified: true }],
+      };
+      const displayC = {
+        ...h.currentDisplay,
+        models: [{
+          ...h.currentDisplay.models[0]!,
+          gateway_alias: aliasC,
+          harbor_model_name: `openai/${aliasC}`,
+          context_length: 64000,
+          judge_certified: false,
+          load_options: { ...h.currentDisplay.models[0]!.load_options, context_length: 64000, gguf_variant: "Q6_K" },
+        }],
+      };
+      const firstDetail = Promise.withResolvers<Response>();
+      const secondSampling = Promise.withResolvers<void>();
+      let detailCalls = 0;
+      const previousFetch = globalThis.fetch;
+      vi.stubGlobal("fetch", /** Hold selection A's failing detail GET and return C on selection B's repeated verification. */ (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).endsWith(`/settings/endpoints/${ENDPOINT_ID}`) && init?.method === "GET") {
+          detailCalls += 1;
+          if (detailCalls === 1) return firstDetail.promise;
+          return Promise.resolve(Response.json({
+            ...displayC, endpoint_id: ENDPOINT_ID, created_at: CREATED_AT,
+            last_seen_at: null, revoked_at: null, status: "connected",
+          }));
+        }
+        return previousFetch(input, init);
+      });
+      const selectionA = { mode: "subset" as const, taskIds: [h.corpusTasks[0]!.id] };
+      const selectionB = { mode: "subset" as const, taskIds: [h.corpusTasks[1]!.id] };
+      try {
+        const view = await h.renderLauncher({
+          taskSelection: selectionA,
+          totalTaskCount: 2,
+          selectedTaskCount: 1,
+        });
+        await h.editStudioSettings();
+        await act(/** Start manual save on selection A (capturing alias A) with owner detail held. */ async () => {
+          fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+        });
+        expect(detailCalls).toBe(1);
+
+        // Feed advances to B while selection switches to B and the user picks B for judge.
+        h.zero.mockReturnValue([{
+          endpointId: ENDPOINT_ID, userId: "dev-contributor", createdAt: Date.parse(CREATED_AT), revokedAt: null,
+          status: "connected", lastSeenAt: null, label: null, display: displayB,
+        }]);
+        view.rerender(
+          <BenchmarkRunLauncher
+            source={datasetSource(DATASET_ID)}
+            devUserId="dev-contributor"
+            taskSelection={selectionB}
+            totalTaskCount={2}
+            selectedTaskCount={1}
+          />,
+        );
+        await act(/** Pick the newly published alias B for judge before launching selection B. */ async () => {
+          fireEvent.change(screen.getByRole("combobox", { name: /^judge model/ }), {
+            target: { value: h.currentAlias },
+          });
+        });
+        expect(screen.getByRole("combobox", { name: /^judge model/ })).toHaveValue(h.currentAlias);
+        vi.mocked(api.setEndpointModelSampling).mockImplementationOnce(/** Hold B's sampling save until A's stale detail settles. */ () => secondSampling.promise);
+        await act(/** Launch selection B while selection A's stale detail read is still pending. */ async () => {
+          fireEvent.click(screen.getByRole("button", { name: "Launch run group" }));
+        });
+        expect(detailCalls).toBe(1);
+        await act(/** Settle selection A's stale detail while launch B owns studioSave, then finish B's sampling save. */ async () => {
+          firstDetail.resolve(Response.json({ detail: "Could not read the Studio endpoint." }, { status: 503 }));
+          await Promise.resolve();
+          secondSampling.resolve();
+        });
+        expect(detailCalls).toBe(2);
+        expect(h.submit).not.toHaveBeenCalled();
+        expect(screen.getByText(/Model variant updated/)).toBeVisible();
+        expect(readLaunchDraft(h.slot)?.judge.model).toBe(aliasC);
+      } finally {
+        firstDetail.resolve(Response.json({ detail: "cleanup" }, { status: 503 }));
+        secondSampling.resolve();
         h.cleanup();
       }
     });

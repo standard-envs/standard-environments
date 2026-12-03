@@ -76,10 +76,30 @@ type TaskSelectionMode = "all" | "subset";
 /** A lane provider from the server registry; the radios render whatever it lists. */
 type RunLane = string;
 
+interface SupersededStudioRefresh {
+  readonly endpointId: string;
+  readonly modelId: string;
+  readonly previousAliases: Set<string>;
+}
+
 interface StudioSave {
   rekeyed: boolean;
-  readonly superseded: Map<string, { readonly endpointId: string; readonly selectedModel: EndpointModel }>;
+  readonly superseded: Map<string, SupersededStudioRefresh>;
   readonly endpoints: Map<string, ModelEndpoint>;
+}
+
+/** Record a stale refresh on *save* so a joined launch re-verifies against its own model snapshot. */
+function recordSupersededRefresh(
+  save: StudioSave | null,
+  endpointId: string,
+  selectedModel: EndpointModel,
+) {
+  if (!save) return;
+  const key = `${endpointId}:${selectedModel.modelId}`;
+  const entry = save.superseded.get(key)
+    ?? { endpointId, modelId: selectedModel.modelId, previousAliases: new Set<string>() };
+  entry.previousAliases.add(selectedModel.gatewayAlias);
+  save.superseded.set(key, entry);
 }
 
 interface PendingLaunch {
@@ -658,7 +678,11 @@ function BenchmarkRunLauncherIntent({
   }
 
   /** Reconcile the model's new alias before a settings save can release a launch. */
-  async function refreshStudioSettings(endpointId: string, selectedModel: EndpointModel) {
+  async function refreshStudioSettings(
+    endpointId: string,
+    selectedModel: EndpointModel,
+    extraPreviousAliases: readonly string[] = [],
+  ) {
     const previous = endpoints.find((endpoint) => endpoint.id === endpointId);
     if (!previous) return;
     /** True when the launcher unmounted or switched away from this save's controlled selection. */
@@ -670,13 +694,13 @@ function BenchmarkRunLauncherIntent({
         ?? await fetchEndpoint(endpointId);
     } catch (detailError) {
       if (staleForSelection()) {
-        studioSave.current?.superseded.set(`${endpointId}:${selectedModel.modelId}`, { endpointId, selectedModel });
+        recordSupersededRefresh(studioSave.current, endpointId, selectedModel);
         return;
       }
       throw detailError;
     }
     if (staleForSelection()) {
-      studioSave.current?.superseded.set(`${endpointId}:${selectedModel.modelId}`, { endpointId, selectedModel });
+      recordSupersededRefresh(studioSave.current, endpointId, selectedModel);
       return;
     }
     if (current.revokedAt) throw new Error("The Studio endpoint was revoked.");
@@ -689,6 +713,13 @@ function BenchmarkRunLauncherIntent({
       const next = current.models.find((candidate) => candidate.modelId === model.modelId);
       return next && next.gatewayAlias !== model.gatewayAlias ? [[model.gatewayAlias, next.gatewayAlias]] : [];
     }));
+    const nextSelected = current.models.find(/** Match the refreshed model to map any extra superseded aliases. */ (candidate) =>
+      candidate.modelId === selectedModel.modelId);
+    if (nextSelected) {
+      for (const previousAlias of extraPreviousAliases) {
+        if (previousAlias !== nextSelected.gatewayAlias) aliases.set(previousAlias, nextSelected.gatewayAlias);
+      }
+    }
     if (!aliases.size) return;
     // The user can choose a different judge while a manual save awaits detail.
     const { targets: currentTargets, judgeModel } = currentStudioPicks.current;
@@ -825,8 +856,12 @@ function BenchmarkRunLauncherIntent({
         ...(judge.judgeBackend && judge.judgeModel ? [judge.judgeModel] : []),
       ]));
       if (stale()) return;
-      for (const { endpointId, selectedModel } of save.superseded.values()) {
-        await refreshStudioSettings(endpointId, selectedModel);
+      for (const { endpointId, modelId, previousAliases } of save.superseded.values()) {
+        if (save.endpoints.has(endpointId)) continue;
+        const currentModel = endpoints
+          .find(/** Match the superseded endpoint in this launch's current snapshot. */ (endpoint) => endpoint.id === endpointId)
+          ?.models.find(/** Match the superseded model in this launch's current snapshot. */ (model) => model.modelId === modelId);
+        if (currentModel) await refreshStudioSettings(endpointId, currentModel, [...previousAliases]);
       }
       if (stale()) return;
       if (save.rekeyed) throw new Error("Model variant updated. Review the refreshed selection and retry launch.");
