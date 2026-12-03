@@ -575,6 +575,10 @@ class _Store:
         for name in self.PATCHED:
             monkeypatch.setattr(builder, name, getattr(self, name))
 
+    def writes(self) -> tuple[list[Any], ...]:
+        """One list per kind of write the builder made through the store."""
+        return (self.created, self.orders, self.updates, self.marked, self.events)
+
     def _raise(self, name: str) -> None:
         """Raise the error a test set for the store function *name*."""
         if name in self.errors:
@@ -1548,7 +1552,7 @@ async def test_a_build_after_the_benchmark_was_archived_writes_nothing(
     answer, _ = await _build(store, chat, [listing], listing)
 
     assert (answer["status"], answer["reason"]) == ("refused", "archived")
-    assert (store.orders, listing.status) == ([], "proposed")
+    assert (store.writes(), listing.status) == (([], [], [], [], []), "proposed")
 
 
 async def test_members_moved_on_the_page_conflict_until_a_list_settles_them(
@@ -1715,7 +1719,7 @@ async def test_a_fork_that_finds_the_benchmark_changed_writes_nothing(
     answer, _ = await _build(store, chat, [listing], listing)
 
     assert {key: answer[key] for key in expected} == expected
-    assert listing.status == "proposed"
+    assert (store.writes(), listing.status) == (([], [], [], [], []), "proposed")
 
 
 async def test_a_build_that_adds_and_keeps_nothing_is_undone(

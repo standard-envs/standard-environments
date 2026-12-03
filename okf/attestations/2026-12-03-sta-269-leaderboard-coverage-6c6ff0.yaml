@@ -1,0 +1,21 @@
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/sta-269-leaderboard-coverage"
+  at: "2026-12-03T09:45:53.276834Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because benchmark-builder.md changed (test citations and a testing sentence, STA-269). Searched each note for test_benchmark_builder_tools, test_fork_lineage, lost_version, _member_rows, FOR UPDATE, unedited, STA-107 and lock_built_benchmark: only benchmark-builder-evals.md matched, on the separate test_benchmark_builder_eval_world.py. The notes were not otherwise re-read."
+  details: "No change: benchmark-builder.md's edit touched only its test citations."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/sta-269-leaderboard-coverage"
+  at: "2026-12-03T09:45:53.276834Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because benchmark-builder.md changed (test citations and a testing sentence, STA-269). Searched each note for test_benchmark_builder_tools, test_fork_lineage, lost_version, _member_rows, FOR UPDATE, unedited, STA-107 and lock_built_benchmark: only benchmark-builder-evals.md matched, on the separate test_benchmark_builder_eval_world.py. The notes were not otherwise re-read."
+  details: "No change: benchmark-builder.md's edit touched only its test citations."
+- note: "okf/research/catalog-search-bakeoff-2026-11-09.md"
+  by: "claude/sta-269-leaderboard-coverage"
+  at: "2026-12-03T09:45:53.276834Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because benchmark-builder.md changed (test citations and a testing sentence, STA-269). Searched each note for test_benchmark_builder_tools, test_fork_lineage, lost_version, _member_rows, FOR UPDATE, unedited, STA-107 and lock_built_benchmark: only benchmark-builder-evals.md matched, on the separate test_benchmark_builder_eval_world.py. The notes were not otherwise re-read."
+  details: "No change: benchmark-builder.md's edit touched only its test citations."
