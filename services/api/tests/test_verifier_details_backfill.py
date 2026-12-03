@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
+from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     Job,
@@ -20,21 +23,32 @@ from ge_api.db.tables import (
 )
 from ge_api.services import verifier_details_backfill as backfill
 from ge_api.services.cli_evidence_policy import PROJECTION_KEY
+from ge_api.services.run_outputs import JobOutputReference, StoredTree
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
 
 
 class _Session:
     """Small transactional session fake that routes the backfill's real selects."""
 
-    def __init__(self, selected: list[UUID], **rows: object) -> None:
+    def __init__(
+        self,
+        selected: list[UUID],
+        *,
+        trials: Mapping[UUID, Trial] | None = None,
+        submissions: Mapping[UUID, JobSubmission] | None = None,
+        jobs: Mapping[UUID, Job] | None = None,
+        criteria: Mapping[UUID, Sequence[object]] | None = None,
+        dimensions: Mapping[UUID, Sequence[object]] | None = None,
+        fail_commit_trial: UUID | None = None,
+    ) -> None:
         """Keep only rows and transaction state exercised by this backfill."""
         self.selected = selected
-        self.trials = rows.get("trials") or {}
-        self.submissions = rows.get("submissions") or {}
-        self.jobs = rows.get("jobs") or {}
-        self.criteria = rows.get("criteria") or {}
-        self.dimensions = rows.get("dimensions") or {}
-        self.fail_commit_trial = rows.get("fail_commit_trial")
+        self.trials = trials or {}
+        self.submissions = submissions or {}
+        self.jobs = jobs or {}
+        self.criteria = criteria or {}
+        self.dimensions = dimensions or {}
+        self.fail_commit_trial = fail_commit_trial
         self.current_trial_id: UUID | None = None
         self.statements: list[sa.Select] = []
         self.pending: list[TrialCriterionResult] = []
@@ -50,8 +64,12 @@ class _Session:
         if table is Trial.__table__ and len(columns) == 1:
             return list(self.selected)
         if table is TrialCriterionResult.__table__:
+            if self.current_trial_id is None:
+                return []
             return list(self.criteria.get(self.current_trial_id, []))
         if table is TrialReward.__table__:
+            if self.current_trial_id is None:
+                return []
             return list(self.dimensions.get(self.current_trial_id, []))
         raise AssertionError(f"unexpected scalar selection from {table}")
 
@@ -62,9 +80,11 @@ class _Session:
         if model is Trial:
             self.current_trial_id = identity
             return self.trials.get(identity)
-        return {JobSubmission: self.submissions, Job: self.jobs}.get(model, {}).get(
-            identity
-        )
+        if model is JobSubmission:
+            return self.submissions.get(identity)
+        if model is Job:
+            return self.jobs.get(identity)
+        return None
 
     def add(self, row: TrialCriterionResult) -> None:
         """Stage a criterion row until its trial commits."""
@@ -106,12 +126,12 @@ def _job(job_id: UUID) -> Job:
     return Job(job_id=job_id, harbor_job_id=UUID(int=1000 + job_id.int))
 
 
-def _submission(job_id: UUID, config: dict[str, object]) -> JobSubmission:
+def _submission(job_id: UUID, config: Mapping[str, Any]) -> JobSubmission:
     """Build the job configuration consumed by the evidence policy."""
-    return JobSubmission(job_id=job_id, harbor_job_config=config)
+    return JobSubmission(job_id=job_id, harbor_job_config=dict(config))
 
 
-def _write_tree(root: Path, detail: dict[str, object]) -> None:
+def _write_tree(root: Path, detail: Mapping[str, Any]) -> None:
     """Write a local manifest view with one RewardKit report."""
     trial_dir, verifier = root / "trial", root / "trial" / "verifier"
     verifier.mkdir(parents=True)
@@ -126,8 +146,11 @@ def _resolved(trial_id: UUID) -> ResolvedTrialArtifacts:
         PurePosixPath("trial"),
         PurePosixPath("."),
         "codex",
-        tree=SimpleNamespace(storage=object()),
-        reference=SimpleNamespace(digest=str(trial_id), close=_close),
+        tree=cast(StoredTree, SimpleNamespace(storage=object())),
+        reference=cast(
+            JobOutputReference,
+            SimpleNamespace(digest=str(trial_id), close=_close),
+        ),
     )
 
 
@@ -155,7 +178,7 @@ async def test_query_pins_evidence_missingness_and_high_value_selectors() -> Non
         raise AssertionError("no selected row should need artifacts")
 
     report = await backfill.backfill_verifier_details(
-        session,
+        cast(AsyncSession, session),
         no_artifacts,
         task_bundle_root=None,
         job_id=job_id,
@@ -240,7 +263,7 @@ async def test_refuses_protected_and_unscored_regrade_evidence_before_resolution
         resolved.append(trial_id)
 
     report = await backfill.backfill_verifier_details(
-        session, resolve, task_bundle_root=None
+        cast(AsyncSession, session), resolve, task_bundle_root=None
     )
 
     assert report.skipped_trial_ids == [protected_id, unscored_id]
@@ -251,7 +274,7 @@ async def test_refuses_protected_and_unscored_regrade_evidence_before_resolution
 async def test_commit_failure_rolls_back_one_trial_and_backfills_the_next(
     monkeypatch, tmp_path: Path
 ) -> None:
-    """A failed insert is rolled back while the next regrade repairs missing text."""
+    """Roll back the first insert, then commit both an insert and a text repair."""
     failed_id, repaired_id = UUID(int=41), UUID(int=42)
     failed_job, repaired_job = UUID(int=51), UUID(int=52)
     cas_regrade = {"source_jobs": [{"action": "regrade", "type": "cas"}]}
@@ -287,8 +310,16 @@ async def test_commit_failure_rolls_back_one_trial_and_backfills_the_next(
             }
         ]
     }
-    for root in roots.values():
-        _write_tree(root, detail)
+    _write_tree(roots[str(failed_id)], detail)
+    _write_tree(
+        roots[str(repaired_id)],
+        {
+            "criteria": [
+                *detail["criteria"],
+                {"id": "criterion-b", "name": "Correctness", "value": 0.5},
+            ]
+        },
+    )
 
     async def load_tree(_storage, digest: str, _paths, *, caps):
         """Expose only this fixture's locally written manifest view."""
@@ -327,7 +358,7 @@ async def test_commit_failure_rolls_back_one_trial_and_backfills_the_next(
         return _resolved(trial_id)
 
     report = await backfill.backfill_verifier_details(
-        session, resolve, task_bundle_root=None
+        cast(AsyncSession, session), resolve, task_bundle_root=None
     )
 
     criteria_reads = [
@@ -346,8 +377,11 @@ async def test_commit_failure_rolls_back_one_trial_and_backfills_the_next(
     assert report.last_trial_id == repaired_id and report.page_exhausted is True
     assert resolved == [failed_id, repaired_id]
     assert session.rollbacks == 1
-    assert session.commit_attempts == [(failed_id,), ()]
-    assert session.persisted == []
+    assert session.commit_attempts == [(failed_id,), (repaired_id,)]
+    assert [
+        (row.trial_id, row.dimension, row.criterion_id, row.criterion_name, row.score)
+        for row in session.persisted
+    ] == [(repaired_id, "quality", "criterion-b", "Correctness", 0.5)]
     assert existing.description == "Criterion description"
     assert existing.reasoning == "Observed result"
     assert existing.raw == "pass" and existing.criterion_name == "Safety"
@@ -415,7 +449,7 @@ async def test_same_score_different_error_does_not_fill_criterion_details(
         return _resolved(trial_id)
 
     report = await backfill.backfill_verifier_details(
-        session, resolve, task_bundle_root=None
+        cast(AsyncSession, session), resolve, task_bundle_root=None
     )
 
     assert (
