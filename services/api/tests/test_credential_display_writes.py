@@ -11,12 +11,20 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
 from ge_api.db.tables import UserCredential
-from ge_api.services.credentials import CredentialUnusable, preflight_probe
+from ge_api.services.credentials import (
+    CredentialUnusable,
+    _starts_machines,
+    assert_usable_for_run,
+    credential_requirements_for_agents,
+    preflight_probe,
+    refresh_due,
+)
 from ge_core.credentials.live_probe import ProbeResult, ProbeVerdict
 from ge_core.models.credential import (
     CredentialHealth,
     CredentialKind,
     CredentialProvider,
+    CredentialRole,
 )
 
 NOW = datetime(2026, 12, 2, 12, tzinfo=UTC)
@@ -369,3 +377,169 @@ async def test_reimport_backfills_expiry_and_display_in_the_same_write(
     assert row.display_health == "valid"
     assert row.display_next_at == expiry - timedelta(days=1)
     assert "FOR UPDATE" in str(session.scalar.await_args.args[0])
+
+
+# Review note: these decisions stay in this file. The STA-272A ruling says to
+# add them where credentials.py is already covered, not in a new test module.
+_WITHIN = timedelta(hours=1)
+
+
+def decision_row(**overrides: object) -> UserCredential:
+    """A detached credential with unknown expiry, runnable without the wall clock."""
+    row = credential_row()
+    row.expires_at = None
+    for key, value in overrides.items():
+        setattr(row, key, value)
+    return row
+
+
+def test_refresh_due_is_false_when_revoked() -> None:
+    """A revoked refreshable sign-in is not due, even with no expiry."""
+    row = decision_row(
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        revoked_at=NOW,
+        expires_at=None,
+    )
+    assert refresh_due(row, within=_WITHIN, now=NOW) is False
+
+
+def test_refresh_due_is_false_for_an_api_key() -> None:
+    """An API key is not a refreshable sign-in."""
+    row = decision_row(expires_at=None)
+    assert refresh_due(row, within=_WITHIN, now=NOW) is False
+
+
+def test_refresh_due_is_true_when_expiry_is_unknown() -> None:
+    """A refreshable sign-in with no expiry is due."""
+    row = decision_row(kind=CredentialKind.OAUTH_SUBSCRIPTION, expires_at=None)
+    assert refresh_due(row, within=_WITHIN, now=NOW) is True
+
+
+def test_refresh_due_is_true_at_the_window_boundary() -> None:
+    """Expiry equal to now plus within is due."""
+    row = decision_row(kind=CredentialKind.OAUTH_SUBSCRIPTION, expires_at=NOW + _WITHIN)
+    assert refresh_due(row, within=_WITHIN, now=NOW) is True
+
+
+def test_refresh_due_is_false_past_the_window() -> None:
+    """Expiry beyond now plus within is not due."""
+    row = decision_row(
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        expires_at=NOW + _WITHIN + timedelta(seconds=1),
+    )
+    assert refresh_due(row, within=_WITHIN, now=NOW) is False
+
+
+def test_credential_requirements_for_no_agents_are_empty() -> None:
+    """An empty roster snapshot asks for no credentials."""
+    assert credential_requirements_for_agents([]) == []
+
+
+def test_huggingface_key_starts_machines() -> None:
+    """A Hugging Face key is a compute credential."""
+    row = decision_row(provider=CredentialProvider.HUGGINGFACE, label="HF token")
+    assert _starts_machines(row) is True
+
+
+def test_openai_key_does_not_start_machines() -> None:
+    """An OpenAI API key is not a compute credential."""
+    assert _starts_machines(credential_row()) is False
+
+
+def _patch_read(monkeypatch: pytest.MonkeyPatch, row: UserCredential) -> None:
+    """Return this row from the one read assert_usable_for_run performs."""
+    from ge_api.services import credentials as service
+
+    monkeypatch.setattr(service, "read_credential", AsyncMock(return_value=row))
+
+
+@pytest.mark.anyio
+async def test_revoked_credential_is_refused_for_a_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A revoked row is refused with the revocation time."""
+    row = decision_row(revoked_at=NOW)
+    _patch_read(monkeypatch, row)
+    with pytest.raises(CredentialUnusable, match="was revoked at 2026-12-02"):
+        await assert_usable_for_run(
+            AsyncMock(), credential_id=row.credential_id, user_id=row.user_id
+        )
+
+
+@pytest.mark.anyio
+async def test_compute_credential_is_refused_for_a_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A compute credential cannot run an agent or a judge."""
+    row = decision_row(provider=CredentialProvider.HUGGINGFACE, label="HF token")
+    _patch_read(monkeypatch, row)
+    with pytest.raises(CredentialUnusable, match="is a compute credential"):
+        await assert_usable_for_run(
+            AsyncMock(), credential_id=row.credential_id, user_id=row.user_id
+        )
+
+
+@pytest.mark.anyio
+async def test_xai_session_cannot_judge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An xAI sign-in is run-only, so a judge role is refused."""
+    row = decision_row(
+        provider=CredentialProvider.XAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="xAI session",
+    )
+    _patch_read(monkeypatch, row)
+    with pytest.raises(CredentialUnusable, match="cannot judge this run"):
+        await assert_usable_for_run(
+            AsyncMock(),
+            credential_id=row.credential_id,
+            user_id=row.user_id,
+            role=CredentialRole.JUDGE,
+        )
+
+
+@pytest.mark.anyio
+async def test_google_key_judges_only_as_the_task_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A Google key is refused when the job names a judge selector."""
+    row = decision_row(provider=CredentialProvider.GOOGLE, label="Google key")
+    _patch_read(monkeypatch, row)
+    with pytest.raises(CredentialUnusable, match="names no judge selector"):
+        await assert_usable_for_run(
+            AsyncMock(),
+            credential_id=row.credential_id,
+            user_id=row.user_id,
+            role=CredentialRole.JUDGE,
+        )
+
+
+@pytest.mark.anyio
+async def test_google_key_is_usable_as_the_task_default_judge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A Google key is accepted when the job names no judge selector."""
+    row = decision_row(provider=CredentialProvider.GOOGLE, label="Google key")
+    _patch_read(monkeypatch, row)
+    usable = await assert_usable_for_run(
+        AsyncMock(),
+        credential_id=row.credential_id,
+        user_id=row.user_id,
+        role=CredentialRole.JUDGE,
+        task_default_judge=True,
+    )
+    assert usable is row
+
+
+@pytest.mark.anyio
+async def test_openai_key_is_usable_for_an_agent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A live OpenAI API key is returned for the agent role."""
+    row = decision_row()
+    _patch_read(monkeypatch, row)
+    usable = await assert_usable_for_run(
+        AsyncMock(), credential_id=row.credential_id, user_id=row.user_id
+    )
+    assert usable is row
