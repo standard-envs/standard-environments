@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 
 class Rows(list):
@@ -14,6 +14,21 @@ class Rows(list):
     def all(self) -> list[Any]:
         """The rows as a plain list."""
         return list(self)
+
+
+class Savepoint:
+    """What `begin_nested` returns: an async context that keeps its `rollback` mock."""
+
+    def __init__(self) -> None:
+        """Start with a rollback no one has awaited."""
+        self.rollback = AsyncMock()
+
+    async def __aenter__(self) -> Savepoint:
+        """Open the savepoint and hand it to the `as` target."""
+        return self
+
+    async def __aexit__(self, *_: Any) -> None:
+        """Close the savepoint without touching its rollback count."""
 
 
 def _column(statement: Any) -> str:
@@ -30,9 +45,10 @@ def _db(
     scalars: dict[str, Any] | None = None,
     get: dict[Any, Any] | None = None,
     chain: list[Any] | None = None,
+    executes: dict[str, Any] | None = None,
 ) -> Any:
-    """A session answering each read by what it selects, "table.column" or the table
-    for a whole-row select, not by read order."""
+    """A session answering each read by what it selects ("table.column", or the table
+    for a whole row), not by read order; `execute` reads `executes`, else `chain`."""
     # The where clauses (`_live_name_clause`, the trial, share, campaign and backfill
     # `job_id`, `after`, `limit` and label predicates) stay unpinned: pinning them needs
     # a database test (CLAUDE.md Tests 5) or a SQL-text assert (STA-264 brief), both
@@ -53,11 +69,20 @@ def _db(
         row = loaded[model]
         return row.get(key) if isinstance(row, dict) else row
 
+    async def run(statement: Any, *_: Any, **__: Any) -> Any:
+        """The rows `executes` holds for the statement's first column, or `chain`
+        when `executes` is unset."""
+        if executes is None:
+            return Rows(chain or [])
+        return Rows(executes[_column(statement)])
+
     return SimpleNamespace(
         scalar=AsyncMock(side_effect=one),
         scalars=AsyncMock(side_effect=rows),
         get=AsyncMock(side_effect=load),
-        execute=AsyncMock(side_effect=lambda *_, **__: Rows(chain or [])),
+        execute=AsyncMock(side_effect=run),
+        begin_nested=Mock(return_value=Savepoint()),
+        add=Mock(),
         close=AsyncMock(),
         commit=AsyncMock(),
         flush=AsyncMock(),
