@@ -81,12 +81,19 @@ def test_every_access_event_queues_its_families_for_the_drain() -> None:
         ("users", "UPDATE"),
     }
     assert {flags for _, _, flags in triggers.values()} == {("true", "true")}
-    revoke, _, _ = triggers[("custom_benchmark_shares", "DELETE")]
-    assert "JOIN custom_benchmark_tasks m ON m.benchmark_id = c.benchmark_id" in revoke
-    member, watched, _ = triggers[("custom_benchmark_tasks", "DELETE")]
-    assert watched == {"benchmark_id", "task_id"}
-    assert "b.visibility = 'public'" in member
-    assert "custom_benchmark_shares" in member
+    for event in ("INSERT", "DELETE"):
+        share, watched, _ = triggers[("custom_benchmark_shares", event)]
+        assert watched == {"benchmark_id"}
+        assert (
+            "JOIN custom_benchmark_tasks m ON m.benchmark_id = c.benchmark_id" in share
+        )
+        assert "JOIN tasks t ON t.task_id = m.task_id" in share
+    for event in ("INSERT", "UPDATE", "DELETE"):
+        member, watched, _ = triggers[("custom_benchmark_tasks", event)]
+        assert watched == {"benchmark_id", "task_id"}
+        assert "JOIN tasks t ON t.task_id = c.task_id" in member
+        assert "b.visibility = 'public'" in member
+        assert "WHERE s.benchmark_id = c.benchmark_id" in member
 
 
 def test_the_publish_flip_watches_every_column_public_benchmark_reads() -> None:
