@@ -110,18 +110,20 @@ def sandbox_launcher() -> Launcher:
     return DockerSandbox(image) if image else SANDBOX
 
 
-#: The sandbox inherits no env; PATH and `/opt/corepack` are explicit (review note:
-#: every sandbox runs in `images/plugin-run`, where `/opt/corepack` is world-readable).
+#: The sandbox inherits no env; PATH and shared caches are explicit (review note:
+#: every sandbox runs in `images/plugin-run`, where both dirs are world-readable).
 SANDBOX_PATH = "/usr/local/bin:/usr/bin:/bin"
 SANDBOX_COREPACK_HOME = "/opt/corepack"
+SANDBOX_UV_PYTHON_INSTALL_DIR = "/opt/uv-python"
 
 
 def sandbox_env(cli: PinnedCli, home: Path) -> dict[str, str]:
-    """Build sandbox env: `child_env` plus explicit PATH and Corepack cache."""
+    """Build sandbox env: `child_env` plus PATH and shared tool caches."""
     return {
         **child_env(cli, home),
         "PATH": SANDBOX_PATH,
         "COREPACK_HOME": SANDBOX_COREPACK_HOME,
+        "UV_PYTHON_INSTALL_DIR": SANDBOX_UV_PYTHON_INSTALL_DIR,
     }
 
 

@@ -3878,3 +3878,30 @@ async def test_sandbox_env_sets_shared_corepack_home(
 
     _, seen, _ = await _run(tmp_path, CredentialKind.SIGNIN)
     assert seen["corepack_home"] == SANDBOX_COREPACK_HOME
+
+
+def test_sandbox_env_sets_shared_uv_python_install_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sandbox inherits no env, so `plugin_exec` passes `UV_PYTHON_INSTALL_DIR`."""
+    from ge_core.plugin_exec import (
+        SANDBOX,
+        SANDBOX_PATH,
+        SANDBOX_UV_PYTHON_INSTALL_DIR,
+        DockerSandbox,
+        sandbox_env,
+        sandboxed,
+    )
+
+    monkeypatch.delenv("UV_PYTHON_INSTALL_DIR", raising=False)
+    row = pinned_cli("codex")
+    assert row is not None
+    home = tmp_path / "direct"
+    direct = sandbox_env(row, home)
+    assert direct["PATH"] == SANDBOX_PATH
+    assert direct["UV_PYTHON_INSTALL_DIR"] == SANDBOX_UV_PYTHON_INSTALL_DIR
+    expected = f"UV_PYTHON_INSTALL_DIR={SANDBOX_UV_PYTHON_INSTALL_DIR}"
+    assert expected in sandboxed(["codex"], home=home, env=direct, launcher=SANDBOX)
+    assert expected in sandboxed(
+        ["codex"], home=home, env=direct, launcher=DockerSandbox("plugin-run:test")
+    )
