@@ -526,7 +526,7 @@ def test_publication_is_current_migration_backfills_newest_and_downgrades() -> N
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     assert mod.revision == "8c3e1a5d9f42"
-    assert mod.down_revision == "c4e8a1d6f2b9"
+    assert mod.down_revision == "81f3b7c92d64"
 
     ops: list[tuple[str, tuple[object, ...], dict[str, object]]] = []
 

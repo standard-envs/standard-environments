@@ -1,5 +1,5 @@
 """Store `is_current` on canonical publications for Zero Library reads (STA-222).
-Revision ID: 8c3e1a5d9f42. Revises: c4e8a1d6f2b9."""
+Revision ID: 8c3e1a5d9f42. Revises: 81f3b7c92d64."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "8c3e1a5d9f42"
-down_revision: str | None = "c4e8a1d6f2b9"
+down_revision: str | None = "81f3b7c92d64"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
