@@ -186,28 +186,34 @@ interface LaunchReadOutcome {
   readonly error: unknown;
 }
 
-/** Return once a read confirms the alias and every selected model has settled, or when all reads have. */
+/** Return once every needed alias is confirmed and every selected model has settled, or when all reads have. */
 function settleLaunchReads(
   reads: readonly { direct: boolean; promise: Promise<LaunchReadOutcome> }[],
-  confirms: (outcome: LaunchReadOutcome) => boolean,
+  needed: ReadonlySet<string>,
+  matchedAliases: (outcome: LaunchReadOutcome) => readonly string[],
 ): Promise<LaunchReadOutcome[]> {
   const settled: LaunchReadOutcome[] = [];
-  return new Promise(/** Watch each read and release when the alias is confirmed or every read has settled. */ (resolve, reject) => {
+  return new Promise(/** Watch each read and release when every needed alias is confirmed or every read has settled. */ (resolve, reject) => {
     let remaining = reads.length;
     let pendingDirect = reads.filter(/** Count selected-model reads that must finish. */ (read) => read.direct).length;
-    let confirmed = false;
+    const seen = new Set<string>();
     if (remaining === 0) {
       resolve(settled);
       return;
     }
+    /** True when every alias this launch still needs has been seen on a non-revoked read. */
+    const covered = () => {
+      for (const alias of needed) if (!seen.has(alias)) return false;
+      return true;
+    };
     for (const read of reads) {
       read.promise.then(
-        /** Keep the outcome, and release once the alias is confirmed or every read has settled. */ (outcome) => {
+        /** Keep the outcome, and release once every needed alias is confirmed or every read has settled. */ (outcome) => {
           settled.push(outcome);
           remaining -= 1;
           if (read.direct) pendingDirect -= 1;
-          if (confirms(outcome)) confirmed = true;
-          if ((confirmed && pendingDirect === 0) || remaining === 0) resolve(settled);
+          for (const alias of matchedAliases(outcome)) seen.add(alias);
+          if ((covered() && pendingDirect === 0) || remaining === 0) resolve(settled);
         },
         reject,
       );
@@ -342,8 +348,12 @@ export async function verifyLaunchStudioRefreshes(options: {
   if (pendingByEndpoint.size > 0) {
     // Review finding shown invalid: a prefix-only failure still waits for the other reads, because
     // the first failure must not refuse a launch a later sibling confirms. A deadline would be a
-    // new cap with no measured stall. A selected model's failure rejects immediately, and a
-    // confirmed alias releases the launch while a prefix sibling is still pending.
+    // new cap with no measured stall. A selected model's failure rejects immediately, and the
+    // launch releases once every alias it still needs has been seen.
+    const neededAliases = new Set<string>();
+    for (const prefix of unresolvedPrefixesToVerify) {
+      for (const alias of unresolvedAliasesByPrefix.get(prefix) ?? []) neededAliases.add(alias);
+    }
     const outcomes = await settleLaunchReads(
       [...pendingByEndpoint.entries()].map(/** Read one endpoint, and let a selected model's failure reject at once. */ ([endpointId, entries]) => ({
         direct: entries.length > 0,
@@ -355,9 +365,14 @@ export async function verifyLaunchStudioRefreshes(options: {
           },
         ),
       })),
-      /** True when this read lists an alias the launch still has not seen. */ (outcome) => {
+      neededAliases,
+      /** Aliases this non-revoked read lists. A revoked prefix-only read confirms nothing. */ (outcome) => {
+        if (!outcome.current || (outcome.entries.length === 0 && outcome.current.revokedAt)) return [];
         const aliases = unresolvedAliasesByPrefix.get(endpointPrefix(outcome.endpointId));
-        return Boolean(outcome.current && aliases && outcome.current.models.some(/** Match the missing alias on this server. */ (model) => aliases.has(model.gatewayAlias)));
+        if (!aliases) return [];
+        return outcome.current.models.flatMap(/** Keep aliases this launch still needs. */ (model) => (
+          aliases.has(model.gatewayAlias) ? [model.gatewayAlias] : []
+        ));
       },
     );
     const fetchedEndpoints = [];

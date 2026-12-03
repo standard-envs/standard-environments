@@ -787,7 +787,7 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
       gateway_alias: nemotronB, harbor_model_name: `openai/${nemotronB}`, judge_certified: true,
     };
     /** Build endpoint details with optional revocation and the renamed alias. */
-    const wire = (endpointId: string, revoked: boolean, withAlias: boolean) => api.endpointFromWire(api.endpointWireSchema.parse({
+    const wire = (endpointId: string, { revoked = false, withAlias = false }: { revoked?: boolean; withAlias?: boolean }) => api.endpointFromWire(api.endpointWireSchema.parse({
       ...h.oldDisplay, label: "Studio Colliding", models: withAlias ? [renamed] : h.oldDisplay.models,
       endpoint_id: endpointId, created_at: CREATED_AT, last_seen_at: null,
       status: revoked ? "revoked" : "connected",
@@ -800,8 +800,8 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
     const unverified = new Map<string, { endpointId: string; modelId: string; previousAliases: Set<string> }>();
     recordUnverifiedStudioModel(unverified, ENDPOINT_ID, page.models[0]!);
     const fetchEndpoint = vi.fn(/** Serve the revoked sibling and the server that still has the alias. */ async (endpointId: string) => {
-      if (endpointId === revokedEndpointId) return wire(revokedEndpointId, true, true);
-      if (endpointId === confirmingEndpointId) return wire(confirmingEndpointId, false, true);
+      if (endpointId === revokedEndpointId) return wire(revokedEndpointId, { revoked: true, withAlias: true });
+      if (endpointId === confirmingEndpointId) return wire(confirmingEndpointId, { withAlias: true });
       return page;
     });
     const save = createStudioSave();
@@ -811,8 +811,8 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
       judgeModel: nemotronB,
       endpoints: [page],
       freshRestEndpoints: /** Both colliding servers are in the active REST snapshot, not the page list. */ () => [
-        wire(revokedEndpointId, false, false),
-        wire(confirmingEndpointId, false, false),
+        wire(revokedEndpointId, {}),
+        wire(confirmingEndpointId, {}),
       ],
       saveModelSettings: /** This check reads the server and does not save settings. */ async () => undefined,
       pendingStudioRefreshes: new Set(),
@@ -1039,6 +1039,107 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
     ]);
     expect(outcome).toBe(true);
     releaseSibling(sibling);
+    h.cleanup();
+  });
+
+  it("waits for every missing alias before it releases a prefix read", /** One confirmed alias must not refuse another alias whose server has not answered. */ async () => {
+    const targetAlias = "sh-1a2b3c4d-target";
+    const judgeAlias = "sh-2b3c4d5e-judge";
+    const h = setupStudioHarness({ detailMode: "immediate", pick: "judge", taskCount: 1 });
+    const page = api.endpointFromWire(api.endpointWireSchema.parse({
+      ...h.oldDisplay, endpoint_id: ENDPOINT_ID, created_at: CREATED_AT,
+      last_seen_at: null, revoked_at: null, status: "connected",
+    }));
+    const other = api.endpointFromWire(api.endpointWireSchema.parse({
+      ...h.oldDisplay, endpoint_id: ENDPOINT_B_ID, created_at: CREATED_AT,
+      last_seen_at: null, revoked_at: null, status: "connected",
+    }));
+    /** Build a server that lists one renamed alias. */
+    const withAlias = (endpointId: string, alias: string) => api.endpointFromWire(api.endpointWireSchema.parse({
+      ...h.oldDisplay, models: [{
+        ...h.oldModel, gateway_alias: alias, harbor_model_name: `openai/${alias}`, judge_certified: true,
+      }],
+      endpoint_id: endpointId, created_at: CREATED_AT, last_seen_at: null,
+      revoked_at: null, status: "connected",
+    }));
+    const unverified = new Map<string, { endpointId: string; modelId: string; previousAliases: Set<string> }>();
+    recordUnverifiedStudioModel(unverified, ENDPOINT_ID, page.models[0]!);
+    recordUnverifiedStudioModel(unverified, ENDPOINT_B_ID, other.models[0]!);
+    let releaseJudge: (endpoint: ReturnType<typeof api.endpointFromWire>) => void = /** Hold the judge server until the target read has been observed. */ () => undefined;
+    const judgeGate = new Promise<ReturnType<typeof api.endpointFromWire>>(/** Capture the judge release so the test can finish it. */ (resolve) => {
+      releaseJudge = resolve;
+    });
+    const checked = verifyLaunchStudioRefreshes({
+      groups: [[{ harness: "grok-build", providerModelId: targetAlias }]],
+      judgeBackend: "self-hosted",
+      judgeModel: judgeAlias,
+      endpoints: [page, other],
+      freshRestEndpoints: /** No REST snapshot is active for this check. */ () => undefined,
+      saveModelSettings: /** This check reads the server and does not save settings. */ async () => undefined,
+      pendingStudioRefreshes: new Set(),
+      unverifiedStudioModels: unverified,
+      unresolvedPrefixEndpoints: new Map(),
+      save: createStudioSave(),
+      stale: /** The launch under check is still current. */ () => false,
+      fetchEndpoint: /** Return the target alias now and hold the judge server. */ async (endpointId: string) => {
+        if (endpointId === ENDPOINT_B_ID) return judgeGate;
+        return withAlias(ENDPOINT_ID, targetAlias);
+      },
+      applyEndpointDetail: /** Keep the fetched server so a confirmed alias can finish the check. */ (current, launchSave) => {
+        launchSave?.endpoints.set(current.id, current);
+      },
+    });
+    let settled: unknown = "pending";
+    const done = checked.then(/** Record a launch that finished. */ (verified) => { settled = verified; }, /** Record a launch that refused. */ (error: unknown) => { settled = error; });
+    await new Promise<void>(/** Let the target read finish before the judge server answers. */ (resolve) => {
+      let left = 30;
+      /** Drain a fixed run of microtasks so an early refusal is visible. */
+      const step = () => { left -= 1; if (left === 0) resolve(); else queueMicrotask(step); };
+      queueMicrotask(step);
+    });
+    expect(settled).toBe("pending");
+    releaseJudge(withAlias(ENDPOINT_B_ID, judgeAlias));
+    await done;
+    expect(settled).toBe(true);
+    h.cleanup();
+  });
+
+  it("refuses with the prefix-only read error when a sibling answers without the alias", /** A server that answers without the alias is not a confirmation, so the failed read stays the refusal. */ async () => {
+    const siblingId = "1a2b3c4d-0000-4000-8000-000000000002";
+    const missing = "sh-1a2b3c4d-nemotron-q8";
+    const h = setupStudioHarness({ detailMode: "immediate", pick: "judge", taskCount: 1 });
+    const page = api.endpointFromWire(api.endpointWireSchema.parse({
+      ...h.oldDisplay, endpoint_id: ENDPOINT_ID, created_at: CREATED_AT,
+      last_seen_at: null, revoked_at: null, status: "connected",
+    }));
+    const sibling = api.endpointFromWire(api.endpointWireSchema.parse({
+      ...h.oldDisplay, endpoint_id: siblingId, created_at: CREATED_AT,
+      last_seen_at: null, revoked_at: null, status: "connected",
+    }));
+    const unverified = new Map<string, { endpointId: string; modelId: string; previousAliases: Set<string> }>();
+    recordUnverifiedStudioModel(unverified, ENDPOINT_ID, page.models[0]!);
+    const readError = new Error("Could not read the Studio endpoint.");
+    const checked = verifyLaunchStudioRefreshes({
+      groups: [[{ harness: "grok-build" }]],
+      judgeBackend: "self-hosted",
+      judgeModel: missing,
+      endpoints: [page, sibling],
+      freshRestEndpoints: /** No REST snapshot is active for this check. */ () => undefined,
+      saveModelSettings: /** This check reads the server and does not save settings. */ async () => undefined,
+      pendingStudioRefreshes: new Set(),
+      unverifiedStudioModels: unverified,
+      unresolvedPrefixEndpoints: new Map(),
+      save: createStudioSave(),
+      stale: /** The launch under check is still current. */ () => false,
+      fetchEndpoint: /** Fail the selected server and answer the sibling without the alias. */ async (endpointId: string) => {
+        if (endpointId === siblingId) return sibling;
+        throw readError;
+      },
+      applyEndpointDetail: /** Keep the fetched server so a missing alias stays unconfirmed. */ (current, launchSave) => {
+        launchSave?.endpoints.set(current.id, current);
+      },
+    });
+    await expect(checked).rejects.toThrow("Could not read the Studio endpoint.");
     h.cleanup();
   });
 });
