@@ -1,0 +1,196 @@
+"""A session that answers endpoint reads by the column they select, and a store that
+keeps a secret until a refusal deletes it."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping
+from contextlib import asynccontextmanager
+from typing import Any
+from uuid import uuid4
+
+import sqlalchemy as sa
+
+from ge_api.db.tables import ModelEndpoint
+from ge_core.ports.secrets import SecretNotFound
+
+_UNSET: Any = object()
+
+
+def _asked(statement: Any) -> str:
+    """The table, table.column, or table.count a read selects.
+    A text lock shares one key, so the test never matches its SQL."""
+    if isinstance(statement, sa.TextClause):
+        return "text"
+    descriptions = getattr(statement, "column_descriptions", None)
+    if descriptions:
+        expr = descriptions[0]["expr"]
+        table = getattr(expr, "__tablename__", None)
+        if isinstance(table, str):
+            return table
+        column = str(next(iter(statement.selected_columns)))
+        if column == "count(*)":
+            return f"{statement.get_final_froms()[0].name}.count"
+        return column
+    exported = list(getattr(statement, "exported_columns", ()))
+    if exported:
+        return str(exported[0])
+    table = getattr(statement, "table", None)
+    if table is not None:
+        return f"{table.name}.write"
+    raise KeyError(type(statement).__name__)
+
+
+class _Rows:
+    """Rows a ``scalars`` read returns, including an empty ``execute`` answer."""
+
+    def __init__(self, rows: Iterable[Any]) -> None:
+        """Keep *rows* for ``all`` and iteration."""
+        self.rows = list(rows)
+        self.rowcount = 0
+
+    def all(self) -> list[Any]:
+        """Every row, in the order it was given."""
+        return list(self.rows)
+
+    def __iter__(self) -> Any:
+        """Iterate the rows a sweep walks."""
+        return iter(self.rows)
+
+
+class AskedSession:
+    """Answers each read by what it selects and applies an update to the loaded row."""
+
+    def __init__(
+        self, *, scalar: Mapping[str, Any], scalars: Mapping[str, Iterable[Any]]
+    ) -> None:
+        """Map each asked column to one value or one batch of rows."""
+        self.scalar_answers = {"text": True, **scalar}
+        self.batches = {key: list(rows) for key, rows in scalars.items()}
+        self.loaded: dict[str, Any] = {}
+        self.added: list[Any] = []
+
+    def _remember(self, value: Any) -> None:
+        """A loaded endpoint is the row a later update writes."""
+        if isinstance(value, ModelEndpoint):
+            self.loaded[ModelEndpoint.__tablename__] = value
+
+    def _apply(self, statement: Any) -> None:
+        """Copy an update's bound values onto the loaded row of its table."""
+        table = getattr(statement, "table", None)
+        row = None if table is None else self.loaded.get(table.name)
+        if row is None:
+            return
+        for column, bind in getattr(statement, "_values", {}).items():
+            setattr(row, column.key, bind.value)
+
+    async def execute(self, statement: Any, *_args: object, **_kwargs: object) -> _Rows:
+        """Apply an update, and return no rows for a lock or an insert."""
+        if isinstance(statement, sa.Update):
+            self._apply(statement)
+        return _Rows(())
+
+    async def scalar(self, statement: Any, *_args: object, **_kwargs: object) -> Any:
+        """The value for the column this statement selects."""
+        if isinstance(statement, sa.Update):
+            self._apply(statement)
+        key = _asked(statement)
+        if key not in self.scalar_answers:
+            raise KeyError(key)
+        value = self.scalar_answers[key]
+        self._remember(value)
+        return value
+
+    async def scalars(self, statement: Any, *_args: object, **_kwargs: object) -> _Rows:
+        """The rows for the column this statement selects."""
+        key = _asked(statement)
+        if key not in self.batches:
+            raise KeyError(key)
+        return _Rows(self.batches[key])
+
+    @asynccontextmanager
+    async def begin_nested(self) -> AsyncIterator[None]:
+        """A savepoint that lets the caller's exception propagate."""
+        yield
+
+    async def flush(self) -> None:
+        """Give an added endpoint the id an insert would assign."""
+        for row in self.added:
+            if isinstance(row, ModelEndpoint) and row.endpoint_id is None:
+                row.endpoint_id = uuid4()
+            self._remember(row)
+
+    async def refresh(self, _row: Any, _attrs: Any = None, **_kwargs: object) -> None:
+        """Leave the loaded row as the last read or update wrote it."""
+
+    async def commit(self) -> None:
+        """Accept a commit; the loaded row already holds its writes."""
+
+    def add(self, row: Any) -> None:
+        """Keep a row the code inserted."""
+        self.added.append(row)
+
+    def expunge(self, _row: Any) -> None:
+        """Accept an expunge after a refused insert."""
+
+
+class MemoryStore:
+    """Holds each secret it is given until ``delete`` removes that ref."""
+
+    def __init__(self) -> None:
+        """Start empty."""
+        self.held: dict[str, str] = {}
+        self.issued: list[str] = []
+        self.destroyed: list[str] = []
+
+    async def put(self, secret: str) -> str:
+        """Store *secret* and return a made-up ref."""
+        ref = f"file:made-up-{len(self.issued) + 1}"
+        self.issued.append(ref)
+        self.held[ref] = secret
+        return ref
+
+    async def get(self, ref: str) -> str:
+        """Return the secret for *ref*, or raise when it was destroyed."""
+        try:
+            return self.held[ref]
+        except KeyError as exc:
+            raise SecretNotFound(ref) from exc
+
+    async def delete(self, ref: str) -> None:
+        """Drop *ref* and remember that its material is gone."""
+        self.held.pop(ref, None)
+        self.destroyed.append(ref)
+
+
+def endpoint_session(
+    *,
+    live: int = 0,
+    endpoint_ids: Iterable[Any] | None = None,
+    endpoint: ModelEndpoint | None = None,
+    claim: Any = _UNSET,
+    port: int | None = None,
+) -> AskedSession:
+    """A session with this user's live count, stale ids, loaded row, claim, and port."""
+    scalar: dict[str, Any] = {"model_endpoints.count": live}
+    batches: dict[str, list[Any]] = {"model_endpoints": []}
+    if endpoint_ids is not None:
+        batches["model_endpoints.endpoint_id"] = list(endpoint_ids)
+    if endpoint is not None:
+        scalar["model_endpoints"] = endpoint
+    if claim is not _UNSET:
+        scalar["model_endpoints.endpoint_id"] = claim
+    if port is not None:
+        scalar["relay_slots.count"] = 0
+        scalar["relay_slots.port"] = port
+    return AskedSession(scalar=scalar, scalars=batches)
+
+
+def session_factory(session: AskedSession) -> Callable[[], Any]:
+    """Open this same session each time a re-probe asks for one."""
+
+    @asynccontextmanager
+    async def open() -> AsyncIterator[AskedSession]:
+        """Yield the shared session."""
+        yield session
+
+    return open
