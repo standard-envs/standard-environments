@@ -722,15 +722,15 @@ def python_surface(path: str) -> str | None:
 
 
 def plugin_asset_suite(path: str) -> str | None:
-    """The suite beside a plugin's non-Python file, when that plugin ships one; a
-    plugin's code keeps the map's selection and pytest exits 4 on a missing folder."""
+    """The plugin's own suite for its non-Python file, when that folder holds runnable
+    tests; a plugin's code keeps the map's selection."""
     parts = Path(path).parts
     if parts[:2] != ("packages", "plugins") or len(parts) < 4:
         return None
     if path.endswith(".py") or parts[3] == "tests":
         return None
     surface = python_surface(path)
-    return surface if surface and Path(surface).is_dir() else None
+    return surface if surface and _runnable_folder(Path(surface)) else None
 
 
 @functools.cache
@@ -1585,6 +1585,7 @@ def _touched_surfaces(
             or launchers_reading(path)
             or plugin_readers(path)
             or _tree_owners(path)
+            or plugin_asset_suite(path)
             or import_readers(path)
         )
 

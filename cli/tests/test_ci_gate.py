@@ -418,11 +418,21 @@ def test_a_plugin_manifest_selects_its_plugin_suite_in_the_plan():
     selected = plan(["packages/plugins/alert-triage/plugin.toml"])
     assert selected["mode"] == "touched PR surfaces"
     assert selected["unmapped"] == []
-    # The CLI test that names the manifest runs beside it, never the whole tools row.
-    assert {
-        "surface": "plugins",
-        "paths": "packages/plugins/alert-triage/tests",
-    } in selected["matrix"]["include"]
+    # Exact: the CLI test that names the manifest runs beside it, and nothing else.
+    assert selected["matrix"]["include"] == [
+        {"surface": "tools", "paths": "cli"},
+        {"surface": "plugins", "paths": "packages/plugins/alert-triage/tests"},
+    ]
+
+
+def test_an_unnamed_plugin_asset_stays_on_touched_surfaces():
+    """The plan follows the hook: a plugin's new asset is that plugin's tests, never
+    every suite."""
+    # Joined here: a literal would make the file a test's named reader.
+    asset = "/".join(("packages", "plugins", "alert-triage", "schemas", "new.json"))
+    selected = plan([asset])
+    assert selected["mode"] == "touched PR surfaces"
+    assert selected["unmapped"] == []
 
 
 def test_unknown_source_fails_over_to_full_coverage():

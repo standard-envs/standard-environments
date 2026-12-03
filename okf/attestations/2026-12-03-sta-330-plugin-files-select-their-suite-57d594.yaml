@@ -1,10 +1,10 @@
 - note: "okf/architectures/knowledge-integrity.md"
   by: "pi/sta-330-plugin-files-select-their-suite"
-  at: "2026-12-03T11:16:35.220718Z"
+  at: "2026-12-03T11:59:15.467002Z"
   kind: reread
   status: pass
-  method: "Read the edited sentence and its paragraph against scripts/run_touched_tests.py plugin_asset_suite, python_surface and _touched_surfaces, and against the five new selection tests in cli/tests/test_prepush_scope.py, two of them red before their fix; the rest of the note was not re-read."
-  details: "One sentence in the Application-source-selection paragraph: a plugin's non-Python file retains that plugin's suite unless an owned tree or the map names a narrower test, while its Python source keeps the map's selection."
+  method: "Read the edited sentence and its paragraph against scripts/run_touched_tests.py plugin_asset_suite, python_surface, _runnable_folder and _touched_surfaces, and against the seven new selection tests in cli/tests/test_prepush_scope.py, three of them red before their fix; the rest of the note was not re-read."
+  details: "One sentence in the Application-source-selection paragraph: a plugin's non-Python file retains that plugin's suite unless an owned tree names the one test that owns it, while its Python source keeps the map's selection."
 - note: "okf/runbooks/pre-push-reviews.md"
   by: "pi/sta-330-plugin-files-select-their-suite"
   at: "2026-12-03T11:16:41.352897Z"

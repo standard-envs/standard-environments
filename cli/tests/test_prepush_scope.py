@@ -2225,6 +2225,30 @@ def test_a_plugin_owned_tree_file_keeps_its_one_owner() -> None:
     assert "packages/plugins/run-analysis/tests" not in roots
 
 
+def test_a_plugin_suite_with_no_runnable_tests_selects_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A folder of helpers is no pytest target: a bare `conftest.py` would exit 5 and
+    fail the push a manifest edit started."""
+    monkeypatch.chdir(tmp_path)
+    suite = tmp_path / "packages" / "plugins" / "helpers" / "tests"
+    suite.mkdir(parents=True)
+    (suite / "conftest.py").write_text("")
+
+    assert gate.plugin_asset_suite("packages/plugins/helpers/plugin.toml") is None
+
+
+def test_an_unnamed_plugin_asset_runs_its_suite_and_stays_mapped() -> None:
+    """An asset no test names yet still belongs to its plugin, so it runs that suite
+    and is not reported unmapped, which fails the plan over to every suite."""
+    # Joined here: naming the path in this file would alone admit it on main.
+    asset = "/".join(("packages", "plugins", "alert-triage", "schemas", "new.json"))
+    roots, _, unknown = gate.touched_surfaces([asset])
+
+    assert "packages/plugins/alert-triage/tests" in roots
+    assert unknown == []
+
+
 def test_unrelated_shared_file_does_not_select_storage_guard() -> None:
     """A workflow without a storage-guard input keeps its ordinary readers."""
     roots, _, _ = gate.touched_surfaces([".github/workflows/new-check.yml"])
