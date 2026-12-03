@@ -859,7 +859,7 @@ def test_a_digest_an_eval_bundle_pins_outlives_the_keep_floor(
 
 
 def test_a_bundle_holds_every_digest_it_names_for_each_package(tmp_path: Path) -> None:
-    """Any depth, any package: refs outside the registry (a Python base) are no pins."""
+    """Digests are read at any depth for any package; a Python base is not a pin."""
     module = _load()
     bundle = tmp_path / "bundle.toml"
     bundle.write_text(
@@ -876,7 +876,8 @@ def test_a_bundle_holds_every_digest_it_names_for_each_package(tmp_path: Path) -
 
 
 def test_every_committed_eval_bundle_names_images_under_the_pruned_registry() -> None:
-    """A ref outside `DEFAULT_REGISTRY` reads as no pin, so its image would go."""
+    """A ref outside `DEFAULT_REGISTRY` is not read as a pin, so the prune would
+    delete its image."""
     module = _load()
     bundles = sorted(
         SCRIPTS.parent.glob("packages/plugins/*/evals/generator/bundle.toml")
@@ -905,8 +906,8 @@ def test_every_committed_eval_bundle_names_images_under_the_pruned_registry() ->
 def test_an_unreadable_or_malformed_bundle_refuses_delete_before_any_registry_call(
     text: str | None, error: str, tmp_path: Path, monkeypatch, capsys
 ) -> None:
-    """Like a bad payload: a bundle the prune cannot read in full holds nothing, so the
-    pass stops with exit 2 before a credential, listing or delete."""
+    """A bundle the prune cannot read in full stops the pass with exit 2 before any
+    credential, listing or delete, as a bad payload does."""
     module = _load()
     bundle = tmp_path / "bundle.toml"
     if text is not None:
@@ -933,8 +934,8 @@ def test_an_unreadable_or_malformed_bundle_refuses_delete_before_any_registry_ca
 def test_deploy_names_every_eval_bundle_to_the_prune(
     plugins: list[str], tmp_path: Path
 ) -> None:
-    """STA-327: the step globs the bundles, so a new plugin's bundle needs no workflow
-    edit, a plugin with no bundle is not named, and no bundle at all passes no glob."""
+    """STA-327: one `--keep-bundle` per globbed bundle, so a new plugin needs no edit;
+    none for a plugin without a bundle, and none when no plugin has one."""
     import yaml
 
     workflow = SCRIPTS.parent / ".github" / "workflows" / "deploy.yml"

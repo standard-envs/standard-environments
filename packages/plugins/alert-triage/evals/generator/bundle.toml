@@ -19,8 +19,8 @@ opened_timeout_sec = 120
 [images]
 # The other evals' Python pin, for the sidecar and the verifier.
 python = "python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c"
-# Production's plugin-run image, which `main` is built from, at e37cf7613e (2026-12-03), which holds STA-302's oracle.
-# Deploy's prune keeps the digest named here (STA-327), until a re-pin drops it.
+# Production's plugin-run image, which `main` is built from: the newest image built from the main branch, at e37cf7613e
+# (2026-12-03), which holds STA-302's oracle. Deploy's prune keeps the digest named here until a re-pin drops it (STA-327).
 plugin_run = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/plugin-run:sha-e37cf7613e709af63f3a1c72d1e8c0ab7738dfea@sha256:139436fb9f2e2a5966a6068f4d51036ab75a6f18e4dea22387f8868ff8729c99"
 # Where that image keeps the app, and so each plugin (WORKDIR in images/control-plane/Dockerfile).
 app = "/app"
