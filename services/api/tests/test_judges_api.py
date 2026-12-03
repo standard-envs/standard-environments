@@ -468,6 +468,30 @@ async def test_judge_model_catalogs_shapes_sources_owners_and_selected_key(
     assert by_id["self-hosted"].credential_required is False
     assert by_id["self-hosted"].default_effort is None
 
+    ci_out = await judges.judge_model_catalogs(
+        _judge_principal("u-j1"),
+        "db",
+        fake_catalogs,
+        _judge_services(
+            gateway_route_lifecycle=object(), cheaperinference_byok_enabled=True
+        ),
+        _judge_request(
+            sessionmaker=state_maker,
+            endpoint_transport=transport,
+            endpoint_resolver=resolver,
+        ),
+        BackgroundTasks(),
+        credential_id=ci_cred.credential_id,
+    )
+    assert recorded["selected_calls"][-1] == (
+        "cheaperinference",
+        ci_cred.credential_id,
+    )
+    by_ci_id = {source.id: source for source in ci_out.sources}
+    assert by_ci_id["cheaperinference"].state == "live"
+    assert by_ci_id["cheaperinference"].disabled_reason is None
+    assert [m.slug for m in by_ci_id["cheaperinference"].models] == ["deepseek-chat"]
+
 
 async def test_judge_model_catalogs_owner_platform_borrowed_and_disabled_paths(
     monkeypatch,

@@ -300,9 +300,13 @@ async def test_list_agents_freeze_versions_and_errors(monkeypatch) -> None:
         del args, kwargs
         return object()
 
+    seen_roster: dict[str, object] = {}
+
     async def fake_roster(*args, **kwargs):
-        """Return a single-entry roster for pagination and error checks."""
-        del args, kwargs
+        """Record roster filter kwargs and return a single-entry roster."""
+        del args
+        seen_roster["only"] = kwargs["only"]
+        seen_roster["harness_version"] = kwargs["harness_version"]
         return [_roster_entry("codex")]
 
     monkeypatch.setattr(agents, "freeze_harness_versions", fake_freeze)
@@ -329,6 +333,7 @@ async def test_list_agents_freeze_versions_and_errors(monkeypatch) -> None:
         "requested": {"codex": "2.0.0"},
         "enabled": True,
     }
+    assert seen_roster == {"only": "codex", "harness_version": "2.0.0"}
     assert seen_reprobe == {"sessions": "default-maker"}
     assert [item.name for item in out.items] == ["codex"]
 
