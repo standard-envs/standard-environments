@@ -1281,14 +1281,15 @@ async def test_a_relay_endpoint_carries_the_assigned_port(tmp_path: Path) -> Non
     )
     assert bundle is not None
     # Review note: 40000 is the port the unpatched slot read returns. Setting
-    # assigned_port to 0 fails this assert, and so does adding one to that port.
-    # The assert is the bundle's port, not a call count on the fake.
+    # assigned_port to 0, or adding one to it, fails this assert.
     assert bundle.assigned_port == 40000
     assert bundle.relay_host == "relay.made-up.example"
     assert "BEGIN CERTIFICATE" in bundle.ca_pem
+    ref = endpoint.connector_secret_ref
+    assert ref == store.issued[0]
+    assert store.held[ref] in bundle.frpc_toml
     assert endpoint.label == "Self-hosted server"
     assert store.destroyed == []
-    assert store.issued
 
 
 async def test_a_stale_endpoint_is_handed_to_defer() -> None:
