@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read the oracle sentences against solve.py after the second review's fixes"
   details: "Checked carry_out (git apply, then SYNC_COMMAND uv sync, then touched tests) and the README open item on harbor-patches; the note now says the oracle cannot finish a trial until STA-323."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-302-alert-triage-oracle"
+  at: "2026-12-03T06:45:14.604640Z"
+  kind: reread
+  status: pass
+  method: "Re-read the generate.py paragraph after rebasing onto STA-323 (#3301)"
+  details: "Checked the merged paragraph against generate.py (refusal of a ready case without its fix patch, start_sh's start-test-postgres) and oracle/solve.py (carry_out: git apply, uv sync, touched tests); STA-323's pin sentences kept as merged, its world paragraph not changed by this PR."
