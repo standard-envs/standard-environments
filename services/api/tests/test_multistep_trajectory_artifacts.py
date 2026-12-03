@@ -1105,8 +1105,9 @@ def test_a_streamed_scrub_consumes_a_large_trajectory_in_bounded_memory():
 
     assert read_steps == steps
     assert input_characters > 3 * 1024 * 1024
-    assert first_piece == "{"
-    assert last_piece == "}"
+    assert first_piece is not None
+    assert json.loads(first_piece) == "[redacted:credential]"
+    assert last_piece == first_piece
     assert peak < 3 * 1024 * 1024
 
 

@@ -1,6 +1,7 @@
 """Workspace HTTP errors preserve their contract without coupling route modules."""
 
 import ast
+from functools import cache
 from pathlib import Path
 
 import httpx
@@ -35,6 +36,7 @@ def _module_source(module: str) -> Path | None:
     return initializer if initializer.is_file() else None
 
 
+@cache
 def _api_imports(module: str) -> set[str]:
     """Return API package modules imported here, including relative imports."""
     source = _module_source(module)
@@ -83,9 +85,29 @@ def _api_imports(module: str) -> set[str]:
     return imports
 
 
+@cache
+def _has_unresolved_router_import() -> bool:
+    """Detect router modules whose dynamic imports hide their destination."""
+    router_root = SOURCE / "routers"
+    for source in router_root.rglob("*.py"):
+        parts = source.relative_to(router_root).with_suffix("").parts
+        module_parts = parts[:-1] if parts[-1] == "__init__" else parts
+        module = "ge_api.routers"
+        if module_parts:
+            module += "." + ".".join(module_parts)
+        if UNKNOWN_ROUTER_IMPORT in _api_imports(module):
+            return True
+    return False
+
+
 def _imports_module(start: str, target: str) -> bool:
     """Check whether this API module can import a target through its dependencies."""
-    pending = ["ge_api.routers", start]
+    if _has_unresolved_router_import():
+        return True
+    package_imports = _api_imports("ge_api.routers")
+    if target in package_imports or UNKNOWN_ROUTER_IMPORT in package_imports:
+        return True
+    pending = [start]
     visited = set()
     while pending:
         module = pending.pop()
