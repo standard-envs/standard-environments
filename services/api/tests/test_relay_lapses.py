@@ -687,8 +687,9 @@ def test_relay_ca_pem_returns_a_pem(tmp_path: Path) -> None:
 
 
 # Review note: these decisions stay in this file. The STA-272C ruling adds them
-# where endpoints are already covered, not in a new test module. A 1,000-line
-# split would undo that ruling.
+# where endpoints are already covered, not in a new test module. Each case is a
+# separate decision, so they are not one parameterized table. The file crosses
+# 1,000 lines because that ruling put them here.
 _MOMENT = datetime(2026, 12, 3, 13, tzinfo=UTC)
 _FRESH = timedelta(minutes=30)
 _PROTOCOL = "openai_compatible"
@@ -807,9 +808,9 @@ def test_frozen_quantization_is_reported_when_it_differs() -> None:
         parallel_slots=1,
         protocol=_PROTOCOL,
     )
-    assert [(item.field, item.frozen, item.current) for item in found] == [
-        ("quantization", "Q8_0", "Q4_K_M")
-    ]
+    assert [
+        (item.field, item.frozen, item.current, item.defines_round) for item in found
+    ] == [("quantization", "Q8_0", "Q4_K_M", True)]
 
 
 def test_frozen_context_length_is_reported_when_it_differs() -> None:
@@ -825,7 +826,9 @@ def test_frozen_context_length_is_reported_when_it_differs() -> None:
         protocol=_PROTOCOL,
     )
     windows = [item for item in found if item.field == "context_length"]
-    assert [(item.frozen, item.current) for item in windows] == [(8192, 4096)]
+    assert [(item.frozen, item.current, item.defines_round) for item in windows] == [
+        (8192, 4096, True)
+    ]
 
 
 def test_matching_frozen_facts_have_no_differences() -> None:
@@ -892,7 +895,9 @@ def test_frozen_sampling_is_compared_to_what_the_protocol_carries() -> None:
         protocol=_PROTOCOL,
     )
     temperatures = [item for item in found if item.field == "temperature"]
-    assert [(item.frozen, item.current) for item in temperatures] == [(None, 0.2)]
+    assert [
+        (item.frozen, item.current, item.defines_round) for item in temperatures
+    ] == [(None, 0.2, True)]
 
 
 def test_judge_sampling_carries_the_named_model() -> None:
@@ -996,6 +1001,16 @@ def test_the_pre_quant_name_is_kept_when_the_build_is_unchanged() -> None:
     assert rename.retire == []
     assert row.gateway_alias == expected
     assert row.legacy_gateway_alias == previous
+
+
+def test_a_changed_build_replaces_an_unfitting_alias() -> None:
+    """A build change replaces an alias that no longer fits and retires it."""
+    row = _model(quantization="Q4_K_M", gateway_alias="sh-previous-build")
+    rename = endpoints._realias(row, set(), set(), build_changed=True)
+    expected = endpoints.gateway_alias(row.endpoint_id, row.model_id, "Q4_K_M")
+    assert rename is not None
+    assert row.gateway_alias == expected
+    assert rename.retire == ["sh-previous-build"]
 
 
 def test_claim_left_is_half_the_reprobe_backoff(
