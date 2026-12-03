@@ -323,11 +323,13 @@ def diagnosis_slots(registry: dict[str, Any]) -> dict[str, str]:
 
 #: A Markdown code fence: up to three spaces, then three or more backticks or tildes.
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+#: An ATX heading: up to three spaces in, one to six `#`, then a space or the line's end.
+HEADING = re.compile(r"^( {0,3})(#{1,6})(?:[ \t]|$)")
 
 
 def demoted(lines: list[str]) -> list[str]:
-    """*lines* with each Markdown heading one level deeper; a `#` line inside a fenced block is code and kept,
-    and a block closes only on a fence of its own character at least as long as the one that opened it."""
+    """*lines* with each Markdown heading one level deeper (refused at level 6); a fenced block's `#` line is
+    code and kept, and a block closes only on a fence of its own character at least as long as its opener."""
     fence, out = "", []
     for line in lines:
         mark = FENCE.match(line)
@@ -335,8 +337,10 @@ def demoted(lines: list[str]) -> list[str]:
             fence = ""
         elif not fence and mark:
             fence = mark.group(1)
-        elif not fence and line.startswith("#"):
-            line = "#" + line
+        elif not fence and (heading := HEADING.match(line)):
+            if len(heading.group(2)) == 6:
+                raise ra_common.Fatal(f"METHOD.md heading {line.strip()!r} is level 6 and cannot nest under the brief")
+            line = f"{heading.group(1)}#{line[heading.end(1) :]}"
         out.append(line)
     return out
 

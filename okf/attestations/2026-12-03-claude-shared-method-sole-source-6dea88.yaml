@@ -61,3 +61,10 @@
   status: pass
   method: "reread"
   details: "Registries paragraph now says every false-pass clause marks its ratings; read against ra_common.diagnosis and test_every_false_pass_clause_marks_its_ratings."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T20:48:26.919579Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread Registries paragraph against ra_common.KEY_LINE_SHAPE, method_section and ra_plan.demoted after widening them to indented lines, empty keys and level-6 refusal."

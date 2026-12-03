@@ -105,8 +105,9 @@ METHOD_LINES = {
         re.compile(r"^- `(\w+)` \(([^,)]+), a (point|flaw) the task should (?:meet|not show)\): ", re.M),
     ),
 }
-#: A line shaped like a tier, rating or keyed bullet; one no pattern above reads is refused, never dropped.
-KEY_LINE_SHAPE = re.compile(r"^(?:- \*\*Tier \d|\| [^|]*\(`[^`]+`\) \||- `[^`]+`)", re.M)
+#: A line shaped like a tier, rating or keyed bullet, indented or with an empty key; one no pattern
+#: above reads is refused, never dropped.
+KEY_LINE_SHAPE = re.compile(r"^ {0,3}(?:- \*\*Tier \d|\| [^|]*\(`[^`]*`\) \||- `[^`]*`)", re.M)
 
 
 def method_section(text: str, heading: str | None) -> tuple[int, str]:
@@ -114,12 +115,12 @@ def method_section(text: str, heading: str | None) -> tuple[int, str]:
     the next heading of its level or above; all of *text* for None, and nothing when it is absent."""
     if heading is None:
         return 0, text
-    start = text.find(f"\n{heading}\n")
-    if start < 0:
+    found = re.search(rf"^ {{0,3}}{re.escape(heading)}[ \t]*$", text, re.M)
+    if not found:
         return 0, ""
     level = len(heading) - len(heading.lstrip("#")) or 6
-    end = re.compile(rf"^#{{1,{level}}} ", re.M).search(text, start + len(heading) + 2)
-    return start, text[start : end.start() if end else len(text)]
+    end = re.compile(rf"^ {{0,3}}#{{1,{level}}}(?:[ \t]|$)", re.M).search(text, found.end())
+    return found.start(), text[found.start() : end.start() if end else len(text)]
 
 
 def diagnosis() -> dict[str, Any]:
