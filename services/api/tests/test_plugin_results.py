@@ -538,8 +538,10 @@ async def test_filing_a_result_sets_the_columns_or_leaves_a_filed_run_alone(
     assert (where.left.name, where.right.value) == ("analysis_id", "a")
     compiled = str(statement.compile(dialect=postgresql.dialect()))
     assert "analysis_events.analysis_id = " in compiled
-    update = statement.compile(dialect=postgresql.dialect()).params
-    assert {"label": "fixed"} in update.values()
+    bound = {
+        column.name: parameter.value for column, parameter in statement._values.items()
+    }
+    assert bound == {"outcome": {"label": "fixed"}}
 
     retained, discarded = [], []
 
