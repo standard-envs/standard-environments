@@ -403,16 +403,37 @@ async def test_the_failure_texts_of_a_job_are_its_attempts_messages_and_codes() 
 @pytest.mark.parametrize(
     ("error", "own", "repeats"),
     [
-        (None, {"anything"}, True),
-        ("", set(), True),
-        ("boom", {"boom"}, True),
-        ("boom", {"other"}, False),
-        ("RuntimeError: boom", {"RuntimeError"}, False),
-        (TIMEOUT, {TIMEOUT}, True),
-        (f"{TIMEOUT}: timed out", {TIMEOUT}, True),
-        (TIMEOUT, {f"{TIMEOUT}: timed out"}, True),
-        (TIMEOUT, {"OtherError: timed out"}, False),
-        (f"{TIMEOUT}: timed out", {f"{TIMEOUT}: another"}, False),
+        pytest.param(None, {"anything"}, True, id="no-error"),
+        pytest.param("", set(), True, id="empty-error"),
+        pytest.param("boom", {"boom"}, True, id="a-message"),
+        pytest.param("boom", {"other"}, False, id="another-message"),
+        pytest.param("RuntimeError: boom", set(), False, id="another-type"),
+        pytest.param(
+            "RuntimeError: boom", {"RuntimeError"}, False, id="uncounted-type"
+        ),
+        pytest.param(TIMEOUT, {TIMEOUT}, True, id="the-type-equals-the-type"),
+        pytest.param(f"{TIMEOUT}: timed out", {TIMEOUT}, True, id="own-holds-the-type"),
+        pytest.param(
+            TIMEOUT, {f"{TIMEOUT}: timed out"}, True, id="type-alone-in-a-message"
+        ),
+        pytest.param(
+            TIMEOUT,
+            {f"{TIMEOUT}: ran out", "runner lost its VM"},
+            True,
+            id="one-of-several",
+        ),
+        pytest.param(f"{TIMEOUT}: timed out", set(), False, id="nothing-repeats-it"),
+        pytest.param(TIMEOUT, {f"{TIMEOUT}s: x"}, False, id="not-the-type"),
+        pytest.param(
+            TIMEOUT, {"OtherError: timed out"}, False, id="another-type-same-text"
+        ),
+        pytest.param(TIMEOUT, {"runner lost its VM"}, False, id="type-alone-unmatched"),
+        pytest.param(
+            f"{TIMEOUT}: timed out",
+            {f"{TIMEOUT}: another"},
+            False,
+            id="another-message-of-the-type",
+        ),
     ],
 )
 def test_a_job_error_repeats_an_attempts_failure_by_message_or_counted_type(

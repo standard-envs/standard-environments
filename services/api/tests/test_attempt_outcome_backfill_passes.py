@@ -18,7 +18,6 @@ from ge_api.services.attempt_outcome_backfill import (
     _backfill_graded_agent_errors,
     _locked_submissions,
     _promote_graded_jobs,
-    _repeats_failure,
     _rescore_failed_graded_agent_errors,
     backfill_attempt_outcomes,
 )
@@ -242,51 +241,6 @@ async def test_a_failure_stored_on_the_trials_lets_the_job_error_pass(
     assert promoted == [job.job_id]
 
 
-@pytest.mark.parametrize(
-    ("error", "own", "repeats"),
-    [
-        pytest.param(None, {"x"}, True, id="no-error"),
-        pytest.param("", set(), True, id="empty-error"),
-        pytest.param(
-            "runner lost its VM", {"runner lost its VM"}, True, id="a-message"
-        ),
-        pytest.param(TIMED_OUT, set(), False, id="a-counted-type-nothing-repeats"),
-        pytest.param("RuntimeError: boom", set(), False, id="another-type"),
-        pytest.param(
-            "RuntimeError: boom", {"RuntimeError"}, False, id="uncounted-type"
-        ),
-        pytest.param(TIMED_OUT, {"AgentTimeoutError"}, True, id="own-holds-the-type"),
-        pytest.param(
-            "AgentTimeoutError", {"AgentTimeoutError: ran out"}, True, id="type-alone"
-        ),
-        pytest.param(
-            "AgentTimeoutError",
-            {"AgentTimeoutError: ran out", "runner lost its VM"},
-            True,
-            id="one-of-several",
-        ),
-        pytest.param(
-            "AgentTimeoutError", {"AgentTimeoutErrors: x"}, False, id="not-the-type"
-        ),
-        pytest.param(
-            TIMED_OUT, {"AgentTimeoutError: ran out"}, False, id="another-message"
-        ),
-        pytest.param(
-            "AgentTimeoutError",
-            {"runner lost its VM"},
-            False,
-            id="type-alone-unmatched",
-        ),
-    ],
-)
-def test_a_job_error_repeats_a_failure_by_message_or_by_its_counted_type(
-    error: str | None, own: set[str], repeats: bool
-) -> None:
-    """An empty error, or one equal to a failure, repeats it; so does a counted type
-    held alone by either side."""
-    assert _repeats_failure(error, own) is repeats
-
-
 async def test_a_job_error_that_is_a_stored_attempts_code_passes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -408,9 +362,7 @@ def _rescoring(
     )
 
 
-async def test_no_failed_graded_trial_rescores_nothing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_no_failed_graded_trial_rescores_nothing() -> None:
     """With no trial to rescore the pass stops, so its other reads are never made."""
     session = _db(scalars={"trials.trial_id": []})
 
@@ -910,6 +862,9 @@ async def test_the_walk_reports_both_passes_and_spares_a_rescored_trials_retries
     monkeypatch: pytest.MonkeyPatch, dry_run: bool
 ) -> None:
     """The repair pass's jobs come first; a rescored trial's retries are not walked."""
+    # Review finding shown invalid: one `trials` list answers both passes' queries as
+    # the double cannot see where clauses, which stay unpinned (CLAUDE.md Tests 5,
+    # STA-264 brief); each pass's own guards keep the other's trial out.
     # A dry run rolls back what the rescore pass cleared, so the stored failure stays.
     _patching(monkeypatch, persist=not dry_run)
     _demoting(monkeypatch)
