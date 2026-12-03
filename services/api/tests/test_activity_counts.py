@@ -199,14 +199,15 @@ async def test_read_activity_aggregates_grouped_jobs_and_tracks_oldest_launch() 
     session = MagicMock()
     older = datetime(2026, 11, 20, 8, 30, 0, 123000, tzinfo=UTC)
     newer = datetime(2026, 12, 1, 14, 0, 0, tzinfo=UTC)
+    newest = datetime(2026, 12, 2, 9, 0, 0, tzinfo=UTC)
     session.execute = AsyncMock(
         side_effect=[
             [("harbor_run", "running", 4), ("modal_run", "pending", 1)],
             [],  # analyses in_flight
-            [("run-analysis", "user_amy", 2, newer)],  # analyses launches
+            [("run-analysis", "user_amy", 2, older)],  # analyses launches (oldest)
             [],  # task_qa_sessions in_flight
-            [("task-qa", "user_bob", 1, older)],  # task_qa_sessions launches
-            [],  # skill2env_generations launches
+            [("task-qa", "user_bob", 1, newer)],  # task_qa launches (newer)
+            [("skill-gen", "user_amy", 1, newest)],  # skill2env launches (newest)
         ]
     )
 

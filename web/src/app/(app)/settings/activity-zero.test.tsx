@@ -818,4 +818,202 @@ describe("Activity over Zero", /** UI integration tests for `<Activity />` with 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(within(plugins).queryByText("run-analysis")).not.toBeInTheDocument();
   });
+
+  it("isolates per-window error baselines and triggers backoff even on same-ms failure", /** Verify 7d success does not corrupt 30d error baseline and same-ms errorUpdatedAt recovers. */ async () => {
+    const start = new Date("2026-12-02T12:00:00.000Z").getTime();
+    const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
+    const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+    let calls30 = 0;
+    let calls7 = 0;
+
+    vi.useFakeTimers();
+    vi.setSystemTime(start);
+    const fetchMock = vi.fn(/** Serve 30d boundary-erroring + 7d healthy responses. */ async (input: string) => {
+      if (!input.startsWith(apiUrl("/admin/activity"))) throw new Error(`unexpected ${input}`);
+      const sinceIso = new URL(input, "https://test.local").searchParams.get("since") ?? "";
+      const sinceMs = Date.parse(sinceIso);
+      const approxSeven = Math.abs(Date.now() - sinceMs - sevenDaysMs) < 100_000;
+      if (approxSeven) {
+        calls7 += 1;
+        return Response.json({
+          since: sinceIso,
+          in_flight: [],
+          plugin_use: [],
+          plugin_use_by_user: [],
+          oldest_launch_at: null,
+        });
+      }
+      calls30 += 1;
+      if (calls30 === 1) {
+        return Response.json({
+          since: sinceIso,
+          in_flight: [],
+          plugin_use: [{ plugin: "ep1-plugin", launches: 1, users: 1 }],
+          plugin_use_by_user: [{ plugin: "ep1-plugin", user_id: "user_amy", launches: 1 }],
+          oldest_launch_at: new Date(start - thirtyDaysMs + 100).toISOString(),
+        });
+      }
+      if (calls30 === 2) return Response.json({ detail: "err30-1" }, { status: 503 });
+      if (calls30 === 3) {
+        // Recover at +30_101ms with a launch expiring in +500ms; note same-ms `dataUpdatedAt` if clock unchanged.
+        return Response.json({
+          since: sinceIso,
+          in_flight: [],
+          plugin_use: [{ plugin: "ep2-plugin", launches: 1, users: 1 }],
+          plugin_use_by_user: [{ plugin: "ep2-plugin", user_id: "user_amy", launches: 1 }],
+          oldest_launch_at: new Date(Date.now() - thirtyDaysMs + 500).toISOString(),
+        });
+      }
+      if (calls30 === 4) {
+        // Switch-back read fails on 30d while cached data already expired or on boundary.
+        return Response.json({
+          since: sinceIso,
+          in_flight: [],
+          plugin_use: [{ plugin: "ep2-plugin", launches: 1, users: 1 }],
+          plugin_use_by_user: [{ plugin: "ep2-plugin", user_id: "user_amy", launches: 1 }],
+          oldest_launch_at: new Date(Date.now() - thirtyDaysMs + 200).toISOString(),
+        });
+      }
+      if (calls30 === 5) return Response.json({ detail: "err30-2" }, { status: 503 });
+      if (calls30 === 6) {
+        return Response.json({
+          since: sinceIso,
+          in_flight: [],
+          plugin_use: [],
+          plugin_use_by_user: [],
+          oldest_launch_at: null,
+        });
+      }
+      throw new Error(`unexpected extra 30d call: ${input}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    replica.inFlight = undefined;
+    replica.names = [{ userId: "user_amy", displayName: "Amy", role: "contributor" }];
+
+    open();
+    await act(/** Flush 30d initial load. */ async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    // Trigger 30d error #1 (+101ms) and recover at +30_000ms (30d now has cumulative errorUpdateCount=1).
+    await act(/** Cross boundary 1 -> 503 error. */ async () => {
+      await vi.advanceTimersByTimeAsync(101);
+    });
+    await act(/** Recover 30d after 30s backoff. */ async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(calls30).toBe(3);
+
+    // Switch to 7d (succeeds with 0 errors), then switch back to 30d.
+    fireEvent.change(screen.getByLabelText("Plugin launches over"), { target: { value: "7" } });
+    await act(/** Flush 7d load. */ async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(calls7).toBe(1);
+
+    fireEvent.change(screen.getByLabelText("Plugin launches over"), { target: { value: "30" } });
+    await act(/** Flush 30d switch-back load. */ async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(calls30).toBe(4);
+
+    // Boundary 2 fires (+201ms) -> 503 error #2; if 7d clobbered 30d baseline to 0, delay would be 60s instead of 30s.
+    await act(/** Cross boundary 2 -> 503 error. */ async () => {
+      await vi.advanceTimersByTimeAsync(201);
+    });
+    expect(calls30).toBe(5);
+
+    await act(/** Verify per-window baseline retries at 30_000ms rather than 60_000ms. */ async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(calls30).toBe(6);
+    const plugins = screen.getByRole("table", { name: "Plugins" });
+    expect(within(plugins).queryByText("ep2-plugin")).not.toBeInTheDocument();
+  });
+
+  it("refetches an already-expired successful REST snapshot arriving after Zero briefly recovers", /** Verify late/reused pre-boundary REST read triggers one post-boundary replacement fetch. */ async () => {
+    const start = new Date("2026-12-02T12:00:00.000Z").getTime();
+    const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
+    let releaseCall1: (() => void) | undefined;
+    let calls = 0;
+
+    vi.useFakeTimers();
+    vi.setSystemTime(start);
+    const fetchMock = vi.fn(/** Hold call #1 open across Zero reconnect and boundary advance. */ async (input: string) => {
+      if (!input.startsWith(apiUrl("/admin/activity"))) throw new Error(`unexpected ${input}`);
+      calls += 1;
+      if (calls === 1) {
+        await new Promise<void>(/** Hold pre-boundary REST call open. */ (resolve) => {
+          releaseCall1 = resolve;
+        });
+        return Response.json({
+          since: new Date(start - thirtyDaysMs).toISOString(),
+          in_flight: [],
+          plugin_use: [{ plugin: "stale-late", launches: 1, users: 1 }],
+          plugin_use_by_user: [{ plugin: "stale-late", user_id: "user_amy", launches: 1 }],
+          oldest_launch_at: new Date(start - thirtyDaysMs + 500).toISOString(),
+        });
+      }
+      if (calls === 2) {
+        return Response.json({
+          since: new Date(start - thirtyDaysMs + 600).toISOString(),
+          in_flight: [],
+          plugin_use: [],
+          plugin_use_by_user: [],
+          oldest_launch_at: null,
+        });
+      }
+      throw new Error(`unexpected extra activity fetch: ${input}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    replica.inFlight = undefined;
+    replica.names = [{ userId: "user_amy", displayName: "Amy", role: "contributor" }];
+
+    const { rerender, client } = open();
+    await act(/** Let initial REST call #1 start while fallback is active. */ async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Zero temporarily reconnects with a fresh launch expiring at +600ms, then drops out at +600ms.
+    replica.inFlight = [];
+    replica.launches = [
+      bucketRow({
+        sourceTable: "analyses",
+        plugin: "zero-plugin",
+        userKey: "user_amy",
+        bucketAt: start - thirtyDaysMs + 599,
+        userId: "user_amy",
+        launches: 1,
+      }),
+    ];
+    rerender(
+      <LiveQueryProvider client={client}>
+        <Activity />
+      </LiveQueryProvider>,
+    );
+    await act(/** Advance +600ms so Zero boundary moves `now` to start + 600ms. */ async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+
+    // Zero drops out again just as call #1 settles with an already-expired (+500ms) REST snapshot.
+    replica.inFlight = undefined;
+    rerender(
+      <LiveQueryProvider client={client}>
+        <Activity />
+      </LiveQueryProvider>,
+    );
+    await act(/** Settle late pre-boundary call #1 and flush replacement read. */ async () => {
+      releaseCall1?.();
+      await vi.advanceTimersByTimeAsync(1);
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const plugins = screen.getByRole("table", { name: "Plugins" });
+    expect(within(plugins).queryByText("stale-late")).not.toBeInTheDocument();
+    expect(within(plugins).getByText("No plugin was launched in this window.")).toBeInTheDocument();
+  });
 });
