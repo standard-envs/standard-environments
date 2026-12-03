@@ -17,8 +17,9 @@ _PEM = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
 
 
 def _session(live_rows: int) -> Mock:
-    """A session whose count of the owner's unrevoked rows answers *live_rows*."""
+    """A session that would answer a count of the owner's live rows with *live_rows*."""
     session = Mock()
+    session.execute = AsyncMock()
     session.flush = AsyncMock()
     session.scalar = AsyncMock(return_value=live_rows)
     return session
@@ -68,3 +69,7 @@ async def test_an_owner_holding_sixteen_live_endpoints_can_register_another(
     assert inserted is row
     session.add.assert_called_once_with(row)
     assert (bundle is not None) is (access is EndpointAccess.RELAY)
+    session.scalar.assert_not_called()
+    assert not any(
+        "advisory" in str(call.args[0]) for call in session.execute.call_args_list
+    )
