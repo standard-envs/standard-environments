@@ -785,6 +785,7 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
       ...h.oldModel, model_id: "nemotron", display_name: "Nemotron",
       gateway_alias: nemotronB, harbor_model_name: `openai/${nemotronB}`, judge_certified: true,
     };
+    /** Build endpoint details with optional revocation and the renamed alias. */
     const wire = (endpointId: string, revoked: boolean, withAlias: boolean) => api.endpointFromWire(api.endpointWireSchema.parse({
       ...h.oldDisplay, label: "Studio Colliding", models: withAlias ? [renamed] : h.oldDisplay.models,
       endpoint_id: endpointId, created_at: CREATED_AT, last_seen_at: null,
