@@ -136,9 +136,9 @@ def _db(
 ) -> Any:
     """A session answering each read by the column it selects, not by read order."""
     # Review finding shown invalid: the where clauses (`_live_name_clause`, the trial,
-    # share and campaign predicates) stay unasserted, as asserts on SQL text are barred
-    # (CLAUDE.md Tests 5, STA-264 brief); a swapped one is a review catch, not a test.
-    # An unlisted column raises KeyError.
+    # share and campaign predicates) stay unpinned, because pinning them needs a
+    # database test (CLAUDE.md Tests 5) or a SQL-text assert (STA-264 brief), and both
+    # are barred. An unlisted column raises KeyError.
     answers, many, loaded = scalar or {}, scalars or {}, get or {}
 
     async def one(statement: Any) -> Any:
@@ -484,6 +484,10 @@ async def test_a_stranger_reads_a_job_only_where_a_share_or_campaign_opens_it(
     assert (allowed, draft_id) == (granted, None)
 
 
+# Review finding shown out of scope: the reauthorize-before-yield gate sits in the
+# `relay_events` route generator (routers/trials.py), whose tests belong to the
+# router chunk (STA-275); these tests cover `may_continue_trial_stream`, the check
+# that generator calls.
 async def test_a_recheck_of_a_job_that_is_gone_refuses_without_loading_a_trial() -> (
     None
 ):
