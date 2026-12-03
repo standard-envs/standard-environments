@@ -143,13 +143,14 @@ async def test_an_event_is_launched_or_refused_with_its_code(monkeypatch):
 
     async def refused(*_args, **_kwargs):
         """An event the card may not start."""
-        return None, "off"
+        return None, "not_set_up"
 
     monkeypatch.setattr(plugin_events, "event_launcher", refused)
     with pytest.raises(
         PluginRunRefused, match="review may not start a run from an event"
-    ):
+    ) as stopped:
         await launch_event(AsyncMock(), None, None, None, "review", event)
+    assert stopped.value.code == "not_set_up"
 
     async def allowed(*_args, **_kwargs):
         """An event the card may start."""

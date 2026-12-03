@@ -382,29 +382,33 @@ async def test_an_outcome_reads_cancelled_failed_and_ready(monkeypatch) -> None:
         plugin_results.AnalysisStatus.READY, manifest_digest="sha256:d"
     )
 
+    report = [LayerEntry(ENTRY_FILE)]
+    delegated: list[tuple[str, list[LayerEntry]]] = []
+
     async def files(_storage, _digest):
         """A report that holds the entry file."""
-        return [LayerEntry(ENTRY_FILE)]
+        return report
 
-    async def readable(_storage, _entries):
+    async def readable(_storage, entries):
         """The report's files can be read."""
+        delegated.append(("readable", entries))
 
-    async def record(_storage, _entries):
+    async def record(_storage, entries):
         """The report's manifest, stored."""
+        delegated.append(("record", entries))
         return ready
 
     monkeypatch.setattr(plugin_results, "_report_entries", files)
     monkeypatch.setattr(plugin_results, "check_written_files", readable)
     monkeypatch.setattr(plugin_results, "_record", record)
-    assert (
-        await plugin_results._outcome(
-            object(),
-            ExecutionState.SUCCEEDED,
-            None,
-            PluginResult(exit_code=0, report="r"),
-        )
-        == ready
+    outcome = await plugin_results._outcome(
+        object(),
+        ExecutionState.SUCCEEDED,
+        None,
+        PluginResult(exit_code=0, report="r"),
     )
+    assert delegated == [("readable", report), ("record", report)]
+    assert outcome.status is plugin_results.AnalysisStatus.READY
 
 
 async def test_a_recorded_report_needs_its_entry_file_and_counts_its_folders(
@@ -545,19 +549,29 @@ async def test_filing_a_result_sets_the_columns_or_leaves_a_filed_run_alone(
 
     monkeypatch.setattr(plugin_results, "remember_deleted_analysis_trees", remembered)
     monkeypatch.setattr(plugin_results, "retain_final_usage", retained_usage)
+    from datetime import UTC, datetime
+
+    ended = datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
     session.reset_mock()
     analysis.status = plugin_results.AnalysisStatus.READY
+    analysis.ended_at = ended
+    late = PluginResult(exit_code=1, error="late", report="sha256:late")
 
     again = await plugin_results.file_plugin_result(
         session,
         object(),
         "a",
-        state=ExecutionState.SUCCEEDED,
-        message=None,
-        result=result,
+        state=ExecutionState.FAILED,
+        message="late",
+        result=late,
     )
 
     assert again is analysis
-    assert retained == [("a", result.usage)]
-    assert discarded == [{"sha256:d", "sha256:r"}]
+    assert (analysis.status, analysis.ended_at, analysis.error) == (
+        plugin_results.AnalysisStatus.READY,
+        ended,
+        None,
+    )
+    assert retained == [("a", late.usage)]
+    assert discarded == [{"sha256:d", "sha256:late"}]
     assert session.flush.await_count == 0
