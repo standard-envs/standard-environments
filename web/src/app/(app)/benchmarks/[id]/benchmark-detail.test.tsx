@@ -113,6 +113,26 @@ import {
 import { emitChange, installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
 import { revealInApp } from "@/lib/docs-reveal.test-support";
 
+/* The replica member page a test states; `undefined` keeps every other test reading REST. */
+const replicaMembers = vi.hoisted(() => ({ page: undefined as unknown }));
+vi.mock("@/lib/zero-reads", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
+  useZeroCanonicalMemberPage: /** Answer the page a test states, only for a query the hook asked for. */ (query: unknown) =>
+    query === undefined ? undefined : replicaMembers.page,
+}));
+
+/** One replica member row, which carries no run readiness. */
+function zeroMember(index: number) {
+  const row = task(index);
+  return {
+    datasetId: row.org, ordinal: index - 1, taskId: row.id, taskDigest: row.digest, org: row.org,
+    name: row.name, title: row.title, domain: row.domain, category: row.category,
+    difficulty: row.difficulty, tags: row.tags, appSlugs: row.appSlugs, primaryDomainKey: null,
+    primaryCapabilityKey: null, visibility: "benchmark", provenance: row.provenance, state: row.state,
+    version: row.version, digest: row.digest, forkedFromDigest: null, createdAt: 0, searchText: "",
+  };
+}
+
 /** A batch page as the server sends it when it has no totals to report. */
 const NO_RUN_TOTALS = { configurations: [], gradeCounts: {}, scoresUpdating: false, scoresStale: false } as const;
 
@@ -202,6 +222,25 @@ describe("BenchmarkDetail", () => {
     expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeChecked();
     expect(blocked).not.toBeChecked();
     expect(screen.queryByRole("button", { name: /Select entire benchmark/ })).toBeNull();
+  });
+
+  it("reads REST's page when the counts route is missing, so a blocked task stays blocked", async () => {
+    replicaMembers.page = { items: [zeroMember(1)], total: 1, next: null };
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [{
+        ...task(1),
+        runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt." },
+      }],
+      total: 1, limit: 50, offset: 0,
+    });
+    try {
+      renderDetail(APEX_AGENTS_ID);
+      await screen.findByRole("checkbox", { name: "Select Task 1" });
+      await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeDisabled());
+      expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toHaveAttribute("title", "Needs a trust receipt.");
+    } finally {
+      replicaMembers.page = undefined;
+    }
   });
 
   it("drops a picked task from the launch once a refetch reports it unrunnable", async () => {

@@ -167,6 +167,8 @@ function BenchmarkDetailForDataset({
     identity.userId,
     tasksVisible,
   );
+  /** The batched counts route is missing, so the page REST pins is the one that carries readiness. */
+  const [pageCountsMissing, setPageCountsMissing] = useState(false);
   const tasks = useCanonicalTaskPage(identity.userId, {
     ...(search ? { q: search } : {}),
     ...(domain ? { domain } : {}),
@@ -175,7 +177,7 @@ function BenchmarkDetailForDataset({
     ...(offset === 0 ? {} : { after: cursors.current[offset] }),
     offset,
     limit: pageSize,
-  }, tasksVisible);
+  }, tasksVisible, pageCountsMissing);
   const hasDomains = (domains.data?.items.length ?? 0) > 0;
   const hasCategories = (categories.data?.items.length ?? 0) > 0;
 
@@ -187,6 +189,8 @@ function BenchmarkDetailForDataset({
   // The route is new: an older API still answers the batched membership walk, kept only as a fallback.
   const legacyCounts = useBenchmarkTaskNames(datasetId, identity.userId,
     scoped && tasksVisible && pageCounts.isError, { live: view === "tasks" });
+  // Its page carries no readiness, so a missing route sends the page read back to REST for the facts below.
+  useEffect(() => { if (pageCounts.isError) setPageCountsMissing(true); }, [pageCounts.isError]);
   const legacyPageCounts = useMemo(() => legacyCounts.data === undefined ? undefined : new Map(
     (pageData?.items ?? []).flatMap((task) => {
       const graded = legacyCounts.data?.gradedTrialCounts?.get(qualifiedTaskName(task));

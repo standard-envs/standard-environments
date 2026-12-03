@@ -1,6 +1,6 @@
 "use client";
 
-import { useZeroCanonicalMemberPage, useZeroDataset, useZeroDatasets, useZeroTaskDisplay, type ZeroCanonicalMember } from "@/lib/zero-reads";
+import { useZeroCanonicalMemberPage, useZeroDataset, useZeroDatasets, useZeroTaskDisplay, type ZeroCanonicalMember, type ZeroCanonicalMemberPage } from "@/lib/zero-reads";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { refusedAccess } from "@/lib/query-client";
 
@@ -816,13 +816,21 @@ function canonicalTaskFromZero(row: ZeroCanonicalMember): datasetApi.CorpusTask 
   };
 }
 
+/** Whether the replica answered one complete page, rather than pending or a revocation. */
+function isZeroCanonicalPage(value: unknown): value is ZeroCanonicalMemberPage {
+  return value !== undefined && value !== null && typeof value === "object" && !("zeroReadRevokedAt" in value);
+}
+
 /** One canonical benchmark member page: the replica first, REST when it cannot answer. */
 export function useCanonicalTaskPage(
   devUserId: string,
   query: datasetApi.CorpusQuery & { readonly after?: number },
   enabled = true,
+  preferRest = false,
 ) {
-  const zeroQuery = query.datasetId === undefined ? undefined : {
+  // A replica page carries no readiness, so a caller that cannot read readiness another way asks REST,
+  // which pins each task's run readiness; a page past the first with no cursor has no replica answer either.
+  const zeroQuery = query.datasetId === undefined || preferRest || ((query.offset ?? 0) > 0 && query.after === undefined) ? undefined : {
     datasetId: query.datasetId, after: query.after, limit: query.limit ?? 50,
     ...(query.q ? { q: query.q } : {}), ...(query.domain ? { domain: query.domain } : {}),
     ...(query.category ? { category: query.category } : {}),
@@ -830,17 +838,17 @@ export function useCanonicalTaskPage(
   const zero = useZeroCanonicalMemberPage(zeroQuery, enabled && zeroQuery !== undefined);
   const revoked = zero !== undefined && typeof zero === "object" && "zeroReadRevokedAt" in zero;
   const rest = useCorpusTasks(devUserId, query, enabled && (zero === undefined || revoked));
+  const limit = query.limit ?? 50;
+  const offset = query.offset ?? 0;
+  /** One page object until the replica answers again, since the caller compares pages by identity. */
+  const zeroPage = useMemo(() => isZeroCanonicalPage(zero)
+    ? { items: zero.items.map(canonicalTaskFromZero), total: zero.total, limit, offset }
+    : undefined, [zero, limit, offset]);
   if (zero === ZERO_PENDING) {
     return { data: undefined, error: null, isPending: true, isPlaceholderData: false, next: null };
   }
-  if (zero !== undefined && typeof zero === "object" && !("zeroReadRevokedAt" in zero)) {
-    return {
-      data: {
-        items: zero.items.map(canonicalTaskFromZero),
-        total: zero.total, limit: query.limit ?? 50, offset: query.offset ?? 0,
-      },
-      error: null, isPending: false, isPlaceholderData: false, next: zero.next,
-    };
+  if (isZeroCanonicalPage(zero) && zeroPage !== undefined) {
+    return { data: zeroPage, error: null, isPending: false, isPlaceholderData: false, next: zero.next };
   }
   return { ...rest, next: undefined };
 }
@@ -932,6 +940,9 @@ export function useBenchmarkTaxonomyFacets(
 
 /** One benchmark's membership and grade counts; `live` re-reads them as the viewer's
  *  own runs finish, which is when a grading lands. */
+/** One page's per-task counts by task id; module scope keeps the query's selection unchanged. */
+const countsByTask = (rows: readonly datasetApi.BenchmarkTaskCount[]): Map<string, datasetApi.BenchmarkTaskCount> => new Map(rows.map((row) => [row.taskId, row] as const));
+
 /** One page's per-task counts; one batched REST read, never one per task. */
 export function useBenchmarkTaskPageCounts(
   devUserId: string,
@@ -941,12 +952,12 @@ export function useBenchmarkTaskPageCounts(
   live = false,
 ) {
   const ids = [...taskIds].sort();
-  const queryKey = ["benchmark-task-counts", datasetId, ...ids] as const;
+  const queryKey = ["benchmark-task-counts", devUserId, datasetId, ...ids] as const;
   useLiveSubjects([enabled && live && liveSubject.userRuns(devUserId)], queryKey);
   return useQuery({
     queryKey,
     queryFn: ({ signal }) => datasetApi.fetchBenchmarkTaskCounts(datasetId, ids, signal),
-    select: (rows) => new Map(rows.map((row) => [row.taskId, row] as const)),
+    select: countsByTask,
     enabled: enabled && ids.length > 0,
     retry: false,
     staleTime: 30_000,

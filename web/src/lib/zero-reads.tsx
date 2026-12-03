@@ -750,6 +750,8 @@ export type ZeroCanonicalMember = {
 };
 /** One complete filtered member page, with its exact count and next ordinal cursor. */
 export type ZeroCanonicalMemberPage = { items: ZeroCanonicalMember[]; total: number; next: number | null };
+/** Keep a composed member page unchanged; stable identity keeps the live subscription open across renders. */
+const pickCanonicalMemberPage = (page: ZeroCanonicalMemberPage): ZeroCanonicalMemberPage => page;
 /** A page request for one canonical benchmark's members. */
 export type ZeroCanonicalMemberQuery = { datasetId: string; after?: number; limit: number; q?: string; domain?: string; category?: string };
 /** Open the member count and one keyset window as one composed replica answer. */
@@ -785,11 +787,13 @@ function openCanonicalMemberPage(zero: Zero<Schema>, key: string): FileView {
 /** One canonical benchmark member page from the replica, with REST left to answer when it cannot. */
 export function useZeroCanonicalMemberPage(query: ZeroCanonicalMemberQuery | undefined, enabled: boolean): ZeroCanonicalMemberPage | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const key = query === undefined ? undefined : JSON.stringify(query);
-  const { answer } = useZeroRowsAnswer(key, openCanonicalMemberPage, /** Keep the composed page unchanged. */ (page: ZeroCanonicalMemberPage) => page, enabled, {
+  const { answer } = useZeroRowsAnswer(key, openCanonicalMemberPage, pickCanonicalMemberPage, enabled, {
     emptyIsAnswer: true, fallbackOnDisconnect: true, read: "canonicalBenchmarks.tasks",
   });
-  if (Array.isArray(answer)) return answer[0] ?? ZERO_PENDING;
-  return answer;
+  let result: ZeroCanonicalMemberPage | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
+  if (Array.isArray(answer)) result = answer[0] ?? ZERO_PENDING;
+  else result = answer;
+  return useZeroPendingDeadline(result, useDeadlineKey(key), false, "canonicalBenchmarks.tasks");
 }
 /** Open the shared published benchmark list in the replica. */
 const openCommunityBenchmarks = (zero: Zero<Schema>) => zero.materialize(queries.customBenchmarks.community({}), { ttl: 60 }) as FileView;
