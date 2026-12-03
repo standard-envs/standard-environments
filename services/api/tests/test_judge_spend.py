@@ -356,38 +356,71 @@ async def test_reimporting_a_recovered_result_keeps_metered_agent_spend(
     assert (replayed.cost_usd, replayed.cost_measurement_source) == (0.25, source)
 
 
+_PARTIAL_TRIAL_SUMMARY = {
+    "total_trajectories": 1,
+    "observed_trajectories": 1,
+    "known_prompt_tokens": 30,
+    "prompt_tokens_covered_trajectories": 1,
+}
+
+
 @pytest.mark.parametrize(
-    ("usage", "reported_cost", "verified", "expected"),
+    ("usage", "reported_cost", "verified", "summaries", "expected"),
     [
         (
             _usage(2, 0.50),
             None,
             False,
+            [_PARTIAL_TRIAL_SUMMARY],
             (0.50, CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT),
         ),
         (
             _usage(2, 0.20),
             None,
             False,
+            [_PARTIAL_TRIAL_SUMMARY],
             (0.25, CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT),
         ),
         (
             _usage(0, 0.50),
             None,
             False,
+            [_PARTIAL_TRIAL_SUMMARY],
             (0.25, CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT),
         ),
-        (_usage(2, 0.50), 0.30, False, (0.30, CostMeasurementSource.HARBOR_CONTEXT)),
+        (
+            _usage(2, 0.50),
+            0.30,
+            False,
+            [_PARTIAL_TRIAL_SUMMARY],
+            (0.30, CostMeasurementSource.HARBOR_CONTEXT),
+        ),
         (
             _usage(2, 0.50),
             0.25,
             False,
+            [_PARTIAL_TRIAL_SUMMARY],
+            (0.50, CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT),
+        ),
+        (
+            _usage(2, 0.50),
+            0.20,
+            False,
+            [_PARTIAL_TRIAL_SUMMARY],
+            (0.50, CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT),
+        ),
+        (
+            _usage(2, 0.50),
+            None,
+            False,
+            [],
             (0.50, CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT),
         ),
         (
             _usage(2, 0.50),
             None,
             True,
+            [_PARTIAL_TRIAL_SUMMARY],
             (0.25, CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT),
         ),
     ],
@@ -397,6 +430,8 @@ async def test_reimporting_a_recovered_result_keeps_metered_agent_spend(
         "unmetered",
         "harbor-cost",
         "equal-harbor-cost",
+        "lower-harbor-cost",
+        "no-retained-summaries",
         "verified",
     ],
 )
@@ -405,6 +440,7 @@ async def test_partial_recovery_keeps_newer_metered_agent_spend(
     usage: GatewayUsage,
     reported_cost: float | None,
     verified: bool,
+    summaries: list[dict[str, int]],
     expected: tuple[float, CostMeasurementSource],
 ) -> None:
     """A partial result can refresh job metering without complete trial coverage."""
@@ -435,20 +471,7 @@ async def test_partial_recovery_keeps_newer_metered_agent_spend(
 
     session: Any = SimpleNamespace(
         scalar=AsyncMock(side_effect=[submission, None]),
-        scalars=AsyncMock(
-            return_value=Mock(
-                all=Mock(
-                    return_value=[
-                        {
-                            "total_trajectories": 1,
-                            "observed_trajectories": 1,
-                            "known_prompt_tokens": 30,
-                            "prompt_tokens_covered_trajectories": 1,
-                        }
-                    ]
-                )
-            )
-        ),
+        scalars=AsyncMock(return_value=Mock(all=Mock(return_value=summaries))),
         begin_nested=savepoint,
         flush=AsyncMock(),
         execute=AsyncMock(
@@ -493,16 +516,21 @@ async def test_partial_recovery_keeps_newer_metered_agent_spend(
             written = statement.compile(dialect=postgresql.dialect())
             writes.update(written.params)
     assert (writes["cost_usd"], writes["cost_measurement_source"]) == expected
-    if expected[0] == 0.50:
-        (retained,) = [
-            value[RETAINED_METRICS_KEY]
-            for value in writes.values()
-            if isinstance(value, dict) and RETAINED_METRICS_KEY in value
-        ]
-        assert retained["known_cost_usd"] == 0.50
-        assert retained["recorded_cost_scope"] == "job"
-        assert retained["missing_trajectory_inventory"] is True
-        assert retained["known_prompt_tokens"] == 30
+    retained = [
+        value[RETAINED_METRICS_KEY]
+        for value in writes.values()
+        if isinstance(value, dict) and RETAINED_METRICS_KEY in value
+    ]
+    if expected[0] == 0.50 and summaries:
+        (written,) = retained
+        assert written["known_cost_usd"] == 0.50
+        assert written["recorded_cost_scope"] == "job"
+        assert written["missing_trajectory_inventory"] is True
+        assert written["known_prompt_tokens"] == 30
+    elif expected[0] == 0.50:
+        # Only cost and source are written: with no trial summary there is no
+        # retained inventory to claim, as in the job reconcile in `results.py`.
+        assert retained == []
     else:
         session.scalars.assert_not_awaited()
 
