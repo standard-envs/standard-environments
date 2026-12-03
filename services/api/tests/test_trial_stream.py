@@ -926,6 +926,9 @@ def test_a_failed_attempt_with_no_detail_streams_the_bare_failed_code(
     failure: Any,
 ) -> None:
     """A failure that recorded no detail object still streams as failed."""
+    # Review finding shown invalid: the router tests `failure is not None`, and every
+    # writer stores `AttemptFailure.projection()`, which always has a `code`, so no
+    # stored failure is message-only, and an empty view would still stream as failed.
     assert _attempt_failure(_attempt(failure=failure), VIEWER) == {"code": "failed"}
 
 
@@ -1005,6 +1008,9 @@ def test_a_finished_trial_with_no_agent_streams_an_empty_agent_name() -> None:
 @pytest.mark.parametrize("status", [RunStatus.PENDING, RunStatus.RUNNING])
 def test_a_job_that_is_still_running_has_no_finished_stream(status: RunStatus) -> None:
     """Only a terminal job closes from the database, not a pending or running one."""
+    # Review finding shown invalid: RunStatus has five members and each is covered, the
+    # terminal three by FINISHES; a list derived from `_TERMINAL_STATE` would let a
+    # wrong table drop its own row from this check.
     job = _stored_job(status=status)
 
     assert _finished_from_database(job, _trial(), VIEWER, None, None, None) is None
@@ -1097,7 +1103,7 @@ def _stored_tree(
     opens_for: tuple[UUID, str, str],
 ) -> Any:
     """A stored tree that opens only for the trial id, name and agent in *opens_for*."""
-    artifacts = SimpleNamespace(aclose=AsyncMock())
+    artifacts = SimpleNamespace(aclose=AsyncMock(), opens=0)
     controls = {
         "meta.json": meta.model_dump_json().encode()
         if isinstance(meta, LiveStreamMeta)
@@ -1114,8 +1120,10 @@ def _stored_tree(
         before_io: Any,
     ) -> Any:
         """The artifacts, only for the trial the stream names."""
-        asked = (trial_id, trial_name, agent_name)
-        return artifacts if asked == opens_for and before_io is not None else None
+        if (trial_id, trial_name, agent_name) != opens_for or before_io is None:
+            return None
+        artifacts.opens += 1
+        return artifacts
 
     monkeypatch.setattr(trial_stream, "open_job_trial", opened)
     monkeypatch.setattr(
@@ -1566,6 +1574,8 @@ def _folder(monkeypatch: pytest.MonkeyPatch, folder: Path | None) -> None:
 
 async def test_a_garbage_reference_resolves_to_nothing() -> None:
     """A garbage reference is refused before any row is read."""
+    # Review finding shown invalid: `_db()` holds no rows, so any get, scalar or
+    # scalars read raises KeyError and fails this test.
     assert await _resolve(_db(), "not-a-reference") is None
 
 
@@ -1859,6 +1869,7 @@ async def test_a_stored_tree_is_replayed_once_with_the_trials_failure(
     assert resolved.meta == meta
     assert resolved.attempt_failure == {"code": "oom", "message": "disk"}
     assert resolved.trial_dir is None
+    assert artifacts.opens == 1
     artifacts.aclose.assert_awaited_once()
 
 
