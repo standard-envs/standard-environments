@@ -254,6 +254,7 @@ async def _upserted(
     *,
     previous_source: CostMeasurementSource | None,
     reported: float | None,
+    candidates: Sequence[results._TrialCandidate] = (),
 ) -> dict[str, Any]:
     """The cost columns `ingest_job_result` upserts beside a recorded 1.5, mocked."""
     previous = SimpleNamespace(
@@ -263,6 +264,7 @@ async def _upserted(
         has_ingested_result=True,
         reported_cost=None,
         gateway_cost=None,
+        partial_trial_cost=False,
     )
     session = SimpleNamespace(
         scalar=AsyncMock(return_value=SimpleNamespace()),
@@ -280,7 +282,7 @@ async def _upserted(
             session,  # type: ignore[arg-type]
             uuid4(),
             {"n_total_trials": 2, "stats": stats},
-            _trial_candidates=[],
+            _trial_candidates=candidates,
         )
     upsert = session.execute.await_args_list[1].args[0]
     params = upsert.compile(dialect=postgresql.dialect()).params
@@ -308,3 +310,58 @@ async def test_a_kept_job_cost_keeps_its_source(
     )
 
     assert written == expected
+
+
+@pytest.mark.parametrize(
+    ("candidate_count", "classified_estimate", "verified", "reported", "source"),
+    [
+        (2, True, False, 1.5, _GATEWAY),
+        (2, True, False, 1.5000000000000002, _GATEWAY),
+        (1, True, False, 1.5, _HARNESS),
+        (2, False, False, 1.5, _HARNESS),
+        (2, True, True, 1.5000000000000002, _HARNESS),
+    ],
+    ids=[
+        "proved-copy",
+        "rounded-copy",
+        "missing-candidate",
+        "unclassified",
+        "verified",
+    ],
+)
+async def test_upsert_keeps_gateway_source_when_candidates_prove_a_copied_cost(
+    monkeypatch: pytest.MonkeyPatch,
+    candidate_count: int,
+    classified_estimate: bool,
+    verified: bool,
+    reported: float,
+    source: CostMeasurementSource,
+) -> None:
+    """Preserve proven provenance before individual trial writes can fail."""
+    document = {
+        "final_metrics": {
+            "total_cost_usd": 0.75,
+            "extra": {"cost_source": "litellm_estimate"},
+        }
+    }
+    retained = summarize_trajectories([document])
+    retained["trajectories"] = [{"metrics": trajectory_metrics(document)}]
+    candidates = [
+        results._TrialCandidate(
+            {"id": str(uuid4()), "agent_result": {"cost_usd": 0.75}},
+            results._TrialEvidence(
+                retained_metrics=retained if classified_estimate else None,
+                agent_record={"cost_usd": 0.75} if verified else None,
+            ),
+        )
+        for _ in range(candidate_count)
+    ]
+
+    written = await _upserted(
+        monkeypatch, previous_source=_GATEWAY, reported=reported, candidates=candidates
+    )
+
+    assert written == {
+        "cost_usd": 1.5 if source is _GATEWAY else reported,
+        "cost_measurement_source": source,
+    }

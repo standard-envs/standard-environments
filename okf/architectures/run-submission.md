@@ -1621,8 +1621,14 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   has a spend row.
   An agent cost taken from the meter is recorded as `model_gateway_snapshot`.
   Re-importing a recovered result uses that source to keep the metered amount
-  when Harbor repeats an equal estimated amount. A measured zero stays measured
-  when recovery has neither a fresh gateway reading nor trial cost values.
+  when Harbor repeats an equal estimated amount. A measured zero stays recorded
+  when Harbor reports zero or no cost and recovery writes no positive measured
+  trial cost. A positive Harbor total or a later positive meter reading takes precedence.
+  When Harbor still reports zero or no cost, a partial recovery records the measured
+  trial subtotal and its source for retry accounting. The payload marks that subtotal
+  as provisional so a later recovery can replace it as more trial results arrive.
+  An authenticated replay of a pre-anchor job compares the scrubbed Harbor fields
+  after removing the derived subtotal marker and retained metrics.
   A CheaperInference judge's calls therefore count against the ceiling on every lane,
   since the worker's terminal ingest records them; only a shared-key judge on a job with
   no recorded cost source stays out. `judge_cost_usd` also records a
@@ -1738,11 +1744,14 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   the recovery selector and the worker. A real ingest replaces its spend-only marker.
   Live and stored run reads across every lane keep measured agent cost visible and
   leave the six result trial counters unset until a Harbor result is ingested.
-  Earlier recorded agent spend survives a matching copied harness estimate in a
-  recovered result, and a larger gateway reading raises that spend.
+  When the parsed trials prove Harbor copied an estimate that matches earlier
+  gateway spend within the estimate comparison tolerance, ingest keeps the gateway
+  amount and source even if a trial write later fails. A larger gateway reading
+  can raise that spend.
   A partial result or missing retained summary can refresh an earlier gateway
-  amount when the gateway reports a larger total for metered requests and the
-  result has neither a higher Harbor cost nor a verified agent record.
+  amount when the gateway reports a larger total for metered requests and Harbor
+  has no higher cost. The refresh checks for a separate agent phase in both
+  the current trial records and the stored trial identities before using the key total.
   The Runs cost column reads this job-level total while usage retains partial coverage.
   `GcpBatchRunner.collect` reads `result.json` from the shipped grader manifest
   (`phase_tree`, SN-U11), so any replica collects without a tree on its host.
@@ -2635,7 +2644,9 @@ Missing job cost falls back to retained trial costs only when the expected trial
 count is complete and every trial has a measured cost. A zero fallback requires
 explicit ATIF totals; default Harbor and gateway counters do not prove free usage.
 Run and run-group readers share the same bounded trial-cost query; existing job
-totals take precedence.
+totals take precedence. Recorded trial subtotals keep partial coverage even when
+no trajectory metadata is available. Run-group totals use complete receipts, while
+the retained usage summary and retry spend still include known partial amounts.
 Run-group summaries preserve retained estimates when a historical job cost is a
 placeholder zero. Zero establishes recorded aggregate scope only when the retained
 summary proves a job-scoped zero or complete measured zero coverage; positive

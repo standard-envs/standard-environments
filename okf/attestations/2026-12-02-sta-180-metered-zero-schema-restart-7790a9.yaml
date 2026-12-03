@@ -1,0 +1,105 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-02T13:26:51.767592Z"
+  kind: reread
+  status: pass
+  method: "Read recovery and retry accounting against ingest_job_result, project_retained_job_metrics and mocked recovery reads."
+  details: "Retain prior gateway zero and billing source when Harbor reports zero with no measured trial cost."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/agent4"
+  at: "2026-12-02T13:26:53.106415Z"
+  kind: reread
+  status: pass
+  method: "Read terminal outcome handling against JobService._retry_after_terminal_error and its mocked schema restart tests."
+  details: "Attempt to save sampled agent and judge spend after relocking and before requiring worker restart."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-02T13:37:18.779925Z"
+  kind: reread
+  status: pass
+  method: "Read recovery and retry accounting against ingest_job_result, copied_harness_estimate_cost and the mocked upsert."
+  details: "Keep metered zero and the source of an equal confirmed copied estimate before any trial writes."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-02T14:10:49.337221Z"
+  kind: reread
+  status: pass
+  method: "Read recovery and retry accounting against ingest_job_result and the persisted trial amounts used by project_retained_job_metrics, including the partial fallback."
+  details: "Preserve gateway zero when a reported Harbor zero has no positive stored trial costs. Positive measured trial totals remain authoritative."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-02T14:15:47.080812Z"
+  kind: reread
+  status: pass
+  method: "Read recovery and retry accounting against ingest_job_result, copied_harness_estimate_cost, and persisted trial evaluation in project_retained_job_metrics."
+  details: "Positive measured trial totals take precedence over saved gateway zero, and confirmed copied estimates preserve gateway attribution within the existing tolerance."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-02T14:54:43.810636Z"
+  kind: reread
+  status: pass
+  method: "Read the recovery accounting and run-cost passages against ingest_job_result and retained Job projection."
+  details: "A recovery with no positive job receipt records the measured trial subtotal after gateway zero. Subtotal provenance lets later recovery recompute it, and retained coverage stays partial."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-02T15:17:07.533432Z"
+  kind: reread
+  status: pass
+  method: "Read the replay bootstrap and partial recovery passages against ingest_job_result and retained Job projection."
+  details: "Exclude the provisional subtotal marker from authenticated job matching and check stored source-agent trial identities before refreshing a partial gateway total."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-02T15:36:01.192101Z"
+  kind: reread
+  status: pass
+  method: "Read retained costs and result recovery against the subtotal projection, combine_summaries, and run-group currency reads."
+  details: "Amount-only receipts retain partial coverage. Run Groups builds complete totals from complete receipts and still shows known subtotals. Retry accounting uses the stored spend."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-02T16:24:29.201142Z"
+  kind: reread
+  status: pass
+  method: "Check stored trial identity in the partial gateway refresh against the Trial upsert and the red-first regression."
+  details: "Keep the platform-owned phase name on same-job re-ingest when the new write lacks one."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/agent1"
+  at: "2026-12-03T01:39:01.849755Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note (312 lines) against the runs-trial-states-metered-cost edit in docs_seed/runs.json, which keeps its block id and paragraph type: the editor and block-ID rules, the Run setup metered-spend passage, the Runs guide passages and the import and update stable-ID rules."
+  details: "The Runs guide paragraph adds that measured trial spend replaces an earlier zero when Harbor reports zero or no cost, and that Runs and Run Groups mark the known subtotal partial. The note names no claim this changes."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/agent1"
+  at: "2026-12-03T01:39:03.436874Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the rebase onto main after #3209 merged moved #3209's dependency stamps for these notes off this diff. Searched each note for metered or measured zero, gateway zero, subtotal, provisional, partial result/recovery/coverage, copied estimate, pre-anchor, authenticated replay, agent phase, trial identity, run-group total, retry accounting, schema-programming, sampled spend, model_gateway_snapshot, recorded cost, gateway reading/amount/total, re-ingest, cost_measurement_source and retained usage. The hits (campaign provisional scores, VM agent-phase sizing, the trials watch on cost_measurement_source, Harbor's retained usage stream) make no claim about job cost recovery. Not read otherwise."
+  details: "Dependency-only: run-submission.md now keeps a measured zero when Harbor reports zero, records a provisional partial trial subtotal, checks stored agent trial identities before a partial gateway refresh, and describes run-group totals from complete receipts; no dependent restates any of these."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/agent1"
+  at: "2026-12-03T01:39:03.436874Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the rebase onto main after #3209 merged moved #3209's dependency stamps for these notes off this diff. Searched each note for metered or measured zero, gateway zero, subtotal, provisional, partial result/recovery/coverage, copied estimate, pre-anchor, authenticated replay, agent phase, trial identity, run-group total, retry accounting, schema-programming, sampled spend, model_gateway_snapshot, recorded cost, gateway reading/amount/total, re-ingest, cost_measurement_source and retained usage. The hits (campaign provisional scores, VM agent-phase sizing, the trials watch on cost_measurement_source, Harbor's retained usage stream) make no claim about job cost recovery. Not read otherwise."
+  details: "Dependency-only: run-submission.md now keeps a measured zero when Harbor reports zero, records a provisional partial trial subtotal, checks stored agent trial identities before a partial gateway refresh, and describes run-group totals from complete receipts; no dependent restates any of these."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/agent1"
+  at: "2026-12-03T01:39:03.436874Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the rebase onto main after #3209 merged moved #3209's dependency stamps for these notes off this diff. Searched each note for metered or measured zero, gateway zero, subtotal, provisional, partial result/recovery/coverage, copied estimate, pre-anchor, authenticated replay, agent phase, trial identity, run-group total, retry accounting, schema-programming, sampled spend, model_gateway_snapshot, recorded cost, gateway reading/amount/total, re-ingest, cost_measurement_source and retained usage. The hits (campaign provisional scores, VM agent-phase sizing, the trials watch on cost_measurement_source, Harbor's retained usage stream) make no claim about job cost recovery. Not read otherwise."
+  details: "Dependency-only: run-submission.md now keeps a measured zero when Harbor reports zero, records a provisional partial trial subtotal, checks stored agent trial identities before a partial gateway refresh, and describes run-group totals from complete receipts; no dependent restates any of these."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/agent1"
+  at: "2026-12-03T01:39:03.436874Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the rebase onto main after #3209 merged moved #3209's dependency stamps for these notes off this diff. Searched each note for metered or measured zero, gateway zero, subtotal, provisional, partial result/recovery/coverage, copied estimate, pre-anchor, authenticated replay, agent phase, trial identity, run-group total, retry accounting, schema-programming, sampled spend, model_gateway_snapshot, recorded cost, gateway reading/amount/total, re-ingest, cost_measurement_source and retained usage. The hits (campaign provisional scores, VM agent-phase sizing, the trials watch on cost_measurement_source, Harbor's retained usage stream) make no claim about job cost recovery. Not read otherwise."
+  details: "Dependency-only: run-submission.md now keeps a measured zero when Harbor reports zero, records a provisional partial trial subtotal, checks stored agent trial identities before a partial gateway refresh, and describes run-group totals from complete receipts; no dependent restates any of these."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/agent1"
+  at: "2026-12-03T01:39:03.436874Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the rebase onto main after #3209 merged moved #3209's dependency stamps for these notes off this diff. Searched each note for metered or measured zero, gateway zero, subtotal, provisional, partial result/recovery/coverage, copied estimate, pre-anchor, authenticated replay, agent phase, trial identity, run-group total, retry accounting, schema-programming, sampled spend, model_gateway_snapshot, recorded cost, gateway reading/amount/total, re-ingest, cost_measurement_source and retained usage. The hits (campaign provisional scores, VM agent-phase sizing, the trials watch on cost_measurement_source, Harbor's retained usage stream) make no claim about job cost recovery. Not read otherwise."
+  details: "Dependency-only: run-submission.md now keeps a measured zero when Harbor reports zero, records a provisional partial trial subtotal, checks stored agent trial identities before a partial gateway refresh, and describes run-group totals from complete receipts; no dependent restates any of these."

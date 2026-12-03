@@ -616,6 +616,9 @@ Rules that keep it honest:
   classification and the result commit. If a commit loses its acknowledgement,
   the worker relocks and checks for the stored result before retrying. The spend-only
   row creates no trial or reward evidence and leaves result collection open.
+  On a schema-programming error, the worker saves sampled spend in a savepoint
+  before recording the failed attempt and restarting. If the spend write hits
+  the schema fault, the worker rolls back just that write and continues to restart.
 - **A recorded cost is a model call.** A provider bills only a call it answered, so
   `classify_agent_phase` names no agent failure when an agent record holds a positive,
   finite `cost_usd`, as its total or under one model in `model_usage`, whatever its

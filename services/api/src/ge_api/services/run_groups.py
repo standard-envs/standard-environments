@@ -107,6 +107,7 @@ from ge_api.services.human_review_bindings import (
 )
 from ge_api.services.jobs import DraftRunSubject, judge_selectors_for_jobs
 from ge_api.services.lock_order import lock_campaigns
+from ge_api.services.retained_job_metrics import PARTIAL_TRIAL_COST_KEY
 from ge_api.services.retained_metrics import (
     combine_trial_summaries,
     retained_metrics_read,
@@ -353,6 +354,7 @@ class RetainedJobProjection:
     harbor_evals: object
     retained_metrics: dict[str, Any] | None = None
     source_agent_job_id: UUID | None = None
+    partial_trial_cost: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -2459,34 +2461,7 @@ async def _calculated_reads(
         .subquery()
     )
     retained_jobs = await session.execute(
-        sa.select(
-            lineage_jobs.c.group_id,
-            lineage_jobs.c.task_id,
-            lineage_jobs.c.job_id,
-            Job.cost_usd,
-            JobSubmission.source_agent_job_id,
-            Job.harbor_payload[RETAINED_METRICS_KEY].label("retained_metrics"),
-            trial_summaries.c.metrics.label("trial_summaries"),
-            Job.n_total_trials,
-            Job.started_at,
-            Job.finished_at,
-            Job.harbor_payload["stats"]["evals"].label("harbor_evals"),
-            sa.tuple_(
-                lineage_jobs.c.group_id,
-                lineage_jobs.c.task_id,
-                lineage_jobs.c.job_id,
-            )
-            .in_(sa.select(metric_jobs))
-            .label("is_metric_authority"),
-        )
-        .outerjoin(Job, Job.job_id == lineage_jobs.c.job_id)
-        .outerjoin(trial_summaries, trial_summaries.c.job_id == lineage_jobs.c.job_id)
-        .outerjoin(JobSubmission, JobSubmission.job_id == lineage_jobs.c.job_id)
-        # Lists built from these rows are digested into the stored row, so their order
-        # cannot follow the query plan.
-        .order_by(
-            lineage_jobs.c.group_id, lineage_jobs.c.task_id, lineage_jobs.c.job_id
-        )
+        _retained_jobs_query(lineage_jobs, metric_jobs, trial_summaries)
     )
     # The real-data plan repeated this aggregate 1,446 times beneath a nested loop.
     # Materialization computes it once before the outcome count consumes it.
@@ -2754,20 +2729,7 @@ async def _calculated_reads(
         session, [row.job_id for row in retained_job_rows if row.cost_usd is None]
     )
     for row in retained_job_rows:
-        retained = RetainedJobProjection(
-            group_id=row.group_id,
-            task_id=row.task_id,
-            job_id=row.job_id,
-            cost_usd=row.cost_usd
-            if row.cost_usd is not None
-            else retained_costs.get(row.job_id),
-            started_at=row.started_at,
-            finished_at=row.finished_at,
-            harbor_evals=row.harbor_evals,
-            retained_metrics=row.retained_metrics
-            or combine_trial_summaries(row.trial_summaries or [], row.n_total_trials),
-            source_agent_job_id=row.source_agent_job_id,
-        )
+        retained = _retained_job_projection(row, retained_costs)
         jobs_by_group[row.group_id].append(retained)
         if row.is_metric_authority:
             metric_jobs_by_group[row.group_id].append(retained)
@@ -3103,6 +3065,66 @@ def _elapsed_seconds(jobs: list[RetainedJobProjection]) -> float | None:
     return (max(finished) - min(started)).total_seconds()
 
 
+def _retained_jobs_query(
+    lineage_jobs: Any, metric_jobs: Any, trial_summaries: Any
+) -> sa.Select[Any]:
+    """Select the job cost, retained metrics and partial-cost marker for a group."""
+    return (
+        sa.select(
+            lineage_jobs.c.group_id,
+            lineage_jobs.c.task_id,
+            lineage_jobs.c.job_id,
+            Job.cost_usd,
+            JobSubmission.source_agent_job_id,
+            Job.harbor_payload[RETAINED_METRICS_KEY].label("retained_metrics"),
+            Job.harbor_payload[PARTIAL_TRIAL_COST_KEY]
+            .as_boolean()
+            .label("partial_trial_cost"),
+            trial_summaries.c.metrics.label("trial_summaries"),
+            Job.n_total_trials,
+            Job.started_at,
+            Job.finished_at,
+            Job.harbor_payload["stats"]["evals"].label("harbor_evals"),
+            sa.tuple_(
+                lineage_jobs.c.group_id,
+                lineage_jobs.c.task_id,
+                lineage_jobs.c.job_id,
+            )
+            .in_(sa.select(metric_jobs))
+            .label("is_metric_authority"),
+        )
+        .outerjoin(Job, Job.job_id == lineage_jobs.c.job_id)
+        .outerjoin(trial_summaries, trial_summaries.c.job_id == lineage_jobs.c.job_id)
+        .outerjoin(JobSubmission, JobSubmission.job_id == lineage_jobs.c.job_id)
+        # Lists built from these rows are digested into the stored row, so their order
+        # cannot follow the query plan.
+        .order_by(
+            lineage_jobs.c.group_id, lineage_jobs.c.task_id, lineage_jobs.c.job_id
+        )
+    )
+
+
+def _retained_job_projection(
+    row: Any, retained_costs: Mapping[UUID, float]
+) -> RetainedJobProjection:
+    """Decode one retained-jobs query row into a run-group projection."""
+    return RetainedJobProjection(
+        group_id=row.group_id,
+        task_id=row.task_id,
+        job_id=row.job_id,
+        cost_usd=(
+            row.cost_usd if row.cost_usd is not None else retained_costs.get(row.job_id)
+        ),
+        started_at=row.started_at,
+        finished_at=row.finished_at,
+        harbor_evals=row.harbor_evals,
+        retained_metrics=row.retained_metrics
+        or combine_trial_summaries(row.trial_summaries or [], row.n_total_trials),
+        source_agent_job_id=row.source_agent_job_id,
+        partial_trial_cost=row.partial_trial_cost is True,
+    )
+
+
 def _agent_metric_jobs(
     jobs: list[RetainedJobProjection],
 ) -> list[RetainedJobProjection]:
@@ -3114,7 +3136,11 @@ def _agent_metric_jobs(
         receipts.setdefault(source, []).append(row)
         previous = by_agent.get(source)
         if previous is None or (
-            row.retained_metrics is not None and previous.retained_metrics is None
+            row.retained_metrics is not None
+            and (
+                previous.retained_metrics is None
+                or (previous.partial_trial_cost and not row.partial_trial_cost)
+            )
         ):
             by_agent[source] = row
     combined = []
@@ -3132,21 +3158,51 @@ def _agent_metric_jobs(
                 else None
             )
         summary = with_recorded_job_cost(summary, recorded)
-        combined.append(replace(row, cost_usd=recorded, retained_metrics=summary))
+        if recorded is None and (
+            summary is None or metric_number(summary.get("known_cost_usd")) is None
+        ):
+            partial_cost = max(
+                (
+                    r.cost_usd
+                    for r in receipts[source]
+                    if r.partial_trial_cost and r.cost_usd is not None
+                ),
+                default=None,
+            )
+            if partial_cost is not None:
+                summary = {
+                    **(
+                        summary
+                        or {
+                            "total_trajectories": 0,
+                            "missing_trajectory_inventory": True,
+                        }
+                    ),
+                    "known_cost_usd": partial_cost,
+                }
+        combined.append(
+            replace(
+                row,
+                cost_usd=recorded,
+                retained_metrics=summary,
+                partial_trial_cost=False,
+            )
+        )
     return combined
 
 
 def _cost_usd(jobs: list[RetainedJobProjection]) -> float | None:
-    """Count each agent execution's measured spend once across grading retries."""
+    """Count complete spend once per agent execution across grading retries."""
     by_agent: dict[UUID, float | None] = {}
     for row in jobs:
         source = row.source_agent_job_id or row.job_id
+        cost = None if row.partial_trial_cost else row.cost_usd
         if (
             source not in by_agent
             or by_agent[source] is None
-            or (by_agent[source] == 0 and row.cost_usd is not None and row.cost_usd > 0)
+            or (by_agent[source] == 0 and cost is not None and cost > 0)
         ):
-            by_agent[source] = row.cost_usd
+            by_agent[source] = cost
     if not by_agent or any(cost is None for cost in by_agent.values()):
         return None
     return sum(cost for cost in by_agent.values() if cost is not None)

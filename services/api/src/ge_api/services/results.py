@@ -191,15 +191,19 @@ from ge_api.services.retained_agent_metadata import (
     collect_retained_agent_metrics as collect_retained_agent_metrics,
 )
 from ge_api.services.retained_job_metrics import (
+    AGENT_TRIAL_NAME_KEY as AGENT_TRIAL_NAME_KEY,
+)
+from ge_api.services.retained_job_metrics import (
+    PARTIAL_TRIAL_COST_KEY,
+    copied_harness_estimate_cost,
+    harbor_inventory_matches,
+    project_retained_job_metrics,
+)
+from ge_api.services.retained_job_metrics import (
     _harbor_cost_evidence as _harbor_cost_evidence,
 )
 from ge_api.services.retained_job_metrics import (
     _token_cost_totals as _token_cost_totals,
-)
-from ge_api.services.retained_job_metrics import (
-    copied_harness_estimate_cost,
-    harbor_inventory_matches,
-    project_retained_job_metrics,
 )
 from ge_api.services.retained_metrics import (
     RetainedPricingCache,
@@ -346,8 +350,6 @@ _JOB_STAT_COLUMNS = (
 )
 _EVIDENCE_AUTHORITY = "_ge_evidence_authority"
 _GRADER_WINDOW = "_ge_grader_window"
-#: 445: the agent VM streams under ITS trial's name; the ingested row is the grader's.
-AGENT_TRIAL_NAME_KEY = "_ge_agent_trial_name"
 _EVIDENCE_REASON = "_ge_evidence_reason"
 _EVIDENCE_JOB_HMAC = "_ge_evidence_job_hmac_sha256"
 _INVALID_EVIDENCE_REASONS = frozenset(
@@ -973,6 +975,7 @@ async def _receipt_replay_outcome(
         bootstrap_payload.pop(_EVIDENCE_JOB_HMAC, None)
         stored_projection = dict(stored_job_payload)
         stored_projection.pop(RETAINED_METRICS_KEY, None)
+        stored_projection.pop(PARTIAL_TRIAL_COST_KEY, None)
         job_conflict = stored_projection != bootstrap_payload
         if not job_conflict:
             # Pre-anchor rows may gain only the keyed identity. Exact equality of
@@ -1213,7 +1216,12 @@ async def _backfill_replayed_usage(
             reported_cost, candidates, job.n_total_trials or 0
         )
     )
-    if job.cost_usd is not None and job.cost_usd > 0 and not copied_estimate:
+    if (
+        job.cost_usd is not None
+        and job.cost_usd > 0
+        and not copied_estimate
+        and not job.harbor_payload.get(PARTIAL_TRIAL_COST_KEY)
+    ):
         summary = with_recorded_job_cost(summary, job.cost_usd)
     if summary is not None:
         await patch_payload(session, job, {RETAINED_METRICS_KEY: summary})
@@ -1397,6 +1405,9 @@ async def ingest_job_result(
                 Job.harbor_payload[GATEWAY_USAGE_KEY]["spend_usd"].label(
                     "gateway_cost"
                 ),
+                Job.harbor_payload[PARTIAL_TRIAL_COST_KEY]
+                .as_boolean()
+                .label("partial_trial_cost"),
             ).where(Job.job_id == job_id)
         )
     ).one_or_none()
@@ -1409,24 +1420,45 @@ async def ingest_job_result(
         else None
     )
     previous_source = previous_job.cost_measurement_source if previous_job else None
+    previous_partial_trial_cost = (
+        previous_job is not None and previous_job.partial_trial_cost is True
+    )
     previous_gateway_cost = None
     if previous_job is not None:
         previous_gateway_cost = (
             previous_cost
-            if previous_source is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+            if (
+                previous_source is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+                and not previous_partial_trial_cost
+            )
             or not previous_job.has_ingested_result
             else atif_number({"cost": previous_job.gateway_cost}, "cost")
         )
     reported_cost = atif_number(values, "cost_usd")
     # Review note: positive Harbor cost can be real even after a metered zero.
     # Retained projection checks for copied estimates using trial evidence.
-    if (
+    keep_gateway_source = (
+        previous_source is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+        and not previous_partial_trial_cost
+        and previous_cost is not None
+        and previous_cost > 0
+        and reported_cost is not None
+        and math.isclose(previous_cost, reported_cost, rel_tol=1e-12, abs_tol=1e-12)
+        and copied_harness_estimate_cost(
+            reported_cost, trial_candidates, values["n_total_trials"]
+        )
+    )
+    if keep_gateway_source or (
         previous_cost is not None
         and previous_cost > 0
+        and not previous_partial_trial_cost
         and (reported_cost is None or reported_cost < previous_cost)
     ):
         values["cost_usd"] = previous_cost
         values["cost_measurement_source"] = previous_source
+    elif previous_partial_trial_cost and reported_cost is None:
+        values["cost_usd"] = None
+        values["cost_measurement_source"] = None
     values.update(
         _judge_cost_values(
             judge_usage, previous_job.judge_cost_usd if previous_job else None
@@ -1653,6 +1685,7 @@ async def ingest_job_result(
         previous_source=previous_source,
         gateway_usage=gateway_usage,
         harbor_replay_costs=harbor_replay_costs,
+        previous_partial_trial_cost=previous_partial_trial_cost,
     )
     await session.flush()
     # Store the per-provider calls direct-lane trials counted, beside gateway rows.
@@ -2636,6 +2669,10 @@ async def ingest_trial_result(
     previous_trial = (
         await session.execute(
             sa.select(
+                Trial.job_id,
+                Trial.harbor_payload[AGENT_TRIAL_NAME_KEY]
+                .as_string()
+                .label("agent_trial_name"),
                 Trial.credential_source,
                 Trial.cost_usd,
                 Trial.cost_measurement_source,
@@ -2733,6 +2770,13 @@ async def ingest_trial_result(
     if context.harbor_replay_costs is not None:
         context.harbor_replay_costs[trial_id] = None
     if previous_trial is not None:
+        if (
+            not evidence.agent_trial_name
+            and job_id is not None
+            and previous_trial.job_id == job_id
+            and previous_trial.agent_trial_name
+        ):
+            harbor_payload[AGENT_TRIAL_NAME_KEY] = previous_trial.agent_trial_name
         previous_trial_cost = atif_number({"cost": previous_trial.cost_usd}, "cost")
         previous_trial_source = previous_trial.cost_measurement_source
         copied_previous_estimate = (
