@@ -74,6 +74,8 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const held = heldRound(live, heldCopy, (entry) => progressActionKey(entry.progress, entry.offset));
   const heldGone = held !== null && held.index < 0;
   const shownRound = held?.round ?? live[0];
+  // Review finding (keyless round) shown invalid: this round comes from `progress_read`, which always sets
+  // `round_key` (test_stored_dataset_leaderboard_read.py); only the group plan's progress is keyless.
   const returnedRoundKey = page?.nearestIncompleteRound
     ? progressActionKey(page.nearestIncompleteRound, page.incompleteRoundOffset)
     : null;
