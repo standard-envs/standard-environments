@@ -1,0 +1,42 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "pi/agent10-sta-321"
+  at: "2026-12-03T05:21:53.279946Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the STA-321 page-coordinator move and statement-trigger migration; this note was not read."
+  details: "STA-321 moves the canonical page hook and replaces row triggers with set-based statement triggers."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "pi/agent10-sta-321"
+  at: "2026-12-03T05:21:55.252308Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the STA-321 page-coordinator move and statement-trigger migration; this note was not read."
+  details: "STA-321 moves the canonical page hook and replaces row triggers with set-based statement triggers."
+- note: "okf/architectures/live-events.md"
+  by: "pi/agent10-sta-321"
+  at: "2026-12-03T05:21:57.980054Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the STA-321 page-coordinator move and statement-trigger migration; this note was not read."
+  details: "STA-321 moves the canonical page hook and replaces row triggers with set-based statement triggers."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "pi/agent10-sta-321"
+  at: "2026-12-03T05:22:01.114655Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the STA-321 page-coordinator move and statement-trigger migration; this note was not read."
+  details: "STA-321 moves the canonical page hook and replaces row triggers with set-based statement triggers."
+- note: "okf/architectures/campaigns.md"
+  by: "pi/agent10-sta-321"
+  at: "2026-12-03T05:26:38.544138Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the STA-321 trigger/page-coordinator diff; this note was not read."
+  details: "STA-321 replaces the row projection triggers with statement-level triggers."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "pi/agent10-sta-321"
+  at: "2026-12-03T05:26:40.233662Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the STA-321 trigger/page-coordinator diff; this note was not read."
+  details: "STA-321 replaces the row projection triggers with statement-level triggers."
