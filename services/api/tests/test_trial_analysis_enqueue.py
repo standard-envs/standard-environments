@@ -167,6 +167,8 @@ async def _enqueue(scene: SimpleNamespace, **kwargs: Any) -> TrialAnalysis:
             "credential_id": None,
             "submitted_by": USER,
             "environment": "gcpbatch",
+            # Review finding shown invalid: `enforce_ceiling` has one call, before the
+            # route branch, so every route reaches it and the meter test pins it.
             "meter": object(),
             **kwargs,
         },
@@ -498,8 +500,8 @@ async def test_the_spend_is_estimated_for_one_attempt_and_stored(
 async def test_a_meter_checks_the_estimate_and_a_refusal_queues_nothing(
     monkeypatch,
 ) -> None:
-    """With a meter, the spend ceiling is checked on the estimate before any row is
-    added, and its refusal reaches the caller."""
+    """The spend ceiling is checked on the estimate before any row is added, and its
+    refusal reaches the caller."""
     admission = _admission(monkeypatch)
     meter = object()
     admission.ceiling.side_effect = SpendRefused(

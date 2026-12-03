@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-267-required-meter"
+  at: "2026-12-03T20:01:34.852032Z"
+  kind: reread
+  status: pass
+  method: "Read the trial-analysis paragraph (the _load_job loader, fresh-route BYOK re-admission, no judge access, explicit model when none retained) against _load_job, the BLOCKED_MODEL_UNKNOWN refusal and the BYOK intent's judge arguments in trial_analysis.py. The rest of the 2,750-line note was not re-read."
+  details: "No text change: the paragraph says nothing of the optional meter or the removed no-credential refusal; enqueue now requires the meter, and a BYOK route always names a credential."
