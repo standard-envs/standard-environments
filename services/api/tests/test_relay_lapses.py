@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -13,6 +14,7 @@ from uuid import uuid4
 
 import pytest
 from endpoint_reads_support import MemoryStore, endpoint_session, session_factory
+from pydantic import SecretStr
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import EndpointModel, ModelEndpoint, RelaySlot
@@ -21,6 +23,7 @@ from ge_api.services.ask_consumer import FIRST_BACKOFF_SECONDS, LAST_BACKOFF_SEC
 from ge_api.services.endpoints import RELAY_LIVE
 from ge_api.services.relay_plugin import PluginOp, PluginRequest
 from ge_api.services.worker_wakes import LIVE_CHANNEL, QUEUE_CHANNEL, WorkerWakes
+from ge_core.adapters.litellm_proxy import VirtualKeyGrant
 from ge_core.adapters.self_hosted_probe import HttpResponse
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 from ge_core.ports.model_gateway import CatalogUnavailableReason
@@ -734,6 +737,40 @@ def _model(**overrides: object) -> EndpointModel:
 def _host_settings() -> Any:
     """Settings whose relay host is the only field a base URL reads."""
     return SimpleNamespace(relay=SimpleNamespace(internal_host="relay.internal"))
+
+
+class _PassingJudge:
+    """A transport whose completion is the fixed grading probe, passed."""
+
+    async def post(
+        self, _url: str, *, headers: Mapping[str, str], json_body: Mapping[str, Any]
+    ) -> tuple[int, bytes]:
+        """Return one schema-valid pass."""
+        del headers, json_body
+        content = json.dumps({"verdict": "pass", "reason": "ready"})
+        body = json.dumps({"choices": [{"message": {"content": content}}]}).encode()
+        return 200, body
+
+
+class _CertifyProxy:
+    """A gateway that issues one key and records when that key is revoked."""
+
+    def __init__(self) -> None:
+        """Start with no revoked key."""
+        self.base_url = "https://gateway.invalid"
+        self.revoked: list[str] = []
+
+    async def mint_scoped_key(self, **_kwargs: object) -> VirtualKeyGrant:
+        """Hand back a made-up key."""
+        return VirtualKeyGrant(
+            secret=SecretStr("made-up-certify-key"),
+            token_id="made-up-token",
+            key_alias="made-up-certify",
+        )
+
+    async def revoke_virtual_key(self, token_id: str) -> None:
+        """Remember the key the certification gives back."""
+        self.revoked.append(token_id)
 
 
 def _freeze(monkeypatch: pytest.MonkeyPatch, moment: datetime) -> None:
@@ -1671,6 +1708,34 @@ async def test_certify_refuses_a_disappeared_model() -> None:
     assert model.judge_certified_at is None
 
 
+async def test_a_passing_certification_is_stored_and_the_key_is_revoked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A passing probe records the mark, and the scoped key does not survive it."""
+    model = _model(judge_certified_at=None)
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    proxy: Any = _CertifyProxy()
+    session = endpoint_session()
+    _freeze(monkeypatch, _MOMENT)
+    row, result = await endpoints.certify_endpoint_judge(
+        session,
+        proxy,
+        endpoint,
+        gateway_alias_value=model.gateway_alias,
+        transport=_PassingJudge(),
+    )
+    assert row is model
+    assert result.passed is True
+    assert model.judge_certified_at == _MOMENT
+    assert (
+        model.judge_certification_reason
+        == "exact RewardKit-shaped structured output parsed"
+    )
+    assert proxy.revoked == ["made-up-token"]
+    assert session.increments.get("studio_loaded_facts_version") == 1
+
+
 async def test_declare_refuses_a_revoked_endpoint() -> None:
     """A revoked endpoint cannot have a quantization declared."""
     endpoint = _public_endpoint(revoked_at=_MOMENT)
@@ -1772,6 +1837,27 @@ async def test_the_same_declared_build_keeps_its_certification() -> None:
         value="Q4_K_M",
     )
     assert model.judge_certified_at == _MOMENT
+
+
+async def test_a_changed_sampling_is_stored_and_clears_certification() -> None:
+    """A new sampling value replaces the stored one and drops the judge mark."""
+    model = _model(judge_certified_at=_MOMENT, judge_certification_reason="held")
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    session = endpoint_session()
+    session.scalar_answers["job_gateway_routes.count"] = 0
+    await endpoints.set_model_sampling(
+        session,
+        MemoryStore(),
+        _host_settings(),
+        None,
+        endpoint,
+        gateway_alias=model.gateway_alias,
+        sampling={"temperature": 0.2},
+    )
+    assert model.sampling == {"temperature": 0.2}
+    assert model.judge_certified_at is None
+    assert model.judge_certification_reason == "the served model changed; certify again"
 
 
 async def test_sampling_refuses_a_revoked_endpoint() -> None:

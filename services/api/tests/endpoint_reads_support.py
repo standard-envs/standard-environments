@@ -94,7 +94,6 @@ class AskedSession:
         self.batches = {key: list(rows) for key, rows in scalars.items()}
         self.loaded: dict[str, Any] = {}
         self.added: list[Any] = []
-        self.assigned: list[str] = []
         self.increments: dict[str, int] = {}
         self._on_refresh = on_refresh
 
@@ -119,11 +118,11 @@ class AskedSession:
         if isinstance(statement, sa.Update):
             # A column + 1 compiles to a suffixed bind, so the added integer is kept.
             for column, clause in (statement._values or {}).items():
-                name = column if isinstance(column, str) else column.key
-                self.assigned.append(name)
                 added = _added(column, clause)
-                if added is not None:
-                    self.increments[name] = added
+                if added is None:
+                    continue
+                name = column if isinstance(column, str) else column.key
+                self.increments[name] = added
             self._apply(statement)
         return _Rows(())
 
