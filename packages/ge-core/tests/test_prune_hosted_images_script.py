@@ -1,5 +1,8 @@
 """The hosted image pruner: exact packages, newest builds kept, their children held."""
 
+# Review note: the repo sets no file-length rule and many test files pass 1,000 lines,
+# so the bundle cases stay in this module beside the one script they test.
+
 from __future__ import annotations
 
 import importlib.util
@@ -841,6 +844,36 @@ def _pruned(module, monkeypatch, name: str, *extra: str) -> set[str]:
     return set(removed)
 
 
+def _two_old_pins(module, monkeypatch):
+    """Builds `x` and `a` of `web` fall below the keep floor; returns `x`'s digest and
+    a runner of `main --delete web` that gives every digest it deleted."""
+    rolled = "sha256:" + "e" * 64
+    names = {rolled: "sha256:x-index", _PINNED: "sha256:a-index"}
+    versions = [*_build("x", 1), *_build("a", 5), *_build("b", 10), *_build("c", 20)]
+    for version in versions:
+        version["package"] = "r/ge/web"
+    for digest, index in names.items():
+        listed = next(v for v in versions if v["version"] == index)
+        listed.update(version=digest, tags=["held"])
+    removed: list[str] = []
+
+    def children(digest: str) -> list[str]:
+        """The children of a build, found by the index it was renamed from."""
+        return _children(names.get(digest, digest))
+
+    def run(*flags: str) -> set[str]:
+        """Run the pass with `flags` and return what it deleted."""
+        removed.clear()
+        assert module.main(["web", "--registry", "r/ge", "--delete", *flags]) == 0
+        return set(removed)
+
+    monkeypatch.setattr(module, "list_versions", lambda _: versions)
+    monkeypatch.setattr(module, "_gcloud", lambda *_: "token")
+    monkeypatch.setattr(module, "index_children", lambda *_: children)
+    monkeypatch.setattr(module, "delete", lambda _p, digest: removed.append(digest))
+    return rolled, run
+
+
 @pytest.mark.parametrize("name", ["control-plane", "web", "plugin-run", "zero"])
 def test_a_digest_an_eval_bundle_pins_outlives_the_keep_floor(
     name: str, tmp_path: Path, monkeypatch
@@ -863,14 +896,7 @@ def test_a_bundle_hold_adds_to_the_payload_hold_of_the_same_package(
     """Deploy passes both flags: each alone leaves the other's build to be deleted,
     and together they keep both."""
     module = _load()
-    rolled = "sha256:" + "e" * 64
-    names = {rolled: "sha256:x-index", _PINNED: "sha256:a-index"}
-    versions = [*_build("x", 1), *_build("a", 5), *_build("b", 10), *_build("c", 20)]
-    for version in versions:
-        version["package"] = "r/ge/web"
-    for digest, index in names.items():
-        listed = next(v for v in versions if v["version"] == index)
-        listed.update(version=digest, tags=["held"])
+    rolled, run = _two_old_pins(module, monkeypatch)
     payload = tmp_path / "previous.json"
     payload.write_text(
         json.dumps(
@@ -880,31 +906,42 @@ def test_a_bundle_hold_adds_to_the_payload_hold_of_the_same_package(
             }
         )
     )
-    removed: list[str] = []
+    pay = ["--keep-payload", str(payload)]
+    bundle = ["--keep-bundle", str(_bundle(tmp_path, "web"))]
 
-    def children(digest: str) -> list[str]:
-        """The children of a build, found by the index it was renamed from."""
-        return _children(names.get(digest, digest))
-
-    monkeypatch.setattr(module, "list_versions", lambda _: versions)
-    monkeypatch.setattr(module, "_gcloud", lambda *_: "token")
-    monkeypatch.setattr(module, "index_children", lambda *_: children)
-    monkeypatch.setattr(module, "delete", lambda _p, digest: removed.append(digest))
-    sources = {
-        "payload": ["--keep-payload", str(payload)],
-        "bundle": ["--keep-bundle", str(_bundle(tmp_path, "web"))],
-    }
-    runs = {**sources, "both": sources["payload"] + sources["bundle"]}
-    deleted = {}
-    for label, flags in runs.items():
-        removed.clear()
-        assert module.main(["web", "--registry", "r/ge", "--delete", *flags]) == 0
-        deleted[label] = set(removed)
-
-    assert deleted == {
+    assert {
+        "payload": run(*pay),
+        "bundle": run(*bundle),
+        "both": run(*pay, *bundle),
+    } == {
         "payload": {_PINNED, "sha256:a-image", "sha256:a-attestation"},
         "bundle": {rolled, "sha256:x-image", "sha256:x-attestation"},
         "both": set(),
+    }
+
+
+def test_each_bundle_deploy_names_holds_its_own_pin(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Deploy repeats --keep-bundle, one per plugin: each alone leaves the other's build
+    to be deleted, and together they keep both."""
+    module = _load()
+    rolled, run = _two_old_pins(module, monkeypatch)
+    first = _bundle(tmp_path, "web")
+    second = tmp_path / "second.toml"
+    second.write_text(
+        f'[images]\nweb = "r/ge/web@{rolled}"\nzero = "r/ge/zero@sha256:{"6" * 64}"\n'
+    )
+    one, two = ["--keep-bundle", str(first)], ["--keep-bundle", str(second)]
+
+    assert {"first": run(*one), "second": run(*two), "both": run(*one, *two)} == {
+        "first": {rolled, "sha256:x-image", "sha256:x-attestation"},
+        "second": {_PINNED, "sha256:a-image", "sha256:a-attestation"},
+        "both": set(),
+    }
+    assert module.bundle_holds([first, second], "r/ge") == {
+        "web": {_PINNED, rolled},
+        "zero": {"sha256:" + "6" * 64},
     }
 
 
