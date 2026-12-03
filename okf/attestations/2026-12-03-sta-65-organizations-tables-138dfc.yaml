@@ -28,3 +28,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: db/tables/__init__.py only exports Organization and OrganizationMember; none of in-app-docs, run-submission, or task-qa behavior changed."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "agent9/sta-65-organizations-tables"
+  at: "2026-12-03T21:31:33.601613Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: ports/identity.py only adds OrganizationKind, OrganizationRole, and default organization name constants; ADR-0010's Role, Principal.is_admin, and Principal.is_owner rules are unchanged."
