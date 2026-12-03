@@ -9,8 +9,9 @@ from typing import Any, NamedTuple
 from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 from custom_benchmarks_unit_support import EARLIER, LATER, OWNER, Result
-from selected_reads_support import Reads, bound
+from selected_reads_support import Reads, asked, bound
 from sqlalchemy.exc import IntegrityError
 from test_campaigns import launch
 
@@ -21,6 +22,7 @@ from ge_api.schemas import (
     RunGroupChildRead,
     RunGroupRead,
     RunGroupSubmitRequest,
+    RunGroupSubsetSelection,
 )
 from ge_api.services import campaigns, score_projection
 from ge_api.services.campaign_source import CampaignSource
@@ -36,7 +38,7 @@ CANDIDATES = ("campaign_id", "task_id")
 HELD = ("task_id", "ordinal", "claimed_at", "return_count", "state", "group_id")
 NAME = ("display_name",)
 CLOCK = ("clock_timestamp",)
-OPEN = ("_no_label",)
+OPEN = asked(sa.select(sa.exists()))[0]  # SQLAlchemy's name for an unlabeled exists()
 CLAIM = ("insert", "CampaignTask")
 UPDATE = ("update", "CampaignTask")
 JOB = ("JobSubmission",)
@@ -143,6 +145,7 @@ class Launches:
         self, request: RunGroupSubmitRequest, _campaign_id: UUID
     ) -> RunGroupRead:
         """Record *request* and its tasks, and return the group it started."""
+        assert isinstance(request.selection, RunGroupSubsetSelection)
         self.session.log.append(("launch", request.selection.task_ids))
         self.requests.append(request)
         return group(self.group_id, self.job.job_id)
@@ -636,7 +639,8 @@ async def test_a_claim_credits_the_joiner_by_name_at_the_database_clock(
 
     await campaigns._claim(session, join(), OWNER)
 
-    params = bound(session.asked[CLAIM][0])
+    # The insert's own select, since its conflict update binds the clock again.
+    params = bound(session.asked[CLAIM][0].select)
     assert label in params
     assert NOW in params
 
@@ -648,6 +652,9 @@ async def test_a_claim_tops_up_to_its_count_when_an_overlapping_join_took_some()
     join's count, and returns every claim in ordinal order."""
     first = [(uuid4(), 4, NOW, 0), (uuid4(), 1, NOW, 0)]
     second = [(uuid4(), 0, NOW, 0), (uuid4(), 3, NOW, 0), (uuid4(), 2, NOW, 0)]
+    # Review finding shown invalid: the third `True` stays. A loop that drops its count
+    # guard reads it and inserts a third time, which the two-name unpacking below
+    # refuses; with two answers that loop stops on the empty third read and passes.
     session = Reads(
         {CLOCK: [[(NOW,)]], OPEN: [True, True, True], CLAIM: [first, second]}
     )

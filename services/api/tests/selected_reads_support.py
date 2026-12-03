@@ -74,6 +74,10 @@ class Reads(Session):
                     assert isinstance(value, column["type"])
         return result
 
+    # Review finding shown invalid: an unkeyed read takes the shared queue, which
+    # test_campaign_expiry fills with `scalar=`, and an unqueued one reads None like the
+    # base session, as `execute` gives no rows (STA-264). A wrong or missing answer
+    # still fails the asserts on what the code under test returns.
     async def scalar(self, statement: Any) -> Any:
         """The value queued for what *statement* asks, else the base queue's next,
         keeping *statement* in `asked`."""
