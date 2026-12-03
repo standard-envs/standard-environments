@@ -21,14 +21,12 @@ import {
   DERIVED_CORPUS_ID,
   fetchPublicationTaskPage,
   knownLicense,
-  qualifiedTaskName,
   type CorpusTask,
   type DatasetSummary,
 } from "@/data/dataset-client";
 import {
   useBenchmarkTaxonomyFacets,
-  useBenchmarkTaskNames,
-  useCorpusTasks,
+  useCanonicalTaskPage,
   useDataset,
 } from "@/data/hooks";
 import { usePersonNames } from "@/data/person-names-hooks";
@@ -55,7 +53,7 @@ function qualifiedSlug(dataset: DatasetSummary): string {
 }
 
 
-const EMPTY_GRADED_TRIAL_COUNTS: ReadonlyMap<string, number> = new Map();
+const EMPTY_GRADED_TRIAL_COUNTS: ReadonlyMap<string, { readonly gradedTrialCount: number }> = new Map();
 const EMPTY_TASK_IDS: ReadonlySet<string> = new Set();
 /* The server's page cap, so a whole-benchmark fork pages its ids in few calls. */
 const FORK_RESOLVE_PAGE_SIZE = 500;
@@ -139,6 +137,7 @@ function BenchmarkDetailForDataset({
 
   const [category, setCategory] = useState(initialCategory);
   const [offset, setOffset] = useState(0);
+  const cursors = useRef<Record<number, number | undefined>>({ 0: undefined });
   const [pageSize, setPageSize] = useState<number>(BENCHMARK_PAGE_SIZES[0]);
   const [selectionState, setSelectionState] = useState(() => ({
     userId: identity.userId,
@@ -152,6 +151,7 @@ function BenchmarkDetailForDataset({
     if (next.domain !== undefined) setDomain(next.domain);
     if (next.category !== undefined) setCategory(next.category);
     setOffset(0);
+    cursors.current = { 0: undefined };
   }
 
   const source = datasetSource(datasetId);
@@ -163,23 +163,27 @@ function BenchmarkDetailForDataset({
     identity.userId,
     tasksVisible,
   );
-  const tasks = useCorpusTasks(identity.userId, {
+  const tasks = useCanonicalTaskPage(identity.userId, {
     ...(search ? { q: search } : {}),
     ...(domain ? { domain } : {}),
     ...(category ? { category } : {}),
     ...(datasetId !== DERIVED_CORPUS_ID ? { datasetId } : {}),
+    ...(offset === 0 ? {} : { after: cursors.current[offset] }),
     offset,
     limit: pageSize,
-  }, tasksVisible);
+  }, tasksVisible, view === "tasks");
+  const sourceRef = useRef(tasks.source);
+  useEffect(() => {
+    if (sourceRef.current === "zero" && tasks.source === "rest") {
+      setOffset(0);
+      cursors.current = { 0: undefined };
+    }
+    sourceRef.current = tasks.source;
+  }, [tasks.source]);
   const hasDomains = (domains.data?.items.length ?? 0) > 0;
   const hasCategories = (categories.data?.items.length ?? 0) > 0;
 
-  /** Full membership feeds per-task run counts; the Runs tab uses the server join. */
   const scoped = datasetId !== DERIVED_CORPUS_ID;
-  const membership = useBenchmarkTaskNames(datasetId, identity.userId, scoped && tasksVisible, {
-    live: view === "tasks",
-  });
-
   const page = tasks.data;
   useMarkContent(view === "tasks" && queryView(tasks) === "content");
   const people = usePersonNames((page?.items ?? []).map((task) => task.org));
@@ -213,8 +217,8 @@ function BenchmarkDetailForDataset({
   useEffect(() => {
     for (const task of page?.items ?? []) seenTasks.current.set(task.id, task);
   }, [page]);
-
-  const gradedTrialCounts = membership.data?.gradedTrialCounts ?? EMPTY_GRADED_TRIAL_COUNTS;
+  const gradedTrialCounts = tasks.facts ?? EMPTY_GRADED_TRIAL_COUNTS;
+  const countsTruncated = tasks.truncated;
   const shown = page ? page.items.length : 0;
   const window = page && shown > 0 ? `${page.offset + 1}–${page.offset + shown}` : "0";
   const totalTaskCount =
@@ -258,8 +262,8 @@ function BenchmarkDetailForDataset({
   const pageTaskIds = rows.filter(({ task }) => isSelectable(task)).map(({ task }) => task.id);
   const pageGradedTaskIds = page?.items
     .filter((task) => {
-      const count = gradedTrialCounts.get(qualifiedTaskName(task));
-      return count === undefined ? membership.data?.truncated === true : count > 0;
+      const count = gradedTrialCounts.get(task.id)?.gradedTrialCount;
+      return count === undefined ? countsTruncated : count > 0;
     })
     .map((task) => task.id) ?? [];
   const graded = useGradedRunExpansion(
@@ -411,6 +415,7 @@ function BenchmarkDetailForDataset({
                 onChange={(size) => {
                   setPageSize(size);
                   setOffset(0);
+                  cursors.current = { 0: undefined };
                 }}
               />
             </>
@@ -462,16 +467,6 @@ function BenchmarkDetailForDataset({
       {/* Tasks stays mounted under Runs: its launcher may hold a launch in flight. */}
       <div hidden={view !== "tasks"}>
       {/* Report incomplete membership instead of presenting unknown counts as empty. */}
-      {membership.error ? (
-        <p role="alert" className="px-3.5 pt-2 font-mono text-[11.5px] text-err">
-          {membership.error.message}
-        </p>
-      ) : membership.data?.truncated ? (
-        <p className="px-3.5 pt-2 font-mono text-[11px] text-faint">
-          Membership walk hit its page cap; per-task run counts may be
-          incomplete.
-        </p>
-      ) : null}
       <div className="flex flex-wrap items-center gap-2 border-b border-border-soft px-3.5 py-2">
         <label className="grid gap-1 font-mono text-[11px] text-faint">
           Search
@@ -625,7 +620,7 @@ function BenchmarkDetailForDataset({
                   cellClassName: "px-3.5 py-2.5 font-mono text-[11.5px]",
                   cell: ({ task }) => (
                     <GradedRunsToggle
-                      count={gradedTrialCounts.get(qualifiedTaskName(task))}
+                      count={gradedTrialCounts.get(task.id)?.gradedTrialCount}
                       expanded={graded.isExpanded(task.id)}
                       onToggle={() => graded.toggleTask(task.id)}
                     />
@@ -655,8 +650,11 @@ function BenchmarkDetailForDataset({
               Previous page
             </Button>
             <Button
-              disabled={!page || page.offset + shown >= page.total}
-              onClick={() => setOffset(offset + pageSize)}
+              disabled={!page || tasks.next === null || (tasks.next === undefined && page.offset + shown >= page.total)}
+              onClick={() => {
+                if (tasks.next !== null && tasks.next !== undefined) cursors.current[offset + pageSize] = tasks.next;
+                setOffset(offset + pageSize);
+              }}
             >
               Next page
             </Button>

@@ -250,6 +250,33 @@
       ]
     },
     {
+      "table": "canonical_dataset_task_members",
+      "columns": [
+        "app_slugs",
+        "category",
+        "created_at",
+        "dataset_id",
+        "difficulty",
+        "digest",
+        "domain",
+        "forked_from_digest",
+        "name",
+        "ordinal",
+        "org",
+        "primary_capability_key",
+        "primary_domain_key",
+        "provenance",
+        "search_text",
+        "state",
+        "tags",
+        "task_digest",
+        "task_id",
+        "title",
+        "version",
+        "visibility"
+      ]
+    },
+    {
       "table": "credential_vault_options",
       "columns": [
         "display_facts",

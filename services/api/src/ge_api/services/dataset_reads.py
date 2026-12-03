@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -246,6 +247,42 @@ async def publication_exists(session: AsyncSession, dataset_id: UUID) -> bool:
         )
     )
     return found is not None
+
+
+async def membership_counts(
+    session: AsyncSession,
+    principal: Principal | None,
+    dataset_id: UUID,
+    task_ids: Sequence[UUID],
+) -> dict[UUID, tuple[int, int, Task]]:
+    """The viewer-scoped run and graded-trial counts for named members: one member
+    statement plus the shared count helper."""
+    if not task_ids:
+        return {}
+    join = sa.join(
+        CanonicalDatasetTask,
+        Task,
+        sa.and_(
+            Task.task_id == CanonicalDatasetTask.task_id,
+            Task.digest == CanonicalDatasetTask.task_digest,
+        ),
+    )
+    rows = (
+        await session.execute(
+            sa.select(CanonicalDatasetTask.task_id, Task)
+            .select_from(join)
+            .where(
+                CanonicalDatasetTask.dataset_id == dataset_id,
+                CanonicalDatasetTask.task_id.in_(task_ids),
+                visible_to(principal),
+            )
+        )
+    ).all()
+    counts = await graded_counts(session, principal, (task for _, task in rows))
+    return {
+        task_id: (*counts.get((task.org, task.name), (0, 0)), task)
+        for task_id, task in rows
+    }
 
 
 async def list_publication_tasks(

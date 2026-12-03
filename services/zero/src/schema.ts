@@ -150,6 +150,16 @@ const datasetPipelineRuns = table('datasetPipelineRuns').from('dataset_pipeline_
   errorDetail: string().from('error_detail').optional(), createdAt: number().from('created_at'),
   startedAt: number().from('started_at').optional(), finishedAt: number().from('finished_at').optional(),
 }).primaryKey('runId');
+// A canonical benchmark's public member row, with the task fields the Tasks table prints.
+const canonicalDatasetTaskMembers = table('canonicalDatasetTaskMembers').from('canonical_dataset_task_members').columns({
+  datasetId: string().from('dataset_id'), ordinal: number().from('ordinal'), taskId: string().from('task_id'),
+  taskDigest: string().from('task_digest'), org: string(), name: string(), title: string(),
+  domain: string().optional(), category: string().optional(), difficulty: string().optional(),
+  tags: json(), appSlugs: json().from('app_slugs'), primaryDomainKey: string().from('primary_domain_key').optional(),
+  primaryCapabilityKey: string().from('primary_capability_key').optional(), visibility: string(), provenance: string(), state: string(),
+  version: number(), digest: string(), forkedFromDigest: string().from('forked_from_digest').optional(), createdAt: number().from('created_at'),
+  searchText: string().from('search_text'),
+}).primaryKey('datasetId', 'ordinal');
 const taskDisplay = table('taskDisplay').from('task_display_projections').columns({
   taskId: string().from('task_id'), sourceDigest: string().from('source_digest'),
   archiveDigest: string().from('archive_digest'), sourceRevision: string().from('source_revision'),
@@ -305,6 +315,10 @@ const trialDisplayRelations = relationships(trialDisplay, /** A trial's display 
 const taskDisplayRelations = relationships(taskDisplay, /** A task's display row is read through its task's keys. */ ({many}) => ({
   keys: many({sourceField: ['taskId'], destField: ['taskId'], destSchema: taskKeys}),
 }));
+const canonicalDatasetTaskMemberRelations = relationships(canonicalDatasetTaskMembers, /** A member reads its task document through the task's keys. */ ({many, one}) => ({
+  keys: many({sourceField: ['taskId'], destField: ['taskId'], destSchema: taskKeys}),
+  document: one({sourceField: ['taskId'], destField: ['taskId'], destSchema: taskDisplay}),
+}));
 const analyzeBoardPartRelations = relationships(analyzeBoardParts, /** A board's parts are read through its board's keys, a page's evidence through its page's. */ ({many}) => ({
   keys: many({sourceField: ['boardId'], destField: ['boardId'], destSchema: analyzeBoardKeys}),
   pageKeys: many({sourceField: ['boardId'], destField: ['boardId'], destSchema: analyzePageKeys}),
@@ -379,8 +393,8 @@ const customBenchmarkRelations = relationships(customBenchmarks, /** A custom be
   behindForks: one({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarkBehindForks}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, peopleDirectory, peopleInvitations, peopleDirectoryState, activityInFlightCounts, activityInFlightDeltas, activityLaunchBuckets, apiKeys, userCredentials, credentialVaultOptions, vaultEndpoints, repoSources, orgs, orgMembers, githubInstallationGrants, datasets, canonicalDatasetPublications, repoBenchmarks, customBenchmarks, campaignViewers, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
-  relationships: [taskDisplayRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, repoBenchmarkRelations, canonicalDatasetPublicationRelations, customBenchmarkRelations]});
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, peopleDirectory, peopleInvitations, peopleDirectoryState, activityInFlightCounts, activityInFlightDeltas, activityLaunchBuckets, apiKeys, userCredentials, credentialVaultOptions, vaultEndpoints, repoSources, orgs, orgMembers, githubInstallationGrants, datasets, canonicalDatasetPublications, repoBenchmarks, customBenchmarks, campaignViewers, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, taskDisplay, canonicalDatasetTaskMembers, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
+  relationships: [taskDisplayRelations, canonicalDatasetTaskMemberRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, repoBenchmarkRelations, canonicalDatasetPublicationRelations, customBenchmarkRelations]});
 export type Schema = typeof schema;
 /** `keys` is the viewer's stored permission list (`users.permissions`); a client evaluating a query has none. */
 export type SyncContext = {userId: string; keys?: string[]; role?: string};

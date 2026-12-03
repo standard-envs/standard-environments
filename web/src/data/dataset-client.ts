@@ -1384,6 +1384,47 @@ const datasetMembershipPageWireSchema = z.object({
   offset: z.number().int().nonnegative(),
 });
 
+/** One page's viewer-scoped run and graded-trial counts, batched by task id. */
+export interface BenchmarkTaskCount {
+  readonly taskId: string;
+  readonly runCount: number;
+  readonly gradedTrialCount: number;
+  readonly runReadiness?: RunReadiness;
+  readonly sourceBenchmark?: string | null;
+  readonly forkOrigin?: ForkOrigin | null;
+}
+
+/** One batched counts read for the task ids a page is showing. */
+export async function fetchBenchmarkTaskCounts(
+  datasetId: string,
+  taskIds: readonly string[],
+  signal?: AbortSignal,
+): Promise<readonly BenchmarkTaskCount[]> {
+  const response = await benchmarkFetch(`${API_BASE_URL}/datasets/${encodeURIComponent(datasetId)}/tasks/counts`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ task_ids: [...taskIds] }), signal,
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new DatasetRequestError(errorDetail(payload, response.status), response.status);
+  }
+  const wire = z.array(z.object({
+    task_id: z.string().uuid(), run_count: z.number().int().nonnegative(),
+    graded_trial_count: z.number().int().nonnegative(),
+    run_readiness: z.object({
+      runnable: z.boolean(), admission: z.string(), reason: z.string().nullable(),
+    }).nullable().optional(),
+    source_benchmark: z.string().nullable().optional(),
+    fork_origin: taskReadWireSchema.shape.fork_origin.optional(),
+  })).parse(payload);
+  return wire.map(/** The page's counts and facts in the app's names. */ (row) => ({
+    taskId: row.task_id, runCount: row.run_count, gradedTrialCount: row.graded_trial_count,
+    runReadiness: row.run_readiness ?? undefined,
+    sourceBenchmark: row.source_benchmark ?? null,
+    forkOrigin: row.fork_origin ? forkOriginFromWire(row.fork_origin as Parameters<typeof forkOriginFromWire>[0]) : null,
+  }));
+}
+
 /**
  * Every task name in one benchmark, for deciding which trials belong to it.
  *

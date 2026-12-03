@@ -23,6 +23,11 @@ import { BenchmarkDetail } from "./benchmark-detail";
 const routerPush = vi.hoisted(() => vi.fn());
 const routerReplace = vi.hoisted(() => vi.fn());
 
+vi.mock("@/lib/zero-reads", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
+  useZeroCanonicalMemberPage: vi.fn(),
+}));
+
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: routerPush, replace: routerReplace }),
   useSearchParams: () => new URLSearchParams(window.location.search),
@@ -112,11 +117,13 @@ import {
 } from "./benchmark-detail.test-support";
 import { emitChange, installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
 import { revealInApp } from "@/lib/docs-reveal.test-support";
+import { useZeroCanonicalMemberPage } from "@/lib/zero-reads";
 
 /** A batch page as the server sends it when it has no totals to report. */
 const NO_RUN_TOTALS = { configurations: [], gradeCounts: {}, scoresUpdating: false, scoresStale: false } as const;
 
 beforeEach(() => {
+  vi.mocked(useZeroCanonicalMemberPage).mockReset();
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockImplementation(
     async (_datasetId, field) =>
@@ -127,6 +134,10 @@ beforeEach(() => {
   // Membership feeds the Tasks view's per-task run counts, so every scoped
   // render asks for it. Stubbed here so no test reaches the network for it;
   // the blocks that care about its content override this.
+  // The batched page-counts route is newer than this fixture API; the page falls back to the names walk.
+  vi.spyOn(datasetApi, "fetchBenchmarkTaskCounts").mockRejectedValue(
+    new Error("counts route unavailable"),
+  );
   vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
     ids: new Set<string>(),
     names: new Set<string>(),
@@ -1320,7 +1331,7 @@ describe("BenchmarkDetail", () => {
     const user = userEvent.setup();
     renderDetail(APEX_AGENTS_ID);
     expect(await screen.findByRole("button", { name: "5 graded trials" })).toBeInTheDocument();
-    expect(screen.getByLabelText("0 graded trials")).toBeInTheDocument();
+    expect(await screen.findByLabelText("0 graded trials")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Show all graded runs" }));
     await waitFor(() => expect(batch).toHaveBeenCalledWith(expected.map((item) => item.id), 20, expect.anything()));
     expect(screen.getAllByRole("table", { name: "Graded runs" })).toHaveLength(expected.length);
@@ -1481,7 +1492,7 @@ describe("BenchmarkDetail", () => {
   });
 
   it("refreshes zero grade counts and open results on the viewer's run changes without refreshing static queries", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const grades: Run[] = [];
     const detail = vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     const corpus = vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
@@ -1493,11 +1504,12 @@ describe("BenchmarkDetail", () => {
       items: [...grades], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0,
     }]]));
     const mounted = renderDetail(APEX_AGENTS_ID);
+    await act(async () => vi.advanceTimersByTimeAsync(10));
     await vi.waitFor(() => expect(screen.getByLabelText("0 graded trials")).toBeInTheDocument());
 
     grades.push(run());
     await act(async () => vi.advanceTimersByTimeAsync(120_000));
-    expect(screen.getByLabelText("0 graded trials")).toBeInTheDocument();
+    expect(await screen.findByLabelText("0 graded trials")).toBeInTheDocument();
     await act(async () => { emitChange(["user_runs:dev-contributor"]); await vi.advanceTimersByTimeAsync(1); });
     await vi.waitFor(() => expect(screen.getByRole("button", { name: "1 graded trial" })).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "1 graded trial" }));
@@ -2358,6 +2370,53 @@ describe("BenchmarkDetail runs tab", () => {
     expect(
       await screen.findByRole("table", { name: "Benchmark tasks" }),
     ).toBeInTheDocument();
+  });
+
+  it("passes the derived corpus sentinel to the membership walk", /** `/benchmarks/benchmark` is the corpus, not an empty dataset id. */ async () => {
+    const names = vi.spyOn(datasetApi, "fetchBenchmarkTaskNames");
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
+
+    renderDetail(datasetApi.DERIVED_CORPUS_ID);
+
+    expect(await screen.findByRole("table", { name: "Benchmark tasks" })).toBeInTheDocument();
+    expect(names).toHaveBeenCalledWith(datasetApi.DERIVED_CORPUS_ID, expect.anything());
+  });
+
+  it("shows an empty replica page without waiting for counts", /** An empty filtered page is a complete answer. */ async () => {
+    vi.mocked(useZeroCanonicalMemberPage).mockReturnValue({ items: [], total: 0, next: null });
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
+
+    renderDetail(APEX_AGENTS_ID);
+
+    expect(await screen.findByText("No tasks match this filter.")).toBeInTheDocument();
+  });
+
+  it("uses the successful batched counts and readiness for a replica page", /** The healthy counts path feeds the table and its blocked state. */ async () => {
+    const first = task(1);
+    vi.mocked(useZeroCanonicalMemberPage).mockReturnValue({
+      items: [{
+        datasetId: APEX_AGENTS_ID, ordinal: 0, taskId: first.id, taskDigest: first.digest,
+        org: first.org, name: first.name, title: first.title, domain: first.domain,
+        category: first.category, difficulty: first.difficulty, tags: [...first.tags],
+        appSlugs: [...first.appSlugs], primaryDomainKey: first.primaryDomainKey ?? null,
+        primaryCapabilityKey: first.primaryCapabilityKey ?? null, visibility: first.visibility ?? "benchmark",
+        provenance: first.provenance, state: first.state, version: first.version, digest: first.digest,
+        forkedFromDigest: null, createdAt: Date.parse(first.createdAt), searchText: first.title,
+      }],
+      total: 1, next: null,
+    });
+    vi.spyOn(datasetApi, "fetchBenchmarkTaskCounts").mockResolvedValue([{
+      taskId: first.id, runCount: 3, gradedTrialCount: 5,
+      runReadiness: { runnable: false, admission: "blocked", reason: "image unavailable" },
+      sourceBenchmark: null, forkOrigin: null,
+    }]);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
+
+    renderDetail(APEX_AGENTS_ID);
+
+    expect(await screen.findByRole("button", { name: "5 graded trials" })).toBeInTheDocument();
+    expect(await screen.findByText(/image unavailable/)).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: `Select ${first.title}` })).not.toBeChecked();
   });
 
   /**

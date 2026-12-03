@@ -740,6 +740,58 @@ export function useZeroDatasetPipelineRuns(page: PipelinePageRequest, enabled: b
   return useZeroPipelinePage<DatasetPipelineRun>(page, enabled, openPipelineRuns, "datasetPipelines.runs");
 }
 
+/** One canonical benchmark member, as the replica's public projection carries it. */
+export type ZeroCanonicalMember = {
+  datasetId: string; ordinal: number; taskId: string; taskDigest: string; org: string; name: string; title: string;
+  domain?: string | null; category?: string | null; difficulty?: string | null; tags: string[]; appSlugs: string[];
+  primaryDomainKey?: string | null; primaryCapabilityKey?: string | null; visibility: string; provenance: string;
+  state: string; version: number; digest: string; forkedFromDigest?: string | null; createdAt: number; searchText: string;
+};
+/** One complete filtered member page, with its exact count and next ordinal cursor. */
+export type ZeroCanonicalMemberPage = { items: ZeroCanonicalMember[]; total: number; next: number | null };
+/** A page request for one canonical benchmark's members. */
+export type ZeroCanonicalMemberQuery = { datasetId: string; after?: number; limit: number; q?: string; domain?: string; category?: string };
+/** Open the member count and one keyset window as one composed replica answer. */
+function openCanonicalMemberPage(zero: Zero<Schema>, key: string): FileView {
+  const query = JSON.parse(key) as ZeroCanonicalMemberQuery;
+  const countView = zero.materialize(queries.canonicalBenchmarks.taskCount(query), { ttl: 60 }) as FileView;
+  const rowsView = zero.materialize(queries.canonicalBenchmarks.tasks(query), { ttl: 60 }) as FileView;
+  let total: number | undefined;
+  let rows: ZeroCanonicalMember[] | undefined;
+  return {
+    /** Publish only once both the count and the window are complete. */
+    addListener(listener) {
+      const emit = /** Share the composed page. */ () => {
+        if (total === undefined || rows === undefined) { listener([], "unknown"); return; }
+        const items = rows.slice(0, query.limit);
+        const next = items.length > 0 && rows.length > query.limit ? items[items.length - 1].ordinal : null;
+        listener([{ items, total, next }], "complete");
+      };
+      const stopCount = countView.addListener(/** Take the scalar count. */ (value, resultType) => {
+        total = resultType === "complete" && typeof value === "number" ? value : undefined;
+        emit();
+      });
+      const stopRows = rowsView.addListener(/** Take the keyset window. */ (value, resultType) => {
+        rows = resultType === "complete" && Array.isArray(value) ? value as ZeroCanonicalMember[] : undefined;
+        emit();
+      });
+      return /** Unsubscribe both views. */ () => { stopCount(); stopRows(); };
+    },
+    /** Release both views. */
+    destroy() { countView.destroy(); rowsView.destroy(); },
+  };
+}
+/** Keep the composed page unchanged across events. */
+const pickCanonicalMemberPage = (page: ZeroCanonicalMemberPage): ZeroCanonicalMemberPage => page;
+/** One canonical benchmark member page from the replica, with REST left to answer when it cannot. */
+export function useZeroCanonicalMemberPage(query: ZeroCanonicalMemberQuery | undefined, enabled: boolean): ZeroCanonicalMemberPage | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  const key = query === undefined ? undefined : JSON.stringify(query);
+  const { answer } = useZeroRowsAnswer(key, openCanonicalMemberPage, pickCanonicalMemberPage, enabled, {
+    emptyIsAnswer: true, fallbackOnDisconnect: true, read: "canonicalBenchmarks.tasks",
+  });
+  const result = Array.isArray(answer) ? answer[0] ?? ZERO_PENDING : answer;
+  return useZeroPendingDeadline(result, useDeadlineKey(key), false, "canonicalBenchmarks.tasks");
+}
 /** Open the shared published benchmark list in the replica. */
 const openCommunityBenchmarks = (zero: Zero<Schema>) => zero.materialize(queries.customBenchmarks.community({}), { ttl: 60 }) as FileView;
 /** Copy the related viewer rows while the replica view is live. */

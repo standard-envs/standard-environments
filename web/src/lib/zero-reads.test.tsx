@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
-import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts,useZeroCampaignCards, useZeroCampaignTasks, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints } from "./zero-reads";
+import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts,useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints } from "./zero-reads";
 import { connectTo, openRows, pickRow, resetSync, runRow, sync } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
@@ -759,4 +759,23 @@ it.each([false, true])("keeps a ready Vault mounted while a new endpoint display
   } finally {
     view.unmount();
   }
+});
+
+
+it("composes a canonical member page from the count and the keyset window", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
+  /** One member page, with its total and next cursor. */
+  function Probe() {
+    const page = useZeroCanonicalMemberPage({ datasetId: "11111111-1111-4111-8111-111111111111", limit: 2 }, true);
+    return <span data-testid="members">{JSON.stringify(page)}</span>;
+  }
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  act(() => sync.listeners[0](2, "complete"));
+  act(() => sync.listeners[1]([
+    { ordinal: 0, taskId: "a" }, { ordinal: 1, taskId: "b" }, { ordinal: 2, taskId: "c" },
+  ], "complete"));
+  await waitFor(() => expect(screen.getByTestId("members")).toHaveTextContent('"total":2'));
+  expect(screen.getByTestId("members")).toHaveTextContent('"next":1');
 });

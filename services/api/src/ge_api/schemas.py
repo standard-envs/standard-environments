@@ -2633,6 +2633,23 @@ class DatasetDetail(DatasetRead):
     components: list[DatasetComponentRead]
 
 
+class DatasetTaskCountsRequest(BaseModel):
+    """The member ids one Tasks page is showing."""
+
+    task_ids: list[UUID] = Field(default_factory=list)
+
+
+class DatasetTaskCountRead(BaseModel):
+    """One member's viewer-scoped counts and per-page facts."""
+
+    task_id: UUID
+    run_count: int
+    graded_trial_count: int
+    run_readiness: RunReadinessRead | None = None
+    source_benchmark: str | None = None
+    fork_origin: ForkOriginRead | None = None
+
+
 class DatasetTaskRead(BaseModel):
     """One membership row, in corpus order, with the task it names.
 

@@ -299,6 +299,30 @@ test('every query has an arguments row, and no schema table is a grant or epoch 
   assert.deepEqual(Object.keys(KEYED_QUERIES).sort(), privateNames().sort());
 });
 
+/** One canonical member page: keyset, filters and the task-key gate, with no database. */
+test('canonical member pages are keyset, filtered and task-keyed', /** The query AST carries the page contract. */ async () => {
+  const datasetId = '00000000-0000-4000-8000-0000000000cc';
+  const response = await handleRequest(request('canonicalBenchmarks.tasks', {
+    datasetId, after: 2, limit: 3, q: 'two words', domain: 'commerce', category: 'analysis',
+  }));
+  assert.equal(response.status, 200);
+  const ast: QueryAST = (await response.json()).queries[0].ast;
+  assert.equal(ast.table, 'canonical_dataset_task_members');
+  requireScalar(ast, 'dataset_id', '=', datasetId);
+  requireScalar(ast, 'ordinal', '>', 2);
+  requireScalar(ast, 'domain', '=', 'commerce');
+  requireScalar(ast, 'category', '=', 'analysis');
+  const searches = conjuncts(ast.where).filter(/** One ILIKE per search word. */ (condition) => condition.type === 'simple' && condition.op === 'ILIKE');
+  assert.deepEqual(searches.map(/** The word patterns. */ (condition) => condition.right?.value), ['%two%', '%words%']);
+  requireExists(ast, 'task_keys', ['task_id'], ['task_id']);
+
+  const count = await handleRequest(request('canonicalBenchmarks.taskCount', { datasetId, after: 2, limit: 3, q: 'two words' }));
+  assert.equal(count.status, 200);
+  const countAst: QueryAST = (await count.json()).queries[0].ast;
+  assert.equal(countAst.table, 'canonical_dataset_task_members');
+  assert.equal(conjuncts(countAst.where).some(condition => condition.left?.name === 'ordinal'), false);
+});
+
 /** A board's parts are matched to the viewer's stored keys through `analyze_board_keys`, and by nothing else. */
 test('board parts open by the board\'s stored keys and nothing else, never its evidence parts', async () => {
   const response = await handleRequest(request('analyzeBoards.parts', {boardId: taskId}));
@@ -487,7 +511,8 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'datasetPipelines.definitions', args: {limit: 50}}, {name: 'datasetPipelines.definitionCount', args: {}},
     {name: 'datasetPipelines.runs', args: {limit: 25}}, {name: 'datasetPipelines.runCount', args: {}},
     {name: 'customBenchmarks.get', args: {benchmarkId}}, {name: 'customBenchmarks.community', args: {}},
-    {name: 'datasets.list', args: {}}, {name: 'datasets.get', args: {datasetId: taskId}}];
+    {name: 'datasets.list', args: {}}, {name: 'datasets.get', args: {datasetId: taskId}},
+    {name: 'canonicalBenchmarks.tasks', args: {datasetId: taskId, limit: 50}}, {name: 'canonicalBenchmarks.taskCount', args: {datasetId: taskId}}];
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
   // The own run-group list uses the viewer's own key. The reads below need no permission keys.
   // The People and Activity tables filter `owner_key` directly; those tests are elsewhere, not an EXISTS on a key table.
