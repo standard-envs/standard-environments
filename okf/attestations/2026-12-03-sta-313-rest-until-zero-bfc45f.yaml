@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-313-rest-until-zero"
+  at: "2026-12-03T02:48:27.769379Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed. Searched both for useRestUntilZero, fallbackReady, useOwnedZeroLeaderboardPage, useZeroRowsAnswer, useZeroDisplayAnswer, ZERO_PENDING, loading\u2026, REST's answer and first answer: no matches. Neither note was re-read in full."
+  details: "The STA-313 follow-up changed only the restore cell of the fallback-table row for a client that cannot connect, and the Tests paragraph, in zero-display-sync.md; nothing these notes state."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-313-rest-until-zero"
+  at: "2026-12-03T02:48:27.769379Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed. Searched both for useRestUntilZero, fallbackReady, useOwnedZeroLeaderboardPage, useZeroRowsAnswer, useZeroDisplayAnswer, ZERO_PENDING, loading\u2026, REST's answer and first answer: no matches. Neither note was re-read in full."
+  details: "The STA-313 follow-up changed only the restore cell of the fallback-table row for a client that cannot connect, and the Tests paragraph, in zero-display-sync.md; nothing these notes state."

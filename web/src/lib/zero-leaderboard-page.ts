@@ -11,7 +11,7 @@ import { useIdentity } from "@/lib/identity";
 import { afterCurrentQueryReads } from "@/lib/live-events";
 import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
 import { markFirstRows, useReportFallback, type FallbackReason } from "@/lib/page-reads";
-import { useZeroNoClientReason, useZeroSlow, useZeroWait } from "@/lib/zero-connection";
+import { useRestHold, useZeroNoClientReason, useZeroSlow, useZeroWait } from "@/lib/zero-connection";
 
 /** Rows a Zero page shows at once, as the REST route's `limit`. */
 const PAGE_SIZE = 50;
@@ -201,8 +201,11 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
     const disconnectedPriorRow = !connected && snapshot.row !== undefined;
     freshAfter = clientReplaced || disconnectedPriorRow ? Infinity : snapshot.removedAt;
   }
+  // Zero's own answer for this key (a row, no row, or a removal) ends REST's hold (`useRestHold`, STA-313).
+  const zeroAnswered = !!row || fallbackKey === key || freshAfter > 0;
+  const { held, record } = useRestHold(key, enabled && wait && !zeroAnswered);
   // REST waits while a replica will answer (`useZeroWait`), up to the deadline, and answers once Zero says there is no row.
-  const waiting = enabled && !!process.env.NEXT_PUBLIC_GE_ZERO_URL && wait && fallbackKey !== key && freshAfter <= 0;
+  const waiting = enabled && !!process.env.NEXT_PUBLIC_GE_ZERO_URL && wait && fallbackKey !== key && freshAfter <= 0 && !held;
   // Review finding (a replaced client's silent replica waits for ever) stands as decided: `freshAfter` above zero is a
   // revocation's owed fresh read, which the deadline never overrides, and a row already shown needs no REST.
   const slow = useZeroSlow(waiting && !row, key);
@@ -212,7 +215,11 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   if (!enabled || !args || row || !fallbackReady) reason = undefined;
   else if (!process.env.NEXT_PUBLIC_GE_ZERO_URL) reason = "no-url";
   else if (!wait) reason = zero ? "not-answering" : noClient;
+  else if (held) reason = held;
   else reason = freshAfter > 0 ? "withdrawn" : slow?.reason ?? "no-row";
+  // Review (pre-push: a `no-url` hold is dead state) stands as decided: a build without the URL never waits, so that hold never shows,
+  // and the list and display reads hold it the same way.
+  record(!wait && !zeroAnswered ? reason : undefined);
   useReportFallback(args ? pageRead(args).name : undefined, reason);
   return { row, updatedAt: row?.computedAt, fallbackReady, freshAfter: enabled ? freshAfter : 0 };
 }

@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { useEffect, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -588,6 +589,125 @@ it("waits through the replica's first connect attempt, and reads REST once an at
   expect(screen.getByTestId("tiles")).toHaveTextContent("pending");
   act(() => connectTo("connecting", "ConnectTimeout"));
   expect(screen.getByTestId("tiles")).toHaveTextContent("rest");
+});
+
+it("keeps REST's answer when a failed replica connects, until Zero's first answer for the read (STA-313: the switch blanked the page)", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  sync.connection = "connecting";
+  /** Show a display read's answer beside the list probe's. */
+  function TaskProbe() {
+    const task = useZeroTaskDisplay("task", true);
+    return <span data-testid="task">{task === ZERO_PENDING ? "pending" : task === undefined ? "rest" : JSON.stringify(task)}</span>;
+  }
+  render(<ZeroReadProvider><TilesProbe /><TaskProbe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  act(() => connectTo("connecting", "ConnectTimeout"));
+  act(() => connectTo("connected"));
+  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  expect(screen.getByTestId("tiles")).toHaveTextContent("rest");
+  expect(screen.getByTestId("task")).toHaveTextContent("rest");
+  act(() => sync.listeners[1]([{ campaignId: "c1", taskId: "t0", ordinal: 0, state: "open" }], "complete"));
+  act(() => sync.listeners[0]({ sourceRevision: "r1" }, "complete"));
+  expect(screen.getByTestId("tiles")).toHaveTextContent("t0");
+  expect(screen.getByTestId("task")).toHaveTextContent("r1");
+});
+
+/** Show a list read's answer for one id, enabled or not. */
+function RowsProbe({ id = "a", enabled = true }: { id?: string; enabled?: boolean }) {
+  return <span data-testid="rows">{shownRuns(useZeroRows<{ jobId: string }>(id, openRows, pickRow, enabled, {}))}</span>;
+}
+
+/** Render a list read whose replica fails its first attempt and then connects, as one that recovers does. */
+async function renderRecovered(id = "a") {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  sync.connection = "connecting";
+  const view = render(<ZeroReadProvider><RowsProbe id={id} /></ZeroReadProvider>);
+  await waitFor(() => expect(screen.getByTestId("rows")).toHaveTextContent("pending"));
+  act(() => connectTo("connecting", "ConnectTimeout"));
+  act(() => connectTo("connected"));
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  expect(screen.getByTestId("rows")).toHaveTextContent("rest");
+  return view;
+}
+
+it("still waits for a read that becomes enabled, since a disabled read's undefined is not REST answering", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  const view = render(<ZeroReadProvider><RowsProbe enabled={false} /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.options).toHaveLength(1));
+  expect(screen.getByTestId("rows")).toHaveTextContent("rest");
+  view.rerender(<ZeroReadProvider><RowsProbe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  expect(screen.getByTestId("rows")).toHaveTextContent("pending");
+});
+
+it("waits afresh for a new id rather than keeping the last id's REST answer", async () => {
+  const view = await renderRecovered("a");
+  view.rerender(<ZeroReadProvider><RowsProbe id="b" /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  expect(screen.getByTestId("rows")).toHaveTextContent("pending");
+});
+
+it.each([
+  ["a complete empty answer", [[[], "rest"]]],
+  ["a withdrawal", [[[{ jobId: "a1" }], "a1"], [[], "revoked"]]],
+] as const)("drops REST's hold at %s, so a viewer who lost the rows next waits and is never shown REST's", async (_, answers) => {
+  await renderRecovered();
+  for (const [rows, shown] of answers) {
+    act(() => sync.listeners[0](rows, "complete"));
+    expect(screen.getByTestId("rows")).toHaveTextContent(shown);
+  }
+  act(() => sync.listeners[0]([], "unknown"));
+  expect(screen.getByTestId("rows")).toHaveTextContent("pending");
+});
+
+it("keeps REST through an Analyze board's empty first answer after a failed connect, until its parts land (an `emptyIsPending` read)", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  sync.connection = "connecting";
+  /** Show what the board-parts hook returns for one board. */
+  function BoardProbe() {
+    const parts = useZeroBoardParts("b1", true);
+    return <span data-testid="parts">{parts === ZERO_PENDING ? "pending" : parts === undefined ? "rest" : Array.isArray(parts) ? parts.map((p) => p.part).join(",") : "revoked"}</span>;
+  }
+  render(<ZeroReadProvider><BoardProbe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.options).toHaveLength(1));
+  act(() => connectTo("connecting", "ConnectTimeout"));
+  expect(screen.getByTestId("parts")).toHaveTextContent("rest");
+  act(() => connectTo("connected"));
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  expect(screen.getByTestId("parts")).toHaveTextContent("rest");
+  act(() => sync.listeners[0]([], "complete"));
+  expect(screen.getByTestId("parts")).toHaveTextContent("rest");
+  act(() => sync.listeners[0]([{ boardId: "b1", part: '["board"]', digest: "d", content: {} }], "complete"));
+  expect(screen.getByTestId("parts")).toHaveTextContent('["board"]');
+});
+
+it("reads REST afresh once Zero reconnects under REST's hold, so a grant withdrawn during the outage is checked again", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  sync.connection = "connecting";
+  const restBoard = vi.fn(async () => "board");
+  /** Read board b1 over REST while its parts read gives REST the board, as the Analyze board does. */
+  function BoardRest() {
+    const parts = useZeroBoardParts("b1", true);
+    useQuery({ queryKey: ["board", "b1"], queryFn: restBoard, enabled: parts === undefined, staleTime: 0 });
+    return null;
+  }
+  render(<QueryClientProvider client={new QueryClient()}><ZeroReadProvider><BoardRest /></ZeroReadProvider></QueryClientProvider>);
+  await waitFor(() => expect(sync.options).toHaveLength(1));
+  act(() => connectTo("connecting", "ConnectTimeout"));
+  await waitFor(() => expect(restBoard).toHaveBeenCalledTimes(1));
+  await act(async () => {});
+  expect(restBoard).toHaveBeenCalledTimes(1);
+  act(() => connectTo("connected"));
+  await waitFor(() => expect(restBoard).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  act(() => sync.listeners[0]([], "complete"));
+  await act(async () => {});
+  expect(restBoard).toHaveBeenCalledTimes(2);
 });
 
 it("backs off a repeated schema skew: the second retry waits 60 s, not 30 s", async () => {
