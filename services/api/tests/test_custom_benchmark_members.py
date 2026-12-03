@@ -354,7 +354,7 @@ async def test_an_append_past_the_old_member_bound_is_placed(
 
 
 def test_a_member_order_sets_no_count_cap() -> None:
-    """A full-list save names as many members as the client sends."""
+    """A full-list save's id fields declare no MaxLen. It does not send 100,001 ids."""
     from annotated_types import MaxLen
 
     from ge_api.schemas import CustomBenchmarkOrder

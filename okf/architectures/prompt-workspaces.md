@@ -394,7 +394,8 @@ repository keeps the workspace; its `import_id` is set null with the source's im
 
 `POST /custom-benchmarks/{id}/prompts/instructions` applies one append or replace to
 the selected tasks' instructions, all or none. It takes at least one task id and
-sets no member-count cap, so a select-all's identifier list fits one request. A task the edit leaves alone (no match,
+sets no member-count cap, so a select-all's identifier list fits one request.
+A task the edit leaves alone (no match,
 already ending with the text, a replace whose new text equals the old, or an append
 or replace that would grow it past the file cap in UTF-8 bytes,
 sized before the string is built) is listed with the reason. The route holds one of

@@ -269,7 +269,7 @@ def test_a_bulk_edit_takes_every_task_a_select_all_ticks() -> None:
 
 
 def test_a_bulk_edit_sets_no_member_count_cap() -> None:
-    """A bulk edit names as many tasks as the caller sends."""
+    """The bulk-edit task list declares no MaxLen. It does not send 100,001 ids."""
     from annotated_types import MaxLen
 
     from ge_api.prompt_workspace_schemas import AppendInstructions, ReplaceInstructions

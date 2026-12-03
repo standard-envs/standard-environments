@@ -4610,6 +4610,9 @@ class BenchmarkLeaderboardSettingsWrite(BaseModel):
     """A concurrency token, task source, subset and version matching mode."""
 
     version: str
+    # Review finding (STA-338, drop this max_length) shown invalid: this is the
+    # leaderboard subset from #954, not CUSTOM_BENCHMARK_MEMBER_LIMIT. The PR
+    # names it as out of scope.
     task_ids: list[UUID] | None = Field(max_length=100_000)
     source_group_id: UUID | None = None
     source_version: str | None = None
