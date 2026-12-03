@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
 
 from ge_api.db.tables import CustomBenchmark, Task
 from ge_api.services import live_changes
@@ -139,14 +140,24 @@ class Session:
         yield
 
     async def flush(self) -> None:
-        """Raise the queued flush error once, else give each added benchmark the id its
-        column default gives on insert."""
+        """Raise the queued flush error once, else give each unset UUID key that has a
+        column default the id its insert would give; one with no default stays unset."""
         error, self.flush_error = self.flush_error, None
         if error is not None:
             raise error
         for row in self.added:
-            if isinstance(row, CustomBenchmark) and row.benchmark_id is None:
-                row.benchmark_id = uuid4()
+            mapper = sa.inspect(row).mapper
+            for column in mapper.primary_key:
+                name = mapper.get_property_by_column(column).key
+                defaulted = (
+                    column.default is not None or column.server_default is not None
+                )
+                if (
+                    defaulted
+                    and isinstance(column.type, sa.Uuid)
+                    and getattr(row, name) is None
+                ):
+                    setattr(row, name, uuid4())
 
     def add(self, row: Any) -> None:
         """Keep a row the code made."""
