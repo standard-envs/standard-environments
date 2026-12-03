@@ -12,7 +12,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from manifest_rows import copy_row
+from manifest_rows import convention_row, copy_row
 
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import bundle_path, skill_reference
@@ -550,7 +550,8 @@ async def test_usage_counts_the_trials_whose_artifact_collection_failed(
     """A failed collection (a full boot disk, trial 3a9217b9) leaves Harbor's phase
     succeeded; usage.json counts the trial by each destination's latest row."""
     harbor = _fake_harbor(
-        tmp_path, manifest_rows=[copy_row(status) for status in statuses]
+        tmp_path,
+        manifest_rows=[convention_row(), *(copy_row(status) for status in statuses)],
     )
     named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
     done = await run_phase(
@@ -575,7 +576,9 @@ async def test_usage_counts_the_trials_whose_artifact_collection_failed(
 async def test_a_grader_phase_does_not_count_failed_collections(tmp_path: Path) -> None:
     """Only the agent phase's transition reads the count, so a grader phase never walks
     its trials' manifests for it, even when one records a failed copy."""
-    harbor = _fake_harbor(tmp_path, manifest_rows=[copy_row("failed")])
+    harbor = _fake_harbor(
+        tmp_path, manifest_rows=[convention_row(), copy_row("failed")]
+    )
     named, trees, task_cas, agent = await _stage(tmp_path, phase=BatchPhase.AGENT)
     agent_done = await run_phase(
         job_id=agent.job_id,

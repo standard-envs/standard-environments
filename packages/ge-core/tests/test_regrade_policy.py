@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
-from manifest_rows import copy_row
+from manifest_rows import convention_row, copy_row
 
 from ge_core.harbor.regrade_policy import (
     agent_outputs_recorded,
@@ -46,16 +46,16 @@ def _without(field: str) -> dict[str, object]:
 @pytest.mark.parametrize(
     "text",
     [
-        json.dumps([{**copy_row("ok"), "destination": []}]),
-        json.dumps([{**copy_row("ok"), "service": {"name": "main"}}]),
+        json.dumps([convention_row(), {**copy_row("ok"), "destination": []}]),
+        json.dumps([convention_row(), {**copy_row("ok"), "service": {"name": "main"}}]),
         "[" * 100_000 + "]" * 100_000,
-        json.dumps([{**copy_row("ok"), "destination": None}]),
-        json.dumps([_without("destination")]),
-        json.dumps([_without("status")]),
-        json.dumps([{**copy_row("ok"), "status": "lost"}]),
-        json.dumps([_without("type")]),
+        json.dumps([convention_row(), {**copy_row("ok"), "destination": None}]),
+        json.dumps([convention_row(), _without("destination")]),
+        json.dumps([convention_row(), _without("status")]),
+        json.dumps([convention_row(), {**copy_row("ok"), "status": "lost"}]),
+        json.dumps([convention_row(), _without("type")]),
         "null",
-        "\ufeff" + json.dumps([copy_row("ok")]),
+        "\ufeff" + json.dumps([convention_row(), copy_row("ok")]),
     ],
     ids=[
         "list-destination",
@@ -84,11 +84,49 @@ def test_a_malformed_manifest_is_a_lost_collection_not_a_crash(
     assert collection_failed(unit)
 
 
+@pytest.mark.parametrize(
+    ("rows", "lost"),
+    [
+        ([], True),
+        ([copy_row("ok")], True),
+        ([convention_row(), copy_row("ok")], False),
+        ([convention_row("empty")], False),
+    ],
+    ids=["no-rows", "app-only", "convention-and-app", "empty-convention-dir"],
+)
+def test_a_manifest_is_lost_exactly_when_harbor_never_collected_its_convention_dir(
+    tmp_path, rows: list[dict[str, object]], lost: bool
+) -> None:
+    """Harbor's regrade declares the convention artifacts dir for every task and
+    refuses a record with no row for it (`_artifact_coverage_problems`)."""
+    from harbor.models.trial.paths import EnvironmentPaths
+    from harbor.trial.regrade import RegradeTrial, read_artifact_manifest
+
+    unit = _manifest(tmp_path / "trial", json.dumps(rows))
+    (unit / "artifacts" / "logs" / "artifacts").mkdir(parents=True)
+    harbor = object.__new__(RegradeTrial)
+    harbor.agent_env_paths = EnvironmentPaths()
+
+    problems = harbor._artifact_coverage_problems(
+        source_artifacts_dir=unit / "artifacts",
+        source_record_dir=unit,
+        entries=read_artifact_manifest(unit),
+        declared_artifacts=[],
+    )
+
+    assert bool(problems) is lost
+    assert collection_failed(unit) is lost
+
+
 def test_a_failed_copy_counts_by_service_as_harbor_judges_it(tmp_path) -> None:
     """A sidecar's colliding `/app` is `skipped` at main's destination (Harbor's
     collision rule); main's own `failed` row still refuses, a later `ok` clears it."""
-    collided = [copy_row("failed"), copy_row("skipped", service="sidecar")]
-    retried = [copy_row("failed"), copy_row("ok")]
+    collided = [
+        convention_row(),
+        copy_row("failed"),
+        copy_row("skipped", service="sidecar"),
+    ]
+    retried = [convention_row(), copy_row("failed"), copy_row("ok")]
 
     assert collection_failed(_manifest(tmp_path / "collided", json.dumps(collided)))
     assert not collection_failed(_manifest(tmp_path / "retried", json.dumps(retried)))
@@ -98,7 +136,9 @@ def test_a_later_ok_at_another_destination_keeps_a_failed_copy(tmp_path) -> None
     """Harbor judges each declared destination by its own latest row, so an `ok` copy
     of `/app` to a second destination does not clear a failed one at the first."""
     other = {**copy_row("ok"), "destination": "artifacts/app-copy"}
-    _manifest(tmp_path / "trial", json.dumps([copy_row("failed"), other]))
+    _manifest(
+        tmp_path / "trial", json.dumps([convention_row(), copy_row("failed"), other])
+    )
     assert collection_failed(tmp_path / "trial")
 
 
@@ -106,11 +146,13 @@ def test_a_failed_copy_in_any_step_manifest_is_a_lost_collection(tmp_path) -> No
     """Harbor writes one manifest per step of a multi-step trial, and a `failed` row
     in any one of them refuses the trial, as one in a single-step trial does."""
     trial = tmp_path / "multi"
-    _manifest(trial / "steps" / "solve", json.dumps([copy_row("ok")]))
-    _manifest(trial / "steps" / "grade", json.dumps([copy_row("ok")]))
+    _manifest(trial / "steps" / "solve", json.dumps([convention_row(), copy_row("ok")]))
+    _manifest(trial / "steps" / "grade", json.dumps([convention_row(), copy_row("ok")]))
     assert not collection_failed(trial)
 
-    _manifest(trial / "steps" / "grade", json.dumps([copy_row("failed")]))
+    _manifest(
+        trial / "steps" / "grade", json.dumps([convention_row(), copy_row("failed")])
+    )
     assert collection_failed(trial)
 
 
@@ -830,8 +872,10 @@ def test_a_lost_collection_needs_recorded_agent_output_and_no_exception(
     agent recorded output and where no unit, top or step, recorded an exception."""
     ran = {"agent_result": {"n_input_tokens": 10}, "exception_info": None}
     raised = {"exception_type": "VerifierTimeoutError"}
-    failed = _manifest(tmp_path / "failed", json.dumps([copy_row("failed")]))
-    ok = _manifest(tmp_path / "ok", json.dumps([copy_row("ok")]))
+    failed = _manifest(
+        tmp_path / "failed", json.dumps([convention_row(), copy_row("failed")])
+    )
+    ok = _manifest(tmp_path / "ok", json.dumps([convention_row(), copy_row("ok")]))
     missing = tmp_path / "missing"
     missing.mkdir()
 

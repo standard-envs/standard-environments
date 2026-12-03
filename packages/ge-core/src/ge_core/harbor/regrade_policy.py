@@ -9,8 +9,9 @@ from typing import Any
 
 from harbor.constants import MAIN_SERVICE_NAME
 from harbor.job import CANCELLED_ERROR_TYPE
-from harbor.models.task.config import TaskConfig
+from harbor.models.task.config import TaskConfig, TaskOS
 from harbor.models.trial.artifact_manifest import ArtifactManifestEntry
+from harbor.models.trial.paths import EnvironmentPaths
 
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
@@ -239,9 +240,17 @@ def artifact_manifests[P: TaskPath](trial_dir: P) -> dict[str, P]:
     return found
 
 
+# Harbor's regrade declares the task OS's convention artifacts dir for every task and
+# refuses a record with no row for it; the OS is not read here, so either dir counts.
+_CONVENTION_ROWS = frozenset(
+    (MAIN_SERVICE_NAME, EnvironmentPaths.for_os(task_os).artifacts_dir.as_posix())
+    for task_os in TaskOS
+)
+
+
 def collection_failed(trial_dir: TaskPath) -> bool:
     """True when Harbor's regrade would refuse a unit's artifacts: its manifest is
-    missing or unreadable, or a copy's latest row (by service and source) failed."""
+    missing or unreadable, has no convention-dir row, or a copy's latest row failed."""
     # Rows without `provenance` still count: Harbor's regrade reads every row whatever
     # its provenance, so dropping them would no longer predict the refusal.
     for unit in recorded_units(trial_dir).values():
@@ -254,16 +263,19 @@ def collection_failed(trial_dir: TaskPath) -> bool:
             # mark is unreadable here too (a UnicodeDecodeError is a ValueError).
             text = (unit / "artifacts" / "manifest.json").read_bytes().decode()
             rows = json.loads(text)
-            # Review finding shown invalid: Harbor reads `{}` or `""` as no rows, but
-            # its coverage check then refuses the trial, since every task declares the
-            # implicit convention artifacts dir (`with_convention_entry`) and no row
-            # covers it.
+            # Review finding shown invalid: Harbor reads `{}` or `""` as no rows, and
+            # its coverage check refuses a record with no convention-dir row, as below.
             if not isinstance(rows, list):
                 return True
             # Harbor's regrade reads each row through this model and refuses the whole
             # manifest as unreadable when one fails (pydantic's error is a ValueError).
             entries = [ArtifactManifestEntry.model_validate(row) for row in rows]
         except (OSError, ValueError, RecursionError):
+            return True
+        collected = {
+            (e.service or MAIN_SERVICE_NAME, e.source.rstrip("/")) for e in entries
+        }
+        if not collected & _CONVENTION_ROWS:
             return True
         # Review finding shown invalid: Harbor's regrade groups rows by service and
         # source, then takes the latest row at each declared destination (regrade.py's

@@ -19,6 +19,15 @@ from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_
 from ge_core.harbor.evidence import EvidenceReason, FilesystemEvidence
 from ge_core.ports.runner import RunStatus
 
+_CONVENTION = {
+    "source": "/logs/artifacts",
+    "destination": "artifacts/logs/artifacts",
+    "type": "directory",
+    "status": "ok",
+    "service": None,
+    "exclude": [],
+    "provenance": 1,
+}
 _FAILED_APP = {
     "source": "/app",
     "destination": "artifacts/app",
@@ -35,7 +44,9 @@ def _graded_in_place_trial(root: Path, payload: dict[str, Any]) -> None:
     trial = root / "widget__lost"
     (trial / "artifacts").mkdir(parents=True)
     (trial / "result.json").write_text(json.dumps(payload))
-    (trial / "artifacts" / "manifest.json").write_text(json.dumps([_FAILED_APP]))
+    (trial / "artifacts" / "manifest.json").write_text(
+        json.dumps([_CONVENTION, _FAILED_APP])
+    )
 
 
 def _payload(**fields: Any) -> dict[str, Any]:
@@ -266,7 +277,9 @@ def test_a_batch_grader_judges_the_copy_by_its_resolved_agent_phase(
     (grader / "result.json").write_text(json.dumps(payload))
     agent_trial = job / "agent" / "jobs" / "j0" / "widget__lost"
     (agent_trial / "artifacts").mkdir(parents=True)
-    (agent_trial / "artifacts" / "manifest.json").write_text(json.dumps([_FAILED_APP]))
+    (agent_trial / "artifacts" / "manifest.json").write_text(
+        json.dumps([_CONVENTION, _FAILED_APP])
+    )
     monkeypatch.setattr(results, "batch_job_dir", lambda _: job)
     monkeypatch.setattr(results, "agent_phase_window", lambda _: None)
     monkeypatch.setattr(results, "agent_phase_result", lambda _: _payload())
@@ -301,7 +314,9 @@ def test_a_cancelled_batch_grader_is_not_judged_by_its_agent_phase_copy(
     (grader / "result.json").write_text(json.dumps(payload))
     agent_trial = job / "agent" / "jobs" / "j0" / "widget__lost"
     (agent_trial / "artifacts").mkdir(parents=True)
-    (agent_trial / "artifacts" / "manifest.json").write_text(json.dumps([_FAILED_APP]))
+    (agent_trial / "artifacts" / "manifest.json").write_text(
+        json.dumps([_CONVENTION, _FAILED_APP])
+    )
     monkeypatch.setattr(results, "batch_job_dir", lambda _: job)
     monkeypatch.setattr(results, "agent_phase_window", lambda _: None)
     monkeypatch.setattr(results, "agent_phase_result", lambda _: _payload())

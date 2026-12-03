@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from manifest_rows import copy_row
+from manifest_rows import convention_row, copy_row
 
 from ge_core.gcp_batch.usage import UsageSampler, cores, size_mib, vm_memory_mib
 
@@ -335,7 +335,9 @@ def test_only_a_trial_whose_agent_finished_counts_a_lost_collection(tmp_path: Pa
         row = copy_row("failed")
         (tmp_path / name / "artifacts").mkdir(parents=True)
         (tmp_path / name / "result.json").write_text(json.dumps(payload))
-        (tmp_path / name / "artifacts" / "manifest.json").write_text(json.dumps([row]))
+        (tmp_path / name / "artifacts" / "manifest.json").write_text(
+            json.dumps([convention_row(), row])
+        )
 
     trial("finished", {"agent_result": {"tokens": 5}, "exception_info": None})
     trial("crashed", {"agent_result": {"tokens": 5}, "exception_info": crash})
@@ -378,6 +380,6 @@ def test_a_finished_multi_step_trial_counts_a_failed_copy_in_one_step(tmp_path: 
             row = copy_row(status)
             unit = tmp_path / trial / "steps" / name / "artifacts"
             unit.mkdir(parents=True)
-            (unit / "manifest.json").write_text(json.dumps([row]))
+            (unit / "manifest.json").write_text(json.dumps([convention_row(), row]))
 
     assert failed_collection_count(tmp_path) == 1
