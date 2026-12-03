@@ -925,7 +925,7 @@ test("every link in the terms page body is a text link", () => {
 
 /** Checks the shared stylesheet holds the one body button-link rule. */
 test("the body button-link rule lives once, in the shared stylesheet", () => {
-  assert.match(readAssets(site.out, ".css"), /\.prose a\.button\{color:var\(--button-fg\);text-decoration:none\}/, "the shared stylesheet has no body button-link rule");
+  assert.match(readAssets(site.out, ".css"), /\.prose a\.button:not\(:where\(\.blogPost\s+\.prose\s+a\)\)\{color:var\(--button-fg\);text-decoration:none\}/, "the shared stylesheet has no body button-link rule");
 });
 
 /** Checks every internal link on the terms page points at a built page. */

@@ -61,7 +61,7 @@ const hasToc = tocSections.length > 0;
     {isDraft && <meta name="ge-build-commit" content={BUILD_COMMIT} />}
   </Fragment>
   <Header />
-  <main id="main" class:list={["post", { hasToc }]}>
+  <main id="main" class:list={["post", "blogPost", { hasToc }]}>
     <header class="postHead">
       <p class="back">{isDraft ? <a href="/blog/drafts/">All drafts</a> : <a href="/blog/">{isArticle ? "All posts" : "All posts and lab notes"}</a>}</p>
       {isDraft && (

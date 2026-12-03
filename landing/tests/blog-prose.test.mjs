@@ -22,6 +22,8 @@ test("button styles do not apply to post prose links", () => {
   link.classList.add("button");
   const action = document.querySelector(".header a.button");
   assert.ok(action);
+  const policy = parseHTML(readBuilt(site.out, "security-policy/index.html")).document.querySelector(".post .prose a.button");
+  assert.ok(policy);
   const css = readAssets(site.out, ".css");
   const selectors = [...css.matchAll(/(?:^|})([^{}]+)\{([^{}]*)\}/g)]
     .filter(([, , body]) => /(?:background|color)\s*:\s*var\(--button(?:-fg|-hover)?\)/.test(body))
@@ -31,5 +33,6 @@ test("button styles do not apply to post prose links", () => {
   assert.ok(selectors.length, "the built CSS has button rules");
   assert.equal(selectors.some((selector) => link.matches(selector)), false, "post prose link receives button styles");
   assert.equal(selectors.some((selector) => action.matches(selector)), true, "header action lost button styles");
+  assert.equal(selectors.some((selector) => policy.matches(selector)), true, "security policy action lost button styles");
 });
 

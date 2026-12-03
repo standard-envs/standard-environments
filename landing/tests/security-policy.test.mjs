@@ -41,8 +41,8 @@ test("the security policy is built at /security-policy/ with its sections and re
   const sheetHrefs = [...html.matchAll(/<link\b(?=[^>]*rel="stylesheet")[^>]*\bhref="([^"]+)"/g)].map(/** Returns the href of each stylesheet this policy page links. */ ([, href]) => href);
   const sharedStyles = sheetHrefs.map(/** Reads one stylesheet this policy page links from the built output. */ (href) => readBuilt(site.out, href.replace(/^\//, "")) ?? "").join("\n");
   assert.ok(sharedStyles.includes(".prose a.button"), "the stylesheets this policy page links carry no body button rule");
-  assert.match(sharedStyles, /\.prose a\.button\{[^}]*color:var\(--button-fg\)[^}]*text-decoration:none\}/);
-  assert.match(sharedStyles, /\.prose a\.button:hover,[^{}]*:focus-visible\{[^}]*background:var\(--button-hover\)[^}]*color:var\(--button-fg\)[^}]*text-decoration:none\}/);
+  assert.match(sharedStyles, /\.prose a\.button:not\(:where\(\.blogPost\s+\.prose\s+a\)\)\{[^}]*color:var\(--button-fg\)[^}]*text-decoration:none\}/);
+  assert.match(sharedStyles, /\.prose a\.button:not\(:where\(\.blogPost\s+\.prose\s+a\)\):hover,[^{}]*:focus-visible\{[^}]*background:var\(--button-hover\)[^}]*color:var\(--button-fg\)[^}]*text-decoration:none\}/);
   assert.doesNotMatch(policyStyles, /\.footer\[data-astro-cid-[\w-]+\]\s+a\[data-astro-cid-[\w-]+\]\.button\{[^}]*text-decoration:none\}/);
   const footer = html.match(/<footer\b[^>]*>[\s\S]*?<\/footer>/)?.[0] ?? "";
   assert.ok(footer, "security policy footer was not built");
