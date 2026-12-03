@@ -1,0 +1,7 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent8"
+  at: "2026-12-03T11:30:22.444119Z"
+  kind: reread
+  status: pass
+  method: "Read the month-view paragraph against store_views. The publish gate is unchanged, and the comment now says a listed month can show its previous document for one pass. The rest of the note was not re-read."
+  details: "A stored month document can be the previous one for one pass when a month-line commit appends view asks after the pass has read."

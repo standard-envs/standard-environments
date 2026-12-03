@@ -276,7 +276,8 @@ async def store_views(session: AsyncSession) -> bool:
         or (month is not None and month not in blocked)
     ]
     await _clear(session, ComputeUsageViewAsk, answered)
-    # Publish only an index whose every month has its current document.
+    # A listed month can show its previous document for one pass. The next wake
+    # rewrites asks this read missed, and a lost views lock retries on backoff.
     if not (listed & pending) and listed <= views | built:
         await session.execute(
             sa.update(ComputeUsageViewState)

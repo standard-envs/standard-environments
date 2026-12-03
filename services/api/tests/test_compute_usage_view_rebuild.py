@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from datetime import date
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock
+from uuid import UUID
 
 import pytest
 from sqlalchemy.dialects import postgresql
@@ -48,6 +49,35 @@ async def test_view_pass_waits_for_numbers_but_not_an_unrelated_month(
         views.assert_not_awaited()
     else:
         views.assert_awaited_once_with(session)
+
+
+async def test_an_allocation_rewrite_asks_for_its_attempts_months(monkeypatch) -> None:
+    """A day ask rewrites the attempts it touched and asks for each of their months."""
+    attempt_id = UUID("00000000-0000-4000-8000-000000000009")
+    session = AsyncMock()
+    number_rows, day_rows = MagicMock(), MagicMock()
+    number_rows.all.return_value = []
+    day_rows.all.return_value = [(9, "Compute Engine", date(2026, 11, 10))]
+    session.execute.side_effect = [
+        number_rows,
+        day_rows,
+        *[MagicMock() for _ in range(4)],
+    ]
+    session.scalars.return_value = [attempt_id]
+    monkeypatch.setattr(stored, "_locked", AsyncMock(return_value=True))
+    monkeypatch.setattr(stored, "attempt_numbers", AsyncMock(return_value={}))
+
+    assert await stored.store_numbers(session)
+
+    compiled = [
+        call.args[0].compile(dialect=postgresql.dialect())
+        for call in session.execute.await_args_list
+    ]
+    view_asks = [item for item in compiled if "compute_usage_view_asks" in str(item)]
+    assert len(view_asks) == 1
+    assert str(attempt_id) in f"{view_asks[0]} {view_asks[0].params}"
+    day_clears = [item for item in compiled if "compute_usage_day_asks" in str(item)]
+    assert any(value == [9] for item in day_clears for value in item.params.values())
 
 
 async def test_global_view_ask_rebuilds_index_and_keeps_new_asks(monkeypatch) -> None:
