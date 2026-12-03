@@ -88,10 +88,31 @@ def test_task_key_sql_orders_locks_and_registers_all_source_triggers() -> None:
         ),
         "task_run_returns": ("fork_task_id", "parent_task_id"),
     }
-    assert {table: cols for table, _named, cols in SOURCES} == expected_columns
+    expected_named = {
+        "tasks": (
+            "SELECT r.task_id UNION ALL "
+            "SELECT x.fork_task_id FROM task_run_returns x "
+            "WHERE x.parent_task_id = r.task_id"
+        ),
+        "task_shares": "SELECT r.task_id",
+        "custom_benchmark_tasks": "SELECT r.task_id",
+        "custom_benchmarks": (
+            "SELECT m.task_id FROM custom_benchmark_tasks m "
+            "WHERE m.benchmark_id = r.benchmark_id"
+        ),
+        "task_run_returns": "SELECT r.fork_task_id",
+    }
+    assert {
+        table: (" ".join(named.split()), cols) for table, named, cols in SOURCES
+    } == {
+        table: (expected_named[table], cols) for table, cols in expected_columns.items()
+    }
     assert len(statements) == 2 + 4 * len(SOURCES)
     for table, cols in expected_columns.items():
         listed = ", ".join(cols)
+        assert f"CROSS JOIN LATERAL ({expected_named[table]}) AS named(task_id)" in (
+            triggers_norm
+        )
         for event, referencing in (
             ("INSERT", "NEW TABLE AS task_keys_new_rows"),
             ("DELETE", "OLD TABLE AS task_keys_old_rows"),
