@@ -34,6 +34,7 @@ const shownRead = (answer: unknown) => (answer === ZERO_PENDING ? "pending" : an
 const READS = [
   { name: "list (useZeroRows)", useRead: () => useZeroRunList({ scope: {} }, true), rows: [runRow("a1")], shows: "a1", reported: "runs.list" },
   { name: "trial display (useZeroDisplay)", useRead: () => useZeroTrialDisplay("t1", "agent/trajectory.json", true), rows: { sourceRevision: "r1" }, shows: "r1", reported: "trials.display" },
+  { name: "family (useZeroRunsByFamily)", useRead: () => useZeroRunsByFamily("example/bench", true), rows: [runRow("a1")], shows: "a1", reported: "runs.byFamily" },
 ];
 /** The deadline's cases by read state, viewer, client and lifecycle, one row per test below (the leaderboard page's are in its own file). */
 const DEADLINE_CASES = {
@@ -130,7 +131,7 @@ it("the empty Community snapshot falls back when the replica disconnects", /** A
 });
 /** A test of one table row, titled by it. */
 const deadlineCase = (row: keyof typeof DEADLINE_CASES, run: () => Promise<void>) => { covered.add(row); it(`row ${row}: ${DEADLINE_CASES[row]}`, run); };
-/** A test of one table row, run once for each of the three reads. */
+/** A test of one table row, run once for each of the four reads. */
 const deadlineCaseEach = (row: keyof typeof DEADLINE_CASES, run: (read: (typeof READS)[number]) => Promise<void>) => { covered.add(row); it.each(READS)(`row ${row}: ${DEADLINE_CASES[row]} ($name)`, run); };
 
 /** A run window retains preference parts as the replica sends updates. */

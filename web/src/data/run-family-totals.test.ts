@@ -72,6 +72,14 @@ describe("familyTotals", () => {
     expect(familyTotals([row(1, { graded: true })]).totals.size).toBe(0);
   });
 
+  it("holds every ladder step up to the attempts, powers and fives included", () => {
+    const trial = (n: number) => `44444444-4444-4444-8444-${String(n).padStart(12, "0")}`;
+    const outcomes = Object.fromEntries(Array.from({ length: 8 }, (_, index) => [trial(index), outcome(index < 5)]));
+    const total = familyTotals([row(1, { outcomes })]).totals.get(`${TASK} ${DIGEST}`);
+    expect(Object.keys(total?.passAtK ?? {})).toEqual(["1", "2", "4", "5", "8"]);
+    expect(total?.passAtK["1"]).toBeCloseTo(5 / 8, 12);
+  });
+
   it("keeps each task version's totals under its own key", () => {
     const other = "00000002-ccea-4887-b7f7-d8e53cd0d2f3";
     const { totals } = familyTotals([
