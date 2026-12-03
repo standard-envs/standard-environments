@@ -1,10 +1,17 @@
 """Rows a reader-access trigger queues as drain-only wait for the background drain even
 for one family; a process with no drain starter still projects them in its commit."""
 
+import argparse
 from collections import namedtuple
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from ge_api.services import score_projection
+from ge_api import cli
+from ge_api.services import score_drain, score_projection
+from ge_api.services.user_roles import RoleChangeRefused
+from ge_core.ports.identity import Role
 
 #: One `score_refresh_queue` row as `project_pending` reads it.
 Row = namedtuple(
@@ -130,3 +137,56 @@ async def test_a_bulk_commit_that_removes_still_projects_in_its_commit() -> None
 
     request.assert_not_called()
     drain.assert_awaited_once()
+
+
+async def _set_role_command(refuse: bool) -> tuple[int, list[tuple[str, bool]]]:
+    """Run `ge users set-role` with mocked storage; return its exit code and each step
+    with whether the process could ask for the drain at that step."""
+    steps: list[tuple[str, bool]] = []
+
+    async def set_role(*_: Any) -> Role:
+        """Record the role write, or refuse it."""
+        steps.append(("set_role", score_drain.can_drain()))
+        if refuse:
+            raise RoleChangeRefused("inactive")
+        return Role.CONTRIBUTOR
+
+    @asynccontextmanager
+    async def scope() -> AsyncIterator[MagicMock]:
+        """A session whose commit is recorded once the block succeeds."""
+        yield MagicMock()
+        steps.append(("commit", score_drain.can_drain()))
+
+    async def drain_queued(_: Any) -> int:
+        """Record the drain after the commit."""
+        steps.append(("drain", score_drain.can_drain()))
+        return 1
+
+    with (
+        patch.object(cli, "set_role", set_role),
+        patch.object(cli, "session_scope", scope),
+        patch.object(cli, "drain_queued", drain_queued),
+        patch.object(cli, "get_sessionmaker", MagicMock()),
+    ):
+        code = await cli._run_users_set_role(
+            argparse.Namespace(user_id="user-1", role="admin")
+        )
+    return code, steps
+
+
+async def test_the_set_role_command_drains_its_rows_after_its_commit() -> None:
+    """`ge users set-role` holds the board-key lock until it commits, so its rows wait
+    for the commit and project after it, never under that lock."""
+    code, steps = await _set_role_command(refuse=False)
+
+    assert code == 0
+    assert steps == [("set_role", True), ("commit", True), ("drain", False)]
+
+
+async def test_a_refused_set_role_command_leaves_no_starter_behind() -> None:
+    """A refused role change drains nothing and leaves the process without a starter."""
+    code, steps = await _set_role_command(refuse=True)
+
+    assert code == 2
+    assert steps == [("set_role", True)]
+    assert not score_drain.can_drain()

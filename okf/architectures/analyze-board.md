@@ -282,8 +282,10 @@ the commit (see "Marks and the rebuild"). The writers:
   No stored row is compared: a corrected judge score, which no stored outcome holds, marks
   like any other, and a job with a trial but no real change costs one mark. A family-wide
   row a task's change or delete queued, or a gone or purged job, is a removal (`_removes`):
-  it projects in its commit and asks for the rebuild right after it, so nobody reads a
-  removed trial on a stale board. A task insert's row (`queued_by_insert`, which a
+  when the commit queued it, it projects in its commit and asks for the rebuild right after
+  it, so nobody reads a removed trial on a stale board. Since STA-316 only the commit's own
+  rows are checked: an older failed removal row no longer keeps a bulk or drain-only commit
+  from waiting for the drain, which takes it with its family. A task insert's row (`queued_by_insert`, which a
   trigger's third argument also sets, as the benchmark publish trigger does) removes nothing,
   so across several families it waits for the drain, which marks its boards there, as one
   family does when every row the commit queued is `drain_only` (STA-316's access triggers,
@@ -360,11 +362,12 @@ the commit (see "Marks and the rebuild"). The writers:
   Every row these access triggers queue, the grant's included since STA-316, is flagged as
   added (`queued_by_insert`, so it counts as no removal) and as `drain_only`.
   `project_pending` sends a batch whose own rows are all drain-only to the background drain
-  even for one family, whatever older rows of that family still wait, so no request that changes access projects in its own commit, where a revoke
+  even for one family, whatever older rows of that family still wait, an older removal
+  included, so no request that changes access projects in its own commit, where a revoke
   or role change holds the board-key lock (`lock_board_keys`) that a board rebuild takes
-  after marking. A process that names no drain starter (`can_drain()` false), such as
-  `ge users set-role`, still projects them in its commit, holding that lock; it is a rare,
-  operator-run command. A viewer who lost a covered task already reads a stored leaderboard
+  after marking. `ge users set-role`, whose process names no Temporal starter, sets a
+  starter that starts nothing for its role change, so its rows stay queued through its
+  commit, then runs `drain_queued` itself once that commit has released the lock. A viewer who lost a covered task already reads a stored leaderboard
   page live (`viewer_may_read_stored_page` ends in `viewer_sees_every_task`).
 - **A member of a published or shared benchmark is added, dropped or repointed.** Since
   STA-316 an insert, delete or `task_id` update on `custom_benchmark_tasks` queues that

@@ -36,6 +36,9 @@ def _migration(name: str) -> ModuleType:
 def _run(step: str) -> MagicMock:
     """The mocked `op` after the STA-316 migration's *step* (upgrade or downgrade)."""
     module = _migration("20261202_benchmark_access_marks_boards")
+    # Review finding (run the trigger SQL on PostgreSQL) does not hold: Tests rule 5
+    # keeps databases out of tests (STA-107). PR #3296 records each event fired on a
+    # migrated ge_test database at head and after the downgrade.
     op = MagicMock()
     with patch.object(module, "op", op):
         getattr(module, step)()

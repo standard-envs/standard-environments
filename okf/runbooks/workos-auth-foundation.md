@@ -378,7 +378,10 @@ the shared initiate-login URL with one developer's localhost address.
    command checks the same principal lookup request authentication relies on,
    not just the row. Setting `contributor` or `dev` also creates the account's
    `contributors` row (qualifying status) if first login never provisioned
-   one, mirroring what a fresh sign-in does.
+   one, mirroring what a fresh sign-in does. Once the role commits, the
+   command projects the waiting score refreshes (`drain_queued`), the role
+   change's own included, so a move into or out of `admin` or `dev` updates
+   that account's benchmark boards before the command exits (STA-316).
 
 2. **Optional: issue a durable API key** for CLI or CI use under the same
    identity (refused with the same "inactive"/deleted-identity checks as

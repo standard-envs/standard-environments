@@ -906,8 +906,8 @@ async def repoint_members(
 ) -> None:
     """Move editable live benchmarks and open tiles, then mark their boards.
     Archived, deleting and non-admin published benchmarks stay on the old version."""
-    # Since STA-316 the member trigger queues a move on a published or shared benchmark,
-    # since the old version leaves what its readers see.
+    # The member trigger queues a move on a published or shared benchmark, since the old
+    # version leaves what its readers see.
     # Local: the campaign and projection modules import this one.
     from ge_api.services.campaign_cells import (
         PINNED_STATUSES,
