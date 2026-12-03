@@ -43,26 +43,40 @@ WHERE {where}
 #: What a task or taxonomy change rewrites: every dataset that pins this task.
 _REFRESH_TASK = _MEMBER.format(where="m.task_id = target")
 
-_INSERT_MEMBER = """
+#: What an existing row takes from a fresh read of its task.
+_MEMBER_UPDATE = """
+    task_id = EXCLUDED.task_id, task_digest = EXCLUDED.task_digest,
+    org = EXCLUDED.org, name = EXCLUDED.name, title = EXCLUDED.title,
+    domain = EXCLUDED.domain, category = EXCLUDED.category,
+    difficulty = EXCLUDED.difficulty, tags = EXCLUDED.tags,
+    app_slugs = EXCLUDED.app_slugs,
+    primary_domain_key = EXCLUDED.primary_domain_key,
+    primary_capability_key = EXCLUDED.primary_capability_key,
+    visibility = EXCLUDED.visibility, provenance = EXCLUDED.provenance,
+    state = EXCLUDED.state, version = EXCLUDED.version, digest = EXCLUDED.digest,
+    forked_from_digest = EXCLUDED.forked_from_digest,
+    created_at = EXCLUDED.created_at, search_text = EXCLUDED.search_text"""
+
+#: The seed repeated once the triggers exist, replaying a write committed meanwhile.
+_CATCH_UP = (
+    _MEMBER.format(where="true")
+    + "ON CONFLICT (dataset_id, ordinal) DO UPDATE SET"
+    + _MEMBER_UPDATE
+)
+
+_INSERT_MEMBER = (
+    """
 CREATE FUNCTION upsert_canonical_task_members(target uuid) RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
     {insert}
-    ON CONFLICT (dataset_id, ordinal) DO UPDATE SET
-        task_id = EXCLUDED.task_id, task_digest = EXCLUDED.task_digest,
-        org = EXCLUDED.org, name = EXCLUDED.name, title = EXCLUDED.title,
-        domain = EXCLUDED.domain, category = EXCLUDED.category,
-        difficulty = EXCLUDED.difficulty, tags = EXCLUDED.tags,
-        app_slugs = EXCLUDED.app_slugs,
-        primary_domain_key = EXCLUDED.primary_domain_key,
-        primary_capability_key = EXCLUDED.primary_capability_key,
-        visibility = EXCLUDED.visibility, provenance = EXCLUDED.provenance,
-        state = EXCLUDED.state, version = EXCLUDED.version, digest = EXCLUDED.digest,
-        forked_from_digest = EXCLUDED.forked_from_digest,
-        created_at = EXCLUDED.created_at, search_text = EXCLUDED.search_text;
+    ON CONFLICT (dataset_id, ordinal) DO UPDATE SET"""
+    + _MEMBER_UPDATE
+    + """;
 END;
 $$;
 """
+)
 
 _TRIGGERS = """
 CREATE FUNCTION refresh_member_for_task() RETURNS trigger
@@ -135,11 +149,6 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("dataset_id", "ordinal"),
     )
     op.create_index(
-        "ix_canonical_task_members_ordinal",
-        "canonical_dataset_task_members",
-        ["dataset_id", "ordinal"],
-    )
-    op.create_index(
         "ix_canonical_task_members_task",
         "canonical_dataset_task_members",
         ["task_id"],
@@ -147,6 +156,7 @@ def upgrade() -> None:
     op.execute(_MEMBER.format(where="true"))
     op.execute(_INSERT_MEMBER.format(insert=_REFRESH_TASK))
     op.execute(_TRIGGERS)
+    op.execute(_CATCH_UP)
 
 
 def downgrade() -> None:
@@ -165,8 +175,5 @@ def downgrade() -> None:
     op.execute("DROP FUNCTION IF EXISTS upsert_canonical_task_members(uuid)")
     op.drop_index(
         "ix_canonical_task_members_task", table_name="canonical_dataset_task_members"
-    )
-    op.drop_index(
-        "ix_canonical_task_members_ordinal", table_name="canonical_dataset_task_members"
     )
     op.drop_table("canonical_dataset_task_members")

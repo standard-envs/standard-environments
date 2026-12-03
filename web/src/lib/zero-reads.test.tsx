@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
-import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts,useZeroCampaignCards, useZeroCampaignTasks, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints } from "./zero-reads";
+import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts,useZeroCampaignCards, useZeroCampaignTasks, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints, useZeroCanonicalMemberPage } from "./zero-reads";
 import { connectTo, openRows, pickRow, resetSync, runRow, sync } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
@@ -18,6 +18,30 @@ vi.mock("../../../services/zero/src/queries", /** Name the Vault query alongside
 vi.mock("@rocicorp/zero", async () => (await import("./zero-reads.test-support")).zeroModule);
 
 afterEach(resetSync);
+
+it("publishes the canonical member page once its count and rows complete, with the next cursor", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  /** Observe the composed member page. */
+  function Probe() {
+    const page = useZeroCanonicalMemberPage({ datasetId: "11111111-1111-4111-8111-111111111111", limit: 2 }, true);
+    return <span data-testid="page">{page === ZERO_PENDING ? "pending" : JSON.stringify(page ?? null)}</span>;
+  }
+  const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  try {
+    await waitFor(() => expect(sync.listeners).toHaveLength(2));
+    const members = [0, 1, 2].map(/** One member row in ordinal order. */ (ordinal) => ({ ordinal, taskId: `task-${ordinal}` }));
+    act(/** The rows arrive without their count. */ () => sync.listeners[1](members, "complete"));
+    expect(screen.getByTestId("page")).toHaveTextContent("pending");
+    act(/** The count completes the answer. */ () => sync.listeners[0](3, "complete"));
+    await waitFor(() => expect(screen.getByTestId("page")).toHaveTextContent('"total":3'));
+    // Two rows are the page and the third says a next page exists, at the last shown ordinal.
+    expect(screen.getByTestId("page")).toHaveTextContent('"next":1');
+    expect(screen.getByTestId("page")).not.toHaveTextContent('"ordinal":2');
+  } finally {
+    view.unmount();
+  }
+});
 
 it("leaves sync disabled without the explicit URL flag", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "");

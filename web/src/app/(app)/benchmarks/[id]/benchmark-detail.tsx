@@ -190,7 +190,7 @@ function BenchmarkDetailForDataset({
   const legacyCounts = useBenchmarkTaskNames(datasetId, identity.userId,
     scoped && tasksVisible && pageCounts.isError, { live: view === "tasks" });
   // Its page carries no readiness, so a missing route sends the page read back to REST for the facts below.
-  useEffect(() => { if (pageCounts.isError) setPageCountsMissing(true); }, [pageCounts.isError]);
+  if (pageCounts.isError && !pageCountsMissing) setPageCountsMissing(true);
   const legacyPageCounts = useMemo(() => legacyCounts.data === undefined ? undefined : new Map(
     (pageData?.items ?? []).flatMap((task) => {
       const graded = legacyCounts.data?.gradedTrialCounts?.get(qualifiedTaskName(task));

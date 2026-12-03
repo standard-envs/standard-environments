@@ -764,12 +764,11 @@ function openCanonicalMemberPage(zero: Zero<Schema>, key: string): FileView {
   return {
     /** Publish only once both the count and the window are complete. */
     addListener(listener) {
-      const emit = /** Share the composed page. */ () => listener(
-        total === undefined || rows === undefined ? []
-          : [{ items: rows.slice(0, query.limit), total,
-              next: rows.length > query.limit ? rows[query.limit - 1].ordinal : null }],
-        total === undefined || rows === undefined ? "unknown" : "complete",
-      );
+      const emit = /** Share the composed page once both answers are in. */ () => {
+        if (total === undefined || rows === undefined) { listener([], "unknown"); return; }
+        const next = rows.length > query.limit ? rows[query.limit - 1].ordinal : null;
+        listener([{ items: rows.slice(0, query.limit), total, next }], "complete");
+      };
       const stopCount = countView.addListener(/** Take the scalar count. */ (value, resultType) => {
         total = resultType === "complete" && typeof value === "number" ? value : undefined;
         emit();

@@ -130,20 +130,21 @@ export const pipelineRunsArgs = z.strictObject({limit: z.int().positive(), start
 // applies whole commits in order and a campaign's key is rewritten in the commit that changes its rule, so a trailing replica gives a
 // campaign with the key it held at that commit, never later rows under an earlier key. The endpoint's ids filtered rows of this same
 // replica, and an open view was asked again only every 5 s.
-/** One canonical benchmark's members: keyset by ordinal, REST's filters in the query. */
+/** One canonical benchmark's members: keyset by ordinal, REST's filters in the query.
+ *  No length or page cap: none carried a measured incident, and each narrowed what REST accepts (Code rule 12). */
 const canonicalTaskArgs = z.object({
   datasetId: lowerUuid,
   after: z.number().int().nonnegative().optional(),
-  limit: z.number().int().min(1).max(500).default(50),
-  q: z.string().trim().min(1).max(200).optional(),
-  domain: z.string().trim().min(1).max(200).optional(),
-  category: z.string().trim().min(1).max(200).optional(),
+  limit: z.number().int().min(1).default(50),
+  q: z.string().trim().min(1).optional(),
+  domain: z.string().trim().min(1).optional(),
+  category: z.string().trim().min(1).optional(),
 }).strict();
 /** The member rows under one benchmark, after the `after` ordinal and matching the filters. */
 const canonicalTaskRows = (args: z.output<typeof canonicalTaskArgs>, keys: string[] | undefined) => {
   let rows = zql.canonicalDatasetTaskMembers.where('datasetId', args.datasetId);
   if (args.after !== undefined) rows = rows.where('ordinal', '>', args.after);
-  if (args.q) for (const word of args.q.split(/\s+/).filter(/** A non-empty search word. */ (word) => word.length > 0)) {
+  if (args.q) for (const word of args.q.split(/\s+/).filter((word) => word.length > 0)) {
     rows = rows.where('searchText', 'ILIKE', `%${word.replace(/[\\%_]/g, '\\$&')}%`);
   }
   if (args.domain) rows = rows.where('domain', args.domain);

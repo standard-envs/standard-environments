@@ -20,9 +20,10 @@ function replica(): QueryDelegate {
   db.exec('CREATE TABLE "canonicalDatasetTaskMembers" ("datasetId" TEXT, "ordinal" INTEGER, "taskId" TEXT, "taskDigest" TEXT, "org" TEXT, "name" TEXT, "title" TEXT, "domain" TEXT, "category" TEXT, "difficulty" TEXT, "tags" TEXT, "appSlugs" TEXT, "primaryDomainKey" TEXT, "primaryCapabilityKey" TEXT, "visibility" TEXT, "provenance" TEXT, "state" TEXT, "version" INTEGER, "digest" TEXT, "forkedFromDigest" TEXT, "createdAt" REAL, "searchText" TEXT, PRIMARY KEY ("datasetId", "ordinal"))');
   db.exec('CREATE TABLE "taskKeys" ("taskId" TEXT, "key" TEXT, PRIMARY KEY ("taskId", "key"))');
   db.exec('CREATE TABLE "taskDisplay" ("taskId" TEXT PRIMARY KEY, "sourceDigest" TEXT, "archiveDigest" TEXT, "sourceRevision" TEXT, "projectorVersion" INTEGER, "state" TEXT, "document" TEXT, "reason" TEXT, "updatedAt" REAL)');
+  /** One member row whose search text is its name, title and tag. */
   const member = (dataset: string, ordinal: number, task: string, title: string, domain: string, category: string, name: string) => db.exec(`INSERT INTO "canonicalDatasetTaskMembers" VALUES ('${dataset}', ${ordinal}, '${task}', 'sha256:${ordinal}', 'org', '${name}', '${title}', '${domain}', '${category}', NULL, '["tag"]', '[]', 'domain', 'capability', 'benchmark', 'benchmark_reference', 'accepted', 1, 'sha256:${ordinal}', NULL, 1.0, '${name} ${title} tag')`);
   member(DATASET, 0, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'Opening balance', 'finance', 'analysis', 'one');
-  member(DATASET, 1, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'Payment flow', 'commerce', 'analysis', 'two');
+  member(DATASET, 1, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'Payment flow', 'commerce', 'commerce', 'two');
   member(DATASET, 2, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'Unreadable', 'commerce', 'analysis', 'three');
   member('22222222-2222-4222-8222-222222222222', 0, 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'Other dataset', 'finance', 'analysis', 'other');
   db.exec(`INSERT INTO "taskKeys" VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'audience:signed_in'), ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'audience:signed_in'), ('dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'audience:signed_in')`);
@@ -53,6 +54,8 @@ test('search, domain and category filter in the query', /** The server-side filt
   assert.deepEqual([...(await page(delegate, {q: 'opening balance'}))].map(/** Both words must match. */ (row: any) => row.ordinal), [0]);
   assert.deepEqual([...(await page(delegate, {q: 'opening payment'}))].map(/** No row holds both. */ (row: any) => row.ordinal), []);
   assert.deepEqual([...(await page(delegate, {domain: 'commerce'}))].map(/** The matching row. */ (row: any) => row.ordinal), [1]);
+  assert.deepEqual([...(await page(delegate, {category: 'commerce'}))].map(/** The matching row. */ (row: any) => row.ordinal), [1]);
+  assert.deepEqual([...(await page(delegate, {category: 'analysis'}))].map(/** The matching row. */ (row: any) => row.ordinal), [0]);
   assert.deepEqual([...(await page(delegate, {category: 'analysis', q: 'unread'}))].map(/** The matching row. */ (row: any) => row.ordinal), []);
 });
 

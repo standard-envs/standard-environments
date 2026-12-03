@@ -68,3 +68,24 @@
   status: unknown
   method: "Dependency-only: searched the new Benchmarks guide block and the docs seed; the authoring rules were not re-read."
   details: "STA-210 adds a Tasks tab live-read paragraph."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent10/sta-210-take"
+  at: "2026-12-03T02:16:35.850761Z"
+  kind: reread
+  status: pass
+  method: "Reread the canonical-member paragraph (Canonical benchmark members, 2026-12-03) against services/zero/publication.json, services/zero/src/schema.ts and services/zero/tests/canonical-members.test.ts after the review's contract fix; read the task-document and run-list paragraphs it sits between. Not read: the public-site, campaign and improvement-issue sections, which this change does not touch."
+  details: "The paragraph now says task_id is published because the member's task_keys gate and its taskDisplay document join on it, instead of claiming it stays out; the projection's other statements are unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "agent10/sta-210-take"
+  at: "2026-12-03T02:16:37.094462Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for canonical member, canonical_dataset_task_members, task_id and publication; read the paragraphs those terms name. Neither note describes the member projection, so no statement changed."
+  details: "Named only because okf/architectures/zero-display-sync.md changed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent10/sta-210-take"
+  at: "2026-12-03T02:16:37.094462Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for canonical member, canonical_dataset_task_members, task_id and publication; read the paragraphs those terms name. Neither note describes the member projection, so no statement changed."
+  details: "Named only because okf/architectures/zero-display-sync.md changed."

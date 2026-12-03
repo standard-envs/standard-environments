@@ -243,6 +243,20 @@ describe("BenchmarkDetail", () => {
     }
   });
 
+  it("maps the batched page counts onto their own rows", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1), task(2)], total: 2, limit: 50, offset: 0,
+    });
+    vi.mocked(datasetApi.fetchBenchmarkTaskCounts).mockResolvedValue([
+      { taskId: task(2).id, runCount: 4, gradedTrialCount: 3 },
+    ]);
+    renderDetail(APEX_AGENTS_ID);
+    // The count lands on the row whose id it names, once.
+    expect(await screen.findByRole("button", { name: "3 graded trials" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "3 graded trials" })).toHaveLength(1);
+  });
+
   it("drops a picked task from the launch once a refetch reports it unrunnable", async () => {
     const blockedNow = {
       ...task(1),

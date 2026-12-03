@@ -38,6 +38,7 @@ import {
   credentialProviderWireSchema,
   credentialSourceWireSchema,
   forkOriginFromWire,
+  forkOriginWireSchema,
   requestErrorDetail,
   taskPageWireSchema,
   taskReadWireSchema,
@@ -1415,13 +1416,13 @@ export async function fetchBenchmarkTaskCounts(
       runnable: z.boolean(), admission: z.string(), reason: z.string().nullable(),
     }).nullable().optional(),
     source_benchmark: z.string().nullable().optional(),
-    fork_origin: z.unknown().optional(),
+    fork_origin: forkOriginWireSchema.nullish(),
   })).parse(payload);
   return wire.map(/** The page's counts and facts in the app's names. */ (row) => ({
     taskId: row.task_id, runCount: row.run_count, gradedTrialCount: row.graded_trial_count,
     runReadiness: row.run_readiness ?? undefined,
     sourceBenchmark: row.source_benchmark ?? null,
-    forkOrigin: row.fork_origin ? forkOriginFromWire(row.fork_origin as Parameters<typeof forkOriginFromWire>[0]) : null,
+    forkOrigin: forkOriginFromWire(row.fork_origin),
   }));
 }
 

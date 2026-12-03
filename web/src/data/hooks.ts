@@ -832,7 +832,7 @@ export function useCanonicalTaskPage(
   // which pins each task's run readiness; a page past the first with no cursor has no replica answer either.
   const zeroQuery = query.datasetId === undefined || preferRest || ((query.offset ?? 0) > 0 && query.after === undefined) ? undefined : {
     datasetId: query.datasetId, after: query.after, limit: query.limit ?? 50,
-    ...(query.q ? { q: query.q } : {}), ...(query.domain ? { domain: query.domain } : {}),
+    ...(query.q?.trim() ? { q: query.q } : {}), ...(query.domain ? { domain: query.domain } : {}),
     ...(query.category ? { category: query.category } : {}),
   };
   const zero = useZeroCanonicalMemberPage(zeroQuery, enabled && zeroQuery !== undefined);
