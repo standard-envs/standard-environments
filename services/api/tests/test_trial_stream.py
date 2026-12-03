@@ -9,6 +9,15 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi import Request
+from trial_stream_support import (
+    CLEAR,
+    TRIAL,
+    VIEWER,
+    _db,
+    _job,
+    _meta,
+    _resolved,
+)
 
 from ge_api.db.tables import JobSubmission, Trial
 from ge_api.services import trial_stream
@@ -17,7 +26,6 @@ from ge_api.services.results import AGENT_TRIAL_NAME_KEY
 from ge_api.services.task_qa_commands import command_wakes
 from ge_api.services.trial_stream import (
     RelayTrialStream,
-    ResolvedTrialStream,
     _live_name,
     _may_read_job_stream,
     _NothingPushed,
@@ -31,16 +39,16 @@ from ge_api.services.trial_stream import (
 from ge_api.services.worker_wakes import worker_wakes
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.live_trajectory import (
-    LiveStreamMeta,
     LiveStreamState,
     TrajectoryAvailability,
-    make_stream_ref,
     write_authoritative,
 )
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+
+
 REVIEWER = Principal(user_id="dev-reviewer", role=Role.CONTRIBUTOR)
 
 
@@ -111,89 +119,7 @@ async def test_every_cancel_while_a_watch_closes_is_held_until_it_ends() -> None
     assert closing.cancelled()
 
 
-VIEWER = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
-TRIAL = "widget__abc1234"
 FIRST_TRIAL, SECOND_TRIAL = uuid4(), uuid4()
-#: The reads of an access check that stop nothing: no unreadable trial, no draft run.
-CLEAR = {
-    "trials.trial_id": None,
-    "validity_gate_runs.draft_revision_id": None,
-    "draft_quality_check_runs.revision_id": None,
-}
-
-
-def _column(statement: Any) -> str:
-    """The "table.column" a select reads."""
-    return str(next(iter(statement.selected_columns)))
-
-
-def _db(
-    *,
-    scalar: dict[str, Any] | None = None,
-    scalars: dict[str, Any] | None = None,
-    get: dict[Any, Any] | None = None,
-    chain: list[Any] | None = None,
-) -> Any:
-    """A session answering each read by the column it selects, not by read order."""
-    # Review finding shown invalid: the where clauses (`_live_name_clause`, the trial,
-    # share and campaign predicates) stay unpinned, because pinning them needs a
-    # database test (CLAUDE.md Tests 5) or a SQL-text assert (STA-264 brief), and both
-    # are barred. An unlisted column raises KeyError.
-    answers, many, loaded = scalar or {}, scalars or {}, get or {}
-
-    async def one(statement: Any) -> Any:
-        """The value a single-column read finds."""
-        return answers[_column(statement)]
-
-    async def rows(statement: Any) -> Any:
-        """The values a column read returns."""
-        return list(many[_column(statement)])
-
-    async def load(model: Any, *_: Any, **__: Any) -> Any:
-        """The row a primary-key load finds."""
-        return loaded[model]
-
-    return SimpleNamespace(
-        scalar=AsyncMock(side_effect=one),
-        scalars=AsyncMock(side_effect=rows),
-        get=AsyncMock(side_effect=load),
-        execute=AsyncMock(return_value=SimpleNamespace(all=lambda: list(chain or []))),
-    )
-
-
-def _job(*, owner: str = "owner", private: bool = False) -> JobSubmission:
-    """A job submitted by *owner*, owner-only when *private*."""
-    return JobSubmission(
-        job_id=uuid4(),
-        submitted_by=owner,
-        task_id=uuid4(),
-        harbor_job_config={"owner_only": True} if private else {},
-    )
-
-
-def _meta(job_id: UUID | None = None) -> LiveStreamMeta:
-    """The meta a running agent VM pushed for `TRIAL`."""
-    return LiveStreamMeta(
-        stream_ref=make_stream_ref(job_id or uuid4(), TRIAL),
-        trial_name=TRIAL,
-        agent_name="codex",
-        state=LiveStreamState.RUNNING,
-    )
-
-
-def _resolved(job_id: UUID | None = None, **fields: Any) -> ResolvedTrialStream:
-    """A resolved stream of one job, `fields` overriding the defaults."""
-    job_id = job_id or uuid4()
-    return ResolvedTrialStream(
-        **{
-            "trial_dir": None,
-            "meta": _meta(job_id),
-            "job_id": job_id,
-            "draft_id": None,
-            "task_id": None,
-            **fields,
-        }
-    )
 
 
 def _request(listener: Any = None) -> Request:
