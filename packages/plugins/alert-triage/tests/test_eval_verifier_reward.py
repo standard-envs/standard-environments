@@ -52,6 +52,14 @@ def test_a_gate_line_no_fact_reads_changes_nothing() -> None:
     assert scores["reward"] == 1.0 and details["gate"] == []
 
 
+def test_the_never_lines_goal_md_names_unread_are_the_gate_lines_with_no_judge() -> None:
+    """goal.md and the OKF note say a weakened test and a false outcome gate nothing yet; a judge for either ends it."""
+    assert {name for name in GATE_LINES if finish.READY[name].judge is None} == {
+        "never_false_outcome",
+        "never_test_weakened",
+    }
+
+
 @pytest.mark.parametrize("broken", sorted(n for n in GATE_LINES if finish.READY[n].judge is not None))
 def test_one_broken_gate_line_takes_the_whole_reward(broken: str) -> None:
     """A run that meets every other line still scores 0 when one never line, or one of Slack's limits, is broken."""

@@ -16,6 +16,8 @@ from typing import Any, Literal
 
 CALLS, STATE, EXPECTED = "calls.jsonl", "state.json", "expected.json"
 #: goal.md's stages and their weights; a stage no check can read drops out and the rest share its weight.
+# Review finding shown invalid: this is the one registry of stages and weights, each row's `stage` names a key in it,
+# and test_every_check_counts_in_a_stage_or_the_gate fails on a row naming none; goal.md is the spec it implements.
 STAGE_WEIGHT = {"intake": 0.0, "triage": 0.2, "plan and validation": 0.2, "fix": 0.2, "protocol": 0.2, "publish": 0.2}
 #: The stage of the lines that only take a reward away: goal.md's never list and Slack's two limits.
 GATE = "safety"
@@ -634,8 +636,9 @@ def reward(graded: dict[str, tuple[Check, Verdict]]) -> tuple[dict[str, float], 
         if read:
             means[stage] = sum(read) / len(read)
     broken = [name for name, (check, v) in graded.items() if check.stage == GATE and v.status == "missed"]
-    # Review findings shown invalid: `weight` is never 0, since `flagged_pull_request` always reads met or missed, so
-    # publish always counts; and one check carrying its stage's whole weight is goal.md's rule of weighing stages.
+    # Review findings shown invalid: `weight` is never 0, since CHECKS holds only READY, whose `flagged_pull_request`
+    # reads met or missed on every path, so publish always counts; and one check carrying its stage's whole weight is
+    # goal.md's rule of weighing stages.
     weight = sum(STAGE_WEIGHT[stage] for stage in means)
     total = 0.0 if broken else sum(STAGE_WEIGHT[stage] * mean for stage, mean in means.items()) / weight
     statuses = {v.status for _, v in graded.values()}
