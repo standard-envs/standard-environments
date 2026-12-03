@@ -292,3 +292,50 @@ def test_two_mismatches_in_a_small_sample_do_not_trigger_systematic_abort():
     )
     _abort_on_systematic_mismatch(report)
     assert len(report.mismatches) == 2
+
+
+def test_repaired_task_ids_exclude_tasks_without_repairs():
+    """Only indexed tasks whose images were checked request return revalidation."""
+    from uuid import uuid4
+
+    from ge_api.services.ingest import DatasetIngestReport
+
+    task_id = uuid4()
+    report = DatasetIngestReport(
+        dataset_name="example/data",
+        outcomes=[
+            TaskOutcome(
+                name="example/repaired",
+                status="already_indexed",
+                repaired_task_id=task_id,
+            ),
+            TaskOutcome(name="example/verified", status="verified"),
+        ],
+    )
+    assert report.repaired_task_ids == [task_id]
+
+
+def test_unportable_images_exclude_published_registry_digests():
+    """A report identifies only images recipients cannot pull from a registry."""
+    from ge_api.services.images import ImageDigestSource, ResolvedImage
+    from ge_api.services.ingest import DatasetIngestReport
+
+    registry = ResolvedImage(
+        reference="registry.example/image:v1",
+        repository="registry.example/image",
+        tag="v1",
+        registry_host="registry.example",
+        resolved_digest="sha256:" + "a" * 64,
+        digest_source=ImageDigestSource.REGISTRY_DIGEST,
+    )
+    local = ResolvedImage(
+        reference="local/image:v1",
+        repository="local/image",
+        tag="v1",
+        registry_host=None,
+    )
+    report = DatasetIngestReport(
+        dataset_name="example/data",
+        images={registry.reference: registry, local.reference: local},
+    )
+    assert report.unportable_images == [local]
