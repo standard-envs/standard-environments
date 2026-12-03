@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
+from harbor.models.task.config import TaskOS
 from manifest_rows import convention_row, copy_row
 
 from ge_core.harbor.regrade_policy import (
@@ -85,27 +86,38 @@ def test_a_malformed_manifest_is_a_lost_collection_not_a_crash(
 
 
 @pytest.mark.parametrize(
-    ("rows", "lost"),
+    ("rows", "task_os", "lost"),
     [
-        ([], True),
-        ([copy_row("ok")], True),
-        ([convention_row(), copy_row("ok")], False),
-        ([convention_row("empty")], False),
+        ([], TaskOS.LINUX, True),
+        ([copy_row("ok")], TaskOS.LINUX, True),
+        ([convention_row(), copy_row("ok")], TaskOS.LINUX, False),
+        ([convention_row("empty")], TaskOS.LINUX, False),
+        (
+            [convention_row(task_os=TaskOS.WINDOWS), copy_row("ok")],
+            TaskOS.WINDOWS,
+            False,
+        ),
     ],
-    ids=["no-rows", "app-only", "convention-and-app", "empty-convention-dir"],
+    ids=[
+        "no-rows",
+        "app-only",
+        "convention-and-app",
+        "empty-convention-dir",
+        "windows-convention-and-app",
+    ],
 )
 def test_a_manifest_is_lost_exactly_when_harbor_never_collected_its_convention_dir(
-    tmp_path, rows: list[dict[str, object]], lost: bool
+    tmp_path, rows: list[dict[str, object]], task_os: TaskOS, lost: bool
 ) -> None:
-    """Harbor's regrade declares the convention artifacts dir for every task and
-    refuses a record with no row for it (`_artifact_coverage_problems`)."""
+    """Harbor's regrade declares the task OS's convention artifacts dir for every task
+    and refuses a record with no row for it (`_artifact_coverage_problems`)."""
     from harbor.models.trial.paths import EnvironmentPaths
     from harbor.trial.regrade import RegradeTrial, read_artifact_manifest
 
     unit = _manifest(tmp_path / "trial", json.dumps(rows))
-    (unit / "artifacts" / "logs" / "artifacts").mkdir(parents=True)
+    (unit / str(convention_row(task_os=task_os)["destination"])).mkdir(parents=True)
     harbor = object.__new__(RegradeTrial)
-    harbor.agent_env_paths = EnvironmentPaths()
+    harbor.agent_env_paths = EnvironmentPaths.for_os(task_os)
 
     problems = harbor._artifact_coverage_problems(
         source_artifacts_dir=unit / "artifacts",

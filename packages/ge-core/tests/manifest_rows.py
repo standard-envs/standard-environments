@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from harbor.models.task.artifacts import with_convention_entry
+from harbor.models.task.config import TaskOS
 from harbor.models.trial.artifact_manifest import (
     PROVENANCE_VERSION,
     ArtifactManifest,
@@ -21,10 +22,12 @@ def _written(row: dict[str, Any]) -> dict[str, Any]:
     return ArtifactManifest(entries=[entry]).to_json_data()[0]
 
 
-def convention_row(status: str = "ok") -> dict[str, Any]:
-    """The convention artifacts dir's row, which Harbor's collection writes first in
-    every manifest (`with_convention_entry`), at the destination Harbor derives."""
-    source = EnvironmentPaths().artifacts_dir.as_posix()
+def convention_row(
+    status: str = "ok", task_os: TaskOS = TaskOS.LINUX
+) -> dict[str, Any]:
+    """*task_os*'s convention artifacts dir row, which Harbor's collection writes first
+    in every manifest (`with_convention_entry`), at the destination Harbor derives."""
+    source = EnvironmentPaths.for_os(task_os).artifacts_dir.as_posix()
     declared = with_convention_entry([], convention_source=source)[0]
     destination = artifact_host_path(Path("artifacts"), declared).as_posix()
     return _written(

@@ -240,8 +240,10 @@ def artifact_manifests[P: TaskPath](trial_dir: P) -> dict[str, P]:
     return found
 
 
-# Harbor's regrade declares the task OS's convention artifacts dir for every task and
-# refuses a record with no row for it; the OS is not read here, so either dir counts.
+# Harbor's regrade refuses a record with no row for the task OS's convention dir.
+# Review finding shown invalid: the trial dir records no OS, so either dir counts.
+# Harbor writes the row at the task OS's dir, and a record with only the other OS's
+# row still fails at regrade as `batch_grader_incomplete`.
 _CONVENTION_ROWS = frozenset(
     (MAIN_SERVICE_NAME, EnvironmentPaths.for_os(task_os).artifacts_dir.as_posix())
     for task_os in TaskOS
