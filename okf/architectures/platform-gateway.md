@@ -854,8 +854,10 @@ and private Ticket 177.
 
 The user-funded implementation is code- and migration-tested but is not production
 acceptance evidence. Public enablement remains blocked on GW-05's LiteLLM database
-backup/PITR and encryption-key restore rehearsal; the existing operator-funded
-canary does not satisfy that user-key custody gate.
+recovery gate. Its backup/PITR and encryption-key restore rehearsal ran on 2026-12-03
+([clone drill](../runbooks/cloud-sql-clone-drill.md)), but the rest of the
+[recovery rehearsal requirements](../runbooks/platform-gateway-cloud-run.md#recovery-rehearsal-requirements)
+are open. The existing operator-funded canary does not satisfy that user-key custody gate.
 
 The first direct scheduled-job execution completed in 40.45 seconds. A second
 execution triggered through Cloud Scheduler OAuth completed in 32.56 seconds,

@@ -413,7 +413,9 @@ handful of instances.
 - Tear down: the checked-in configuration enables Terraform and Cloud SQL API
   deletion protection. An intentional teardown needs a reviewed change disabling
   both protections first. Backups and point-in-time recovery are on since gateway
-  keys (2026-11-08); no restore has been rehearsed.
+  keys (2026-11-08). On 2026-12-03 a point-in-time clone restored the database in
+  32 min 12 s, and every stored credential and model value decrypted with the
+  live master key ([clone drill](cloud-sql-clone-drill.md)).
 - A `ge-sk-cred-*` row is the gateway's copy of a saved key. A call that finds it
   missing, or overwritten with `ge-revoked`, asks the API to copy the key in again
   (`POST /internal/gateway/saved-keys`) and is refused when the owner has none live
@@ -441,11 +443,11 @@ make the gateway HTTP service private. The provider documents the controls in
 
 | Surface | Checked-in configuration | Evidence still required before production |
 | --- | --- | --- |
-| GE database | Separate instance; backups and PITR enabled; seven retained backups and seven days of transaction logs; dual deletion protection; connector enforcement; runtime and migrator IAM accounts | Live backup success, effective database grants, impersonation policy and isolated restore rehearsal |
-| LiteLLM database | Connector mount and client IAM; enforced connector, encrypted-only transport and dual deletion protection (`main.tf` sets all four); backups and PITR enabled since 2026-11-08 (#1650), retention left at the provider default | Live backup success, approved retention and cost, live connector verification, separate recovery exercise |
+| GE database | Separate instance; backups and PITR enabled; seven retained backups and seven days of transaction logs; dual deletion protection; connector enforcement; runtime and migrator IAM accounts | Effective database grants and impersonation policy. Backups read SUCCESSFUL and an isolated restore was rehearsed on 2026-12-03 ([clone drill](cloud-sql-clone-drill.md)) |
+| LiteLLM database | Connector mount and client IAM; enforced connector, encrypted-only transport and dual deletion protection (`main.tf` sets all four); backups and PITR enabled since 2026-11-08 (#1650), retention left at the provider default | Approved retention and cost, live connector verification. Backups read SUCCESSFUL and a separate recovery exercise ran on 2026-12-03 ([clone drill](cloud-sql-clone-drill.md)) |
 | Gateway HTTP administration | LiteLLM origin has named IAM invokers; a secretless public facade allowlists runtime inference routes | Protected plan, live negative management tests, direct-origin bypass denial, and a budgeted inference canary |
 | Gateway database role | One password-based `litellm` database user; startup image owns migration behavior | Inspect pinned image's runtime/migration requirements, then split and verify actual SQL privileges without breaking startup |
-| Encryption and secret recovery | Master key, database URL, platform upstream key and config are in Secret Manager; secret versions also occur in Terraform state | Determine actual stored-record encryption and required key/salt versions, designate operator access, prove decryption after isolated restore |
+| Encryption and secret recovery | Master key, database URL, platform upstream key and config are in Secret Manager; secret versions also occur in Terraform state | Designate operator access. On 2026-12-03 every credential and model value in an isolated restore decrypted under master key version 1 (the only version; no salt key is set) ([clone drill](cloud-sql-clone-drill.md)) |
 
 Do not rotate or introduce `LITELLM_SALT_KEY` as a configuration cleanup. First
 inventory the pinned LiteLLM version's encryption behavior and deployed key sources
@@ -483,8 +485,8 @@ properties.
 
 1. Agree retention, recovery objectives, incident owner and backup costs separately
    for GE and LiteLLM. GE's existing retention is a configuration fact, not an agreed
-   product RPO/RTO. LiteLLM has backups and point-in-time recovery configured, but no
-   exercised restore and no agreed RPO/RTO.
+   product RPO/RTO. LiteLLM has backups and point-in-time recovery configured and one
+   exercised restore (2026-12-03), but no agreed RPO/RTO.
 2. Inventory recoverable secret version identifiers and encryption dependencies
    outside database backups. Restrict Terraform state and backup access; a database
    backup alone does not restore keys, secret versions or authorization state.
@@ -498,3 +500,11 @@ properties.
 5. Record the restore point, software version, secret version identifiers, negative
    authorization results and operator sign-off. Until then, restored data remains
    isolated and PR11's restore acceptance is unverified.
+
+The 2026-12-03 [clone drill](cloud-sql-clone-drill.md) did item 3 for both databases,
+except that it checked real records (printing counts only) instead of synthetic
+fixtures. Each database went into a same-project clone that nothing routes to. The
+live instances and the one master key version stayed untouched, and the drill measured
+restore time and data loss. For item 5 it recorded the restore points, LiteLLM 1.109.0
+and master key version 1. Items 1, 2 and 4, the negative authorization results and the
+operator sign-off are still open, so PR11's restore acceptance remains unverified.
