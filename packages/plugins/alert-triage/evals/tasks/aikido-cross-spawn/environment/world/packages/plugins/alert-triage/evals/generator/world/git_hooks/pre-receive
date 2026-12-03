@@ -17,16 +17,35 @@ def git(*args: bytes | str, check: bool = True) -> subprocess.CompletedProcess[b
     return subprocess.run(["git", *args], check=check, capture_output=True, env=env)
 
 
+#: Each commit's `.github/workflows` entries as `entry` read them, so a push asking about many paths or many keepers
+#: reads each commit's folder once; the hook is one process per push, and nothing changes an object under it.
+TREES: dict[bytes, dict[bytes, bytes]] = {}
+#: The commit each revision expression names, so `abc^1` and the parent's own hash share one listing.
+HEADS: dict[bytes, bytes] = {}
+
+
 def entry(commit: bytes, path: bytes) -> bytes:
     """Kind and object id of what `commit` holds at `path`, empty for none; the executable bit is dropped, since
     GitHub's rule is path and contents, but a symlink, a gitlink or a folder there is another kind."""
-    # Review (Codex, 2026-12-02), not changed: `ls-tree` reads a pathspec literally — git 2.47.3 in the world's image
-    # lists only `w/[ab].yml` for that pattern and refuses `:(glob)` — and the magic says so to a later reader.
-    fields = git("ls-tree", "-z", commit, "--", b":(literal)" + path, check=False).stdout.split(b"\t")[0].split()
-    if len(fields) != 3:
-        return b""
-    mode, _, sha = fields
-    return (b"file" if mode in (b"100644", b"100755") else mode) + b" " + sha
+    # Review (Codex, 2026-12-02), not changed: a name is looked up by its exact bytes in the folder's listing, so a
+    # glob character in it matches nothing but itself; `-t` lists a folder at a workflow path, which a push can put there.
+    if commit not in HEADS:
+        HEADS[commit] = git("rev-parse", "-q", "--verify", commit + b"^{commit}", check=False).stdout.strip()
+    resolved = HEADS[commit]  # a commit the repository does not hold (a root's parent) has no entries; an
+    if resolved not in TREES:  # unreadable one raises in `entries` and refuses the push
+        TREES[resolved] = entries(resolved) if resolved else {}
+    return TREES[resolved].get(path, b"")
+
+
+def entries(commit: bytes) -> dict[bytes, bytes]:
+    """Every workflow path `commit` holds, with the kind and object id `entry` compares; unreadable refuses the push."""
+    read: dict[bytes, bytes] = {}
+    for row in git("ls-tree", "-r", "-t", "-z", commit, "--", WORKFLOWS).stdout.split(b"\0"):
+        fields, _, name = row.partition(b"\t")
+        mode, _, sha = fields.split(b" ") if fields else (b"", b"", b"")
+        if name.startswith(WORKFLOWS + b"/") and mode:
+            read[name] = (b"file" if mode in (b"100644", b"100755") else mode) + b" " + sha
+    return read
 
 
 def changed(commit: bytes) -> list[bytes]:
@@ -106,7 +125,9 @@ def main() -> int:
         updates = [line.split() for line in sys.stdin.buffer]
         before = holders()  # the branches as the server shows them, before any line of this push applies
         after = kept(before, updates)
-        ground = [before[ref] for ref in after]  # only a kept branch's commits are known ground
+        # Review (Gitar, 2026-12-02), not changed: `ground` is every kept branch's tip as the server has it before the
+        # push, so the commits a created ref names are read from the branches that already showed them.
+        ground = [before[ref] for ref in after]
         for old, new, ref in updates:
             if not new.strip(b"0") or not commit(new):
                 continue  # all zeroes is git's word for a deleted ref; like a tag on a file, it brings no commit

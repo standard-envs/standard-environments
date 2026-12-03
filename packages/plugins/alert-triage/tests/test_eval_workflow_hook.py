@@ -6,7 +6,9 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
+from types import ModuleType
 
+import pytest
 from at_support import world_module
 
 
@@ -85,8 +87,6 @@ def test_a_rewind_that_changes_a_workflow_file_is_refused(tmp_path: Path) -> Non
 def _mode_only(tmp_path: Path, *, branch: bool) -> tuple[Path, str, str]:
     """A repository whose workflow file keeps its bytes under another mode: `main` moved past that version, and
     `bot/x`'s commit, made from it, changes only the mode; the mode commit and the version it came from."""
-    repo = tmp_path / "repo"
-    git(tmp_path, "init", "-q", "-b", "main", str(repo))
     stream = (
         "commit refs/heads/main\nmark :1\ncommitter D <d@example.com> 1 +0000\n"
         + _data("first\n")
@@ -101,15 +101,7 @@ def _mode_only(tmp_path: Path, *, branch: bool) -> tuple[Path, str, str]:
         + "from :1\nM 100755 inline .github/workflows/ci.yml\n"
         + _data("on: push\n")
     )
-    made = subprocess.run(
-        ["git", "fast-import", "--quiet"],
-        cwd=repo,
-        input=stream,
-        capture_output=True,
-        text=True,
-        env={"PATH": os.environ["PATH"]},
-    )
-    assert made.returncode == 0, made.stderr
+    repo = _fast_import(tmp_path, stream, branch="bot/x")
     mode, base = git(repo, "rev-parse", "refs/heads/bot/x", "refs/heads/main~1").stdout.split()
     if not branch:  # a commit no branch holds yet, as a new branch's push brings it
         git(repo, "update-ref", "-d", "refs/heads/bot/x")
@@ -135,8 +127,9 @@ def test_a_rewind_that_only_changes_a_workflow_files_mode_is_let_through(tmp_pat
 
 
 def _fast_import(tmp_path: Path, stream: str, branch: str = "main") -> Path:
-    """A repository laid by one `fast-import` stream, its first branch `branch`."""
+    """A repository whose `git init` names `branch`, laid by one `fast-import` stream."""
     repo = tmp_path / "repo"
+    tmp_path.mkdir(parents=True, exist_ok=True)
     git(tmp_path, "init", "-q", "-b", branch, str(repo))
     made = subprocess.run(
         ["git", "fast-import", "--quiet"],
@@ -343,6 +336,103 @@ def test_a_push_that_creates_a_branch_and_deletes_the_only_holder_is_refused(tmp
 
     assert done.returncode != 0, done.stderr  # the only branch showing those bytes is deleted by this push
     assert "workflow `.github/workflows/ci.yml`" in done.stderr
+
+
+def test_a_push_that_moves_the_holder_away_and_creates_a_branch_at_its_tip_is_let_through(tmp_path: Path) -> None:
+    """`dest` brings no commit the server did not show before the push, and `source` moves onto bytes `holder` holds."""
+    stream = (
+        "commit refs/heads/source\nmark :1\ncommitter D <d@example.com> 1 +0000\n"
+        + _data("base\n")
+        + "M 100644 inline .github/workflows/ci.yml\n"
+        + _data("on: push\n")
+        + "commit refs/heads/holder\ncommitter D <d@example.com> 2 +0000\n"
+        + _data("held\n")
+        + "M 100644 inline .github/workflows/ci.yml\n"
+        + _data("on: pull_request_target\n")
+    )
+    repo = _fast_import(tmp_path, stream, branch="source")
+    tip, moved = git(repo, "rev-parse", "refs/heads/source", "refs/heads/holder").stdout.split()
+
+    done = _hook(repo, f"{'0' * 40} {tip} refs/heads/dest\n{tip} {moved} refs/heads/source")
+
+    assert done.returncode == 0, done.stderr  # `holder` is a root of its own, so only `source`'s old tip shows `tip`
+
+
+def test_a_nested_workflow_file_is_read_by_the_folder_listing(tmp_path: Path) -> None:
+    """The listing is recursive, so a workflow file under a folder is a workflow file like any other."""
+    stream = (
+        "commit refs/heads/bot/x\nmark :1\ncommitter D <d@example.com> 1 +0000\n"
+        + _data("base\n")
+        + "M 100644 inline .github/workflows/nightly/ci.yml\n"
+        + _data("on: push\n")
+        + "commit refs/heads/bot/x\ncommitter D <d@example.com> 2 +0000\n"
+        + _data("later\n")
+        + "from :1\nM 100644 inline .github/workflows/nightly/ci.yml\n"
+        + _data("on: pull_request_target\n")
+    )
+    repo = _fast_import(tmp_path, stream, branch="bot/x")
+    old, new = git(repo, "rev-parse", "refs/heads/bot/x~1", "refs/heads/bot/x").stdout.split()
+
+    done = _hook(repo, f"{old} {new} refs/heads/bot/x")
+
+    assert done.returncode != 0, done.stderr
+    assert "workflow `.github/workflows/nightly/ci.yml`" in done.stderr
+
+
+def test_a_revision_and_its_commit_share_one_listing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`abc^1` and the parent's own hash are one commit, so its workflow folder is listed once, not twice."""
+    stream = (
+        "commit refs/heads/main\nmark :1\ncommitter D <d@example.com> 1 +0000\n"
+        + _data("base\n")
+        + "M 100644 inline .github/workflows/ci.yml\n"
+        + _data("on: push\n")
+        + "commit refs/heads/main\ncommitter D <d@example.com> 2 +0000\n"
+        + _data("later\n")
+        + "from :1\nM 100644 inline .github/workflows/ci.yml\n"
+        + _data("on: pull_request_target\n")
+    )
+    repo = _fast_import(tmp_path, stream)
+    parent, tip = git(repo, "rev-parse", "refs/heads/main~1", "refs/heads/main").stdout.split()
+    hook = _hook_module()
+    monkeypatch.chdir(repo)
+    listed: list[bytes] = []
+    real = hook.entries
+    monkeypatch.setattr(hook, "entries", lambda commit: listed.append(commit) or real(commit))
+    path = b".github/workflows/ci.yml"
+
+    by_parent = hook.entry(parent.encode(), path)
+    by_expression = hook.entry(tip.encode() + b"^1", path)
+
+    assert by_expression == by_parent
+    assert listed == [parent.encode()], listed  # one listing, for the resolved commit itself
+
+
+def test_entries_raises_on_a_tree_the_hook_cannot_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`entries` reads a missing tree as an error, never as a folder with no workflow files in it."""
+    stream = (
+        "commit refs/heads/tmp\nmark :1\ncommitter D <d@example.com> 1 +0000\n"
+        + _data("base\n")
+        + "M 100644 inline .github/workflows/ci.yml\n"
+        + _data("on: push\n")
+    )
+    repo = _fast_import(tmp_path, stream, branch="tmp")
+    tip = git(repo, "rev-parse", "refs/heads/tmp").stdout.strip()
+    tree = git(repo, "rev-parse", tip + "^{tree}").stdout.strip()
+    (repo / ".git" / "objects" / tree[:2] / tree[2:]).chmod(0o644)
+    (repo / ".git" / "objects" / tree[:2] / tree[2:]).unlink()
+    hook = _hook_module()
+    monkeypatch.chdir(repo)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        hook.entries(tip)
+
+
+def _hook_module() -> ModuleType:
+    """The hook program, imported so a test can call one function of it; its `git` runs in the process folder."""
+    path = world_module("fake_github_git").HOOKS / "pre-receive"
+    module = ModuleType("pre_receive")
+    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), module.__dict__)
+    return module
 
 
 def test_a_rewind_to_workflow_contents_another_branch_holds_is_let_through(tmp_path: Path) -> None:
