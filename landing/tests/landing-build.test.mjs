@@ -886,6 +886,8 @@ test("every built page renders one identical footer of plain links", () => {
   for (const anchor of anchors) assert.ok(!anchor.classList.contains("button"), `${anchor.textContent} is styled as a button`);
   // Review finding shown invalid: an exact href set would fail each time a page adds its row to SiteFooter.astro's registry,
   // which that registry invites, and STA-347 asks only that Harbor stay out of the footer.
+  // Review finding shown invalid: a failure already prints this one-line footer as `actual`, so quoting the match adds
+  // nothing, and the first page stands for all because `odd` above fails on any footer that differs from it.
   assert.doesNotMatch(footers[0].html, /harbor/i, "the footer names or links to Harbor");
 });
 
@@ -930,7 +932,11 @@ test("no built style gives a footer link the button styling", () => {
   assert.ok(sheets.some(/** Finds the site's button rule. */ ({ selectors }) => selectors.includes(".button")), "the built styles have no button rule");
   // A theme is a root `data-theme` value the built styles name, which the theme script sets after load.
   const themes = [null, ...new Set([...css.matchAll(/\[data-theme="?([\w-]+)"?\]/g)].map(/** Reads one theme's name. */ ([, theme]) => theme))];
-  const buttonBox = /var\(--button|\b(background(-color)?|padding|border(-[\w-]+)?)\s*:/;
+  // A box is any `--button` value, or a background, padding or border property set to more than a 0, none or transparent
+  // reset; custom properties, border-collapse and border-spacing draw none.
+  // Review finding shown invalid: this pattern has no test of its own, since planting in landing.css a rule it must flag
+  // and one it must pass is its red-then-green proof, recorded in this PR's OKF attestation.
+  const buttonBox = /var\(--button|(^|[;\s])(background|padding|border(?!-(collapse|spacing)\b))(-[\w-]+)?\s*:(?!\s*(0|none|transparent)\s*(;|$))/;
   // `a { color: inherit }` hands a link its ancestors' color, so a rule giving any of them a button color counts too.
   const buttonColor = /(^|[;\s])color\s*:[^;]*var\(--button/;
   // Keyframe stops and the pseudo-elements left after `inSomeState` (::selection, ::backdrop) draw no link box and are skipped.
