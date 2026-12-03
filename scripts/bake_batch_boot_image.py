@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -24,13 +25,14 @@ SOURCE_IMAGE_PROJECT = "batch-custom-image"
 DEFAULT_REGISTRY_HOST = "us-east1-docker.pkg.dev"
 DEFAULT_DISK_GB = 50
 RECIPE_SCHEMA = 1
-# GCE compute#image.description vendor limit (2048 chars):
+# GCE compute#image.description vendor field limit (not an app cap):
 # https://cloud.google.com/compute/docs/reference/rest/v1/images
 MAX_DESCRIPTION_CHARS = 2048
-_HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]+)?$")
+# Restrict docker login / pulls to GCP Artifact Registry Docker hosts (CWE-200).
+_HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?-docker\.pkg\.dev$")
 _REF_RE = re.compile(
-    r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?::[0-9]+)?"
-    r"(?:/[A-Za-z0-9._-]+)*(?::[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$"
+    r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?-docker\.pkg\.dev"
+    r"(?:/[A-Za-z0-9._-]+)+(?::[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$"
 )
 SYSBOX_VERSION = "0.7.1"
 FUSE3_VERSION = "3.14.0-4"  # Debian 12 ships FUSE 2; sysbox-fs needs fusermount3
@@ -123,21 +125,41 @@ def run(args: list[str], **kw: Any) -> subprocess.CompletedProcess:
     return subprocess.run(args, check=True, text=True, capture_output=True, **kw)
 
 
+@dataclass(frozen=True, slots=True)
+class BakeRecipe:
+    """Validated bake inputs stored on or replayed from a GCE image description."""
+
+    registry_host: str
+    disk_gb: int
+    sysbox: bool
+    kernel_6_12: bool
+    refs: tuple[str, ...]
+
+
 def _validate_host(host: object) -> str:
-    """Ensure registry host is a valid hostname[:port] without shell characters."""
+    """Ensure registry host is an Artifact Registry Docker host (*-docker.pkg.dev)."""
     if not isinstance(host, str) or not _HOST_RE.fullmatch(host):
-        raise ValueError(f"invalid registry host: {host!r}")
+        raise ValueError(f"invalid Artifact Registry host: {host!r}")
     return host
 
 
-def _validate_refs(refs: Sequence[str], *, kernel_6_12: bool) -> list[str]:
-    """Ensure refs are non-empty (unless --kernel-6-12) and strict sha256 refs."""
+def _validate_refs(
+    refs: Sequence[str], *, host: str, kernel_6_12: bool
+) -> tuple[str, ...]:
+    """Ensure refs are non-empty (unless --kernel-6-12), pinned, and match *host*."""
     if not refs and not kernel_6_12:
         raise ValueError("refs required unless --kernel-6-12 is set")
-    bad = [r for r in refs if not isinstance(r, str) or not _REF_RE.fullmatch(r)]
+    prefix = f"{host}/"
+    bad = [
+        r
+        for r in refs
+        if not isinstance(r, str)
+        or not _REF_RE.fullmatch(r)
+        or not r.startswith(prefix)
+    ]
     if bad:
-        raise ValueError(f"refs must be strict digest-pinned registry refs: {bad}")
-    return list(refs)
+        raise ValueError(f"refs must be digest-pinned refs under {host!r}: {bad}")
+    return tuple(refs)
 
 
 def encode_recipe(
@@ -167,7 +189,7 @@ def encode_recipe(
     return payload
 
 
-def parse_recipe(description: str) -> dict[str, Any]:
+def parse_recipe(description: str) -> BakeRecipe:
     """Parse and validate a recorded bake recipe from an image description."""
     if not description.strip():
         raise ValueError("image has no recorded bake recipe in description")
@@ -175,7 +197,10 @@ def parse_recipe(description: str) -> dict[str, Any]:
         data = json.loads(description)
     except json.JSONDecodeError as exc:
         raise ValueError("image description is not valid recipe JSON") from exc
-    if not isinstance(data, dict) or data.get("schema") != RECIPE_SCHEMA:
+    if not isinstance(data, dict):
+        raise ValueError(f"unsupported bake recipe schema: {data!r}")
+    schema = data.get("schema")
+    if isinstance(schema, bool) or schema != RECIPE_SCHEMA:
         raise ValueError(f"unsupported bake recipe schema: {data!r}")
     host = _validate_host(data.get("registry_host"))
     disk_gb = data.get("disk_gb")
@@ -188,14 +213,14 @@ def parse_recipe(description: str) -> dict[str, Any]:
         raise ValueError("recipe sysbox and kernel_6_12 must be booleans")
     if not isinstance(raw_refs, list):
         raise ValueError("recipe refs must be a list")
-    refs = _validate_refs(raw_refs, kernel_6_12=kernel_6_12)
-    return {
-        "registry_host": host,
-        "disk_gb": disk_gb,
-        "sysbox": sysbox,
-        "kernel_6_12": kernel_6_12,
-        "refs": refs,
-    }
+    refs = _validate_refs(raw_refs, host=host, kernel_6_12=kernel_6_12)
+    return BakeRecipe(
+        registry_host=host,
+        disk_gb=disk_gb,
+        sysbox=sysbox,
+        kernel_6_12=kernel_6_12,
+        refs=refs,
+    )
 
 
 def _describe_family(project: str, family: str) -> dict[str, Any]:
@@ -224,9 +249,7 @@ def _describe_family(project: str, family: str) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def _resolve_recipe(
-    p: argparse.ArgumentParser, a: argparse.Namespace
-) -> tuple[str, int, bool, bool, list[str]]:
+def _resolve_recipe(p: argparse.ArgumentParser, a: argparse.Namespace) -> BakeRecipe:
     """Resolve bake inputs either from CLI flags or from --rebake's stored recipe."""
     if a.rebake:
         conflicts = [
@@ -244,16 +267,9 @@ def _resolve_recipe(
             sys.exit(f"--rebake cannot be combined with {', '.join(conflicts)}")
         prior = _describe_family(a.project, a.family)
         try:
-            recipe = parse_recipe(str(prior.get("description") or ""))
+            return parse_recipe(str(prior.get("description") or ""))
         except ValueError as exc:
             sys.exit(f"cannot rebake family {a.family!r}: {exc}")
-        return (
-            recipe["registry_host"],
-            recipe["disk_gb"],
-            recipe["sysbox"],
-            recipe["kernel_6_12"],
-            recipe["refs"],
-        )
     if not a.refs and not a.kernel_6_12:
         p.error("refs required unless --kernel-6-12 is set")
     disk_gb = DEFAULT_DISK_GB if a.disk_gb is None else a.disk_gb
@@ -261,10 +277,16 @@ def _resolve_recipe(
         sys.exit("--disk-gb must be a positive integer")
     try:
         host = _validate_host(a.registry_host or DEFAULT_REGISTRY_HOST)
-        refs = _validate_refs(a.refs, kernel_6_12=a.kernel_6_12)
+        refs = _validate_refs(a.refs, host=host, kernel_6_12=a.kernel_6_12)
     except ValueError as exc:
         sys.exit(str(exc))
-    return host, disk_gb, a.sysbox, a.kernel_6_12, refs
+    return BakeRecipe(
+        registry_host=host,
+        disk_gb=disk_gb,
+        sysbox=a.sysbox,
+        kernel_6_12=a.kernel_6_12,
+        refs=refs,
+    )
 
 
 def main() -> int:
@@ -305,7 +327,12 @@ def main() -> int:
     )
     p.add_argument("refs", nargs="*", help="registry refs, digest-pinned")
     a = p.parse_args()
-    host, disk_gb, sysbox, kernel_6_12, refs = _resolve_recipe(p, a)
+    recipe = _resolve_recipe(p, a)
+    host = recipe.registry_host
+    disk_gb = recipe.disk_gb
+    sysbox = recipe.sysbox
+    kernel_6_12 = recipe.kernel_6_12
+    refs = recipe.refs
 
     source_name = _describe_family(SOURCE_IMAGE_PROJECT, SOURCE_IMAGE_FAMILY).get(
         "name"
@@ -326,7 +353,8 @@ def main() -> int:
     if description is None:
         print(
             f"warning: bake recipe exceeds {MAX_DESCRIPTION_CHARS} chars; "
-            "baking without --description (--rebake will require explicit refs)",
+            "baking without --description (--rebake unavailable; run a regular "
+            "bake with full refs)",
             file=sys.stderr,
         )
 

@@ -474,6 +474,36 @@ def test_bake_records_recipe_in_image_description_and_rebake_reuses_it(monkeypat
         ),
         json.dumps(
             {
+                "schema": True,
+                "registry_host": "us-east1-docker.pkg.dev",
+                "disk_gb": 50,
+                "sysbox": False,
+                "kernel_6_12": False,
+                "refs": [REF],
+            }
+        ),
+        json.dumps(
+            {
+                "schema": 1,
+                "registry_host": "evil.example.com",
+                "disk_gb": 50,
+                "sysbox": False,
+                "kernel_6_12": False,
+                "refs": ["evil.example.com/p/r/env@sha256:" + "a" * 64],
+            }
+        ),
+        json.dumps(
+            {
+                "schema": 1,
+                "registry_host": "us-east1-docker.pkg.dev",
+                "disk_gb": 50,
+                "sysbox": False,
+                "kernel_6_12": False,
+                "refs": ["europe-west1-docker.pkg.dev/p/r/env@sha256:" + "a" * 64],
+            }
+        ),
+        json.dumps(
+            {
                 "schema": 1,
                 "registry_host": "us-east1-docker.pkg.dev",
                 "disk_gb": 50,
@@ -538,6 +568,9 @@ def test_bake_records_recipe_in_image_description_and_rebake_reuses_it(monkeypat
         "bad-json",
         "wrong-schema",
         "missing-schema",
+        "bool-schema",
+        "non-ar-host",
+        "mismatched-ref-host",
         "unpinned-ref",
         "shell-injection-ref",
         "shell-injection-host",
@@ -631,12 +664,34 @@ def test_rebake_refuses_conflicting_recipe_options(monkeypatch, extra):
 
 
 def test_bake_rejects_shell_metacharacters_in_cli_refs_and_host(monkeypatch):
-    """CLI rejects malformed hosts and refs before any gcloud call."""
+    """CLI rejects invalid/non-AR hosts and refs before any gcloud call."""
     module = _load(monkeypatch)
-    for bad_args in (
-        ["--registry-host", "bad;host", REF],
-        ["us-east1-docker.pkg.dev/p/r/env@sha256:short"],
-        ["us-east1-docker.pkg.dev/p/r/env@sha256:" + "a" * 64 + " ;id"],
+    called: list[list[str]] = []
+
+    def fail_if_called(args, **_kwargs):
+        """Fail immediately if invalid inputs ever reach gcloud."""
+        called.append(args)
+        raise AssertionError("gcloud must not run on invalid CLI inputs")
+
+    monkeypatch.setattr(module, "run", fail_if_called)
+    for bad_args, match in (
+        (["--registry-host", "bad;host", REF], "invalid Artifact Registry host"),
+        (
+            ["--registry-host", "evil.example.com", REF],
+            "invalid Artifact Registry host",
+        ),
+        (
+            ["--registry-host", "registry..docker.pkg.dev", REF],
+            "invalid Artifact Registry host",
+        ),
+        (
+            ["us-east1-docker.pkg.dev/p/r/env@sha256:short"],
+            "refs must be digest-pinned refs under",
+        ),
+        (
+            ["us-east1-docker.pkg.dev/p/r/env@sha256:" + "a" * 64 + " ;id"],
+            "refs must be digest-pinned refs under",
+        ),
     ):
         monkeypatch.setattr(
             sys,
@@ -658,11 +713,13 @@ def test_bake_rejects_shell_metacharacters_in_cli_refs_and_host(monkeypatch):
         )
         with pytest.raises(SystemExit) as exc:
             module.main()
-        assert exc.value.code != 0
-    # Valid tagged digest refs and single-segment digest refs remain accepted.
+        assert match in str(exc.value.code)
+    assert called == []
+    # Valid tagged Artifact Registry digest refs remain accepted.
     tagged = "us-east1-docker.pkg.dev/p/r/env:v1@sha256:" + "b" * 64
-    bare = "ubuntu@sha256:" + "c" * 64
-    assert module._validate_refs([tagged, bare], kernel_6_12=False) == [tagged, bare]
+    assert module._validate_refs(
+        [tagged], host="us-east1-docker.pkg.dev", kernel_6_12=False
+    ) == (tagged,)
 
 
 def test_bake_warns_and_omits_description_when_recipe_exceeds_gce_cap(
@@ -714,7 +771,9 @@ def test_bake_warns_and_omits_description_when_recipe_exceeds_gce_cap(
         ],
     )
     assert module.main() == 0
-    assert "warning: bake recipe exceeds" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "warning: bake recipe exceeds" in err
+    assert "--rebake unavailable; run a regular bake with full refs" in err
     create_img = next(c for c in commands if "images" in c and "create" in c)
     assert not any(arg.startswith("--description=") for arg in create_img)
 
