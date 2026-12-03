@@ -154,6 +154,7 @@ async def _enqueue(scene: SimpleNamespace, **kwargs: Any) -> TrialAnalysis:
             "credential_id": None,
             "submitted_by": USER,
             "environment": "gcpbatch",
+            "meter": object(),
             **kwargs,
         },
     )
@@ -462,15 +463,6 @@ async def test_a_meter_checks_the_estimate_and_a_refusal_queues_nothing(
         meter, user_id=USER, estimated_usd=ESTIMATE
     )
     assert scene.events == []
-
-
-async def test_without_a_meter_no_ceiling_is_checked(monkeypatch) -> None:
-    """A launch with no meter is queued without a spend check."""
-    admission = _admission(monkeypatch)
-
-    await _enqueue(_scene())
-
-    admission.ceiling.assert_not_called()
 
 
 def _gateway_scene(**route_fields: Any) -> SimpleNamespace:
