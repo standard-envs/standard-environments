@@ -167,8 +167,9 @@ async def _enqueue(scene: SimpleNamespace, **kwargs: Any) -> TrialAnalysis:
             "credential_id": None,
             "submitted_by": USER,
             "environment": "gcpbatch",
-            # Review finding shown invalid: `enforce_ceiling` has one call, before the
-            # route branch, so every route reaches it and the meter test pins it.
+            # Review findings shown invalid: `enforce_ceiling` has one call, before the
+            # route branch, so every route reaches it and the meter test pins it; a test
+            # that reaches it without `_admission` fails loudly on this bare meter.
             "meter": object(),
             **kwargs,
         },
