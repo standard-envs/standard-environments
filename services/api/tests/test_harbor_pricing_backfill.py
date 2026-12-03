@@ -234,6 +234,32 @@ async def test_summary_repairs_spend_the_limit_before_pricing(
     assert uncosted.cost_usd is None
 
 
+async def test_dry_run_leaves_stale_summary_unchanged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Preview counts stale positive-cost summaries without stamping them."""
+    stale = _trial(UUID("2c0c0c0c-1111-4222-8333-444444444444"), MODEL, cost=1.25)
+    summary = stale.harbor_payload[RETAINED_METRICS_KEY]
+    summary["known_cost_usd"] = None
+    summary["cost_usd_covered_trajectories"] = 0
+    before = dict(summary)
+    session = _session([], [stale])
+    monkeypatch.setattr(backfill, "patch_payload", _persist_payload)
+
+    report = await backfill.backfill_harbor_pricing(
+        session,
+        agent_name="antigravity-cli",
+        price_map=PUBLISHED_RATES,
+        dry_run=True,
+    )
+
+    assert report.summaries_repaired == 1
+    assert report.scanned == report.would_update == report.updated == 0
+    assert stale.harbor_payload[RETAINED_METRICS_KEY] == before
+    session.get.assert_not_awaited()
+    session.add.assert_not_called()
+
+
 async def test_published_rates_stamp_trial_summary_and_attribution(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -305,30 +305,33 @@ async def test_a_failed_pass_backs_off_doubling_then_waits_for_the_next_deadline
     assert caplog.messages.count("campaign expiry pass failed") == 2
 
 
-async def test_failed_pass_backoff_stops_growing_at_30_seconds(
+async def test_failed_pass_backoff_respects_its_ceiling(
     monkeypatch: pytest.MonkeyPatch,
     waits: dict[str, list[Any]],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Repeated failed passes cap their requested backoff at thirty seconds."""
+    """Repeated failed passes respect the configured maximum retry delay."""
     wakes = WorkerWakes()
     wakes.resync()
     monkeypatch.setattr(campaign_expiry, "worker_wakes", wakes)
+    # Code rule 11 treats failure backoff as a wait. A synthetic ceiling exercises
+    # the clamp independently of the shared production delay.
+    monkeypatch.setattr(campaign_expiry, "LAST_BACKOFF_SECONDS", 3.0)
     stop = asyncio.Event()
 
-    async def stop_after_seventh_failure(stop: asyncio.Event, seconds: float) -> None:
-        """Record a backoff and stop after the seventh failure."""
+    async def stop_after_fourth_failure(stop: asyncio.Event, seconds: float) -> None:
+        """Record a backoff and stop after the fourth failure."""
         waits["rests"].append(seconds)
-        if len(waits["rests"]) == 7:
+        if len(waits["rests"]) == 4:
             stop.set()
 
-    monkeypatch.setattr(campaign_expiry, "rest", stop_after_seventh_failure)
-    factory = sessions(*(Down({}) for _ in range(7)))
+    monkeypatch.setattr(campaign_expiry, "rest", stop_after_fourth_failure)
+    factory = sessions(*(Down({}) for _ in range(4)))
 
     await asyncio.wait_for(campaign_expiry.campaign_expiries(factory, stop), 1)
 
-    assert waits == {"rests": [1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0], "delays": []}
-    assert caplog.messages.count("campaign expiry pass failed") == 7
+    assert waits == {"rests": [1.0, 2.0, 3.0, 3.0], "delays": []}
+    assert caplog.messages.count("campaign expiry pass failed") == 4
 
 
 async def test_failed_pass_backoff_resets_after_a_clean_pass(
