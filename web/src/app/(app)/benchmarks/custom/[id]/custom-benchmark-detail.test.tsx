@@ -1199,7 +1199,8 @@ it("keeps the back button in the masthead on the Task QA tab (STA-291)", async (
 
   renderDetail("qa");
 
-  const back = await screen.findByRole("link", { name: /benchmark \/ detail$/ });
+  const back = await screen.findByRole("link", { name: "my benchmark / detail" });
+  expect(back).toHaveAttribute("href", "/tasks");
   expect(back.closest(".workspace-header")).not.toBeNull();
   expect(back).toHaveClass("border", "bg-elev");
 });

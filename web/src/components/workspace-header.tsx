@@ -11,11 +11,11 @@ interface WorkspaceHeaderProps {
   actions?: ReactNode;
   meta?: ReactNode;
   sticky?: boolean;
-  /** The list this page opens from, linked as a button before the title. */
+  /** The page this one returns to, linked as a button before the title. */
   back?: { href: string; label: string };
 }
 
-/** A shared one-line masthead: the title with its meta beside it, any back link before them and the actions at the end. */
+/** A shared compact masthead that wraps on a narrow screen: the title with its meta, any back link before them, the actions at the end. */
 export function WorkspaceHeader({
   title,
   description,
