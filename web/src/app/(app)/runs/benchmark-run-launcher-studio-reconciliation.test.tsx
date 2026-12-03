@@ -3,88 +3,30 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { AgentRosterEntry, Credential } from "@/contracts";
+import type { AgentRosterEntry } from "@/contracts";
 import type { JudgeSourceCatalog } from "@/data/client";
-import type { CorpusTask } from "@/data/dataset-client";
 import * as datasetApi from "@/data/dataset-client";
 import * as api from "@/data/client";
 import { queryKeys } from "@/data/hooks";
 import { stubAgentRoster } from "@/data/roster.test-support";
-import { datasetSource, sourceKey, type RunGroup } from "@/data/run-groups-client";
+import { datasetSource, sourceKey } from "@/data/run-groups-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import * as personNamesApi from "@/data/person-names-client";
 import * as skillOverlaysApi from "@/data/skill-overlays-client";
 import { launchDraftSlot, readLaunchDraft, writeLaunchDraft } from "@/lib/launch-draft";
+import * as liveEvents from "@/lib/live-events";
 import * as zeroReads from "@/lib/zero-reads";
 
 import { BenchmarkRunLauncher } from "./benchmark-run-launcher";
+import {
+  judgeCredential,
+  LAUNCHER_TEST_DATASET_ID as DATASET_ID,
+  runGroup,
+  task,
+} from "./benchmark-run-launcher.test-support";
 
-const DATASET_ID = "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11";
 const CREDENTIAL_ID = "d13b3791-bba3-4ba8-a328-ad21f0696510";
 const JUDGE_CREDENTIAL_ID = "8b5d42ab-2692-4787-8f92-1bc591dff778";
-const EMPTY_GROUP_DETAIL = {
-  customBenchmarkId: null,
-  trialDataVisible: true,
-  totalTaskCount: 1,
-  comparisonFingerprint: null,
-  comparisonId: null,
-  attempts: {
-    completeCount: 0, scoredCount: 0, voidCount: 0, unscoredCount: 0, failedCount: 0,
-    noAnswerCount: 0, refusalCount: 0, totalCount: 1,
-  },
-  elapsedSeconds: null,
-  costUsd: null,
-  harborAggregates: [],
-  quotaPaced: null,
-  stockout: null,
-} as const;
-
-/** A minimal submitted run group for launcher tests that must not submit. */
-function runGroup(overrides: Partial<RunGroup> = {}): RunGroup {
-  return {
-    ...EMPTY_GROUP_DETAIL,
-    groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
-    datasetId: DATASET_ID,
-    datasetManifestDigest: `sha256:${"a".repeat(64)}`,
-    taskSetDigest: `sha256:${"b".repeat(64)}`,
-    selectedTaskCount: 1,
-    targetCount: 1,
-    nAttempts: 1,
-    plannedTrialCount: 1,
-    submittedBy: "dev-contributor",
-    createdAt: "2026-08-31T15:00:00Z",
-    environment: "docker",
-    targets: [{ harness: "aider", modelName: "openrouter/vendor/model", reasoningEffort: null, modelProvider: null, credentialSource: null, judge: null }],
-    children: [],
-    progress: {
-      queuedCount: 1, runningCount: 0, placingCount: 0, acquiringCapacityCount: 0, bootingCount: 0,
-      gradingCount: 0, agentPlacingCount: 0, agentAcquiringCapacityCount: 0, agentBootingCount: 0,
-      agentRunningCount: 0, graderPlacingCount: 0, graderAcquiringCapacityCount: 0, graderBootingCount: 0,
-      graderRunningCount: 0, terminalCount: 0, succeededCount: 0, failedCount: 0, cancelledCount: 0,
-    },
-    ...overrides,
-  };
-}
-
-/** One public benchmark task returned by the task-list boundary. */
-function task(index: number): CorpusTask {
-  return {
-    id: `${String(index).padStart(8, "0")}-ccea-4887-b7f7-d8e53cd0d2f3`,
-    org: "apex-agents",
-    name: `apex-${index}`,
-    title: `Task ${index}`,
-    domain: "finance",
-    category: null,
-    difficulty: "hard",
-    state: "accepted",
-    version: 1,
-    digest: `sha256:${String(index).repeat(64).slice(0, 64)}`,
-    tags: [],
-    appSlugs: [],
-    createdAt: "2026-08-21T12:00:00Z",
-    provenance: "benchmark_reference",
-  };
-}
 
 /** A native agent row whose credential-derived model comes from OpenRouter. */
 function rosterEntry(): AgentRosterEntry {
@@ -160,15 +102,6 @@ async function renderLauncher() {
   return { ...view, client };
 }
 
-/** A judge credential returned by the credential API mock. */
-function judgeCredential(id: string, label: string): Credential {
-  return {
-    id, provider: "openai", kind: "oauth_subscription", label, fingerprint: `sha256:${id}`,
-    hint: "auth.json", credentialSource: "byo_oauth", health: "valid", usable: true,
-    isDefault: false, createdAt: "2026-08-31T12:00:00Z", defaultMaxConcurrency: 2,
-  };
-}
-
 const judgeSources: readonly JudgeSourceCatalog[] = [];
 
 beforeEach(() => {
@@ -192,11 +125,23 @@ afterEach(() => {
 
 describe("BenchmarkRunLauncher Studio reconciliation", () => {
   it.each([
-    "renamed", "uncertified", "roster updates first", "run joins save", "target only", "detail rejected", "REST refetch pending",
+    "renamed", "uncertified", "roster updates first", "run joins save", "target only", "detail rejected", "REST refetch pending", "Zero alias before detail", "REST alias before terminal",
+    "Zero judge alias before detail", "REST judge alias before terminal",
   ] as const)("checks the Studio target and judge after Studio settings settle (%s)", async (scenario) => {
     const renamed = scenario !== "uncertified";
     const rosterFirst = scenario === "roster updates first";
-    const joinsSave = scenario === "run joins save";
+    const judgeOnly = scenario === "Zero judge alias before detail" || scenario === "REST judge alias before terminal";
+    const zeroPublication = scenario === "Zero alias before detail" || scenario === "Zero judge alias before detail";
+    const restPublication = scenario === "REST alias before terminal" || scenario === "REST judge alias before terminal";
+    let progressChanged: (() => void) | undefined;
+    if (restPublication) {
+      const readUntil = liveEvents.readUntil;
+      vi.spyOn(liveEvents, "readUntil").mockImplementation((live, options) => readUntil(live, {
+        ...options,
+        onReread: (read) => { options.onReread?.(read); progressChanged = read; },
+      }));
+    }
+    const joinsSave = scenario === "run joins save" || zeroPublication;
     const targetOnly = scenario === "target only";
     const detailRejected = scenario === "detail rejected";
     const restRefetchPending = scenario === "REST refetch pending";
@@ -218,7 +163,7 @@ describe("BenchmarkRunLauncher Studio reconciliation", () => {
       relay_port: null, has_upstream_key: false, anthropic_dialect: true, last_probe_at: null,
       models: [oldModel],
     };
-    vi.spyOn(zeroReads, "useZeroVaultEndpoints").mockReturnValue(restRefetchPending ? undefined : [{
+    const zero = vi.spyOn(zeroReads, "useZeroVaultEndpoints").mockReturnValue(restRefetchPending || restPublication ? undefined : [{
       endpointId, userId: "dev-contributor", createdAt: Date.parse(createdAt), revokedAt: null,
       status: "connected", lastSeenAt: null, display,
     }]);
@@ -242,7 +187,17 @@ describe("BenchmarkRunLauncher Studio reconciliation", () => {
     const oldEndpoint = api.endpointFromWire(api.endpointWireSchema.parse({
       ...display, endpoint_id: endpointId, created_at: createdAt, last_seen_at: null, revoked_at: null, status: "connected",
     }));
+    const currentModel = {...oldModel, gateway_alias: currentAlias, harbor_model_name: `openai/${currentAlias}`,
+      context_length: 128000, judge_certified: false,
+      load_options: {...oldModel.load_options, context_length: 128000, gguf_variant: "Q8_0"}};
+    const currentDisplay = {...display, models: [currentModel]};
+    const currentEndpoint = api.endpointFromWire(api.endpointWireSchema.parse({
+      ...currentDisplay, endpoint_id: endpointId, created_at: createdAt, last_seen_at: null, revoked_at: null, status: "connected",
+    }));
     if (restRefetchPending) vi.mocked(api.fetchEndpoints).mockResolvedValue([oldEndpoint]);
+    if (restPublication) vi.mocked(api.fetchEndpoints)
+      .mockResolvedValueOnce([oldEndpoint]).mockResolvedValueOnce([oldEndpoint]).mockResolvedValueOnce([oldEndpoint])
+      .mockResolvedValue([currentEndpoint]);
     const detail = vi.fn(/** Only the owner detail has the new alias while Zero still reports the old one. */ async () => {
       if (joinsSave) await detailRead.promise;
       if (detailRejected) return Response.json({detail: "Could not read the Studio endpoint."}, {status: 503});
@@ -271,37 +226,51 @@ describe("BenchmarkRunLauncher Studio reconciliation", () => {
         }}]});
       }
       vi.mocked(api.fetchJudgeCatalog).mockImplementation(/** Hold judge invalidation while the roster publishes the new alias. */ async () => {
-        if (rosterFirst || restRefetchPending) await judgeRefresh.promise;
+        if (rosterFirst || restRefetchPending || (restPublication && vi.mocked(api.fetchJudgeCatalog).mock.calls.length >= 4)) await judgeRefresh.promise;
         const aliases = joinsSave ? [previousAlias, currentAlias] : [detailRejected ? previousAlias : currentAlias];
         return [{...judgeCatalog, models: aliases.map((slug) => ({slug, efforts: []}))}];
       });
-      return status;
+      return restPublication ? {...status, state: "loading" as const} : status;
     });
     vi.spyOn(api, "studioLoadProgress").mockResolvedValue(status);
     vi.spyOn(api, "setEndpointModelSampling").mockResolvedValue(undefined);
     const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue(runGroup());
     const slot = launchDraftSlot("dev-contributor", sourceKey(datasetSource(DATASET_ID)), "tasks");
     writeLaunchDraft(slot, {
-      targets: [{harness: "grok-build", providerModelId: previousAlias}],
+      targets: [{harness: "grok-build", providerModelId: judgeOnly ? "openai/gpt-5-mini" : previousAlias}],
       rounds: 1, maxConcurrency: null, useActiveSkill: false,
       skillOverlay: {overlayId: "", compare: false}, automaticRetries: 1, runLane: "docker",
       judge: {backend: targetOnly ? "" : "self-hosted", model: targetOnly ? "" : previousAlias, effort: "", credentialId: ""},
     });
     try {
-      const { client } = await renderLauncher();
+      const { client, rerender } = await renderLauncher();
       const context = await screen.findByLabelText("Context length");
       if (!targetOnly) expect(screen.getByRole("combobox", {name: /^judge model/})).toHaveValue(previousAlias);
       expect(detail).not.toHaveBeenCalled();
-      expect(api.fetchEndpoints).toHaveBeenCalledTimes(restRefetchPending ? 1 : 0);
+      expect(api.fetchEndpoints).toHaveBeenCalledTimes(restRefetchPending || restPublication ? 1 : 0);
       fireEvent.change(context, {target: {value: "128000"}});
       if (renamed) fireEvent.change(screen.getByLabelText("GGUF variant"), {target: {value: "Q8_0"}});
       if (joinsSave) {
         await act(async () => { fireEvent.click(screen.getByRole("button", {name: "Save settings"})); });
         expect(detail).toHaveBeenCalledOnce();
+        if (zeroPublication) {
+          zero.mockReturnValue([{
+            endpointId, userId: "dev-contributor", createdAt: Date.parse(createdAt), revokedAt: null,
+            status: "connected", lastSeenAt: null, display: currentDisplay,
+          }]);
+          rerender(<BenchmarkRunLauncher source={datasetSource(DATASET_ID)} devUserId="dev-contributor" />);
+        }
       }
       const launch = screen.getByRole("button", {name: "Launch run group"});
       expect(launch).toBeEnabled();
       await act(async () => { fireEvent.click(launch); });
+      if (restPublication) {
+        expect(progressChanged).toBeDefined();
+        await act(async () => { progressChanged!(); });
+        await waitFor(() => expect(client.getQueryData<readonly typeof oldEndpoint[]>(queryKeys.endpoints("dev-contributor"))
+          ?.[0]?.models[0]?.gatewayAlias).toBe(currentAlias));
+        await act(async () => { judgeRefresh.resolve(); });
+      }
       if (joinsSave) {
         expect(submit).not.toHaveBeenCalled();
         await act(async () => { detailRead.resolve(); });
@@ -330,7 +299,7 @@ describe("BenchmarkRunLauncher Studio reconciliation", () => {
       }
       expect(submit).not.toHaveBeenCalled();
       const expectedAlias = detailRejected ? previousAlias : currentAlias;
-      expect(readLaunchDraft(slot)?.targets[0]?.providerModelId).toBe(expectedAlias);
+      expect(readLaunchDraft(slot)?.targets[0]?.providerModelId).toBe(judgeOnly ? "openai/gpt-5-mini" : expectedAlias);
       if (!targetOnly) expect(screen.getByRole("combobox", {name: /^judge model/})).toHaveValue(expectedAlias);
       if (detailRejected) {
         expect(screen.getByText(/Model settings were not applied/)).toBeVisible();
@@ -338,8 +307,8 @@ describe("BenchmarkRunLauncher Studio reconciliation", () => {
       } else {
         expect(screen.getByText(renamed ? /Model variant updated/ : /Servers.*Certify judge/)).toBeVisible();
       }
-      expect(detail).toHaveBeenCalledOnce();
-      expect(api.fetchEndpoints).toHaveBeenCalledTimes(restRefetchPending ? 4 : 0);
+      expect(detail).toHaveBeenCalledTimes(restPublication ? 0 : 1);
+      expect(api.fetchEndpoints).toHaveBeenCalledTimes(restRefetchPending || restPublication ? 4 : 0);
     } finally {
       judgeRefresh.resolve();
       detailRead.resolve();

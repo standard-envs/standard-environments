@@ -4393,7 +4393,7 @@ describe("Studio load form (studio-load layer 2)", () => {
     // One change's read fails, and its retries after 1, 2 and 4 s fail too.
     await act(async () => { emitChange([subject!]); await vi.advanceTimersByTimeAsync(7_000); });
     expect(onLoadStudioProgress).toHaveBeenCalledTimes(4);
-    expect(settled).toHaveBeenCalledWith("1a2b3c4d-0000-4000-8000-000000000001");
+    expect(settled).toHaveBeenCalledWith("1a2b3c4d-0000-4000-8000-000000000001", expect.objectContaining({gatewayAlias: ALIAS}));
   });
 
   it("shows a Studio verification failure after terminal progress and stops following", async () => {
@@ -4455,7 +4455,7 @@ describe("Studio load form (studio-load layer 2)", () => {
     });
 
     expect(onLoadStudioProgress).toHaveBeenCalledOnce();
-    expect(onStudioLoadSettled).toHaveBeenCalledWith(endpointId);
+    expect(onStudioLoadSettled).toHaveBeenCalledWith(endpointId, expect.objectContaining({gatewayAlias: ALIAS}));
     expect(screen.getByText(verificationError)).toBeVisible();
     expect(streamSubjects()).not.toContain(subject);
   });

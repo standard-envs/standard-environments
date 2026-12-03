@@ -702,6 +702,9 @@ Terminal progress carries the job outcome and no model alias. The launcher
 reconciles by stable endpoint and model ID using the refreshed active REST list
 or a single owner-checked endpoint detail read when Zero supplies the list.
 The same detail supplies the judge certification when Run applied the settings.
+The editor keeps the endpoint and model ID when the current owner's feed publishes
+an alias change during a save. It clears the binding when the owner or selection
+changes, the endpoint is revoked, or the model leaves the feed.
 The standalone control awaits reconciliation and reports a verification error
 if the completed model settings cannot be read.
 

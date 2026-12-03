@@ -1,0 +1,50 @@
+import { renderHook } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { endpointFromWire, endpointWireSchema } from "@/data/client";
+import { useStudioModelBindings } from "./use-studio-model-bindings";
+
+/** One owned Studio model with the facts returned by the endpoint API. */
+function endpoint(alias: string, revokedAt: string | null = null) {
+  return endpointFromWire(endpointWireSchema.parse({
+    endpoint_id: "1a2b3c4d-0000-4000-8000-000000000001", label: "Studio", access: "relay",
+    server_kind: "unsloth_studio", created_at: "2026-09-02T10:00:00Z", revoked_at: revokedAt,
+    public_url: null, relay_port: null, has_upstream_key: false, anthropic_dialect: true,
+    last_probe_at: null, last_seen_at: null, status: "connected",
+    models: [{
+      model_id: "muse", display_name: "MUSE", gateway_alias: alias, harbor_model_name: `openai/${alias}`,
+      supports_tools: true, supports_vision: false, supports_reasoning: null, loaded: true,
+      context_length: 4096, quantization: "Q4_K_M", judge_certified: alias === "old",
+      judge_certified_at: null, judge_certification_reason: null,
+      seen_at: "2026-09-02T10:00:00Z", disappeared_at: null, parallel_slots: 1,
+      load_options: {native_context_length: 128000, context_length: 4096, parallel_slots: 1,
+        gguf_variant: "Q4_K_M", speculative_decoding: null, server_build: null},
+    }],
+  }));
+}
+
+describe("useStudioModelBindings", () => {
+  it("keeps the selected alias on its stable model while taking current endpoint facts", () => {
+    const { result, rerender } = renderHook(({ row }) => useStudioModelBindings([row], ["old"], "owner"), {
+      initialProps: {row: endpoint("old")},
+    });
+    rerender({row: endpoint("new")});
+    expect(result.current.get("old")).toMatchObject({
+      endpointId: endpoint("old").id, model: {modelId: "muse", gatewayAlias: "old", judgeCertified: false},
+    });
+  });
+
+  it.each(["revoked", "removed", "owner changed", "selection changed"])("drops the binding when %s", (change) => {
+    const old = endpoint("old");
+    const {result, rerender} = renderHook(({rows, aliases, owner}) => useStudioModelBindings(rows, aliases, owner), {
+      initialProps: {rows: [old], aliases: ["old"], owner: "first"},
+    });
+    rerender({
+      rows: change === "removed" ? [] : [endpoint("new", change === "revoked" ? "2026-09-02T11:00:00Z" : null)],
+      aliases: change === "selection changed" ? [] : ["old"],
+      owner: change === "owner changed" ? "second" : "first",
+    });
+    expect(result.current.has("old")).toBe(false);
+    rerender({rows: [endpoint("new")], aliases: ["old"], owner: "first"});
+    expect(result.current.has("old")).toBe(false);
+  });
+});

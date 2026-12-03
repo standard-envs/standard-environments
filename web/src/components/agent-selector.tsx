@@ -9,6 +9,7 @@ import type {
   AgentVerdict,
   Credential,
   ModelEndpoint,
+  EndpointModel,
   RunTargetSelection,
   StudioLoadRequest,
   StudioLoadStatus,
@@ -63,6 +64,7 @@ import { ModelSamplingForm } from "@/components/model-sampling-form";
 import { StudioLoadForm } from "@/components/studio-load-form";
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, readUntil, useLiveEvents } from "@/lib/live-events";
+import { useStudioModelBindings } from "@/lib/use-studio-model-bindings";
 import type { StudioSettingsModel } from "@/lib/use-model-settings";
 import { ModelSettingsForm } from "@/components/model-settings-form";
 import type { SettingsSave } from "@/components/model-sampling-form";
@@ -93,7 +95,6 @@ import { liveModelFromOption, type OpenRouterModelOption } from "@/lib/model-sea
 import { modelTokenPriceLabel } from "@/lib/model-pricing";
 import {
   findSelfHostedModel,
-  findStudioLoadModel,
   probeReasonLabel,
   selfHostedSource,
   type SelfHostedSource,
@@ -669,7 +670,7 @@ export function AgentSelector({
     gatewayAlias: string,
   ) => Promise<StudioLoadStatus | undefined>;
   /** Re-reads endpoint state after a load settles; wired to endpoints.refresh. */
-  onStudioLoadSettled?: (endpointId: string) => Promise<void> | void;
+  onStudioLoadSettled?: (endpointId: string, model: EndpointModel) => Promise<void> | void;
   /** Mirrors a Studio form's in-flight load per alias, for the launch gate. */
   onStudioLoadActive?: (gatewayAlias: string, active: boolean) => void;
   /** Saves a self-hosted model's sampling for the runs about to launch. */
@@ -705,6 +706,7 @@ export function AgentSelector({
   const live = useLiveEvents();
   const { identity } = useIdentity();
   const viewerId = devUserId ?? identity.userId;
+  const studioModels = useStudioModelBindings(endpoints, targets.map((target) => target.providerModelId), viewerId);
   // Route and model controls rebuild targets; each card keeps its version pick.
   const emitCarried = (
     base: readonly RunTargetSelection[],
@@ -2121,10 +2123,7 @@ export function AgentSelector({
               onLoadStudioProgress &&
               onStudioLoadSettled
                 ? (() => {
-                    const found = findStudioLoadModel(
-                      endpoints,
-                      target.providerModelId,
-                    );
+                    const found = target.providerModelId ? studioModels.get(target.providerModelId) : undefined;
                     if (!found || targets.slice(0, index).some((previous) =>
                       previous.providerModelId === found.model.gatewayAlias)) return null;
                     return (
@@ -2135,23 +2134,23 @@ export function AgentSelector({
                         {/* Studio settings use awaited presubmit saves, not the sampling pending gate.
                             Untouched unknown load fields remain eligible for worker auto-load. */}
                         {onSetModelSampling ? <ModelSettingsForm
-                          key={`${found.endpointId}:${found.model.gatewayAlias}`}
+                          key={`${found.endpointId}:${found.model.modelId}`}
                           endpointId={found.endpointId} model={found.model}
                           onSave={onSetModelSampling}
                           onSaveReady={(save) => onModelSettingsReady?.({endpointId: found.endpointId, gatewayAlias: found.model.gatewayAlias}, save)}
                           onLoad={onLoadStudioModel} onUnload={onUnloadStudioModel}
                           onLoadProgress={onLoadStudioProgress}
-                          onLoaded={() => onStudioLoadSettled(found.endpointId)}
+                          onLoaded={() => onStudioLoadSettled(found.endpointId, found.model)}
                           onActiveChange={(active) => onStudioLoadActive?.(found.model.gatewayAlias, active)}
                         /> : (
                         <StudioLoadForm
-                          key={`${found.endpointId}:${found.model.gatewayAlias}`}
+                          key={`${found.endpointId}:${found.model.modelId}`}
                           endpointId={found.endpointId}
                           model={found.model}
                           onLoad={onLoadStudioModel}
                           onUnload={onUnloadStudioModel}
                           onLoadProgress={onLoadStudioProgress}
-                          onLoaded={() => onStudioLoadSettled(found.endpointId)}
+                          onLoaded={() => onStudioLoadSettled(found.endpointId, found.model)}
                           onActiveChange={(active) =>
                             onStudioLoadActive?.(found.model.gatewayAlias, active)
                           }

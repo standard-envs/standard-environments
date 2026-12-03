@@ -421,6 +421,7 @@ covers:
   - "web/src/components/run-setup.tsx"
   - "web/src/components/target-refusal.ts"
   - "web/src/app/(app)/runs/benchmark-run-launcher.tsx"
+  - "web/src/lib/use-studio-model-bindings.ts"
   - "web/src/lib/harness-versions.ts"
   - "web/src/app/(app)/runs/benchmark-runs.tsx"
   - "web/src/app/(app)/runs/run-groups-table.tsx"
@@ -2894,11 +2895,13 @@ and requires launch retry so a request prepared with the old alias cannot be
 submitted. The launcher's Studio reconciliation uses the fresh active REST list
 when available. With a ready Zero list it reads that owned endpoint once after
 the Studio action, using the same answer to rekey selections and check judge
-certification before submission. The settings editor uses the owned endpoint
-model while the harness roster refreshes, so a roster that has already moved
-to the new alias cannot interrupt that save. Ordinary page entry reads endpoints
-from Zero. Failed verification preserves the saved requested settings in the
-rebound editor; applying or following a standalone load also reconciles failures.
+certification before submission. The settings editor stays attached to the same
+active endpoint and model when the roster or endpoint feed publishes a replacement
+alias. Run can join the pending save until reconciliation updates the selection.
+Revoking the endpoint or removing the model clears the editor. Ordinary page entry
+reads endpoints from Zero. Failed verification preserves the saved requested
+settings in the rebound editor. Applying or following a standalone load also
+reconciles failures.
 
 ## Studio lane admission (ticket 415, layer 3 of 3, 2026-09-16)
 

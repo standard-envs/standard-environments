@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { useStudioModelBindings } from "@/lib/use-studio-model-bindings";
 import { useModelSettings } from "@/lib/use-model-settings";
 import { ModelSettingsForm } from "@/components/model-settings-form";
 import { findStudioLoadModel } from "@/lib/self-hosted";
@@ -18,7 +19,7 @@ import {
   withRosterCredentials,
 } from "@/components/run-setup";
 import { Button } from "@/components/ui/button";
-import type { ModelEndpoint, RunTargetSelection } from "@/contracts";
+import type { EndpointModel, ModelEndpoint, RunTargetSelection } from "@/contracts";
 import {
   cardRow,
   harnessVersionsFor,
@@ -392,6 +393,7 @@ function BenchmarkRunLauncherIntent({
   // A response lands only while mounted and on the selection it was launched for.
   const mounted = useRef(true);
   const currentSelectionKey = useRef(controlledSelectionKey);
+  const studioJudgeModels = useStudioModelBindings(endpoints, [judge.judgeModel], `${devUserId}:${controlledSelectionKey}`);
   const currentStudioPicks = useRef({ targets, judgeModel: judge.judgeModel });
   const page = tasks.data;
   const rows = page?.items ?? [];
@@ -648,7 +650,7 @@ function BenchmarkRunLauncherIntent({
   }
 
   /** Reconcile the model's new alias before a settings save can release a launch. */
-  async function refreshStudioSettings(endpointId: string) {
+  async function refreshStudioSettings(endpointId: string, selectedModel?: EndpointModel) {
     const previous = endpoints.find((endpoint) => endpoint.id === endpointId);
     if (!previous) return;
     // Zero can still have the old display when the load finishes.
@@ -659,7 +661,10 @@ function BenchmarkRunLauncherIntent({
     // Run can join a manual settings save while the detail request is in flight.
     const save = studioSave.current;
     if (save) save.endpoints.set(endpointId, current);
-    const aliases = new Map(previous.models.flatMap((model) => {
+    const previousModels = selectedModel
+      ? [...previous.models.filter((model) => model.modelId !== selectedModel.modelId), selectedModel]
+      : previous.models;
+    const aliases = new Map(previousModels.flatMap((model) => {
       const next = current.models.find((candidate) => candidate.modelId === model.modelId);
       return next && next.gatewayAlias !== model.gatewayAlias ? [[model.gatewayAlias, next.gatewayAlias]] : [];
     }));
@@ -1080,18 +1085,18 @@ function BenchmarkRunLauncherIntent({
               const onUnload = vault.actions["endpoints.unload"];
               const onLoadProgress = vault.actions["endpoints.loadProgress"];
               if (!onSave || !onLoad || !onUnload || !onLoadProgress) return null;
-              const found = findStudioLoadModel(endpoints, judge.judgeModel);
+              const found = studioJudgeModels.get(judge.judgeModel);
               if (!judge.judgeBackend || !found || targets.some((target) =>
                 target.providerModelId === found.model.gatewayAlias)) return null;
               return <ModelSettingsForm
-                key={`${found.endpointId}:${found.model.gatewayAlias}`}
+                key={`${found.endpointId}:${found.model.modelId}`}
                 endpointId={found.endpointId} model={found.model}
                 onSave={onSave}
                 onSaveReady={(save) => modelSettings.register({endpointId: found.endpointId, gatewayAlias: found.model.gatewayAlias}, save)}
                 onLoad={onLoad}
                 onUnload={onUnload}
                 onLoadProgress={onLoadProgress}
-                onLoaded={() => refreshStudioSettings(found.endpointId)}
+                onLoaded={() => refreshStudioSettings(found.endpointId, found.model)}
                 onActiveChange={(active) => onStudioLoadActive(found.model.gatewayAlias, active)}
               />;
             })()}
