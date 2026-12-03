@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from typing import Any, cast
 from unittest.mock import AsyncMock, Mock
@@ -14,7 +15,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import DraftRevision, Task
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.services import task_qa_approval, task_qa_comparisons
-from ge_api.services.task_qa import digest
 from ge_api.services.task_qa_approval import approval_state, prepare_approval_inputs
 from ge_api.services.task_qa_comparisons import (
     _prompt_draft_revision,
@@ -486,7 +486,7 @@ async def test_prepare_experiment_refuses_drifted_approved_prompt_digest(
         changes=[
             {
                 "target": {"task_id": str(uuid4()), "path": "instruction.md"},
-                "digest": digest(b"approved body"),
+                "digest": f"sha256:{hashlib.sha256(b'approved body').hexdigest()}",
             }
         ],
     )
@@ -523,8 +523,12 @@ async def test_prepare_experiment_freezes_collection_experiment_end_to_end(
     t1, t2 = uuid4(), uuid4()
     d1, d2 = uuid4(), uuid4()
     r1, r2 = uuid4(), uuid4()
-    t1_before = storage.store_manifest({"instruction.md": "before\n"})
-    t1_after = storage.store_manifest({"instruction.md": "after\n"})
+    t1_before = storage.store_manifest(
+        {"instruction.md": "before\n", "extra.md": "old extra\n"}
+    )
+    t1_after = storage.store_manifest(
+        {"instruction.md": "after\n", "extra.md": "extra\n"}
+    )
     t2_before = storage.store_manifest({"instruction.md": "same\n"})
     t2_after = storage.store_manifest({"instruction.md": "same\n"})
     objects: dict[tuple[type[Any], UUID], Any] = {
@@ -549,11 +553,16 @@ async def test_prepare_experiment_freezes_collection_experiment_end_to_end(
         changes=[
             {
                 "target": {"task_id": str(t1), "path": "instruction.md"},
-                "digest": digest(bytes_by_path["instruction.md"]),
+                "digest": (
+                    "sha256:"
+                    + hashlib.sha256(bytes_by_path["instruction.md"]).hexdigest()
+                ),
             },
             {
                 "target": {"task_id": str(t1), "path": "extra.md"},
-                "digest": digest(bytes_by_path["extra.md"]),
+                "digest": (
+                    "sha256:" + hashlib.sha256(bytes_by_path["extra.md"]).hexdigest()
+                ),
             },
         ],
     )
@@ -565,7 +574,7 @@ async def test_prepare_experiment_freezes_collection_experiment_end_to_end(
         ),
     )
     draft_map = {t1: _DraftHandle(d1), t2: _DraftHandle(d2)}
-    rev_map = {t1: (r1, ["instruction.md"]), t2: (r2, [])}
+    rev_map = {t1: (r1, ["instruction.md", "extra.md"]), t2: (r2, [])}
     verified_targets: list[dict[str, Any]] = []
 
     async def fake_prompt_bytes(
@@ -601,7 +610,7 @@ async def test_prepare_experiment_freezes_collection_experiment_end_to_end(
     monkeypatch.setattr(
         task_qa_comparisons.workspace,
         "instruction_paths",
-        AsyncMock(return_value=["instruction.md"]),
+        AsyncMock(return_value=["instruction.md", "extra.md"]),
     )
     monkeypatch.setattr(
         task_qa_comparisons.workspace,
@@ -628,5 +637,7 @@ async def test_prepare_experiment_freezes_collection_experiment_end_to_end(
     assert experiment["committed_overlay_id"] is None
     assert experiment["edited_overlay_id"] is None
     assert experiment["commit"] == "immutable tasks"
-    assert [d["path"] for d in experiment["prompt_diffs"]] == [f"{t1}/instruction.md"]
-    assert "+after" in experiment["prompt_diffs"][0]["diff"]
+    diffs_by_path = {d["path"]: d["diff"] for d in experiment["prompt_diffs"]}
+    assert set(diffs_by_path) == {f"{t1}/instruction.md", f"{t1}/extra.md"}
+    assert "+after" in diffs_by_path[f"{t1}/instruction.md"]
+    assert "+extra" in diffs_by_path[f"{t1}/extra.md"]

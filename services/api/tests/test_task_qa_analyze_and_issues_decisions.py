@@ -919,6 +919,8 @@ async def test_issue_start_filters_jobs_targets_by_run_group_membership_and_supe
         change="clarify",
         verdict_analysis_ids=[a_partial],
     )
+    # Review finding shown invalid: CLAUDE.md Tests rule 5 forbids DB-backed tests and
+    # STA-266C forbids SQL text asserts, so the SQL READY filter stays unpinned here.
     r_ok = Analysis(analysis_id=a_ok, group_id=None, status=AnalysisStatus.READY)
     r_partial = Analysis(
         analysis_id=a_partial, group_id=None, status=AnalysisStatus.READY
