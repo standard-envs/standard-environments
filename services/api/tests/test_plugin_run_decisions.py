@@ -652,19 +652,24 @@ async def test_each_role_pick_is_checked_against_its_role_and_credential(
     """An unknown role and a role-by-role plugin's one pick are refused; every known
     role's pick is checked for its credential and harness and returned."""
     found = _plugin(roles=(SimpleNamespace(name="lead", harnesses=("claude",)),))
+    credential = SimpleNamespace(
+        kind=CredentialKind.OAUTH_SUBSCRIPTION, provider="anthropic"
+    )
+    reads: list[tuple[str, str]] = []
     checked = []
 
-    async def read(*_args, **_kwargs):
-        """The caller's own credential."""
-        return SimpleNamespace(
-            kind=CredentialKind.OAUTH_SUBSCRIPTION, provider="anthropic"
-        )
+    async def read(_session, *, credential_id, user_id):
+        """The caller's own credential, recorded with who asked for it."""
+        reads.append((credential_id, user_id))
+        return credential
 
     monkeypatch.setattr(plugin_runs, "read_credential", read)
     monkeypatch.setattr(
         plugin_runs,
         "_check_route",
-        lambda agent, credential, **_: checked.append(("route", agent, credential)),
+        lambda agent, found_credential, **_: checked.append(
+            ("route", agent, found_credential)
+        ),
     )
     monkeypatch.setattr(
         plugin_runs, "_check_role", lambda *args: checked.append(("role", *args))
@@ -685,8 +690,12 @@ async def test_each_role_pick_is_checked_against_its_role_and_credential(
     given = await plugin_runs._checked_picks(
         session, MEMBER, found, PluginPick(None, None, None), {"lead": _pick()}
     )
-    assert set(given) == {"lead"}
-    assert [item[0] for item in checked] == ["route", "role"]
+    assert given == {"lead": _pick()}
+    assert reads == [("credential", MEMBER.user_id)]
+    assert checked == [
+        ("route", "claude", credential),
+        ("role", found, "lead", "claude"),
+    ]
 
 
 def test_a_pick_is_written_onto_its_settings_row() -> None:

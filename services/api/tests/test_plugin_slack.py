@@ -189,6 +189,12 @@ def test_a_body_that_is_not_one_press_is_ignored() -> None:
     assert route.read_press(_press_body(value={"plugin": PLUGIN})) is None
     assert (
         route.read_press(
+            _press_body(actions=[{"action_id": "close", "value": "not json"}])
+        )
+        is None
+    )
+    assert (
+        route.read_press(
             _press_body(value={"plugin": PLUGIN, "analysis_id": "not-a-uuid"})
         )
         is None
