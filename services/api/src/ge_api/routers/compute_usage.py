@@ -23,7 +23,6 @@ from ge_api.schemas import (
     ComputeMonthsRead,
     ComputeMonthSummaryRead,
     ComputeNumberRead,
-    ComputePartRead,
     ComputeTotalsRead,
     ComputeUserMonthRead,
 )
@@ -51,6 +50,7 @@ from ge_api.services.compute_usage import (
     user_of,
     user_paid,
 )
+from ge_api.services.compute_usage_projection import attempt_document
 from ge_core.adapters.billing_export import BillingExport, BillingExportError
 
 router = APIRouter(prefix="/admin/compute-usage", tags=["admin"])
@@ -294,36 +294,15 @@ def _attempt(
     close: ComputeUsageClose | None,
     markup: Markup | None,
 ) -> ComputeAttemptRead:
-    """One attempt as the drill-down reads it, from its full rows."""
-    # The view's outcome and numbers came from its own read; a close committed since is
-    # left out so the row shows one snapshot (closes are insert-only, so none differs).
-    close = close if view.close is not None else None
-    flags = {*attempt.approximations, *(close.approximations if close else ())}
-    return ComputeAttemptRead(
-        attempt_id=attempt.attempt_id,
-        attempt_key=attempt.attempt_key,
-        feature=attempt.feature,
-        lane=attempt.lane,
-        phase=attempt.phase,
-        machine_type=(close.machine_type if close else None) or attempt.machine_type,
-        source=attempt.source.value,
-        started_at=attempt.started_at,
-        running_at=close.running_at if close else None,
-        ended_at=close.ended_at if close else None,
-        outcome=view.outcome,
-        reason=close.reason if close else None,
-        payer=close.payer.value if close else None,
-        payer_rule_version=close.payer_rule_version if close else None,
-        approximations=sorted(flags),
-        estimate=_number(view.estimate, markup),
-        billed=_number(view.billed, markup),
-        allocated=_number(view.allocated, markup),
-        parts=[
-            ComputePartRead(
-                part=part, billed_cents=cents.billed, allocated_cents=cents.allocated
-            )
-            for part, cents in sorted(view.parts.items())
-        ],
+    """One attempt as the drill-down reads it, sharing the stored projection fields."""
+    raw = attempt_document(view, attempt, close)
+    return ComputeAttemptRead.model_validate(
+        {
+            **raw,
+            "estimate": _number(view.estimate, markup),
+            "billed": _number(view.billed, markup),
+            "allocated": _number(view.allocated, markup),
+        }
     )
 
 

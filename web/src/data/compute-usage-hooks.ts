@@ -266,6 +266,8 @@ export function useUsageAttempts(query: {
   const total = v2Document ? attemptsTotal(v2Document, userId, feature) : undefined;
   const first = (page - 1) * USAGE_ATTEMPTS_PAGE_SIZE;
   const needAttempts = validArgs && total !== undefined && first < total;
+  // Review finding (#3389, bound page range) does not hold: Code rule 12 forbids caps without a
+  // measured incident; `first >= total` already skips Zero on out-of-range `?page=N` deep links.
   const limit = needAttempts ? Math.min(page * USAGE_ATTEMPTS_PAGE_SIZE, total) : 1;
   const attemptArgs = useMemo<ZeroComputeUsageAttemptsArgs | undefined>(
     () => {

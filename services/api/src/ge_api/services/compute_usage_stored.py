@@ -65,8 +65,9 @@ _LOCK_CLASS = 1526
 _NUMBERS_LOCK = "numbers"
 _VIEWS_LOCK = "views"
 VIEWS_VERSION = 2
-#: Stay under asyncpg's 32,767 bind-parameter wire limit (14 columns per row).
-_ATTEMPT_VIEW_BATCH = 2000
+#: Derived from PostgreSQL v3 Bind's Int16 parameter limit (32,767) across 14 insert
+#: columns; needed by the 2026-12-03 STA-225 10k-attempt backfill (140,000 params).
+_ATTEMPT_VIEW_BATCH = 32_767 // 14
 
 
 async def _locked(session: AsyncSession, key: str) -> bool:

@@ -360,8 +360,8 @@ PK) carrying its REST sort columns (`month`, `user_id`, `feature`, `started_at_k
 `attempt_key`, `has_estimate`, `estimate_cents`, `has_billed`, `billed_cents`, `outcome`) and
 raw JSON `document` before markup. In the same transaction as `compute_usage_month_views`,
 `_sync_attempt_views` compares each attempt's mutable fingerprint (`attempt_fingerprint`)
-against stored rows, fetches and upserts only changed or new attempts in 2,000-row batches
-with `ON CONFLICT (attempt_id) DO UPDATE ... WHERE ... IS DISTINCT FROM ...` so unchanged
+against stored rows, fetches and upserts only changed or new attempts in wire-limit batches
+(`32,767 // 14` rows) with `ON CONFLICT (attempt_id) DO UPDATE ... WHERE ... IS DISTINCT FROM ...` so unchanged
 attempts emit no WAL, then removes any deleted attempts for that month. Its always-on services are stored as an ordered list of pairs, since JSONB reorders object keys.
 A separate
 owner-keyed row holds each markup and its effective date. Numbers are stored before markup is

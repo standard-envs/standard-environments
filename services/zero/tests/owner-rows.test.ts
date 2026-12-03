@@ -104,7 +104,7 @@ test('compute usage reads answer the owner one month and its waiting rebuilds, a
   }
 });
 
-test('compute usage attempts query filters by owner, month, user, feature, and matches REST sort order', async () => {
+test('compute usage attempts query filters by owner, month, user, feature, and matches REST sort order', /** Owner-key gating, sort orders, feature filter and limit on computeUsage.attempts. */ async () => {
   const {db, delegate} = replica();
   db.exec('CREATE TABLE "computeUsageAttemptViews" ("attemptId" TEXT PRIMARY KEY, "month" TEXT, "userId" TEXT, "feature" TEXT, "startedAtKey" TEXT, "attemptKey" TEXT, "hasEstimate" INTEGER, "estimateCents" INTEGER, "hasBilled" INTEGER, "billedCents" INTEGER, "outcome" TEXT, "document" TEXT, "ownerKey" TEXT)');
   db.exec(`INSERT INTO "computeUsageAttemptViews" VALUES

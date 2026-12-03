@@ -248,3 +248,78 @@ def test_attempt_view_rows_preserves_snapshot_guard_and_sort_keys() -> None:
     assert closed_doc["parts"] == [
         {"part": "gpu:L4", "billed_cents": -4, "allocated_cents": 3}
     ]
+
+
+def test_attempt_document_matches_rest_attempt_serializer_for_closed_attempt() -> None:
+    """Stored attempt projection priced at markup equals REST `_attempt` exactly."""
+    from decimal import Decimal
+
+    from ge_api.routers.compute_usage import _attempt
+    from ge_api.services.compute_usage import Markup
+    from ge_api.services.compute_usage_projection import attempt_document
+
+    started = datetime(2026, 11, 10, 10, 0, 1, 125000, tzinfo=UTC)
+    running = datetime(2026, 11, 10, 10, 0, 5, tzinfo=UTC)
+    ended = datetime(2026, 11, 10, 10, 5, 0, tzinfo=UTC)
+    aid = UUID("00000000-0000-4000-8000-000000000099")
+    view = _view(
+        AttemptFacts(aid, "k-closed", "alice", "runs", "gcpbatch", started),
+        CloseFacts(ended_at=ended, payer=Payer.USER, outcome=AttemptOutcome.FAILED),
+        AttemptNumbers(
+            estimate=15,
+            billed=-15,
+            allocated=0,
+            parts={"gpu:L4": PartCents(billed=-15, allocated=0)},
+        ),
+        date(2026, 11, 15),
+    )
+    attempt = ComputeUsageAttempt(
+        attempt_id=aid,
+        attempt_key="k-closed",
+        user_id="alice",
+        feature="runs",
+        lane="gcpbatch",
+        phase="agent",
+        machine_type="n2-standard-4",
+        source=UsageSource.LIVE,
+        started_at=started,
+        approximations=["fallback_shape"],
+    )
+    close = ComputeUsageClose(
+        attempt_id=aid,
+        running_at=running,
+        ended_at=ended,
+        outcome=AttemptOutcome.FAILED,
+        reason="agent_failed",
+        payer=Payer.USER,
+        payer_rule_version="2026-12-02.1",
+        machine_type="g2-standard-4",
+        approximations=["launch_to_terminal"],
+    )
+    markup = Markup(
+        markup_id=UUID("00000000-0000-4000-8000-000000000001"),
+        multiplier=Decimal("1.5"),
+        effective_from=date(2026, 8, 1),
+    )
+    stored = attempt_document(view, attempt, close)
+    priced = {
+        **stored,
+        "estimate": {
+            **stored["estimate"],
+            "at_markup_cents": markup.price(stored["estimate"]["cents"]),
+        },
+        "billed": {
+            **stored["billed"],
+            "at_markup_cents": markup.price(stored["billed"]["cents"]),
+        },
+        "allocated": {
+            **stored["allocated"],
+            "at_markup_cents": markup.price(stored["allocated"]["cents"]),
+        },
+    }
+    rest = _attempt(view, attempt, close, markup).model_dump(mode="json")
+    assert priced == rest
+    assert rest["machine_type"] == "g2-standard-4"
+    assert rest["running_at"] == "2026-11-10T10:00:05Z"
+    assert rest["reason"] == "agent_failed"
+    assert rest["payer_rule_version"] == "2026-12-02.1"
