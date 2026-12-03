@@ -10,7 +10,9 @@ from sqlalchemy.sql import Select, operators
 from sqlalchemy.sql.elements import BooleanClauseList
 
 from ge_api.db.tables import JobSubmission, Trial
+from ge_api.services import analyze_queries
 from ge_api.services.agent_receipts import (
+    EARLIER_RECEIPT_TEXT,
     UNPLACED_REASONS,
     agent_receipt_lineage,
     agent_spent_sql,
@@ -49,6 +51,14 @@ def test_split_receipts_and_counted_receipt_sql_match_root_trial() -> None:
     )
     sql, _ = _compile(counted_receipt_sql(table))
     assert sql == "receipts.receipt_trial_id = receipts.root_trial_id"
+    assert (
+        " ".join(EARLIER_RECEIPT_TEXT.split())
+        == "CAST(e->>'receipt_trial_id' AS uuid) <> c.root_trial_id"
+    )
+    retried_sql = " ".join(analyze_queries.RETRIED.split())
+    assert f"AND {EARLIER_RECEIPT_TEXT})" in retried_sql
+    assert "CROSS JOIN LATERAL jsonb_array_elements(" in retried_sql
+    assert "CAST(e->>'receipt_trial_id' AS uuid) AS receipt" in retried_sql
 
 
 def test_agent_spent_sql_checks_jsonpath_and_all_usage_columns() -> None:
