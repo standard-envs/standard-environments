@@ -27,7 +27,6 @@ from ge_api.db.tables import (
     RepoSource,
     Task,
     TaskOwnerTrust,
-    User,
     ValidityGateResult,
 )
 from ge_api.services.bundle_stream import (
@@ -450,7 +449,6 @@ class _Source:
     github_user_id: int
     commit_sha: str
     gate_evidence: str
-    owner_role: Role = Role.CONTRIBUTOR
     review_settings: ReviewSettings | None = None
     allow: tuple[str, ...] = ()
 
@@ -475,16 +473,9 @@ async def _running_source(session: AsyncSession, import_id: UUID) -> _Source | N
     if imported.state != "running":
         return None
     source = await session.get_one(RepoSource, imported.source_id)
-    owner_role = (
-        await session.scalar(
-            sa.select(User.role).where(User.user_id == source.owner_id)
-        )
-        or Role.CONTRIBUTOR
-    )
     return _Source(
         source_id=source.source_id,
         owner_id=source.owner_id,
-        owner_role=owner_role,
         installation_id=source.installation_id,
         github_repo_id=source.github_repo_id,
         full_name=source.full_name,
@@ -723,7 +714,6 @@ async def read_folder(
             allowed = await allowed_pointer_manifests(
                 session,
                 source.owner_id,
-                source.owner_role,
                 {pointer.manifest for _, pointer in parsed_pointers},
             )
             await session.commit()
@@ -980,9 +970,7 @@ async def prefetch_blobs(
         reads,
         skip_refused=True,
     )
-    await _scan_pointed(
-        session, storage, source.owner_id, source.owner_role, listed, kept, key_prefix
-    )
+    await _scan_pointed(session, storage, source.owner_id, listed, kept, key_prefix)
 
 
 def _by_folder(
@@ -1015,7 +1003,6 @@ async def _scan_pointed(
     session: AsyncSession,
     storage: ObjectStorage,
     owner_id: str,
-    owner_role: Role,
     listed: Mapping[str, Sequence[TreeEntry]],
     kept: Mapping[str, StoredObject],
     key_prefix: str,
@@ -1038,7 +1025,7 @@ async def _scan_pointed(
         ready.append((folder, files, folder_parsed))
     if not ready:
         return
-    allowed = await allowed_pointer_manifests(session, owner_id, owner_role, manifests)
+    allowed = await allowed_pointer_manifests(session, owner_id, manifests)
     await session.commit()
     for folder, files, folder_parsed in ready:
         try:

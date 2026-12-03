@@ -355,6 +355,7 @@ class FakeSession:
         self.revisions = list(revisions)
         self.kept_rows = list(kept_rows)
         self.compiled_queries: list[str] = []
+        self.scalar_queries: list[str] = []
         self.commits = 0
 
     async def get(self, model: Any, ident: Any, **kwargs: Any) -> Any:
@@ -374,6 +375,7 @@ class FakeSession:
     async def scalar(self, stmt: Any) -> Any:
         """Serve the source owner's real role from `users.role`."""
         sql, _ = compile_pg(stmt)
+        self.scalar_queries.append(sql)
         if "from users" in sql.lower():
             return self._owner_role
         return None

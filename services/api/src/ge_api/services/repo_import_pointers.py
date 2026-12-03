@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from ge_api.db.base import text_array
-from ge_api.db.tables import DraftRevision, Task, TaskDraft
+from ge_api.db.tables import DraftRevision, Task, TaskDraft, User
 from ge_api.services.visibility import visible_to
 from ge_core.bundle import MAX_BUNDLE_ENTRIES
 from ge_core.github_app import GithubApp, TreeEntry
@@ -75,12 +75,15 @@ def allowed_pointer_manifests_query(
 async def allowed_pointer_manifests(
     session: AsyncSession,
     owner_id: str,
-    owner_role: Role,
     digests: AbstractSet[str],
 ) -> set[str]:
     """Return which *digests* *owner_id*'s repository import may name in a pointer."""
     if not digests:
         return set()
+    owner_role = (
+        await session.scalar(sa.select(User.role).where(User.user_id == owner_id))
+        or Role.CONTRIBUTOR
+    )
     # Non-admin sources resolve only readable task, own draft, or fork-parent manifests.
     if Principal(user_id=owner_id, role=owner_role).is_admin:
         return set(digests)

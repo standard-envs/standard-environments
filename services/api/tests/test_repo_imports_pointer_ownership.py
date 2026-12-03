@@ -25,7 +25,13 @@ from repo_import_pointer_support import (
 
 from ge_api.services import repo_imports
 from ge_api.services.repo_imports import TaskImportRefused, read_folder
-from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
+from ge_core.layer_manifest import (
+    LayerEntry,
+    decode_layer_manifest,
+    digest_bytes,
+    encode_layer_manifest,
+    read_layer_manifest,
+)
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Role
@@ -364,6 +370,13 @@ async def test_allowed_manifests_import(tmp_path: Path, case: str) -> None:
     _, read = result
     assert read.prepared.stored.digest.startswith("sha256:")
     assert manifest in storage.prefix_reads
+    bundle_entries = {
+        entry.path: entry.digest
+        for entry in decode_layer_manifest(
+            await read_layer_manifest(storage, read.prepared.stored.digest)
+        )
+    }
+    assert bundle_entries["inputs/payload.txt"] == digest_bytes(b"hello world\n")
 
 
 @pytest.mark.asyncio
@@ -394,7 +407,17 @@ async def test_admin_owned_source_imports_unindexed_staged_manifest(
     )
 
     assert result is not None
+    _, read = result
     assert staged_manifest in storage.prefix_reads
+    bundle_entries = {
+        entry.path: entry.digest
+        for entry in decode_layer_manifest(
+            await read_layer_manifest(storage, read.prepared.stored.digest)
+        )
+    }
+    assert bundle_entries["snapshot/snapshot/catalog.sqlite"] == digest_bytes(
+        b"eval snapshot\n"
+    )
 
 
 @pytest.mark.asyncio

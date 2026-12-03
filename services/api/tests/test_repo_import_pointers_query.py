@@ -64,7 +64,6 @@ async def test_prefetch_scan_pointed_skips_unowned_manifest_without_reading_stor
         session,  # type: ignore[arg-type]
         storage,
         OWNER,
-        Role.CONTRIBUTOR,
         {
             "evals/demo-a": (pointer_entry,),
             "evals/demo-b": (pointer_entry,),
@@ -75,6 +74,7 @@ async def test_prefetch_scan_pointed_skips_unowned_manifest_without_reading_stor
 
     assert stranger_manifest not in storage.prefix_reads
     assert len(session.compiled_queries) == 1
+    assert len(session.scalar_queries) == 1
     # Each folder reads its kept pointer once in `parse_kept_pointers`, never again
     # during `expand_pointers`.
     assert storage.prefix_reads.count(stored_pointer.digest) == 2
@@ -159,3 +159,22 @@ async def test_oversized_streamed_pointer_uses_max_manifest_bytes_before_copy(
         )
 
     assert not copy_called
+
+
+@pytest.mark.asyncio
+async def test_pointerless_folder_skips_user_role_query(tmp_path: Path) -> None:
+    """A folder with no `*.cas.toml` pointers never queries `users.role`."""
+    storage = SpyStorage(tmp_path / "cas")
+    session = FakeSession(import_id=uuid4(), source_id=uuid4())
+    github = FakeGithub(task_files(tmp_path, {}))
+
+    result = await read_folder(
+        session,  # type: ignore[arg-type]
+        storage,
+        github,  # type: ignore[arg-type]
+        session.import_id,
+        session.path,
+    )
+
+    assert result is not None
+    assert not session.scalar_queries
