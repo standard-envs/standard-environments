@@ -228,8 +228,11 @@ async def test_read_task_forks_raises_when_parent_inaccessible() -> None:
             cast(AsyncSession, contrib_fake), contrib, target_id
         )
 
-    sql = _compile_sql(contrib_fake.scalar_statements[0])
+    sql, params = _compile_sql_with_params(contrib_fake.scalar_statements[0])
+    assert "tasks.task_id =" in sql
+    assert target_id in params.values()
     assert "tasks.contributor_id =" in sql
+    assert "contrib-1" in params.values()
 
 
 @pytest.mark.anyio
@@ -269,6 +272,13 @@ async def test_read_task_forks_enforces_visibility_by_role_and_maps_refs() -> No
         ),
     )
 
+    parent_sql, parent_params = _compile_sql_with_params(
+        contrib_fake.scalar_statements[0]
+    )
+    assert "tasks.task_id =" in parent_sql
+    assert parent.task_id in parent_params.values()
+    assert "tasks.contributor_id =" in parent_sql
+    assert "contrib-1" in parent_params.values()
     draft_sql, draft_params = _compile_sql_with_params(
         contrib_fake.scalars_statements[0]
     )
@@ -294,7 +304,11 @@ async def test_read_task_forks_enforces_visibility_by_role_and_maps_refs() -> No
         cast(AsyncSession, admin_fake), admin, parent.task_id
     )
     assert admin_lineage.parent_task_id == parent.task_id
-    admin_parent_sql = _compile_sql(admin_fake.scalar_statements[0])
+    admin_parent_sql, admin_parent_params = _compile_sql_with_params(
+        admin_fake.scalar_statements[0]
+    )
+    assert "tasks.task_id =" in admin_parent_sql
+    assert parent.task_id in admin_parent_params.values()
     admin_draft_sql, admin_draft_params = _compile_sql_with_params(
         admin_fake.scalars_statements[0]
     )
