@@ -59,6 +59,7 @@ class Wired:
             installations={169715718: [REPO], 169715719: ["octo/app"]},
             users={OAUTH: {"login": "octo", "id": 42, "name": "Octo Cat"}},
             clock=lambda: self.now,
+            releases={"cli/cli": json.loads((RELEASES / "cli" / "cli.json").read_text())},
         )
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -82,6 +83,30 @@ class Wired:
 def wired(tmp_path) -> Wired:
     """One fake GitHub per test."""
     return Wired(tmp_path)
+
+
+RELEASES = DATA / "github" / "releases"
+
+
+def _releases_call(path: str, query: str = ""):
+    """A GET for a release list, as mise sends it: no credential, no body."""
+    return Call("GET", "api.github.com", path, {"accept": "application/vnd.github+json"}, b"", query)
+
+
+def test_releases_list_answers_the_recorded_shape(wired):
+    """A repository with a recorded list gets it whole, one page with no Link header, so mise asks no further page."""
+    real = json.loads((RELEASES / "cli" / "cli.json").read_text())
+    answer = wired.fake.answer(_releases_call("/repos/cli/cli/releases"))
+
+    assert (answer.status, answer.body) == (200, real)
+    assert not answer.headers and "0.0.1-not-a-release" not in json.dumps(answer.body)
+
+
+def test_releases_for_a_repository_with_no_recorded_list_is_githubs_404(wired):
+    """Only repositories with a recorded fixture are answered; any other gets GitHub's 404 body."""
+    answer = wired.fake.answer(_releases_call("/repos/cli/no-such-repo/releases"))
+
+    assert answer.status == 404 and answer.body["message"] == "Not Found"
 
 
 def test_the_app_mints_a_read_token_and_the_log_holds_what_was_asked_and_no_token(wired):
@@ -111,8 +136,10 @@ def _assertion(key: rsa.RSAPrivateKey = KEY, **changed: object) -> str:
     return jwt.encode(claims, key, algorithm="RS256")
 
 
-def _mint_call(wired: Wired, assertion: str, installation: int = 169715718, repo: str = "general-environments"):
-    """A token request for one repository, signed with `assertion`."""
+def _mint_call(
+    wired: Wired, assertion: str, installation: int = 169715718, repo: str | list[str] = "general-environments"
+):
+    """A token request for one repository, signed with `assertion`; a list is sent on purpose, as a malformed name."""
     body = json.dumps({"repositories": [repo], "permissions": READ}).encode()
     headers = {"authorization": f"Bearer {assertion}"}
     return Call("POST", "api.github.com", f"/app/installations/{installation}/access_tokens", headers, body)

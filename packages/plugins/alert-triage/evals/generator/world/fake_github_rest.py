@@ -29,6 +29,7 @@ PULL = re.compile(r"/repos/([^/]+/[^/]+)/pulls/(\d+)")
 # request read sent `application/vnd.GitHub.v3.DIFF` or `APPLICATION/VND.GITHUB.DIFF` got the JSON body back, and
 # only the lowercase `application/vnd.github.v3.diff` got the diff.
 TEXT_MEDIA = re.compile(r"vnd\.github(\.v3)?\.(diff|patch)")
+RELEASES = re.compile(r"/repos/([^/]+)/([^/]+)/releases")
 NOT_FOUND = {"message": "Not Found", "documentation_url": "https://docs.github.com/rest", "status": "404"}
 BAD_CREDENTIALS = {"message": "Bad credentials", "documentation_url": "https://docs.github.com/rest", "status": "401"}
 FORBIDDEN = {"message": "Resource not accessible by integration", "status": "403"}
@@ -121,11 +122,13 @@ class GithubRest:
         git: Git | None = None,
         reviews: bool = False,
         read_only: Sequence[str] = (),
+        releases: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
     ) -> None:
         """Hold the App's public key, each installation's repositories and each sign-in's account. `git` (the git
         server's reads) makes it answer `gh`, `reviews` has Codex review each head, a sign-in reads `read_only`."""
         self._log = log
         self._read_only = frozenset(read_only)
+        self._release_lists = {name: list(rows) for name, rows in (releases or {}).items()}
         self._app_id = app_id
         self._public_key = public_key
         self._installations = {number: list(repos) for number, repos in installations.items()}
@@ -297,6 +300,9 @@ class GithubRest:
             return self._round(*round_call, bearer, call.json())
         if call.method == "GET" and call.path in ("/", "/rate_limit"):
             return self._front(call.path, bearer)
+        listed = RELEASES.fullmatch(call.path)
+        if call.method == "GET" and listed:
+            return self._release_list(listed.group(1), listed.group(2))
         asked = (call.method, call.path)
         if asked not in (("GET", "/user"), ("POST", "/graphql")) or (asked[1] == "/graphql" and not self._git):
             return {"call": "unknown_route"}, Answer(404, NOT_FOUND)
@@ -333,6 +339,14 @@ class GithubRest:
         if token is None or (self._clock() if now is None else now) >= token["expiry"]:
             return None
         return repo in token["repositories"]
+
+    def _release_list(self, owner: str, repo: str) -> tuple[dict[str, Any], Answer]:
+        """A recorded release list, whole on one page with no Link header; any other repository gets GitHub's 404."""
+        name = f"{owner}/{repo}"
+        entry = {"call": "releases", "repository": name}
+        if name not in self._release_lists:
+            return entry, Answer(404, NOT_FOUND)
+        return entry, Answer(200, self._release_lists[name])
 
     def _round(self, kind: str, repo: str, ids: list[int], bearer: str, body: Any) -> tuple[dict[str, Any], Answer]:
         """A review-round call: a sign-in reads and writes where it reaches, a live App token only reads.

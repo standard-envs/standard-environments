@@ -1,0 +1,6 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-343-github-fake-cli-releases"
+  at: "2026-12-03T15:55:16.671442Z"
+  kind: reread
+  status: pass
+  method: "Read the REST-fake paragraph of alert-triage.md against fake_github_rest.py (RELEASES, _route, _release_list), world.py (RELEASE_LISTS, release_lists, inputs, build) and the fixture folder; the paragraph names the route, the fixture folder, one page with no Link header, GitHub's 404 for other repositories and the tag lookup's 404. Not read: the other fakes' paragraphs, which this change does not touch. mise was read from its source, not run against the fake."

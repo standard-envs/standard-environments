@@ -38,8 +38,10 @@ from server import Router
 PLUGIN = Path(__file__).resolve().parents[3]
 #: Terraform's list of the secrets the plugin-run job's account may read (`alert_triage_secrets`).
 GRANT = PLUGIN.parents[2] / "infra" / "control-plane" / "dev" / "alert_triage.tf"
+#: Each repository's recorded release list, at `<owner>/<repo>.json`, which the GitHub fake answers for the gate's mise.
+RELEASE_LISTS = PLUGIN / "tests" / "data" / "github" / "releases"
 #: The scope the Gmail fake asks of a mailbox token.
-GMAIL = "https://www.googleapis.com/auth/gmail.modify"
+GMAIL ="https://www.googleapis.com/auth/gmail.modify"
 #: The world's one GitHub App and its installation; the plugin reads both from the App's secret.
 APP_ID, INSTALLATION = "1", 1
 #: What fills each secret a case names under `[world.secrets]`.
@@ -372,9 +374,17 @@ PLANTS: dict[str, Callable[[list[dict[str, Any]], Mapping[str, Any], str, Path],
 }
 
 
+def release_lists() -> dict[str, list[dict[str, Any]]]:
+    """Each recorded release list by its `owner/repo` name, read from the files under `RELEASE_LISTS`."""
+    return {
+        path.relative_to(RELEASE_LISTS).with_suffix("").as_posix(): json.loads(path.read_text(encoding="utf-8"))
+        for path in sorted(RELEASE_LISTS.rglob("*.json"))
+    }
+
+
 def inputs(case: Path) -> list[Path]:
     """Every file `build` reads for the case in folder `case` besides the world's own modules: the case, the recorded
-    data and patches it names, the plugin's settings, target row and senders, and Terraform's grant."""
+    data and patches it names, the plugin's settings, target row, senders, Terraform's grant and the release lists."""
     if not (case / "case.toml").is_file():
         return [case / "case.toml"]  # nothing else can be known without it, and `build` refuses it by name
     raw = _toml(case / "case.toml")
@@ -408,6 +418,7 @@ def inputs(case: Path) -> list[Path]:
         *target,
         PLUGIN / "src" / "intake" / "senders.toml",
         GRANT,
+        *sorted(RELEASE_LISTS.rglob("*.json")),
     ]
 
 
@@ -721,6 +732,7 @@ def build(case: Path, folder: Path, source: Path) -> World:
         git=git,
         reviews=reviews,
         read_only=list(pins),
+        releases=release_lists(),
     )
     slack = Slack(log, token=bot, channels=[settings["slack"]["channel"]])
 

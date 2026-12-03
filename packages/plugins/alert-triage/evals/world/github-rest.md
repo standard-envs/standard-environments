@@ -48,6 +48,19 @@ A `/search/issues` item's `user` is the same REST account as the pull request re
 - An App token's 200 on `/` is inferred from the no-credential answer, not recorded.
 - An App token's `/rate_limit` is the sign-in's 15 resources, also not recorded.
 
+## Calls the target gate makes
+| Method and path | What sends it | What the fake answers | Call site |
+| --- | --- | --- | --- |
+| GET `/repos/{owner}/{repo}/releases` | `mise` (2026.3.9) in the target gate, from the pinned `aqua:cli/cli` version the target's own test uses (`"0.0.1-not-a-release"`). No credential and no query string. | For a repository with a recorded list (`tests/data/github/releases/<owner>/<repo>.json`), 200 with that list whole, one page, no `Link` header. Any other repository: 404 with GitHub's `Not Found` body. | `cli/tests/test_pre_push_mise_task.py:1897` and `:2044`; mise `src/backend/aqua.rs:97-106` (its asset check makes this call) |
+| GET `/repos/{owner}/{repo}/releases/tags/{tag}` for `0.0.1-not-a-release` and `v0.0.1-not-a-release` | `mise` installing the pinned version, after the list. | Not served: the unknown-route 404 (`fake_github_rest.py` `_route`), the status GitHub gives for a tag that does not exist. | mise `src/github.rs:275-281` (`get_release_`) |
+
+Notes on use:
+- The three calls in the first table are the plugin's own Python. This section covers the calls mise makes for the gate. The gate's `gh` and `git` calls are in `github-git-and-cli.md`.
+- The recorded list is GitHub's real answer to `GET /repos/cli/cli/releases?per_page=100`, taken with one `gh api -i` call on 2026-12-03. The fixture keeps the first three entries whole, every field and every asset, because mise reads the first entry's asset names to detect checksum, attestation, SLSA, cosign and minisign features.
+- The fake has no pagination: it answers one page and sends no `Link` header. mise reads one page of a release list unless `MISE_LIST_ALL_VERSIONS` is set (mise `src/github.rs:142-161`), and no file in this repository sets it. Real GitHub sends `Link` to page 2, so the fake differs there, and nothing reads past that page.
+- A repository with a recorded list gets it, and any other gets 404. A new repository needs only its fixture file: `world.py`'s `release_lists()` reads every file under `tests/data/github/releases/`, and `inputs()` lists them for the sidecar layout.
+- The tag routes are not served. For the pinned version the fake's 404 is the status GitHub gives, and mise's message names only that status and the URL. The live check (mise 2026.3.9, unauthenticated, 2026-12-03) failed on both tag URLs with `HTTP status client error (404 Not Found)`. A scenario that needs an existing tag must add its route first.
+
 ## State the fake must keep
 - App installation `169715718` (recorded; any id works if the credential JSON agrees) that issues tokens only for repositories it is installed on and answers 201 with `token`, `expires_at`, `permissions`, `repository_selection`, `repositories`.
 - A token table and the user table, so the pull read can check that the bearer reaches the repository: a token the fake minted for it (the plugin sends one it got from the first call) or a sign-in that owns it.
