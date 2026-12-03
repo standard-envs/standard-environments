@@ -339,9 +339,8 @@ def _a_report_token() -> str:
 
 
 async def test_an_outcome_reads_cancelled_failed_and_ready(monkeypatch) -> None:
-    """Cancelled is cancelled; no result, a failed CLI and a missing report each fail
-    with their reason; a report with a credential-shaped path fails generically; a
-    good report is recorded ready."""
+    """Cancelled is cancelled; no result, a failed CLI, a missing report and a
+    credential-shaped path each fail with their reason; a good report records ready."""
     from ge_api.services import plugin_results
     from ge_api.services.analyses import ENTRY_FILE
     from ge_core.adapters.cloud_run_jobs import ExecutionState
@@ -469,10 +468,15 @@ async def test_filing_a_result_sets_the_columns_or_leaves_a_filed_run_alone(
     """A queued run takes the outcome's status, error, manifest and token counts; an
     already-filed run keeps its row and has its trees and usage retained."""
     from ge_api.services import plugin_results
+    from ge_core.layer_manifest import LayerEntry
     from ge_core.plugin_exec import PluginResult
 
+    report_files = (LayerEntry("SUMMARY.md", "sha256:" + "3" * 64, 4, mode=0o644),)
     ready = plugin_results._Outcome(
-        plugin_results.AnalysisStatus.READY, manifest_digest="sha256:d", file_count=2
+        plugin_results.AnalysisStatus.READY,
+        manifest_digest="sha256:d",
+        file_count=2,
+        files=report_files,
     )
 
     async def outcome(*_args, **_kwargs):
@@ -524,7 +528,7 @@ async def test_filing_a_result_sets_the_columns_or_leaves_a_filed_run_alone(
     assert analysis.manifest_digest == "sha256:d"
     assert (analysis.input_tokens, analysis.cached_input_tokens) == (3, 1)
     assert analysis.output_tokens is None
-    assert recorded == [("a", ready.files)]
+    assert recorded == [("a", report_files)]
     assert notified == ["a"]
     assert session.flush.await_count == 1
     assert session.execute.await_count == 1

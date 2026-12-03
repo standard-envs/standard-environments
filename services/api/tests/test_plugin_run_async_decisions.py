@@ -1,6 +1,5 @@
-"""Plugin store and async decisions: queued-run refusals, saving picks and settings,
-external orders, shipped settings reads, cancellation, freeze refusals and launch
-refusals, with one fake session and fakes at the seams."""
+"""Plugin store and async decisions: queued-run refusals, saved picks and settings,
+external orders, settings reads, cancellation and launch/freeze refusals."""
 
 from __future__ import annotations
 
@@ -29,6 +28,7 @@ from ge_api.services.plugin_runs import (
     save_settings,
 )
 from ge_core.models.credential import CredentialKind
+from ge_core.ports.gateway_route import GatewayProtocol
 from ge_core.ports.identity import Principal, Role
 
 MEMBER = Principal(user_id="member", role=Role.CONTRIBUTOR)
@@ -675,7 +675,7 @@ async def test_a_judge_route_needs_the_gateway_and_its_own_provider_key(
     assert priced_for["price"] is priced
     assert priced_for["route"]["role"] == "judge"
     assert priced_for["route"]["served_model"] == "gpt-5"
-    assert priced_for["route"]["protocol"] is not None
+    assert priced_for["route"]["protocol"] is GatewayProtocol.OPENAI_COMPATIBLE
 
 
 async def test_a_role_is_admitted_through_its_model_check_and_route(
