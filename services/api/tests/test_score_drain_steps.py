@@ -63,7 +63,14 @@ async def test_work_that_finishes_runs_once_in_a_savepoint() -> None:
     work.assert_awaited_once()
 
 
-@pytest.mark.parametrize("state", sorted(sp.TRANSIENT_STATES))
+@pytest.mark.parametrize(
+    "state",
+    [
+        pytest.param("40001", id="serialization-failure"),
+        pytest.param("40P01", id="deadlock"),
+        pytest.param("55P03", id="lock-not-available"),
+    ],
+)
 async def test_a_transient_failure_is_retried_in_a_fresh_savepoint(state) -> None:
     """A serialization failure, deadlock or lock timeout runs the work again, and the
     second try's success is the answer."""

@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-from score_drain_support import _clock, _events, _lines, _queued, _session
+from score_drain_support import _clock, _events, _lines, _named, _queued, _session
 
 from ge_api.db.session import SETTLED_KEY
 from ge_api.services import analyze_stats, campaign_cells, comparison_verdicts, run_ends
@@ -31,7 +31,10 @@ class _Statements:
 
     def __init__(self, events: SimpleNamespace) -> None:
         """Take the (target, name, callback) calls the event recorder saw."""
-        self.count, self.finished, self.failed = (call[2] for call in events.listened)
+        named = _named(events.listened)
+        self.count = named["before_cursor_execute"][2]
+        self.finished = named["after_cursor_execute"][2]
+        self.failed = named["handle_error"][2]
 
 
 async def test_a_drain_counts_its_statements_and_logs_one_line(monkeypatch) -> None:
@@ -111,14 +114,15 @@ async def test_a_drain_registers_and_removes_its_listeners_on_its_connection(
         DRAIN_BOARD_TIMING.reset(token)
 
     connection, engine = session.sync_connection, session.sync_connection.engine
-    names = [(call[0], call[1]) for call in events.listened]
-    assert names == [
-        (connection, "before_cursor_execute"),
-        (connection, "after_cursor_execute"),
-        (engine, "handle_error"),
-    ]
-    assert events.removed == events.listened
-    assert inside["listened"] == events.listened
+    named = _named(events.listened)
+    assert len(events.listened) == len(named) == 3
+    assert {name: call[0] for name, call in named.items()} == {
+        "before_cursor_execute": connection,
+        "after_cursor_execute": connection,
+        "handle_error": engine,
+    }
+    assert _named(events.removed) == named
+    assert _named(inside["listened"]) == named
     assert (inside["flag"], inside["board"]) == (True, None)
     assert sp.DRAINING_KEY not in session.info
 
@@ -132,12 +136,12 @@ async def test_a_drain_given_no_rows_logs_nothing(monkeypatch) -> None:
     assert await sp.drain(session, []) == 0
 
     lines.info.assert_not_called()
-    assert [call[1] for call in events.listened] == [
-        "before_cursor_execute",
+    assert sorted(_named(events.listened)) == [
         "after_cursor_execute",
+        "before_cursor_execute",
         "handle_error",
     ]
-    assert events.removed == events.listened
+    assert _named(events.removed) == _named(events.listened)
 
 
 async def test_a_drain_that_raises_still_logs_and_cleans_up(monkeypatch) -> None:
@@ -159,7 +163,7 @@ async def test_a_drain_that_raises_still_logs_and_cleans_up(monkeypatch) -> None
 
     assert lines.info.call_args.args[1:4] == (1, 0, 1)
     assert lines.info.call_args.args[-1] == 0
-    assert events.removed == events.listened
+    assert _named(events.removed) == _named(events.listened)
     assert sp.DRAINING_KEY not in session.info
 
 

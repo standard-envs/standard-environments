@@ -102,6 +102,11 @@ def _events(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     return seen
 
 
+def _named(calls: list[tuple[Any, ...]]) -> dict[str, tuple[Any, ...]]:
+    """The recorded (target, name, callback) calls keyed by event name."""
+    return {call[1]: call for call in calls}
+
+
 def _queued(queue_id: int, job_id: Any = None, **fields: Any) -> SimpleNamespace:
     """One queue row: a task change of acme/task when *job_id* is None, as the drain
     reads it."""
