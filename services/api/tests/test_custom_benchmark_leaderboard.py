@@ -3,7 +3,6 @@ toward, the samples that match it, and the page a viewer reads, with no database
 
 from __future__ import annotations
 
-from collections import defaultdict
 from collections.abc import Iterable
 from hashlib import sha256
 from types import SimpleNamespace
@@ -12,9 +11,9 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from custom_benchmarks_unit_support import EARLIER, OWNER, Result, Session, task
+from custom_benchmarks_unit_support import EARLIER, OWNER, task
 from custom_benchmarks_unit_support import benchmark as owned_benchmark
-from sqlalchemy.dialects import postgresql
+from selected_reads_support import Reads, bound
 
 from ge_api import leaderboard_admission
 from ge_api.db.tables import (
@@ -59,36 +58,6 @@ CONFIG: dict[str, Any] = {
     "reasoning_effort": "high",
     "agent_options": {},
 }
-
-
-class Reads(Session):
-    """The fake session answering each read by what it selects, in order among reads
-    that select the same; each queued row holds one value of each selected kind."""
-
-    def __init__(
-        self, answers: dict[tuple[str, ...], list[list[Any]]], **queues: Any
-    ) -> None:
-        """Queue *answers* by what a read selects; *queues* are the base session's."""
-        super().__init__(**queues)
-        self.answers = {key: list(batches) for key, batches in answers.items()}
-        self.asked: defaultdict[tuple[str, ...], list[Any]] = defaultdict(list)
-
-    # Review finding shown invalid: an unqueued read gets no rows and a leftover answer
-    # fails nothing. Requiring every read would pin the query plan, not the result
-    # (STA-264). A dropped read still fails the asserts on what it would have returned.
-    async def execute(self, statement: Any, *_args: object) -> Result:
-        """The next answer queued for what *statement* selects (no rows when none is),
-        keeping *statement* in `asked`."""
-        selected = statement.column_descriptions
-        key = tuple(column["name"] for column in selected)
-        self.asked[key].append(statement)
-        batches = self.answers.get(key, [])
-        rows = batches.pop(0) if batches else []
-        for row in rows:
-            for value, column in zip(row, selected, strict=True):
-                if isinstance(column["type"], type):
-                    assert isinstance(value, column["type"])
-        return Result(rows)
 
 
 @pytest.fixture
@@ -313,12 +282,6 @@ def saved(group: LeaderboardComparisonGroup, versions: list[Task]) -> dict[str, 
         **group.model_dump(mode="json"),
         "task_families": {str(v.task_id): [v.org, v.name] for v in versions},
     }
-
-
-def bound(statement: sa.CTE | sa.Select[Any]) -> list[Any]:
-    """The values a read binds (for matched samples: digests, families and pools)."""
-    query = sa.select(statement) if isinstance(statement, sa.CTE) else statement
-    return list(query.compile(dialect=postgresql.dialect()).params.values())
 
 
 def asked_digests(session: Reads) -> set[Any]:

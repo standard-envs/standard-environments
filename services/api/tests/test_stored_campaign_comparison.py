@@ -349,6 +349,61 @@ async def test_community_build_uses_shared_groups_and_keeps_the_newest_grade(
     assert not any(name.startswith("submitted_by") for name in pool.params)
 
 
+async def test_library_build_reads_its_dataset_pool_and_keeps_each_ordinal_mean(
+    monkeypatch,
+):
+    """A Library campaign scores its dataset's community pool, never shared groups,
+    keeping each other setup's mean per task and counting its own outside trials."""
+    community = Mock(wraps=campaign_comparison.community_scope)
+    shared = Mock(wraps=campaign_comparison.shared_group_scope)
+    monkeypatch.setattr(campaign_comparison, "community_scope", community)
+    monkeypatch.setattr(campaign_comparison, "shared_group_scope", shared)
+    session = AsyncMock()
+    session.scalar.return_value = SimpleNamespace(
+        campaign_id=CAMPAIGN_ID,
+        dataset_id=UUID(int=2),
+        custom_benchmark_id=None,
+        config_digest="campaign",
+    )
+    session.begin_nested = Mock(return_value=AsyncMock())
+    plan = Mock()
+    plan.scalar_one.return_value = "auto"
+    means = Mock()
+    config = {
+        "harness": "codex",
+        "harness_version": "1",
+        "model_provider": "openai",
+        "model_name": "gpt-6-luna",
+        "reasoning_effort": "high",
+    }
+    means.all.return_value = [
+        ("other", config, 0, 0.5, 0, 0),
+        ("other", config, 1, 0.25, 0, 0),
+        ("campaign", config, 0, 1.0, 3, 0),
+    ]
+    session.execute.side_effect = [plan, means, None, []]
+
+    comparison = await build_campaign_comparison(session, CAMPAIGN_ID)
+
+    assert comparison is not None
+    assert comparison.outside_trials == 3
+    assert [(row.config_digest, row.task_means) for row in comparison.rows] == [
+        ("other", {0: 0.5, 1: 0.25})
+    ]
+    community.assert_called_once_with(UUID(int=2))
+    shared.assert_not_called()
+
+
+async def test_a_campaign_the_viewer_cannot_read_builds_no_comparison() -> None:
+    """A campaign hidden by the readable rule, or gone, builds nothing and reads no
+    pool."""
+    session = AsyncMock()
+    session.scalar.return_value = None
+
+    assert await build_campaign_comparison(session, CAMPAIGN_ID) is None
+    session.execute.assert_not_awaited()
+
+
 async def test_republication_rebuilds_by_source_even_after_all_pins_change(monkeypatch):
     """Republishing queues historical campaigns regardless of their pinned tasks."""
     benchmark = SimpleNamespace(
