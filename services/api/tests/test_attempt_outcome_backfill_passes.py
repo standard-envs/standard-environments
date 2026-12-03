@@ -866,6 +866,29 @@ async def test_a_dry_run_rolls_the_repair_back_and_an_apply_keeps_it(
     )
 
 
+async def test_an_error_inside_the_repair_reverts_its_rows_with_no_rollback_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A flush that raises leaves the repaired trial as stored, as the session's own
+    rollback would, and the pass never awaits its explicit rollback."""
+    _patching(monkeypatch)
+    _demoting(monkeypatch)
+    trial = _graded_timeout()
+    session = _repairing([trial], [_scored_row(trial)])
+    session.flush.side_effect = RuntimeError("flush failed")
+
+    with pytest.raises(RuntimeError, match="flush failed"):
+        await _backfill_graded_agent_errors(
+            session, trial_ids=[trial.trial_id], dry_run=False
+        )
+
+    assert [s.rollback.await_count for s in session.savepoints] == [0]
+    assert (trial.exception_type, SCORE_REASON_KEY in trial.harbor_payload) == (
+        "AgentTimeoutError",
+        True,
+    )
+
+
 @pytest.mark.parametrize("dry_run", [False, True])
 async def test_a_dry_run_drops_the_zero_row_it_added_and_an_apply_keeps_it(
     monkeypatch: pytest.MonkeyPatch, dry_run: bool

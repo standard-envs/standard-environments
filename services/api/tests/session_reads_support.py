@@ -49,8 +49,11 @@ class Savepoint:
         ]
         return self
 
-    async def __aexit__(self, *_: Any) -> None:
-        """Close the savepoint without touching its rollback count."""
+    async def __aexit__(self, exc_type: Any, *_: Any) -> None:
+        """Close the savepoint; an exception out of it reverts the rows as SQLAlchemy
+        does, without counting as the pass's own rollback."""
+        if exc_type is not None:
+            await self._restore()
 
     async def _restore(self) -> None:
         """Drop the rows added since the open and reset each tracked row's columns."""
