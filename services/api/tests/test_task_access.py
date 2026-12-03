@@ -148,7 +148,10 @@ def test_visible_to_and_runnable_to_cover_anonymous_admin_and_contributor() -> N
     assert "custom_benchmarks.benchmark_id =" in anon_bench_sql
     assert str(bench_id) in anon_bench_sql
     assert "NOT (custom_benchmarks.visibility = 'public'" in anon_bench_sql
-    assert "task_run_returns.fork_task_id = tasks.task_id" in anon_branches[-1]
+    assert any(
+        "task_run_returns.fork_task_id = tasks.task_id" in branch
+        for branch in anon_branches
+    )
 
     admin_sql = _compile(visible_to(Principal(user_id="op", role=Role.ADMIN)))
     assert admin_sql == "true"
@@ -178,10 +181,20 @@ def test_visible_to_and_runnable_to_cover_anonymous_admin_and_contributor() -> N
         )
         assert any("custom_benchmarks.visibility = 'public'" in b for b in branch_list)
 
-    assert "custom_benchmark_shares.user_id = 'contrib-1'" in read_branches[4]
-    assert "custom_benchmark_shares.can_edit IS true" not in read_branches[4]
-    assert "task_run_returns.fork_task_id = tasks.task_id" in read_branches[6]
+    assert any(
+        "custom_benchmark_shares.user_id = 'contrib-1'" in branch
+        and "custom_benchmark_shares.can_edit IS true" not in branch
+        for branch in read_branches
+    )
+    assert any(
+        "task_run_returns.fork_task_id = tasks.task_id" in branch
+        for branch in read_branches
+    )
 
-    assert "custom_benchmark_shares.can_edit IS true" in run_branches[4]
-    assert "custom_benchmarks.archived_at IS NULL" in run_branches[4]
+    assert any(
+        "custom_benchmark_shares.user_id = 'contrib-1'" in branch
+        and "custom_benchmark_shares.can_edit IS true" in branch
+        and "custom_benchmarks.archived_at IS NULL" in branch
+        for branch in run_branches
+    )
     assert not any("task_run_returns" in branch for branch in run_branches)

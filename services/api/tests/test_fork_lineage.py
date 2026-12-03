@@ -254,8 +254,8 @@ async def test_read_task_forks_raises_when_parent_inaccessible() -> None:
 
 
 @pytest.mark.anyio
-async def test_read_task_forks_enforces_visibility_by_role_and_maps_refs() -> None:
-    """Contributors get visibility filters on drafts and tasks; admins see all."""
+async def test_read_task_forks_scopes_visibility_for_contributors() -> None:
+    """Contributors get visibility filters on parent, drafts, and fork tasks."""
     parent = _task_row(contributor_id="contrib-1", digest="sha256:p1")
     draft = _draft_row(contributor_id="contrib-1")
     fork_task = _task_row(contributor_id="other", digest="sha256:child1", version=2)
@@ -315,6 +315,14 @@ async def test_read_task_forks_enforces_visibility_by_role_and_maps_refs() -> No
     assert "contrib-1" in task_params.values()
     assert " OR true" not in task_sql and "true OR " not in task_sql
 
+
+@pytest.mark.anyio
+async def test_read_task_forks_grants_admin_full_lineage() -> None:
+    """Admins read all descendant drafts and active fork tasks without user scope."""
+    parent = _task_row(contributor_id="contrib-1", digest="sha256:p1")
+    draft = _draft_row(contributor_id="contrib-2")
+    fork_task = _task_row(contributor_id="other", digest="sha256:child1", version=2)
+
     admin_fake = _FakeSession(parent=parent, scalar_batches=[[draft], [fork_task]])
     admin = Principal(user_id="admin-1", role=Role.ADMIN)
     admin_lineage = await fork_lineage.read_task_forks(
@@ -340,6 +348,7 @@ async def test_read_task_forks_enforces_visibility_by_role_and_maps_refs() -> No
     ) in admin_draft_sql
     assert "tasks.forked_from_digest =" in admin_task_sql
     assert "sha256:p1" in admin_task_params.values()
+    assert "tasks.superseded_by_task_id IS NULL" in admin_task_sql
     assert "tasks.contributor_id =" not in admin_parent_sql
     assert "task_drafts.contributor_id =" not in admin_draft_sql
     assert "tasks.contributor_id =" not in admin_task_sql

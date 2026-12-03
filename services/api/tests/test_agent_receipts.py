@@ -59,14 +59,18 @@ def test_agent_spent_sql_checks_jsonpath_and_all_usage_columns() -> None:
     sql, params = _compile(clause)
     branches = [_compile(part)[0] for part in clause.clauses]
     assert len(branches) == 5
-    assert "jsonb_path_exists(trials.harbor_payload" in branches[0]
+    json_branches = [b for b in branches if b.startswith("jsonb_path_exists(")]
+    assert len(json_branches) == 1
+    assert "jsonb_path_exists(trials.harbor_payload" in json_branches[0]
     jsonpath = next(
         v for v in params.values() if isinstance(v, str) and "agent_execution" in v
     )
     assert f"@.{RETAINED_METRICS_KEY}.observed_trajectories > 0" in jsonpath
     assert "@.step_results[*].agent_execution.started_at != null" in jsonpath
     expected_cols = ("n_input_tokens", "n_output_tokens", "n_cache_tokens", "cost_usd")
-    assert branches[1:] == [f"trials.{col} IS NOT NULL" for col in expected_cols]
+    assert set(branches) - set(json_branches) == {
+        f"trials.{col} IS NOT NULL" for col in expected_cols
+    }
     assert sql.count(" OR ") == 4
     assert " AND " not in sql
 
