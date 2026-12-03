@@ -226,9 +226,7 @@ operator's suggestion on an unpublished page stays private even when its base wa
 published previously. Operators can explicitly choose `?view=draft` for a private new
 proposal, including a new-page proposal. Explicit views require the corresponding current
 revision or an accessible parent; omitted views retain existing behavior.
-Under the docs write lock, each author may have at most 20 pending proposals and submit
-at most 10 proposals per rolling 24 hours; decisions free pending capacity. These limits
-retain decisions and do not expire or delete history. Operators accept a pending suggestion
+Operators accept a pending suggestion
 into a private draft or reject it with a nonblank reason; stale bases cannot overwrite a
 newer draft. Each new decision stores the
 operator's user ID, display name if available, and time. The proposal card shows
