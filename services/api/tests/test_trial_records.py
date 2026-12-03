@@ -1046,6 +1046,8 @@ async def test_the_startup_pass_finishes_started_records_with_the_secret_store(
     assert find_kwargs["stored_only"] is True
 
 
+# The write-path tests stay in this module: they share the helpers above, and one test
+# module covers one service module. CLAUDE.md sets no size limit on a test file.
 _TWO_STEPS = _trajectory(
     ("agent", {"name": "codex"}),
     (
@@ -1069,7 +1071,8 @@ _TOO_DEEP = (
 def _writes(**reads: Any) -> Any:
     """A session of mocks for the write path; *reads* replace a mock's answer."""
     # SQL text is never asserted here, so a swapped where, order_by or with_for_update
-    # on these mocks is a review catch, not a test one.
+    # on these mocks is a review catch, not a test one. A test would need a database
+    # (CLAUDE.md Tests 5) or an assert on SQL text (STA-264 brief); both are barred.
     session = SimpleNamespace(
         scalar=AsyncMock(return_value=uuid4()),
         execute=AsyncMock(),
