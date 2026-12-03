@@ -98,7 +98,7 @@ def _scene(
         }
     )
     # Both reads select whole TrialAnalysis rows, so a column key cannot tell them
-    # apart; they answer in call order and their where clauses stay unpinned (Tests 5).
+    # apart; they answer in call order, and `_bound` reads the scope each one binds.
     session.scalar = AsyncMock(side_effect=[active, previous])
     session.add = MagicMock(side_effect=events.append)
     session.flush = AsyncMock(side_effect=lambda: events.append("flush"))
@@ -179,6 +179,11 @@ def _scopes(args: tuple[Any, ...]) -> list[str]:
     return [params["scope"] for params in args[1:]]
 
 
+def _bound(ask: Any) -> list[Any]:
+    """The values the statement of one `session.scalar` call binds, in clause order."""
+    return list(ask.args[0].compile().params.values())
+
+
 def _job_row(scene: SimpleNamespace) -> JobSubmission:
     """The analysis job row the scene's enqueue added."""
     return cast(JobSubmission, scene.events[0])
@@ -257,6 +262,19 @@ async def test_the_trial_is_locked_by_its_id_before_the_duplicate_check() -> Non
     await _enqueue(scene)
 
     assert order == [f"lock trial-analysis:{scene.trial.trial_id}", "duplicate check"]
+
+
+async def test_the_duplicate_check_reads_only_this_trials_live_analyses() -> None:
+    """The duplicate check binds this trial's id and only the pending and running
+    states, so another trial's or a finished analysis is never returned."""
+    active, job = _running()
+    scene = _scene(active=active, jobs=(job,))
+
+    await _enqueue(scene)
+
+    bound = _bound(scene.session.scalar.await_args_list[0])
+    assert scene.trial.trial_id in bound
+    assert [RunStatus.PENDING, RunStatus.RUNNING] in bound
 
 
 async def test_a_running_analysis_is_returned_when_nothing_is_asked_for(
@@ -425,6 +443,22 @@ async def test_the_callers_previous_analysis_fills_what_is_not_asked(
     assert (queued.agent, queued.model) == (agent, model)
     assert admission.estimate.call_args.kwargs["agents"] == [agent]
     assert admission.estimate.call_args.kwargs["models"] == [model]
+
+
+async def test_the_previous_analysis_is_read_for_this_trial_and_this_caller(
+    monkeypatch,
+) -> None:
+    """The caller's previous analysis is read by this trial's id and the caller's id, so
+    another user's analysis never sets the inherited target."""
+    _admission(monkeypatch)
+    previous = _analysis(agent="claude-code", model="kept/model")
+    scene = _scene(previous=previous, jobs=(_job(job_id=previous.job_id),))
+
+    await _enqueue(scene)
+
+    bound = _bound(scene.session.scalar.await_args_list[1])
+    assert scene.trial.trial_id in bound
+    assert USER in bound
 
 
 @pytest.mark.parametrize(
