@@ -305,6 +305,68 @@ async def test_a_failed_pass_backs_off_doubling_then_waits_for_the_next_deadline
     assert caplog.messages.count("campaign expiry pass failed") == 2
 
 
+async def test_failed_pass_backoff_respects_its_ceiling(
+    monkeypatch: pytest.MonkeyPatch,
+    waits: dict[str, list[Any]],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Repeated failed passes respect the configured maximum retry delay."""
+    wakes = WorkerWakes()
+    wakes.resync()
+    monkeypatch.setattr(campaign_expiry, "worker_wakes", wakes)
+    # Code rule 11 treats failure backoff as a wait. A synthetic ceiling exercises
+    # the clamp independently of the shared production delay.
+    monkeypatch.setattr(campaign_expiry, "LAST_BACKOFF_SECONDS", 3.0)
+    stop = asyncio.Event()
+
+    async def stop_after_fourth_failure(stop: asyncio.Event, seconds: float) -> None:
+        """Record a backoff and stop after the fourth failure."""
+        waits["rests"].append(seconds)
+        if len(waits["rests"]) == 4:
+            stop.set()
+
+    monkeypatch.setattr(campaign_expiry, "rest", stop_after_fourth_failure)
+    factory = sessions(*(Down({}) for _ in range(4)))
+
+    await asyncio.wait_for(campaign_expiry.campaign_expiries(factory, stop), 1)
+
+    assert waits == {"rests": [1.0, 2.0, 3.0, 3.0], "delays": []}
+    assert caplog.messages.count("campaign expiry pass failed") == 4
+
+
+async def test_failed_pass_backoff_resets_after_a_clean_pass(
+    monkeypatch: pytest.MonkeyPatch,
+    waits: dict[str, list[Any]],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A successful pass resets the next failed pass to a one-second backoff."""
+    wakes = WorkerWakes()
+    wakes.resync()
+    monkeypatch.setattr(campaign_expiry, "worker_wakes", wakes)
+    stop = asyncio.Event()
+
+    async def stop_after_second_failure(stop: asyncio.Event, seconds: float) -> None:
+        """Record a backoff and stop after the second failure."""
+        waits["rests"].append(seconds)
+        if len(waits["rests"]) == 2:
+            stop.set()
+
+    async def continue_after_clean_pass(
+        _changed: asyncio.Event, _stop: asyncio.Event, delay: float | None
+    ) -> None:
+        """Record the successful pass's deadline and continue immediately."""
+        waits["delays"].append(delay)
+
+    monkeypatch.setattr(campaign_expiry, "rest", stop_after_second_failure)
+    monkeypatch.setattr(campaign_expiry, "wait_for_change", continue_after_clean_pass)
+    factory = sessions(Down({}), Reads({}, scalar=[Decimal("42")]), Down({}))
+
+    await asyncio.wait_for(campaign_expiry.campaign_expiries(factory, stop), 1)
+
+    assert waits == {"rests": [1.0, 1.0], "delays": [42.0]}
+    assert caplog.messages.count("campaign expiry pass failed") == 2
+
+
 async def test_with_no_change_listener_the_loop_reads_nothing_and_waits(
     monkeypatch: pytest.MonkeyPatch, waits: dict[str, list[Any]]
 ) -> None:
