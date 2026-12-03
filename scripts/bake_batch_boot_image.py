@@ -10,13 +10,28 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
+import shlex
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from datetime import UTC, datetime
+from typing import Any
 
 SOURCE_IMAGE_FAMILY = "batch-debian-12-official"
 SOURCE_IMAGE_PROJECT = "batch-custom-image"
+DEFAULT_REGISTRY_HOST = "us-east1-docker.pkg.dev"
+DEFAULT_DISK_GB = 50
+RECIPE_SCHEMA = 1
+# GCE compute#image.description vendor limit (2048 chars):
+# https://cloud.google.com/compute/docs/reference/rest/v1/images
+MAX_DESCRIPTION_CHARS = 2048
+_HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]+)?$")
+_REF_RE = re.compile(
+    r"^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]+)?"
+    r"(?:/[A-Za-z0-9._-]+)+@sha256:[0-9a-f]{64}$"
+)
 SYSBOX_VERSION = "0.7.1"
 FUSE3_VERSION = "3.14.0-4"  # Debian 12 ships FUSE 2; sysbox-fs needs fusermount3
 SYSBOX_DEB_SHA256 = "9d6d5484f980d0a17f86c492c1262015c2afb66280bdb97215b79fde6a0261c5"
@@ -96,13 +111,157 @@ def startup_script(
     extras = (KERNEL_6_12_INSTALL if kernel_6_12 else "") + (
         SYSBOX_INSTALL if sysbox else ""
     )
-    pull = DOCKER_PULL % {"host": host, "refs": " ".join(refs)} if refs else ""
+    quoted_refs = " ".join(shlex.quote(ref) for ref in refs)
+    pull = (
+        DOCKER_PULL % {"host": shlex.quote(host), "refs": quoted_refs} if refs else ""
+    )
     return (PREAMBLE % {"sysbox": extras}) + pull + EPILOGUE
 
 
-def run(args: list[str], **kw) -> subprocess.CompletedProcess:
+def run(args: list[str], **kw: Any) -> subprocess.CompletedProcess:
     """Run a gcloud subprocess capturing stdout/stderr and raising on failure."""
     return subprocess.run(args, check=True, text=True, capture_output=True, **kw)
+
+
+def _validate_host(host: object) -> str:
+    """Ensure registry host is a valid hostname[:port] without shell characters."""
+    if not isinstance(host, str) or not _HOST_RE.fullmatch(host):
+        raise ValueError(f"invalid registry host: {host!r}")
+    return host
+
+
+def _validate_refs(refs: Sequence[str], *, kernel_6_12: bool) -> list[str]:
+    """Ensure refs are non-empty (unless --kernel-6-12) and strict sha256 refs."""
+    if not refs and not kernel_6_12:
+        raise ValueError("refs required unless --kernel-6-12 is set")
+    bad = [r for r in refs if not isinstance(r, str) or not _REF_RE.fullmatch(r)]
+    if bad:
+        raise ValueError(f"refs must be strict digest-pinned registry refs: {bad}")
+    return list(refs)
+
+
+def encode_recipe(
+    *,
+    source_image: str,
+    registry_host: str,
+    disk_gb: int,
+    sysbox: bool,
+    kernel_6_12: bool,
+    refs: Sequence[str],
+) -> str | None:
+    """Serialize the bake recipe for --description, or None if over GCE's cap."""
+    payload = json.dumps(
+        {
+            "schema": RECIPE_SCHEMA,
+            "source_image": source_image,
+            "registry_host": registry_host,
+            "disk_gb": disk_gb,
+            "sysbox": sysbox,
+            "kernel_6_12": kernel_6_12,
+            "refs": list(refs),
+        },
+        separators=(",", ":"),
+    )
+    if len(payload) > MAX_DESCRIPTION_CHARS:
+        return None
+    return payload
+
+
+def parse_recipe(description: str) -> dict[str, Any]:
+    """Parse and validate a recorded bake recipe from an image description."""
+    if not description.strip():
+        raise ValueError("image has no recorded bake recipe in description")
+    try:
+        data = json.loads(description)
+    except json.JSONDecodeError as exc:
+        raise ValueError("image description is not valid recipe JSON") from exc
+    if not isinstance(data, dict) or data.get("schema") != RECIPE_SCHEMA:
+        raise ValueError(f"unsupported bake recipe schema: {data!r}")
+    host = _validate_host(data.get("registry_host"))
+    disk_gb = data.get("disk_gb")
+    sysbox = data.get("sysbox")
+    kernel_6_12 = data.get("kernel_6_12")
+    raw_refs = data.get("refs")
+    if isinstance(disk_gb, bool) or not isinstance(disk_gb, int) or disk_gb <= 0:
+        raise ValueError("recipe disk_gb must be a positive integer")
+    if not isinstance(sysbox, bool) or not isinstance(kernel_6_12, bool):
+        raise ValueError("recipe sysbox and kernel_6_12 must be booleans")
+    if not isinstance(raw_refs, list):
+        raise ValueError("recipe refs must be a list")
+    refs = _validate_refs(raw_refs, kernel_6_12=kernel_6_12)
+    return {
+        "registry_host": host,
+        "disk_gb": disk_gb,
+        "sysbox": sysbox,
+        "kernel_6_12": kernel_6_12,
+        "refs": refs,
+    }
+
+
+def _describe_family(project: str, family: str) -> dict[str, Any]:
+    """Fetch the latest GCE image metadata for *family* in *project*."""
+    try:
+        out = run(
+            [
+                "gcloud",
+                "--project",
+                project,
+                "--quiet",
+                "compute",
+                "images",
+                "describe-from-family",
+                family,
+                "--format=json",
+            ]
+        ).stdout
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or str(exc)).strip()
+        sys.exit(f"failed to inspect image family {project}/{family}: {detail}")
+    data = json.loads(out)
+    return data if isinstance(data, dict) else {}
+
+
+def _resolve_recipe(
+    p: argparse.ArgumentParser, a: argparse.Namespace
+) -> tuple[str, int, bool, bool, list[str]]:
+    """Resolve bake inputs either from CLI flags or from --rebake's stored recipe."""
+    if a.rebake:
+        conflicts = [
+            name
+            for name, present in (
+                ("refs", bool(a.refs)),
+                ("--sysbox", a.sysbox),
+                ("--kernel-6-12", a.kernel_6_12),
+                ("--disk-gb", a.disk_gb is not None),
+                ("--registry-host", a.registry_host is not None),
+            )
+            if present
+        ]
+        if conflicts:
+            sys.exit(f"--rebake cannot be combined with {', '.join(conflicts)}")
+        prior = _describe_family(a.project, a.family)
+        try:
+            recipe = parse_recipe(str(prior.get("description") or ""))
+        except ValueError as exc:
+            sys.exit(f"cannot rebake family {a.family!r}: {exc}")
+        return (
+            recipe["registry_host"],
+            recipe["disk_gb"],
+            recipe["sysbox"],
+            recipe["kernel_6_12"],
+            recipe["refs"],
+        )
+    if not a.refs and not a.kernel_6_12:
+        p.error("refs required unless --kernel-6-12 is set")
+    disk_gb = DEFAULT_DISK_GB if a.disk_gb is None else a.disk_gb
+    if disk_gb <= 0:
+        sys.exit("--disk-gb must be a positive integer")
+    try:
+        host = _validate_host(a.registry_host or DEFAULT_REGISTRY_HOST)
+        refs = _validate_refs(a.refs, kernel_6_12=a.kernel_6_12)
+    except ValueError as exc:
+        sys.exit(str(exc))
+    return host, disk_gb, a.sysbox, a.kernel_6_12, refs
 
 
 def main() -> int:
@@ -112,11 +271,25 @@ def main() -> int:
     p.add_argument("--zone", required=True)
     p.add_argument("--subnetwork", required=True, help="subnet name or self link")
     p.add_argument("--service-account", required=True, help="runner SA email")
-    p.add_argument("--registry-host", default="us-east1-docker.pkg.dev")
+    p.add_argument(
+        "--registry-host",
+        default=None,
+        help=f"Artifact Registry host (default: {DEFAULT_REGISTRY_HOST})",
+    )
     p.add_argument("--family", required=True, help="ge-batch-<dataset>")
-    p.add_argument("--disk-gb", type=int, default=50)
+    p.add_argument(
+        "--disk-gb",
+        type=int,
+        default=None,
+        help=f"boot disk size in GB (default: {DEFAULT_DISK_GB})",
+    )
     p.add_argument("--machine-type", default="e2-standard-4")
     p.add_argument("--keep-vm", action="store_true")
+    p.add_argument(
+        "--rebake",
+        action="store_true",
+        help="reuse the recorded recipe on the latest --family image on a fresh base",
+    )
     p.add_argument(
         "--sysbox",
         action="store_true",
@@ -129,23 +302,47 @@ def main() -> int:
     )
     p.add_argument("refs", nargs="*", help="registry refs, digest-pinned")
     a = p.parse_args()
-    if not a.refs and not a.kernel_6_12:
-        p.error("refs required unless --kernel-6-12 is set")
-    bad = [r for r in a.refs if "@sha256:" not in r]
-    if bad:
-        sys.exit(f"refs must be digest-pinned: {bad}")
+    host, disk_gb, sysbox, kernel_6_12, refs = _resolve_recipe(p, a)
+
+    source_name = _describe_family(SOURCE_IMAGE_PROJECT, SOURCE_IMAGE_FAMILY).get(
+        "name"
+    )
+    resolved_source = (
+        source_name
+        if isinstance(source_name, str) and source_name
+        else SOURCE_IMAGE_FAMILY
+    )
+    description = encode_recipe(
+        source_image=resolved_source,
+        registry_host=host,
+        disk_gb=disk_gb,
+        sysbox=sysbox,
+        kernel_6_12=kernel_6_12,
+        refs=refs,
+    )
+    if description is None:
+        print(
+            f"warning: bake recipe exceeds {MAX_DESCRIPTION_CHARS} chars; "
+            "baking without --description (--rebake will require explicit refs)",
+            file=sys.stderr,
+        )
 
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     vm = f"ge-bake-{stamp}"
     image = f"{a.family}-{stamp}"
     script = startup_script(
-        host=a.registry_host,
-        refs=a.refs,
-        sysbox=a.sysbox,
-        kernel_6_12=a.kernel_6_12,
+        host=host,
+        refs=refs,
+        sysbox=sysbox,
+        kernel_6_12=kernel_6_12,
     )
     g = ["gcloud", "--project", a.project, "--quiet"]
-    print(f"creating bake VM {vm}", flush=True)
+    image_flag = (
+        f"--image={source_name}"
+        if isinstance(source_name, str) and source_name
+        else f"--image-family={SOURCE_IMAGE_FAMILY}"
+    )
+    print(f"creating bake VM {vm} from {resolved_source}", flush=True)
     run(
         g
         + [
@@ -159,9 +356,9 @@ def main() -> int:
             "--no-address",
             f"--service-account={a.service_account}",
             "--scopes=cloud-platform",
-            f"--image-family={SOURCE_IMAGE_FAMILY}",
+            image_flag,
             f"--image-project={SOURCE_IMAGE_PROJECT}",
-            f"--boot-disk-size={a.disk_gb}GB",
+            f"--boot-disk-size={disk_gb}GB",
             "--boot-disk-type=pd-balanced",
             "--shielded-secure-boot",
             "--shielded-vtpm",
@@ -209,20 +406,20 @@ def main() -> int:
     if status != "ok":
         sys.exit(f"startup script did not report ok (got {status!r}); VM {vm} kept")
     print(f"creating image {image} (family {a.family})", flush=True)
-    run(
-        g
-        + [
-            "compute",
-            "images",
-            "create",
-            image,
-            f"--source-disk={vm}",
-            f"--source-disk-zone={a.zone}",
-            f"--family={a.family}",
-            "--labels=ge-managed=true",
-            "--storage-location=" + a.zone.rsplit("-", 1)[0],
-        ]
-    )
+    create_cmd = g + [
+        "compute",
+        "images",
+        "create",
+        image,
+        f"--source-disk={vm}",
+        f"--source-disk-zone={a.zone}",
+        f"--family={a.family}",
+        "--labels=ge-managed=true",
+        "--storage-location=" + a.zone.rsplit("-", 1)[0],
+    ]
+    if description is not None:
+        create_cmd.append(f"--description={description}")
+    run(create_cmd)
     if not a.keep_vm:
         run(g + ["compute", "instances", "delete", vm, f"--zone={a.zone}"])
     print(f"boot image: projects/{a.project}/global/images/{image}")
