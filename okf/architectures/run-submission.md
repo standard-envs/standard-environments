@@ -2648,7 +2648,7 @@ totals take precedence. Recorded trial subtotals keep partial coverage even when
 no trajectory metadata is available. Run-group totals use complete receipts, while
 the retained usage summary and retry spend still include known partial amounts.
 Runs reads a provisional job amount through retained usage while coverage is partial.
-Positive measured cost with complete trajectory coverage can replace a provisional
+Measured cost (including zero) with complete trajectory coverage can replace a provisional
 amount or a historical zero in the Runs read. Replay preserves the stored amount.
 Run-group summaries preserve retained estimates when a historical job cost is a
 placeholder zero. Zero establishes recorded aggregate scope only when the retained

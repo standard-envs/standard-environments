@@ -596,7 +596,7 @@ def run_public_read(row: RunRow) -> RunRead:
         and (provisional or cost_usd == 0)
         and retained is not None
         and retained.known_cost_usd is not None
-        and retained.known_cost_usd > 0
+        and retained.known_cost_usd >= 0
         and not retained.missing_trajectory_inventory
         and retained.total_trajectories > 0
         and retained.cost_usd_covered_trajectories == retained.total_trajectories

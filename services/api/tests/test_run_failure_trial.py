@@ -126,19 +126,27 @@ def test_run_public_read_distinguishes_spend_from_result_counters(cost: float) -
 
 
 @pytest.mark.parametrize(
-    ("stored", "provisional", "complete", "expected_cost", "label"),
+    ("stored", "provisional", "complete", "retained_cost", "expected_cost", "label"),
     [
-        (0.0, False, True, 1.25, "$1.25"),
-        (0.75, True, True, 1.25, "$1.25"),
-        (0.75, True, False, None, "$1.2500 recorded · partial"),
-        (1.50, False, True, 1.50, "$1.50"),
+        (0.0, False, True, 1.25, 1.25, "$1.25"),
+        (0.75, True, True, 1.25, 1.25, "$1.25"),
+        (0.0, True, True, 0.0, 0.0, "$0.00"),
+        (0.75, True, False, 1.25, None, "$1.2500 recorded · partial"),
+        (1.50, False, True, 1.25, 1.50, "$1.50"),
     ],
-    ids=["stale-zero", "replayed-subtotal", "still-partial", "existing-job-total"],
+    ids=[
+        "stale-zero",
+        "replayed-subtotal",
+        "replayed-complete-zero",
+        "still-partial",
+        "existing-job-total",
+    ],
 )
 def test_runs_cost_after_matching_receipt_backfill(
     stored: float,
     provisional: bool,
     complete: bool,
+    retained_cost: float,
     expected_cost: float | None,
     label: str,
 ) -> None:
@@ -147,7 +155,7 @@ def test_runs_cost_after_matching_receipt_backfill(
     retained = {
         "total_trajectories": 2,
         "observed_trajectories": 2,
-        "known_cost_usd": 1.25,
+        "known_cost_usd": retained_cost,
         "cost_usd_covered_trajectories": 2 if complete else 1,
         "missing_trajectory_inventory": not complete,
     }
