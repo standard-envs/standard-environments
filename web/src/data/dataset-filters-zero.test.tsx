@@ -180,13 +180,20 @@ describe("useDatasets Library search and taxonomy filters over Zero", /** Cover 
     expect(fetch).toHaveBeenCalledTimes(4);
   });
 
-  it("answers metadata search from Zero with 0 REST calls and matchingTaskCount=null", /** Verify metadata-only q search matches name, org, and description locally without REST. */ () => {
+  it("answers metadata search from Zero with 0 REST calls and matchingTaskCount=null", /** Verify metadata-only q search matches every word across name, org, and description locally without REST. */ () => {
+    const PARTIAL_ID = "00000000-0000-4000-8000-000000000003";
     replica.list = [
       zeroPublication({
         datasetId: APEX_ID,
         name: "mercor/apex-agents",
         signedInScoredRunCount: 12,
         dataset: { datasetId: APEX_ID, name: "mercor/apex-agents", org: "mercor", taskCount: 48, description: "Financial analysis tasks." },
+      }),
+      zeroPublication({
+        datasetId: PARTIAL_ID,
+        name: "gair/coding-bench",
+        signedInScoredRunCount: 8,
+        dataset: { datasetId: PARTIAL_ID, name: "gair/coding-bench", org: "gair", taskCount: 16, description: "Software coding tasks." },
       }),
       zeroPublication({
         datasetId: AGENCY_ID,
@@ -199,7 +206,7 @@ describe("useDatasets Library search and taxonomy filters over Zero", /** Cover 
     const { Wrapper } = makeWrapper();
 
     const meta = renderHook(
-      /** Multi-word case-insensitive search across org and description. */ () => useDatasets("dev-contributor", { q: "GAIR clinical" }),
+      /** Multi-word case-insensitive search requires every word, excluding partial single-word matches. */ () => useDatasets("dev-contributor", { q: "GAIR clinical" }),
       { wrapper: Wrapper },
     );
     expect(meta.result.current.fromZero).toBe(true);
@@ -212,7 +219,7 @@ describe("useDatasets Library search and taxonomy filters over Zero", /** Cover 
       { wrapper: Wrapper },
     );
     expect(blankTaskSearch.result.current.fromZero).toBe(true);
-    expect(blankTaskSearch.result.current.data?.total).toBe(2);
+    expect(blankTaskSearch.result.current.data?.total).toBe(3);
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -476,6 +483,61 @@ describe("useDatasetFacets over Zero", /** Cover stored-pair Library facets, cro
     expect(fetch).toHaveBeenCalledTimes(2);
     replica.facets = zeroFacetsSnapshot({ viewerOnlyMemberCount: 1 });
     second.rerender();
+    await Promise.resolve();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    client.clear();
+  });
+
+  it("refreshes cached REST cards after live Zero taxonomy falls back on stale counts without re-arming on unusable emissions", /** Verify live-to-rejected taxonomy fallback bypasses the 30 s REST cache once and ignores later unusable snapshots. */ async () => {
+    const filters: datasetApi.DatasetFilters = { domain: "Finance & Accounting" };
+    const staleCollection: datasetApi.DatasetCollection = {
+      items: [{
+        id: AGENCY_ID, org: "gair", name: "gair/agency-bench", version: "1.0.0",
+        taskCount: 24, scoredRunCount: 5, matchingTaskCount: 1,
+        licenseExpression: "Apache-2.0", sourceRevision: "v1.0.0",
+        description: "Cached REST.", sourcePublishedAt: null, derived: false,
+      }],
+      total: 1,
+    };
+    const freshCollection: datasetApi.DatasetCollection = {
+      items: [{
+        id: APEX_ID, org: "mercor", name: "mercor/apex-agents", version: "1.0.0",
+        taskCount: 48, scoredRunCount: 12, matchingTaskCount: 30,
+        licenseExpression: "Apache-2.0", sourceRevision: "v1.0.0",
+        description: "Fresh REST.", sourcePublishedAt: null, derived: false,
+      }],
+      total: 1,
+    };
+    const fetch = vi.spyOn(datasetApi, "fetchDatasets")
+      .mockResolvedValueOnce(staleCollection)
+      .mockResolvedValue(freshCollection);
+    const client = createQueryClient();
+    /** Provide production 30 s staleTime defaults. */
+    function ProdWrapper({ children }: { children: ReactNode }) {
+      return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    }
+
+    replica.facets = undefined;
+    const view = renderHook(/** Read taxonomy cards from REST while Zero is off. */ () => useDatasets("dev-contributor", filters), { wrapper: ProdWrapper });
+    await waitFor(/** Wait for initial cached REST cards. */ () => expect(view.result.current.data?.items[0]?.id).toBe(AGENCY_ID));
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    replica.facets = zeroFacetsSnapshot();
+    view.rerender();
+    expect(view.result.current.fromZero).toBe(true);
+    expect(view.result.current.data?.items[0]?.id).toBe(APEX_ID);
+
+    replica.facets = zeroFacetsSnapshot({ hasCountStaleMarks: true });
+    view.rerender();
+    await waitFor(/** Guard rejection after live Zero refetches REST once instead of serving stale cached REST. */ () => expect(fetch).toHaveBeenCalledTimes(2));
+    await waitFor(/** Fresh REST cards replace the pre-Zero cache. */ () => expect(view.result.current.data?.items[0]?.description).toBe("Fresh REST."));
+
+    replica.facets = zeroFacetsSnapshot({ viewerOnlyMemberCount: 1 });
+    view.rerender();
+    await Promise.resolve();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    replica.facets = zeroFacetsSnapshot({ viewerOnlyMemberCount: 1 });
+    view.rerender();
     await Promise.resolve();
     expect(fetch).toHaveBeenCalledTimes(2);
     client.clear();
