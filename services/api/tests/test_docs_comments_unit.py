@@ -293,3 +293,36 @@ async def test_new_thread_refuses_an_invalid_anchor(problem):
         "block is not" if problem == "missing_block" else "exactly match"
     ) in caught.value.detail
     session.commit.assert_not_awaited()
+
+
+@pytest.mark.parametrize("view", ["published", "draft"])
+async def test_comment_listing_applies_public_and_publication_guards(view):
+    """Published counts and candidates exclude private or unpublished threads."""
+    import sqlalchemy as sa
+    from docs_unit_support import has_predicate
+
+    from ge_api.db.tables.docs import DocComment, DocPublication
+
+    page_id, live_id = uuid4(), uuid4()
+    page = namespace(id=page_id, published_revision_id=live_id)
+    revision = namespace(id=live_id, page_id=page_id)
+    selected = Mock(first=Mock(return_value=(page, revision)))
+    candidates = Mock(tuples=Mock(return_value=[]))
+    session = namespace(
+        scalar=AsyncMock(return_value=0),
+        execute=AsyncMock(side_effect=[selected, candidates]),
+        scalars=AsyncMock(),
+    )
+    result = await docs_comments.comments(
+        session, namespace(is_admin=True), page_id, None, 10, 0, view
+    )
+    assert result["items"] == [] and result["total"] == 0
+    public = DocComment.public.is_(True)
+    published = sa.exists().where(DocPublication.revision_id == DocComment.revision_id)
+    for statement in (
+        session.scalar.await_args.args[0],
+        session.execute.await_args_list[1].args[0],
+    ):
+        assert has_predicate(statement, public) is (view == "published")
+        assert has_predicate(statement, published) is (view == "published")
+    session.scalars.assert_not_awaited()

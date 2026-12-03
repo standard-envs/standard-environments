@@ -341,3 +341,28 @@ async def test_public_proposal_accepts_when_every_image_is_published(monkeypatch
     session.add.assert_called_once()
     assert session.add.call_args.args[0].public is True
     session.commit.assert_awaited_once()
+
+
+@pytest.mark.parametrize("is_admin", [False, True])
+async def test_proposal_listing_filters_nonoperators_to_public_rows(is_admin):
+    """Both count and candidates apply the public guard only to readers."""
+    from docs_unit_support import has_predicate
+
+    from ge_api.db.tables.docs import DocProposal
+
+    candidates = Mock(tuples=Mock(return_value=[]))
+    session = namespace(
+        scalar=AsyncMock(return_value=0),
+        execute=AsyncMock(return_value=candidates),
+        scalars=AsyncMock(),
+    )
+    result = await docs_proposals.proposals(
+        session, namespace(is_admin=is_admin), None, None, 10, 0
+    )
+    assert result["items"] == [] and result["total"] == 0
+    predicate = DocProposal.public.is_(True)
+    assert has_predicate(session.scalar.await_args.args[0], predicate) is (not is_admin)
+    assert has_predicate(session.execute.await_args.args[0], predicate) is (
+        not is_admin
+    )
+    session.scalars.assert_not_awaited()
