@@ -31,6 +31,7 @@ from ge_api.services.cli_run_import import CliRunImportConflict, apply_cli_run_i
 from ge_api.services.results import _TrialCandidate
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.models.market import CredentialSource
+from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.runner import RunStatus
 
 
@@ -153,6 +154,7 @@ def _transient_trial(job_id: UUID, candidate: _TrialCandidate) -> Trial:
     model_info = model_info if isinstance(model_info, dict) else {}
     agent_result = payload.get("agent_result")
     agent_result = agent_result if isinstance(agent_result, dict) else {}
+    cost = agent_result.get("cost_usd")
     return Trial(
         trial_id=UUID(str(payload["id"])),
         job_id=job_id,
@@ -169,7 +171,10 @@ def _transient_trial(job_id: UUID, candidate: _TrialCandidate) -> Trial:
         n_input_tokens=agent_result.get("n_input_tokens"),
         n_cache_tokens=agent_result.get("n_cache_tokens"),
         n_output_tokens=agent_result.get("n_output_tokens"),
-        cost_usd=agent_result.get("cost_usd"),
+        cost_usd=cost,
+        cost_measurement_source=CostMeasurementSource.HARBOR_CONTEXT
+        if cost is not None
+        else None,
         harbor_payload={},
     )
 
@@ -595,6 +600,7 @@ async def test_incomplete_ingest_stops_replay_metadata_updates(
     trial.n_cache_tokens = 888
     trial.n_output_tokens = 777
     trial.cost_usd = 6.5
+    trial.cost_measurement_source = CostMeasurementSource.HARBOR_CONTEXT
     submission_state = (
         submission.status,
         submission.terminal_status,
@@ -618,6 +624,7 @@ async def test_incomplete_ingest_stops_replay_metadata_updates(
         trial.n_cache_tokens,
         trial.n_output_tokens,
         trial.cost_usd,
+        trial.cost_measurement_source,
     )
 
     async def incomplete_ingest(
@@ -663,6 +670,7 @@ async def test_incomplete_ingest_stops_replay_metadata_updates(
         trial.n_cache_tokens,
         trial.n_output_tokens,
         trial.cost_usd,
+        trial.cost_measurement_source,
     ) == trial_state
     assert analysis.report == previous_report
     assert analysis.report_digest == previous_digest
