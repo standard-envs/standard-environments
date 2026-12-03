@@ -922,7 +922,7 @@ test("no built style gives a footer link the button styling", () => {
     const inline = styleRules([...document.querySelectorAll("style")].map(/** Reads one inline style block. */ (style) => style.textContent).join("\n"));
     const anchors = [...document.querySelectorAll("footer a")];
     checked += anchors.length;
-    for (const { selectors, body } of [...sheets, ...inline].filter(/** Keeps rules that draw a button's box or colors. */ ({ body }) => buttonBox.test(body))) {
+    for (const { selectors } of [...sheets, ...inline].filter(/** Keeps rules that draw a button's box or colors. */ ({ body }) => buttonBox.test(body))) {
       for (const selector of selectors) {
         const rest = selector.replace(atRest, ":is(*)");
         if (noBox.test(rest)) continue;
