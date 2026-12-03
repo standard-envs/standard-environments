@@ -32,6 +32,7 @@ REPO_ROOT = PLUGIN.parents[2]
 CASES, BUNDLE = HERE / "cases", HERE / "bundle.toml"
 OUT = EVALS / "tasks"
 WORLD, REPLAY, RUBRIC = HERE / "world", HERE / "replay", HERE / "rubric"
+ORACLE = HERE / "oracle"  # copied into each task, never imported here: it runs on the plugin in `main`'s image
 for folder in (WORLD, REPLAY, RUBRIC):  # each imports its siblings by bare name, as it runs
     if str(folder) not in sys.path:
         sys.path.insert(0, str(folder))
@@ -154,6 +155,8 @@ def refusal(plugin_: Plugin, slug: str) -> str | None:
         return f'{slug}: the usage-limit notice a codex = "quota" case needs is not built yet'
     if case["alert"].get("fired_again"):
         return f"{slug}: the later alert a fired_again case needs is not built yet"
+    if case["goal"] == "ready" and "patch" not in case["fix"]:
+        return f"{slug}: the fix a ready case's oracle applies is not recorded yet"
     why = mail_refusal(plugin_, case)
     return f"{slug}: {why}" if why else None
 
@@ -295,7 +298,8 @@ def start_sh(b: dict[str, Any]) -> str:
     watch = _directory_watch("/run/trust-watch.out", "/run/trust-watch.err").rstrip("\n")
     return f"""#!/bin/sh
 # harbor-canary GUID {b["canary"]}
-# Trust the world, run the opening driver, hand the agent its HOME, then say `main` is ready.
+# Trust the world, run the opening driver, hand the agent its HOME, start the gate's Postgres (only root may),
+# then say `main` is ready.
 set -eu
 trust={trust}
 name={name}
@@ -312,6 +316,7 @@ cp "$trust/$name" /usr/local/share/ca-certificates/world-authority.crt
 update-ca-certificates
 {_driver(b, "opening.py")}
 chown -R {a["user"]}:{a["user"]} {a["home"]}
+start-test-postgres
 touch {b["replay"]["opened"]}
 exec "$@"
 """
@@ -404,6 +409,7 @@ def task_toml(b: dict[str, Any], plugin_: Plugin, case: dict[str, Any], slug: st
         for name in (finish.CALLS, finish.STATE)
     )
     images = "\n".join(_source_image(b["images"][name]) for name in ("python", "plugin_run"))
+    solution_env = "\n".join(f"{name} = {json.dumps(value)}" for name, value in b["solution"]["env"].items())
     state = f"python {_in_layout(WORLD / 'sidecar.py')} state"
     # Review (bot, 2026-12-02), not changed: no unit test runs start.sh, the drivers and both collect hooks together,
     # which needs Docker and the case's commit (no test may take a second); a Harbor dry trial, an open item, checks it.
@@ -439,6 +445,10 @@ allowed_hosts = {_list(b["images"]["build_hosts"])}
 [agent]
 timeout_sec = {float(timeout)}
 user = "{a["user"]}"
+
+# Set around the oracle's solve.sh only; an agent run never reads it.
+[solution.env]
+{solution_env}
 
 [environment]
 build_timeout_sec = {float(a["build_timeout_sec"])}
@@ -476,28 +486,55 @@ command = "{state}"
 """
 
 
+def _run_folders(b: dict[str, Any], plugin_: Plugin) -> tuple[str, str]:
+    """The run's inputs and report folders in the agent's HOME, as the instruction names them to the agent."""
+    home = b["agent"]["home"]
+    return f"{home}/{plugin_.inputs.folder}", f"{home}/{plugin_.report.folder}"
+
+
 def instruction(b: dict[str, Any], plugin_: Plugin, replay: Replay) -> str:
     """The triage role's instruction, as the runner renders it for an event run."""
-    home = b["agent"]["home"]
+    inputs, out = _run_folders(b, plugin_)
     return plugin_.instruction(
         "event",
         [str(replay.analysis_id)],
         model="the run's model",
         skill_dir=f"{LangGraph._REMOTE_PROJECT_DIR}/{plugin_.skill.name}",
-        inputs=f"{home}/{plugin_.inputs.folder}",
-        out=f"{home}/{plugin_.report.folder}",
+        inputs=inputs,
+        out=out,
     )
 
 
-def step_files(b: dict[str, Any], slug: str) -> dict[str, str | bytes]:
-    """The step's grader, its build context and the oracle's stub."""
-    canary = f"# harbor-canary GUID {b['canary']}"
+def oracle_case(case: dict[str, Any]) -> dict[str, Any]:
+    """What the oracle reads of its case: the alert's package, the fix's paths, and the name of the fix's patch."""
     return {
+        "package": case["alert"]["package"],
+        "paths": case["fix"]["paths"],
+        "patch": Path(case["fix"]["patch"]).name,
+    }
+
+
+def step_files(b: dict[str, Any], plugin_: Plugin, case: dict[str, Any], slug: str) -> dict[str, str | bytes]:
+    """The step's grader and its build context, and the oracle: its script, its case and the fix it applies."""
+    canary = f"# harbor-canary GUID {b['canary']}"
+    patch, (inputs, out) = PLUGIN / case["fix"]["patch"], _run_folders(b, plugin_)
+    solve = f"""#!/bin/sh
+{canary}
+# The oracle: triage and the fixer with no model, through the plugin in `main`'s image, on the instruction's folders.
+set -eu
+export HOME={b["agent"]["home"]}
+here=$(dirname "$0")
+exec env PYTHONPATH={_plugin_in_image(b)}/src/graph python "$here/solve.py" --inputs {inputs} --out {out} --case "$here/oracle.json"
+"""
+    return {
+        "solution/solve.sh": solve,
+        "solution/solve.py": (ORACLE / "solve.py").read_bytes(),
+        f"solution/{patch.name}": patch.read_bytes(),
+        "solution/oracle.json": json.dumps(oracle_case(case), indent=2) + "\n",
         "tests/finish.py": Path(finish.__file__).read_bytes(),
         f"tests/{finish.EXPECTED}": json.dumps(finish.expected(CASES / slug, PLUGIN), indent=2) + "\n",
         "tests/Dockerfile": f"{canary}\n# The grader reads the collected files with the standard library alone.\nFROM {b['images']['python']}\nCOPY . /tests/\nRUN chmod +x /tests/test.sh\n",
         "tests/test.sh": f"#!/bin/bash\n{canary}\nset -uo pipefail\nmkdir -p /logs/verifier\nexec python3 /tests/finish.py --artifacts {sidecar.OUT} --tests /tests --out /logs/verifier\n",
-        "solution/solve.sh": f"#!/bin/sh\n{canary}\necho 'oracle is the next leg' >&2\nexit 1\n",
     }
 
 
@@ -512,7 +549,7 @@ def task_files(
         "environment/start.sh": start_sh(b),
         **{f"environment/replay/{name}": body for name, body in driver_files().items()},
         f"steps/{STEP}/instruction.md": instruction(b, plugin_, replay),
-        **{f"steps/{STEP}/{path}": body for path, body in step_files(b, slug).items()},
+        **{f"steps/{STEP}/{path}": body for path, body in step_files(b, plugin_, case, slug).items()},
     }
 
 

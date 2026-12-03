@@ -341,8 +341,8 @@ def test_a_case_without_codex_names_what_it_lacks(tmp_path):
 
 
 def test_the_build_puts_a_cases_on_top_patches_on_the_branch_it_served(tmp_path, monkeypatch):
-    """`dependency-bump` names PR 1773's checker in `on_top`, so its build puts that patch on the branch the copy
-    serves; a case naming none gets no commit on top."""
+    """`dependency-bump` names PR 1773's checker and the later fixes to its red gate (PRs 1467, 1473, 1443) in `on_top`,
+    so its build puts those patches, in order, on the branch the copy serves; a case naming none gets none."""
     copied: list[tuple[Any, ...]] = []
     put: list[tuple[Any, ...]] = []
     monkeypatch.setattr(world_builder, "shallow_copy", lambda *given: copied.append(given))
@@ -351,9 +351,15 @@ def test_the_build_puts_a_cases_on_top_patches_on_the_branch_it_served(tmp_path,
         (tmp_path / slug).mkdir()
         world_builder.build(CASES / slug, tmp_path / slug, REPO_ROOT)
 
-    patch = PLUGIN / "tests" / "data" / "gate" / "review-receipt-after-1773.patch"
+    names = (
+        "review-receipt-after-1773",
+        "zero-link-after-1467",
+        "plugin-manifests-after-1473",
+        "plugin-launch-test-after-1443",
+    )
+    patches = [PLUGIN / "tests" / "data" / "gate" / f"{name}.patch" for name in names]
     bare, branch = copied[0][:2]
-    assert put == [(bare, branch, [patch], tmp_path / "dependency-bump", "dependency-bump")]
+    assert put == [(bare, branch, patches, tmp_path / "dependency-bump", "dependency-bump")]
 
 
 def _one_fix_ahead(bare: Path, branch: str, *_: object) -> None:

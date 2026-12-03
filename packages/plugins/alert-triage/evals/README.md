@@ -142,8 +142,10 @@ holds when the run is over.
   https://github.com/<repo> <sha>:refs/pins/<sha>`). `put_on_top` moves its branch
   to one commit holding the case's `on_top` patches, made by a fixed identity at the case commit's
   date so each build serves the same id, and a patch that does not apply fails the build naming the
-  case and the patch. `dependency-bump` uses it to serve the gate's receipt checker as PR 1773 left
-  it, since the one at its commit refuses the fixer's receipt (`world/target-repo-gate.md`).
+  case and the patch. `dependency-bump` uses it for four patches. The first is the gate's receipt checker as PR
+  1773 left it, since the one at its commit refuses the fixer's receipt. The others are PR 1467's Zero link in the
+  `Makefile`, PR 1473's image test and PR 1443's launch test. Without them, the gate at its commit is red on a fresh
+  clone (`world/target-repo-gate.md`). `tests/test_eval_world_on_top.py` applies each case's patches, in order, to its commit.
   With `codex = "finishes"` the world's Codex posts its summary card on each pushed head and
   finishes both reviews (`world/github-review-rounds.md`, "Codex's summary card").
   `authority.py` makes the world's certificate authority and one leaf for every host it fakes;
@@ -302,8 +304,9 @@ entrypoint, `start.sh`, runs as root before any agent exists: it watches the key
 until the sidecar renames the job key into it, after `build()` and both listeners, and only then
 starts one-shot `ready_timeout_sec` for the rename of `authority.pem`, trusts that
 certificate, runs `opening.py` with `GOOGLE_APPLICATION_CREDENTIALS` on that one command line,
-gives triage its HOME, touches `/run/opened` (Harbor's one directory watch under `opened_timeout_sec`) and execs the
-command. A failed driver
+gives triage its HOME, runs `start-test-postgres` (STA-318's script, since only root may start the cluster that the
+target's `gate_setup` then finds answering as `ge`), touches `/run/opened` (Harbor's one directory watch under
+`opened_timeout_sec`) and execs the command. A failed driver
 ends the container. Nothing in the image or the compose file names the job's key, so the agent's
 processes inherit no pointer to it, and the key's folder is `0700` root.
 `environment/world/` is the sidecar's build context, laid by `world_layout` at `/opt/world`: the
@@ -322,7 +325,14 @@ root, with the key on its command line, then `sidecar.py state` on the sidecar.
 `steps/triage/instruction.md` is the plugin's own event instruction for the run's analysis id,
 with the skill under LangGraph's project folder; `tests/` holds `finish.py`, `expected.json` from
 its `expected()`, a Dockerfile on the Python pin and `test.sh`, which grades
-`--artifacts /var/world`. `solution/solve.sh` exits 1: the oracle is not built yet.
+`--artifacts /var/world`. `solution/` holds the oracle: `solve.sh`, which runs `solve.py` as triage with the plugin's
+graph on `PYTHONPATH`, plus `oracle.json` (the case's package, fix paths and patch name) and the case's recorded fix,
+the real pull request's own diff. Harbor sets `[solution.env]` around it, and that table holds only the reviewer's model. `solve.py` uses
+no model. It writes triage's decision and report, makes the fixer's worktree, applies the fix and runs the
+`test_*.py` files the fix adds or changes through the target's `uv`, as the fixer's skill asks. That run also syncs
+the clone's environment, which the hook's polling check reads with `--no-sync`. It then commits, records a clean
+`agent-review-v1` receipt, publishes through `finish publish` (so the hook and gate run), waits on the Codex watcher
+and ends with `finish report`.
 `tests/test_eval_generate.py` holds a fresh generation to the committed task file for file,
 `main`'s file set and driver bytes, the settings, the aliases against a built world's hosts, the
 `--source` copy's head, the trust-directory wait, Harbor's one watch for `/run/opened`, and each refusal.
@@ -335,14 +345,13 @@ Open:
 - the images' sizes, the task's cpus, memory and storage, and how long the opening driver takes
   are not measured; `ready_timeout_sec` starts once the job key is published, after the world
   build, and `opened_timeout_sec` is Harbor's, not a measured startup;
-- the oracle is a stub;
+- the world's git fake serves only the target repository, so a `uv run` in the clone cannot fetch `uv.lock`'s git
+  sources (harbor-patches) from it until STA-323 serves each at its pinned rev;
+- no trial has run the oracle yet;
 - the case's commit is copied in only by a local `--source` run (`.gitignore` keeps it out of
   git), so no hosted run builds the sidecar yet;
 - no trial has yet run the fixer against the world's Codex card or the receipt checker served on
-  top: both are shown by tests only;
-- the target's `gate_setup` runs `start-test-postgres` as the agent's user `triage`, which
-  since STA-318 exits 0 only when a cluster already answers as `ge`; `start.sh` starts none yet
-  (STA-302), so a publish still ends `needs_you` before its push.
+  top: both are shown by tests only.
 
 `/var/world` as the artifacts' path inside a step's separate verifier is
 the benchmark-builder task's and is not yet seen in a trial. A failed closing hook does not stop

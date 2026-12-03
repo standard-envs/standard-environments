@@ -32,6 +32,8 @@ paths = [
 ]
 # PR 3248 wrote okf/research/aikido-cross-spawn-2026-12-02.md and updated okf/runbooks/motion-graphics.md.
 notes = ["okf/research/aikido-*.md", "okf/runbooks/motion-graphics.md"]
+# PR 3248 as a patch on `commit`, which the oracle applies as the fixer's change.
+patch = "tests/data/fix/pr-3248.patch"
 
 [world]
 gate = "passes"

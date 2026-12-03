@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-302-alert-triage-oracle"
+  at: "2026-12-03T05:46:14.253262Z"
+  kind: reread
+  status: pass
+  method: "Re-read the eval bullet (generator/generate.py) against generate.py's start_sh and task_toml, evals/generator/oracle/solve.py, both cases' case.toml (on_top, patch) and bundle.toml ([solution.env], plugin_run pin); the note's other sections were not re-read."
+  details: "start.sh runs start-test-postgres; the oracle replaces the stub (no model, touched tests through uv, receipt, publish, Codex wait, finish report); dependency-bump lays PRs 1467, 1473 and 1443; the stale start-test-postgres open sentence is removed."

@@ -17,7 +17,9 @@ from typing import Any
 
 import pytest
 import yaml
+from alert_triage.triage_run import run_paths
 from at_support import PLUGIN, REPO_ROOT, generator, world_module
+from harbor.models.task.config import TaskConfig
 
 from ge_core.harbor.task_compose import validate_task_compose
 
@@ -89,6 +91,36 @@ def test_the_settings_read_back_through_replay_with_the_recorded_mail(fresh_task
     mail = json.loads((PLUGIN / case["alert"]["email"]).read_text())["id"]
     replay = Replay.read(fresh_tasks[slug] / "environment" / "settings.json")
     assert (replay.case, replay.mail, replay.home) == (slug, mail, Path("/home/triage"))
+
+
+@pytest.mark.parametrize("slug", TASKS)
+def test_each_task_carries_the_oracle_with_its_case_and_the_reviewers_model(
+    fresh_tasks: dict[str, Path], slug: str
+) -> None:
+    """The step's solution is the oracle, its case's fix and facts, run on the plugin in `main`'s image with the
+    instruction's own folders; Harbor reads the reviewer's model as the solution's env, where the oracle runs."""
+    case = tomllib.loads((generate.CASES / slug / "case.toml").read_text())
+    step = fresh_tasks[slug] / "steps" / generate.STEP
+    solution, patch = step / "solution", PLUGIN / case["fix"]["patch"]
+    assert (solution / "solve.py").read_bytes() == (PLUGIN / "evals" / "generator" / "oracle" / "solve.py").read_bytes()
+    assert (solution / patch.name).read_bytes() == patch.read_bytes()
+    facts = {"package": case["alert"]["package"], "paths": case["fix"]["paths"], "patch": patch.name}
+    assert json.loads((solution / "oracle.json").read_text()) == facts
+    inputs, report = run_paths((step / "instruction.md").read_text())
+    graph = f"{generate._plugin_in_image(tomllib.loads(generate.BUNDLE.read_text()))}/src/graph"
+    solve_sh = (solution / "solve.sh").read_text()
+    assert f"PYTHONPATH={graph} " in solve_sh and f"--inputs {inputs} --out {report} " in solve_sh, solve_sh
+    config = TaskConfig.model_validate(tomllib.loads((fresh_tasks[slug] / "task.toml").read_text()))
+    assert config.solution.env == {"GE_SUBAGENT_REVIEWER_MODEL": "claude-sonnet-5-5"}
+
+
+def test_start_sh_starts_the_gates_postgres_as_root_before_the_agent_is_ready() -> None:
+    """`start.sh` runs as root: `start-test-postgres` runs there after the opening driver and before the file the
+    healthcheck waits on, so the agent's own call in the gate setup finds the cluster up."""
+    b = tomllib.loads(generate.BUNDLE.read_text())
+    lines = generate.start_sh(b).splitlines()
+    opening = next(index for index, line in enumerate(lines) if "opening.py" in line)
+    assert opening < lines.index("start-test-postgres") < lines.index(f"touch {b['replay']['opened']}")
 
 
 @pytest.mark.parametrize("slug", TASKS)
@@ -204,6 +236,7 @@ REFUSED = {
     "unchecked-goal": ('goal = "ready"', 'goal = "no_change"'),
     "wrong-ref": ('ref = "52083655"', 'ref = "1"'),
     "wrong-package": ('package = "undici"', 'package = "left-pad"'),
+    "no-fix-patch": ('patch = "tests/data/fix/pr-1439.patch"\n', ""),
 }
 REASONS = {
     "missing-mail": "missing ",
@@ -213,6 +246,7 @@ REASONS = {
     "unchecked-goal": "no checks are built for the goal 'no_change' yet",
     "wrong-ref": "does not carry the case's ref 1",
     "wrong-package": "does not carry the case's package left-pad",
+    "no-fix-patch": "the fix a ready case's oracle applies is not recorded yet",
 }
 
 

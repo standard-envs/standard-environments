@@ -38,6 +38,16 @@ def generator() -> ModuleType:
     return module
 
 
+def oracle() -> ModuleType:
+    """The eval's oracle, imported from its own folder as the task's `solve.sh` runs it."""
+    folder = WORLD.parent / "oracle"
+    if str(folder) not in sys.path:
+        sys.path.append(str(folder))
+    module = importlib.import_module("solve")
+    assert Path(module.__file__ or "").parent == folder, f"solve came from {module.__file__}"
+    return module
+
+
 def plugin_root() -> Path:
     """The folder of plugins the repo ships."""
     return PLUGIN.parent
