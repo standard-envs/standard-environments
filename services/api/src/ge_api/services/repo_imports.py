@@ -269,9 +269,9 @@ async def start_import(
         tree = await commit_tree(report, github, token, source.full_name)
     except (GithubFileMissing, ValueError) as exc:
         raise RepoImportRefused(str(exc)) from exc
-    # Review note (PR 804): no folder cap; GitHub truncates a listing past ~100,000
-    # entries (refused above), a benchmark holds 100,000, and folders run one at a
-    # time on the worker. A cap is a new refusal, which the principal decides.
+    # Review note (PR 804): no folder cap. GitHub truncates a listing past about
+    # 100,000 entries (refused above), and folders run one at a time on the worker.
+    # A cap is a new refusal, which the principal decides.
     folders = task_folders(tree, root)
     if not folders:
         # Why no manifest was read (several found, say) is the likelier cause here.

@@ -22,7 +22,6 @@ from custom_benchmarks_unit_support import notices as notices
 from sqlalchemy.dialects import postgresql
 
 import ge_api.services.custom_benchmarks as cb
-from ge_api.custom_benchmark_limits import CUSTOM_BENCHMARK_MEMBER_LIMIT
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, Task
 from ge_api.services import (
@@ -311,7 +310,7 @@ async def test_only_the_owners_own_forks_are_appended(
     name and no member is added."""
     parent = task("ledger").digest
     fork = task("ledger", **({"forked_from_digest": parent} | columns))
-    session = Session(executes=[[(0, 0)]], scalars=[[]])
+    session = Session(executes=[[(0,)]], scalars=[[]])
 
     with pytest.raises(CustomBenchmarkConflict, match="acme/ledger is not a fork"):
         await cb.append_forks(session, benchmark(), [fork])
@@ -329,7 +328,7 @@ async def test_forks_go_after_the_last_member_and_only_a_real_append_marks(
     parent = task("ledger").digest
     forks = [task(f"fork{i}", forked_from_digest=parent) for i in range(count)]
     # Three members, the last at ordinal 6: the next ordinal is not the member count.
-    session = Session(executes=[[(7, 3)]], scalars=[[]])
+    session = Session(executes=[[(7,)]], scalars=[[]])
 
     await cb.append_forks(session, held, forks)
 
@@ -340,23 +339,51 @@ async def test_forks_go_after_the_last_member_and_only_a_real_append_marks(
     assert notices.await_count == (1 if count else 0)
 
 
-@pytest.mark.parametrize(("adding", "refused"), [(1, False), (2, True)])
-async def test_an_append_past_the_member_limit_is_refused(
-    notices: AsyncMock, adding: int, refused: bool
-) -> None:
-    """A benchmark one member short of the limit takes one version, placed after its
-    last ordinal however far gaps put it, and refuses two, adding none."""
-    versions = [task(f"t{i}") for i in range(adding)]
-    start = CUSTOM_BENCHMARK_MEMBER_LIMIT + 9
-    session = Session(executes=[[(start, CUSTOM_BENCHMARK_MEMBER_LIMIT - 1)]])
+class _MemberCensus(Session):
+    """The next ordinal, and the member count when the statement selects both."""
 
-    if refused:
-        with pytest.raises(CustomBenchmarkInvalid, match="member limit"):
-            await cb._append_members(session, benchmark(), versions)
-        assert placed(session) == []
-    else:
-        await cb._append_members(session, benchmark(), versions)
-        assert placed(session) == [(start, versions[0].task_id, versions[0].digest)]
+    def __init__(self, start: int, members: int) -> None:
+        """Hold *start* and *members*; the queue stays empty."""
+        super().__init__()
+        self.start = start
+        self.members = members
+
+    async def execute(self, statement: object, *_args: object) -> Result:
+        """One row. A second column is the live member count the old guard read."""
+        columns = getattr(statement, "selected_columns", ())
+        row = (self.start, self.members) if len(columns) > 1 else (self.start,)
+        return Result([row])
+
+
+async def test_an_append_past_the_old_member_bound_is_placed(
+    notices: AsyncMock,
+) -> None:
+    """A benchmark already past the removed 100,000 members still appends, after
+    the last ordinal rather than after that count."""
+    versions = [task("t0"), task("t1")]
+    start = 7
+    session = _MemberCensus(start, 100_001)
+
+    await cb._append_members(session, benchmark(), versions)
+
+    assert placed(session) == [
+        (start + offset, version.task_id, version.digest)
+        for offset, version in enumerate(versions)
+    ]
+    assert notices.await_count == 1
+
+
+def test_a_member_order_accepts_a_list_past_the_old_member_bound() -> None:
+    """A full-list save accepts 100,001 ids in both lists, past the removed bound."""
+    from uuid import UUID
+
+    from ge_api.schemas import CustomBenchmarkOrder
+
+    ids = [UUID(int=number) for number in range(100_001)]
+    order = CustomBenchmarkOrder.model_validate(
+        {"task_ids": ids, "expected_task_ids": ids}
+    )
+    assert [len(order.task_ids), len(order.expected_task_ids)] == [100_001, 100_001]
 
 
 @pytest.mark.parametrize(
@@ -372,7 +399,7 @@ async def test_an_append_to_a_published_benchmark_needs_approved_members(
     approved = AsyncMock(side_effect=refusal if refused else None)
     monkeypatch.setattr(benchmark_sharing, "require_approved_members", approved)
     first, second = task("first"), task("second")
-    session = Session(executes=[[(0, 0)]])
+    session = Session(executes=[[(0,)]])
 
     if refused:
         with pytest.raises(CustomBenchmarkInvalid) as caught:
@@ -405,7 +432,7 @@ async def test_live_campaigns_get_the_added_members_again_only_if_the_follow_did
     pinned = sorted([uuid4(), uuid4()], reverse=True)
     follows.follow_queued_jobs.return_value = joined
     # The locking re-read returns the same campaigns in id order.
-    session = Session(executes=[[(0, 0)]], scalars=[pinned, sorted(pinned)])
+    session = Session(executes=[[(0,)]], scalars=[pinned, sorted(pinned)])
 
     await cb.append_forks(
         session, benchmark(), [task("fork", forked_from_digest=task("ledger").digest)]
@@ -467,7 +494,7 @@ async def test_an_append_adds_only_new_versions_after_the_members_and_marks_them
     session = Session(
         scalar=[held, held],
         scalars=[[kept, new], [member(held, 3, kept)], []],
-        executes=[[(4, 1)], [family(new)]],
+        executes=[[(4,)], [family(new)]],
     )
 
     appended = await cb.append_owned_tasks(
@@ -492,7 +519,7 @@ async def test_an_append_of_versions_already_members_adds_and_marks_nothing(
     session = Session(
         scalar=[held, held],
         scalars=[[kept], [member(held, 0, kept)], []],
-        executes=[[(1, 1)]],
+        executes=[[(1,)]],
     )
 
     await cb.append_owned_tasks(
@@ -508,9 +535,7 @@ async def test_a_version_whose_task_is_a_member_at_another_digest_is_refused() -
     refused, and nothing is added."""
     held, kept = benchmark(), task("kept", version=2)
     older = member(held, 0, task("kept", task_id=kept.task_id))
-    session = Session(
-        scalar=[held, held], scalars=[[kept], [older]], executes=[[(1, 1)]]
-    )
+    session = Session(scalar=[held, held], scalars=[[kept], [older]], executes=[[(1,)]])
 
     with pytest.raises(CustomBenchmarkConflict, match="another digest"):
         await cb.append_owned_tasks(
@@ -533,7 +558,7 @@ async def test_an_append_of_versions_not_exactly_the_owners_is_refused(
     session = Session(
         scalar=[held, held],
         scalars=[[] if pick == "another owner's" else [ledger], [], []],
-        executes=[[(0, 0)], [family(ledger)]],
+        executes=[[(0,)], [family(ledger)]],
     )
 
     with pytest.raises(
@@ -562,7 +587,7 @@ async def test_an_append_checks_the_benchmark_before_and_again_under_its_lock(
     session = Session(
         scalar=[held, changed] if locked else [changed, changed],
         scalars=[[ledger], [], []],
-        executes=[[(0, 0)], [family(ledger)]],
+        executes=[[(0,)], [family(ledger)]],
     )
 
     with pytest.raises(CustomBenchmarkConflict, match=message):
@@ -589,7 +614,7 @@ async def test_a_replace_appends_the_new_versions_drops_the_rest_and_marks_both(
             [old.task_id],
             [],
         ],
-        executes=[[(6, 2)], Result(rowcount=1), [family(new), family(old)]],
+        executes=[[(6,)], Result(rowcount=1), [family(new), family(old)]],
         gets={(CustomBenchmark, held.benchmark_id): held},
     )
     orders = kept_orders(monkeypatch, session)

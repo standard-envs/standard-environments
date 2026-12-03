@@ -14,7 +14,6 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.custom_benchmark_limits import CUSTOM_BENCHMARK_MEMBER_LIMIT
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     Campaign,
@@ -759,16 +758,16 @@ async def _append_members(
 ) -> None:
     """Append validated versions within the caller-held benchmark lock; the public
     edit that called it recalculates the boards once its member list is final."""
-    start, count = (
+    # Review finding (STA-338, update the in-app guide) shown invalid: no guide
+    # in docs_seed stated the member cap, and the removal adds no check for a
+    # guide to list. Adding "there is no limit" would document an absence.
+    (start,) = (
         await session.execute(
             sa.select(
                 sa.func.coalesce(sa.func.max(CustomBenchmarkTask.ordinal) + 1, 0),
-                sa.func.count(),
             ).where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
         )
     ).one()
-    if count + len(tasks) > CUSTOM_BENCHMARK_MEMBER_LIMIT:
-        raise CustomBenchmarkInvalid("the benchmark member limit would be exceeded")
     if is_published(benchmark):
         # Publish admits only approved members, so an admin's append must keep that.
         # Local: sharing imports this module.
@@ -1119,10 +1118,9 @@ async def replace_owned_tasks(
     references: Sequence[tuple[UUID, str]],
 ) -> CustomBenchmark:
     """Make the members exactly these owner versions, in this order."""
-    # Review note (PR 804): appending first counts old plus new members against the
-    # 100,000 cap, so only a repository of about 50,000 task folders could be refused;
-    # deleting first would lock the benchmark before its tasks, against the lock order
-    # every member write keeps. A refusal is reported as "the benchmark was not moved".
+    # Review note (PR 804): appending first, then rewriting, keeps the lock order
+    # every member write uses. Deleting first would lock the benchmark before its
+    # tasks. A refusal is reported as "the benchmark was not moved".
     benchmark, added = await _append_owned(session, principal, benchmark_id, references)
     dropped = await _rewrite_members(
         session, benchmark_id, [task_id for task_id, _ in references]

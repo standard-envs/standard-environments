@@ -205,7 +205,7 @@ async def test_a_new_benchmark_holds_the_owners_versions_in_the_order_named(
     """Creating keeps the checked fields and the registry version, marks boards, and
     appends the owner's versions in the order named, not the order they were read."""
     first, second = task("first"), task("second")
-    session = Session(scalars=[[first, second], []], executes=[[(0, 0)]])
+    session = Session(scalars=[[first, second], []], executes=[[(0,)]])
 
     created = await cb.create_custom_benchmark(
         session,

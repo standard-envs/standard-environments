@@ -1076,9 +1076,6 @@ class BuilderTools:
         statuses, missing = await _missing(
             self.db, self.principal, self.storage, listing, live, files
         )
-        # Review (Codex, PR 1331): forks append before removals, so a benchmark at
-        # CUSTOM_BENCHMARK_MEMBER_LIMIT refuses a swap. That limit is 100,000 and the
-        # largest custom benchmark holds 258 (production, 2026-10-31), so it stays.
         chunk = missing[:FORK_BATCH_LIMIT]
         found = await catalog_tasks(self.db, chunk)
         stale = await self._stale([item for item in chunk if item not in found])

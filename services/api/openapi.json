@@ -2304,7 +2304,6 @@
               "format": "uuid",
               "type": "string"
             },
-            "maxItems": 100000,
             "minItems": 1,
             "title": "Task Ids",
             "type": "array"
@@ -7847,7 +7846,6 @@
               "format": "uuid",
               "type": "string"
             },
-            "maxItems": 100000,
             "title": "Expected Task Ids",
             "type": "array"
           },
@@ -7856,7 +7854,6 @@
               "format": "uuid",
               "type": "string"
             },
-            "maxItems": 100000,
             "title": "Task Ids",
             "type": "array"
           }
@@ -23109,7 +23106,6 @@
               "format": "uuid",
               "type": "string"
             },
-            "maxItems": 100000,
             "minItems": 1,
             "title": "Task Ids",
             "type": "array"

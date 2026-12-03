@@ -54,10 +54,7 @@ from ge_api.analysis_targets import (
     MeasuredVerdict,
     PluginLaunch,
 )
-from ge_api.custom_benchmark_limits import (
-    CUSTOM_BENCHMARK_MEMBER_LIMIT,
-    FORK_BATCH_LIMIT,
-)
+from ge_api.custom_benchmark_limits import FORK_BATCH_LIMIT
 from ge_api.gate_diagnostics import (
     GateSchemaDiagnostic,
     schema_diagnostics_from_notes,
@@ -2744,10 +2741,12 @@ class CustomBenchmarkOrder(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    #: Bounded far above any real benchmark (the largest import is about 12,000).
-    task_ids: list[UUID] = Field(max_length=CUSTOM_BENCHMARK_MEMBER_LIMIT)
+    task_ids: list[UUID]
+    # Review finding (STA-338, bound these arrays and the 409 detail) shown
+    # invalid: STA-338 removes this undated cap under Code rule 12. No dated
+    # incident is recorded. A pre-parse budget or a shorter 409 is a new cap.
     #: The members the client read; a member added since then refuses the save.
-    expected_task_ids: list[UUID] = Field(max_length=CUSTOM_BENCHMARK_MEMBER_LIMIT)
+    expected_task_ids: list[UUID]
 
 
 class CustomBenchmarkTaskRead(BaseModel):
@@ -4614,6 +4613,9 @@ class BenchmarkLeaderboardSettingsWrite(BaseModel):
     """A concurrency token, task source, subset and version matching mode."""
 
     version: str
+    # Review finding (STA-338, drop this max_length) shown invalid: this is the
+    # leaderboard subset from #954, not CUSTOM_BENCHMARK_MEMBER_LIMIT. The PR
+    # names it as out of scope.
     task_ids: list[UUID] | None = Field(max_length=100_000)
     source_group_id: UUID | None = None
     source_version: str | None = None
