@@ -320,6 +320,69 @@ describe("useDatasets over Zero", /** Cover Library card reads over Zero and RES
     await waitFor(/** Losing Zero refetches REST instead of serving the pre-Zero cache. */ () => expect(fetch).toHaveBeenCalledTimes(2));
     await waitFor(/** Fresh REST response replaces the stale pre-Zero count. */ () => expect(second.result.current.data?.items[0]?.scoredRunCount).toBe(9));
     expect(invalidate).not.toHaveBeenCalled();
+
+    // Late REST fallback resolving after Zero reconnects must not erase the newer Zero marker.
+    let resolveLate!: (value: datasetApi.DatasetCollection) => void;
+    fetch.mockImplementationOnce(/** Hold the disconnect REST call in flight until Zero reconnects. */ () =>
+      new Promise<datasetApi.DatasetCollection>((resolve) => { resolveLate = resolve; }),
+    );
+    fetch.mockResolvedValue({ items: [{ ...staleCollection.items[0]!, scoredRunCount: 15 }], total: 1 });
+
+    replica.list = [zeroPublication({ signedInScoredRunCount: 12 })];
+    second.rerender();
+    replica.list = undefined;
+    second.rerender();
+    await waitFor(/** Disconnect starts the third REST fetch. */ () => expect(fetch).toHaveBeenCalledTimes(3));
+    replica.list = [zeroPublication({ signedInScoredRunCount: 15 })];
+    second.rerender();
+    resolveLate({ items: [{ ...staleCollection.items[0]!, scoredRunCount: 12 }], total: 1 });
+    await waitFor(/** Wait for the late REST response to settle before disconnecting again. */ () => expect(client.isFetching()).toBe(0));
+    replica.list = undefined;
+    second.rerender();
+    await waitFor(/** A second disconnect must still refetch REST instead of keeping the late 12-count response. */ () => expect(fetch).toHaveBeenCalledTimes(4));
+    await waitFor(/** Fresh REST response catches up to 15. */ () => expect(second.result.current.data?.items[0]?.scoredRunCount).toBe(15));
+    client.clear();
+  });
+
+  it("refreshes cached REST Library cards when Zero delivers an incomplete row", /** Incomplete Zero fallback must bypass the 30 s REST cache too. */ async () => {
+    const staleCollection: datasetApi.DatasetCollection = {
+      items: [{
+        id: APEX_ID,
+        org: "mercor",
+        name: "mercor/apex-agents",
+        version: "1.0.0",
+        taskCount: 48,
+        scoredRunCount: 1,
+        matchingTaskCount: null,
+        licenseExpression: "Apache-2.0",
+        sourceRevision: "v1.0.0",
+        description: "Financial analysis tasks.",
+        sourcePublishedAt: "2026-06-18T00:00:00.000Z",
+        derived: false,
+      }],
+      total: 1,
+    };
+    const freshCollection: datasetApi.DatasetCollection = {
+      items: [{ ...staleCollection.items[0]!, scoredRunCount: 7 }],
+      total: 1,
+    };
+    const fetch = vi.spyOn(datasetApi, "fetchDatasets")
+      .mockResolvedValueOnce(staleCollection)
+      .mockResolvedValue(freshCollection);
+    const client = createQueryClient();
+    /** Provide production 30 s staleTime defaults. */
+    function ProdWrapper({ children }: { children: ReactNode }) {
+      return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    }
+
+    replica.list = undefined;
+    const hook = renderHook(/** Seed cached REST answer first. */ () => useDatasets("dev-contributor"), { wrapper: ProdWrapper });
+    await waitFor(/** Wait for initial cached REST answer. */ () => expect(hook.result.current.data?.items[0]?.scoredRunCount).toBe(1));
+
+    replica.list = [zeroPublication({ dataset: null })];
+    hook.rerender();
+    await waitFor(/** Incomplete Zero row falls back to a fresh REST read. */ () => expect(fetch).toHaveBeenCalledTimes(2));
+    await waitFor(/** Rendered cards update from fresh REST. */ () => expect(hook.result.current.data?.items[0]?.scoredRunCount).toBe(7));
     client.clear();
   });
 });
@@ -468,6 +531,27 @@ describe("useDataset over Zero", /** Cover canonical benchmark detail header rea
     second.rerender();
     await waitFor(/** Losing Zero refetches REST instead of serving the stale cached detail. */ () => expect(fetch).toHaveBeenCalledTimes(2));
     await waitFor(/** Fresh REST detail replaces the stale pre-Zero count. */ () => expect(second.result.current.data?.scoredRunCount).toBe(9));
+
+    // Late detail REST fallback resolving after Zero reconnects must not erase the newer marker.
+    let resolveLate!: (value: datasetApi.DatasetDetail) => void;
+    fetch.mockImplementationOnce(/** Hold the detail fallback in flight until Zero reconnects. */ () =>
+      new Promise<datasetApi.DatasetDetail>((resolve) => { resolveLate = resolve; }),
+    );
+    fetch.mockResolvedValue({ ...staleDetail, scoredRunCount: 15 });
+
+    replica.detail = zeroPublication({ signedInScoredRunCount: 12 });
+    second.rerender();
+    replica.detail = undefined;
+    second.rerender();
+    await waitFor(/** Disconnect starts the third detail REST fetch. */ () => expect(fetch).toHaveBeenCalledTimes(3));
+    replica.detail = zeroPublication({ signedInScoredRunCount: 15 });
+    second.rerender();
+    resolveLate({ ...staleDetail, scoredRunCount: 12 });
+    await waitFor(/** Wait for the late REST response to settle before disconnecting again. */ () => expect(client.isFetching()).toBe(0));
+    replica.detail = undefined;
+    second.rerender();
+    await waitFor(/** A second disconnect must still refetch REST instead of keeping the late 12-count detail. */ () => expect(fetch).toHaveBeenCalledTimes(4));
+    await waitFor(/** Fresh REST detail catches up to 15. */ () => expect(second.result.current.data?.scoredRunCount).toBe(15));
     client.clear();
   });
 });

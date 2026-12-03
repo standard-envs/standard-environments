@@ -587,16 +587,17 @@ export function useDatasetFacets(devUserId: string, filters: datasetApi.DatasetF
   });
 }
 
-const zeroServedByClient = new WeakMap<QueryClient, Set<string>>();
+const zeroServedByClient = new WeakMap<QueryClient, Map<string, number>>();
+let nextZeroServedEpoch = 0;
 
-/** Track query-key hashes that received live Zero data for *client* without clearing shared caches. */
-function zeroServedKeys(client: QueryClient): Set<string> {
-  let keys = zeroServedByClient.get(client);
-  if (!keys) {
-    keys = new Set();
-    zeroServedByClient.set(client, keys);
+/** Track query-key epochs that received live Zero data for *client* without clearing shared caches. */
+function zeroServedEpochs(client: QueryClient): Map<string, number> {
+  let epochs = zeroServedByClient.get(client);
+  if (!epochs) {
+    epochs = new Map();
+    zeroServedByClient.set(client, epochs);
   }
-  return keys;
+  return epochs;
 }
 
 /** Read Library cards from Zero when unfiltered and signed in, falling back to REST otherwise. */
@@ -604,10 +605,11 @@ export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilter
   const isFiltered = datasetApi.datasetFilterParams(filters).size > 0;
   const zeroEnabled = Boolean(devUserId) && !isFiltered;
   const zero = useZeroDatasets(zeroEnabled);
+  const zeroRows = Array.isArray(zero) ? zero : undefined;
   const zeroData = useMemo(
     /** Map current replicated publications into the REST-ordered Library collection. */
-    () => (Array.isArray(zero) ? datasetCollectionFromZero(zero) : undefined),
-    [zero],
+    () => (zeroRows ? datasetCollectionFromZero(zeroRows) : undefined),
+    [zeroRows],
   );
   const zeroWaiting = zeroEnabled && zero === ZERO_PENDING;
   // Review note: a completed empty Zero list answers directly without calling REST;
@@ -616,21 +618,33 @@ export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilter
   const restEnabled = !zeroWaiting && zeroData === undefined;
   const queryKey = [...queryKeys.datasets(devUserId), filters] as const;
   const keyHash = hashKey(queryKey);
-  const served = zeroServedKeys(useQueryClient());
+  const client = useQueryClient();
+  const served = zeroServedEpochs(client);
   useEffect(() => {
-    if (zeroData !== undefined) served.add(keyHash);
-  }, [served, keyHash, zeroData]);
-  const refetchAfterZero = restEnabled && served.has(keyHash);
+    if (zeroRows !== undefined) served.set(keyHash, ++nextZeroServedEpoch);
+  }, [served, keyHash, zeroRows]);
+  const refetchAfterZero = restEnabled && (served.has(keyHash) || zeroRows !== undefined);
   const query = useBenchmarkQuery({
     queryKey,
     queryFn: async ({ signal }) => {
+      const epochAtStart = served.get(keyHash);
       const result = await datasetApi.fetchDatasets(signal, filters);
-      served.delete(keyHash);
+      if (epochAtStart !== undefined && served.get(keyHash) === epochAtStart) {
+        served.delete(keyHash);
+      }
       return result;
     },
     enabled: restEnabled,
     ...(refetchAfterZero ? { staleTime: 0 } : {}),
   });
+  useEffect(() => {
+    if (restEnabled && zeroRows !== undefined) {
+      void client.refetchQueries(
+        { predicate: /** Match this exact query key. */ (item) => item.queryHash === keyHash },
+        { cancelRefetch: false },
+      );
+    }
+  }, [client, keyHash, restEnabled, zeroRows]);
   if (zeroData !== undefined) {
     return {
       ...query,
@@ -666,36 +680,48 @@ export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilter
 export function useDataset(datasetId: string, devUserId: string) {
   const zeroEnabled = Boolean(devUserId) && datasetId !== datasetApi.DERIVED_CORPUS_ID;
   const zero = useZeroDataset(datasetId, zeroEnabled);
+  const zeroRow = zero && typeof zero === "object" && "datasetId" in zero ? zero : undefined;
   const zeroData = useMemo(
     /** Map one replicated publication into the canonical header contract. */
-    () => (zero && typeof zero === "object" && "datasetId" in zero ? datasetDetailFromZero(zero) : undefined),
-    [zero],
+    () => (zeroRow ? datasetDetailFromZero(zeroRow) : undefined),
+    [zeroRow],
   );
   const zeroWaiting = zeroEnabled && zero === ZERO_PENDING;
   const restEnabled = !zeroWaiting && zeroData === undefined;
-  // Review note: `useZeroDataset` uses `useZeroDisplay`, which keeps a shown row across
-  // a transient reconnect (matching `useZeroCustomBenchmark`); when the client closes or
-  // the row falls back to REST, `served` triggers an immediate refetch without clearing cache.
+  // Review note: `useZeroDataset` keeps a shown row across transient reconnects;
+  // fallback to REST uses `served` to refetch once without clearing shared cache.
   const queryKey = queryKeys.dataset(datasetId, devUserId);
   const keyHash = hashKey(queryKey);
-  const served = zeroServedKeys(useQueryClient());
+  const client = useQueryClient();
+  const served = zeroServedEpochs(client);
   useEffect(() => {
-    if (zeroData !== undefined) served.add(keyHash);
-  }, [served, keyHash, zeroData]);
-  const refetchAfterZero = restEnabled && served.has(keyHash);
+    if (zeroRow !== undefined) served.set(keyHash, ++nextZeroServedEpoch);
+  }, [served, keyHash, zeroRow]);
+  const refetchAfterZero = restEnabled && (served.has(keyHash) || zeroRow !== undefined);
   const query = useBenchmarkQuery({
     queryKey,
     // `null` rather than `undefined`: TanStack Query treats an `undefined`
     // resolution as a bug and throws, and "the route is not deployed" is a
     // legitimate answer this surface has to render.
     queryFn: async ({ signal }) => {
+      const epochAtStart = served.get(keyHash);
       const result = (await datasetApi.fetchDataset(datasetId, signal)) ?? null;
-      served.delete(keyHash);
+      if (epochAtStart !== undefined && served.get(keyHash) === epochAtStart) {
+        served.delete(keyHash);
+      }
       return result;
     },
     enabled: restEnabled,
     ...(refetchAfterZero ? { staleTime: 0 } : {}),
   });
+  useEffect(() => {
+    if (restEnabled && zeroRow !== undefined) {
+      void client.refetchQueries(
+        { predicate: /** Match this exact query key. */ (item) => item.queryHash === keyHash },
+        { cancelRefetch: false },
+      );
+    }
+  }, [client, keyHash, restEnabled, zeroRow]);
   if (zeroData !== undefined) {
     return {
       ...query,

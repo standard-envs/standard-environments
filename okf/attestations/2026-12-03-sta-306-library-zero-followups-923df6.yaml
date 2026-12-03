@@ -1,24 +1,24 @@
 - note: "okf/architectures/campaigns.md"
   by: "agent9/sta-306-library-zero-followups"
-  at: "2026-12-03T01:56:45.215835Z"
+  at: "2026-12-03T02:41:23.246889Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: STA-306 touches only publication_ranking startup helper extraction, datasets-zero cleanup, and zeroServedKeys disconnect refresh in hooks.ts; verified these dependent notes are unaffected. Bodies not re-read."
+  method: "Dependency-only: searched campaigns.md and zero-comparison-2026-10-20.md with rg for publication_ranking|refresh_all_publication_run_counts|reconcile_publication_current_flags|useDatasets|useDataset|datasetCollectionFromZero|datasetDetailFromZero|staleTime|BenchmarkFreshness|zeroServed (0 hits in either note); rest of both notes not read."
 - note: "okf/research/zero-comparison-2026-10-20.md"
   by: "agent9/sta-306-library-zero-followups"
-  at: "2026-12-03T01:56:45.215835Z"
+  at: "2026-12-03T02:41:23.246889Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: STA-306 touches only publication_ranking startup helper extraction, datasets-zero cleanup, and zeroServedKeys disconnect refresh in hooks.ts; verified these dependent notes are unaffected. Bodies not re-read."
+  method: "Dependency-only: searched campaigns.md and zero-comparison-2026-10-20.md with rg for publication_ranking|refresh_all_publication_run_counts|reconcile_publication_current_flags|useDatasets|useDataset|datasetCollectionFromZero|datasetDetailFromZero|staleTime|BenchmarkFreshness|zeroServed (0 hits in either note); rest of both notes not read."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "agent9/sta-306-library-zero-followups"
-  at: "2026-12-03T01:56:45.215835Z"
+  at: "2026-12-03T02:41:25.190257Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: STA-306 touches only publication_ranking startup helper extraction, datasets-zero cleanup, and zeroServedKeys disconnect refresh in hooks.ts; verified these dependent notes are unaffected. Bodies not re-read."
+  method: "Dependency-only: searched run-outcome-classification.md with rg for publication_ranking|refresh_all_publication_run_counts|reconcile_publication_current_flags|useDatasets|useDataset|datasetCollectionFromZero|datasetDetailFromZero|staleTime|BenchmarkFreshness|zeroServed (1 hit on line 218 for staleTime in providers.tsx on run-settings rows, unrelated to Library dataset hooks); rest of note not read."
 - note: "okf/datasets/dataset-taxonomy-publication.md"
   by: "agent9/sta-306-library-zero-followups"
-  at: "2026-12-03T01:56:45.215835Z"
+  at: "2026-12-03T02:41:27.391629Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: STA-306 touches only publication_ranking startup helper extraction, datasets-zero cleanup, and zeroServedKeys disconnect refresh in hooks.ts; verified these dependent notes are unaffected. Bodies not re-read."
+  method: "Dependency-only: searched dataset-taxonomy-publication.md with rg for publication_ranking|refresh_all_publication_run_counts|reconcile_publication_current_flags|useDatasets|useDataset|datasetCollectionFromZero|datasetDetailFromZero|staleTime|BenchmarkFreshness|zeroServed (hits on lines 1025, 1031, 1043-1045 for refresh_all_publication_run_counts, reconcile_publication_current_flags, useDatasets, and useDataset; inspected those lines and confirmed they remain accurate after extracting the internal startup helper and adding post-Zero fallback refetch); rest of note not read."
