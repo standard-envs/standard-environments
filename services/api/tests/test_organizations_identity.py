@@ -469,12 +469,25 @@ def test_personal_backfill_and_user_insert_trigger_sql() -> None:
 
     trigger_fn = _normalize_sql(migration.ENSURE_PERSONAL_ORGANIZATION_FUNCTION_SQL)
     assert (
+        f"INSERT INTO organizations (name, kind, created_by) "
         f"VALUES ('{PERSONAL_ORGANIZATION_NAME}', "
-        "'personal'::organization_kind, NEW.user_id)" in trigger_fn
+        "'personal'::organization_kind, NEW.user_id) "
+        "ON CONFLICT (created_by) WHERE kind = 'personal' DO NOTHING "
+        "RETURNING organization_id INTO org_id;" in trigger_fn
     )
-    assert "ON CONFLICT (created_by) WHERE kind = 'personal' DO NOTHING" in trigger_fn
-    assert "VALUES (org_id, NEW.user_id, 'owner'::organization_role)" in trigger_fn
-    assert "ON CONFLICT (organization_id, user_id) DO NOTHING" in trigger_fn
+    assert (
+        "IF org_id IS NULL THEN "
+        "SELECT organization_id INTO org_id FROM organizations "
+        "WHERE kind = 'personal'::organization_kind AND created_by = NEW.user_id; "
+        "END IF;" in trigger_fn
+    )
+    assert (
+        "IF org_id IS NOT NULL THEN "
+        "INSERT INTO organization_members (organization_id, user_id, role) "
+        "VALUES (org_id, NEW.user_id, 'owner'::organization_role) "
+        "ON CONFLICT (organization_id, user_id) DO NOTHING; "
+        "END IF;" in trigger_fn
+    )
 
     trigger_sql = _normalize_sql(migration.ENSURE_PERSONAL_ORGANIZATION_TRIGGER_SQL)
     assert (
