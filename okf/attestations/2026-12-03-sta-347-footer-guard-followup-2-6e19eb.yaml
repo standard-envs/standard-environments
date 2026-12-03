@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-347-footer-guard-followup-2"
+  at: "2026-12-03T20:54:20.270417Z"
+  kind: reread
+  status: pass
+  method: "Read the public-site footer passage of main-vm.md against drawsBox, reaching, clearColor, footerReach and the four footer tests in landing/tests/landing-build.test.mjs on this branch. With .footer nav a{color:var(--footer-link-color)} aliasing a --button color, .footer:after{content:\"Harbor\"} and a .footer a:hover{border-color:red} planted, the old guard missed the alias and Harbor and flagged the hover rule; the new guard flagged the alias and Harbor on 24 pages and passed the hover rule; all 51 tests in the file passed with the plants removed. The rest of the runbook was not reread."
+  details: "The footer passage now names the test that fails on Harbor shown as generated content, says only background, background-color, background-image, padding, border and border-style draw a box, that a zero-alpha color of any form and a border shorthand with no line style pass, and that both style checks follow custom properties to a --button variable or Harbor."
