@@ -2,15 +2,32 @@
 
 from __future__ import annotations
 
-from ge_core.models.model_providers import (
-    MODEL_PROVIDERS,
+import dataclasses
+from dataclasses import replace
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from fastapi import BackgroundTasks
+from starlette.requests import Request
+
+from ge_api.db.tables import UserCredential
+from ge_api.routers import judges
+from ge_core.models import job_env
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.model_providers import MODEL_PROVIDERS, CatalogSource
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.model_gateway import (
+    CatalogFreshness,
+    CatalogModel,
+    CatalogUnavailableReason,
+    ModelCatalog,
 )
 
 
 def _with_gateway(api_app, *, on: bool, **settings: object) -> None:
     """Turn the deployment's gateway route lifecycle and own-key routing on or off."""
-    import dataclasses
-
     api_app.state.services = dataclasses.replace(
         api_app.state.services,
         gateway_route_lifecycle=object() if on else None,
@@ -23,8 +40,6 @@ def _with_gateway(api_app, *, on: bool, **settings: object) -> None:
 def test_cheaperinference_judge_route_is_an_approved_selector_shape() -> None:
     """The REWARDKIT_JUDGE value the web picker builds from `judge_route_prefix`
     plus a catalog slug is exactly the shape the job_env CHECK admits."""
-    from ge_core.models import job_env
-
     provider = MODEL_PROVIDERS["cheaperinference"]
     value = f"{provider.judge_route_prefix}/glm-5.3-flash"
     assert value == "openai/cheaperinference/glm-5.3-flash"
@@ -44,19 +59,13 @@ def test_cheaperinference_judge_route_is_an_approved_selector_shape() -> None:
     )
 
 
-def _judge_principal(user_id: str = "contrib-1"):
+def _judge_principal(user_id: str = "contrib-1") -> Principal:
     """Return a contributor principal for judges router calls."""
-    from ge_core.ports.identity import Principal, Role
-
     return Principal(user_id=user_id, role=Role.CONTRIBUTOR)
 
 
-def _judge_request(**state: object):
+def _judge_request(**state: object) -> Request:
     """Build a minimal Starlette Request whose app.state exposes *state*."""
-    from types import SimpleNamespace
-
-    from starlette.requests import Request
-
     return Request(
         {"type": "http", "app": SimpleNamespace(state=SimpleNamespace(**state))}
     )
@@ -68,10 +77,8 @@ def _judge_services(
     cheaperinference_byok_enabled: bool = True,
     proxy: object | None = None,
     has_proxy: bool = True,
-):
+) -> SimpleNamespace:
     """Build a CoreServices stand-in for judges router tests."""
-    from types import SimpleNamespace
-
     resolved_proxy = (
         proxy
         if proxy is not None
@@ -87,19 +94,23 @@ def _judge_services(
     )
 
 
+def _fake_catalogs(providers_tuple):
+    """Build a ModelCatalogs stand-in returning *providers_tuple*."""
+    return SimpleNamespace(
+        providers=providers_tuple,
+        providers_for=lambda surface: providers_tuple,
+    )
+
+
 def _cred_row(
     provider,
     kind,
     *,
     credential_id=None,
     revoked: bool = False,
-):
+    expires_at: datetime | None = None,
+) -> UserCredential:
     """Build a detached UserCredential ORM row for runnable-key and selection tests."""
-    from datetime import UTC, datetime
-    from uuid import uuid4
-
-    from ge_api.db.tables import UserCredential
-
     return UserCredential(
         credential_id=credential_id or uuid4(),
         user_id="contrib-1",
@@ -110,6 +121,7 @@ def _cred_row(
         fingerprint=f"fp-{uuid4()}",
         hint="sk-...test",
         created_at=datetime(2026, 11, 1, tzinfo=UTC),
+        expires_at=expires_at,
         revoked_at=datetime(2026, 11, 2, tzinfo=UTC) if revoked else None,
     )
 
@@ -121,10 +133,8 @@ def _model_catalog(
     models=(),
     credential_id=None,
     reason=None,
-):
+) -> ModelCatalog:
     """Build a ModelCatalog domain instance for a judge source."""
-    from ge_core.ports.model_gateway import CatalogFreshness, ModelCatalog
-
     return ModelCatalog(
         provider=provider.credential_provider,
         credential_id=credential_id,
@@ -141,12 +151,6 @@ def _model_catalog(
 
 def test_judge_helpers_runnable_key_effort_filter_and_disabled_reason() -> None:
     """Helpers check key predicates, filter efforts, and map disabled reasons."""
-    from dataclasses import replace
-
-    from ge_api.routers import judges
-    from ge_core.models.credential import CredentialKind, CredentialProvider
-    from ge_core.ports.model_gateway import CatalogModel
-
     ci = MODEL_PROVIDERS["cheaperinference"]
     wrong_provider = _cred_row(CredentialProvider.OPENAI, CredentialKind.API_KEY)
     wrong_kind = _cred_row(
@@ -213,13 +217,6 @@ def test_judge_helpers_runnable_key_effort_filter_and_disabled_reason() -> None:
 
 async def test_platform_and_owners_judge_catalog_helpers(monkeypatch) -> None:
     """Platform catalog strips prefixes and marks missing proxy/rows unavailable."""
-    from ge_api.routers import judges
-    from ge_core.ports.model_gateway import (
-        CatalogFreshness,
-        CatalogModel,
-        CatalogUnavailableReason,
-    )
-
     ci = MODEL_PROVIDERS["cheaperinference"]
     owners = judges._owners_judge_catalog(ci)
     assert owners.freshness is CatalogFreshness.UNAVAILABLE
@@ -264,6 +261,7 @@ async def test_platform_and_owners_judge_catalog_helpers(monkeypatch) -> None:
     seen: dict[str, object] = {}
 
     async def fake_stored(sess, provider_id: str, *, gateway_id: str):
+        """Record stored gateway lookup args and return sample rows."""
         seen.update({"sess": sess, "pid": provider_id, "gw": gateway_id})
         return listed
 
@@ -280,21 +278,6 @@ async def test_judge_model_catalogs_shapes_sources_owners_and_selected_key(
     monkeypatch,
 ) -> None:
     """judge_model_catalogs probes, loads platform rows, and overrides selected key."""
-    from dataclasses import replace
-    from uuid import uuid4
-
-    import pytest
-    from fastapi import BackgroundTasks
-
-    from ge_api.routers import judges
-    from ge_core.models.credential import CredentialKind, CredentialProvider
-    from ge_core.models.model_providers import CatalogSource
-    from ge_core.ports.model_gateway import (
-        CatalogFreshness,
-        CatalogModel,
-        CatalogUnavailableReason,
-    )
-
     static_provider = replace(
         MODEL_PROVIDERS["openai"],
         catalog_source=CatalogSource.FROZEN_PROBED,
@@ -327,7 +310,7 @@ async def test_judge_model_catalogs_shapes_sources_owners_and_selected_key(
         CredentialKind.OAUTH_SUBSCRIPTION,
         credential_id=uuid4(),
     )
-    fake_catalogs = SimpleNamespace_catalogs(providers_subset)
+    fake_catalogs = _fake_catalogs(providers_subset)
 
     served_base = {
         "codex": _model_catalog(
@@ -366,6 +349,7 @@ async def test_judge_model_catalogs_shapes_sources_owners_and_selected_key(
     async def fake_reprobe(
         sess, secrets, cfg, proxy, *, user_id, defer, sessions, transport, resolver
     ):
+        """Record reprobe invocation metadata without touching storage."""
         del secrets, cfg, proxy
         recorded["reprobe"] = {
             "sess": sess,
@@ -377,15 +361,19 @@ async def test_judge_model_catalogs_shapes_sources_owners_and_selected_key(
         }
 
     async def fake_surface(sess, catalogs_svc, surface, *, scope, exclude):
+        """Record excluded platform judges and return base surface catalogs."""
         del sess, catalogs_svc
         recorded["surface"] = (surface, scope, exclude)
         return dict(served_base), None
 
     async def fake_endpoint_cat(sess, *, user_id: str, judge_only: bool):
+        """Record self-hosted judge catalog lookup and return empty catalog."""
         recorded["endpoint_cat"] = (sess, user_id, judge_only)
         return _model_catalog(MODEL_PROVIDERS["self-hosted"])
 
     async def fake_selected(sess, catalogs_svc, provider, selected):
+        """Record selected credential override and return live DeepSeek catalog."""
+        del sess, catalogs_svc
         recorded.setdefault("selected_calls", []).append(
             (provider.id, selected.credential_id)
         )
@@ -482,21 +470,15 @@ async def test_judge_model_catalogs_owner_platform_borrowed_and_disabled_paths(
     monkeypatch,
 ) -> None:
     """Owner fetches platform judge; borrowed_catalog overrides; non-owner locked."""
-    from uuid import uuid4
-
-    from fastapi import BackgroundTasks
-
-    from ge_api.routers import judges
-    from ge_core.models.credential import CredentialKind, CredentialProvider
-    from ge_core.ports.model_gateway import CatalogModel
-
     ci = MODEL_PROVIDERS["cheaperinference"]
     ds = MODEL_PROVIDERS["deepseek"]
-    fake_catalogs = SimpleNamespace_catalogs((ci, ds))
+    oa = MODEL_PROVIDERS["openai"]
+    fake_catalogs = _fake_catalogs((ci, ds, oa))
     oauth_cred = _cred_row(
-        CredentialProvider.DEEPSEEK,
+        CredentialProvider.OPENAI,
         CredentialKind.OAUTH_SUBSCRIPTION,
         credential_id=uuid4(),
+        expires_at=datetime(2099, 1, 1, tzinfo=UTC),
     )
     revoked_cred = _cred_row(
         CredentialProvider.DEEPSEEK,
@@ -505,12 +487,13 @@ async def test_judge_model_catalogs_owner_platform_borrowed_and_disabled_paths(
         revoked=True,
     )
     platform_called: list[str] = []
-
     reprobe_seen: list[object] = []
+    borrowed_calls: list[tuple[str, object]] = []
 
     async def record_reprobe(
         sess, secrets, cfg, proxy, *, user_id, defer, sessions, transport, resolver
     ):
+        """Record fallback sessionmaker passed to reprobe_stale_endpoints."""
         del sess, secrets, cfg, proxy, user_id, defer, transport, resolver
         reprobe_seen.append(sessions)
 
@@ -521,7 +504,7 @@ async def test_judge_model_catalogs_owner_platform_borrowed_and_disabled_paths(
         judges, "endpoint_catalog", lambda *a, **kw: _judge_async(_model_catalog(ci))
     )
 
-    # Branch 1: owner fetches _platform_judge_catalog; borrowed_catalog overrides
+    # Branch 1: owner fetches _platform_judge_catalog; borrowed_catalog overrides openai
     monkeypatch.setattr(judges, "may_spend_owner_keys", lambda p, s: True)
     monkeypatch.setattr(
         judges, "list_credentials", lambda *a, **kw: _judge_async([oauth_cred])
@@ -529,10 +512,13 @@ async def test_judge_model_catalogs_owner_platform_borrowed_and_disabled_paths(
     monkeypatch.setattr(
         judges,
         "surface_catalogs",
-        lambda *a, **kw: _judge_async(({"deepseek": _model_catalog(ds)}, None)),
+        lambda *a, **kw: _judge_async(
+            ({"deepseek": _model_catalog(ds), "openai": _model_catalog(oa)}, None)
+        ),
     )
 
     async def fake_platform_cat(prov, svc, sess):
+        """Record platform catalog fetch and return a GLM-5 model."""
         del svc, sess
         platform_called.append(prov.id)
         return _model_catalog(
@@ -546,15 +532,25 @@ async def test_judge_model_catalogs_owner_platform_borrowed_and_disabled_paths(
             ),
         )
 
+    async def fake_borrowed_selected(sess, cats, prov, sel):
+        """Record borrowed-catalog override call and return overridden model."""
+        del sess, cats
+        borrowed_calls.append((prov.id, sel.credential_id))
+        return _model_catalog(
+            prov,
+            credential_id=sel.credential_id,
+            models=(
+                CatalogModel(
+                    provider_model_id="openai-borrowed",
+                    harbor_model_name="openai/gpt-borrowed",
+                    display_name="OpenAI Borrowed",
+                ),
+            ),
+        )
+
     monkeypatch.setattr(judges, "_platform_judge_catalog", fake_platform_cat)
     monkeypatch.setattr(judges, "borrowed_catalog", lambda prov, cat, sel: True)
-    monkeypatch.setattr(
-        judges,
-        "selected_account_catalog",
-        lambda s, c, p, sel: _judge_async(
-            _model_catalog(p, credential_id=sel.credential_id)
-        ),
-    )
+    monkeypatch.setattr(judges, "selected_account_catalog", fake_borrowed_selected)
 
     owner_out = await judges.judge_model_catalogs(
         _judge_principal("owner"),
@@ -571,23 +567,23 @@ async def test_judge_model_catalogs_owner_platform_borrowed_and_disabled_paths(
     owner_by_id = {s.id: s for s in owner_out.sources}
     assert platform_called == ["cheaperinference"]
     assert [m.slug for m in owner_by_id["cheaperinference"].models] == ["glm-5"]
+    assert borrowed_calls == [("openai", oauth_cred.credential_id)]
+    assert [m.slug for m in owner_by_id["openai"].models] == ["openai-borrowed"]
     # own_key_routing is False because gateway_route_lifecycle is None
     assert owner_by_id["deepseek"].own_key_route_prefix is None
     assert owner_by_id["deepseek"].disabled_reason == judges.OWN_KEY_JUDGE_OFF_REASON
 
     # Branch 2: non-owner without CI key + revoked selected key gets OWNERS_JUDGE_REASON
+    async def no_revoked_override(*args, **kwargs):
+        """Fail if a revoked credential triggers selected_account_catalog."""
+        raise AssertionError("revoked credential must not trigger override")
+
     monkeypatch.setattr(judges, "may_spend_owner_keys", lambda p, s: False)
     monkeypatch.setattr(
         judges, "list_credentials", lambda *a, **kw: _judge_async([revoked_cred])
     )
     monkeypatch.setattr(judges, "borrowed_catalog", lambda prov, cat, sel: False)
-    monkeypatch.setattr(
-        judges,
-        "selected_account_catalog",
-        lambda *a, **kw: (_ for _ in ()).throw(
-            AssertionError("revoked credential must not trigger override")
-        ),
-    )
+    monkeypatch.setattr(judges, "selected_account_catalog", no_revoked_override)
     non_owner_out = await judges.judge_model_catalogs(
         _judge_principal("user-2"),
         "db",
@@ -610,38 +606,44 @@ async def test_judge_model_catalogs_owner_platform_borrowed_and_disabled_paths(
     )
 
     # Branch 3: selected key already backs served row or UUID missing -> skip override
+    async def no_duplicate_override(*args, **kwargs):
+        """Fail if an already-served or unknown credential overrides served row."""
+        raise AssertionError("selected_account_catalog must be skipped here")
+
     api_key = _cred_row(
         CredentialProvider.DEEPSEEK, CredentialKind.API_KEY, credential_id=uuid4()
     )
+    kept_catalog = _model_catalog(
+        ds,
+        credential_id=api_key.credential_id,
+        models=(
+            CatalogModel(
+                provider_model_id="deepseek-kept",
+                harbor_model_name="deepseek/deepseek-kept",
+                display_name="DeepSeek Kept",
+            ),
+        ),
+    )
+    monkeypatch.setattr(judges, "selected_account_catalog", no_duplicate_override)
     monkeypatch.setattr(
         judges, "list_credentials", lambda *a, **kw: _judge_async([api_key])
     )
-    served_same = {"deepseek": _model_catalog(ds, credential_id=api_key.credential_id)}
     monkeypatch.setattr(
         judges,
         "surface_catalogs",
-        lambda *a, **kw: _judge_async((served_same, None)),
+        lambda *a, **kw: _judge_async(({"deepseek": kept_catalog}, None)),
     )
     for picked_id in (api_key.credential_id, uuid4()):
-        await judges.judge_model_catalogs(
+        out_branch3 = await judges.judge_model_catalogs(
             _judge_principal("user-3"),
             "db",
-            SimpleNamespace_catalogs((ds,)),
+            _fake_catalogs((ds,)),
             _judge_services(),
             _judge_request(),
             BackgroundTasks(),
             credential_id=picked_id,
         )
-
-
-def SimpleNamespace_catalogs(providers_tuple):
-    """Build a ModelCatalogs stand-in returning *providers_tuple*."""
-    from types import SimpleNamespace
-
-    return SimpleNamespace(
-        providers=providers_tuple,
-        providers_for=lambda surface: providers_tuple,
-    )
+        assert [m.slug for m in out_branch3.sources[0].models] == ["deepseek-kept"]
 
 
 async def _judge_async(value):

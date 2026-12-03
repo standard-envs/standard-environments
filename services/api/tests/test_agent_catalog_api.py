@@ -1,15 +1,37 @@
 from dataclasses import replace
+from datetime import UTC, datetime
+from decimal import Decimal
+from types import SimpleNamespace
+from uuid import UUID
 
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 
 from ge_api.deps import get_current_user
 from ge_api.routers import agents
+from ge_api.schemas import (
+    AgentCatalogModelRead,
+    AgentModelCatalogRead,
+    AgentRosterRead,
+    HarnessRoutingRead,
+)
 from ge_api.services import agent_catalog as catalog_service
 from ge_api.services.agent_catalog import list_agent_catalog
+from ge_api.services.harness_releases import UncatalogedHarnessVersion
+from ge_api.services.model_catalogs import ListingVersionRefused
 from ge_core.agent_catalog import load_agent_catalog
 from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
+from ge_core.models.credential import CredentialProvider
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.model_gateway import (
+    CatalogFreshness,
+    CatalogModel,
+    CatalogUnavailableReason,
+    ModelCatalog,
+    ModelPrice,
+)
 
 
 def test_catalog_combines_native_discovery_and_maintained_sources():
@@ -89,19 +111,18 @@ def test_catalog_route_has_documented_response_and_requires_identity():
     assert response_schema == {"$ref": "#/components/schemas/AgentCatalog"}
 
 
-def _agent_principal(user_id: str = "contrib-1"):
-    """Build a contributor principal for direct router calls."""
-    from ge_core.ports.identity import Principal, Role
+def _named_agent(name: str) -> SimpleNamespace:
+    """Return a minimal native-agent stub exposing `.name`."""
+    return SimpleNamespace(name=name)
 
+
+def _agent_principal(user_id: str = "contrib-1") -> Principal:
+    """Build a contributor principal for direct router calls."""
     return Principal(user_id=user_id, role=Role.CONTRIBUTOR)
 
 
-def _agent_request(**state: object):
+def _agent_request(**state: object) -> Request:
     """Build a minimal Starlette Request whose app.state exposes *state*."""
-    from types import SimpleNamespace
-
-    from starlette.requests import Request
-
     return Request(
         {"type": "http", "app": SimpleNamespace(state=SimpleNamespace(**state))}
     )
@@ -114,10 +135,8 @@ def _agent_services(
     gateway_route_lifecycle: object | None = object(),
     litellm_proxy: object | None = None,
     has_proxy: bool = True,
-):
+) -> SimpleNamespace:
     """Build a CoreServices stand-in for agents router calls."""
-    from types import SimpleNamespace
-
     proxy = (
         litellm_proxy
         if litellm_proxy is not None
@@ -134,25 +153,16 @@ def _agent_services(
     )
 
 
-def _agent_settings(*, max_page_size: int = 25):
+def _agent_settings(*, max_page_size: int = 25) -> SimpleNamespace:
     """Build an ApiConfig stand-in with configurable max_page_size."""
-    from types import SimpleNamespace
-
     return SimpleNamespace(
         max_page_size=max_page_size,
         credential_model_catalogs={"openrouter": "catalog"},
     )
 
 
-def _roster_entry(name: str, model_count: int = 0):
+def _roster_entry(name: str, model_count: int = 0) -> AgentRosterRead:
     """Build a valid AgentRosterRead entry with *model_count* models."""
-    from ge_api.schemas import (
-        AgentCatalogModelRead,
-        AgentModelCatalogRead,
-        AgentRosterRead,
-        HarnessRoutingRead,
-    )
-
     models = [
         AgentCatalogModelRead(
             provider_model_id=f"acme/m-{index}",
@@ -193,13 +203,8 @@ def _roster_entry(name: str, model_count: int = 0):
     )
 
 
-def _catalog_model(slug: str, *, free: bool = False):
+def _catalog_model(slug: str, *, free: bool = False) -> CatalogModel:
     """Build a CatalogModel domain object for gateway/OpenRouter tests."""
-    from datetime import UTC, datetime
-    from decimal import Decimal
-
-    from ge_core.ports.model_gateway import CatalogModel, ModelPrice
-
     price = ModelPrice(
         input_usd_per_token=Decimal(0 if free else "0.001"),
         output_usd_per_token=Decimal(0 if free else "0.002"),
@@ -223,13 +228,10 @@ def test_agent_catalog_handler_calls_list_agent_catalog(monkeypatch) -> None:
 
 async def test_list_agents_validation_errors(monkeypatch) -> None:
     """Unknown agent raises 404 and version without agent raises 422."""
-    import pytest
-    from fastapi import BackgroundTasks
-
     monkeypatch.setattr(
         agents,
         "native_agent_definitions",
-        lambda: (SimpleNamespace_name("codex"),),
+        lambda: (_named_agent("codex"),),
     )
 
     with pytest.raises(HTTPException) as not_found:
@@ -263,23 +265,10 @@ async def test_list_agents_validation_errors(monkeypatch) -> None:
     assert need_agent.value.detail == "version needs the agent it picks"
 
 
-def SimpleNamespace_name(name: str):
-    """Return a minimal object with a `.name` attribute."""
-    from types import SimpleNamespace
-
-    return SimpleNamespace(name=name)
-
-
 async def test_list_agents_freeze_versions_and_errors(monkeypatch) -> None:
     """Version picks freeze eligible harnesses and map bad versions to 422."""
-    import pytest
-    from fastapi import BackgroundTasks
-
-    from ge_api.services.harness_releases import UncatalogedHarnessVersion
-    from ge_api.services.model_catalogs import ListingVersionRefused
-
     monkeypatch.setattr(
-        agents, "native_agent_definitions", lambda: (SimpleNamespace_name("codex"),)
+        agents, "native_agent_definitions", lambda: (_named_agent("codex"),)
     )
     monkeypatch.setattr(agents, "harness_release", lambda name: object())
     monkeypatch.setattr(agents, "get_sessionmaker", lambda: "default-maker")
@@ -287,6 +276,7 @@ async def test_list_agents_freeze_versions_and_errors(monkeypatch) -> None:
     seen_freeze: dict[str, object] = {}
 
     async def fake_freeze(sess, *, harnesses, requested, enabled):
+        """Record harness freeze parameters passed from list_agents."""
         seen_freeze.update(
             {
                 "sess": sess,
@@ -301,14 +291,17 @@ async def test_list_agents_freeze_versions_and_errors(monkeypatch) -> None:
     async def fake_reprobe(
         sess, secrets, cfg, proxy, *, user_id, defer, sessions, transport, resolver
     ):
+        """Record fallback sessionmaker passed to reprobe_stale_endpoints."""
         del sess, secrets, cfg, proxy, user_id, defer, transport, resolver
         seen_reprobe["sessions"] = sessions
 
     async def fake_endpoint_catalog(*args, **kwargs):
+        """Return a dummy self-hosted endpoint catalog."""
         del args, kwargs
         return object()
 
     async def fake_roster(*args, **kwargs):
+        """Return a single-entry roster for pagination and error checks."""
         del args, kwargs
         return [_roster_entry("codex")]
 
@@ -340,6 +333,7 @@ async def test_list_agents_freeze_versions_and_errors(monkeypatch) -> None:
     assert [item.name for item in out.items] == ["codex"]
 
     async def fail_freeze(*args, **kwargs):
+        """Raise UncatalogedHarnessVersion to verify 422 mapping."""
         del args, kwargs
         raise UncatalogedHarnessVersion("codex", "9.9.9")
 
@@ -361,6 +355,7 @@ async def test_list_agents_freeze_versions_and_errors(monkeypatch) -> None:
     assert bad_release.value.detail == "codex has no release '9.9.9'"
 
     async def fail_roster(*args, **kwargs):
+        """Raise ListingVersionRefused to verify 422 mapping."""
         del args, kwargs
         raise ListingVersionRefused("pinned release refused")
 
@@ -412,11 +407,6 @@ async def test_list_agents_gateway_models_paging_compact_and_defer(
     monkeypatch,
 ) -> None:
     """list_agents clamps limit, gathers gateway rows, and dedupes models."""
-    from uuid import UUID
-
-    import pytest
-    from fastapi import BackgroundTasks
-
     gw_model = _catalog_model("acme/gw")
     self_hosted = object()
     state_maker = object()
@@ -437,6 +427,7 @@ async def test_list_agents_gateway_models_paging_compact_and_defer(
         transport,
         resolver,
     ):
+        """Record reprobe parameters forwarded from list_agents."""
         del secrets, cfg, proxy
         recorded["reprobe"] = {
             "sess": sess,
@@ -448,15 +439,18 @@ async def test_list_agents_gateway_models_paging_compact_and_defer(
         }
 
     async def fake_stored_gateway(sess, provider_id: str, *, gateway_id: str):
+        """Record stored gateway provider queries and return one sample model."""
         del sess
         recorded.setdefault("gw_providers", []).append((provider_id, gateway_id))
         return [gw_model] if provider_id == "openrouter" else None
 
     async def fake_endpoint_catalog(sess, *, user_id: str):
+        """Return sentinel self-hosted catalog."""
         del sess, user_id
         return self_hosted
 
     async def fake_roster(sess, **kwargs):
+        """Record roster kwargs and return three entries with shared models."""
         recorded["roster_call"] = (sess, kwargs)
         shared = _roster_entry("codex", model_count=2)
         second = _roster_entry("goose", model_count=2)
@@ -549,14 +543,14 @@ async def test_list_agents_skips_platform_gateway_when_gated_off(
     has_proxy: bool,
 ) -> None:
     """Platform gateway models are skipped when any gating flag is false."""
-    from fastapi import BackgroundTasks
-
     seen_kw: dict[str, object] = {}
 
     async def no_stored(*args, **kwargs):
+        """Fail if platform gateway models are queried when gated off."""
         raise AssertionError("stored_gateway_models must not be called")
 
     async def fake_roster(sess, **kwargs):
+        """Record roster kwargs and return an empty-model agent."""
         del sess
         seen_kw.update(kwargs)
         return [_roster_entry("nop", model_count=0)]
@@ -601,15 +595,6 @@ async def test_list_agents_skips_platform_gateway_when_gated_off(
 
 async def test_search_openrouter_models_clamps_filters_and_pages(monkeypatch) -> None:
     """search_openrouter_models clamps limit, filters models, and keeps metadata."""
-    from datetime import UTC, datetime
-
-    from ge_core.models.credential import CredentialProvider
-    from ge_core.ports.model_gateway import (
-        CatalogFreshness,
-        CatalogUnavailableReason,
-        ModelCatalog,
-    )
-
     observed = datetime(2026, 11, 2, tzinfo=UTC)
     fresh_until = datetime(2026, 11, 2, 1, tzinfo=UTC)
     stale_until = datetime(2026, 11, 2, 2, tzinfo=UTC)
@@ -634,6 +619,7 @@ async def test_search_openrouter_models_clamps_filters_and_pages(monkeypatch) ->
     seen: dict[str, object] = {}
 
     async def fake_single(sess, catalogs, provider: str, *, user_id: str):
+        """Record provider catalog lookup args and return test snapshot."""
         seen["single"] = (sess, catalogs, provider, user_id)
         return catalog
 

@@ -14,12 +14,14 @@ from starlette.requests import Request
 from ge_api.db.tables import EndpointModel, ModelEndpoint
 from ge_api.routers import endpoints
 from ge_api.schemas import (
+    ConnectorDownload,
     EndpointCreate,
     EndpointModelDeclare,
+    EndpointModelRead,
     EndpointModelSamplingSet,
+    EndpointRead,
     EndpointUpdate,
 )
-from ge_api.services.endpoint_reads import endpoint_model_read, endpoint_read
 from ge_api.services.endpoints import (
     EditSuperseded,
     EndpointForbidden,
@@ -79,7 +81,7 @@ def _services(
     proxy: object | None = None,
     settings: object | None = None,
 ) -> SimpleNamespace:
-    """Build a lightweight CoreServices stand-in with only endpoint-relevant attrs."""
+    """Build a lightweight CoreServices stand-in with endpoint attrs."""
     return SimpleNamespace(
         secrets=secrets or _FakeSecrets(),
         settings=settings or SimpleNamespace(name="cfg"),
@@ -130,14 +132,97 @@ def _model_row(endpoint: ModelEndpoint, *, alias: str = "sh-model") -> EndpointM
     return row
 
 
+def _spy_endpoint_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[ModelEndpoint, str | None, EndpointRead]]:
+    """Patch `endpoints._read` to capture serialized rows and secret refs."""
+    captured: list[tuple[ModelEndpoint, str | None, EndpointRead]] = []
+
+    def fake_read(row: ModelEndpoint) -> EndpointRead:
+        """Record *row* plus its upstream ref and return a distinct EndpointRead."""
+        serialized = EndpointRead(
+            endpoint_id=uuid4(),
+            label=f"serialized-{len(captured)}",
+            access=EndpointAccess.RELAY,
+            server_kind=None,
+            public_url=None,
+            relay_port=None,
+            has_upstream_key=row.upstream_key_secret_ref is not None,
+            anthropic_dialect=False,
+            status=EndpointStatus.CONNECTED,
+            created_at=datetime(2026, 11, 1, tzinfo=UTC),
+            last_seen_at=None,
+            last_probe_at=None,
+            revoked_at=None,
+        )
+        captured.append((row, row.upstream_key_secret_ref, serialized))
+        return serialized
+
+    monkeypatch.setattr(endpoints, "_read", fake_read)
+    return captured
+
+
+def _spy_model_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[EndpointModel, ModelEndpoint, EndpointModelRead]]:
+    """Patch `endpoints.endpoint_model_read` to record args and return sentinels."""
+    captured: list[tuple[EndpointModel, ModelEndpoint, EndpointModelRead]] = []
+
+    def fake_model_read(
+        row: EndpointModel, endpoint: ModelEndpoint
+    ) -> EndpointModelRead:
+        """Record (*row*, *endpoint*) and return a distinct EndpointModelRead."""
+        serialized = EndpointModelRead(
+            model_id=f"model-{len(captured)}",
+            display_name=f"Model {len(captured)}",
+            gateway_alias=f"alias-{len(captured)}",
+            harbor_model_name=f"openai/alias-{len(captured)}",
+            seen_at=datetime(2026, 11, 1, tzinfo=UTC),
+            loaded=False,
+            supports_tools=None,
+            supports_vision=None,
+            supports_reasoning=None,
+            model_format=None,
+            context_length=None,
+            training_context_length=None,
+            native_context_length=None,
+            parallel_slots=None,
+            parameter_count=None,
+            size_bytes=None,
+            quantization=None,
+            declared_quantization=None,
+            quantization_unrecognized=False,
+            speculative_decoding=None,
+            server_build=None,
+            judge_certified=False,
+            judge_certified_at=None,
+            judge_certification_reason=None,
+            judge_error=None,
+            disappeared_at=None,
+        )
+        captured.append((row, endpoint, serialized))
+        return serialized
+
+    monkeypatch.setattr(endpoints, "endpoint_model_read", fake_model_read)
+    return captured
+
+
+async def _ret(value):
+    """Awaitable helper returning *value* for terse monkeypatches."""
+    return value
+
+
+async def _raise(exc: BaseException):
+    """Awaitable helper raising *exc* for terse monkeypatches."""
+    raise exc
+
+
 async def test_update_user_endpoint_clears_key_and_detaches_failed_probe(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Clearing upstream_api_key with a failing current probe detaches stale routes."""
     endpoint_id = UUID(int=10)
-    owned_row = _endpoint_row(
-        endpoint_id=endpoint_id, status_value=EndpointStatus.CONNECTED
-    )
+    owned_row = _endpoint_row(endpoint_id=endpoint_id)
     updated_row = _endpoint_row(
         endpoint_id=endpoint_id,
         status_value=EndpointStatus.PENDING,
@@ -152,8 +237,10 @@ async def test_update_user_endpoint_clears_key_and_detaches_failed_probe(
     transport = object()
     resolver = object()
     recorded: dict[str, object] = {}
+    reads = _spy_endpoint_read(monkeypatch)
 
     async def fake_read(sess, *, endpoint_id: UUID, user_id: str) -> ModelEndpoint:
+        """Record ownership lookup arguments and return *owned_row*."""
         recorded["read"] = (sess, endpoint_id, user_id)
         return owned_row
 
@@ -169,6 +256,7 @@ async def test_update_user_endpoint_clears_key_and_detaches_failed_probe(
         upstream_api_key,
         clear_upstream_api_key,
     ):
+        """Record forwarded update fields and return *updated_row*."""
         recorded["update"] = {
             "session": sess,
             "secrets": sec,
@@ -183,12 +271,15 @@ async def test_update_user_endpoint_clears_key_and_detaches_failed_probe(
         return updated_row, "old-up-ref", True
 
     def fake_snapshot(row: ModelEndpoint) -> str:
+        """Verify snapshot captures *updated_row*."""
         assert row is updated_row
         return "snap-1"
 
     async def fake_refresh(
         sess, sec, cfg, proxy, row, *, transport, resolver, expected_routing
     ):
+        """Record probe args and return a failing probe on *refreshed_row*."""
+        del sess, sec, cfg, proxy
         recorded["refresh"] = {
             "row": row,
             "transport": transport,
@@ -198,10 +289,12 @@ async def test_update_user_endpoint_clears_key_and_detaches_failed_probe(
         return refreshed_row, SimpleNamespace(ok=False)
 
     async def fake_still_current(sess, row, installed) -> bool:
+        """Record currency guard args and confirm current edit."""
         recorded["still_current"] = (sess, row, installed)
         return True
 
     async def fake_detach(sess, proxy, row, *, hidden_only: bool = False) -> None:
+        """Record deployment detachment parameters."""
         recorded["detach"] = (sess, proxy, row, hidden_only)
 
     monkeypatch.setattr(endpoints, "read_endpoint", fake_read)
@@ -224,13 +317,16 @@ async def test_update_user_endpoint_clears_key_and_detaches_failed_probe(
     assert recorded["update"]["upstream_api_key"] is None
     assert secrets.deleted == ["old-up-ref"]
     assert session.events == ["commit"]
-    assert recorded["refresh"]["row"] is updated_row
-    assert recorded["refresh"]["expected_routing"] == "snap-1"
-    assert recorded["refresh"]["transport"] is transport
-    assert recorded["refresh"]["resolver"] is resolver
+    assert recorded["refresh"] == {
+        "row": updated_row,
+        "transport": transport,
+        "resolver": resolver,
+        "expected_routing": "snap-1",
+    }
+    assert recorded["still_current"] == (session, refreshed_row, "snap-1")
     assert recorded["detach"] == (session, services.litellm_proxy, refreshed_row, False)
-    assert out == endpoint_read(refreshed_row)
-    assert out != endpoint_read(updated_row)
+    assert [row for row, _ref, _out in reads] == [refreshed_row]
+    assert out is reads[0][2]
 
 
 async def test_create_user_endpoint_with_bundle_commits_and_builds_connector(
@@ -246,10 +342,21 @@ async def test_create_user_endpoint_with_bundle_commits_and_builds_connector(
         ca_pem="PEM-CA",
         ca_file_name="relay-ca.pem",
     )
-    release = endpoints.pinned_frp_release()
+    release = SimpleNamespace(
+        version="0.99.0",
+        assets={
+            "linux-amd64": SimpleNamespace(
+                platform="linux-amd64",
+                url="https://dl.test/frpc-linux.tar.gz",
+                sha256="deadbeef",
+            )
+        },
+        binary_name=lambda platform: f"frpc-{platform}",
+    )
     session = _FakeSession()
     services = _services()
     seen: dict[str, object] = {}
+    reads = _spy_endpoint_read(monkeypatch)
 
     async def fake_create(
         sess,
@@ -264,6 +371,7 @@ async def test_create_user_endpoint_with_bundle_commits_and_builds_connector(
         public_url,
         upstream_api_key,
     ):
+        """Record create_endpoint arguments and return *created_row* with *bundle*."""
         seen.update(
             {
                 "sess": sess,
@@ -281,6 +389,10 @@ async def test_create_user_endpoint_with_bundle_commits_and_builds_connector(
         return created_row, bundle
 
     monkeypatch.setattr(endpoints, "create_endpoint", fake_create)
+    monkeypatch.setattr(endpoints, "pinned_frp_release", lambda: release)
+    monkeypatch.setattr(
+        endpoints, "run_commands", lambda: {"linux": "./frpc -c frpc.toml"}
+    )
 
     out = await endpoints.create_user_endpoint(
         EndpointCreate(
@@ -307,24 +419,25 @@ async def test_create_user_endpoint_with_bundle_commits_and_builds_connector(
         "upstream_api_key": "tok-123",
     }
     assert session.events == ["commit"]
-    assert out.endpoint == endpoint_read(created_row)
+    assert [row for row, _ref, _out in reads] == [created_row]
+    assert out.endpoint == reads[0][2]
     assert out.connector is not None
-    assert out.connector.frpc_toml == bundle.frpc_toml
-    assert out.connector.run_commands == dict(endpoints.run_commands())
-    assert out.connector.relay_host == bundle.relay_host
-    assert out.connector.relay_port == bundle.relay_port
-    assert out.connector.assigned_port == bundle.assigned_port
-    assert out.connector.ca_pem == bundle.ca_pem
-    assert out.connector.ca_file_name == bundle.ca_file_name
-    assert out.connector.frp_version == release.version
-    expected_downloads = [
-        (asset.platform, asset.url, asset.sha256, release.binary_name(asset.platform))
-        for asset in release.assets.values()
+    assert out.connector.frpc_toml == "serverAddr = 'relay.test'"
+    assert out.connector.run_commands == {"linux": "./frpc -c frpc.toml"}
+    assert out.connector.relay_host == "relay.test"
+    assert out.connector.relay_port == 7000
+    assert out.connector.assigned_port == 19001
+    assert out.connector.ca_pem == "PEM-CA"
+    assert out.connector.ca_file_name == "relay-ca.pem"
+    assert out.connector.frp_version == "0.99.0"
+    assert out.connector.downloads == [
+        ConnectorDownload(
+            platform="linux-amd64",
+            url="https://dl.test/frpc-linux.tar.gz",
+            sha256="deadbeef",
+            binary="frpc-linux-amd64",
+        )
     ]
-    actual_downloads = [
-        (d.platform, d.url, d.sha256, d.binary) for d in out.connector.downloads
-    ]
-    assert actual_downloads == expected_downloads
 
 
 async def test_create_user_endpoint_without_bundle_returns_none_connector(
@@ -335,12 +448,10 @@ async def test_create_user_endpoint_without_bundle_returns_none_connector(
         access=EndpointAccess.PUBLIC_URL, public_url="https://llm.example.com"
     )
     session = _FakeSession()
-
-    async def fake_create(*args, **kwargs):
-        del args, kwargs
-        return created_row, None
-
-    monkeypatch.setattr(endpoints, "create_endpoint", fake_create)
+    reads = _spy_endpoint_read(monkeypatch)
+    monkeypatch.setattr(
+        endpoints, "create_endpoint", lambda *a, **kw: _ret((created_row, None))
+    )
 
     out = await endpoints.create_user_endpoint(
         EndpointCreate(
@@ -355,7 +466,8 @@ async def test_create_user_endpoint_without_bundle_returns_none_connector(
 
     assert session.events == ["commit"]
     assert out.connector is None
-    assert out.endpoint == endpoint_read(created_row)
+    assert [row for row, _ref, _out in reads] == [created_row]
+    assert out.endpoint == reads[0][2]
 
 
 async def test_create_user_endpoint_refused_returns_422_without_commit(
@@ -363,12 +475,11 @@ async def test_create_user_endpoint_refused_returns_422_without_commit(
 ) -> None:
     """EndpointRefused during create maps to HTTP 422 before committing."""
     session = _FakeSession()
-
-    async def fake_create(*args, **kwargs):
-        del args, kwargs
-        raise EndpointRefused("bad upstream host")
-
-    monkeypatch.setattr(endpoints, "create_endpoint", fake_create)
+    monkeypatch.setattr(
+        endpoints,
+        "create_endpoint",
+        lambda *a, **kw: _raise(EndpointRefused("bad upstream host")),
+    )
 
     with pytest.raises(HTTPException) as exc_info:
         await endpoints.create_user_endpoint(
@@ -400,12 +511,9 @@ async def test_create_user_endpoint_commit_failure_logs_and_keeps_secret_refs(
     )
     secrets = _FakeSecrets()
     session = _FakeSession(commit_error=commit_exc)
-
-    async def fake_create(*args, **kwargs):
-        del args, kwargs
-        return created_row, None
-
-    monkeypatch.setattr(endpoints, "create_endpoint", fake_create)
+    monkeypatch.setattr(
+        endpoints, "create_endpoint", lambda *a, **kw: _ret((created_row, None))
+    )
 
     with (
         caplog.at_level(logging.ERROR, logger=endpoints.logger.name),
@@ -429,14 +537,16 @@ async def test_list_user_endpoints_forwards_include_revoked(
     monkeypatch: pytest.MonkeyPatch,
     include_revoked: bool,
 ) -> None:
-    """list_user_endpoints passes the caller user_id and include_revoked filter."""
+    """list_user_endpoints passes caller user_id and include_revoked filter."""
     rows = [
         _endpoint_row(endpoint_id=UUID(int=30)),
         _endpoint_row(endpoint_id=UUID(int=31)),
     ]
     seen: dict[str, object] = {}
+    reads = _spy_endpoint_read(monkeypatch)
 
     async def fake_list(sess, *, user_id: str, include_revoked: bool):
+        """Record list_endpoints args and return test rows."""
         seen.update(
             {"sess": sess, "user_id": user_id, "include_revoked": include_revoked}
         )
@@ -454,7 +564,8 @@ async def test_list_user_endpoints_forwards_include_revoked(
         "user_id": "u-list",
         "include_revoked": include_revoked,
     }
-    assert out == [endpoint_read(row) for row in rows]
+    assert [row for row, _ref, _out in reads] == rows
+    assert out == [item for _row, _ref, item in reads]
 
 
 async def test_read_user_endpoint_and_ownership_errors(
@@ -463,8 +574,10 @@ async def test_read_user_endpoint_and_ownership_errors(
     """read_user_endpoint serializes owned endpoints and maps 404/403."""
     endpoint_id = UUID(int=40)
     owned_row = _endpoint_row(endpoint_id=endpoint_id)
+    reads = _spy_endpoint_read(monkeypatch)
 
     async def fake_read(sess, *, endpoint_id: UUID, user_id: str):
+        """Return owned_row or raise NotFound/Forbidden by UUID."""
         del sess
         assert user_id == "u-own"
         if endpoint_id == UUID(int=40):
@@ -478,7 +591,8 @@ async def test_read_user_endpoint_and_ownership_errors(
     out = await endpoints.read_user_endpoint(
         endpoint_id, _principal("u-own"), _FakeSession()
     )
-    assert out == endpoint_read(owned_row)
+    assert [row for row, _ref, _out in reads] == [owned_row]
+    assert out is reads[0][2]
 
     for missing_id, code, detail in (
         (UUID(int=41), 404, "endpoint not found"),
@@ -501,6 +615,7 @@ async def test_update_user_endpoint_metadata_only_skips_probe_and_secret_delete(
     secrets = _FakeSecrets()
     session = _FakeSession()
     seen: dict[str, object] = {}
+    reads = _spy_endpoint_read(monkeypatch)
 
     monkeypatch.setattr(endpoints, "read_endpoint", lambda s, **kw: _ret(owned_row))
 
@@ -516,6 +631,7 @@ async def test_update_user_endpoint_metadata_only_skips_probe_and_secret_delete(
         upstream_api_key,
         clear_upstream_api_key,
     ):
+        """Record forwarded update options and report routing_changed=False."""
         del sess, sec, cfg, proxy, endpoint
         seen.update(
             {
@@ -528,6 +644,7 @@ async def test_update_user_endpoint_metadata_only_skips_probe_and_secret_delete(
         return updated_row, None, False
 
     async def fail_refresh(*args, **kwargs):
+        """Fail if refresh_endpoint runs when routing_changed is False."""
         raise AssertionError("refresh_endpoint must not run when routing_changed=False")
 
     monkeypatch.setattr(endpoints, "update_endpoint", fake_update)
@@ -550,7 +667,8 @@ async def test_update_user_endpoint_metadata_only_skips_probe_and_secret_delete(
     }
     assert session.events == ["commit"]
     assert secrets.deleted == []
-    assert out == endpoint_read(updated_row)
+    assert [row for row, _ref, _out in reads] == [updated_row]
+    assert out is reads[0][2]
 
 
 async def test_update_user_endpoint_new_key_healthy_probe_skips_detach(
@@ -572,6 +690,7 @@ async def test_update_user_endpoint_new_key_healthy_probe_skips_detach(
     secrets = _FakeSecrets(fail_refs={"old-fail-ref"})
     session = _FakeSession()
     seen: dict[str, object] = {}
+    reads = _spy_endpoint_read(monkeypatch)
 
     monkeypatch.setattr(endpoints, "read_endpoint", lambda s, **kw: _ret(owned_row))
 
@@ -587,9 +706,14 @@ async def test_update_user_endpoint_new_key_healthy_probe_skips_detach(
         upstream_api_key,
         clear_upstream_api_key,
     ):
+        """Record forwarded fields and return an old secret ref that fails delete."""
         del sess, sec, cfg, proxy, endpoint
         seen["update"] = (label, public_url, upstream_api_key, clear_upstream_api_key)
         return updated_row, "old-fail-ref", True
+
+    async def fail_detach(*args, **kwargs):
+        """Fail if stale detach runs on a healthy probe result."""
+        raise AssertionError("unexpected detach")
 
     monkeypatch.setattr(endpoints, "update_endpoint", fake_update)
     monkeypatch.setattr(endpoints, "routing_snapshot", lambda row: "snap")
@@ -598,11 +722,7 @@ async def test_update_user_endpoint_new_key_healthy_probe_skips_detach(
         "refresh_endpoint",
         lambda *a, **kw: _ret((refreshed_row, SimpleNamespace(ok=True))),
     )
-    monkeypatch.setattr(
-        endpoints,
-        "detach_stale_deployments",
-        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("unexpected detach")),
-    )
+    monkeypatch.setattr(endpoints, "detach_stale_deployments", fail_detach)
 
     with caplog.at_level(logging.ERROR, logger=endpoints.logger.name):
         out = await endpoints.update_user_endpoint(
@@ -619,7 +739,8 @@ async def test_update_user_endpoint_new_key_healthy_probe_skips_detach(
     assert seen["update"] == (None, "https://new.example.com", "new-secret", False)
     assert "secret cleanup pending for old-fail-ref" in caplog.text
     assert session.events == ["commit"]
-    assert out == endpoint_read(refreshed_row)
+    assert [row for row, _ref, _out in reads] == [refreshed_row]
+    assert out is reads[0][2]
 
 
 async def test_update_user_endpoint_refused_before_commit_rolls_back_with_409(
@@ -629,12 +750,11 @@ async def test_update_user_endpoint_refused_before_commit_rolls_back_with_409(
     owned_row = _endpoint_row(endpoint_id=UUID(int=52))
     session = _FakeSession()
     monkeypatch.setattr(endpoints, "read_endpoint", lambda s, **kw: _ret(owned_row))
-
-    async def fail_update(*args, **kwargs):
-        del args, kwargs
-        raise EndpointRefused("invalid url")
-
-    monkeypatch.setattr(endpoints, "update_endpoint", fail_update)
+    monkeypatch.setattr(
+        endpoints,
+        "update_endpoint",
+        lambda *a, **kw: _raise(EndpointRefused("invalid url")),
+    )
 
     with pytest.raises(HTTPException) as exc_info:
         await endpoints.update_user_endpoint(
@@ -651,10 +771,53 @@ async def test_update_user_endpoint_refused_before_commit_rolls_back_with_409(
     assert session.events == ["rollback"]
 
 
+async def test_update_user_endpoint_superseded_persists_partial_without_recheck(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """EditSuperseded persists partial state and skips currency/detach checks."""
+    owned_row = _endpoint_row(endpoint_id=UUID(int=53))
+    updated_row = _endpoint_row(
+        endpoint_id=UUID(int=53), status_value=EndpointStatus.PENDING
+    )
+    session = _FakeSession()
+    reads = _spy_endpoint_read(monkeypatch)
+
+    async def fail_current(*args, **kwargs):
+        """Fail if edit_still_current runs on EditSuperseded."""
+        raise AssertionError("edit_still_current must not run on EditSuperseded")
+
+    async def fail_detach(*args, **kwargs):
+        """Fail if detach_stale_deployments runs on EditSuperseded."""
+        raise AssertionError("detach_stale_deployments must not run on EditSuperseded")
+
+    monkeypatch.setattr(endpoints, "read_endpoint", lambda s, **kw: _ret(owned_row))
+    monkeypatch.setattr(
+        endpoints, "update_endpoint", lambda *a, **kw: _ret((updated_row, None, True))
+    )
+    monkeypatch.setattr(endpoints, "routing_snapshot", lambda row: "snap-race")
+    monkeypatch.setattr(
+        endpoints, "refresh_endpoint", lambda *a, **kw: _raise(EditSuperseded("newer"))
+    )
+    monkeypatch.setattr(endpoints, "edit_still_current", fail_current)
+    monkeypatch.setattr(endpoints, "detach_stale_deployments", fail_detach)
+
+    out = await endpoints.update_user_endpoint(
+        owned_row.endpoint_id,
+        EndpointUpdate(public_url="https://race.example.com"),
+        _principal(),
+        session,
+        _services(),
+        _request(),
+    )
+
+    assert session.events == ["commit", "commit"]
+    assert [row for row, _ref, _out in reads] == [updated_row]
+    assert out is reads[0][2]
+
+
 @pytest.mark.parametrize(
     ("outcome", "still_current", "expect_detach_hidden"),
     [
-        ("superseded", True, None),
         ("refused", True, True),
         ("refused", False, None),
         ("probe_failed", False, None),
@@ -666,16 +829,17 @@ async def test_update_user_endpoint_refresh_races_and_partial_commits(
     still_current: bool,
     expect_detach_hidden: bool | None,
 ) -> None:
-    """EditSuperseded/EndpointRefused/stale probe persist partial state cleanly."""
-    owned_row = _endpoint_row(endpoint_id=UUID(int=53))
+    """EndpointRefused/stale probe persist partial state and conditionally detach."""
+    owned_row = _endpoint_row(endpoint_id=UUID(int=54))
     updated_row = _endpoint_row(
-        endpoint_id=UUID(int=53), status_value=EndpointStatus.PENDING
+        endpoint_id=UUID(int=54), status_value=EndpointStatus.PENDING
     )
     refreshed_row = _endpoint_row(
-        endpoint_id=UUID(int=53), status_value=EndpointStatus.DISCONNECTED
+        endpoint_id=UUID(int=54), status_value=EndpointStatus.DISCONNECTED
     )
     session = _FakeSession()
     detaches: list[tuple[ModelEndpoint, bool]] = []
+    reads = _spy_endpoint_read(monkeypatch)
 
     monkeypatch.setattr(endpoints, "read_endpoint", lambda s, **kw: _ret(owned_row))
     monkeypatch.setattr(
@@ -684,20 +848,21 @@ async def test_update_user_endpoint_refresh_races_and_partial_commits(
     monkeypatch.setattr(endpoints, "routing_snapshot", lambda row: "snap-race")
 
     async def fake_refresh(*args, **kwargs):
+        """Raise EndpointRefused or return ok=False per case."""
         del args, kwargs
-        if outcome == "superseded":
-            raise EditSuperseded("newer edit")
         if outcome == "refused":
             raise EndpointRefused("gateway down")
         return refreshed_row, SimpleNamespace(ok=False)
 
     async def fake_current(sess, row, snap) -> bool:
+        """Verify expected row/snapshot arguments and return *still_current*."""
         assert sess is session and snap == "snap-race"
         expected_row = refreshed_row if outcome == "probe_failed" else updated_row
         assert row is expected_row
         return still_current
 
     async def fake_detach(sess, proxy, row, *, hidden_only: bool = False) -> None:
+        """Record detachment call and hidden_only flag."""
         del sess, proxy
         detaches.append((row, hidden_only))
 
@@ -716,14 +881,14 @@ async def test_update_user_endpoint_refresh_races_and_partial_commits(
 
     if outcome == "probe_failed":
         assert session.events == ["commit"]
-        assert out == endpoint_read(refreshed_row)
+        assert [row for row, _ref, _out in reads] == [refreshed_row]
     else:
         assert session.events == ["commit", "commit"]
-        assert out == endpoint_read(updated_row)
-    if expect_detach_hidden is None:
-        assert detaches == []
-    else:
-        assert detaches == [(updated_row, expect_detach_hidden)]
+        assert [row for row, _ref, _out in reads] == [updated_row]
+    assert out is reads[0][2]
+    assert detaches == (
+        [] if expect_detach_hidden is None else [(updated_row, expect_detach_hidden)]
+    )
 
 
 @pytest.mark.parametrize("has_studio_loads", [True, False])
@@ -731,7 +896,7 @@ async def test_revoke_user_endpoint_evicts_commits_and_destroys_secrets(
     monkeypatch: pytest.MonkeyPatch,
     has_studio_loads: bool,
 ) -> None:
-    """Revoke reads revoked row, evicts studio load, commits, and destroys secrets."""
+    """Revoke serializes pre-destroy row, evicts studio load, commits, and wipes."""
     owned_row = _endpoint_row(endpoint_id=UUID(int=60))
     revoked_row = _endpoint_row(
         endpoint_id=UUID(int=60), status_value=EndpointStatus.REVOKED
@@ -740,6 +905,7 @@ async def test_revoke_user_endpoint_evicts_commits_and_destroys_secrets(
     session = _FakeSession()
     services = _services()
     steps: list[str] = []
+    reads = _spy_endpoint_read(monkeypatch)
 
     monkeypatch.setattr(endpoints, "read_endpoint", lambda s, **kw: _ret(owned_row))
     monkeypatch.setattr(
@@ -747,14 +913,14 @@ async def test_revoke_user_endpoint_evicts_commits_and_destroys_secrets(
     )
 
     async def fake_evict(sess, loads, eid: UUID) -> None:
+        """Verify studio_loads dict lookup and record eviction order."""
         assert sess is session
         assert eid == owned_row.endpoint_id
         assert loads == (studio_loads if has_studio_loads else {})
         steps.append("evict")
 
-    expected_before_destroy = endpoint_read(revoked_row)
-
     async def fake_destroy(store, endpoint: ModelEndpoint) -> None:
+        """Clear upstream ref during secret destruction to verify _read ordering."""
         assert store is services.secrets and endpoint is revoked_row
         revoked_row.upstream_key_secret_ref = None
         steps.append("destroy")
@@ -769,8 +935,9 @@ async def test_revoke_user_endpoint_evicts_commits_and_destroys_secrets(
 
     assert steps == ["evict", "destroy"]
     assert session.events == ["commit", "commit"]
-    assert out == expected_before_destroy
-    assert out != endpoint_read(revoked_row)
+    assert reads == [(revoked_row, "secret-up", out)]
+    assert out.has_upstream_key is True
+    assert revoked_row.upstream_key_secret_ref is None
 
 
 async def test_revoke_user_endpoint_refused_persists_partial_and_secret_error_logs(
@@ -802,6 +969,7 @@ async def test_revoke_user_endpoint_refused_persists_partial_and_secret_error_lo
     assert session_refused.events == ["commit"]
 
     session_ok = _FakeSession()
+    reads = _spy_endpoint_read(monkeypatch)
     monkeypatch.setattr(
         endpoints, "revoke_endpoint", lambda *a, **kw: _ret(revoked_row)
     )
@@ -817,7 +985,8 @@ async def test_revoke_user_endpoint_refused_persists_partial_and_secret_error_lo
             owned_row.endpoint_id, _principal(), session_ok, _services(), _request()
         )
 
-    assert out == endpoint_read(revoked_row)
+    assert [row for row, _ref, _out in reads] == [revoked_row]
+    assert out is reads[0][2]
     assert session_ok.events == ["commit"]
     assert "secret cleanup pending" in caplog.text
 
@@ -833,10 +1002,12 @@ async def test_refresh_user_endpoint_success_and_refused(
     transport = object()
     resolver = object()
     seen: dict[str, object] = {}
+    reads = _spy_endpoint_read(monkeypatch)
 
     monkeypatch.setattr(endpoints, "read_endpoint", lambda s, **kw: _ret(owned_row))
 
     async def fake_refresh(sess, sec, cfg, proxy, row, *, transport, resolver):
+        """Record probe transport/resolver and return *refreshed_row*."""
         del sess, sec, cfg, proxy, row
         seen.update({"transport": transport, "resolver": resolver})
         return refreshed_row, SimpleNamespace(ok=True)
@@ -850,7 +1021,8 @@ async def test_refresh_user_endpoint_success_and_refused(
         _request(endpoint_transport=transport, endpoint_resolver=resolver),
     )
     assert seen == {"transport": transport, "resolver": resolver}
-    assert out == endpoint_read(refreshed_row)
+    assert [row for row, _ref, _out in reads] == [refreshed_row]
+    assert out is reads[0][2]
 
     session_refused = _FakeSession()
     monkeypatch.setattr(
@@ -877,6 +1049,7 @@ async def test_declare_user_endpoint_model_outcomes(
     endpoint = _endpoint_row(endpoint_id=UUID(int=80))
     model = _model_row(endpoint)
     session = _FakeSession()
+    model_reads = _spy_model_read(monkeypatch)
 
     monkeypatch.setattr(endpoints, "read_endpoint", lambda s, **kw: _ret(endpoint))
     monkeypatch.setattr(
@@ -891,7 +1064,7 @@ async def test_declare_user_endpoint_model_outcomes(
         session,
     )
     assert session.events == ["commit"]
-    assert out == endpoint_model_read(model, endpoint)
+    assert model_reads == [(model, endpoint, out)]
 
     for err, expected_code, expected_detail in (
         (EndpointNotFound("missing"), 404, "model not found"),
@@ -925,10 +1098,12 @@ async def test_set_user_endpoint_model_sampling_outcomes(
     resolver = object()
     seen: dict[str, object] = {}
     session = _FakeSession()
+    model_reads = _spy_model_read(monkeypatch)
 
     monkeypatch.setattr(endpoints, "read_endpoint", lambda s, **kw: _ret(endpoint))
 
     async def fake_set(sess, sec, cfg, proxy, ep, *, gateway_alias, sampling, resolver):
+        """Record sampling arguments forwarded from the handler."""
         del sess, sec, cfg, proxy, ep
         seen.update(
             {"alias": gateway_alias, "sampling": sampling, "resolver": resolver}
@@ -953,7 +1128,7 @@ async def test_set_user_endpoint_model_sampling_outcomes(
         "resolver": resolver,
     }
     assert session.events == ["commit"]
-    assert out == endpoint_model_read(model, endpoint)
+    assert model_reads == [(model, endpoint, out)]
 
     for err, expected_code, expected_events in (
         (EndpointNotFound("missing"), 404, []),
@@ -987,10 +1162,12 @@ async def test_certify_user_endpoint_judge_outcomes(
     model = _model_row(endpoint)
     judge_transport = object()
     seen: dict[str, object] = {}
+    model_reads = _spy_model_read(monkeypatch)
 
     monkeypatch.setattr(endpoints, "read_endpoint", lambda s, **kw: _ret(endpoint))
 
     async def fake_certify(sess, proxy, ep, *, gateway_alias_value, transport):
+        """Record judge certification args and return *model*."""
         del sess, proxy, ep
         seen.update({"alias": gateway_alias_value, "transport": transport})
         return model, SimpleNamespace(ok=True)
@@ -1006,7 +1183,7 @@ async def test_certify_user_endpoint_judge_outcomes(
         _request(judge_transport=judge_transport),
     )
     assert seen == {"alias": model.gateway_alias, "transport": judge_transport}
-    assert out == endpoint_model_read(model, endpoint)
+    assert model_reads == [(model, endpoint, out)]
 
     for err, expected_code, expected_detail in (
         (EndpointNotFound("missing"), 404, "model not found"),
@@ -1028,13 +1205,3 @@ async def test_certify_user_endpoint_judge_outcomes(
             )
         assert exc_info.value.status_code == expected_code
         assert exc_info.value.detail == expected_detail
-
-
-async def _ret(value):
-    """Awaitable helper returning *value* for terse monkeypatches."""
-    return value
-
-
-async def _raise(exc: BaseException):
-    """Awaitable helper raising *exc* for terse monkeypatches."""
-    raise exc
