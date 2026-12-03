@@ -3,12 +3,15 @@
 import ast
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
+from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
-from fastapi.routing import APIRoute
+from fastapi.routing import APIRoute, APIRouter
 
 import ge_api
+from ge_api.main import create_app
 from ge_api.routers import (
     analyses,
     custom_benchmarks,
@@ -77,7 +80,26 @@ def test_deletion_confirmation_schema_names(path, name):
     }
 
 
-def test_deletion_component_names_are_unique_across_router_sources():
+def test_deletion_routers_are_registered_in_the_app(monkeypatch: pytest.MonkeyPatch):
+    """The app registers every deletion router once without changing its path."""
+    registrations: list[tuple[APIRouter, str]] = []
+    include_router = FastAPI.include_router
+
+    def capture_registration(app: FastAPI, router: APIRouter, **kwargs: Any) -> None:
+        """Record the registration before calling FastAPI's original method."""
+        registrations.append((router, kwargs.get("prefix", "")))
+        include_router(app, router, **kwargs)
+
+    monkeypatch.setattr(FastAPI, "include_router", capture_registration)
+    create_app()
+
+    expected = {router for router, _path, _name in DELETION_CASES}
+    for router in expected:
+        assert registrations.count((router, "")) == 1
+    assert all(prefix == "" for router, prefix in registrations if router in expected)
+
+
+def test_deletion_component_names_are_unique_across_api_sources():
     """Protected names are declared once in the API source tree."""
     package = Path(ge_api.__file__).parent
     declarations = _deletion_component_declarations(package)
