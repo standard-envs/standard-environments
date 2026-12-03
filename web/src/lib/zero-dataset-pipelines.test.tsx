@@ -103,6 +103,23 @@ it("falls back on disconnect and waits for fresh count and window after reconnec
   expect(hook.result.current).toMatchObject({ items: [{ status: "succeeded" }] });
 });
 
+it("keeps REST through a failed connect and the reconnect's incomplete count and window, until the composed page completes (STA-313)", /** REST's hold covers a page composed of two views. */ async () => {
+  prepare();
+  sync.connection = "connecting";
+  const hook = renderHook(/** Read the requested pipeline page. */ () => useZeroDatasetPipelineDefinitions({ limit: 50, offset: 0 }, true), { wrapper: Wrapper });
+  await waitFor(/** Wait for the client. */ () => expect(sync.options).toHaveLength(1));
+  act(/** Fail the first connect. */ () => connectTo("connecting", "ConnectTimeout"));
+  expect(hook.result.current).toBeUndefined();
+  act(/** Connect the replica. */ () => connectTo("connected"));
+  await waitFor(/** Wait for the materialized views. */ () => expect(sync.listeners).toHaveLength(2));
+  expect(hook.result.current).toBeUndefined();
+  act(/** Deliver a replica event. */ () => sync.listeners[0](1, "complete"));
+  act(/** Deliver a replica event. */ () => sync.listeners[1]([definition(1)], "unknown"));
+  expect(hook.result.current).toBeUndefined();
+  act(/** Deliver a replica event. */ () => sync.listeners[1]([definition(1)], "complete"));
+  expect(hook.result.current).toMatchObject({ total: 1, items: [{ definitionId: id(1) }] });
+});
+
 it("uses one live prefix and one page at deep offsets", /** A deep page opens one prefix and one requested window. */ async () => {
   prepare();
   const hook = renderHook(/** Read the requested pipeline page. */ () => useZeroDatasetPipelineDefinitions({ limit: 25, offset: 2475 }, true), { wrapper: Wrapper });

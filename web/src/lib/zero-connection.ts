@@ -1,3 +1,4 @@
+import { QueryClientContext } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useState } from "react";
 
 import { markConnected, useReportFallback, type FallbackReason } from "./page-reads";
@@ -35,8 +36,14 @@ export function useZeroSlow(waiting: boolean, key: string): ZeroSlow | undefined
  *  gets `held`, REST's reason, until the read stops waiting or its key changes, so a replica that connects does not send the page back to loading. */
 export function useRestHold(key: string, waiting: boolean): { held?: FallbackReason; record: (rest: FallbackReason | undefined) => void } {
   const [hold, setHold] = useState<{ key: string; reason: FallbackReason }>();
+  const held = waiting && hold?.key === key ? hold.reason : undefined;
+  const client = useContext(QueryClientContext);
+  const holding = held !== undefined;
+  // Once per reconnect, as the hold takes over, REST re-reads its stale active queries, so a grant withdrawn meanwhile is checked again;
+  // one event, not a timer (Code rule 10), and `cancelRefetch: false` merges every read's call into one fetch per query.
+  useEffect(() => { if (holding) void client?.refetchQueries({ type: "active", stale: true }, { cancelRefetch: false }); }, [holding, client]);
   return {
-    held: waiting && hold?.key === key ? hold.reason : undefined,
+    held,
     /** Start the hold with the reason REST answers for Zero, or end it once the read stops waiting or its key changes. */
     record: (rest) => {
       if (rest !== undefined) { if (hold?.key !== key) setHold({ key, reason: rest }); }

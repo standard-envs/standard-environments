@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { useEffect, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -682,6 +683,31 @@ it("keeps REST through an Analyze board's empty first answer after a failed conn
   expect(screen.getByTestId("parts")).toHaveTextContent("rest");
   act(() => sync.listeners[0]([{ boardId: "b1", part: '["board"]', digest: "d", content: {} }], "complete"));
   expect(screen.getByTestId("parts")).toHaveTextContent('["board"]');
+});
+
+it("reads REST afresh once Zero reconnects under REST's hold, so a grant withdrawn during the outage is checked again", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  sync.connection = "connecting";
+  const restBoard = vi.fn(async () => "board");
+  /** Read board b1 over REST while its parts read gives REST the board, as the Analyze board does. */
+  function BoardRest() {
+    const parts = useZeroBoardParts("b1", true);
+    useQuery({ queryKey: ["board", "b1"], queryFn: restBoard, enabled: parts === undefined, staleTime: 0 });
+    return null;
+  }
+  render(<QueryClientProvider client={new QueryClient()}><ZeroReadProvider><BoardRest /></ZeroReadProvider></QueryClientProvider>);
+  await waitFor(() => expect(sync.options).toHaveLength(1));
+  act(() => connectTo("connecting", "ConnectTimeout"));
+  await waitFor(() => expect(restBoard).toHaveBeenCalledTimes(1));
+  await act(async () => {});
+  expect(restBoard).toHaveBeenCalledTimes(1);
+  act(() => connectTo("connected"));
+  await waitFor(() => expect(restBoard).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  act(() => sync.listeners[0]([], "complete"));
+  await act(async () => {});
+  expect(restBoard).toHaveBeenCalledTimes(2);
 });
 
 it("backs off a repeated schema skew: the second retry waits 60 s, not 30 s", async () => {
