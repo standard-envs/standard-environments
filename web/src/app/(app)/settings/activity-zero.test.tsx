@@ -473,4 +473,72 @@ describe("Activity over Zero", /** UI integration tests for `<Activity />` with 
     expect(within(plugins).queryByText("run-analysis")).not.toBeInTheDocument();
     expect(within(plugins).getByText("No plugin was launched in this window.")).toBeInTheDocument();
   });
+
+  it("refetches past an expired boundary after an overlapping live-event fetch settles", /** Verify deferred live-event refetch straddling expiry still drops stale launches cleanly. */ async () => {
+    const start = new Date("2026-12-02T12:00:00.000Z").getTime();
+    const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
+    const preBoundaryPayload = {
+      since: new Date(start - thirtyDaysMs).toISOString(),
+      in_flight: [],
+      plugin_use: [{ plugin: "run-analysis", launches: 1, users: 1 }],
+      plugin_use_by_user: [{ plugin: "run-analysis", user_id: "user_amy", launches: 1 }],
+      oldest_launch_at: new Date(start - thirtyDaysMs + 500).toISOString(),
+    };
+    const postBoundaryPayload = {
+      since: new Date(start - thirtyDaysMs + 501).toISOString(),
+      in_flight: [],
+      plugin_use: [],
+      plugin_use_by_user: [],
+      oldest_launch_at: null,
+    };
+
+    let releaseInFlight: (() => void) | undefined;
+    let callCount = 0;
+
+    vi.useFakeTimers();
+    vi.setSystemTime(start);
+    const fetchMock = vi.fn(/** Hold call #2 open across the expiry boundary, then resolve pre-boundary data. */ async (input: string) => {
+      if (!input.startsWith(apiUrl("/admin/activity"))) throw new Error(`unexpected ${input}`);
+      callCount += 1;
+      if (callCount === 1) return Response.json(preBoundaryPayload);
+      if (callCount === 2) {
+        await new Promise<void>(/** Hold live-event refetch pending across expiry. */ (resolve) => {
+          releaseInFlight = resolve;
+        });
+        return Response.json(preBoundaryPayload);
+      }
+      if (callCount === 3) return Response.json(postBoundaryPayload);
+      throw new Error(`unexpected extra activity fetch: ${input}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    replica.inFlight = undefined;
+    replica.names = [{ userId: "user_amy", displayName: "Amy", role: "contributor" }];
+
+    open();
+    await act(/** Flush initial REST fetch. */ async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const plugins = screen.getByRole("table", { name: "Plugins" });
+    expect(within(plugins).getByText("run-analysis")).toBeInTheDocument();
+
+    // At +250ms, a live event starts a slow REST fetch that stays in flight past the +501ms boundary.
+    await act(/** Advance +250ms and emit live activity event. */ async () => {
+      await vi.advanceTimersByTimeAsync(250);
+      emitChange([liveSubject.activity]);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // Cross the +501ms boundary while call #2 is still pending, then resolve call #2 with pre-boundary rows.
+    await act(/** Advance past boundary and settle deferred pre-boundary fetch. */ async () => {
+      await vi.advanceTimersByTimeAsync(350);
+      releaseInFlight?.();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    // Without another event, the hook immediately issues the post-boundary refetch and clears the expired launch.
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(within(plugins).queryByText("run-analysis")).not.toBeInTheDocument();
+    expect(within(plugins).getByText("No plugin was launched in this window.")).toBeInTheDocument();
+  });
 });

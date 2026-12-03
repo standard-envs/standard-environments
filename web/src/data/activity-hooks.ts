@@ -137,7 +137,7 @@ export function useActivity(days: number) {
   });
 
   const windowMs = days * DAY_MS;
-  const restOldestMs = fallback && !rest.isPlaceholderData && !rest.isFetching && rest.data?.oldestLaunchAt
+  const restOldestMs = fallback && !rest.isPlaceholderData && rest.data?.oldestLaunchAt
     ? Date.parse(rest.data.oldestLaunchAt)
     : Number.NaN;
   const nextExpiry = useMemo(/** Earliest future instant when a launch leaves the active Zero or fallback window. */ () => {
@@ -157,12 +157,13 @@ export function useActivity(days: number) {
     return undefined;
   }, [fromZero, launches, restOldestMs, windowMs, now]);
 
-  const { refetch: refetchRest } = rest;
+  const { refetch: refetchRest, isFetching: restIsFetching } = rest;
 
   // One-shot expiry timer: re-arms only when a clamped MAX_TIMEOUT_MS step, new bucket, or new fallback oldestLaunchAt remains.
   useEffect(/** Arm one one-shot boundary timer to advance the clock or refetch idle REST fallback. */ () => {
     if (nextExpiry === undefined) return;
     const delay = Math.max(0, nextExpiry - Date.now());
+    if (delay === 0 && restIsFetching) return;
     const timer = setTimeout(/** Advance clock past boundary, refetching REST cleanly from at least `nextExpiry`. */ () => {
       const firedAt = Date.now();
       if (firedAt >= nextExpiry || delay <= MAX_TIMEOUT_MS) {
@@ -175,7 +176,7 @@ export function useActivity(days: number) {
       }
     }, Math.min(delay, MAX_TIMEOUT_MS));
     return /** Cancel pending boundary timeout cleanly. */ () => clearTimeout(timer);
-  }, [nextExpiry, now, fallback, refetchRest]);
+  }, [nextExpiry, now, fallback, refetchRest, restIsFetching]);
 
   const replicaData = useMemo(/** Derive `Activity` snapshot cleanly from Zero slices. */ () => (fromZero ? activityFromZero({ inFlight, inFlightDeltas, launches, days, now }) : undefined), [fromZero, inFlight, inFlightDeltas, launches, days, now]);
   const data = replicaData ?? rest.data;
