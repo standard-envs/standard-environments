@@ -64,9 +64,11 @@ from ge_core.gcp_batch.handle import (
 )
 from ge_core.gcp_batch.machine_types import fit_to, launch_type
 from ge_core.gcp_batch.manifest import (
+    AGENT_DISK_PEAK,
     BUILT_AT_LABEL,
     GRADED_IN_PLACE,
     GRADER_PEAK,
+    KEPT_BOOT_DISK,
     SECRET_VERSION_ENV_NAME,
     SOURCE_COMMIT_LABEL,
     SOURCE_PATH_PLACEHOLDER,
@@ -119,6 +121,7 @@ from ge_core.gcp_batch.shape import (
     at_once_of,
     declared_task,
     grader_boot_disk_gb,
+    measured_boot_disk_gb,
     parse_host_kernel_min,
     parse_kernel_version,
     run_seconds,
@@ -2997,9 +3000,17 @@ class GcpBatchRunner:
         """What the phase used, when its VM wrote usage.json; never fails the phase."""
         try:
             raw = await self._read_named(usage_object(typed.job_id, phase))
-            return PhaseUsage.model_validate_json(raw)
+            usage = PhaseUsage.model_validate_json(raw)
         except Exception:  # noqa: BLE001 -- a measurement, missing or unreadable
             return None
+        # usage.json is in shared jobs/ scratch, so its peak is held to the phase disk:
+        # a physical bound, as no disk reports more than its size, not a rule 12 cap.
+        if usage.disk_peak_gib is None:
+            return usage
+        disk = self._boot_disk_of(typed, phase)
+        return usage.model_copy(
+            update={"disk_peak_gib": min(usage.disk_peak_gib, disk)}
+        )
 
     async def _error_detail(self, typed: GcpBatchHandle) -> str | None:
         """The runner's own last words, when it managed to write them."""
@@ -3164,6 +3175,18 @@ class GcpBatchRunner:
             gpu=frozenset(gpu_shapes),
             boot_disk_gb=int(kwargs.get("disk_gb") or s.boot_disk_gb),
         )
+        # A group child launches on the disk its kept need counted; any other agent's
+        # disk is floored at the most disk its task's agent phases used.
+        kept = kwargs.get(KEPT_BOOT_DISK)
+        measured = (
+            min(kept, s.boot_disk_gb_max)
+            if isinstance(kept, int)
+            else measured_boot_disk_gb(
+                kwargs.get(AGENT_DISK_PEAK), cap=s.boot_disk_gb_max
+            )
+        )
+        if agent_runs and measured is not None:
+            boot_disk_gb = max(boot_disk_gb, measured)
         host_kernel_min = _max_kernel_min(
             derived.host_kernel_min, kwargs.get("host_kernel_min")
         )
@@ -3474,8 +3497,9 @@ class GcpBatchRunner:
                     self._tree_store(clients, trees, job_id), digest
                 ),
             )
-            # Summed off the loop with no entry list: 1,000,000 directories (29 MB)
-            # take ~0.5 s and 28 MiB, where a whole decode held 600 MiB.
+            # Review finding shown invalid: an admission gate is a cap, which Code rule
+            # 12 bars without an incident. Summing 1,000,000 directories (29 MB) takes
+            # ~0.5 s and 28 MiB off the loop, less than ingest's whole decode of it.
             return await asyncio.to_thread(manifest_logical_bytes, raw)
         # Review finding shown invalid: a manifest over 32 MiB (`TooLarge`) also fails
         # ingest, which reads each phase manifest under that bound (batch_evidence.py),

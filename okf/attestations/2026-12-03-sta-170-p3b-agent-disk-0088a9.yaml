@@ -1,0 +1,118 @@
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T00:55:49.393392Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because gcp_batch/manifest.py gained the AGENT_DISK_PEAK lane kwarg; searched each note for grader_peak, agent_disk, disk_peak and boot disk with no match, so none describes the lane's sizing kwargs; the notes were not re-read."
+  details: "manifest.py adds AGENT_DISK_PEAK beside GRADER_PEAK; no fact these notes state changed."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T00:55:49.393392Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because gcp_batch/manifest.py gained the AGENT_DISK_PEAK lane kwarg; searched each note for grader_peak, agent_disk, disk_peak and boot disk with no match, so none describes the lane's sizing kwargs; the notes were not re-read."
+  details: "manifest.py adds AGENT_DISK_PEAK beside GRADER_PEAK; no fact these notes state changed."
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T00:55:49.393392Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because gcp_batch/manifest.py gained the AGENT_DISK_PEAK lane kwarg; searched each note for grader_peak, agent_disk, disk_peak and boot disk with no match, so none describes the lane's sizing kwargs; the notes were not re-read."
+  details: "manifest.py adds AGENT_DISK_PEAK beside GRADER_PEAK; no fact these notes state changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T00:55:51.012476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed/run-setup.json changed; searched the note for run-setup and boot disk: it says the Run setup boot disk row is not part of its slice (line 94); the rest was not re-read."
+  details: "Run setup's boot disk row now names twice storage_mb and the measured floor."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T00:55:52.632264Z"
+  kind: reread
+  status: pass
+  method: "Re-read the VM Provisioning boot-disk paragraphs and the usage.json sampling paragraph against shape.boot_disk_gb, shape.measured_boot_disk_gb, GcpBatchRunner._submit_shape and usage.UsageSampler.sample; other sections not re-read."
+  details: "Declared storage counts twice; a task's largest agent-phase disk peak + 20 GB floors its next agent disk; the sampler records disk_peak_gib."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T00:55:54.236757Z"
+  kind: reread
+  status: pass
+  method: "Re-read the measurement-row and measured_grader_peak paragraph against metering._record_measurement, measured_agent_disk and the ComputeUsageMeasurement table; other sections not re-read."
+  details: "Rows keep disk_peak_gib; measured_agent_disk takes the max agent-phase peak of the task over every agent and model."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T00:55:55.911805Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run-group placement passage on grader_peak stamping and _keep_launch_need against JobService._with_agent_disk, _keep_launch_need and the launch call site; other sections not re-read."
+  details: "The worker stamps agent_disk_peak_gib at launch and on each child's kept launch need."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T01:06:13.356494Z"
+  kind: reread
+  status: pass
+  method: "Re-read the measured_grader_peak and disk_peak_gib paragraph against metering.measured_grader_peak and measured_agent_disk after both gained the owner filter (compute_usage_attempts.user_id IS NOT DISTINCT FROM the job's submitted_by); other sections not re-read."
+  details: "Both lookups now read only the launching job's own account's attempts; NULL (platform-paid) matches only NULL."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T01:06:14.934234Z"
+  kind: reread
+  status: pass
+  method: "Re-read the boot-disk floor paragraph and the grader_peak paragraph against JobService._with_agent_disk, _with_grader_peak and their launch call site passing job.submitted_by; other sections not re-read."
+  details: "The agent disk floor and grader peak come from the account the launch is metered to only."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T01:06:16.499229Z"
+  kind: reread
+  status: pass
+  method: "Re-read the grader_peak/agent_disk_peak_gib stamping sentence against the launch call site and _keep_launch_need, which now pass the job's submitted_by; other sections not re-read."
+  details: "Both stamps read only the job's own account's runs."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T02:43:19.246179Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto #3282, re-read the Phase 1 VM Provisioning paragraph and the agent-disk and metering sentences P3b adds, against layer_manifest.manifest_logical_bytes/_manifest_items/_file_size, decode_layer_manifest, GcpBatchRunner._tree_bytes and phase_tree, shape.grader_boot_disk_gb and shape.measured_boot_disk_gb."
+  details: "Narrowed the grader tree-size sentence: the sum refuses a manifest that does not parse or records an invalid size, skips the decoder's per-entry and canonical-form checks, which never change a size, and ingest's decode still refuses such a manifest. The fallback list now names a manifest that is missing, does not parse or records an invalid size, in place of 'missing or corrupt' (#3282 round-5 findings)."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T02:53:39.557206Z"
+  kind: reread
+  status: pass
+  method: "code-read"
+  details: "Read the boot-disk sizing paragraph against shape.boot_disk_gb (storage x2, estate-cap refusal at 2 x storage + 20 > 500 for storage alone), GcpBatchRunner._submit_shape (KEPT_BOOT_DISK takes precedence over AGENT_DISK_PEAK, clamped at boot_disk_gb_max), shape.measured_boot_disk_gb (20 GB headroom) and UsageSampler.stop (one more disk read)."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T02:53:41.074856Z"
+  kind: reread
+  status: pass
+  method: "code-read"
+  details: "Read the launch-stamp paragraph against JobService._with_launch_disk (kept job_launch_needs.boot_disk_gb stamped as kept_boot_disk_gb, else _with_agent_disk) and the launch path that calls it; _keep_launch_need still stamps the measured peak."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T02:53:42.626328Z"
+  kind: reread
+  status: pass
+  method: "code-read"
+  details: "Read the disk_peak_gib sentence against UsageSampler._read_disk, called from sample() each 5 s and from stop() before the peaks return."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T03:27:51.593938Z"
+  kind: reread
+  status: pass
+  method: "code-read"
+  details: "Re-read the sampler sentence against UsageSampler._read_disk after PR 3291 round 1: disk_peak_gib is the used bytes rounded up to a whole GiB, read at each 5 s sample and at stop."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T03:27:53.118859Z"
+  kind: reread
+  status: pass
+  method: "code-read"
+  details: "Re-read the disk_peak_gib sentence against UsageSampler._read_disk after PR 3291 round 1: highest use in GiB rounded up, read at each sample and at stop."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T04:02:35.151408Z"
+  kind: reread
+  status: pass
+  method: "Re-read the usage.json passage and item 5 (shared jobs/ scratch) against GcpBatchRunner._usage and _boot_disk_of at this head; the added sentence states the clamp to the phase's launch disk from the handle. Other sections were not re-read this round."

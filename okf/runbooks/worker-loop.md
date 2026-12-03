@@ -623,7 +623,14 @@ whose task declares more CPUs or memory still gets a bigger type of that family,
 since 2026-11-01 one running a single trial that needs less gets a smaller one
 (`two-vm-gcp-batch.md`). The worker also stamps a gcpbatch launch with its grader's
 measured peak (`grader_peak`, from `ge_worker.metering.measured_grader_peak`) for
-the runner to size the grader from.
+the runner to size the grader from, and since 2026-12-03 (STA-170) with its task's
+largest agent-phase disk peak (`agent_disk_peak_gib`, from `measured_agent_disk`),
+which sets the agent's boot disk floor. A run-group child with a kept need is stamped
+instead with that need's disk (`kept_boot_disk_gb`, from `job_launch_needs.boot_disk_gb`)
+and launches on it, so the disk its group's fit counted is the disk it gets, even after a
+sibling raised the task's peak. Both read only the runs of the job's own
+account (`submitted_by`, the account the launch is metered to), so one account's runs
+never resize another's.
 
 Since 2026-11-16 (#1898) that fit prices each sibling at its own launch. The
 runner's `launch_need(spec)` runs `submit`'s own shape rule and returns a
@@ -631,7 +638,8 @@ runner's `launch_need(spec)` runs `submit`'s own shape rule and returns a
 `submit` derives from the task's images and declared storage. Each run-group child
 derives its own need once, in its own ADMIT step (`mark_waiting`, through
 `_keep_launch_need`), after its images bind: one short read of its row (its
-`environment_kwargs` and `harbor_job_config`) is committed before the runner reads
+`environment_kwargs` and `harbor_job_config`, stamped with its task's agent disk peak
+as its launch is) is committed before the runner reads
 its task files and image sizes, so no transaction is open during those reads, and the
 need is then kept with a plain `INSERT ... ON CONFLICT (job_id) DO NOTHING` into
 `job_launch_needs` (one row per child job). The row keeps the need per trial and the

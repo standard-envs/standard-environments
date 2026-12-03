@@ -58,11 +58,13 @@ from ge_core.adapters.local_runner import LOCAL_TASK_INPUTS_SUBDIR, LocalHarborR
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import task_reference
 from ge_core.config import Settings
+from ge_core.gcp_batch.manifest import AGENT_DISK_PEAK, KEPT_BOOT_DISK
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import CeilingDecision
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 from ge_core.runner_images import RunnerPreparationFailed
 from ge_core.task_tree import ManifestPath, ManifestTree
+from ge_worker import service as worker_service
 from ge_worker import store
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
@@ -301,6 +303,43 @@ async def test_a_submitted_task_materialises_cas_only_for_its_launch(
     assert (await service._discard_run_secrets(job)).complete
     assert not launched.parent.exists()
     assert not shared.exists()
+
+
+@pytest.mark.parametrize(
+    ("kept", "stamped"),
+    [(70, {KEPT_BOOT_DISK: 70}), (None, {AGENT_DISK_PEAK: 80})],
+)
+async def test_a_placed_launch_submits_its_kept_or_measured_disk(
+    managed_local_launch, monkeypatch, kept, stamped
+) -> None:
+    """A lane that places its launch submits the disk its kept need counted, else its
+    task's measured peak, so `submit` sizes the agent disk from one of them."""
+    service, session, job, runner, _ = managed_local_launch
+
+    async def no_candidate(_session: Any, _job: Any, _runner: Any, spec: Any) -> Any:
+        """The spec with no placement candidate."""
+        return spec
+
+    async def no_grader_peak(_session: Any, spec: Any, *_rest: Any) -> Any:
+        """The spec with no grader peak."""
+        return spec
+
+    monkeypatch.setattr(service, "_placement_observer", lambda *_args: object())
+    monkeypatch.setattr(
+        service, "_with_observer", lambda _job, _runner, call, *args: call(*args)
+    )
+    monkeypatch.setattr(service, "_with_placement_candidate", no_candidate)
+    monkeypatch.setattr(service, "_with_grader_peak", no_grader_peak)
+    monkeypatch.setattr(worker_service, "_kept_need_disk", AsyncMock(return_value=kept))
+    monkeypatch.setattr(
+        worker_service, "measured_agent_disk", AsyncMock(return_value=80)
+    )
+
+    await service.claim_and_launch(session, claimed_job=job, run_id="owner")
+
+    kwargs = runner.submit.await_args.args[0].environment_kwargs
+    disks = {KEPT_BOOT_DISK, AGENT_DISK_PEAK}
+    assert {k: v for k, v in kwargs.items() if k in disks} == stamped
 
 
 @pytest.mark.parametrize("row", ["cas_reference", "legacy_path"])

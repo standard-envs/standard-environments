@@ -1192,7 +1192,8 @@ async def test_a_phase_done_json_stays_readable_by_the_previous_worker(
 
 
 class _Sampled:
-    """A sampler that saw one 3 GiB, 1.5-core trial and one out-of-memory kill."""
+    """A sampler that saw one 3 GiB, 1.5-core trial, one out-of-memory kill and a
+    54 GiB disk peak."""
 
     def __init__(self) -> None:
         """Not yet started."""
@@ -1207,7 +1208,11 @@ class _Sampled:
         from ge_core.gcp_batch.usage import PhaseUsage
 
         return PhaseUsage(
-            trial_memory_peak_mib=3072, trial_cpu_peak_cores=1.5, oom_kills=1, samples=4
+            trial_memory_peak_mib=3072,
+            trial_cpu_peak_cores=1.5,
+            oom_kills=1,
+            disk_peak_gib=54,
+            samples=4,
         )
 
 
@@ -1229,7 +1234,53 @@ async def test_a_phase_writes_what_it_used_beside_done_json(
     )
     assert (usage.trial_memory_peak_mib, usage.trial_cpu_peak_cores) == (3072, 1.5)
     assert (usage.oom_kills, usage.disk_used_gib, usage.disk_total_gib) == (1, 52, 56)
+    assert usage.disk_peak_gib == 54
     await named.read(done_object(manifest.job_id, BatchPhase.AGENT))
+
+
+def test_main_samples_the_disk_holding_its_work_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The VM's runner reads its disk peak on `--work`, the boot disk's work dir, so
+    the peak the worker sizes the next disk from is that disk's."""
+    from types import SimpleNamespace
+
+    from ge_core.gcp_batch import runner
+    from ge_core.gcp_batch import usage as usage_module
+
+    read: list[Path] = []
+    peaks: list[PhaseUsage] = []
+    monkeypatch.setattr(runner, "_load_secret_from_env", lambda _environ: None)
+    monkeypatch.setattr(
+        "ge_core.gcp_batch.objects.GcsNamedObjectStore", lambda *_a, **_k: object()
+    )
+
+    def disk_usage(path: Path) -> SimpleNamespace:
+        """A disk with 30 GiB in use, noting which path was read."""
+        read.append(Path(path))
+        return SimpleNamespace(used=30 * 1024**3)
+
+    monkeypatch.setattr(usage_module.shutil, "disk_usage", disk_usage)
+
+    async def fake_run_phase(*, usage, **_kwargs) -> SimpleNamespace:
+        """Stop the sampler `main` built, as `run_phase` does at the phase's end."""
+        peaks.append(await usage.stop())
+        return SimpleNamespace(phase="agent", status="succeeded", output_digest="")
+
+    monkeypatch.setattr(runner, "run_phase", fake_run_phase)
+    code = runner.main(
+        [
+            "--phase=agent",
+            f"--job-id={uuid4()}",
+            "--bucket=batch",
+            "--project=p",
+            f"--work={tmp_path}",
+        ]
+    )
+
+    assert code == 0
+    assert read == [tmp_path]
+    assert peaks[0].disk_peak_gib == 30
 
 
 async def test_a_phase_without_a_sampler_writes_no_usage(

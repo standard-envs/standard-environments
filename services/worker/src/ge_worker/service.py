@@ -275,7 +275,12 @@ from ge_core.bundle import (
 )
 from ge_core.config import GcpBatchSettings, RunnerEnvironment
 from ge_core.gcp_batch.handle import GcpBatchHandle
-from ge_core.gcp_batch.manifest import GRADER_PEAK, BatchPhase
+from ge_core.gcp_batch.manifest import (
+    AGENT_DISK_PEAK,
+    GRADER_PEAK,
+    KEPT_BOOT_DISK,
+    BatchPhase,
+)
 from ge_core.gcp_batch.placement import (
     EligibleCandidate,
     PlacementConfigError,
@@ -414,6 +419,7 @@ from ge_worker.metering import (
     JobUsageMeter,
     close_job_attempts,
     close_terminal_attempts,
+    measured_agent_disk,
     measured_grader_peak,
 )
 from ge_worker.phases import (
@@ -2161,16 +2167,46 @@ class JobService:
         return spec.model_copy(update={"environment_kwargs": kwargs})
 
     async def _with_grader_peak(
-        self, session: AsyncSession, spec: JobSpec, source_agent_job_id: UUID | None
+        self,
+        session: AsyncSession,
+        spec: JobSpec,
+        source_agent_job_id: UUID | None,
+        owner: str | None,
     ) -> JobSpec:
-        """*spec* carrying its grader's measured peak, for the lane to size it from;
-        a regrade's is its source agent job's."""
+        """*spec* carrying its grader's peak in *owner*'s account, the one it is metered
+        to, for the lane to size it from; a regrade's is its source agent job's."""
         peak = await measured_grader_peak(
-            session, spec.harbor_job_config, source_agent_job_id
+            session, spec.harbor_job_config, source_agent_job_id, owner=owner
         )
         if peak is None:
             return spec
         kwargs = {**spec.environment_kwargs, GRADER_PEAK: peak}
+        return spec.model_copy(update={"environment_kwargs": kwargs})
+
+    async def _with_agent_disk(
+        self, session: AsyncSession, spec: JobSpec, owner: str | None
+    ) -> JobSpec:
+        """*spec* carrying the most disk *owner*'s agent phases of its task used, so the
+        lane sizes the agent disk from it; its launch and its kept need both read it."""
+        peak = await measured_agent_disk(session, spec.harbor_job_config, owner=owner)
+        if peak is None:
+            return spec
+        kwargs = {**spec.environment_kwargs, AGENT_DISK_PEAK: peak}
+        return spec.model_copy(update={"environment_kwargs": kwargs})
+
+    async def _with_launch_disk(
+        self, session: AsyncSession, spec: JobSpec, owner: str | None
+    ) -> JobSpec:
+        """*spec* on its kept need's disk, the one its group's quota fit counted, so a
+        peak recorded since never changes it; else carrying *owner*'s measured disk."""
+        kept = await _kept_need_disk(session, spec.job_id)
+        if kept is None:
+            # Review finding shown invalid: a child whose image read failed keeps no
+            # need, so its fit already miscounts its image and storage disk; the runner
+            # places on the real disk or defers on quota, and dropping its peak would
+            # reopen STA-170 for it.
+            return await self._with_agent_disk(session, spec, owner)
+        kwargs = {**spec.environment_kwargs, KEPT_BOOT_DISK: kept}
         return spec.model_copy(update={"environment_kwargs": kwargs})
 
     async def _resolve_decided_candidate(
@@ -2929,8 +2965,9 @@ class JobService:
             if self._placement_observer(job, runner) is not None:
                 spec = await self._with_placement_candidate(session, job, runner, spec)
                 spec = await self._with_grader_peak(
-                    session, spec, job.source_agent_job_id
+                    session, spec, job.source_agent_job_id, job.submitted_by
                 )
+                spec = await self._with_launch_disk(session, spec, job.submitted_by)
             # Materialisation, credentials and placement take long enough for a
             # suspension to land; recheck right before the side effect (CodeRabbit).
             if await self._owner_suspended(session, job):
@@ -7041,7 +7078,8 @@ class JobService:
             derive = getattr(runner, "launch_need", None)
             # Review finding shown invalid: `submit` adds only `dataset` (the boot
             # image) and, for a job naming no type, the group's type marked placement,
-            # so these columns give the same need and `floor`; a retry copies its shape.
+            # so these columns give the same need and `floor`; a retry copies its shape,
+            # and the launch takes this need's disk, not a peak recorded since.
             spec = (
                 None
                 if row is None
@@ -7052,6 +7090,8 @@ class JobService:
                     environment_kwargs=row.environment_kwargs,
                 )
             )
+            if row is not None and spec is not None:
+                spec = await self._with_agent_disk(session, spec, row.submitted_by)
             await session.commit()
         if spec is None or derive is None:
             return
@@ -9229,14 +9269,19 @@ def _requested_boot_disk(kwargs: Mapping[str, Any]) -> int | None:
     return int(requested) if requested else None
 
 
+async def _kept_need_disk(session: AsyncSession, job_id: UUID) -> int | None:
+    """The boot disk *job_id*'s kept launch need names; None when none is kept."""
+    return await session.scalar(
+        sa.select(JobLaunchNeed.boot_disk_gb).where(JobLaunchNeed.job_id == job_id)
+    )
+
+
 async def _kept_boot_disk(
     session: AsyncSession, job_id: UUID, kwargs: Mapping[str, Any]
 ) -> int | None:
     """The disk *job_id*'s kept need names, else the job's own (415); a seed counts
     its siblings with no kept need at it."""
-    disk = await session.scalar(
-        sa.select(JobLaunchNeed.boot_disk_gb).where(JobLaunchNeed.job_id == job_id)
-    )
+    disk = await _kept_need_disk(session, job_id)
     return disk or _requested_boot_disk(kwargs)
 
 

@@ -148,6 +148,16 @@ under lowered limits peaks below them, and only from jobs that succeeded, since 
 job's grader may have stopped early; it stops lowering after any out-of-memory kill or
 verifier timeout, or a lowered run whose OOM watch broke (`oom_watched`, `verifier_timeouts`).
 It answers only for a known agent, so NULL-agent rows never size another job's grader.
+Since 2026-12-03 (STA-170) each row also keeps `disk_peak_gib`, the boot disk's highest
+use in GiB rounded up, read at every 5 s sample and once more when sampling stops (NULL from a VM that
+predates it). The agent's disk lookup
+(`measured_agent_disk`) takes the largest over every agent-phase row of the job's one task
+in the same account, any agent or model, failed and censored runs included, since a peak
+only ever raises the next agent's disk. Both lookups read only attempts metered to the
+launching job's account (`compute_usage_attempts.user_id`, the job's `submitted_by`; NULL,
+a launch the platform pays, matches only NULL). A pooled peak let one account's disk-filling
+runs raise another account's metered disk by 20 GB per full-disk run up to the cap, so
+since 2026-12-03 (STA-170) each account's first run of a task is sized from its declaration.
 
 A lane that keeps a phase report but names no phase for an attempt means that attempt
 never started. A lane with no report falls back to launch-to-terminal time, marked

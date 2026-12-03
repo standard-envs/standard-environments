@@ -8,6 +8,7 @@ import contextlib
 import json
 import logging
 import re
+import shutil
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from pathlib import Path
@@ -52,6 +53,9 @@ class PhaseUsage(BaseModel):
     trials_with_failed_collection: int = 0
     disk_used_gib: int | None = None
     disk_total_gib: int | None = None
+    #: The boot disk's highest use in GiB, rounded up since it sizes the next disk, read
+    #: at each sample and at `stop`, so it sees a copy at any of those reads.
+    disk_peak_gib: int | None = None
     #: The container limits trials ran under; None is the task's declaration.
     limit_cpus: int | None = None
     limit_memory_mib: int | None = None
@@ -181,12 +185,15 @@ class UsageSampler:
         *,
         docker: str = "docker",
         meminfo: Path = Path("/proc/meminfo"),
+        disk: Path = Path("/"),
         interval: float = SAMPLE_SECONDS,
         output: Callable[[list[str]], Awaitable[str]] = _output,
         lines: Callable[[list[str]], AsyncIterator[str]] = _lines,
     ) -> None:
-        """Read through *docker* and *meminfo* every *interval* seconds."""
+        """Read through *docker*, *meminfo* and the disk holding *disk* every *interval*
+        seconds."""
         self._docker, self._meminfo, self._interval = docker, meminfo, interval
+        self._disk = disk
         self._output, self._lines = output, lines
         self._usage = PhaseUsage(interval_seconds=interval)
         self._tasks: list[asyncio.Task[None]] = []
@@ -201,21 +208,37 @@ class UsageSampler:
         ]
 
     async def stop(self) -> PhaseUsage:
-        """Stop and return the peaks seen."""
+        """Stop, read the disk once more, and return the peaks seen."""
         self._stop.set()
         for task in self._tasks:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
+        # Harbor collects a trial's files at its end, up to one interval after a sample.
+        self._read_disk()
         return self._usage
 
+    def _read_disk(self) -> None:
+        """Raise the disk peak to the disk's use now, in GiB rounded up; a failed read
+        changes nothing."""
+        # Review finding shown invalid: statvfs reads the kernel's cached counts for the
+        # local boot disk with no I/O, like sample's /proc/meminfo read, so it stays on
+        # the event loop instead of a thread hop every 5 s.
+        with contextlib.suppress(OSError):
+            used = -(-shutil.disk_usage(self._disk).used // 1024**3)
+            # Review finding shown invalid: ext4 keeps no high-water mark, and what can
+            # come and go between two 5 s reads is a few GB at pd-balanced write rates,
+            # under the 20 GB headroom; a run that still fills its disk raises the next.
+            self._usage.disk_peak_gib = max(self._usage.disk_peak_gib or 0, used)
+
     async def sample(self) -> None:
-        """One reading: each trial's containers summed, and the VM's memory."""
+        """One reading: each trial's containers summed, the VM's memory and its disk."""
         usage = self._usage
         with contextlib.suppress(OSError, ValueError):
             if found := vm_memory_mib(self._meminfo.read_text()):
                 used, usage.vm_memory_total_mib = found
                 usage.vm_memory_peak_mib = max(usage.vm_memory_peak_mib or 0, used)
+        self._read_disk()
         try:
             listed = await self._output(
                 [

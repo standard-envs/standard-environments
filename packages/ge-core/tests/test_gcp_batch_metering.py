@@ -163,3 +163,34 @@ async def test_a_phases_usage_reaches_its_ending_and_its_record(
     typed = GcpBatchHandle.model_validate_json(handle.external_ref)
     assert typed.agent.usage == used
     assert typed.grader is not None and typed.grader.usage is None
+
+
+async def test_a_disk_peak_is_held_to_the_disk_its_phase_launched_on(
+    tmp_path: Path,
+) -> None:
+    """usage.json sits in shared jobs/ scratch, so a forged 400 GiB peak on a 70 GB
+    agent disk is stored as 70, what a real full disk reads; a real 30 stays 30."""
+    from ge_core.gcp_batch.handle import GcpBatchHandle
+    from ge_core.gcp_batch.manifest import KEPT_BOOT_DISK, usage_object
+    from ge_core.gcp_batch.usage import PhaseUsage
+
+    stored = []
+    for claimed in (400, 30):
+        h, meter = _metered(tmp_path / str(claimed))
+        spec = h.spec(**{KEPT_BOOT_DISK: 70})
+        handle = await h.launch(spec)
+        h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+        used = PhaseUsage(disk_peak_gib=claimed, samples=4)
+        await h.named.write(
+            usage_object(spec.job_id, BatchPhase.AGENT), used.model_dump_json().encode()
+        )
+        await h.ship_done(spec.job_id, BatchPhase.AGENT)
+        handle = await h.runner.status(handle)
+        assert handle.external_ref is not None
+        typed = GcpBatchHandle.model_validate_json(handle.external_ref)
+        assert typed.boot_disk_gb == 70
+        (ending,) = meter.endings
+        assert ending.usage is not None
+        stored.append(PhaseUsage.model_validate(ending.usage).disk_peak_gib)
+
+    assert stored == [70, 30]

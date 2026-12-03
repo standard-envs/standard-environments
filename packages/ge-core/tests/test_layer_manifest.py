@@ -285,9 +285,9 @@ _SIZED = '{"entries":[{"digest":"%s","mode":"0644","path":"a","size":%s}],"versi
         "boolean-size",
     ],
 )
-def test_the_sum_refuses_every_manifest_the_decoder_refuses(data: bytes) -> None:
-    """Both read through one parser, so a manifest the decoder refuses yields no size
-    either, and its grader keeps the job's disk as an unreadable tree's does."""
+def test_an_unparsable_or_badly_sized_manifest_has_no_sum(data: bytes) -> None:
+    """The sum shares the decoder's parser and size rule, so these manifests yield no
+    size, and their grader keeps the job's disk as an unreadable tree's does."""
     with pytest.raises(LayerManifestError):
         decode_layer_manifest(data)
     with pytest.raises(LayerManifestError):
