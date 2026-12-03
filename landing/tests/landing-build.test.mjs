@@ -868,12 +868,12 @@ test("SiteFooter is the only source that renders a footer element", () => {
   assert.deepEqual(own, ["components/SiteFooter.astro"], "a source other than SiteFooter renders its own footer");
 });
 
-/** Checks every built page renders exactly one footer, the same on every page, of plain links with no Harbor row, and Blog only when the blog was built. */
+/** Checks every built page renders the same single footer of plain links, which never names Harbor and shows Blog only when the blog was built. */
 test("every built page renders one identical footer of plain links", () => {
   const pages = readdirSync(site.out, { recursive: true }).filter(/** Keeps the built HTML files. */ (file) => file.endsWith(".html"));
   const parsed = pages.map(/** Lists every footer element one built page renders. */ (file) => ({ file, found: [...parseHTML(readBuilt(site.out, file)).document.querySelectorAll("footer")] }));
   assert.deepEqual(parsed.filter(/** Keeps pages that do not render exactly one footer. */ ({ found }) => found.length !== 1).map(/** Names the page. */ ({ file }) => file), [], "these built pages do not render exactly one footer");
-  const footers = parsed.map(/** Takes each page's single footer as HTML. */ ({ file, found }) => ({ file, html: found[0].outerHTML }));
+  const footers = parsed.map(/** Takes each page's single footer as HTML and as the text it shows. */ ({ file, found }) => ({ file, html: found[0].outerHTML, text: found[0].textContent }));
   assert.ok(footers.length >= 4, `only ${footers.length} built pages have a footer`);
   const odd = footers.filter(/** Keeps footers that differ from the first page's. */ ({ html }) => html !== footers[0].html).map(/** Names the page. */ ({ file }) => file);
   assert.deepEqual(odd, [], `these pages render a footer that differs from ${footers[0].file}`);
@@ -885,9 +885,12 @@ test("every built page renders one identical footer of plain links", () => {
   assert.equal(hrefs.includes("/blog/"), Boolean(readBuilt(site.out, "blog/index.html")), "the footer's Blog link does not match whether the blog was built");
   for (const anchor of anchors) assert.ok(!anchor.classList.contains("button"), `${anchor.textContent} is styled as a button`);
   // Review finding shown invalid: an exact href set would fail each time a page adds its row to SiteFooter.astro's registry,
-  // which that registry invites, and STA-347 asks only that the Harbor link stay out.
-  const harbor = anchors.filter(/** Keeps a footer link that points to or names Harbor. */ (anchor) => /harbor/i.test(`${anchor.getAttribute("href")} ${anchor.textContent}`));
-  assert.deepEqual(harbor.map(/** Reads the link's label. */ (anchor) => anchor.textContent), [], "the footer links to Harbor");
+  // which that registry invites, and STA-347 asks only that Harbor stay out of the footer.
+  // Review finding shown invalid: a failure already prints this one-line footer as `actual`, so quoting the match adds
+  // nothing, and the first page stands for all because `odd` above fails on any footer that differs from it.
+  assert.doesNotMatch(footers[0].html, /harbor/i, "the footer names or links to Harbor");
+  // Inline tags can split the name in the HTML, as `Har<strong>bor</strong>`, so the shown text is searched too.
+  assert.doesNotMatch(footers[0].text, /harbor/i, "the footer's text names Harbor");
 });
 
 /** Splits a stylesheet into rules: its selector list, cut at commas outside parentheses, and its declarations. */
@@ -924,6 +927,53 @@ function inSomeState(selector) {
   return out;
 }
 
+/** Splits a rule body into `[property, value]` pairs, lowercased, with comments dropped and `!important` cut. */
+function declarations(body) {
+  return body.replace(/\/\*[\s\S]*?\*\//g, "").split(";").flatMap(/** Cuts one declaration at its first colon. */ (text) => {
+    const colon = text.indexOf(":");
+    return colon < 0 ? [] : [[text.slice(0, colon).trim().toLowerCase(), text.slice(colon + 1).replace(/!important\s*$/i, "").trim().toLowerCase()]];
+  });
+}
+
+/** Tells whether a declaration draws a button's box, which a border shorthand with zero width or no style never does. Otherwise any `--button`
+ * value does, as does a background, padding or border value with a part that is not a zero length, none, `transparent` or a zero-alpha hex color. */
+function drawsBox([property, value]) {
+  // Each function call, innermost first, becomes one `fn` part, so a zero inside a color never counts as a width.
+  let flat = value;
+  while (/[\w-]*\([^()]*\)/.test(flat)) flat = flat.replace(/[\w-]*\([^()]*\)/g, "fn");
+  const parts = flat.split(/[\s,]+/);
+  const zero = /^[+-]?(0+\.?0*|\.0+)([a-z]+|%)?$/;
+  const shorthand = /^border(-(top|right|bottom|left|block|inline)(-(start|end))?)?$/.test(property);
+  if (shorthand && parts.some(/** Finds a zero width or a none or hidden style. */ (part) => zero.test(part) || /^(none|hidden)$/.test(part))) return false;
+  if (value.includes("var(--button")) return true;
+  if (!/^(background|padding|border(?!-(collapse|spacing)$))(-[\w-]+)?$/.test(property)) return false;
+  return !parts.every(/** Tells whether one part draws nothing. */ (part) => zero.test(part) || /^(none|transparent|#[\da-f]{3}0|#[\da-f]{6}00)$/.test(part));
+}
+
+/** Checks drawsBox on declarations the built styles may not contain: each box it must flag and each reset it must pass. */
+test("a footer-link declaration counts as a button's box only when it draws one", () => {
+  const cases = [
+    ["background: var(--button)", true],
+    ["color: var(--button-text)", true],
+    ["padding-inline: 8px", true],
+    ["background-image: linear-gradient(red, blue)", true],
+    ["border: 1px solid black", true],
+    ["border: 1px solid rgb(0, 0, 0)", true],
+    ["border-top: 2px solid hsl(0 0% 0%)", true],
+    ["background: transparent !important", false],
+    ["background: transparent /* was var(--button) */", false],
+    ["background: #0000", false],
+    ["padding: 0 0", false],
+    ["border: none", false],
+    ["border-bottom: 2px hidden currentColor", false],
+    ["border: 0 solid rgb(0, 0, 0)", false],
+    ["border: 0 solid var(--button)", false],
+    ["border-collapse: collapse", false],
+    ["text-decoration: underline", false],
+  ];
+  for (const [text, box] of cases) assert.equal(drawsBox(declarations(text)[0]), box, text);
+});
+
 /** Checks no built style reaches a footer link, in any state or theme, with a button's box or colors, by matching each selector on every page. */
 test("no built style gives a footer link the button styling", () => {
   const css = readAssets(site.out, ".css");
@@ -931,9 +981,6 @@ test("no built style gives a footer link the button styling", () => {
   assert.ok(sheets.some(/** Finds the site's button rule. */ ({ selectors }) => selectors.includes(".button")), "the built styles have no button rule");
   // A theme is a root `data-theme` value the built styles name, which the theme script sets after load.
   const themes = [null, ...new Set([...css.matchAll(/\[data-theme="?([\w-]+)"?\]/g)].map(/** Reads one theme's name. */ ([, theme]) => theme))];
-  const buttonBox = /var\(--button|\b(background(-color)?|padding|border-radius)\s*:/;
-  // `a { color: inherit }` hands a link its ancestors' color, so a rule giving any of them a button color counts too.
-  const buttonColor = /(^|[;\s])color\s*:[^;]*var\(--button/;
   // Keyframe stops and the pseudo-elements left after `inSomeState` (::selection, ::backdrop) draw no link box and are skipped.
   const noBox = /^(from|to|[\d.]+%)$|::|:(first-line|first-letter)\b/;
   const found = new Set();
@@ -953,8 +1000,9 @@ test("no built style gives a footer link the button styling", () => {
     for (const theme of themes) {
       if (theme) document.documentElement.setAttribute("data-theme", theme);
       else document.documentElement.removeAttribute("data-theme");
-      for (const { selectors, body } of [...sheets, ...inline].filter(/** Keeps rules that draw a button's box or colors. */ ({ body }) => buttonBox.test(body))) {
-        const reached = buttonColor.test(body) ? lineage : anchors;
+      for (const { selectors, body } of [...sheets, ...inline].filter(/** Keeps rules that draw a button's box or colors. */ ({ body }) => declarations(body).some(drawsBox))) {
+        // `a { color: inherit }` hands a link its ancestors' color, so a rule giving any of them a button color counts too.
+        const reached = declarations(body).some(/** Finds a button text color. */ ([property, value]) => property === "color" && value.includes("var(--button")) ? lineage : anchors;
         for (const selector of selectors) {
           const rest = inSomeState(selector);
           if (noBox.test(rest)) continue;
