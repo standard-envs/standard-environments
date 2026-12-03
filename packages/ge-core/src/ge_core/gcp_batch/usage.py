@@ -53,8 +53,8 @@ class PhaseUsage(BaseModel):
     trials_with_failed_collection: int = 0
     disk_used_gib: int | None = None
     disk_total_gib: int | None = None
-    #: The boot disk's used GiB at its highest sample, which catches a copy that fills
-    #: the disk between the three point reads behind `disk_used_gib` (3a9217b9).
+    #: The boot disk's highest used GiB, read at each sample and at `stop`, so it sees a
+    #: copy on the disk at any of those reads, not only `disk_used_gib`'s three.
     disk_peak_gib: int | None = None
     #: The container limits trials ran under; None is the task's declaration.
     limit_cpus: int | None = None
@@ -208,13 +208,21 @@ class UsageSampler:
         ]
 
     async def stop(self) -> PhaseUsage:
-        """Stop and return the peaks seen."""
+        """Stop, read the disk once more, and return the peaks seen."""
         self._stop.set()
         for task in self._tasks:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
+        # Harbor collects a trial's files at its end, up to one interval after a sample.
+        self._read_disk()
         return self._usage
+
+    def _read_disk(self) -> None:
+        """Raise the disk peak to the disk's use now; a failed read changes nothing."""
+        with contextlib.suppress(OSError):
+            used = shutil.disk_usage(self._disk).used // 1024**3
+            self._usage.disk_peak_gib = max(self._usage.disk_peak_gib or 0, used)
 
     async def sample(self) -> None:
         """One reading: each trial's containers summed, the VM's memory and its disk."""
@@ -223,9 +231,7 @@ class UsageSampler:
             if found := vm_memory_mib(self._meminfo.read_text()):
                 used, usage.vm_memory_total_mib = found
                 usage.vm_memory_peak_mib = max(usage.vm_memory_peak_mib or 0, used)
-        with contextlib.suppress(OSError):
-            disk_gib = shutil.disk_usage(self._disk).used // 1024**3
-            usage.disk_peak_gib = max(usage.disk_peak_gib or 0, disk_gib)
+        self._read_disk()
         try:
             listed = await self._output(
                 [

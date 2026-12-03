@@ -11,7 +11,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from ge_core.gcp_batch.manifest import AGENT_DISK_PEAK, GRADER_PEAK
+from ge_core.gcp_batch.manifest import AGENT_DISK_PEAK, GRADER_PEAK, KEPT_BOOT_DISK
 from ge_core.gcp_batch.usage import PhaseUsage
 from ge_core.ports.runner import JobSpec
 from ge_worker import metering
@@ -143,6 +143,22 @@ async def test_an_agent_disk_peak_sizes_only_its_own_accounts_launch(
     service = _service_with_peaks(monkeypatch)
     spec = JobSpec(job_id=uuid4(), harbor_job_config=CONFIG)
     sized = await service._with_agent_disk(AsyncMock(), spec, owner)
+    assert sized.environment_kwargs == kwargs
+
+
+@pytest.mark.parametrize(
+    ("kept", "kwargs"), [(50, {KEPT_BOOT_DISK: 50}), (None, {AGENT_DISK_PEAK: 80})]
+)
+async def test_a_child_launches_on_its_kept_needs_disk_not_a_later_peak(
+    monkeypatch, kept, kwargs
+):
+    """B's need was kept at 50 GB before a sibling raised the task's peak to 80 GiB,
+    so B launches on 50; a job with no kept need takes the peak."""
+    service = _service_with_peaks(monkeypatch)
+    session = AsyncMock()
+    session.scalar.return_value = kept
+    spec = JobSpec(job_id=uuid4(), harbor_job_config=CONFIG)
+    sized = await service._with_launch_disk(session, spec, "owner-a")
     assert sized.environment_kwargs == kwargs
 
 

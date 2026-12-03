@@ -68,6 +68,7 @@ from ge_core.gcp_batch.manifest import (
     BUILT_AT_LABEL,
     GRADED_IN_PLACE,
     GRADER_PEAK,
+    KEPT_BOOT_DISK,
     SECRET_VERSION_ENV_NAME,
     SOURCE_COMMIT_LABEL,
     SOURCE_PATH_PLACEHOLDER,
@@ -3166,9 +3167,15 @@ class GcpBatchRunner:
             gpu=frozenset(gpu_shapes),
             boot_disk_gb=int(kwargs.get("disk_gb") or s.boot_disk_gb),
         )
-        # The most disk this task's agent phases used floors this agent's disk.
-        measured = measured_boot_disk_gb(
-            kwargs.get(AGENT_DISK_PEAK), cap=s.boot_disk_gb_max
+        # A group child launches on the disk its kept need counted; any other agent's
+        # disk is floored at the most disk its task's agent phases used.
+        kept = kwargs.get(KEPT_BOOT_DISK)
+        measured = (
+            min(kept, s.boot_disk_gb_max)
+            if isinstance(kept, int)
+            else measured_boot_disk_gb(
+                kwargs.get(AGENT_DISK_PEAK), cap=s.boot_disk_gb_max
+            )
         )
         if agent_runs and measured is not None:
             boot_disk_gb = max(boot_disk_gb, measured)

@@ -437,7 +437,9 @@ def grader_boot_disk_gb(agent_disk: int, tree_bytes: int, *, cap: int) -> int | 
 
 def measured_boot_disk_gb(peak_gib: object, *, cap: int) -> int | None:
     """The disk an agent phase gets after its task's agent phases used *peak_gib*: that
-    plus the OS reserve, at most *cap*; None without a measured peak."""
+    plus `BOOT_DISK_OS_GIB` of headroom, at most *cap*; None without a measured peak."""
+    # Review finding shown invalid: the peak is the whole disk's use, OS included, so
+    # the 20 GB is headroom above the most any run used, not a second OS reserve.
     if not isinstance(peak_gib, int) or isinstance(peak_gib, bool):
         return None
     return min(peak_gib + BOOT_DISK_OS_GIB, cap)

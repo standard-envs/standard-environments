@@ -472,8 +472,9 @@ async def measured_agent_disk(
     if task is None:
         return None
     m, a = ComputeUsageMeasurement, ComputeUsageAttempt
-    # Any run counts, failed or censored: a peak only ever raises the next disk. Only
-    # the paying account's runs count, so another account's never raise what it pays.
+    # Review finding shown invalid: any run counts, failed or censored, until Dave rules
+    # on censored runs (STA-170 item 7, P3c). Only the paying account's runs count, so
+    # a run that filled the disk raises only its own account's next disk.
     return await session.scalar(
         sa.select(sa.func.max(m.disk_peak_gib))
         .join(a, a.attempt_id == m.attempt_id)

@@ -142,13 +142,20 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    2026-11-14; before, a task with no readable image bytes kept the default). Since 2026-12-03
    (STA-170) declared storage counts twice, for the sandbox's layer and Harbor's host copy of a
    collected folder, which together filled trial 3a9217b9's 50 GB disk on 2026-12-01; before, it
-   counted once. The agent of a task its account has run before also gets at least the largest
+   counted once. A task whose need passes the estate cap is refused before launch, so a task
+   declaring more than 240 GiB of storage (2 x storage + 20 > 500 GB; large images lower it,
+   since factor x image GiB + 2 x storage + 20 must stay within the cap) is now refused where
+   it launched before. Only GCP Batch sizes a disk, so only GCP Batch launches are refused;
+   local lanes use the host's disk. The agent of a task its account has run before also gets at least the largest
    measured agent-phase peak + 20 GB, at most the estate cap. The worker stamps the launch's
    `agent_disk_peak_gib` with the largest `disk_peak_gib` any agent phase of the same task
    recorded in the account the launch is metered to (the job's `submitted_by`), over every
    agent and model, whether or not the job succeeded (`ge_worker.metering.measured_agent_disk`).
    Another account's runs never count, since they would raise what this account pays.
-   `shape.measured_boot_disk_gb` then raises the disk to that peak + 20 GB. A regrade's
+   `shape.measured_boot_disk_gb` then raises the disk to that peak + 20 GB of headroom (the
+   peak is the whole disk's use, OS included). A run-group child launches instead on the disk
+   its kept need counted (`kept_boot_disk_gb`, from `job_launch_needs.boot_disk_gb`), so a
+   peak a sibling records between keeping that need and the launch never changes it. A regrade's
    grader-only launch runs no agent and keeps its own disk.
    Every phase ships a
    `disk.json` in its job dir with the disk's used GiB after staging, before the image-build cleanup
@@ -269,7 +276,8 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    A standalone job shows the failure and is regraded by an operator's Retry.
    Every phase also records what it used: the runner samples `docker stats` for each trial's
    containers (grouped by compose project), `/proc/meminfo` and the boot disk's used GiB
-   (`disk_peak_gib`, since 2026-12-03) every 5 s and counts Docker's `oom`
+   (`disk_peak_gib`, since 2026-12-03) every 5 s, reads the disk once more when sampling stops
+   (Harbor collects a trial's files at its end), and counts Docker's `oom`
    events from before Harbor starts (`docker events --since` the sampler's start, so a kill before
    the stream opens is replayed; `gcp_batch/usage.py`; `oom_watched` turns false when that
    stream fails or ends before the phase does), then writes the peaks, the verifier timeouts its

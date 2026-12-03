@@ -141,6 +141,16 @@ def test_declared_storage_counts_twice():
     assert boot_disk_gb(task, 0, default=50, cap=500) == 100
 
 
+def test_storage_past_240_gib_is_refused_now_it_counts_twice():
+    """250 GiB of declared storage launched on 270 GB before; counted twice it needs
+    2 x 250 + 20 = 520 GB, past the 500 GB estate cap, so it is refused."""
+    task = declared_task(
+        PAYMENTS.replace(b"storage_mb = 10240", b"storage_mb = 256000")
+    )
+    with pytest.raises(ValueError, match="estate cap"):
+        boot_disk_gb(task, 0, default=50, cap=500)
+
+
 def test_boot_disk_follows_the_image_bytes():
     """f7b5d84f's gitlab image is 72.4 GiB compressed against a 50 GB disk."""
     task = declared_task(PAYMENTS)
@@ -640,6 +650,23 @@ async def test_a_measured_agent_disk_is_capped_and_never_shrinks(
     kwargs = {AGENT_DISK_PEAK: peak}
     found = await _derived_disk(
         tmp_path, monkeypatch, PAYMENTS, 0, agent_runs=agent_runs, **kwargs
+    )
+    assert found == disk
+
+
+@pytest.mark.parametrize(
+    ("peak", "kept", "disk"), [(None, 70, 70), (90, 50, 50), (None, 900, 500)]
+)
+async def test_a_group_child_launches_on_the_disk_its_kept_need_counted(
+    tmp_path, monkeypatch, peak, kept, disk
+):
+    """Its group's quota fit counted the kept need's disk, so the launch takes that
+    disk even after a sibling raised the task's peak, up to the estate cap."""
+    from ge_core.gcp_batch.manifest import AGENT_DISK_PEAK, KEPT_BOOT_DISK
+
+    kwargs = {KEPT_BOOT_DISK: kept} | ({AGENT_DISK_PEAK: peak} if peak else {})
+    found = await _derived_disk(
+        tmp_path, monkeypatch, PAYMENTS, 0, agent_runs=True, **kwargs
     )
     assert found == disk
 

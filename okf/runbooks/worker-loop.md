@@ -625,7 +625,10 @@ since 2026-11-01 one running a single trial that needs less gets a smaller one
 measured peak (`grader_peak`, from `ge_worker.metering.measured_grader_peak`) for
 the runner to size the grader from, and since 2026-12-03 (STA-170) with its task's
 largest agent-phase disk peak (`agent_disk_peak_gib`, from `measured_agent_disk`),
-which sets the agent's boot disk floor. Both read only the runs of the job's own
+which sets the agent's boot disk floor. A run-group child with a kept need is stamped
+instead with that need's disk (`kept_boot_disk_gb`, from `job_launch_needs.boot_disk_gb`)
+and launches on it, so the disk its group's fit counted is the disk it gets, even after a
+sibling raised the task's peak. Both read only the runs of the job's own
 account (`submitted_by`, the account the launch is metered to), so one account's runs
 never resize another's.
 

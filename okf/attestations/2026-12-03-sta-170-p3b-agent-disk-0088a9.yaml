@@ -75,3 +75,24 @@
   status: pass
   method: "After the rebase onto #3282, re-read the Phase 1 VM Provisioning paragraph and the agent-disk and metering sentences P3b adds, against layer_manifest.manifest_logical_bytes/_manifest_items/_file_size, decode_layer_manifest, GcpBatchRunner._tree_bytes and phase_tree, shape.grader_boot_disk_gb and shape.measured_boot_disk_gb."
   details: "Narrowed the grader tree-size sentence: the sum refuses a manifest that does not parse or records an invalid size, skips the decoder's per-entry and canonical-form checks, which never change a size, and ingest's decode still refuses such a manifest. The fallback list now names a manifest that is missing, does not parse or records an invalid size, in place of 'missing or corrupt' (#3282 round-5 findings)."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T02:53:39.557206Z"
+  kind: reread
+  status: pass
+  method: "code-read"
+  details: "Read the boot-disk sizing paragraph against shape.boot_disk_gb (storage x2, estate-cap refusal at 2 x storage + 20 > 500 for storage alone), GcpBatchRunner._submit_shape (KEPT_BOOT_DISK takes precedence over AGENT_DISK_PEAK, clamped at boot_disk_gb_max), shape.measured_boot_disk_gb (20 GB headroom) and UsageSampler.stop (one more disk read)."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T02:53:41.074856Z"
+  kind: reread
+  status: pass
+  method: "code-read"
+  details: "Read the launch-stamp paragraph against JobService._with_launch_disk (kept job_launch_needs.boot_disk_gb stamped as kept_boot_disk_gb, else _with_agent_disk) and the launch path that calls it; _keep_launch_need still stamps the measured peak."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T02:53:42.626328Z"
+  kind: reread
+  status: pass
+  method: "code-read"
+  details: "Read the disk_peak_gib sentence against UsageSampler._read_disk, called from sample() each 5 s and from stop() before the peaks return."
