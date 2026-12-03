@@ -20,9 +20,9 @@ from ge_api.services.task_tree import (
     TaskTreeUnavailable,
 )
 from ge_api.workspace_errors import workspace_error
+from scripts.surface_map import imported as source_imports
 
 SOURCE = Path(ge_api.__file__).parent
-UNKNOWN_ROUTER_IMPORT = "<unresolved ge_api router import>"
 
 
 @cache
@@ -39,37 +39,20 @@ def _module_sources() -> dict[str, Path]:
 
 
 @cache
-def _module_source(module: str) -> Path | None:
-    """Find an API module's source file in this package."""
-    return _module_sources().get(module)
-
-
-@cache
 def _api_imports(module: str) -> set[str]:
-    """Return API imports, including unresolved dynamic router imports."""
-    source = _module_source(module)
+    """Return source-backed API imports executed while a module loads."""
+    sources = _module_sources()
+    source = sources.get(module)
     if source is None:
         return set()
     source_text = source.read_text(encoding="utf-8")
-    router_module = module == "ge_api.routers" or module.startswith("ge_api.routers.")
-    if (
-        "ge_api" not in source_text
-        and "from ." not in source_text
-        and not (
-            router_module
-            and ("import_module" in source_text or "__import__" in source_text)
-        )
-    ):
+    if "ge_api" not in source_text and "from ." not in source_text:
         return set()
     package = module if source.name == "__init__.py" else module.rpartition(".")[0]
-    package_parts = package.split(".")
-    imports: set[str] = set()
+    import_nodes: list[ast.stmt] = []
     pending: list[ast.AST] = list(ast.parse(source_text).body)
     while pending:
         node = pending.pop()
-        if isinstance(node, ast.Lambda):
-            pending.extend(ast.iter_child_nodes(node.args))
-            continue
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             pending.extend(node.decorator_list)
             pending.extend(ast.iter_child_nodes(node.args))
@@ -77,59 +60,32 @@ def _api_imports(module: str) -> set[str]:
             if node.returns is not None:
                 pending.append(node.returns)
             continue
+        if isinstance(node, ast.Lambda):
+            pending.extend(ast.iter_child_nodes(node.args))
+            continue
         if isinstance(node, ast.ClassDef):
             pending.extend(node.decorator_list)
             pending.extend(node.bases)
             pending.extend(node.keywords)
             pending.extend(node.body)
             continue
-        if isinstance(node, ast.Import):
-            imports.update(
-                alias.name for alias in node.names if alias.name.startswith("ge_api.")
-            )
-        elif isinstance(node, ast.ImportFrom):
-            if node.level:
-                parts = package_parts[: len(package_parts) - node.level + 1]
-                suffix = node.module.split(".") if node.module else []
-                base = ".".join([*parts, *suffix])
-            else:
-                base = node.module or ""
-            if base == "ge_api" or base.startswith("ge_api."):
-                imports.add(base)
-                imports.update(
-                    candidate
-                    for alias in node.names
-                    if (candidate := f"{base}.{alias.name}").startswith("ge_api.")
-                    and _module_source(candidate) is not None
-                )
-        elif (
-            isinstance(node, ast.Call)
-            and (
-                getattr(node.func, "attr", None) in {"import_module", "__import__"}
-                or getattr(node.func, "id", None) in {"import_module", "__import__"}
-            )
-            and node.args
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            import_nodes.append(node)
+        elif isinstance(node, ast.Call) and (
+            getattr(node.func, "attr", None)
+            in {"import_module", "__import__", "find_spec"}
+            or getattr(node.func, "id", None)
+            in {"import_module", "__import__", "find_spec"}
         ):
-            target = node.args[0]
-            if (
-                isinstance(target, ast.Constant)
-                and isinstance(target.value, str)
-                and target.value.startswith("ge_api.")
-            ):
-                imports.add(target.value)
-            elif (
-                any(
-                    isinstance(part, ast.Constant)
-                    and isinstance(part.value, str)
-                    and "ge_api.routers" in part.value
-                    for part in ast.walk(target)
-                )
-                or module == "ge_api.routers"
-                or module.startswith("ge_api.routers.")
-            ):
-                imports.add(UNKNOWN_ROUTER_IMPORT)
+            import_nodes.append(ast.Expr(value=node))
         pending.extend(ast.iter_child_nodes(node))
-    return imports
+    imports = source_imports(ast.Module(body=import_nodes, type_ignores=[]), package)
+    return {
+        imported
+        for imported in imports
+        if (imported == "ge_api" or imported.startswith("ge_api."))
+        and imported in sources
+    }
 
 
 def _imports_module(start: str, target: str) -> bool:
@@ -139,7 +95,7 @@ def _imports_module(start: str, target: str) -> bool:
     discovered = set(pending)
     while pending:
         module = pending.pop()
-        if module in (target, UNKNOWN_ROUTER_IMPORT):
+        if module == target:
             return True
         for imported in _api_imports(module):
             if imported not in discovered:
