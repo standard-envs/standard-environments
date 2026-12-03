@@ -170,6 +170,35 @@ it("refetches a person's features and attempts once when the stored month is reb
   await waitFor(() => expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([2, 2]));
 });
 
+it("waits for a deep-linked month's first stored view before reading a person's features and attempts", async () => {
+  replica.month = [];
+  replica.pendingViews = [{ month: "2026-11", ownerKey: "audience:owner" }];
+  const features = vi.spyOn(api, "fetchUsageFeatures").mockResolvedValue([]);
+  const attempts = vi.spyOn(api, "fetchUsageAttempts").mockResolvedValue({ attempts: [], page: 1, pageSize: 50, total: 0 });
+  const query = { month: "2026-11", userId: "alice", feature: null, sort: "started" as const, page: 1 };
+  const hook = renderHook(() => [useUsageFeatures("2026-11", "alice"), useUsageAttempts(query)], { wrapper: wrapper() });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([0, 0]);
+
+  replica.month = stored.month;
+  replica.pendingViews = [];
+  hook.rerender();
+  await waitFor(() => expect(hook.result.current.every((read) => read.isSuccess)).toBe(true));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([1, 1]);
+});
+
+it("prices nothing and leaves the gap empty on stored books with no markup row", () => {
+  replica.markups = [];
+  const reads = billingReads();
+  const hook = renderHook(() => ({ months: useUsageMonths(), month: useUsageMonth("2026-11"), users: useUsageUsers("2026-11") }), { wrapper: wrapper() });
+  expect(hook.result.current.months.data?.markup).toBeNull();
+  expect(hook.result.current.month.data?.totals.estimate).toMatchObject({ cents: 1, atMarkupCents: null });
+  expect(hook.result.current.month.data?.gap).toEqual({ estimate: null, billed: null, allocated: null });
+  expect(hook.result.current.users.data).toMatchObject([{ userId: "alice", estimate: { cents: 1, atMarkupCents: null } }]);
+  for (const read of reads) expect(read).not.toHaveBeenCalled();
+});
+
 it("does not refetch an empty month's features and attempts on a plain re-render", async () => {
   replica.month = [];
   const features = vi.spyOn(api, "fetchUsageFeatures").mockResolvedValue([]);

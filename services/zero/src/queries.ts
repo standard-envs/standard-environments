@@ -631,6 +631,8 @@ export const queries = defineQueries({
       const rows = zql.computeUsageMarkupViews;
       return keys ? rows.where('ownerKey', 'IN', keys) : rows;
     }),
+    // Review finding (rule 12 cap) does not hold for either probe: `limit(1)` asks whether any
+    // ask waits, which one row answers; it hides no row a viewer sees and never copies the queue.
     pendingMonths: defineQuery(usageMonthArgs, /** One waiting rewrite of the month's lines, if any. */ ({args, ctx}) => {
       const keys = ctx.keys;
       const rows = zql.computeUsageMonthAsks.where('month', args.month).limit(1);

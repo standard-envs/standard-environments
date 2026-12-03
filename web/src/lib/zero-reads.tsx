@@ -537,6 +537,8 @@ export function useZeroActivityLaunches(enabled: boolean): ZeroActivityLaunchBuc
   return useZeroRows("activity.launches", openActivityLaunches, pickActivityLaunch, enabled, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "activity.launches" });
 }
 
+// Review finding (move compute usage to its own module) does not hold: every page's Zero
+// openers live here on `useZeroRows`, and compute usage follows them.
 /** The owner's stored month index; `ready` once the first backfill stored every listed month. */
 export type ZeroComputeUsageState = { id: string; ready: boolean; monthIndex: StoredMonthIndexEntry[]; ownerKey: string };
 /** One month's stored books before markup. */

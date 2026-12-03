@@ -172,9 +172,9 @@ export function useCloudRunDays(month: string | null) {
   return useBooksQuery([...computeUsageKeys.month(month ?? ""), "cloud-run-days"], (signal) => fetchCloudRunDays(month!, signal), month !== null, books.source, stored);
 }
 
-/** Refetch a drill-down read when the month's stored document is replaced or the markup in
- *  effect changes, so it agrees with the People row Zero just moved; REST books never move. */
-function useFollowsStoredMonth(month: string, queryKey: QueryKey) {
+/** Hold a drill-down read until the month's stored document arrives, then refetch it when that
+ *  document is replaced or the markup in effect changes, so it agrees with People. */
+function useFollowsStoredMonth(month: string, queryKey: QueryKey): boolean {
   const client = useQueryClient();
   const books = useStoredBooks(month);
   const now = useUsageClock(books.source === "zero" ? books.markups : undefined);
@@ -189,15 +189,17 @@ function useFollowsStoredMonth(month: string, queryKey: QueryKey) {
     }
     seen.current = { document, markupId };
   }, [client, document, markupId, queryKey]);
+  return books.source !== "pending" && !(books.source === "zero" && document === undefined);
 }
 
 /** One person's features for a month. */
 export function useUsageFeatures(month: string, userId: string) {
   const queryKey = useMemo(() => [...computeUsageKeys.month(month), "user", userId, "features"], [month, userId]);
-  useFollowsStoredMonth(month, queryKey);
+  const ready = useFollowsStoredMonth(month, queryKey);
   return useQuery({
     queryKey,
     queryFn: ({ signal }) => fetchUsageFeatures(month, userId, signal),
+    enabled: ready,
   });
 }
 
@@ -214,10 +216,11 @@ export function useUsageAttempts(query: {
     () => [...computeUsageKeys.month(month), "user", userId, "attempts", { month, userId, feature, sort, page }],
     [month, userId, feature, sort, page],
   );
-  useFollowsStoredMonth(month, queryKey);
+  const ready = useFollowsStoredMonth(month, queryKey);
   return useQuery({
     queryKey,
     queryFn: ({ signal }) => fetchUsageAttempts(query, signal),
+    enabled: ready,
     placeholderData: keepPreviousData,
   });
 }

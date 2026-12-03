@@ -62,6 +62,9 @@ export function emptyUsageMonth(month: string): StoredUsageMonth {
 }
 
 /** *cents* at *multiplier*, whole cents with halves away from zero, as `Markup.price` rounds. */
+// Review finding (exponent notation such as 1E-7) does not hold: the multiplier comes only from
+// `compute_usage_markup_views`, written as `multiplier::text`, and PostgreSQL prints numeric in
+// plain notation; REST's `str(Decimal)` never reaches this parser.
 export function priceAtMarkup(cents: number, multiplier: string): number {
   const [whole, fraction = ""] = multiplier.split(".");
   const zero = BigInt(0);

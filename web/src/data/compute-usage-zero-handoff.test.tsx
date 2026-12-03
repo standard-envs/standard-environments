@@ -54,6 +54,27 @@ it("refreshes the REST cache when a previously live Zero read becomes unavailabl
   client.clear();
 });
 
+it("keeps REST's figures with no GET while Zero connects after REST answered, and drops them on a revocation", async () => {
+  replica.answer = undefined;
+  const months = { months: [{ month: "2026-09", closed: false, ended: true, latestUsageDate: null }], markup: null };
+  const read = vi.spyOn(api, "fetchUsageMonths").mockResolvedValue(months);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** The test's query client around the hook. */
+  function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
+  const hook = renderHook(() => useUsageMonths(), { wrapper: Wrapper });
+  await waitFor(() => expect(hook.result.current.data).toEqual(months));
+
+  replica.answer = ZERO_PENDING;
+  hook.rerender();
+  expect(hook.result.current).toMatchObject({ data: months, isLoading: false, isError: false });
+  replica.answer = { zeroReadRevokedAt: 1 };
+  hook.rerender();
+  expect(hook.result.current.data).toBeUndefined();
+  expect(read).toHaveBeenCalledOnce();
+  hook.unmount();
+  client.clear();
+});
+
 it.each([ZERO_PENDING, { zeroReadRevokedAt: 1 }])("does not fall back when the owner read is pending or revoked", (answer) => {
   replica.answer = answer;
   /** A read that never answers. */
