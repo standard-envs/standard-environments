@@ -26,7 +26,7 @@ const NO_RUN_TOTALS = { configurations: [], gradeCounts: {}, scoresUpdating: fal
 function zeroRow(n: number, options: {
   version?: number; graded?: boolean; outcomes?: Record<string, object>;
 } = {}): ZeroRunRow {
-  const jobId = `3990fc52-2a51-4a02-9a8a-0b4f4f3e2c0${n}`;
+  const jobId = `3990fc52-2a51-4a02-9a8a-0b4f4f3e2c${String(n).padStart(2, "0")}`;
   return {
     jobId,
     submittedAt: 1_000 - n,
@@ -131,6 +131,20 @@ it("lists a task family's graded runs, their totals and newest first from Zero w
   expect(screen.getAllByText("100.00%")).toHaveLength(4);
   // Newest first: the version 2 row leads the table.
   expect(screen.getAllByRole("link", { name: "View run" })[0]).toHaveAttribute("href", `/trials/${TRIALS[2]}`);
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("lists a family larger than one REST page without paging it", async () => {
+  const read = vi.spyOn(api, "fetchTaskRunBatch");
+  const trial = (n: number) => `11111111-1111-4111-8111-${String(n).padStart(12, "0")}`;
+  vi.mocked(useZeroRunsByFamily).mockReturnValue(Array.from({ length: 25 }, (_, index) => {
+    const n = index + 1;
+    return zeroRow(n, { version: n, outcomes: { [trial(n)]: outcome(n % 2 === 0) } });
+  }));
+  setup();
+  await screen.findByRole("table", { name: "Graded runs" });
+  expect(screen.getAllByRole("link", { name: "View run" })).toHaveLength(25);
+  expect(screen.queryByText("Loading older runs…")).not.toBeInTheDocument();
   expect(read).not.toHaveBeenCalled();
 });
 

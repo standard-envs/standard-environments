@@ -10,7 +10,7 @@ const TRIALS = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222
 
 /** A stored run row whose public json parses, with the outcome parts a family's totals fold. */
 function row(n: number, options: {
-  graded?: boolean; version?: number; digest?: string;
+  graded?: boolean; version?: number; digest?: string; taskId?: string;
   outcomes?: Record<string, object>; publicOutcomes?: Record<string, object>;
   parts?: readonly { outcomes?: Record<string, object> | null }[];
 } = {}): ZeroRunRow {
@@ -23,7 +23,7 @@ function row(n: number, options: {
     graded: options.graded ?? true,
     row: {
       job_id: `3990fc52-2a51-4a02-9a8a-0b4f4f3e2c0${n}`,
-      task_id: TASK,
+      task_id: options.taskId ?? TASK,
       task_name: "apex-1",
       task_version: options.version ?? 1,
       task_org: "apex-agents",
@@ -70,6 +70,16 @@ describe("familyTotals", () => {
     expect(total?.passAtK["1"]).toBeCloseTo(2 / 3, 12);
     expect(total?.passAtK["2"]).toBe(1);
     expect(familyTotals([row(1, { graded: true })]).totals.size).toBe(0);
+  });
+
+  it("keeps each task version's totals under its own key", () => {
+    const other = "00000002-ccea-4887-b7f7-d8e53cd0d2f3";
+    const { totals } = familyTotals([
+      row(1, { taskId: TASK, outcomes: { [TRIALS[0]]: outcome(true) } }),
+      row(2, { taskId: other, outcomes: { [TRIALS[1]]: outcome(false) } }),
+    ]);
+    expect(totals.get(`${TASK} ${DIGEST}`)).toMatchObject({ trialCount: 1, successCount: 1 });
+    expect(totals.get(`${other} ${DIGEST}`)).toMatchObject({ trialCount: 1, successCount: 0 });
   });
 
   it("keeps a configuration's best trial id the lower one on a tie", () => {
