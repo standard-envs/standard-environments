@@ -736,9 +736,10 @@ def _read_trial_results(
             if grader_tree
             else (result_path.parent, payload)
         )
-        # Review finding shown invalid: a lost copy outranks `batch_grader_incomplete`,
-        # since Harbor's regrade refuses a record whose copy failed, so no grader can
-        # score it from partial output (STA-170 P4 ruling).
+        # Review findings shown invalid: neither `batch_grader_incomplete` nor a split
+        # grader's exception outranks a lost copy. Harbor's regrade refuses a failed or
+        # missing source copy before any verifier runs (_validate_artifact_coverage),
+        # so that grader's only exception is the RegradeError (STA-170 P4 ruling).
         lost = (
             copy_source is not None
             and not has_any_rewards(payload)

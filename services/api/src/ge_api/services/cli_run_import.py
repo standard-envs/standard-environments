@@ -407,11 +407,11 @@ def _status(payload: dict, *, evidence: _TrialEvidence | None = None) -> RunStat
     if not isinstance(exception, dict) or not exception:
         # A grader's refusal or a lost artifact copy fails a run with no agent error
         # too, as live ingest does.
-        refused = evidence and (
+        attempt_failure = evidence and (
             classify_grader_refusal(evidence.reward_details)
             or classify_collection_lost(evidence.collection_lost)
         )
-        return RunStatus.FAILED if refused else RunStatus.SUCCEEDED
+        return RunStatus.FAILED if attempt_failure else RunStatus.SUCCEEDED
     exception_type = str(exception.get("exception_type") or "")
     if "cancel" in exception_type.lower():
         return RunStatus.CANCELLED

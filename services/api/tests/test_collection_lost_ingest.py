@@ -209,3 +209,33 @@ def test_only_an_agent_tree_judges_a_batch_trial_by_its_own_folder(
     )
 
     assert _lost(root) is lost
+
+
+def test_a_batch_grader_judges_the_copy_by_its_resolved_agent_phase(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refused regrade's grader folder has no manifest of its own, so a linked
+    agent phase's failed copy names the grader trial lost (review on #3359)."""
+    job = tmp_path / "job"
+    root = job / "grader" / "jobs" / "j1"
+    refused = {
+        "exception_type": "RegradeError",
+        "exception_message": "/app: collection failed in the source trial",
+    }
+    payload = _payload(exception_info=refused)
+    grader = root / "widget__lost"
+    grader.mkdir(parents=True)
+    (grader / "result.json").write_text(json.dumps(payload))
+    agent_trial = job / "agent" / "jobs" / "j0" / "widget__lost"
+    (agent_trial / "artifacts").mkdir(parents=True)
+    (agent_trial / "artifacts" / "manifest.json").write_text(json.dumps([_FAILED_APP]))
+    monkeypatch.setattr(results, "batch_job_dir", lambda _: job)
+    monkeypatch.setattr(results, "agent_phase_window", lambda _: None)
+    monkeypatch.setattr(results, "agent_phase_result", lambda _: _payload())
+    monkeypatch.setattr(results, "agent_phase_trial_dir", lambda _: agent_trial)
+    reason = FilesystemEvidence("invalid", "batch_grader_incomplete", False)
+    monkeypatch.setattr(
+        results, "inspect_batch_runs", lambda *a, **k: {UUID(payload["id"]): reason}
+    )
+
+    assert _lost(root) is True
