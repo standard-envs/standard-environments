@@ -107,15 +107,15 @@ def _imports_module(start: str, target: str) -> bool:
     if target in package_imports or UNKNOWN_ROUTER_IMPORT in package_imports:
         return True
     pending = [start]
-    visited = set()
+    discovered = {start}
     while pending:
         module = pending.pop()
         if module in (target, UNKNOWN_ROUTER_IMPORT):
             return True
-        if module in visited:
-            continue
-        visited.add(module)
-        pending.extend(_api_imports(module))
+        for imported in _api_imports(module):
+            if imported not in discovered:
+                discovered.add(imported)
+                pending.append(imported)
     return False
 
 
