@@ -16,7 +16,7 @@ covers:
 generated:
   by: "process:direct-harbor-functional-runs"
   at: "2026-09-29T19:13:00Z"
-stale_after: "2026-12-09T00:00:00Z"
+stale_after: "2027-01-01T00:00:00Z"
 related:
   - "okf/agents/README.md"
 depends_on: []

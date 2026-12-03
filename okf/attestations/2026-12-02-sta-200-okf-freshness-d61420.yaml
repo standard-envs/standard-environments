@@ -1,0 +1,56 @@
+- note: "okf/agents/README.md"
+  by: "grok/sta-200-okf-freshness"
+  at: "2026-12-02T04:14:33.576835Z"
+  kind: reread
+  status: pass
+  method: "Read the index against catalog.json (26 items; the twelve adapting ids match the table; the fourteen research ids match), CUSTOM_AGENT_BINDINGS (twelve, sampling fields on enterprisebench-react and apex-swe-integration), gateway-smokes.json (58 proofs: 14 on those twelve harnesses, 17 self-hosted), AgentFactory._AGENT_MAP (46) plus the twelve bindings, atlas_lhaw._is_self_hosted_model, and the 0.1 temperature in enterprisebench.py and apex_swe_model.py. The GUI select-to-results sentence was not re-checked in the web app."
+  details: "No prose change. stale_after moved from 2026-12-09 to 2027-01-01."
+- note: "okf/agents/qualification-2026-09-10.md"
+  by: "grok/sta-200-okf-freshness"
+  at: "2026-12-02T04:14:35.222054Z"
+  kind: reread
+  status: pass
+  method: "Read the record against _gateway_smoke.py (budget 0.10, submit settlement 5s, rollback bound 1s), gateway-smokes.json (58 proofs, 17 self-hosted), AgentFactory._AGENT_MAP (46) plus twelve bindings, test_direct_port_package.py PROBE_BINARIES=tmux, and test_atlas_lhaw_port.py MockTransport. The 2026-09-10 trial table was not re-run."
+  details: "No prose change. stale_after moved from 2026-12-09 to 2027-01-01."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "grok/sta-200-okf-freshness"
+  at: "2026-12-02T04:14:37.016200Z"
+  kind: reread
+  status: pass
+  method: "Read the status section, the current-baseline retry section, and the three dated sections against identity.Principal (is_admin for admin and dev, is_owner for admin), credentials.reresolve_for_retry and CredentialUnusable, jobs.retry_agent_job and retry_grading_job, sandbox._require_generated_validation, and plugin_runs.launch_picks and save_own_pick. Sections 3 through 14, the design, were not re-checked line by line."
+  details: "No prose change. stale_after moved from 2026-10-05 to 2027-01-01."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "grok/sta-200-okf-freshness"
+  at: "2026-12-02T04:14:38.781544Z"
+  kind: reread
+  status: pass
+  method: "Read the body against dev.auto.tfvars (tier db-custom-2-13312, zero_enabled), main.tf POSTGRES_18, mise.toml terraform 1.16.4, variables.tf main VM e2-standard-2 and 50 GiB, zero.tf e2-standard-2 and 50 GiB disk, billing_job.tf ge-billing 21600s 1 CPU 4Gi, services/api pyproject cloud-sql-python-connector 1.22.0, and performance.py 0.2s and 1000ms thresholds. Later named Terraform files (plugin_trigger, alert_triage, review_runners, deployer) were not opened."
+  details: "No prose change. stale_after moved from 2026-12-02 to 2027-01-01."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "grok/sta-200-okf-freshness"
+  at: "2026-12-02T04:14:40.367476Z"
+  kind: reread
+  status: pass
+  method: "Read the body against queries.ts (viewer.profile, apiKeys.own, repoSources.own), zero-connection.ts ZERO_WAIT_DEADLINE_MS 3000, sync_reads.TOKEN_SECONDS 300, trial_display PROJECTOR_VERSION and SCRUB_VERSION 2, package.json Zero 1.12.0, and config.ts compression level 3, slot grace 0 and readiness 5000. The dated measurements and the per-table key essays were not re-executed."
+  details: "No prose change. stale_after moved from 2026-12-02 to 2027-01-01."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "grok/sta-200-okf-freshness"
+  at: "2026-12-02T04:14:41.916191Z"
+  kind: reread
+  status: pass
+  method: "Read the runbook against migrate-database.yml (actor 130847618, workflow_run and dispatch, DEPLOY_PAUSED, publication.json, production-migrate) and migration_retry.py (lock timeout 2s, delays 5/10/20/40/60, SQLSTATE 40P01 and 55P03). The GitHub environment and live database were not queried."
+  details: "No prose change. stale_after moved from 2026-12-02 to 2027-01-01."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "grok/sta-200-okf-freshness"
+  at: "2026-12-02T04:14:43.556933Z"
+  kind: reread
+  status: pass
+  method: "Read the 2026-11-02 status and section 5 against plan_mode.plan_as, campaign_comparison.py force_custom_plan, run_visibility.task_graded_counts force_custom_plan, and run_list_reads._graded_page force_generic_plan. Sections 1-4 and 6 and the 2026-09-05 record were not re-run."
+  details: "No prose change. stale_after moved from 2026-12-02 to 2027-01-01."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "grok/sta-200-okf-freshness"
+  at: "2026-12-02T04:14:45.171353Z"
+  kind: reread
+  status: pass
+  method: "Read the survey. The counts are the 2026-11-11 census of published graders and source scorers, not a live catalog. models.py RETIRED_STATUSES and the frontmatter schema name archived as the historical status. The catalog was not re-counted, and the upstream scorer URLs were not re-fetched."
+  details: "status set to archived. The opening sentence says the census is kept as history and was not taken again."

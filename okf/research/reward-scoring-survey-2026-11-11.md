@@ -3,7 +3,7 @@ type: research
 title: "Reward scoring survey: converted graders and their source benchmarks"
 description: "Which published graders write reward as 1-or-0 while they hold a partial count, and what each source benchmark and Harbor adapter scores per task; most sources score pass/fail and record per-test results beside the verdict."
 tags: [reward, grading, pass-at-k, datasets, evidence]
-status: stable
+status: archived
 sources:
   - id: run-outcome-classification
     resource: "okf/architectures/run-outcome-classification.md"
@@ -27,7 +27,7 @@ sources:
 
 # Reward scoring survey: converted graders and their source benchmarks
 
-The [reward contract](../architectures/run-outcome-classification.md) (2026-10-28) says a task's `reward` is a mean from 0 to 1
+This note is the 2026-11-11 census, kept as history (`status: archived`): the counts were not taken again. The [reward contract](../architectures/run-outcome-classification.md) (2026-10-28) says a task's `reward` is a mean from 0 to 1
 and a 1-or-0 is a pass@k measure under its own key (`resolved`, `all_pass`). This survey checked every published dataset against
 that contract, then checked what each failing set's source benchmark does. It was read-only: no grader, bundle or publication changed.
 
