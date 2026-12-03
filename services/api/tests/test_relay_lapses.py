@@ -1311,18 +1311,20 @@ async def test_a_stale_endpoint_is_handed_to_defer() -> None:
 
 
 async def test_reprobe_reports_how_many_endpoints_it_hands_off() -> None:
-    """The count is how many stale endpoints were handed off."""
+    """The count matches the stale ids, and each id is bound into its deferred call."""
     ids = [uuid4(), uuid4()]
+    handed: list[Any] = []
     result = await endpoints.reprobe_stale_endpoints(
         endpoint_session(endpoint_ids=ids),
         MemoryStore(),
         _host_settings(),
         None,
         user_id="owner",
-        defer=lambda *_args: None,
+        defer=lambda *_args: handed.append(_args),
         sessions=session_factory(endpoint_session()),
     )
     assert result == 2
+    assert [arg for item in handed for arg in item[1].args if arg in ids] == ids
 
 
 async def _reprobe(
