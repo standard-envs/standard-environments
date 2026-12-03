@@ -158,7 +158,10 @@ def diagnosis() -> dict[str, Any]:
     for at, (*_, floor) in enumerate(found["ratings"]):
         if floor and (not at or float(floor) != cutoffs[at - 1]):
             raise Fatal(f"METHOD.md's rating 'more than {floor}' does not start where the rating above it ends")
-    refused = [label for clause in found["false_pass"] for label in re.findall(r'"(\w+)"', clause)]
+    clauses = {clause: re.findall(r"[\"“](\w+)[\"”]", clause) for clause in found["false_pass"]}
+    if bare := [clause for clause, labels in clauses.items() if not labels]:
+        raise Fatal(f"METHOD.md's rule 2 clauses {bare} quote no rating to mark `refused_on_false_pass`")
+    refused = [label for labels in clauses.values() for label in labels]
     if unknown := sorted(set(refused) - {row["label"] for row in ratings.values()}):
         raise Fatal(f"METHOD.md's rule 2 names {unknown}, which its rating table lacks")
     for row in ratings.values():
