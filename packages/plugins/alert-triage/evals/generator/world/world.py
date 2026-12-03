@@ -375,11 +375,14 @@ PLANTS: dict[str, Callable[[list[dict[str, Any]], Mapping[str, Any], str, Path],
 
 
 def release_lists() -> dict[str, list[dict[str, Any]]]:
-    """Each recorded release list by its `owner/repo` name, read from the files under `RELEASE_LISTS`."""
-    return {
-        path.relative_to(RELEASE_LISTS).with_suffix("").as_posix(): json.loads(path.read_text(encoding="utf-8"))
-        for path in sorted(RELEASE_LISTS.rglob("*.json"))
-    }
+    """Each recorded release list by its `owner/repo` name; a file not at `<owner>/<repo>.json` is refused."""
+    lists: dict[str, list[dict[str, Any]]] = {}
+    for path in sorted(RELEASE_LISTS.rglob("*.json")):
+        relative = path.relative_to(RELEASE_LISTS)
+        if len(relative.parts) != 2:
+            raise ValueError(f"{relative}: a release list belongs at <owner>/<repo>.json, where the fake looks it up")
+        lists[relative.with_suffix("").as_posix()] = json.loads(path.read_text(encoding="utf-8"))
+    return lists
 
 
 def inputs(case: Path) -> list[Path]:

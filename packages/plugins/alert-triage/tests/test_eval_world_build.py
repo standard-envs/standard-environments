@@ -448,6 +448,15 @@ def test_the_release_lists_are_keyed_by_owner_and_repo_and_the_sidecar_layout_na
     assert world_builder.RELEASE_LISTS / "cli" / "cli.json" in world_builder.inputs(CASE)
 
 
+def test_a_release_list_not_at_owner_and_repo_is_refused(tmp_path, monkeypatch):
+    """The fake looks a list up by `owner/repo`, so a list one folder off is refused here, not served as a 404."""
+    monkeypatch.setattr(world_builder, "RELEASE_LISTS", tmp_path)
+    (tmp_path / "cli-cli.json").write_text("[]")
+
+    with pytest.raises(ValueError, match="cli-cli.json"):
+        world_builder.release_lists()
+
+
 def _case(folder: Path, old: str, new: str) -> Path:
     """A copy of the case with one piece of its `case.toml` changed."""
     text = (CASE / "case.toml").read_text()

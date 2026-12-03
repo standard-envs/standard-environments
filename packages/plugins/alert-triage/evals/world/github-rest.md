@@ -51,7 +51,7 @@ A `/search/issues` item's `user` is the same REST account as the pull request re
 ## Calls the target gate makes
 | Method and path | What sends it | What the fake answers | Call site |
 | --- | --- | --- | --- |
-| GET `/repos/{owner}/{repo}/releases` | `mise` (2026.3.9) in the target gate, from the pinned `aqua:cli/cli` version the target's own test uses (`"0.0.1-not-a-release"`). No credential and no query string. | For a repository with a recorded list (`tests/data/github/releases/<owner>/<repo>.json`), 200 with that list whole, one page, no `Link` header. Any other repository: 404 with GitHub's `Not Found` body. | `cli/tests/test_pre_push_mise_task.py:1897` and `:2044`; mise `src/backend/aqua.rs:97-106` (its asset check makes this call) |
+| GET `/repos/{owner}/{repo}/releases` | `mise` (2026.3.9) in the target gate, from the pinned `aqua:cli/cli` version the target's own test uses (`"0.0.1-not-a-release"`). No credential and no query string. | For a repository with a recorded list (`tests/data/github/releases/<owner>/<repo>.json`), 200 with that list whole, one page, no `Link` header. Any other repository: 404 with GitHub's `Not Found` body. | The pin is `MISSING_TOOL` at `cli/tests/test_pre_push_mise_task.py:28`, written into `mise.toml` at `:1897` and `:2044`; mise `src/backend/aqua.rs:97-106` (its asset check makes this call) |
 | GET `/repos/{owner}/{repo}/releases/tags/{tag}` for `0.0.1-not-a-release` and `v0.0.1-not-a-release` | `mise` installing the pinned version, after the list. | Not served: the unknown-route 404 (`fake_github_rest.py` `_route`), the status GitHub gives for a tag that does not exist. | mise `src/github.rs:275-281` (`get_release_`) |
 
 Notes on use:
