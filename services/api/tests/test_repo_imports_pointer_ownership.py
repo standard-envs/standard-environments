@@ -15,7 +15,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import RepoImport, RepoImportTask, RepoSource
-from ge_api.services import repo_imports
+from ge_api.services import repo_import_pointers, repo_imports
 from ge_api.services.repo_imports import TaskImportRefused, _scan_pointed, read_folder
 from ge_api.testing import write_bundle
 from ge_core.adapters.local_storage import LocalFileStorage
@@ -53,6 +53,7 @@ class _TaskRow:
     visibility: TaskVisibility = TaskVisibility.PRIVATE
     state: ReviewState = ReviewState.DRAFT
     forked_from_digest: str | None = None
+    shared_with: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -245,8 +246,13 @@ def _eval_union_branch(
         allows_listed_accepted = (
             TaskVisibility.LISTED in vis_values or "listed" in vis_values
         ) and (ReviewState.ACCEPTED in state_values or "accepted" in state_values)
+        share_user = _bound_scalar(sql, params, r"task_shares\.user_id")
+        allows_shared = "from task_shares" in sql and share_user is not None
         has_access_filter = bool(
-            owner is not None or allows_benchmark or allows_listed_accepted
+            owner is not None
+            or allows_benchmark
+            or allows_listed_accepted
+            or allows_shared
         )
         out = set()
         for t in tasks:
@@ -262,7 +268,17 @@ def _eval_union_branch(
                 and t.visibility is TaskVisibility.LISTED
                 and t.state is ReviewState.ACCEPTED
             )
-            if is_own or is_benchmark or is_listed:
+            is_shared = (
+                allows_shared
+                and t.visibility
+                in (
+                    TaskVisibility.SHARED,
+                    TaskVisibility.COLLABORATIVE,
+                    TaskVisibility.RFQ_SUBMITTED,
+                )
+                and share_user in t.shared_with
+            )
+            if is_own or is_benchmark or is_listed or is_shared:
                 out.add(t.archive_digest)
         return out
     return set()
@@ -594,6 +610,7 @@ async def test_existence_oracle_matches_missing_manifest_refusal(
         "fork_parent_from_draft",
         "public_benchmark_task",
         "public_listed_accepted_task",
+        "shared_task_with_grant",
     ],
 )
 async def test_allowed_manifests_import(tmp_path: Path, case: str) -> None:
@@ -682,6 +699,16 @@ async def test_allowed_manifests_import(tmp_path: Path, case: str) -> None:
                 state=ReviewState.ACCEPTED,
             )
         )
+    elif case == "shared_task_with_grant":
+        tasks.append(
+            _TaskRow(
+                contributor_id=STRANGER,
+                digest="sha256:" + "5" * 64,
+                archive_digest=manifest,
+                visibility=TaskVisibility.SHARED,
+                shared_with=frozenset({OWNER}),
+            )
+        )
 
     session = _FakeSession(
         import_id=uuid4(),
@@ -754,12 +781,13 @@ async def test_prefetch_scan_pointed_skips_unowned_manifest_without_reading_stor
 
 def test_allowed_pointer_manifests_sql_covers_visible_drafts_and_fork_parents() -> None:
     """The ownership SQL unites visible tasks, own drafts, and fork parents."""
-    stmt = repo_imports._allowed_pointer_manifests_query(
+    stmt = repo_import_pointers.allowed_pointer_manifests_query(
         OWNER, Role.CONTRIBUTOR, {"sha256:" + "a" * 64}
     )
     sql, params = _compile_pg(stmt)
     lowered = sql.lower()
     assert "= any (" in lowered
+    assert "from task_shares" in lowered
     assert "from draft_revisions join task_drafts" in lowered
     assert "forked_from_digest = tasks.digest" in lowered
     assert "task_drafts.forked_from_digest = tasks.digest" in lowered
@@ -772,7 +800,7 @@ def test_allowed_pointer_manifests_sql_covers_visible_drafts_and_fork_parents() 
 def test_allowed_pointer_manifests_query_binds_large_digest_set_as_array() -> None:
     """9,000 distinct digests bind via `ANY` without asyncpg parameter overflow."""
     digests = {f"sha256:{i:064x}" for i in range(9_000)}
-    stmt = repo_imports._allowed_pointer_manifests_query(
+    stmt = repo_import_pointers.allowed_pointer_manifests_query(
         OWNER, Role.CONTRIBUTOR, digests
     )
     sql, params = _compile_pg(stmt)
@@ -849,7 +877,12 @@ async def test_contributor_owned_source_refuses_unindexed_staged_manifest(
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "case",
-    ["stranger_draft", "unaccepted_listed_task", "unforked_sibling_version"],
+    [
+        "stranger_draft",
+        "unaccepted_listed_task",
+        "unforked_sibling_version",
+        "unshared_shared_task",
+    ],
 )
 async def test_other_unowned_private_manifests_are_refused(
     tmp_path: Path, case: str
@@ -901,6 +934,16 @@ async def test_other_unowned_private_manifests_are_refused(
                     forked_from_digest=v1_digest,
                 ),
             ]
+        )
+    elif case == "unshared_shared_task":
+        tasks.append(
+            _TaskRow(
+                contributor_id=STRANGER,
+                digest="sha256:" + "a" * 64,
+                archive_digest=target_manifest,
+                visibility=TaskVisibility.SHARED,
+                shared_with=frozenset({"someone-else"}),
+            )
         )
 
     session = _FakeSession(
