@@ -374,8 +374,8 @@ def test_main_waits_on_the_trust_directory_and_the_sidecar_has_no_health_check()
     world = generate.world_dockerfile(bundle, SLUG, ["packages"])
     assert "HEALTHCHECK" not in world and "service_healthy" not in generate.compose(bundle)
     assert "depends_on" not in generate.compose(bundle)
-    assert f"timeout {bundle['ready_timeout_sec']} " in wait
-    assert f"trust={trust}\n" in wait and 'sh "$trust" "$name"' in wait
+    assert wait.index(f"timeout {bundle['ready_timeout_sec']} ") < wait.index('sh "$trust" "$name"')
+    assert f"trust={trust}\n" in wait
     assert 'inotifywait -m -e create -e moved_to --format %f "$1"' in watched
     assert "authority.pem" not in watched
     assert apt.format(package="git") in world
