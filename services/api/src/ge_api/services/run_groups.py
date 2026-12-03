@@ -3158,7 +3158,9 @@ def _agent_metric_jobs(
                 else None
             )
         summary = with_recorded_job_cost(summary, recorded)
-        if summary is None and recorded is None:
+        if recorded is None and (
+            summary is None or metric_number(summary.get("known_cost_usd")) is None
+        ):
             partial_cost = max(
                 (
                     r.cost_usd
@@ -3169,8 +3171,13 @@ def _agent_metric_jobs(
             )
             if partial_cost is not None:
                 summary = {
-                    "total_trajectories": 0,
-                    "missing_trajectory_inventory": True,
+                    **(
+                        summary
+                        or {
+                            "total_trajectories": 0,
+                            "missing_trajectory_inventory": True,
+                        }
+                    ),
                     "known_cost_usd": partial_cost,
                 }
         combined.append(

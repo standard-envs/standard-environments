@@ -978,3 +978,50 @@ def test_group_retained_jobs_query_projects_partial_trial_cost_marker():
     usage = SimpleNamespace(cost_usd=_cost_usd(normalized), retained_metrics=summary)
     assert usage.cost_usd is None
     assert cost_label(usage) == "$0.7500 recorded · partial"
+
+
+def test_group_partial_subtotal_merges_into_costless_retry_retained_metrics():
+    """Grader-only retries with tokens but no cost keep the agent's partial subtotal."""
+    from ge_api.services.public_run_labels import cost_label
+    from ge_api.services.retained_metrics import retained_metrics_read
+    from ge_api.services.run_groups import (
+        RetainedJobProjection,
+        _agent_metric_jobs,
+        _cost_usd,
+    )
+
+    group, task, source, retry = (uuid4() for _ in range(4))
+    agent_row = RetainedJobProjection(
+        group,
+        task,
+        source,
+        0.75,
+        None,
+        None,
+        None,
+        partial_trial_cost=True,
+        retained_metrics=None,
+    )
+    retry_tokens = summarize_trajectories(
+        [{}] * 2, [{"total_prompt_tokens": 10}, {"total_prompt_tokens": 20}]
+    )
+    retry_row = RetainedJobProjection(
+        group,
+        task,
+        retry,
+        None,
+        None,
+        None,
+        None,
+        retained_metrics=retry_tokens,
+        source_agent_job_id=source,
+    )
+
+    normalized = _agent_metric_jobs([agent_row, retry_row])
+    [combined] = normalized
+    summary = retained_metrics_read(combine_summaries([combined.retained_metrics]))
+    usage = SimpleNamespace(cost_usd=_cost_usd(normalized), retained_metrics=summary)
+
+    assert usage.cost_usd is None
+    assert combined.retained_metrics["known_prompt_tokens"] == 30
+    assert cost_label(usage) == "$0.7500 recorded · partial"
