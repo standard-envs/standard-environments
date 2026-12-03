@@ -258,7 +258,8 @@ holds when the run is over.
   drive the real fakes through a good run and bad ones, over the world `tests/at_verifier.py` builds.
   `tests/test_eval_verifier_reward.py` scores the dependency-bump nop trial that STA-303 recorded at 0,
   and holds that every check has a stage or is in the gate. The recording is in `tests/data/eval-nop/`,
-  with the world's own credentials swapped for made-up ones.
+  with the world's own credentials swapped for made-up ones and `state.json` masked by
+  `alert_triage.redact`, as `test_recordings_are_clean.py` asks of every recording.
 
 The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `generator/`, the
 verifier under `generator/rubric/`, and `generator/generate.py`, which writes one Harbor task per

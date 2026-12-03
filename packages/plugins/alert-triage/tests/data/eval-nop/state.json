@@ -430,20 +430,14 @@
   "secret_manager": {
     "secrets": {
       "alert-triage-github-app": [
-        "{\"app_id\": \"1\", \"installation_id\": 1, \"private_key\": \"eval-world-private-key-2\"}"
+        "{\"app_id\": \"1\", \"installation_id\": 1, \"private_key\": \"[redacted:keyed]\"}"
       ],
-      "alert-triage-github-oauth-token": [
-        "gho_eval5555555555555555555555555"
-      ],
+      "alert-triage-github-oauth-token": "[redacted:keyed]",
       "alert-triage-gmail-oauth-client": [
-        "{\"installed\": {\"client_id\": \"38684092f24eaaf6.apps.googleusercontent.com\", \"client_secret\": \"eval-secret-333333333333333333333\"}}"
+        "{\"installed\": {\"client_id\": \"38684092f24eaaf6.apps.googleusercontent.com\", \"client_secret\": \"[redacted:keyed]\"}}"
       ],
-      "alert-triage-gmail-refresh-token": [
-        "1//eval4444444444444444444444444"
-      ],
-      "alert-triage-slack-bot-token": [
-        "xoxb-eval1111111111111111111111111"
-      ]
+      "alert-triage-gmail-refresh-token": "[redacted:keyed]",
+      "alert-triage-slack-bot-token": "[redacted:keyed]"
     }
   },
   "slack": {
@@ -492,11 +486,11 @@
   },
   "world": {
     "credentials": [
-      "xoxb-eval1111111111111111111111111",
+      "[redacted:slack-token]",
       "eval-world-private-key-2",
       "eval-secret-333333333333333333333",
-      "1//eval4444444444444444444444444",
-      "gho_eval5555555555555555555555555",
+      "[redacted:google-oauth]",
+      "[redacted:github-token]",
       "eval-world-private-key-6"
     ]
   }
