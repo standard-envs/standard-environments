@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -73,6 +74,205 @@ async def test_destructive_sweep_requires_stopped_writer_confirmation() -> None:
     with pytest.raises(SweepRefused, match="writers"):
         await sweep_content_store(session, storage, delete=True)
     assert not session.mock_calls and not storage.mock_calls
+
+
+@pytest.mark.parametrize(("active_runs", "queued_analyses"), [(1, 0), (0, 1)])
+async def test_destructive_sweep_refuses_active_runs_and_queued_analyses(
+    active_runs: int, queued_analyses: int
+) -> None:
+    """Active-run and queued-analysis counts stop deletion after writer confirmation."""
+    from unittest.mock import AsyncMock, Mock
+
+    from sqlalchemy.dialects import postgresql
+
+    session = Mock()
+    session.scalar = AsyncMock(side_effect=[active_runs, queued_analyses])
+    storage = Mock()
+
+    with pytest.raises(SweepRefused, match="not terminal"):
+        await sweep_content_store(session, storage, delete=True, writers_stopped=True)
+
+    run_sql, analysis_sql = [
+        call.args[0]
+        .compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )
+        .string
+        for call in session.scalar.await_args_list
+    ]
+    terminal = re.search(r"job_submissions\.status NOT IN \(([^)]+)\)", run_sql)
+    assert terminal is not None
+    assert {value.strip() for value in terminal[1].split(",")} == {
+        "'succeeded'",
+        "'failed'",
+        "'cancelled'",
+    }
+    assert "WHERE analyses.status = 'queued'" in analysis_sql
+    assert session.scalar.await_count == 2
+    storage.iter_digests.assert_not_called()
+
+
+class _Rows:
+    """Small query-result stand-in for the session boundary."""
+
+    def __init__(self, rows=()):
+        """Hold the rows returned by one fake query."""
+        self.rows = list(rows)
+
+    def __iter__(self):
+        """Iterate result rows as SQLAlchemy's buffered result does."""
+        return iter(self.rows)
+
+    def all(self):
+        """Return all rows for a result consumed with `.all()`."""
+        return self.rows
+
+    def first(self):
+        """Return the first row or `None` for an empty result."""
+        return self.rows[0] if self.rows else None
+
+
+class _MemoryStore:
+    """In-memory object store that records one-object deletions."""
+
+    def __init__(self, objects, manifests):
+        """Initialize object sizes and encoded manifest bytes."""
+        self.objects = dict(objects)
+        self.manifests = dict(manifests)
+        self.deleted = []
+
+    async def iter_digests(self):
+        """Yield the scan order captured when this listing begins."""
+        for digest in tuple(self.objects):
+            yield digest
+
+    async def stat(self, digest):
+        """Return the stored object's size."""
+        return self.objects[digest]
+
+    async def get_prefix(self, digest, limit):
+        """Read a manifest prefix or report that no manifest is stored."""
+        if digest not in self.manifests:
+            raise FileNotFoundError(digest)
+        return self.manifests[digest][:limit]
+
+    async def delete(self, digest):
+        """Delete one existing digest and record its order."""
+        if digest not in self.objects:
+            return False
+        del self.objects[digest]
+        self.deleted.append(digest)
+        return True
+
+    async def sweep_staging(self, *, older_than):
+        """Report that this fake store has no staging objects."""
+        return 0
+
+
+def _purged_handle_session(job_id, external_ref):
+    """Build a fake session for one purged, pre-ingest run."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.db.tables import JobSubmission
+
+    async def scalars(statement):
+        """Return the one purged job id and empty rows for other reads."""
+        selected = list(statement.selected_columns)
+        if (
+            len(selected) == 1
+            and selected[0].key == "job_id"
+            and selected[0].table is JobSubmission.__table__
+        ):
+            return [job_id]
+        return []
+
+    session = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[0, 0, external_ref]),
+        scalars=AsyncMock(side_effect=scalars),
+        execute=AsyncMock(side_effect=[_Rows(), _Rows(), _Rows(), _Rows()]),
+        flush=AsyncMock(),
+    )
+    return session
+
+
+def _assert_purged_job_predicate(session):
+    """Assert the fake's returned job ids come from the purged-job selection."""
+    from sqlalchemy.dialects import postgresql
+
+    from ge_api.db.tables import JobSubmission
+
+    statement = next(
+        call.args[0]
+        for call in session.scalars.await_args_list
+        if len(call.args[0].selected_columns) == 1
+        and call.args[0].selected_columns[0].key == "job_id"
+        and call.args[0].selected_columns[0].table is JobSubmission.__table__
+    )
+    sql = statement.compile(
+        dialect=postgresql.dialect(),
+        compile_kwargs={"literal_binds": True},
+    ).string
+    assert "WHERE job_submissions.purged_at IS NOT NULL" in sql
+
+
+def _purged_handle_store(root, leaf, unknown):
+    """Create a manifest root, its leaf, and one unexplained object."""
+    from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
+
+    manifest = encode_layer_manifest(
+        [LayerEntry(path="output.txt", digest=leaf, size=3)]
+    )
+    return _MemoryStore({root: len(manifest), leaf: 3, unknown: 7}, {root: manifest})
+
+
+async def test_truncated_destructive_sweep_keeps_purged_manifest_root() -> None:
+    """A short listing cannot delete its root before all manifest leaves are scanned."""
+    from uuid import uuid4
+
+    root, leaf, unknown = ("sha256:" + value * 64 for value in "abc")
+    job_id = uuid4()
+    session = _purged_handle_session(job_id, _handle(job_id, agent=root))
+    storage = _purged_handle_store(root, leaf, unknown)
+
+    report = await sweep_content_store(
+        session,
+        storage,
+        limit=1,
+        delete=True,
+        writers_stopped=True,
+    )
+
+    assert report.truncated
+    assert report.deleted == []
+    assert storage.deleted == []
+    assert root in storage.objects and leaf in storage.objects
+    _assert_purged_job_predicate(session)
+
+
+async def test_delete_sweep_removes_purged_leaves_before_roots_and_keeps_unknowns() -> (
+    None
+):
+    """A complete pass deletes traced leaves first and leaves unknown digests alone."""
+    from uuid import uuid4
+
+    root, leaf, unknown = ("sha256:" + value * 64 for value in "abc")
+    job_id = uuid4()
+    session = _purged_handle_session(job_id, _handle(job_id, agent=root))
+    storage = _purged_handle_store(root, leaf, unknown)
+
+    report = await sweep_content_store(
+        session, storage, delete=True, writers_stopped=True
+    )
+
+    assert not report.truncated
+    assert report.deleted == [leaf, root]
+    assert report.from_purged_runs == 2
+    assert report.unknown == 1
+    assert storage.deleted == [leaf, root]
+    assert unknown in storage.objects
+    _assert_purged_job_predicate(session)
 
 
 async def test_cli_refuses_delete_without_writer_confirmation(
