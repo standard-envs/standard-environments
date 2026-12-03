@@ -589,7 +589,7 @@ it("keeps REST answering when a failed replica connects, until its stored row la
   act(() => replica.reconnect());
   expect(out().fallback).toBe(true);
   act(() => replica.publish(pageRow));
-  expect(out().ids).toBeDefined();
+  expect(out().ids).toEqual(pageRow({ benchmarkId: PAGE_BENCHMARK } as Parameters<typeof pageRow>[0]).page.items.map((item) => item.rank));
 });
 
 it("waits while the provider is still starting the replica within the deadline, and reads REST when none is coming", () => {

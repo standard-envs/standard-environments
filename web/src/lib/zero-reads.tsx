@@ -5,7 +5,7 @@ import type { Row, Zero } from "@rocicorp/zero";
 
 import { schema, type Schema } from "../../../services/zero/src/schema";
 import type { ZeroRunActiveArgs, ZeroRunListArgs, ZeroRunRow } from "./zero-run-types";
-import { ZERO_PENDING, ZeroNoClientContext, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroNoClientReason, useZeroPendingDeadline, useZeroWait } from "./zero-connection";
+import { ZERO_PENDING, ZeroNoClientContext, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroNoClientReason, useZeroPendingDeadline, useZeroWait, useRestHold } from "./zero-connection";
 import { markFirstRows, markToken, useReportFallback, type FallbackReason } from "./page-reads";
 import { queries } from "../../../services/zero/src/queries";
 import type { BoardPart } from "@/data/analyze-board";
@@ -208,13 +208,13 @@ function useDeadlineKey(id: string | undefined): string {
   return JSON.stringify([useIdentity().identity.userId, id ?? ""]);
 }
 
-/** The settled answer, except that once REST answers a read because Zero has not, a later wait under the same *key* keeps REST's answer
- *  until Zero answers it (rows, an empty or no-row answer, or a revocation), so a replica that connects does not send the page back to loading. */
+// Review (pre-push: an `emptyIsPending` read keeps REST through its empty answer) stands as decided: that answer is the grant still on
+// its way, and before this hold the read took REST at the deadline; its rows or a revocation marker end the hold.
+/** *settled*, with REST's answer in place of a wait that `useRestHold` holds, for list and display reads. */
 function useRestUntilZero<Answer>(key: string, { answer, reason }: { answer: Answer; reason?: FallbackReason }): { answer: Answer | undefined; reason?: FallbackReason } {
-  const [rest, setRest] = useState<{ key: string; reason: FallbackReason }>();
-  if (answer === undefined && reason !== undefined && reason !== "no-row") { if (rest?.key !== key) setRest({ key, reason }); }
-  else if (rest && (answer !== ZERO_PENDING || rest.key !== key)) setRest(undefined);
-  return answer === ZERO_PENDING && rest?.key === key ? { answer: undefined, reason: rest.reason } : { answer, reason };
+  const { held, record } = useRestHold(key, answer === ZERO_PENDING);
+  record(answer === undefined && reason !== "no-row" ? reason : undefined);
+  return held ? { answer: undefined, reason: held } : { answer, reason };
 }
 
 /** A display read that REST answers once its replica has been silent past the deadline. */

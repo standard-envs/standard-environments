@@ -31,6 +31,20 @@ export function useZeroSlow(waiting: boolean, key: string): ZeroSlow | undefined
   return waiting && slow?.key === key ? slow.fallback : undefined;
 }
 
+/** REST's hold on one read, in that read's own state: once REST answers under *key* because Zero has not, a later wait under that key
+ *  gets `held`, REST's reason, until the read stops waiting or its key changes, so a replica that connects does not send the page back to loading. */
+export function useRestHold(key: string, waiting: boolean): { held?: FallbackReason; record: (rest: FallbackReason | undefined) => void } {
+  const [hold, setHold] = useState<{ key: string; reason: FallbackReason }>();
+  return {
+    held: waiting && hold?.key === key ? hold.reason : undefined,
+    /** Start the hold with the reason REST answers for Zero, or end it once the read stops waiting or its key changes. */
+    record: (rest) => {
+      if (rest !== undefined) { if (hold?.key !== key) setHold({ key, reason: rest }); }
+      else if (hold && (!waiting || hold.key !== key)) setHold(undefined);
+    },
+  };
+}
+
 /** *answer*, or undefined (REST answers) once a read pending under *key*, or one shown *alsoWaiting* for it, has waited past the deadline;
  *  a named *read* reports that fallback as slow. */
 export function useZeroPendingDeadline<Answer>(answer: Answer, key: string, alsoWaiting = false, read?: string): Answer | undefined {
