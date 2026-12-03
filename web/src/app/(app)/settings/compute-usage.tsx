@@ -306,6 +306,8 @@ function ClosedMonth({ books }: { books: UsageMonth }) {
 function CloseMonth({ books }: { books: UsageMonth }) {
   const [confirming, setConfirming] = useState(false);
   const close = useCloseUsageMonth();
+  // A close that succeeded stays done until the stored month carries it, so it is not sent twice.
+  const closing = close.isPending || close.isSuccess;
   if (!confirming) {
     return (
       <div className="border-t border-border pt-3">
@@ -323,10 +325,10 @@ function CloseMonth({ books }: { books: UsageMonth }) {
         {books.latestUsageDate ?? "none"}.
       </p>
       <div className="flex gap-2">
-        <Button size="sm" disabled={close.isPending} onClick={() => close.mutate(books.month)}>
+        <Button size="sm" disabled={closing} onClick={() => close.mutate(books.month)}>
           Close {books.month} permanently
         </Button>
-        <Button size="sm" variant="ghost" disabled={close.isPending} onClick={() => { close.reset(); setConfirming(false); }}>
+        <Button size="sm" variant="ghost" disabled={closing} onClick={() => { close.reset(); setConfirming(false); }}>
           Cancel
         </Button>
       </div>

@@ -485,6 +485,21 @@ describe("ComputeUsage", () => {
     expect(within(confirm).getByRole("button", { name: "Cancel" })).toBeDisabled();
   });
 
+  it("keeps a succeeded close done while the books still read the month open, so it is not sent twice", async () => {
+    const fetchMock = serve(
+      base({ "POST /months/2026-09/close": () => response({ ...CLOSE, invoice_month: "2026-09" }, 201) }),
+    );
+    mount();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Close month" }));
+    const confirm = screen.getByRole("group", { name: "Confirm close" });
+    await userEvent.click(within(confirm).getByRole("button", { name: "Close 2026-09 permanently" }));
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1));
+    // The refetched books still read 2026-09 open, as a stored month does until its rebuild lands.
+    await waitFor(() => expect(within(confirm).getByRole("button", { name: "Close 2026-09 permanently" })).toBeDisabled());
+    expect(within(confirm).getByRole("button", { name: "Cancel" })).toBeDisabled();
+  });
+
   it("offers no Close control for a month that has not ended", async () => {
     serve({
       ...base(),

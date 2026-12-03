@@ -57,6 +57,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 /** A fresh query client around the hooks. */
 function wrapper() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** The client's provider around the hooks. */
   return function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   };

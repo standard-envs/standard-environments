@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, type QueryKey, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { usageMonthArgs } from "../../../services/zero/src/queries";
 import { MAX_TIMEOUT_MS } from "@/lib/timers";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { zeroQueryStatus } from "@/lib/zero-query";
@@ -73,9 +74,11 @@ interface StoredBooks {
 function useStoredBooks(month: string | null): StoredBooks {
   const index = useZeroComputeUsageIndex(true);
   const markups = useZeroComputeUsageMarkups(true);
-  const view = useZeroComputeUsageMonth(month, month !== null);
-  const linesOwed = useZeroComputeUsagePendingMonths(month, month !== null);
-  const viewOwed = useZeroComputeUsagePendingViews(month, month !== null);
+  // A month the Zero query would refuse reads REST, which answers it with its error line.
+  const asked = month !== null && usageMonthArgs.safeParse({ month }).success;
+  const view = useZeroComputeUsageMonth(month, asked);
+  const linesOwed = useZeroComputeUsagePendingMonths(month, asked);
+  const viewOwed = useZeroComputeUsagePendingViews(month, asked);
   const reads = month === null ? [index, markups] : [index, markups, view, linesOwed, viewOwed];
   let source = sourceOf(reads);
   const state = Array.isArray(index) ? index[0] : undefined;
@@ -167,10 +170,26 @@ export function useCloudRunDays(month: string | null) {
   return useBooksQuery([...computeUsageKeys.month(month ?? ""), "cloud-run-days"], (signal) => fetchCloudRunDays(month!, signal), month !== null, books.source, stored);
 }
 
+/** Refetch a drill-down read when the month's stored document is replaced, so it agrees
+ *  with the People row Zero just moved; REST books never change under it. */
+function useFollowsStoredMonth(month: string, queryKey: QueryKey) {
+  const client = useQueryClient();
+  const { document } = useStoredBooks(month);
+  const seen = useRef(document);
+  useEffect(() => {
+    if (seen.current !== undefined && document !== undefined && document !== seen.current) {
+      void client.invalidateQueries({ queryKey, exact: true });
+    }
+    seen.current = document;
+  }, [client, document, queryKey]);
+}
+
 /** One person's features for a month. */
 export function useUsageFeatures(month: string, userId: string) {
+  const queryKey = useMemo(() => [...computeUsageKeys.month(month), "user", userId, "features"], [month, userId]);
+  useFollowsStoredMonth(month, queryKey);
   return useQuery({
-    queryKey: [...computeUsageKeys.month(month), "user", userId, "features"],
+    queryKey,
     queryFn: ({ signal }) => fetchUsageFeatures(month, userId, signal),
   });
 }
@@ -183,8 +202,14 @@ export function useUsageAttempts(query: {
   sort: AttemptSort;
   page: number;
 }) {
+  const { month, userId, feature, sort, page } = query;
+  const queryKey = useMemo(
+    () => [...computeUsageKeys.month(month), "user", userId, "attempts", { month, userId, feature, sort, page }],
+    [month, userId, feature, sort, page],
+  );
+  useFollowsStoredMonth(month, queryKey);
   return useQuery({
-    queryKey: [...computeUsageKeys.month(query.month), "user", query.userId, "attempts", query],
+    queryKey,
     queryFn: ({ signal }) => fetchUsageAttempts(query, signal),
     placeholderData: keepPreviousData,
   });

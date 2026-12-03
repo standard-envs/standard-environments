@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, renderHook } from "@testing-library/react";
+import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import * as api from "./compute-usage-client";
-import { useCloudRunDays, useUsageAccuracy, useUsageMonth, useUsageMonths, useUsageUsers } from "./compute-usage-hooks";
+import { useCloudRunDays, useUsageAccuracy, useUsageAttempts, useUsageFeatures, useUsageMonth, useUsageMonths, useUsageUsers } from "./compute-usage-hooks";
 
 const replica = vi.hoisted(() => {
   const totals = { attempts: 1, estimate_cents: 1, billed_cents: -1, allocated_cents: 0,
@@ -28,10 +28,10 @@ const replica = vi.hoisted(() => {
 
 vi.mock("@/lib/zero-reads", () => ({
   useZeroComputeUsageIndex: () => replica.state,
-  useZeroComputeUsageMonth: () => replica.month,
+  useZeroComputeUsageMonth: (_month: string | null, enabled: boolean) => (enabled ? replica.month : undefined),
   useZeroComputeUsageMarkups: () => replica.markups,
-  useZeroComputeUsagePendingMonths: () => replica.pendingMonths,
-  useZeroComputeUsagePendingViews: () => replica.pendingViews,
+  useZeroComputeUsagePendingMonths: (_month: string | null, enabled: boolean) => (enabled ? replica.pendingMonths : undefined),
+  useZeroComputeUsagePendingViews: (_month: string | null, enabled: boolean) => (enabled ? replica.pendingViews : undefined),
   isZeroRevoked: (value: unknown) => typeof value === "object" && value !== null && "zeroReadRevokedAt" in value,
 }));
 
@@ -44,6 +44,7 @@ afterEach(() => {
 /** A fresh query client around the hooks. */
 function wrapper() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** The client's provider around the hooks. */
   return function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   };
@@ -51,6 +52,7 @@ function wrapper() {
 
 /** Spies on the five billing GETs, none of which answers. */
 function billingReads() {
+  /** A read that never answers. */
   const never = () => new Promise<never>(() => undefined);
   return [
     vi.spyOn(api, "fetchUsageMonths").mockImplementation(never),
@@ -64,6 +66,7 @@ function billingReads() {
 it("uses stored month views without billing GETs and keeps exact half-up prices", () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-12-02T12:00:00Z"));
+  /** A read that never answers. */
   const never = () => new Promise<never>(() => undefined);
   const reads = [
     vi.spyOn(api, "fetchUsageMonths").mockImplementation(never),
@@ -73,6 +76,7 @@ it("uses stored month views without billing GETs and keeps exact half-up prices"
     vi.spyOn(api, "fetchCloudRunDays").mockImplementation(never),
   ];
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  /** The test's query client around the hook. */
   function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   }
@@ -97,6 +101,7 @@ it("keeps the last stored figures visible while a month rebuild waits", () => {
   replica.pendingViews = [{ month: "2026-11", ownerKey: "audience:owner" }];
   const read = vi.spyOn(api, "fetchUsageMonth").mockImplementation(() => new Promise<never>(() => undefined));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** The test's query client around the hook. */
   function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
   const hook = renderHook(() => useUsageMonth("2026-11"), { wrapper: Wrapper });
   expect(hook.result.current.data?.totals.estimate.cents).toBe(1);
@@ -141,4 +146,25 @@ it("refuses a viewer without the owner key, with no GET and no figures", () => {
   expect(hook.result.current.month.data).toBeUndefined();
   expect(hook.result.current.months.isLoading).toBe(false);
   for (const read of reads) expect(read).not.toHaveBeenCalled();
+});
+
+it("reads REST for a month Zero's query would refuse, so the page shows the route's error", async () => {
+  const month = vi.spyOn(api, "fetchUsageMonth").mockRejectedValue(new Error("422: month must be YYYY-MM"));
+  const hook = renderHook(() => useUsageMonth("2026-9"), { wrapper: wrapper() });
+  await waitFor(() => expect(hook.result.current.error?.message).toBe("422: month must be YYYY-MM"));
+  expect(month).toHaveBeenCalledWith("2026-9", expect.anything());
+});
+
+it("refetches a person's features and attempts once when the stored month is rebuilt, and not before", async () => {
+  const features = vi.spyOn(api, "fetchUsageFeatures").mockResolvedValue([]);
+  const attempts = vi.spyOn(api, "fetchUsageAttempts").mockResolvedValue({ attempts: [], page: 1, pageSize: 50, total: 0 });
+  const query = { month: "2026-11", userId: "alice", feature: null, sort: "started" as const, page: 1 };
+  const hook = renderHook(() => [useUsageFeatures("2026-11", "alice"), useUsageAttempts(query)], { wrapper: wrapper() });
+  await waitFor(() => expect(hook.result.current.every((read) => read.isSuccess)).toBe(true));
+  hook.rerender();
+  expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([1, 1]);
+
+  replica.month = [{ ...replica.month[0], document: { ...replica.month[0].document, users: [] } }];
+  hook.rerender();
+  await waitFor(() => expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([2, 2]));
 });

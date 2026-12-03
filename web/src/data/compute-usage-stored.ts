@@ -93,6 +93,7 @@ const BILL_DAY = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angel
 /** The `YYYY-MM` month *at* falls in on the bill day's calendar, as `month_of` reads it. */
 function billMonth(at: number): string {
   const parts = BILL_DAY.formatToParts(at);
+  /** The value of the formatted part named *type*. */
   const part = (type: string) => parts.find((each) => each.type === type)?.value;
   return `${part("year")}-${part("month")}`;
 }
@@ -121,6 +122,7 @@ function markupWire(markup: StoredMarkup | null): MarkupWire | null {
 
 /** Stored sums with each one's price at *markup*, as `_totals` adds them. */
 function pricedTotals(totals: StoredTotals, markup: StoredMarkup | null): TotalsWire {
+  /** *cents* priced at the markup, or null when none applies. */
   const price = (cents: number) => (markup ? priceAtMarkup(cents, markup.multiplier) : null);
   return {
     ...totals,

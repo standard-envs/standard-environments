@@ -22,6 +22,7 @@ it("uses REST when Zero is unavailable", async () => {
   replica.answer = undefined;
   const read = vi.spyOn(api, "fetchUsageMonths").mockResolvedValue({ months: [], markup: null });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** The test's query client around the hook. */
   function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
   const hook = renderHook(() => useUsageMonths(), { wrapper: Wrapper });
   await waitFor(() => expect(hook.result.current.data).toEqual({ months: [], markup: null }));
@@ -32,11 +33,13 @@ it("uses REST when Zero is unavailable", async () => {
 
 it("refreshes the REST cache when a previously live Zero read becomes unavailable", async () => {
   replica.answer = undefined;
+  /** An ended, open month with no usage date. */
   const summary = (month: string) => ({ month, closed: false, ended: true, latestUsageDate: null });
   const old = { months: [summary("2026-09")], markup: null };
   const fresh = { months: [summary("2026-11")], markup: null };
   const read = vi.spyOn(api, "fetchUsageMonths").mockResolvedValueOnce(old).mockResolvedValue(fresh);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  /** The test's query client around the hook. */
   function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
   const hook = renderHook(() => useUsageMonths(), { wrapper: Wrapper });
   await waitFor(() => expect(hook.result.current.data?.months[0]?.month).toBe("2026-09"));
@@ -53,6 +56,7 @@ it("refreshes the REST cache when a previously live Zero read becomes unavailabl
 
 it.each([ZERO_PENDING, { zeroReadRevokedAt: 1 }])("does not fall back when the owner read is pending or revoked", (answer) => {
   replica.answer = answer;
+  /** A read that never answers. */
   const never = () => new Promise<never>(() => undefined);
   const reads = [
     vi.spyOn(api, "fetchUsageMonths").mockImplementation(never),
@@ -62,6 +66,7 @@ it.each([ZERO_PENDING, { zeroReadRevokedAt: 1 }])("does not fall back when the o
     vi.spyOn(api, "fetchCloudRunDays").mockImplementation(never),
   ];
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** The test's query client around the hook. */
   function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
   const hook = renderHook(() => ({
     months: useUsageMonths(), month: useUsageMonth("2026-11"), users: useUsageUsers("2026-11"),

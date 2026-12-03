@@ -119,7 +119,7 @@ function withOrgMembers(rows: Query<'orgs', Schema>) {
 /** The account ids a page shows: the identity provider's text, with no maximum, as no incident asks for one (Code rule 12). */
 const personNamesArgs = z.strictObject({userIds: z.array(z.string().min(1)).min(1)});
 /** One compute usage month, in the `YYYY-MM` form the REST month routes accept. */
-const usageMonthArgs = z.strictObject({month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/)});
+export const usageMonthArgs = z.strictObject({month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/)});
 // Review (REST's page-size cap): a client can request more windows even with a cap, and no measured incident calls for one here (Code rule 12).
 /** A bounded definitions window, starting after the previous window's last row. */
 export const pipelineDefinitionsArgs = z.strictObject({limit: z.int().positive(), start: z.strictObject({
