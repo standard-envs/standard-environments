@@ -65,6 +65,9 @@ FIELDS = BenchmarkFields(
 )
 
 
+# Review finding shown invalid: the fake session never inserts, so no service test
+# fails when a builder drifts from its table. Greptile found three such drifts on
+# #3325; this test holds the builders to the table's checks (CLAUDE.md Tests 3).
 @pytest.mark.parametrize(
     "row",
     [task("ledger"), benchmark(), benchmark(visibility="public")],
@@ -181,7 +184,10 @@ async def test_only_a_taken_live_name_becomes_a_name_conflict(
         else:
             await cb.update_custom_benchmark(session, OWNER, held.benchmark_id, FIELDS)
 
-    assert caught.type is raised
+    if raised is IntegrityError:
+        assert caught.value is error
+    else:
+        assert str(caught.value) == "you already have a benchmark with that name"
 
 
 @pytest.mark.usefixtures("marked")
@@ -232,7 +238,7 @@ async def test_a_new_benchmark_holds_the_owners_versions_in_the_order_named(
         (created.benchmark_id, 1, first.task_id, first.digest),
     ]
     assert marked == [created]
-    notices.assert_awaited_once()
+    notices.assert_awaited_once_with(session, created.benchmark_id, benchmark=created)
 
 
 @pytest.mark.parametrize("mark", [True, False])
@@ -930,7 +936,7 @@ async def test_closing_follows_the_carries_of_every_member_family(
     await cb.follow_closed(session, held.benchmark_id)
 
     assert follows.asked == [{first.task_id, second.task_id}]
-    follows.lock_owners.assert_awaited_once()
+    follows.lock_owners.assert_awaited_once_with(session, [held.benchmark_id])
     (followed,) = follows.follow_queued_jobs.await_args_list
     assert followed.kwargs == {
         "families": {QUEUED, ("acme", "first"), ("acme", "second")},
@@ -963,12 +969,13 @@ async def test_forks_go_after_the_last_member_and_only_a_real_append_marks(
     boards; an empty list adds, notifies and marks nothing."""
     held = benchmark()
     forks = [task(f"fork{i}", forked_from_digest="sha256:parent") for i in range(count)]
-    session = Session(executes=[[(5, 5)]], scalars=[[]])
+    # Three members, the last at ordinal 6: the next ordinal is not the member count.
+    session = Session(executes=[[(7, 3)]], scalars=[[]])
 
     await cb.append_forks(session, held, forks)
 
     assert placed(session) == [
-        (5 + offset, fork.task_id, fork.digest) for offset, fork in enumerate(forks)
+        (7 + offset, fork.task_id, fork.digest) for offset, fork in enumerate(forks)
     ]
     assert follows.marked == ([(held, {})] if count else [])
     assert notices.await_count == (1 if count else 0)
@@ -978,11 +985,11 @@ async def test_forks_go_after_the_last_member_and_only_a_real_append_marks(
 async def test_an_append_past_the_member_limit_is_refused(
     notices: AsyncMock, adding: int, refused: bool
 ) -> None:
-    """A benchmark one short of the member limit takes one more version and refuses
-    two, adding none of them."""
+    """A benchmark one member short of the limit takes one version, placed after its
+    last ordinal however far gaps put it, and refuses two, adding none."""
     versions = [task(f"t{i}") for i in range(adding)]
-    last = CUSTOM_BENCHMARK_MEMBER_LIMIT - 1
-    session = Session(executes=[[(last, last)]])
+    start = CUSTOM_BENCHMARK_MEMBER_LIMIT + 9
+    session = Session(executes=[[(start, CUSTOM_BENCHMARK_MEMBER_LIMIT - 1)]])
 
     if refused:
         with pytest.raises(CustomBenchmarkInvalid, match="member limit"):
@@ -990,7 +997,7 @@ async def test_an_append_past_the_member_limit_is_refused(
         assert placed(session) == []
     else:
         await cb._append_members(session, benchmark(), versions)
-        assert placed(session) == [(last, versions[0].task_id, versions[0].digest)]
+        assert placed(session) == [(start, versions[0].task_id, versions[0].digest)]
 
 
 @pytest.mark.parametrize("visibility", ["public", "private"])
@@ -1037,9 +1044,9 @@ async def test_a_save_moves_its_holders_and_their_campaigns_off_the_old_version(
     """A save marks the moved benchmarks' boards with the old and new versions'
     families, and asks each live campaign to move its open tiles off the old one."""
     old, new = task("ledger"), task("ledger", version=2)
-    campaign = uuid4()
+    campaign, moved = uuid4(), [benchmark(), benchmark()]
     session = Session(
-        scalars=[[benchmark(), benchmark()], [campaign], [campaign]],
+        scalars=[moved, [campaign], [campaign]],
         executes=[Result(), Result(), [family(old), family(new)]],
     )
 
@@ -1052,7 +1059,7 @@ async def test_a_save_moves_its_holders_and_their_campaigns_off_the_old_version(
     follows.follow_new_versions.assert_awaited_once_with(
         session, [(campaign, old.task_id)]
     )
-    notices.assert_awaited_once()
+    notices.assert_awaited_once_with(session, benchmarks=moved)
 
 
 async def test_a_save_that_no_editable_benchmark_holds_moves_nothing(
@@ -1077,8 +1084,8 @@ async def test_an_append_adds_only_new_versions_after_the_members_and_marks_them
     held, kept, new = benchmark(), task("kept"), task("new")
     session = Session(
         scalar=[held, held],
-        scalars=[[kept, new], [member(held, 0, kept)], []],
-        executes=[[(1, 1)], [family(new)]],
+        scalars=[[kept, new], [member(held, 3, kept)], []],
+        executes=[[(4, 1)], [family(new)]],
     )
 
     appended = await cb.append_owned_tasks(
@@ -1088,7 +1095,7 @@ async def test_an_append_adds_only_new_versions_after_the_members_and_marks_them
         [(kept.task_id, kept.digest), (new.task_id, new.digest)],
     )
 
-    assert placed(session) == [(1, new.task_id, new.digest)]
+    assert placed(session) == [(4, new.task_id, new.digest)]
     assert session.refreshed == [appended]
     assert follows.asked == [{new.task_id}]
     assert follows.marked == [(held, {new.task_id: ("acme", "new")})]
@@ -1201,11 +1208,11 @@ async def test_a_replace_appends_the_new_versions_drops_the_rest_and_marks_both(
         scalar=[held, held],
         scalars=[
             [kept, new],
-            [member(held, 0, old), member(held, 1, kept)],
+            [member(held, 2, old), member(held, 5, kept)],
             [old.task_id],
             [],
         ],
-        executes=[[(2, 2)], Result(rowcount=1), [family(new), family(old)]],
+        executes=[[(6, 2)], Result(rowcount=1), [family(new), family(old)]],
         gets={(CustomBenchmark, held.benchmark_id): held},
     )
 
@@ -1216,7 +1223,10 @@ async def test_a_replace_appends_the_new_versions_drops_the_rest_and_marks_both(
         [(kept.task_id, kept.digest), (new.task_id, new.digest)],
     )
 
-    assert placed(session) == [(2, new.task_id, new.digest)]
+    assert placed(session) == [(6, new.task_id, new.digest)]
     assert follows.asked == [{new.task_id, old.task_id}]
+    assert follows.marked == [
+        (held, {new.task_id: ("acme", "new"), old.task_id: ("acme", "old")})
+    ]
     (followed,) = follows.follow_queued_jobs.await_args_list
     assert followed.kwargs["withdrawing"] is False
