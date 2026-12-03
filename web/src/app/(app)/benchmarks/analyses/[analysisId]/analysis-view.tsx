@@ -8,7 +8,7 @@ import { useState } from "react";
 import { pluginSettingsHref } from "@/app/(app)/settings/settings-sections";
 import { AnalysisDeleteMenu } from "@/components/analysis-delete";
 import { AnalysisReport } from "@/components/analysis-report";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import {
@@ -151,23 +151,10 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
   return (
     <div className="h-full overflow-y-auto">
       <WorkspaceHeader
-        eyebrow={
-          head ? (
-            <Link
-              href={head.href}
-              className={buttonVariants({ variant: "default", size: "sm" })}
-            >
-              {head.eyebrow}
-            </Link>
-          ) : "analysis"
-        }
+        back={head ? { href: head.href, label: head.eyebrow } : undefined}
         title={head ? head.title : "Analysis"}
         actions={detail ? <AnalysisDeleteMenu analysis={detail} onDeleted={leaveDeletedAnalysis} /> : null}
-        description={
-          detail
-            ? `${detail.producer}${detail.model ? ` · ${modelRoleLabel(detail.targetKind)}: ${displayModelName(detail.model)}` : ""} · by ${detail.author} · ${formatViewerDate(detail.createdAt)}`
-            : "An analysis of a round, a run group or chosen task runs."
-        }
+        description={detail ? undefined : "An analysis of a round, a run group or chosen task runs."}
         meta={
           detail ? (
             <>
@@ -192,6 +179,11 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
           ) : null
         }
       />
+      {detail ? (
+        <p className="px-4 pt-2 text-sm text-muted sm:px-5">
+          {`${detail.producer}${detail.model ? ` · ${modelRoleLabel(detail.targetKind)}: ${displayModelName(detail.model)}` : ""} · by ${detail.author} · ${formatViewerDate(detail.createdAt)}`}
+        </p>
+      ) : null}
       {analysis.isError ? (
         <p role="alert" className="px-4 py-3 text-sm text-err">This analysis could not be loaded.</p>
       ) : null}

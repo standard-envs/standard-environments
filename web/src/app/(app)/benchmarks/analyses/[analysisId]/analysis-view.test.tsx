@@ -97,6 +97,14 @@ function renderView(detail: analysesApi.AnalysisDetail = DETAIL) {
 }
 
 describe("AnalysisView", () => {
+  it("shows who ran the analysis on a line under the header, not in it (STA-291)", async () => {
+    renderView();
+
+    const line = await screen.findByText(/run-analysis@0\.2\.0/);
+    expect(line).toHaveTextContent("by Ada");
+    expect(line.closest(".workspace-header")).toBeNull();
+  });
+
   it("hides a BYOK route prefix from the analysis model label", async () => {
     renderView({
       ...DETAIL,

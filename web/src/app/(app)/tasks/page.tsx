@@ -388,7 +388,6 @@ function IdentityTasksPage({
   return (
     <div className="h-full overflow-y-auto">
       <WorkspaceHeader
-        eyebrow="authoring center"
         title="Evaluations"
         description="This is where all your forked and custom evaluations go."
         actions={

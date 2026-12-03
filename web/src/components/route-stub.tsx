@@ -44,7 +44,6 @@ export function RouteStub({ href, title, summary, children }: RouteStubProps) {
   return (
     <div className="h-full overflow-y-auto">
       <WorkspaceHeader
-        eyebrow="product surface"
         title={title}
         description={summary}
         actions={<Chip tone="warn">not built</Chip>}

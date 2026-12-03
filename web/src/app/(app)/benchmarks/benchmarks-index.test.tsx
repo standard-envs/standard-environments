@@ -123,6 +123,16 @@ describe("BenchmarksPage", () => {
     expect(screen.getByText("1 benchmarks")).toBeInTheDocument();
   });
 
+  it("puts the benchmark count on the result line beside Refresh now, not in the page header (STA-291)", async () => {
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+
+    renderPage();
+
+    const count = await screen.findByText("1 benchmarks");
+    expect(count.closest(".workspace-header")).toBeNull();
+    expect(count.parentElement).toContainElement(screen.getByRole("button", { name: "Refresh now" }));
+  });
+
   it("derives a pretty display name from the benchmark slug", async () => {
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
 

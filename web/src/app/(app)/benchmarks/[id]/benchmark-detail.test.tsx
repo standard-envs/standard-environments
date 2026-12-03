@@ -1666,6 +1666,33 @@ describe("BenchmarkDetail", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows the benchmark's own description on a line under the header, not in it (STA-291)", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue({
+      ...datasetDetail(APEX_AGENTS_ID, "apex-agents", "apex-agents/apex-agents"),
+      description: "Professional tasks across banking, consulting and law.",
+    });
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
+
+    renderDetail(APEX_AGENTS_ID);
+
+    const description = await screen.findByText("Professional tasks across banking, consulting and law.");
+    expect(description.closest(".workspace-header")).toBeNull();
+  });
+
+  it("links back to the Library with a button in the header (STA-291)", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
+      datasetDetail(APEX_AGENTS_ID, "apex-agents", "apex-agents/apex-agents"),
+    );
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
+
+    renderDetail(APEX_AGENTS_ID);
+
+    const back = await screen.findByRole("link", { name: "benchmark / detail" });
+    expect(back).toHaveAttribute("href", "/benchmarks");
+    expect(back).toHaveClass("border", "bg-elev");
+    expect(back.closest(".workspace-header")).not.toBeNull();
+  });
+
   it("says the licence is not recorded instead of leaving a blank", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
       datasetDetail(APEX_AGENTS_ID, "apex-agents", "apex-agents/apex-agents"),

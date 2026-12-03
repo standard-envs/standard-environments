@@ -174,7 +174,7 @@ implements:
 
 # Dataset Taxonomy and Publication Pipeline
 
-The benchmark index is titled “Benchmark Library” and omits the internal SPEC badge. Its cards sit three across
+The benchmark index is titled “Benchmark Library” and omits the internal SPEC badge. Its count (`N benchmarks`, `N found` under a filter) is the first item on the result line, before the update time and Refresh now, and is not in the page header (`ResultLine`, 2026-12-02, STA-291). Its cards sit three across
 from the `lg` breakpoint, two from `sm`, one below (`BENCHMARK_CARD_GRID`, shared with the Community cards). A card
 keeps its name, license and derived chips, source line, task and scored-run counts, publication date and Start A
 Campaign. The name and description clamp to two lines and the source line to one; each keeps its full text in its

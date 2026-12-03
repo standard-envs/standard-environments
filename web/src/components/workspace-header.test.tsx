@@ -22,25 +22,20 @@ async function withCompiledStyle(
 
 describe("WorkspaceHeader positioning", () => {
   it("sticks on scrolling surfaces by default", () => {
-    render(<WorkspaceHeader eyebrow="runs" />);
+    render(<WorkspaceHeader title="Runs" />);
 
     expect(screen.getByRole("banner")).toHaveClass("sticky", "top-0");
   });
 
   it("stays a normal grid row when its parent owns the layout", () => {
-    render(<WorkspaceHeader eyebrow="settings" sticky={false} />);
+    render(<WorkspaceHeader title="Settings" sticky={false} />);
 
     expect(screen.getByRole("banner")).not.toHaveClass("sticky", "top-0");
   });
 
-  it.each([false, true])(
-    "keeps a 230px flex basis on the title column (compact=%s)",
-    /** Verify cn() and Tailwind preserve the 230px wrap floor in normal and compact modes. */
-    async (compact) => {
+  it("keeps a 230px flex basis on the title column", async () => {
     render(
       <WorkspaceHeader
-        compact={compact}
-        eyebrow="authoring center"
         title="Evaluations"
         description="This is where all your forked and custom evaluations go."
         actions={<button type="button">+ New task</button>}
@@ -52,5 +47,55 @@ describe("WorkspaceHeader positioning", () => {
       expect(style.flexShrink).toBe("1");
       expect(style.flexBasis).toBe("230px");
     });
+  });
+});
+
+describe("WorkspaceHeader slim line (STA-291)", () => {
+  it("is one slim line on every page: small padding and a base-size title", () => {
+    render(<WorkspaceHeader title="Campaigns" />);
+
+    expect(screen.getByRole("banner")).toHaveClass("py-1.5");
+    expect(screen.getByRole("banner")).not.toHaveClass("py-3");
+    expect(screen.getByRole("heading", { name: "Campaigns" })).toHaveClass("text-base");
+  });
+
+  it("gives the description as the title's tooltip and renders no paragraph", () => {
+    render(<WorkspaceHeader title="Harnesses" description="Explore the code. Make it your own." />);
+
+    expect(screen.queryByText("Explore the code. Make it your own.")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Harnesses" })).toHaveAttribute(
+      "title",
+      "Explore the code. Make it your own.",
+    );
+  });
+
+  it("keeps the meta chips and the actions on the line with the title", () => {
+    render(
+      <WorkspaceHeader
+        title="Run activity"
+        meta={<span>3 live</span>}
+        actions={<button type="button">Refresh</button>}
+      />,
+    );
+
+    const header = screen.getByRole("banner");
+    expect(header).toContainElement(screen.getByText("3 live"));
+    expect(header).toContainElement(screen.getByRole("button", { name: "Refresh" }));
+  });
+
+  it("shows a back link as a button before the title", () => {
+    render(<WorkspaceHeader title="Apex Agents" back={{ href: "/benchmarks", label: "benchmark / detail" }} />);
+
+    const link = screen.getByRole("link", { name: "benchmark / detail" });
+    expect(link).toHaveAttribute("href", "/benchmarks");
+    expect(link).toHaveClass("border", "bg-elev");
+    const before = link.compareDocumentPosition(screen.getByRole("heading", { name: "Apex Agents" }));
+    expect(before & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("renders no link when no back link is given", () => {
+    render(<WorkspaceHeader title="Settings" />);
+
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 });

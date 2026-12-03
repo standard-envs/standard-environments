@@ -1,62 +1,52 @@
+import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 interface WorkspaceHeaderProps {
-  eyebrow?: ReactNode;
   title?: string;
+  /** A page's fixed blurb, shown as the title's tooltip; text read from the page's own data goes under the header. */
   description?: string;
   actions?: ReactNode;
   meta?: ReactNode;
   sticky?: boolean;
-  /** One slim line for full-height workspaces: no eyebrow, title beside its meta. */
-  compact?: boolean;
+  /** The list this page opens from, linked as a button before the title. */
+  back?: { href: string; label: string };
 }
 
-/** A shared command-center masthead: expressive enough for index pages while
- * staying compact enough for data-heavy workbenches. */
+/** A shared one-line masthead: the title with its meta beside it, any back link before them and the actions at the end. */
 export function WorkspaceHeader({
-  eyebrow,
   title,
   description,
   actions,
   meta,
   sticky = true,
-  compact = false,
+  back,
 }: WorkspaceHeaderProps) {
   return (
     <header
       className={cn(
-        "workspace-header z-20 w-full min-w-0 max-w-full overflow-hidden px-4 sm:px-5",
-        compact ? "py-1.5" : "py-3",
+        "workspace-header z-20 w-full min-w-0 max-w-full overflow-hidden px-4 py-1.5 sm:px-5",
         sticky && "sticky top-0",
       )}
     >
       <div className="mx-auto flex w-full min-w-0 max-w-[1440px] flex-wrap items-center gap-x-4 gap-y-3">
-        <span className={cn(
-          "grid shrink-0 place-items-center rounded-xl border border-accent/35 bg-accent-dim font-mono text-sm font-bold text-accent shadow-[0_0_28px_var(--accent-dim)]",
-          compact ? "h-7 w-7" : "h-9 w-9",
-        )}>
+        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-xl border border-accent/35 bg-accent-dim font-mono text-sm font-bold text-accent shadow-[0_0_28px_var(--accent-dim)]">
           ◈
         </span>
-        <div className={cn("min-w-0 flex-[1_1_230px]", compact && "flex flex-wrap items-center gap-x-3")}>
-          <div className={cn("flex flex-wrap items-center gap-2", compact && "order-last")}>
-            {eyebrow && !compact ? <span className="section-label">{eyebrow}</span> : null}
-            {meta}
-          </div>
+        {back ? (
+          <Link href={back.href} className={cn(buttonVariants({ variant: "default", size: "sm" }), "shrink-0")}>
+            {back.label}
+          </Link>
+        ) : null}
+        <div className="flex min-w-0 flex-[1_1_230px] flex-wrap items-center gap-x-3">
           {title ? (
-            <h1 className={cn(
-              "break-words font-semibold tracking-[-0.025em] text-text",
-              compact ? "text-base" : "mt-0.5 text-[20px]",
-            )}>
+            <h1 title={description} className="break-words text-base font-semibold tracking-[-0.025em] text-text">
               {title}
             </h1>
           ) : null}
-          {description ? (
-            <p className="mt-0.5 max-w-[72ch] text-sm leading-relaxed text-muted">
-              {description}
-            </p>
-          ) : null}
+          {meta ? <div className="flex flex-wrap items-center gap-2">{meta}</div> : null}
         </div>
         {actions ? (
           <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">

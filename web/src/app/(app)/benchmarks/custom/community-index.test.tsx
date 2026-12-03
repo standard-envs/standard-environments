@@ -45,6 +45,17 @@ afterEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
 });
 
+it("puts the benchmark count above the cards, not in the page header (STA-291)", async () => {
+  vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([
+    customBenchmark({ name: "RandomBench", visibility: "public", ownerName: "Dev Admin", taskCount: 254 }),
+  ]);
+
+  renderPage();
+
+  const count = await screen.findByText("1 benchmarks");
+  expect(count.closest(".workspace-header")).toBeNull();
+});
+
 it("lists published benchmarks with their owner, never the caller's private ones", async () => {
   const community = vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([
     customBenchmark({ name: "RandomBench", visibility: "public", ownerName: "Dev Admin", taskCount: 254 }),

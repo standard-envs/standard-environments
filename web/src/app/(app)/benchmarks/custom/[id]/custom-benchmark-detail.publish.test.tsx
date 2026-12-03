@@ -172,7 +172,9 @@ it("lets a signed-in reader run a Community benchmark without editing it", async
   serveBenchmark({ ...PUBLISHED, canEdit: false, canShare: false });
 
   renderDetail();
-  expect(await screen.findByRole("link", { name: "community benchmark / detail" })).toHaveAttribute("href", "/benchmarks/custom");
+  const back = await screen.findByRole("link", { name: "community benchmark / detail" });
+  expect(back).toHaveAttribute("href", "/benchmarks/custom");
+  expect(back).toHaveClass("border", "bg-elev");
   expect(screen.getByText("community")).toBeInTheDocument();
   expect(screen.getByText("by Dev Contributor")).toBeInTheDocument();
   expect(screen.queryByText(/anyone signed in/)).toBeNull();

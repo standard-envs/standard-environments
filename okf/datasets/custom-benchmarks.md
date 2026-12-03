@@ -399,7 +399,7 @@ meaning Edit and Share access while published; `locked` says the fields and memb
 client reads it before offering a change.
 
 The Community page (`/benchmarks/custom`) lists them as cards naming their owner, with a search box and
-one domain and one capability select. Cards sit three across from the `lg` breakpoint, two from `sm`, one below, the
+one domain and one capability select. The count (`N benchmarks`, `N found` under a filter) sits on a line above the cards, not in the page header (`ResultLine`, 2026-12-02, STA-291). Cards sit three across from the `lg` breakpoint, two from `sm`, one below, the
 same grid the Library uses (`BENCHMARK_CARD_GRID`). A card, here and under My benchmarks, shows its task count, a
 description clamped to two lines, and its primary domain and capabilities as two chips and a `+N` chip whose title names
 the rest (2026-12-02, STA-290). A chip wider than its row truncates its label and keeps the whole label in its `title`. React keys each chip by its axis and term key, since the registry may list one label on two axes. The detail header lists every domain and capability. A Library | Community switch sits beside Start A Campaign on the

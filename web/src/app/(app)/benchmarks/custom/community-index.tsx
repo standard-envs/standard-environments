@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { BenchmarkSections } from "@/components/benchmark-sections";
 import { CustomBenchmarkCards } from "@/components/custom-benchmark-cards";
+import { ResultLine } from "@/components/result-line";
 import { Button } from "@/components/ui/button";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { isCommunitySearchTooLong } from "@/data/community-search";
@@ -41,11 +42,6 @@ export function CommunityIndex() {
       <WorkspaceHeader
         title="Community Benchmarks"
         description="Custom benchmarks built on the platform and published by an admin. Open one to read its tasks and scores, run it, or fork its tasks."
-        actions={
-          <span className="font-mono text-[11px] text-faint">
-            {rows ? `${rows.length} benchmarks${filtered ? " found" : ""}` : "—"}
-          </span>
-        }
       />
       <div className="mx-auto max-w-5xl p-5">
         {startFor !== null ? (
@@ -85,6 +81,7 @@ export function CommunityIndex() {
             </label>
           ))}
         </section>
+        {rows ? <ResultLine count={`${rows.length} benchmarks${filtered ? " found" : ""}`} /> : null}
         {benchmarks.error && !rows ? (
           <p role="alert" className="mt-5 font-mono text-[11.5px] text-err">
             {isCommunitySearchTooLong(benchmarks.error) ? "Shorten your search to 200 characters or fewer." : <>

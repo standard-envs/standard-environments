@@ -1,0 +1,65 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-291-compact-page-header"
+  at: "2026-12-03T00:18:44.069856Z"
+  kind: reread
+  status: pass
+  method: "Read the added paragraph (every masthead is one slim line: tile, back button, title and meta, actions; blurb is the title tooltip; page-data text sits under it; /tasks keeps its count) against web/src/components/workspace-header.tsx, the data lines in benchmark-detail.tsx and analysis-view.tsx, and the /tasks actions in tasks/page.tsx; tests: workspace-header.test.tsx slim-line block. Not read: the rest of the note."
+  details: "STA-291 (2026-12-02): WorkspaceHeader is one slim line on every page; the eyebrow and compact prop are gone."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-291-compact-page-header"
+  at: "2026-12-03T00:18:45.862342Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sentence (the Task QA tab's masthead leaves out the back button) against the back prop in custom-benchmark-detail.tsx, which is undefined when view is qa. Not read: the rest of the note."
+  details: "STA-291 (2026-12-02): every masthead is slim now, so the Task QA tab differs only by having no back button."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-291-compact-page-header"
+  at: "2026-12-03T00:18:47.650196Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sentence (a jobs report's masthead has a button linking back to the task) against heading() and the back prop in analysis-view.tsx, and the test that finds the task-job back link. Not read: the rest of the note."
+  details: "STA-291 (2026-12-02): the analysis page's eyebrow link became a back button in the masthead."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-291-compact-page-header"
+  at: "2026-12-03T00:18:49.349946Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence (the Library count is the first item on the result line, before the update time and Refresh now, not in the page header) against benchmarks-index.tsx, ResultLine and BenchmarkFreshness; test: puts the benchmark count on the result line beside Refresh now. Not read: the rest of the note."
+  details: "STA-291 (2026-12-02): the Library count moved from the page header to the result line."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-291-compact-page-header"
+  at: "2026-12-03T00:18:50.998139Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence (the Community count sits on a line above the cards, not in the page header) against community-index.tsx and ResultLine; test: puts the benchmark count above the cards. Not read: the rest of the note."
+  details: "STA-291 (2026-12-02): the Community count moved from the page header to a line above the cards."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-291-compact-page-header"
+  at: "2026-12-03T00:18:52.645148Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because benchmark-detail.tsx, runs-surface.tsx and benchmark-freshness.tsx are among its sources. Searched it for masthead, header chip, Runs-page header and Refresh now: the licence chip is still a meta chip in the header, the Runs-page header still omits SPEC badges, and Refresh now is unchanged. Not read: the rest of the note."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-291-compact-page-header"
+  at: "2026-12-03T00:18:54.323235Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because tasks/build/page.tsx is among its sources and custom-benchmarks.md changed. Searched it for masthead, WorkspaceHeader, eyebrow, result line and count chip: its only hit is that chats start from Build with agent on Evaluations, nothing about the masthead. Not read: the rest of the note."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/sta-291-compact-page-header"
+  at: "2026-12-03T00:18:56.016553Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because it depends on okf/architectures/task-qa.md, which lost its compact masthead sentence. Searched it for masthead, WorkspaceHeader, eyebrow, slim line and result line: no hit. Not read: the rest of the note."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-291-compact-page-header"
+  at: "2026-12-03T00:18:57.714799Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because it depends on custom-benchmarks.md and ge-analyze-implementation.md, which each gained or lost a masthead or count sentence. Searched it for masthead, WorkspaceHeader, eyebrow, result line and count chip: no hit; its cards and board are the Analyze board's. Not read: the rest of the note."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-291-compact-page-header"
+  at: "2026-12-03T00:18:59.414215Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because it depends on custom-benchmarks.md, which gained the Community count sentence. Searched the README for Community Benchmarks, masthead, WorkspaceHeader, result line and count chip: no hit; it is about scoring a benchmark's runs. Not read: the rest of the README."
