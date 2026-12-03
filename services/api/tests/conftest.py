@@ -7,6 +7,8 @@ in a root conftest, and putting it there would load this module for every suite
 in the monorepo -- including packages that have nothing to do with the API.
 """
 
+import sys
+
 import pytest
 
 from ge_api.testing import (  # noqa: F401 -- re-exported as fixtures
@@ -32,7 +34,10 @@ def _ready_local_docker(monkeypatch) -> None:
 @pytest.fixture(autouse=True)
 def _fresh_log_admission(monkeypatch) -> None:
     """A prior test's log read cannot rate-limit this one."""
-    from ge_api.routers import jobs
+    jobs = sys.modules.get("ge_api.routers.jobs")
+    if jobs is None:
+        return
+
     from ge_api.services.job_logs import LogReadAdmission
 
     monkeypatch.setattr(jobs, "LOG_READS", LogReadAdmission())

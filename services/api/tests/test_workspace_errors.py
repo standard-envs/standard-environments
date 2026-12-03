@@ -24,6 +24,7 @@ SOURCE = Path(ge_api.__file__).parent
 UNKNOWN_ROUTER_IMPORT = "<unresolved ge_api router import>"
 
 
+@cache
 def _module_source(module: str) -> Path | None:
     """Find an API module's source file in this package."""
     if module == "ge_api":
