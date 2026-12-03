@@ -758,6 +758,9 @@ async def _append_members(
 ) -> None:
     """Append validated versions within the caller-held benchmark lock; the public
     edit that called it recalculates the boards once its member list is final."""
+    # Review finding (STA-338, update the in-app guide) shown invalid: no guide
+    # in docs_seed stated the member cap, and the removal adds no check for a
+    # guide to list. Adding "there is no limit" would document an absence.
     (start,) = (
         await session.execute(
             sa.select(
