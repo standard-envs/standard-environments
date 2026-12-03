@@ -720,9 +720,10 @@ The engineering review checked source controls and kept their existing owners, r
 and mitigation work open. The review dates for those rows run to 2027-03-01.
 Production settings and live acceptance require their own evidence.
 
-On 2026-12-03 the principal renewed TM-29, TM-30, TM-36 and TM-38 narrowly to
-2027-03-01 with owner Dave, and assigned owner Dave and review dates
-(2027-03-01; 2027-01-01 for TM-32) to TM-31–35. TM-01 and TM-27 remain pending
+On 2026-12-03 the principal renewed TM-29, TM-36 and TM-38 narrowly to
+2027-03-01 with owner Dave, assigned owner Dave to TM-30 (renewed 2026-12-02,
+expiry unchanged), and assigned owner Dave and review dates 2027-03-01 to
+TM-31 and TM-33–35, keeping TM-32's 2027-01-01. TM-01 and TM-27 remain pending
 on their controls on [STA-105](https://linear.app/standard-environments/issue/STA-105/threat-model-renew-lapsed-acceptances-and-past-due-review-dates).
 
 ## Maintenance and review triggers
