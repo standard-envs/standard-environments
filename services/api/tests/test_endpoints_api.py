@@ -913,14 +913,16 @@ async def test_revoke_user_endpoint_evicts_commits_and_destroys_secrets(
     )
 
     async def fake_evict(sess, loads, eid: UUID) -> None:
-        """Verify studio_loads dict lookup and record eviction order."""
+        """Verify studio_loads dict lookup and pre-commit eviction order."""
         assert sess is session
+        assert session.events == []
         assert eid == owned_row.endpoint_id
         assert loads == (studio_loads if has_studio_loads else {})
         steps.append("evict")
 
     async def fake_destroy(store, endpoint: ModelEndpoint) -> None:
-        """Clear upstream ref during secret destruction to verify _read ordering."""
+        """Assert first commit already ran before destroying secrets."""
+        assert session.events == ["commit"]
         assert store is services.secrets and endpoint is revoked_row
         revoked_row.upstream_key_secret_ref = None
         steps.append("destroy")
@@ -1051,20 +1053,38 @@ async def test_declare_user_endpoint_model_outcomes(
     session = _FakeSession()
     model_reads = _spy_model_read(monkeypatch)
 
-    monkeypatch.setattr(endpoints, "read_endpoint", lambda s, **kw: _ret(endpoint))
-    monkeypatch.setattr(
-        endpoints, "declare_model_quantization", lambda *a, **kw: _ret(model)
-    )
+    declared_calls: list[tuple[object, ModelEndpoint, str, str | None]] = []
 
-    out = await endpoints.declare_user_endpoint_model(
+    async def fake_declare(
+        sess, ep: ModelEndpoint, *, gateway_alias: str, value: str | None
+    ) -> EndpointModel:
+        """Record forwarded quantization arguments and return *model*."""
+        declared_calls.append((sess, ep, gateway_alias, value))
+        return model
+
+    monkeypatch.setattr(endpoints, "read_endpoint", lambda s, **kw: _ret(endpoint))
+    monkeypatch.setattr(endpoints, "declare_model_quantization", fake_declare)
+
+    out_set = await endpoints.declare_user_endpoint_model(
         endpoint.endpoint_id,
         model.gateway_alias,
         EndpointModelDeclare(declared_quantization="Q4_K_M"),
         _principal(),
         session,
     )
-    assert session.events == ["commit"]
-    assert model_reads == [(model, endpoint, out)]
+    out_clear = await endpoints.declare_user_endpoint_model(
+        endpoint.endpoint_id,
+        model.gateway_alias,
+        EndpointModelDeclare(declared_quantization=None),
+        _principal(),
+        session,
+    )
+    assert declared_calls == [
+        (session, endpoint, model.gateway_alias, "Q4_K_M"),
+        (session, endpoint, model.gateway_alias, None),
+    ]
+    assert session.events == ["commit", "commit"]
+    assert model_reads == [(model, endpoint, out_set), (model, endpoint, out_clear)]
 
     for err, expected_code, expected_detail in (
         (EndpointNotFound("missing"), 404, "model not found"),

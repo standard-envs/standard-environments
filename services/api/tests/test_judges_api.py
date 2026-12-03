@@ -16,7 +16,11 @@ from ge_api.db.tables import UserCredential
 from ge_api.routers import judges
 from ge_core.models import job_env
 from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.model_providers import MODEL_PROVIDERS, CatalogSource
+from ge_core.models.model_providers import (
+    MODEL_PROVIDERS,
+    CatalogSource,
+    ProviderModel,
+)
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
@@ -283,9 +287,8 @@ async def test_judge_model_catalogs_shapes_sources_owners_and_selected_key(
         catalog_source=CatalogSource.FROZEN_PROBED,
         admits=None,
         frozen_models=(
-            CatalogModel(
-                provider_model_id="gpt-4.1",
-                harbor_model_name="openai/gpt-4.1",
+            ProviderModel(
+                slug="gpt-4.1",
                 display_name="GPT-4.1",
             ),
         ),
