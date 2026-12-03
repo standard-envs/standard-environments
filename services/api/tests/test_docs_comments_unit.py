@@ -211,6 +211,8 @@ async def test_reply_refuses_a_different_original_revision():
 
 async def test_public_thread_uses_the_current_published_revision():
     """An operator viewing a draft checks public anchors against the public copy."""
+    from ge_api.db.tables.docs import DocPage, DocRevision
+
     page_id, draft_id, live_id = uuid4(), uuid4(), uuid4()
     page = namespace(id=page_id, published_revision_id=live_id)
     draft = namespace(id=draft_id)
@@ -220,6 +222,8 @@ async def test_public_thread_uses_the_current_published_revision():
     )
     result = await docs_comments.thread_revision(session, page, draft, True)
     assert result.id == live_id
+    selected = session.execute.await_args.args[0].get_final_froms()[0]
+    assert selected.onclause.compare(DocRevision.id == DocPage.published_revision_id)
 
 
 async def test_private_thread_keeps_its_selected_revision_without_a_read():
@@ -326,3 +330,121 @@ async def test_comment_listing_applies_public_and_publication_guards(view):
         assert has_predicate(statement, public) is (view == "published")
         assert has_predicate(statement, published) is (view == "published")
     session.scalars.assert_not_awaited()
+
+
+def fake_comment_model(monkeypatch):
+    """Replace only ORM construction with a production-shaped in-memory record."""
+    from datetime import UTC, datetime
+
+    def construct(**values):
+        """Supply generated fields and retain the actual write values."""
+        return comment(
+            id=uuid4(), created_at=datetime(2026, 12, 3, tzinfo=UTC), **values
+        )
+
+    monkeypatch.setattr(docs_comments, "DocComment", construct)
+
+
+async def test_create_public_thread_persists_the_selected_anchor(monkeypatch):
+    """A valid public selection is recorded and returned as a current anchor."""
+    import json
+
+    from ge_api.services.docs_content import CommentIn
+
+    fake_comment_model(monkeypatch)
+    page_id, revision_id = uuid4(), uuid4()
+    page = namespace(
+        id=page_id, published_revision_id=revision_id, revision_id=revision_id
+    )
+    blocks = [
+        {
+            "id": "intro",
+            "type": "paragraph",
+            "content": [{"type": "text", "text": "Hello world", "styles": {}}],
+        }
+    ]
+    revision = namespace(id=revision_id, page_id=page_id, blocks=json.dumps(blocks))
+    session = namespace(
+        execute=AsyncMock(
+            side_effect=[None, Mock(first=Mock(return_value=(page, revision)))]
+        ),
+        get=AsyncMock(return_value=revision),
+        add=Mock(),
+        commit=AsyncMock(),
+    )
+    body = CommentIn(
+        revision_id=revision_id,
+        body="  Explain  ",
+        block_id="intro",
+        quote="world",
+        start=6,
+        end=11,
+    )
+    principal = namespace(is_admin=False, user_id="reader", display_name="Reader")
+    result = await docs_comments.add_comment(
+        session, principal, page_id, body, "published"
+    )
+    assert result["body"] == "Explain" and result["public"] is True
+    assert result["block_id"] == "intro" and result["quote"] == "world"
+    assert (
+        result["original_text"] == "Hello world"
+        and result["anchor_status"] == "current"
+    )
+    stored = session.add.call_args.args[0]
+    assert stored.author_id == "reader" and stored.page_id == page_id
+    session.commit.assert_awaited_once()
+
+
+async def test_create_reply_inherits_its_public_thread_anchor(monkeypatch):
+    """A reply keeps its root's audience, revision, resolution and selection."""
+    import json
+
+    from ge_api.services.docs_content import CommentIn
+
+    fake_comment_model(monkeypatch)
+    page_id, revision_id, parent_id = uuid4(), uuid4(), uuid4()
+    page = namespace(
+        id=page_id, published_revision_id=revision_id, revision_id=revision_id
+    )
+    blocks = [
+        {
+            "id": "intro",
+            "type": "paragraph",
+            "content": [{"type": "text", "text": "Hello world", "styles": {}}],
+        }
+    ]
+    revision = namespace(id=revision_id, page_id=page_id, blocks=json.dumps(blocks))
+    parent = comment(
+        id=parent_id,
+        page_id=page_id,
+        revision_id=revision_id,
+        public=True,
+        block_id="intro",
+        quote="world",
+        start=6,
+        end=11,
+        resolved=True,
+    )
+    session = namespace(
+        execute=AsyncMock(
+            side_effect=[None, Mock(first=Mock(return_value=(page, revision)))]
+        ),
+        get=AsyncMock(side_effect=[parent, revision]),
+        add=Mock(),
+        commit=AsyncMock(),
+    )
+    body = CommentIn(revision_id=revision_id, body="Reply", parent_id=parent_id)
+    principal = namespace(is_admin=False, user_id="reader", display_name="Reader")
+    result = await docs_comments.add_comment(
+        session, principal, page_id, body, "published"
+    )
+    assert result["parent_id"] == parent_id and result["revision_id"] == revision_id
+    assert result["public"] is True and result["resolved"] is True
+    assert (result["block_id"], result["quote"], result["start"], result["end"]) == (
+        "intro",
+        "world",
+        6,
+        11,
+    )
+    assert result["anchor_status"] == "current"
+    session.commit.assert_awaited_once()

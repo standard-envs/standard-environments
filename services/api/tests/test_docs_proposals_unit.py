@@ -1,5 +1,6 @@
 """Unit checks for documentation proposal decisions and snapshots."""
 
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
@@ -56,9 +57,23 @@ def test_replace_preserves_target_id_and_nested_neighbors():
 
 def test_insert_keeps_the_target_and_adds_new_blocks_after_it():
     """Insertion preserves the original target before the proposed blocks."""
-    source = [{"id": "intro"}, {"id": "next"}]
+    source: list[dict[str, Any]] = [
+        {
+            "id": "intro",
+            "type": "paragraph",
+            "props": {"textAlignment": "center"},
+            "content": [{"type": "text", "text": "Original", "styles": {}}],
+        },
+        {"id": "next"},
+    ]
     result = docs_proposals.apply_blocks(source, "intro", [{"id": "added"}], "insert")
     assert [block["id"] for block in result] == ["intro", "added", "next"]
+    assert result[0] == {
+        "id": "intro",
+        "type": "paragraph",
+        "props": {"textAlignment": "center"},
+        "content": [{"type": "text", "text": "Original", "styles": {}}],
+    }
 
 
 def test_proposal_snapshot_keeps_existing_target_binding():
@@ -366,3 +381,64 @@ async def test_proposal_listing_filters_nonoperators_to_public_rows(is_admin):
         not is_admin
     )
     session.scalars.assert_not_awaited()
+
+
+async def test_accept_new_page_creates_a_private_draft_and_records_decision(
+    monkeypatch,
+):
+    """An accepted new page advances a draft and records who accepted it."""
+    import json
+    from datetime import UTC, datetime
+
+    from ge_api.services import docs_pages
+    from ge_api.services.docs_content import AcceptIn
+
+    page_id, revision_id = uuid4(), uuid4()
+    page = namespace(id=page_id, revision_id=None, published_revision_id=None)
+    row = proposal(
+        kind="new_page",
+        page_id=None,
+        base_revision_id=None,
+        target_block_id=None,
+        slug="new-guide",
+        title="New guide",
+        blocks=json.dumps([{"id": "intro", "type": "paragraph", "content": []}]),
+    )
+
+    def construct_page():
+        """Supply a page without constructing an ORM row."""
+        return page
+
+    monkeypatch.setattr(docs_proposals, "DocPage", construct_page)
+
+    def construct_revision(**values):
+        """Supply generated fields without constructing an ORM row."""
+        return namespace(
+            id=revision_id, created_at=datetime(2026, 12, 3, tzinfo=UTC), **values
+        )
+
+    async def no_historical_owner(_statement):
+        """Let the real validation finish before swapping only row construction."""
+        monkeypatch.setattr(docs_pages, "DocRevision", construct_revision)
+        return None
+
+    session = namespace(
+        execute=AsyncMock(),
+        get=AsyncMock(return_value=row),
+        add=Mock(),
+        flush=AsyncMock(),
+        scalars=AsyncMock(return_value=[]),
+        scalar=AsyncMock(side_effect=no_historical_owner),
+        commit=AsyncMock(),
+    )
+    principal = namespace(is_admin=True, user_id="operator", display_name="Operator")
+    result = await docs_proposals.accept_proposal(
+        session, principal, row.id, AcceptIn()
+    )
+    assert result["slug"] == "new-guide" and result["revision_id"] == revision_id
+    assert page.revision_id == revision_id and page.published_revision_id is None
+    assert row.status == "accepted" and row.accepted_revision_id == revision_id
+    assert row.decided_by == "operator" and row.decided_by_name == "Operator"
+    assert result["decided_at"] is not None
+    assert session.add.call_count == 2
+    session.commit.assert_awaited_once()
