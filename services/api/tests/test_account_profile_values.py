@@ -1,7 +1,18 @@
 """The one profile-projection writer uses the API's completion rule, not SQL."""
 
+from __future__ import annotations
+
+from typing import cast
+from unittest.mock import AsyncMock
+
+import pytest
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from ge_api.services.account_profile import (
     account_profile_values,
+    ensure_account_profile,
+    write_account_profile,
 )
 
 
@@ -60,3 +71,73 @@ def test_a_partial_write_without_linkedin_leaves_completion_to_the_stored_row() 
     """Completion needs all three inputs; a names-only partial keeps the stored flag."""
     values = account_profile_values(first_name="Ada", last_name="Lovelace")
     assert "profile_complete" not in values
+
+
+@pytest.mark.anyio
+async def test_write_account_profile_skips_noop_and_upserts_named_columns() -> None:
+    """Empty writes skip SQL; partial writes update only named columns on conflict."""
+    noop_session = AsyncMock(spec=AsyncSession)
+    await write_account_profile(cast(AsyncSession, noop_session), "u-1")
+    noop_session.execute.assert_not_awaited()
+
+    session = AsyncMock(spec=AsyncSession)
+    await write_account_profile(
+        cast(AsyncSession, session),
+        "u-1",
+        first_name="Ada",
+        last_name="Lovelace",
+        linkedin_url=None,
+        record_gateway_calls=False,
+    )
+    session.execute.assert_awaited_once()
+    compiled = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    sql = " ".join(str(compiled).split())
+    assert "INSERT INTO account_profile_rows" in sql
+    assert "ON CONFLICT (user_id) DO UPDATE SET" in sql
+    assert "record_gateway_calls = excluded.record_gateway_calls" in sql
+    assert "profile_complete = excluded.profile_complete" in sql
+    assert "website_url =" not in sql.split("DO UPDATE SET", 1)[1]
+    assert compiled.params["user_id"] == "u-1"
+    assert compiled.params["profile_complete"] is True
+    assert compiled.params["record_gateway_calls"] is False
+
+    toggle_session = AsyncMock(spec=AsyncSession)
+    await write_account_profile(
+        cast(AsyncSession, toggle_session),
+        "u-2",
+        record_gateway_calls=True,
+    )
+    toggle_compiled = toggle_session.execute.await_args.args[0].compile(
+        dialect=postgresql.dialect()
+    )
+    assert "record_gateway_calls = excluded.record_gateway_calls" in str(
+        toggle_compiled
+    )
+    assert toggle_compiled.params["profile_complete"] is False
+    assert toggle_compiled.params["record_gateway_calls"] is True
+
+    default_session = AsyncMock(spec=AsyncSession)
+    await write_account_profile(
+        cast(AsyncSession, default_session),
+        "u-3",
+        github_username="ada",
+    )
+    default_compiled = default_session.execute.await_args.args[0].compile(
+        dialect=postgresql.dialect()
+    )
+    default_sql = " ".join(str(default_compiled).split())
+    assert "record_gateway_calls =" not in default_sql.split("DO UPDATE SET", 1)[1]
+    assert default_compiled.params["record_gateway_calls"] is True
+
+
+@pytest.mark.anyio
+async def test_ensure_account_profile_inserts_empty_row_on_conflict() -> None:
+    """ensure_account_profile emits INSERT ... ON CONFLICT DO NOTHING on user_id."""
+    session = AsyncMock(spec=AsyncSession)
+    await ensure_account_profile(cast(AsyncSession, session), "u-new")
+    session.execute.assert_awaited_once()
+    compiled = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    sql = " ".join(str(compiled).split())
+    assert "INSERT INTO account_profile_rows (user_id)" in sql
+    assert "ON CONFLICT (user_id) DO NOTHING" in sql
+    assert compiled.params["user_id"] == "u-new"
