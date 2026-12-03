@@ -383,13 +383,14 @@ def test_main_waits_on_the_trust_directory_and_the_sidecar_has_no_health_check()
 
 
 def test_harbor_waits_once_for_the_opened_file() -> None:
-    """Harbor's check blocks on one directory watch for the file start.sh writes, and a failed try does not sleep."""
+    """Harbor waits out the sidecar probe for the job key, then blocks on one directory watch for the file
+    start.sh writes, and a failed try does not sleep."""
     bundle = tomllib.loads(generate.BUNDLE.read_text(encoding="utf-8"))
     block = generate.healthcheck_block(bundle)
     opened = bundle["replay"]["opened"]
     directory, name = opened.rsplit("/", 1)
     watched = [line for line in block.splitlines() if "inotifywait" in line]
-    assert len(watched) == 1
+    assert len(watched) == 2 and watched[0] == watched[1]
     assert 'inotifywait -m -e create -e moved_to --format %f "$1"' in watched[0]
     assert name not in watched[0]
     assert f"sh {directory} {name}\n" in block
@@ -399,12 +400,19 @@ def test_harbor_waits_once_for_the_opened_file() -> None:
         """The watch text with the fifo name taken out, so the two call sites can be compared."""
         start = text.index("inotifywait ")
         end = text.index('test -f "$1/$2"', start)
-        return text[start:end].replace("trust-watch", "watch").replace("opened-watch", "watch")
+        return (
+            text[start:end]
+            .replace("trust-watch", "watch")
+            .replace("opened-watch", "watch")
+            .replace("key-watch", "watch")
+        )
 
     body = _watch_body(script)
     assert body == _watch_body(block)
     assert 'if [ ! -f "$1/$2" ]' in body
-    assert f"timeout_sec = {float(bundle['opened_timeout_sec'])}" in block
+    ready, opened_timeout = bundle["sidecar_ready_sec"], bundle["opened_timeout_sec"]
+    assert f"timeout {ready} " in block and f"timeout {opened_timeout} " in block
+    assert f"timeout_sec = {float(ready) + float(opened_timeout)}" in block
     assert f"retries = {bundle['healthcheck']['retries']}" in block
     assert bundle["healthcheck"]["retries"] == 1
     assert "interval_sec" not in block
@@ -422,15 +430,36 @@ def test_the_certificate_deadline_starts_after_the_job_key_is_published() -> Non
     assert "timeout " not in before
 
 
+def test_the_opened_deadline_starts_after_the_sidecar_publishes_the_job_key() -> None:
+    """Harbor spends the old sidecar probe on the job key, then starts the opened deadline, so a
+    build inside that probe does not use it up."""
+    bundle = tomllib.loads(generate.BUNDLE.read_text(encoding="utf-8"))
+    bundle["sidecar_ready_sec"] = 119
+    bundle["opened_timeout_sec"] = 121
+    block = generate.healthcheck_block(bundle)
+    keys, key = generate.sidecar.KEYS, generate.world.JOB_KEY
+    directory, name = bundle["replay"]["opened"].rsplit("/", 1)
+    key_call = f"sh {keys} {key}"
+    opened_call = f"sh {directory} {name}"
+    assert key_call in block and opened_call in block
+    assert block.index("timeout 119 ") < block.index(key_call) < block.index(opened_call)
+    assert "timeout 121 " in block[block.index(key_call) :]
+    assert "timeout_sec = 240.0" in block
+    assert "timeout_sec = 121.0" not in block
+
+
 def test_the_deadlines_are_the_bundle_values_not_the_checked_in_numbers() -> None:
     """A copied bundle's deadlines are what gets written, so a hard-coded 60 or 120 fails."""
     bundle = tomllib.loads(generate.BUNDLE.read_text(encoding="utf-8"))
     bundle["ready_timeout_sec"] = 61
+    bundle["sidecar_ready_sec"] = 119
     bundle["opened_timeout_sec"] = 121
     script = generate.start_sh(bundle)
     block = generate.healthcheck_block(bundle)
     assert "timeout 61 " in script and "timeout 60 " not in script
-    assert "timeout_sec = 121.0" in block and "timeout_sec = 120.0" not in block
+    assert "timeout 119 " in block and "timeout 121 " in block
+    assert "timeout_sec = 240.0" in block
+    assert "timeout_sec = 121.0" not in block and "timeout_sec = 120.0" not in block
 
 
 @pytest.mark.parametrize("slug", TASKS)

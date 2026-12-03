@@ -10,6 +10,9 @@ tasks = ["dependency-bump", "aikido-cross-spawn"]
 # That publish is after build(), shallow_copy included, and after both listeners bind. The cold build is
 # outside this deadline. Code rule 11 allows the one-shot bound.
 ready_timeout_sec = 60
+# Harbor's one-shot bound for the job key, the removed sidecar HEALTHCHECK --interval=2s --retries=60 (2026-12-02).
+# The opened deadline starts after this watch, so a build inside it does not spend opened_timeout_sec.
+sidecar_ready_sec = 120
 # Harbor's one-shot bound if start.sh never writes /run/opened (STA-234). The opening driver's
 # duration is not measured; 120 is the old 2×60 probe, now this deadline.
 opened_timeout_sec = 120

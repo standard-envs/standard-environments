@@ -33,3 +33,10 @@
   status: pass
   method: "Compared the generator bullet's new start.sh sentence with sidecar.start (build, then both listeners, then the job key, then authority.pem) and with generate.start_sh, which watches the keys volume before timeout ready_timeout_sec. world.build calls shallow_copy before it returns. The rest of the note was read at 2026-12-02T06:41:02Z and this edit does not change it."
   details: "The certificate deadline now starts when the job key is published, after the world build."
+- note: "okf/architectures/alert-triage.md"
+  by: "agent8/sta-234-sidecar-ready"
+  at: "2026-12-03T02:00:56.571874Z"
+  kind: reread
+  status: pass
+  method: "Compared the generator bullet's Harbor sentence with generate.healthcheck_block and bundle.toml sidecar_ready_sec and opened_timeout_sec, and its start.sh sentence with generate.start_sh. The world bullet was kept from main during the rebase and was not re-read against world.py. The rest of the note was not re-read."
+  details: "Harbor waits for the job key under sidecar_ready_sec, then for /run/opened under opened_timeout_sec, and timeout_sec is their sum."
