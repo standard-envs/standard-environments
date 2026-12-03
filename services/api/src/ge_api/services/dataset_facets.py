@@ -212,9 +212,7 @@ def _registered(version: str) -> sa.ScalarSelect[datetime]:
     )
 
 
-async def _has_newer_stamp(
-    session: AsyncSession, *stamps: str | None
-) -> bool:
+async def _has_newer_stamp(session: AsyncSession, *stamps: str | None) -> bool:
     """True when any stored stamp names a taxonomy version newer than this process."""
     for version in dict.fromkeys(stamps):
         if version is None or version == TAXONOMY_REGISTRY.version:
@@ -268,10 +266,7 @@ async def rebuild_benchmark_facets(session: AsyncSession) -> None:
         ).all()
     )
     benchmark = Task.visibility == TaskVisibility.BENCHMARK
-    if (
-        built == TAXONOMY_REGISTRY.version
-        and counts_built == TAXONOMY_REGISTRY.version
-    ):
+    if built == TAXONOMY_REGISTRY.version and counts_built == TAXONOMY_REGISTRY.version:
         if not marked_pairs and not marked_counts:
             return
         if marked_pairs:
