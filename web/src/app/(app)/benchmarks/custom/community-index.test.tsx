@@ -54,6 +54,7 @@ it("puts the benchmark count above the cards, not in the page header (STA-291)",
 
   const count = await screen.findByText("1 benchmarks");
   expect(count.closest(".workspace-header")).toBeNull();
+  expect(count.compareDocumentPosition(screen.getByText("RandomBench")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 it("lists published benchmarks with their owner, never the caller's private ones", async () => {

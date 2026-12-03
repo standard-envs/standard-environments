@@ -63,3 +63,24 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because it depends on custom-benchmarks.md, which gained the Community count sentence. Searched the README for Community Benchmarks, masthead, WorkspaceHeader, result line and count chip: no hit; it is about scoring a benchmark's runs. Not read: the rest of the README."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-291-compact-page-header"
+  at: "2026-12-03T01:30:54.612832Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence (the Benchmarks and Custom benchmarks guides say where the Library and Community counts sit; the Benchmarks, Custom benchmarks and Analyze guides name each detail page's back button and its target) against the five new blocks in docs_seed/benchmarks.json, custom-benchmarks.json and analyze.json (benchmarks-library-count, benchmarks-open-a-benchmark-back, custom-benchmarks-community-count, custom-benchmarks-detail-back, analyze-se-analyze-back). Not read: the rest of the note."
+  details: "STA-291 (2026-12-03): five guide blocks say where the counts sit and what each back button returns to."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-291-compact-page-header"
+  at: "2026-12-03T01:32:07.633414Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence (the blurb is the title's tooltip and a visually hidden span beside the title gives the same text through aria-describedby) against workspace-header.tsx (useId, h1 aria-describedby, sr-only span rendered only with a description) and the two workspace-header.test.tsx tests that check the accessible description. Not read: the rest of the note."
+  details: "STA-291 round 2 (2026-12-03): the page blurb is also read to assistive tech."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-291-compact-page-header"
+  at: "2026-12-03T01:32:09.234774Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence (the Library count leads the result line; the update time and Refresh now follow only when the cards are read over the API, and a live Zero read shows the count alone) against benchmarks-index.tsx (ResultLine when fromZero, BenchmarkFreshness otherwise) and the Zero-path test in benchmarks-index.test.tsx. Not read: the rest of the note."
+  details: "STA-291 round 2 (2026-12-03): the count also shows on the live Zero read, where there is no update time or Refresh now."

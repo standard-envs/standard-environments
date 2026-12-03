@@ -1,12 +1,12 @@
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 interface WorkspaceHeaderProps {
   title?: string;
-  /** A page's fixed blurb, shown as the title's tooltip; text read from the page's own data goes under the header. */
+  /** A page's fixed blurb: the title's tooltip, also read to assistive tech; text read from the page's own data goes under the header. */
   description?: string;
   actions?: ReactNode;
   meta?: ReactNode;
@@ -24,6 +24,7 @@ export function WorkspaceHeader({
   sticky = true,
   back,
 }: WorkspaceHeaderProps) {
+  const descriptionId = useId();
   return (
     <header
       className={cn(
@@ -41,12 +42,17 @@ export function WorkspaceHeader({
           </Link>
         ) : null}
         <div className="flex min-w-0 flex-[1_1_230px] flex-wrap items-center gap-x-3">
-          {/* Review finding (tooltip-only blurb) shown invalid: STA-291's ruling made a page's fixed blurb
-              its title tooltip; text read from page data stays visible under the header. */}
           {title ? (
-            <h1 title={description} className="min-w-0 break-words text-base font-semibold tracking-[-0.025em] text-text">
-              {title}
-            </h1>
+            <>
+              <h1
+                title={description}
+                aria-describedby={description ? descriptionId : undefined}
+                className="min-w-0 break-words text-base font-semibold tracking-[-0.025em] text-text"
+              >
+                {title}
+              </h1>
+              {description ? <span id={descriptionId} className="sr-only">{description}</span> : null}
+            </>
           ) : null}
           {meta ? <div className="flex flex-wrap items-center gap-2">{meta}</div> : null}
         </div>

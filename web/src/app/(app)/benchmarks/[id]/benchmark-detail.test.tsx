@@ -1677,6 +1677,8 @@ describe("BenchmarkDetail", () => {
 
     const description = await screen.findByText("Professional tasks across banking, consulting and law.");
     expect(description.closest(".workspace-header")).toBeNull();
+    const header = document.querySelector(".workspace-header") as HTMLElement;
+    expect(header.compareDocumentPosition(description) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("links back to the Library with a button in the header (STA-291)", async () => {

@@ -103,6 +103,8 @@ describe("AnalysisView", () => {
     const line = await screen.findByText(/run-analysis@0\.2\.0/);
     expect(line).toHaveTextContent("by Ada");
     expect(line.closest(".workspace-header")).toBeNull();
+    const header = document.querySelector(".workspace-header") as HTMLElement;
+    expect(header.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("hides a BYOK route prefix from the analysis model label", async () => {

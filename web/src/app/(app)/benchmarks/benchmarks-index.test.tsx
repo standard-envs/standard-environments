@@ -8,6 +8,7 @@ import type { DatasetSummary } from "@/data/dataset-client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as datasetApi from "@/data/dataset-client";
+import * as dataHooks from "@/data/hooks";
 import * as modelGroupsApi from "@/data/leaderboard-model-groups";
 import * as identityStore from "@/lib/identity-store";
 import { loads, visitFresh } from "@/test/beacons";
@@ -131,6 +132,19 @@ describe("BenchmarksPage", () => {
     const count = await screen.findByText("1 benchmarks");
     expect(count.closest(".workspace-header")).toBeNull();
     expect(count.parentElement).toContainElement(screen.getByRole("button", { name: "Refresh now" }));
+  });
+
+  it("keeps the benchmark count when the cards come live from Zero, which has no Refresh now (STA-291)", async () => {
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    const real = dataHooks.useDatasets;
+    vi.spyOn(dataHooks, "useDatasets").mockImplementation(
+      (...args) => ({ ...real(...args), fromZero: true }) as ReturnType<typeof dataHooks.useDatasets>,
+    );
+
+    renderPage();
+
+    expect(await screen.findByText("1 benchmarks")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Refresh now" })).not.toBeInTheDocument();
   });
 
   it("still says how many benchmarks a search found when it found none (STA-291)", async () => {

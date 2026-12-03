@@ -62,7 +62,7 @@ covers:
 
 Workspace headers and diagnostic copy omit internal SPEC references; the benchmark index is titled “Benchmark Library”.
 
-Every page's masthead (`WorkspaceHeader`) is the same one slim line (2026-12-02, STA-291): the tile, a back button when the page opens from a list, the title with its meta chips, then the actions. A page's fixed blurb is the title's tooltip. Text read from the page's own data, a benchmark's description and an analysis's producer line, sits on a line under the masthead. `/tasks` keeps its task and fork count among its actions, since it has no single list to put the count above.
+Every page's masthead (`WorkspaceHeader`) is the same one slim line (2026-12-02, STA-291): the tile, a back button when the page opens from a list, the title with its meta chips, then the actions. A page's fixed blurb is the title's tooltip, and a visually hidden span beside the title gives the same text to assistive tech through `aria-describedby` (2026-12-03, STA-291). Text read from the page's own data, a benchmark's description and an analysis's producer line, sits on a line under the masthead. `/tasks` keeps its task and fork count among its actions, since it has no single list to put the count above.
 
 The user interface of `general-environments` (`web/`) is built on Next.js (App Router), React 19, Tailwind CSS, and Server-Sent Events (SSE). It provides a cohesive suite of interactive engineering consoles designed for task authoring, benchmark exploration, real-time agent observability, and catalog administration.
 

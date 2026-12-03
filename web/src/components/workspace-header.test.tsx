@@ -73,14 +73,31 @@ describe("WorkspaceHeader slim line (STA-291)", () => {
     expect(screen.getByRole("heading")).toHaveClass("min-w-0", "break-words");
   });
 
-  it("gives the description as the title's tooltip and renders no paragraph", () => {
+  it("gives the description as the title's tooltip and shows no visible paragraph", () => {
     render(<WorkspaceHeader title="Harnesses" description="Explore the code. Make it your own." />);
 
-    expect(screen.queryByText("Explore the code. Make it your own.")).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Harnesses" })).toHaveAttribute(
       "title",
       "Explore the code. Make it your own.",
     );
+    const text = screen.getByText("Explore the code. Make it your own.");
+    expect(text).toHaveClass("sr-only");
+    expect(text.tagName).not.toBe("P");
+  });
+
+  it("describes the title to assistive tech from a visually hidden span, not only a tooltip", () => {
+    render(<WorkspaceHeader title="Harnesses" description="Explore the code. Make it your own." />);
+
+    const heading = screen.getByRole("heading", { name: "Harnesses" });
+    expect(heading).toHaveAccessibleDescription("Explore the code. Make it your own.");
+    const describedBy = heading.getAttribute("aria-describedby") ?? "";
+    expect(document.getElementById(describedBy)).toHaveTextContent("Explore the code. Make it your own.");
+  });
+
+  it("adds no description wiring when the page has no description", () => {
+    render(<WorkspaceHeader title="Runs" />);
+
+    expect(screen.getByRole("heading", { name: "Runs" })).not.toHaveAttribute("aria-describedby");
   });
 
   it("keeps the meta chips and the actions on the line with the title", () => {
