@@ -182,6 +182,8 @@ async def test_new_trial_reports_resolved_task_and_reward_count():
     from unittest.mock import AsyncMock
     from uuid import uuid4
 
+    from sqlalchemy.dialects import postgresql
+
     from ge_api.services.ingest import _classify_trial
 
     trial_id = uuid4()
@@ -198,6 +200,13 @@ async def test_new_trial_reports_resolved_task_and_reward_count():
     assert result.status == "ingested"
     assert result.task_resolved is True
     assert result.reward_count == 2
+    statement = session.scalar.await_args.args[0]
+    compiled = str(
+        statement.compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    assert f"tasks.digest = '{payload['_lock_task_digest']}'" in compiled
 
 
 async def test_existing_trial_is_reported_as_already_indexed():
