@@ -364,64 +364,77 @@ _PARTIAL_TRIAL_SUMMARY = {
 }
 
 
+_GATEWAY = CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+_HARBOR = CostMeasurementSource.HARBOR_CONTEXT
+
+
 @pytest.mark.parametrize(
-    ("usage", "reported_cost", "verified", "summaries", "expected"),
+    ("previous_source", "usage", "reported_cost", "verified", "summaries", "expected"),
     [
         (
+            _GATEWAY,
             _usage(2, 0.50),
             None,
             False,
             [_PARTIAL_TRIAL_SUMMARY],
-            (0.50, CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT),
+            (0.50, _GATEWAY),
         ),
         (
+            _GATEWAY,
             _usage(2, 0.20),
             None,
             False,
             [_PARTIAL_TRIAL_SUMMARY],
-            (0.25, CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT),
+            (0.25, _GATEWAY),
         ),
         (
+            _GATEWAY,
             _usage(0, 0.50),
             None,
             False,
             [_PARTIAL_TRIAL_SUMMARY],
-            (0.25, CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT),
+            (0.25, _GATEWAY),
         ),
         (
+            _GATEWAY,
             _usage(2, 0.50),
             0.30,
             False,
             [_PARTIAL_TRIAL_SUMMARY],
-            (0.30, CostMeasurementSource.HARBOR_CONTEXT),
+            (0.30, _HARBOR),
         ),
         (
+            _GATEWAY,
             _usage(2, 0.50),
             0.25,
             False,
             [_PARTIAL_TRIAL_SUMMARY],
-            (0.50, CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT),
+            (0.50, _GATEWAY),
         ),
         (
+            _GATEWAY,
             _usage(2, 0.50),
             0.20,
             False,
             [_PARTIAL_TRIAL_SUMMARY],
-            (0.50, CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT),
+            (0.50, _GATEWAY),
         ),
+        (_GATEWAY, _usage(2, 0.50), None, False, [], (0.50, _GATEWAY)),
         (
-            _usage(2, 0.50),
-            None,
-            False,
-            [],
-            (0.50, CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT),
-        ),
-        (
+            _GATEWAY,
             _usage(2, 0.50),
             None,
             True,
             [_PARTIAL_TRIAL_SUMMARY],
-            (0.25, CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT),
+            (0.25, _GATEWAY),
+        ),
+        (
+            _HARBOR,
+            _usage(2, 0.50),
+            None,
+            False,
+            [_PARTIAL_TRIAL_SUMMARY],
+            (0.25, _HARBOR),
         ),
     ],
     ids=[
@@ -433,10 +446,12 @@ _PARTIAL_TRIAL_SUMMARY = {
         "lower-harbor-cost",
         "no-retained-summaries",
         "verified",
+        "harbor-prior-cost",
     ],
 )
 async def test_partial_recovery_keeps_newer_metered_agent_spend(
     monkeypatch: pytest.MonkeyPatch,
+    previous_source: CostMeasurementSource,
     usage: GatewayUsage,
     reported_cost: float | None,
     verified: bool,
@@ -451,7 +466,7 @@ async def test_partial_recovery_keeps_newer_metered_agent_spend(
     )
     previous = SimpleNamespace(
         cost_usd=0.25,
-        cost_measurement_source=CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT,
+        cost_measurement_source=previous_source,
         judge_cost_usd=None,
         has_ingested_result=False,
         reported_cost=None,
