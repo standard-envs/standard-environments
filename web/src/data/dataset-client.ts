@@ -1816,13 +1816,15 @@ function taskCorpusRuns(
   trials: readonly z.infer<typeof trialWireSchema>[],
 ): TaskRun[] {
   const labels = new Map<string, number | null>();
-  for (const version of versions) {
-    labels.set(version.task_id, version.version);
-    labels.set(version.digest, version.version);
-  }
+  // The trial list projects returned forks onto their parent family's version.
   for (const trial of trials) {
     for (const key of [trial.task_id, trial.task_digest]) {
-      if (key !== null && !labels.has(key)) labels.set(key, trial.task_version);
+      if (key !== null && labels.get(key) == null) labels.set(key, trial.task_version);
+    }
+  }
+  for (const version of versions) {
+    for (const key of [version.task_id, version.digest]) {
+      if (labels.get(key) == null) labels.set(key, version.version);
     }
   }
   return listCorpusTrials().flatMap((entry): TaskRun[] => {

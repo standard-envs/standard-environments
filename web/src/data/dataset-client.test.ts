@@ -1529,6 +1529,20 @@ describe("fetchTaxonomyFacets", () => {
 describe("fetchTaskRuns", () => {
   const TASK_RUN_FAMILY = { id: TASK_ID, org: "mercor", name: "apex-0001" };
   const UNCOVERED_FAMILY = { ...TASK_RUN_FAMILY, id: UNCOVERED_TASK_ID, name: "uncovered" };
+  const FORK_FAMILY = { id: "4e94a292-581a-4e20-bfda-cbbaeac7a54d", org: "contributor", name: "apex-fork" };
+  const returnedForkTrial = {
+    trial_id: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+    task_id: FORK_FAMILY.id,
+    task_name: `${FORK_FAMILY.org}/${FORK_FAMILY.name}`,
+    task_digest: `sha256:${"c".repeat(64)}`,
+    task_version: 7,
+    agent_name: "codex",
+    model_name: null,
+    exception_type: null,
+    started_at: "2026-10-01T12:00:00Z",
+    finished_at: "2026-10-01T12:01:00Z",
+    cost_usd: 0.2,
+  };
 
   function trialsPage(items: unknown[]) {
     return json({ items, total: items.length, limit: 50, offset: 0 });
@@ -1735,19 +1749,7 @@ describe("fetchTaskRuns", () => {
   });
 
   it("joins corpus runs by a returned fork's ID or digest even when the versions read omits it", async () => {
-    stubTrialRead(vi.fn().mockResolvedValue(trialsPage([{
-      trial_id: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
-      task_id: "4e94a292-581a-4e20-bfda-cbbaeac7a54d",
-      task_name: "contributor/apex-fork",
-      task_digest: `sha256:${"c".repeat(64)}`,
-      task_version: 7,
-      agent_name: "codex",
-      model_name: null,
-      exception_type: null,
-      started_at: "2026-10-01T12:00:00Z",
-      finished_at: "2026-10-01T12:01:00Z",
-      cost_usd: 0.2,
-    }])), [taskWire({ version: 2 })]);
+    stubTrialRead(vi.fn().mockResolvedValue(trialsPage([returnedForkTrial])), [taskWire({ version: 2 })]);
 
     const runs = await fetchTaskRuns(TASK_RUN_FAMILY);
 
@@ -1755,6 +1757,34 @@ describe("fetchTaskRuns", () => {
       [CORPUS_TRIAL_ID, 2],
       ["stub-fork-run", 7],
       ["8e2a4cb3-9d5f-4f30-9b4c-5e6d7f8091a2", 7],
+    ]);
+  });
+
+  it.each([
+    { projected: 7, label: 7 },
+    { projected: null, label: 1 },
+  ])("uses the returned fork's projected version $projected with its own version as fallback", async ({ projected, label }) => {
+    const fork = taskWire({
+      task_id: FORK_FAMILY.id,
+      org: FORK_FAMILY.org,
+      name: FORK_FAMILY.name,
+      version: 1,
+      digest: returnedForkTrial.task_digest,
+      forked_from_digest: DIGEST,
+    });
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === apiUrl(`/tasks/${FORK_FAMILY.org}/${FORK_FAMILY.name}/versions?limit=50&offset=0`)) {
+        return Promise.resolve(json(taskPageWire(1, [fork])));
+      }
+      return Promise.resolve(trialsPage([{ ...returnedForkTrial, task_version: projected }]));
+    }));
+
+    const runs = await fetchTaskRuns(FORK_FAMILY);
+
+    expect(runs.items.map((run) => [run.trialId, run.taskVersion])).toEqual([
+      [returnedForkTrial.trial_id, projected],
+      ["stub-fork-run", label],
+      ["8e2a4cb3-9d5f-4f30-9b4c-5e6d7f8091a2", label],
     ]);
   });
 

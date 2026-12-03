@@ -262,8 +262,9 @@ The count, mean duration and total cost cover the API and bundled corpus rows to
 API rows take their `v<N>` chip from `task_version`. The paged `fetchTaskRuns` overload for sharing
 reads one exact task version.
 Bundled corpus trials join by task ID or digest. The existing `GET /tasks/{org}/{name}/versions` read
-includes readable versions with zero API trials. The task IDs and digests on visible trial rows also
-preserve corpus runs for returned forks. A run the platform failed before grading (`attempt_outcome: failed`)
+includes readable versions with zero API trials. When a visible trial supplies a family version,
+its version labels the matching corpus runs, including returned forks. The versions read supplies
+the fallback label. A run the platform failed before grading (`attempt_outcome: failed`)
 reads **Failed**, not a dash, and its Error cell names the `attempt_failure` code
 with the message in the tooltip; every lane and harness is shown the same way. The
 table scrolls sideways when it is wider than the pane. One observer starts each row's
