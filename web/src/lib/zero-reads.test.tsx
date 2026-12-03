@@ -621,10 +621,17 @@ function RowsProbe({ id = "a", enabled = true }: { id?: string; enabled?: boolea
 /** Render a list read whose replica fails its first attempt and then connects, as one that recovers does. */
 async function renderRecovered(id = "a") {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  /** The replica token, one macrotask late as a slow mint is, so the race is the
+   *  order every run takes: without the client wait below, these tests fail. */
+  async function mint() {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return Response.json({ token: "sync-jwt", expires_at: 9999999999 });
+  }
+  vi.stubGlobal("fetch", vi.fn(mint));
   sync.connection = "connecting";
   const view = render(<ZeroReadProvider><RowsProbe id={id} /></ZeroReadProvider>);
-  await waitFor(() => expect(screen.getByTestId("rows")).toHaveTextContent("pending"));
+  expect(screen.getByTestId("rows")).toHaveTextContent("pending");
+  await waitFor(() => expect(sync.options).toHaveLength(1));
   act(() => connectTo("connecting", "ConnectTimeout"));
   act(() => connectTo("connected"));
   await waitFor(() => expect(sync.listeners).toHaveLength(1));
