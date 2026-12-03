@@ -157,7 +157,15 @@ export function useActivity(days: number) {
     return undefined;
   }, [fromZero, launches, restOldestMs, windowMs, now]);
 
-  const { refetch: refetchRest, isFetching: restIsFetching } = rest;
+  const {
+    refetch: refetchRest,
+    isFetching: restIsFetching,
+    isPlaceholderData: restIsPlaceholderData,
+    isError: restIsError,
+    errorUpdateCount,
+    dataUpdatedAt,
+    errorUpdatedAt,
+  } = rest;
 
   // One-shot expiry timer: re-arms only when a clamped MAX_TIMEOUT_MS step, new bucket, or new fallback oldestLaunchAt remains.
   useEffect(/** Arm one one-shot boundary timer to advance the clock or refetch idle REST fallback. */ () => {
@@ -177,6 +185,18 @@ export function useActivity(days: number) {
     }, Math.min(delay, MAX_TIMEOUT_MS));
     return /** Cancel pending boundary timeout cleanly. */ () => clearTimeout(timer);
   }, [nextExpiry, now, fallback, refetchRest, restIsFetching]);
+
+  // Failure-only backoff: recover when a crossed-boundary fallback refetch fails with retained stale launches.
+  useEffect(/** Retry a failed post-boundary REST fallback read with failure-only exponential backoff. */ () => {
+    if (!fallback || !restIsError || restIsFetching || restIsPlaceholderData) return;
+    if (!Number.isFinite(restOldestMs) || restOldestMs + windowMs + 1 > now) return;
+    if (errorUpdatedAt <= dataUpdatedAt) return;
+    const backoffMs = Math.min(30_000 * 2 ** Math.max(0, errorUpdateCount - 1), MAX_TIMEOUT_MS);
+    const timer = setTimeout(/** Retry failed boundary refetch after backoff wait. */ () => {
+      void refetchRest();
+    }, backoffMs);
+    return /** Cancel pending failure-recovery timer cleanly. */ () => clearTimeout(timer);
+  }, [fallback, restIsError, restIsFetching, restIsPlaceholderData, restOldestMs, windowMs, now, errorUpdatedAt, dataUpdatedAt, errorUpdateCount, refetchRest]);
 
   const replicaData = useMemo(/** Derive `Activity` snapshot cleanly from Zero slices. */ () => (fromZero ? activityFromZero({ inFlight, inFlightDeltas, launches, days, now }) : undefined), [fromZero, inFlight, inFlightDeltas, launches, days, now]);
   const data = replicaData ?? rest.data;

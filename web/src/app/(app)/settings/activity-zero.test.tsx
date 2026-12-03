@@ -541,4 +541,77 @@ describe("Activity over Zero", /** UI integration tests for `<Activity />` with 
     expect(within(plugins).queryByText("run-analysis")).not.toBeInTheDocument();
     expect(within(plugins).getByText("No plugin was launched in this window.")).toBeInTheDocument();
   });
+
+  it("recovers with failure-only backoff when the fallback boundary refetch fails", /** Verify a failed boundary refetch schedules a backoff retry that clears stale launches on recovery. */ async () => {
+    const start = new Date("2026-12-02T12:00:00.000Z").getTime();
+    const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
+    let callCount = 0;
+
+    vi.useFakeTimers();
+    vi.setSystemTime(start);
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    const fetchMock = vi.fn(/** Succeed initially, fail once at the boundary, then recover empty. */ async (input: string) => {
+      if (!input.startsWith(apiUrl("/admin/activity"))) throw new Error(`unexpected ${input}`);
+      callCount += 1;
+      if (callCount === 1) {
+        return Response.json({
+          since: new Date(start - thirtyDaysMs).toISOString(),
+          in_flight: [],
+          plugin_use: [{ plugin: "run-analysis", launches: 1, users: 1 }],
+          plugin_use_by_user: [{ plugin: "run-analysis", user_id: "user_amy", launches: 1 }],
+          oldest_launch_at: new Date(start - thirtyDaysMs + 500).toISOString(),
+        });
+      }
+      if (callCount === 2) {
+        return Response.json({ detail: "temporary upstream error" }, { status: 503 });
+      }
+      if (callCount === 3) {
+        return Response.json({
+          since: new Date(start - thirtyDaysMs + 30_501).toISOString(),
+          in_flight: [],
+          plugin_use: [],
+          plugin_use_by_user: [],
+          oldest_launch_at: null,
+        });
+      }
+      throw new Error(`unexpected extra activity fetch: ${input}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    replica.inFlight = undefined;
+    replica.names = [{ userId: "user_amy", displayName: "Amy", role: "contributor" }];
+
+    open();
+    await act(/** Flush initial REST fetch. */ async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const plugins = screen.getByRole("table", { name: "Plugins" });
+    expect(within(plugins).getByText("run-analysis")).toBeInTheDocument();
+
+    // Boundary refetch runs at +501ms and receives 503, leaving stale rows beside the error.
+    await act(/** Advance past boundary and observe 503 failure. */ async () => {
+      await vi.advanceTimersByTimeAsync(501);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(within(plugins).getByText("run-analysis")).toBeInTheDocument();
+
+    // Failure-only 30s backoff recovers cleanly without a live event and stops arming once null.
+    await act(/** Advance through 30s failure backoff and flush recovery response. */ async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    await act(/** Flush post-response React Query observer updates. */ async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(within(plugins).queryByText("run-analysis")).not.toBeInTheDocument();
+    expect(within(plugins).getByText("No plugin was launched in this window.")).toBeInTheDocument();
+
+    const callsAfterRecovery = setTimeoutSpy.mock.calls.length;
+    await act(/** Confirm no further timers fire after recovery. */ async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(setTimeoutSpy.mock.calls.length).toBe(callsAfterRecovery);
+  });
 });
