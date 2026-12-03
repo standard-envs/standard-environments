@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # One fact about production releases from GitHub Deployments (KTD9), per mode: a release's
 # commit or payload, the newest attempt, the database's schema, or a gateway or Terraform apply.
-# Usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha | gateway-sha | gateway-failed | terraform-sha | state <id>
+# Usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha [<older-commit>] | gateway-sha | gateway-failed | terraform-sha | state <id>
 set -euo pipefail
 
 # Every read goes through the helper, which retries a transient network failure (STA-198).
 retry_network="$(dirname "${BASH_SOURCE[0]}")/../../scripts/retry_network.sh"
-mode="${1:?usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha | gateway-sha | gateway-failed | terraform-sha | state <id>}"
+mode="${1:?usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha [<older-commit>] | gateway-sha | gateway-failed | terraform-sha | state <id>}"
 want="${2:-}"
 repo="${GITHUB_REPOSITORY:?set GITHUB_REPOSITORY (owner/name)}"
 
@@ -125,19 +125,34 @@ if [[ "${mode}" == schema-sha ]]; then
   # A failed or missing run leaves the database head unknown (STA-245).
   runbook=okf/runbooks/approved-database-migrations.md
   newest="$("$retry_network" gh api "repos/${repo}/deployments?environment=production&task=database-migration&per_page=1" \
-    --jq '.[0] // empty | "\(.id):\(.sha)"')"
+    --jq '.[0] // empty | "\(.id):\(.sha)"')" || exit 1
   if [[ -z "${newest}" ]]; then
     echo "last-release: no applied migration on record, so the database head is unknown;" \
       "get a migration run to success first ($runbook)" >&2
     exit 1
   fi
-  state="$(state_of "${newest%%:*}")"
+  state="$(state_of "${newest%%:*}")" || exit 1
+  migration="${newest#*:}"
+  if [[ "${state}" == queued || "${state}" == pending || "${state}" == in_progress ]]; then
+    # Checkout can reset origin/main to the rerun's original SHA. Prove both
+    # ancestry and main membership against the freshly fetched ref.
+    if [[ "${want}" =~ ^[0-9a-f]{40}$ && "${migration}" =~ ^[0-9a-f]{40}$ && "${want}" != "${migration}" ]] &&
+      git fetch --quiet --no-tags --no-recurse-submodules origin refs/heads/main >&2 &&
+      git merge-base --is-ancestor "${want}" "${migration}" &&
+      git merge-base --is-ancestor "${migration}" FETCH_HEAD; then
+      echo "last-release: deferring ${want} to the newer migration ${migration} (${state}) and its Deploy" >&2
+      exit 75
+    fi
+    echo "last-release: the newest migration run (${migration}) is still running (${state});" \
+      "the database head is not yet known ($runbook)" >&2
+    exit 1
+  fi
   if [[ "${state}" != success ]]; then
-    echo "last-release: the newest migration run (${newest#*:}) did not succeed, so the" \
+    echo "last-release: the newest migration run (${migration}) did not succeed, so the" \
       "database head is unknown; get a migration run to success first ($runbook)" >&2
     exit 1
   fi
-  echo "${newest#*:}"
+  echo "${migration}"
   exit 0
 fi
 

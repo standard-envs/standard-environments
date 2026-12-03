@@ -169,23 +169,38 @@ jobs:
 
       - name: Resolve the release (a fresh build, or a rollback's recorded digests)
         if: env.SUPERSEDED != 'true'
+        env:
+          EVENT: ${{ github.event_name }}
+          PAUSED: ${{ vars.DEPLOY_PAUSED }}
         run: |
           set -euo pipefail
-          if [ -n "$BUILT" ]; then
-            printf '%s' "$BUILT" > "$RUNNER_TEMP/payload.json"
-          else
-            infra/main-vm/last-release.sh payload "$COMMIT" > "$RUNNER_TEMP/payload.json"
-          fi
           # The database's head, not the last release's: a migration can land while the
           # release after it fails, or a later merge's before this one's release starts.
-          applied="$(infra/main-vm/last-release.sh schema-sha)"
-          mkdir -p "$RUNNER_TEMP/applied"
-          git archive "$applied" services/api/migrations | tar -x -C "$RUNNER_TEMP/applied"
-          # Beast's git asks `gh`, which prefers GH_TOKEN; this sync uses beast's own login, as Build does.
-          head="$(env -u GH_TOKEN -u GITHUB_TOKEN uv run python -m ge_api.db.schema_revision "$RUNNER_TEMP/applied/services/api/migrations")"
-          jq -n --arg head "$head" '{alembic_head: $head}' > "$RUNNER_TEMP/current.json"
-          uv run --no-project python scripts/deploy_decide.py check-head \
-            --target "$RUNNER_TEMP/payload.json" --current "$RUNNER_TEMP/current.json"
+          older_commit=""
+          if [ "$EVENT" = workflow_run ] && [ "$PAUSED" != true ]; then
+            older_commit="$COMMIT"
+          fi
+          if applied="$(infra/main-vm/last-release.sh schema-sha "$older_commit")"; then
+            if [ -n "$BUILT" ]; then
+              printf '%s' "$BUILT" > "$RUNNER_TEMP/payload.json"
+            else
+              infra/main-vm/last-release.sh payload "$COMMIT" > "$RUNNER_TEMP/payload.json"
+            fi
+            mkdir -p "$RUNNER_TEMP/applied"
+            git archive "$applied" services/api/migrations | tar -x -C "$RUNNER_TEMP/applied"
+            # Beast's git asks `gh`, which prefers GH_TOKEN; this sync uses beast's own login, as Build does.
+            head="$(env -u GH_TOKEN -u GITHUB_TOKEN uv run python -m ge_api.db.schema_revision "$RUNNER_TEMP/applied/services/api/migrations")"
+            jq -n --arg head "$head" '{alembic_head: $head}' > "$RUNNER_TEMP/current.json"
+            uv run --no-project python scripts/deploy_decide.py check-head \
+              --target "$RUNNER_TEMP/payload.json" --current "$RUNNER_TEMP/current.json"
+          else
+            result=$?
+            if [ "$result" -ne 75 ] || [ -z "$older_commit" ]; then
+              exit "$result"
+            fi
+            # The newer successful Migrate completion starts its own Deploy.
+            echo "SUPERSEDED=true" >> "$GITHUB_ENV"
+          fi
 
       - name: Open the Deployment
         if: env.SUPERSEDED != 'true'

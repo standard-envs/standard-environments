@@ -127,9 +127,16 @@ def _github(tmp_path: Path) -> dict[str, str]:
     }
 
 
-def _last(env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
+def _last(
+    env: dict[str, str], *args: str, cwd: Path | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run the release lookup against the test's GitHub and Git boundaries."""
     return subprocess.run(
-        ["bash", str(LAST_RELEASE), *args], env=env, capture_output=True, text=True
+        ["bash", str(LAST_RELEASE), *args],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
     )
 
 
@@ -504,6 +511,84 @@ def test_after_a_failed_migration_run_the_database_head_is_unknown(
     assert done.stdout == ""
     assert "did not succeed" in done.stderr
     assert "approved-database-migrations.md" in done.stderr
+
+
+@pytest.mark.parametrize("state", ["queued", "pending", "in_progress"])
+def test_an_unfinished_migration_reports_its_state_without_a_schema(
+    github: dict[str, str], tmp_path: Path, state: str
+) -> None:
+    """STA-344: an unfinished migration cannot name the applied schema."""
+    _migrations(tmp_path, [(21, NEW, state), (20, OLD, "success")])
+
+    done = _last(github, "schema-sha")
+
+    assert done.returncode == 1
+    assert done.stdout == ""
+    assert f"still running ({state})" in done.stderr
+
+
+def _migration_commit(repo: Path, parent: str, message: str) -> str:
+    """Create a known commit without advancing its parent's ref."""
+    return _git(repo, "commit-tree", f"{parent}^{{tree}}", "-p", parent, "-m", message)
+
+
+@pytest.fixture(scope="module")
+def migration_history(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, str, str, str, str]:
+    """Keep an old checkout and a local origin that has since moved main."""
+    root = tmp_path_factory.mktemp("migration-history")
+    origin = root / "origin"
+    checkout = root / "checkout"
+    _git(root, "init", "-q", "-b", "main", str(origin))
+    _git(origin, "config", "user.name", "Test")
+    _git(origin, "config", "user.email", "t@example.com")
+    _git(origin, "commit", "-q", "--allow-empty", "-m", "older release")
+    older = _git(origin, "rev-parse", "HEAD")
+    # The rerun can know the newer objects while its origin/main ref is old.
+    _git(root, "clone", "-q", "--shared", str(origin), str(checkout))
+    unrelated = _migration_commit(origin, older, "unrelated release")
+    newer = _migration_commit(origin, older, "new migration on main")
+    off_main = _migration_commit(origin, newer, "migration off main")
+    _git(origin, "update-ref", "refs/heads/main", newer)
+    return checkout, older, unrelated, newer, off_main
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected"),
+    [("descendant", 75), ("same", 1), ("unrelated", 1), ("off_main", 1), ("failed", 1)],
+)
+def test_schema_lookup_defers_only_to_an_unfinished_descendant_on_main(
+    github: dict[str, str],
+    tmp_path: Path,
+    migration_history: tuple[Path, str, str, str, str],
+    scenario: str,
+    expected: int,
+) -> None:
+    """Use current main even when a rerun cloned the old release."""
+    original, release, unrelated, migration, off_main = migration_history
+    checkout = tmp_path / "checkout"
+    shutil.copytree(original, checkout)
+    if scenario == "unrelated":
+        release = unrelated
+    if scenario == "same":
+        release = migration
+    if scenario == "off_main":
+        migration = off_main
+    state = "failure" if scenario == "failed" else "in_progress"
+    _migrations(tmp_path, [(21, migration, state)])
+
+    done = _last(github, "schema-sha", release, cwd=checkout)
+
+    assert done.returncode == expected, done.stderr
+    assert done.stdout == ""
+    if expected == 75:
+        assert release in done.stderr
+        assert migration in done.stderr
+    elif state == "failure":
+        assert "did not succeed" in done.stderr
+    else:
+        assert "still running" in done.stderr
 
 
 def test_schema_sha_reads_only_explicit_production_migrations(
