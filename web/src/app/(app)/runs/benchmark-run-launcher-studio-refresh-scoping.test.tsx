@@ -498,4 +498,78 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
       h.cleanup();
     }
   });
+
+  it("checks all prefix-colliding endpoints before refusing an unresolved renamed Studio alias", /** An unverified marker on a different endpoint sharing the same 8-hex prefix must not refuse a model owned by a colliding sibling endpoint. */ async () => {
+    const collidingEndpointId = "1a2b3c4d-0000-4000-8000-000000000002";
+    const nemotronA = "sh-1a2b3c4d-nemotron";
+    const nemotronB = "sh-1a2b3c4d-nemotron-q8";
+    const h = setupStudioHarness({
+      detailMode: "held",
+      pick: "judge",
+      initialJudgeAliases: [PREVIOUS_ALIAS, nemotronA, nemotronB],
+      taskCount: 1,
+    });
+    const nemotronOld = {
+      ...h.oldModel, model_id: "nemotron", display_name: "Nemotron",
+      gateway_alias: nemotronA, harbor_model_name: `openai/${nemotronA}`, judge_certified: true,
+    };
+    const nemotronRenamed = {
+      ...nemotronOld, gateway_alias: nemotronB, harbor_model_name: `openai/${nemotronB}`,
+      judge_certified: true, load_options: { ...nemotronOld.load_options, gguf_variant: "Q8_0" },
+    };
+    const ep2Old = { ...h.oldDisplay, label: "Studio Colliding", models: [nemotronOld] };
+    const ep2Renamed = { ...ep2Old, models: [nemotronRenamed] };
+    h.zero.mockReturnValue([
+      {
+        endpointId: ENDPOINT_ID, userId: "dev-contributor", createdAt: Date.parse(CREATED_AT), revokedAt: null,
+        status: "connected", lastSeenAt: null, label: null, display: h.oldDisplay,
+      },
+      {
+        endpointId: collidingEndpointId, userId: "dev-contributor", createdAt: Date.parse(CREATED_AT), revokedAt: null,
+        status: "connected", lastSeenAt: null, label: null, display: ep2Old,
+      },
+    ]);
+    let ep1Calls = 0;
+    let ep2Calls = 0;
+    const previousFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", /** Fail ep1's standalone save, then return ep1 without nemotronB and ep2 with nemotronB. */ (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith(`/settings/endpoints/${ENDPOINT_ID}`) && init?.method === "GET") {
+        ep1Calls += 1;
+        if (ep1Calls === 1) {
+          return Promise.resolve(Response.json({ detail: "Could not read the Studio endpoint." }, { status: 503 }));
+        }
+        return Promise.resolve(Response.json({
+          ...h.oldDisplay, endpoint_id: ENDPOINT_ID, created_at: CREATED_AT,
+          last_seen_at: null, revoked_at: null, status: "connected",
+        }));
+      }
+      if (url.endsWith(`/settings/endpoints/${collidingEndpointId}`) && init?.method === "GET") {
+        ep2Calls += 1;
+        return Promise.resolve(Response.json({
+          ...ep2Renamed, endpoint_id: collidingEndpointId, created_at: CREATED_AT,
+          last_seen_at: null, revoked_at: null, status: "connected",
+        }));
+      }
+      return previousFetch(input, init);
+    });
+    try {
+      await h.renderLauncher();
+      await h.editStudioSettings();
+      await act(/** Fail a standalone manual save on ep1 so ep1:muse stays in unverifiedStudioModels. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+      });
+      expect(ep1Calls).toBe(1);
+      await act(/** Pick nemotronB (owned by colliding ep2) before Zero updates from nemotronA. */ async () => {
+        fireEvent.change(screen.getByRole("combobox", { name: /^judge model/i }), { target: { value: nemotronB } });
+      });
+      await act(/** Launch must check both prefix-matched endpoints, find nemotronB on ep2, and submit. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Launch run group" }));
+      });
+      expect(ep2Calls).toBe(1);
+      expect(h.submit).toHaveBeenCalledOnce();
+    } finally {
+      h.cleanup();
+    }
+  });
 });

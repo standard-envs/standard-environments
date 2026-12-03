@@ -89,18 +89,19 @@ function endpointPrefix(endpointId: string): string {
   return endpointId.replace(/-/g, "").slice(0, 8).toLowerCase();
 }
 
-/** Return true when *endpoint* already contains every alias in *aliases*. */
-function endpointHasAllAliases(
-  endpoint: ModelEndpoint | undefined,
-  aliases: ReadonlySet<string>,
+/** Check whether any verified endpoint sharing *prefix* contains *alias*. */
+function hasVerifiedAliasForPrefix(
+  verifiedEndpoints: Iterable<ModelEndpoint>,
+  prefix: string,
+  alias: string,
 ): boolean {
-  if (!endpoint) return false;
-  for (const alias of aliases) {
-    if (!endpoint.models.some(/** Match model alias on verified endpoint detail. */ (model) => model.gatewayAlias === alias)) {
-      return false;
+  for (const endpoint of verifiedEndpoints) {
+    if (endpointPrefix(endpoint.id) !== prefix) continue;
+    if (endpoint.models.some(/** Match model alias on verified endpoint detail. */ (model) => model.gatewayAlias === alias)) {
+      return true;
     }
   }
-  return true;
+  return false;
 }
 
 /** Build direct model and unresolved-alias matchers for the captured launch targets and judge. */
@@ -143,7 +144,7 @@ function buildLaunchStudioMatcher(
   /** Return unresolved self-hosted launch aliases whose 8-hex prefix matches *endpointId*. */
   const unresolvedAliasesForEndpoint = (endpointId: string): ReadonlySet<string> | undefined =>
     unresolvedAliasesByPrefix.get(endpointPrefix(endpointId));
-  return { usesLaunchStudioModel, unresolvedAliasesForEndpoint };
+  return { usesLaunchStudioModel, unresolvedAliasesForEndpoint, unresolvedAliasesByPrefix };
 }
 
 /** Save mounted Studio forms, await matching refreshes, and concurrently re-verify unverified models. */
@@ -185,7 +186,7 @@ export async function verifyLaunchStudioRefreshes(options: {
   ]);
   const launchAliases = new Set(launchAliasGroups.flat());
   const currentRestEndpoints = freshRestEndpoints();
-  const { usesLaunchStudioModel, unresolvedAliasesForEndpoint } = buildLaunchStudioMatcher(
+  const { usesLaunchStudioModel, unresolvedAliasesForEndpoint, unresolvedAliasesByPrefix } = buildLaunchStudioMatcher(
     launchAliases,
     currentRestEndpoints ? [endpoints, currentRestEndpoints] : [endpoints],
   );
@@ -240,11 +241,27 @@ export async function verifyLaunchStudioRefreshes(options: {
     list.push(entry);
     pendingByEndpoint.set(entry.endpointId, list);
   }
+  const unresolvedPrefixesToVerify = new Set<string>();
   for (const endpointId of unresolvedEndpointsToVerify) {
-    const unresolvedAliases = unresolvedAliasesForEndpoint(endpointId);
-    if (!unresolvedAliases || endpointHasAllAliases(save.endpoints.get(endpointId), unresolvedAliases)) continue;
+    const prefix = endpointPrefix(endpointId);
+    const unresolvedAliases = unresolvedAliasesByPrefix.get(prefix);
+    if (!unresolvedAliases) continue;
+    const allVerified = [...unresolvedAliases].every(
+      /** Check whether an already-verified endpoint for this prefix contains *alias*. */
+      (alias) => hasVerifiedAliasForPrefix(save.endpoints.values(), prefix, alias),
+    );
+    if (allVerified) continue;
+    unresolvedPrefixesToVerify.add(prefix);
     if (!pendingByEndpoint.has(endpointId)) pendingByEndpoint.set(endpointId, []);
+    // Prefix collisions can span multiple endpoints; inspect every candidate sharing this prefix.
+    for (const candidate of endpoints) {
+      if (endpointPrefix(candidate.id) !== prefix) continue;
+      if (!pendingByEndpoint.has(candidate.id) && !save.endpoints.has(candidate.id)) {
+        pendingByEndpoint.set(candidate.id, []);
+      }
+    }
   }
+  const revokedUnresolvedPrefixes = new Set<string>();
   if (pendingByEndpoint.size > 0) {
     const fetchedEndpoints = await Promise.all(
       [...pendingByEndpoint.entries()].map(
@@ -278,8 +295,21 @@ export async function verifyLaunchStudioRefreshes(options: {
           });
         }
       }
+      if (reconcileSpecs.length === 0 && current.revokedAt) {
+        revokedUnresolvedPrefixes.add(endpointPrefix(endpointId));
+        continue;
+      }
       applyEndpointDetail(current, save, reconcileSpecs);
-      if (unresolvedAliases && !endpointHasAllAliases(current, unresolvedAliases)) {
+    }
+  }
+  for (const prefix of unresolvedPrefixesToVerify) {
+    const unresolvedAliases = unresolvedAliasesByPrefix.get(prefix);
+    if (!unresolvedAliases) continue;
+    for (const alias of unresolvedAliases) {
+      if (!hasVerifiedAliasForPrefix(save.endpoints.values(), prefix, alias)) {
+        if (revokedUnresolvedPrefixes.has(prefix)) {
+          throw new Error("The Studio endpoint was revoked.");
+        }
         throw new Error("The Studio model is no longer available on this endpoint. Review the selection and retry launch.");
       }
     }
