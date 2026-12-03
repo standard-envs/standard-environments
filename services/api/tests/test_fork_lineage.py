@@ -25,11 +25,6 @@ def _compile_sql_with_params(statement: ClauseElement) -> tuple[str, dict[str, A
     return " ".join(str(compiled).split()), dict(compiled.params)
 
 
-def _compile_sql(statement: ClauseElement) -> str:
-    """Render *statement* with PostgreSQL dialect for predicate assertions."""
-    return _compile_sql_with_params(statement)[0]
-
-
 class _FakeScalarsResult:
     """Result wrapper exposing `.all()` over queued ORM rows."""
 
@@ -193,13 +188,15 @@ async def test_unedited_forks_checks_storage_only_for_missing_versions(
     assert cache[miss_true] is True
     assert cache[miss_false] is False
 
-    compiled = _compile_sql(fake.execute_statements[0])
+    compiled, compiled_params = _compile_sql_with_params(fake.execute_statements[0])
     assert "count(tasks_1.task_id)" in compiled
     assert "count(DISTINCT tasks_1.forked_from_digest)" in compiled
     assert "count(tasks_1.source_draft_revision_id)" in compiled
     assert "tasks_1.org = tasks.org" in compiled
     assert "tasks_1.name = tasks.name" in compiled
     assert "tasks_1.version <= tasks.version" in compiled
+    assert "WHERE tasks.task_id = ANY (" in compiled
+    assert [row[0] for row in rows] in compiled_params.values()
 
     uncached_fake = _FakeSession(
         execute_rows=[(miss_true, 3, 2, 2, 0)],
@@ -214,6 +211,11 @@ async def test_unedited_forks_checks_storage_only_for_missing_versions(
     )
     assert uncached == {miss_true}
     assert uncached_fake.get_one_ids == [miss_true]
+    uncached_sql, uncached_params = _compile_sql_with_params(
+        uncached_fake.execute_statements[0]
+    )
+    assert "WHERE tasks.task_id = ANY (" in uncached_sql
+    assert [miss_true] in uncached_params.values()
 
 
 @pytest.mark.anyio
