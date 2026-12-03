@@ -13,6 +13,9 @@ import pytest
 import sqlalchemy as sa
 from custom_benchmarks_unit_support import ADMIN, OWNER, Result
 from selected_reads_support import Reads, asked, bound
+
+# Review finding shown invalid: 19 modules in tests/ import another test module's
+# helpers, so these follow that idiom (CLAUDE.md Code 1).
 from test_campaign_claims import VERSION, join
 from test_campaigns import launch
 
@@ -149,8 +152,8 @@ def group(campaign_row: Campaign) -> RunGroup:
 
 
 async def test_a_carry_keeps_each_tasks_first_score_on_the_campaigns_setup() -> None:
-    """A task takes its earliest score on the campaign's options and judge; a score on
-    other options or by another judge, and a task the campaign lacks, are left."""
+    """A task keeps the earliest score by finish time on the campaign's options and
+    judge; other options or judges, and tasks the campaign lacks, are left."""
     campaign_id, a, b, unlisted = uuid4(), uuid4(), uuid4(), uuid4()
     judged, optioned, first, later, unnamed, outside = (uuid4() for _ in range(6))
     session = Reads(
@@ -172,6 +175,9 @@ async def test_a_carry_keeps_each_tasks_first_score_on_the_campaigns_setup() -> 
 
     tiles = await carry_rows(session, [*covered, (unlisted, outside)], campaign_id)
 
+    ordered = str(session.asked[OUTCOMES][0])
+    by = f"{TrialOutcome.finished_at.expression}, {TrialOutcome.trial_id.expression}"
+    assert f"ORDER BY {by}" in ordered
     assert set(tiles) == {a, b}
     picked = tiles[a]
     assert (picked["trial_id"], picked["reward"]) == (first, 0.5)
