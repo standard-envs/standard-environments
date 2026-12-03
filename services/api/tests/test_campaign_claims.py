@@ -25,6 +25,7 @@ from ge_api.schemas import (
     RunGroupSubsetSelection,
 )
 from ge_api.services import campaigns, score_projection
+from ge_api.services.campaign_cells import PINNED_STATUSES, contributor_ref
 from ge_api.services.campaign_source import CampaignSource
 from ge_core.harbor.harness_releases import UNPINNED_VERSION
 
@@ -628,8 +629,8 @@ async def test_locking_returned_claims_matches_only_their_stamps() -> None:
 async def test_a_claim_credits_the_joiner_by_name_at_the_database_clock(
     name: str | None, label: str
 ) -> None:
-    """Claims carry the joiner's display name, or Contributor when none is set, and the
-    database clock's time as their stamp."""
+    """Claims carry the joiner's id, reference, display name (or Contributor when none
+    is set) and join key, and the database clock's time as their stamp."""
     session = Reads(
         {
             NAME: [name],
@@ -638,22 +639,25 @@ async def test_a_claim_credits_the_joiner_by_name_at_the_database_clock(
             CLAIM: [[(uuid4(), 0, NOW, 0)]],
         }
     )
+    here = join(key="join-7")
 
-    await campaigns._claim(session, join(), OWNER)
+    await campaigns._claim(session, here, OWNER)
 
+    assert bound(session.asked[NAME][0]) == [OWNER.user_id]
     # The insert's own select, since its conflict update binds the clock again.
     params = bound(session.asked[CLAIM][0].select)
-    assert label in params
-    assert NOW in params
+    ref = contributor_ref(here.campaign_id, OWNER.user_id)
+    for value in (label, NOW, OWNER.user_id, ref, "join-7"):
+        assert value in params
 
 
 async def test_a_claim_tops_up_to_its_count_when_an_overlapping_join_took_some() -> (
     None
 ):
-    """A claim that got fewer rows than it asked for asks again for the rest, up to the
-    join's count, and returns every claim in ordinal order."""
-    first = [(uuid4(), 4, NOW, 0), (uuid4(), 1, NOW, 0)]
-    second = [(uuid4(), 0, NOW, 0), (uuid4(), 3, NOW, 0), (uuid4(), 2, NOW, 0)]
+    """A claim that got fewer rows than it asked for asks again for the rest of its
+    range's open tasks, up to the join's count, and returns them in ordinal order."""
+    first = [(uuid4(), 6, NOW, 0), (uuid4(), 3, NOW, 0)]
+    second = [(uuid4(), 2, NOW, 0), (uuid4(), 5, NOW, 0), (uuid4(), 4, NOW, 0)]
     # Review finding shown invalid: the third `True` stays. A loop that drops its count
     # guard reads it and inserts a third time, which the two-name unpacking below
     # refuses; with two answers that loop stops on the empty third read and passes.
@@ -662,13 +666,17 @@ async def test_a_claim_tops_up_to_its_count_when_an_overlapping_join_took_some()
     )
 
     tasks, generations, restored = await campaigns._claim(
-        session, join(max_tasks=5), OWNER
+        session, join(max_tasks=5, from_ordinal=2, to_ordinal=6), OWNER
     )
 
     asked_first, asked_second = session.asked[CLAIM]
     assert 5 in bound(asked_first)
     assert 3 in bound(asked_second)
-    assert [ordinal for _, ordinal in tasks] == [0, 1, 2, 3, 4]
+    # Each insert selects only its range's tasks that no claim holds ("open").
+    for statement in (asked_first, asked_second):
+        params = bound(statement.select)
+        assert 2 in params and 6 in params and "open" in params
+    assert [ordinal for _, ordinal in tasks] == [2, 3, 4, 5, 6]
     assert len(generations) == 5
     assert restored == set()
 
@@ -798,9 +806,12 @@ def start() -> CampaignStartRequest:
     )
 
 
-async def reserve(session: Reads, **options: Any) -> UUID:
-    """Reserve `start()`'s codex campaign on gpt-5.5 at `VERSION`, with *options*."""
-    body = start()
+async def reserve(
+    session: Reads, body: CampaignStartRequest | None = None, **options: Any
+) -> UUID:
+    """Reserve *body*'s, or `start()`'s, codex campaign on gpt-5.5 at `VERSION`, with
+    *options*."""
+    body = body or start()
     return await campaigns._reserve(
         session,
         OWNER,
@@ -827,8 +838,10 @@ async def test_a_start_on_a_live_setup_lands_on_its_holder_before_pricing() -> N
         """Record a price primer run."""
         primed.append(True)
 
+    body = start()
+
     with pytest.raises(campaigns.CampaignDuplicate) as raised:
-        await reserve(session, prime=prime)
+        await reserve(session, body, prime=prime)
 
     assert (raised.value.campaign_id, raised.value.differences) == (
         holder.campaign_id,
@@ -836,6 +849,11 @@ async def test_a_start_on_a_live_setup_lands_on_its_holder_before_pricing() -> N
     )
     assert primed == []
     assert session.added == []
+    # The holder is a pinned campaign on this benchmark with this exact setup.
+    params = bound(session.asked[HOLDER][0])
+    setup = (body.dataset_id, "codex", VERSION, "openai", "gpt-5.5")
+    assert all(value in params for value in setup)
+    assert list(PINNED_STATUSES) in params
 
 
 async def test_a_start_on_a_starting_setup_is_told_to_retry_before_pricing() -> None:
