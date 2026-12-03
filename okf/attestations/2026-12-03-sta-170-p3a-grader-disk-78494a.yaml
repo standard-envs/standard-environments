@@ -1,0 +1,35 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-170-p3a-grader-disk"
+  at: "2026-12-03T00:07:38.112685Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Phase 1 VM Provisioning paragraph's disk sentences against GcpBatchRunner._boot_disk_of, _grader_disk, _advance_to_grader, _submit_grading_only, handle_boot_disk and _positions/_place/_create (all read the live phase's disk), shape.grader_boot_disk_gb and GcpBatchHandle.grader_boot_disk_gb; the four new runner tests failed before the change and pass after. The rest of the note was not re-read."
+  details: "The disk sentence now says the agent phase reads boot_disk_gb and the grader reads grader_boot_disk_gb when set: the agent disk plus twice the agent tree, at most boot_disk_gb_max, sized at advance or at a regrade-only submit; older handles, small trees and unreadable manifests keep the agent disk."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-170-p3a-grader-disk"
+  at: "2026-12-03T00:08:45.772344Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/docs_seed/run-setup.json changed. Searched the note for boot disk, disk_gb and run-setup: line 94 says Run setup's boot disk row is not part of this note's slice, and lines 232 and 300 are unrelated (network_mode, split-target slugs). The change adds one sentence to that boot disk row and touches no seeding, target or authoring mechanics; the rest of the note was not re-read."
+  details: "No change to the note: it leaves the boot disk row out of its slice."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-170-p3a-grader-disk"
+  at: "2026-12-03T00:19:19.476321Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Phase 1 VM Provisioning disk sentences after the review fixes against shape.grader_boot_disk_gb (None at or below the agent disk), GcpBatchRunner._tree_bytes (only FileNotFoundError and ValueError fall back), _grader_disk, launch_need's regrade branch and handle_boot_disk's regrade-only phase; the new runner and shape tests fail on 64ba4251e and pass after. The rest of the note was not re-read."
+  details: "Adds the at-cap case, says other storage faults raise, and says group sizing counts a regrade-only child at its grader disk via launch_need and handle_boot_disk."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-170-p3a-grader-disk"
+  at: "2026-12-03T01:41:39.990275Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Phase 1 VM Provisioning sentence on how the grader's tree size is read against GcpBatchRunner._tree_bytes (asyncio.to_thread(manifest_logical_bytes, raw)) and layer_manifest.manifest_logical_bytes (raw_decode one entry at a time, no entry list); measured on a 29,000,025-byte manifest of 1,000,000 empty directories: decode 3.2-3.6 s and +599-637 MiB peak RSS, sum 0.33-0.35 s and +28 MiB. The rest of the note was not re-read."
+  details: "The tree's sizes are now summed entry by entry without building the entry list, with the measured cost, replacing the sentence that said the manifest is decoded whole off the loop."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-170-p3a-grader-disk"
+  at: "2026-12-03T02:08:15.893181Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Phase 1 VM Provisioning sentence on the grader's tree size against layer_manifest._manifest_items/_items/_file_size (one parser for decode_layer_manifest and manifest_logical_bytes) and GcpBatchRunner._tree_bytes; measured on the 1,000,000-directory, 29,000,025-byte manifest: sum 0.49-0.50 s and +28 MiB peak RSS over 3 runs. The rest of the note was not re-read."
+  details: "The sentence now says the sum reads entries through the decoder's own parser, so both refuse the same malformed manifests, and gives the re-measured 0.5 s."

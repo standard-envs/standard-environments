@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import tracemalloc
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -15,6 +16,7 @@ from ge_core.layer_manifest import (
     decode_layer_manifest,
     encode_layer_manifest,
     layered_source,
+    manifest_logical_bytes,
 )
 
 DIGEST = "sha256:" + "a" * 64
@@ -218,3 +220,75 @@ def test_a_path_below_a_file_is_found_at_any_depth(
             encode_layer_manifest(entries)
     else:
         assert decode_layer_manifest(encode_layer_manifest(entries))
+
+
+def _directories(count: int) -> bytes:
+    """A manifest of *count* empty directories, the shape Codex sized a worker with."""
+    entries = [LayerEntry(path=f"{i:06d}", directory=True) for i in range(count)]
+    return encode_layer_manifest(entries)
+
+
+def test_a_manifests_logical_bytes_count_its_files_and_no_directory() -> None:
+    """Every file's size counts, linked or not, and a directory counts nothing."""
+    entries = [
+        LayerEntry(path="m", directory=True),
+        LayerEntry(path="m/a", digest=DIGEST, size=5, mode=0o644),
+        _file("m/bin/k"),
+        _file("m/.bin/k", link="../bin/k"),
+        LayerEntry(path="m/empty", digest=DIGEST, size=0, mode=0o644),
+    ]
+
+    assert manifest_logical_bytes(encode_layer_manifest(entries)) == 11
+
+
+def test_summing_a_manifest_never_builds_its_entry_list() -> None:
+    """Decoding 1,000,000 directories whole cost the shared worker 616 MiB, so the sum
+    holds no more than about the manifest's own bytes, however many entries it has."""
+    data = _directories(50_000)
+    tracemalloc.start()
+    try:
+        assert manifest_logical_bytes(data) == 0
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert peak < 2 * len(data)
+
+
+_SIZED = '{"entries":[{"digest":"%s","mode":"0644","path":"a","size":%s}],"version":3}'
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"not a layer manifest",
+        b"\xff",
+        b'{"entries":[{"dir":true,"path":"a"}',
+        b'{"entries":[{"dir":true,"path":"a"}{"dir":true,"path":"b"}],"version":3}',
+        b'{"entries":[{"dir":true,"path":"a"},],"version":3}',
+        b'{"entries":[1],"version":3}',
+        b'{"entries":[],"version":9}',
+        (_SIZED % (DIGEST, "-1")).encode(),
+        (_SIZED % (DIGEST, '"5"')).encode(),
+        (_SIZED % (DIGEST, "true")).encode(),
+    ],
+    ids=[
+        "text",
+        "not-utf8",
+        "cut-off",
+        "no-comma",
+        "trailing-comma",
+        "bare-value",
+        "unknown-version",
+        "negative-size",
+        "text-size",
+        "boolean-size",
+    ],
+)
+def test_the_sum_refuses_every_manifest_the_decoder_refuses(data: bytes) -> None:
+    """Both read through one parser, so a manifest the decoder refuses yields no size
+    either, and its grader keeps the job's disk as an unreadable tree's does."""
+    with pytest.raises(LayerManifestError):
+        decode_layer_manifest(data)
+    with pytest.raises(LayerManifestError):
+        manifest_logical_bytes(data)

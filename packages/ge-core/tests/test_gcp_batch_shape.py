@@ -13,6 +13,7 @@ from ge_core.gcp_batch.shape import (
     GIB,
     boot_disk_gb,
     declared_task,
+    grader_boot_disk_gb,
     run_seconds,
     sized_like,
 )
@@ -145,6 +146,20 @@ def test_a_disk_over_the_estate_cap_is_refused():
     """300 GiB of images needs a disk past the 500 GB estate cap and is refused."""
     with pytest.raises(ValueError, match="estate cap"):
         boot_disk_gb(declared_task(PAYMENTS), 300 * GIB, default=50, cap=500)
+
+
+def test_a_grader_disk_is_never_below_its_agent_disk():
+    """An agent disk saved above a since-lowered cap keeps its grader on that disk,
+    while one below the cap grows by twice the tree."""
+    assert grader_boot_disk_gb(600, 10 * GIB, cap=500) is None
+    assert grader_boot_disk_gb(50, 10 * GIB, cap=500) == 70
+
+
+def test_a_fractional_tree_rounds_the_grader_disk_up():
+    """Two copies of an 800 MiB tree take 1.5625 GiB, so the grader gets 2 GB more,
+    not the 1 GB a rounded-down sum leaves; an empty tree adds nothing."""
+    assert grader_boot_disk_gb(50, 800 * 1024**2, cap=500) == 52
+    assert grader_boot_disk_gb(50, 0, cap=500) is None
 
 
 async def _launched(tmp_path, monkeypatch, toml: bytes, **kwargs):
@@ -773,16 +788,19 @@ async def test_a_regrade_child_launches_no_agent_so_keeps_no_own_type(
 
     from ge_core.gcp_batch.manifest import TASK_PATH_SCHEME
     from ge_core.gcp_batch.testing import Harness
+    from ge_core.layer_manifest import encode_layer_manifest
 
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.read_bundle_files", _reading(REMOTION)
     )
     h = Harness(tmp_path)
     spec = h.spec(gpus={"agent": {"count": 1, "types": ["T4"]}})
+    # The source job's tree, which every regrade reads, so its disk counts too.
+    source = (await h.tree_cas.put_bytes(encode_layer_manifest([]))).digest
     regrade = {
         "action": "regrade",
         "type": "cas",
-        "path": f"{TASK_PATH_SCHEME}{'b' * 64}:{uuid4()}",
+        "path": f"{TASK_PATH_SCHEME}{source}:{uuid4()}",
     }
     config = {"tasks": spec.harbor_job_config["tasks"], "source_jobs": [regrade]}
     need = await h.runner.launch_need(
