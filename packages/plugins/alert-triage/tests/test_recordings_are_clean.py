@@ -3,6 +3,7 @@
 import base64
 import json
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from alert_triage.redact import redact, redact_json
@@ -37,7 +38,22 @@ def test_the_guard_catches_a_secret_by_key_name_and_by_shape():
     assert not leaks({"token": "[redacted]", "note": "fine"})
 
 
-@pytest.mark.parametrize("path", sorted(CASES.rglob("*.json")), ids=lambda p: str(p.relative_to(CASES)))
+def _recordings(path: Path) -> list[object]:
+    """A recording file's documents: its one JSON value, or each line of a JSON Lines request log."""
+    text = path.read_text()
+    return [json.loads(line) for line in text.splitlines() if line] if path.suffix == ".jsonl" else [json.loads(text)]
+
+
+def test_the_guard_reads_every_line_of_a_json_lines_log(tmp_path):
+    """A credential on any line of a request log is caught, not only a whole-file JSON value."""
+    log = tmp_path / "calls.jsonl"
+    log.write_text('{"note": "fine"}\n{"password": "hunter2"}\n')
+    assert [leaks(doc) for doc in _recordings(log)] == [False, True]
+
+
+@pytest.mark.parametrize(
+    "path", sorted([*CASES.rglob("*.json"), *CASES.rglob("*.jsonl")]), ids=lambda p: str(p.relative_to(CASES))
+)
 def test_a_recording_holds_no_credential(path):
     """A recording holds no credential."""
-    assert not leaks(json.loads(path.read_text())), "clean it with scripts/redact_recording.py"
+    assert not any(leaks(doc) for doc in _recordings(path)), "clean it with scripts/redact_recording.py"

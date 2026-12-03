@@ -69,6 +69,13 @@ def test_json_values_keep_their_structure():
     }
 
 
+def test_a_list_already_masked_under_a_sensitive_key_keeps_its_shape():
+    """A list whose items are all masked stays a list, as a masked string stays itself; a raw list goes whole."""
+    masked = {"refresh_token": ["[redacted:keyed]", "[redacted]"]}
+    assert redact_json(masked) == masked
+    assert redact_json({"refresh_token": ["0a1b2c3d", "[redacted]"]}) == {"refresh_token": "[redacted:keyed]"}
+
+
 def test_a_value_is_masked_by_its_key_name_when_its_shape_is_unknown():
     """A value is masked by its key name when its shape is unknown."""
     assert redact("password=hunter2hunter next") == "password=[redacted:keyed] next"
