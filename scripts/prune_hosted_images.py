@@ -262,7 +262,7 @@ def _strings(node: Any) -> Iterator[str]:
 def bundle_holds(paths: Sequence[Path], registry: str) -> dict[str, set[str]]:
     """Read the image digests each eval bundle pins, by package (STA-327)."""
     image = re.compile(
-        rf"{re.escape(registry)}/(?P<name>[^/:@]+)(?::[^@]+)?@(?P<digest>.+)"
+        rf"{re.escape(registry)}/(?P<name>[^:@]+)(?::[^@]+)?@(?P<digest>.+)"
     )
     holds: dict[str, set[str]] = {}
     for path in paths:

@@ -925,6 +925,24 @@ def test_a_bundle_holds_every_digest_it_names_for_each_package(tmp_path: Path) -
     }
 
 
+def test_a_bundle_pin_to_a_nested_image_name_is_held_under_that_name(
+    tmp_path: Path,
+) -> None:
+    """A registry image path may nest, as a payload's prefix match allows; one such
+    pin must not stop the pass."""
+    module = _load()
+    bundle = tmp_path / "bundle.toml"
+    bundle.write_text(
+        f'[images]\nnested = "r/ge/team/web:sha-x@sha256:{"4" * 64}"\n'
+        f'flat = "r/ge/web@sha256:{"5" * 64}"\n'
+    )
+
+    assert module.bundle_holds([bundle], "r/ge") == {
+        "team/web": {"sha256:" + "4" * 64},
+        "web": {"sha256:" + "5" * 64},
+    }
+
+
 def test_every_committed_eval_bundle_names_images_under_the_pruned_registry() -> None:
     """A ref outside `DEFAULT_REGISTRY` is not read as a pin, so the prune would
     delete its image."""
