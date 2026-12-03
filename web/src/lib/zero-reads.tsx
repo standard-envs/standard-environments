@@ -798,11 +798,12 @@ const pickCanonicalMemberPage = (page: ZeroCanonicalMemberPage): ZeroCanonicalMe
 /** One canonical benchmark member page from the replica, with REST left to answer when it cannot. */
 export function useZeroCanonicalMemberPage(query: ZeroCanonicalMemberQuery | undefined, enabled: boolean): ZeroCanonicalMemberPage | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const key = query === undefined ? undefined : JSON.stringify(query);
-  const { answer } = useZeroRowsAnswer(key, openCanonicalMemberPage, pickCanonicalMemberPage, enabled, {
+  const deadlineKey = useDeadlineKey(key);
+  const { answer } = useZeroRowsAnswer(key, deadlineKey, openCanonicalMemberPage, pickCanonicalMemberPage, enabled, {
     emptyIsAnswer: true, fallbackOnDisconnect: true, read: "canonicalBenchmarks.tasks",
   });
   const result = Array.isArray(answer) ? answer[0] ?? ZERO_PENDING : answer;
-  return useZeroPendingDeadline(result, useDeadlineKey(key), false, "canonicalBenchmarks.tasks");
+  return useZeroPendingDeadline(result, deadlineKey, false, "canonicalBenchmarks.tasks");
 }
 /** Open the shared published benchmark list in the replica. */
 const openCommunityBenchmarks = (zero: Zero<Schema>) => zero.materialize(queries.customBenchmarks.community({}), { ttl: 60 }) as FileView;
