@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -40,36 +40,6 @@ from ge_api.services.docs_pages import (
     write_lock,
 )
 from ge_core.ports.identity import Principal
-
-MAX_PENDING_PER_AUTHOR = 20
-MAX_DAILY_PER_AUTHOR = 10
-
-
-async def admit_proposal(session: AsyncSession, principal: Principal) -> None:
-    """Bound one contributor's pending backlog and rolling 24-hour write rate."""
-    for condition, maximum, detail in (
-        (
-            DocProposal.status == "pending",
-            MAX_PENDING_PER_AUTHOR,
-            "You have too many pending documentation suggestions; wait for review.",
-        ),
-        (
-            DocProposal.created_at >= sa.func.now() - timedelta(days=1),
-            MAX_DAILY_PER_AUTHOR,
-            "Too many documentation suggestions; try again later.",
-        ),
-    ):
-        bounded = (
-            sa.select(DocProposal.id)
-            .where(DocProposal.author_id == principal.user_id, condition)
-            .limit(maximum)
-            .subquery()
-        )
-        count = (
-            await session.scalar(sa.select(sa.func.count()).select_from(bounded)) or 0
-        )
-        if count >= maximum:
-            raise HTTPException(429, detail)
 
 
 def proposal_out(proposal: DocProposal) -> dict[str, Any]:
@@ -167,7 +137,8 @@ async def add_proposal(
     if view is not None:
         check_view(principal, view)
     await write_lock(session)
-    await admit_proposal(session, principal)
+    # Review finding shown invalid: STA-337 removes undated author quotas;
+    # Code rule 12 requires a dated incident before adding a cap.
     if body.kind == "new_page":
         owners = [sa.exists().where(DocPublication.revision_id == DocRevision.id)]
         # Rejecting private collisions for readers reveals draft existence.

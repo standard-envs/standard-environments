@@ -304,18 +304,7 @@ async def list_proposals(
     return await proposals.proposals(session, principal, page_id, status, limit, offset)
 
 
-@router.post(
-    "/proposals",
-    responses={
-        429: {
-            "description": (
-                f"At most {proposals.MAX_PENDING_PER_AUTHOR} pending proposals and "
-                f"{proposals.MAX_DAILY_PER_AUTHOR} submissions per rolling 24 hours "
-                "are allowed per author."
-            )
-        }
-    },
-)
+@router.post("/proposals")
 async def add_proposal(
     body: content.ProposalIn,
     principal: CurrentUser,

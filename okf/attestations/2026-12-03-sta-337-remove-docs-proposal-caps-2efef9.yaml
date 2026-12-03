@@ -1,0 +1,56 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-337-remove-docs-proposal-caps"
+  at: "2026-12-03T16:15:58.785443Z"
+  kind: reread
+  status: pass
+  method: "Read the proposal admission and decisions section against docs_proposals.py and routers/docs.py; verified the two regression cases and the OpenAPI export. Other sections were not re-read."
+  details: "Removed the undated per-author proposal admission limits; the documentation write lock and remaining validation stay in place."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-337-remove-docs-proposal-caps"
+  at: "2026-12-03T16:16:21.527359Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for docs proposals, documentation proposals, suggestions, rolling 24 hours, pending limits and author caps; no hit describes these proposal limits. The notes were not otherwise re-read."
+  details: "Named through the shared OpenAPI document or in-app docs note; only the docs proposal 429 was removed."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-337-remove-docs-proposal-caps"
+  at: "2026-12-03T16:16:21.527359Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for docs proposals, documentation proposals, suggestions, rolling 24 hours, pending limits and author caps; no hit describes these proposal limits. The notes were not otherwise re-read."
+  details: "Named through the shared OpenAPI document or in-app docs note; only the docs proposal 429 was removed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-337-remove-docs-proposal-caps"
+  at: "2026-12-03T16:16:21.527359Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for docs proposals, documentation proposals, suggestions, rolling 24 hours, pending limits and author caps; no hit describes these proposal limits. The notes were not otherwise re-read."
+  details: "Named through the shared OpenAPI document or in-app docs note; only the docs proposal 429 was removed."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-337-remove-docs-proposal-caps"
+  at: "2026-12-03T16:16:21.527359Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for docs proposals, documentation proposals, suggestions, rolling 24 hours, pending limits and author caps; no hit describes these proposal limits. The notes were not otherwise re-read."
+  details: "Named through the shared OpenAPI document or in-app docs note; only the docs proposal 429 was removed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-337-remove-docs-proposal-caps"
+  at: "2026-12-03T16:16:21.527359Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for docs proposals, documentation proposals, suggestions, rolling 24 hours, pending limits and author caps; no hit describes these proposal limits. The notes were not otherwise re-read."
+  details: "Named through the shared OpenAPI document or in-app docs note; only the docs proposal 429 was removed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-337-remove-docs-proposal-caps"
+  at: "2026-12-03T16:16:21.527359Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for docs proposals, documentation proposals, suggestions, rolling 24 hours, pending limits and author caps; no hit describes these proposal limits. The notes were not otherwise re-read."
+  details: "Named through the shared OpenAPI document or in-app docs note; only the docs proposal 429 was removed."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-337-remove-docs-proposal-caps"
+  at: "2026-12-03T16:16:21.527359Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for docs proposals, documentation proposals, suggestions, rolling 24 hours, pending limits and author caps; no hit describes these proposal limits. The notes were not otherwise re-read."
+  details: "Named through the shared OpenAPI document or in-app docs note; only the docs proposal 429 was removed."
