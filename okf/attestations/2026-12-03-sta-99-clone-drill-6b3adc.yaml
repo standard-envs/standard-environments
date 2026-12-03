@@ -1,0 +1,42 @@
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-99-clone-drill"
+  at: "2026-12-03T21:32:06.870828Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane.md changed. Searched both notes for restore, backup, PITR, recovery and drill: no passage covers Cloud SQL backups or restores (compute-usage-metering's hits are its UI drill-down and the event consumer's startup recovery). Not re-read otherwise."
+  details: "gcp-control-plane.md's development-database paragraph now records the 2026-12-03 restore drill instead of calling it pending; nothing these notes state changed."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-99-clone-drill"
+  at: "2026-12-03T21:32:06.870828Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane.md changed. Searched both notes for restore, backup, PITR, recovery and drill: no passage covers Cloud SQL backups or restores (compute-usage-metering's hits are its UI drill-down and the event consumer's startup recovery). Not re-read otherwise."
+  details: "gcp-control-plane.md's development-database paragraph now records the 2026-12-03 restore drill instead of calling it pending; nothing these notes state changed."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-99-clone-drill"
+  at: "2026-12-03T21:32:08.427296Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages (gcp-control-plane development-database paragraph; platform-gateway-cloud-run teardown line, evidence table rows for both databases and encryption, recovery rehearsal requirements; platform-gateway GW-05 gate) against the 2026-12-03 clone drill's command output, infra/control-plane/modules/cloud-sql/main.tf, infra/litellm/gcp/main.tf, infra/litellm/pyproject.toml and LiteLLM 1.109.0's encrypt_decrypt_utils. Other sections were not re-read."
+  details: "Records the first point-in-time clone drill of ge-dev-pg and ge-litellm-poc-pg: restore times, data-loss measures, gateway key decryption counts, cleanup, and which recovery rehearsal items remain open."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/sta-99-clone-drill"
+  at: "2026-12-03T21:32:08.427296Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages (gcp-control-plane development-database paragraph; platform-gateway-cloud-run teardown line, evidence table rows for both databases and encryption, recovery rehearsal requirements; platform-gateway GW-05 gate) against the 2026-12-03 clone drill's command output, infra/control-plane/modules/cloud-sql/main.tf, infra/litellm/gcp/main.tf, infra/litellm/pyproject.toml and LiteLLM 1.109.0's encrypt_decrypt_utils. Other sections were not re-read."
+  details: "Records the first point-in-time clone drill of ge-dev-pg and ge-litellm-poc-pg: restore times, data-loss measures, gateway key decryption counts, cleanup, and which recovery rehearsal items remain open."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-99-clone-drill"
+  at: "2026-12-03T21:32:08.427296Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages (gcp-control-plane development-database paragraph; platform-gateway-cloud-run teardown line, evidence table rows for both databases and encryption, recovery rehearsal requirements; platform-gateway GW-05 gate) against the 2026-12-03 clone drill's command output, infra/control-plane/modules/cloud-sql/main.tf, infra/litellm/gcp/main.tf, infra/litellm/pyproject.toml and LiteLLM 1.109.0's encrypt_decrypt_utils. Other sections were not re-read."
+  details: "Records the first point-in-time clone drill of ge-dev-pg and ge-litellm-poc-pg: restore times, data-loss measures, gateway key decryption counts, cleanup, and which recovery rehearsal items remain open."
+- note: "okf/runbooks/cloud-sql-clone-drill.md"
+  by: "claude/sta-99-clone-drill"
+  at: "2026-12-03T21:32:08.427296Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages (gcp-control-plane development-database paragraph; platform-gateway-cloud-run teardown line, evidence table rows for both databases and encryption, recovery rehearsal requirements; platform-gateway GW-05 gate) against the 2026-12-03 clone drill's command output, infra/control-plane/modules/cloud-sql/main.tf, infra/litellm/gcp/main.tf, infra/litellm/pyproject.toml and LiteLLM 1.109.0's encrypt_decrypt_utils. Other sections were not re-read."
+  details: "Records the first point-in-time clone drill of ge-dev-pg and ge-litellm-poc-pg: restore times, data-loss measures, gateway key decryption counts, cleanup, and which recovery rehearsal items remain open."

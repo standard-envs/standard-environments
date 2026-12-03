@@ -138,8 +138,10 @@ when 10 or more client sessions wait on locks for 10 minutes
 Development is zonal with daily backups and seven-day PITR (plus the
 [nightly dumps](../runbooks/nightly-database-dumps.md), kept on the operator's Mac as the read-only
 `ge-dev-db-dump` account, which outlive the instance and the project); the reviewed plan
-was applied on 2026-09-05 with no drift in the follow-up plan. The first Cloud SQL restore drill remains
-pending. Production is a new regional instance with its own recovery
+was applied on 2026-09-05 with no drift in the follow-up plan. The first Cloud SQL restore drill ran on
+2026-12-03. A point-in-time clone restored the instance to a chosen minute in 16 min 24 s. The copy was at
+main's Alembic head and held no row newer than that minute ([clone drill](../runbooks/cloud-sql-clone-drill.md)).
+Production is a new regional instance with its own recovery
 objectives, identity, state root, and migration rehearsal.
 
 ## Access boundary
