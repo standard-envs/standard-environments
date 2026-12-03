@@ -1679,10 +1679,12 @@ def _touched_surfaces(
             # `lint` covers them; a test naming one still runs.
             python_roots.extend(_suites_naming(path))
         elif "/tests/" in path and path.startswith(PYTHON_TEST_ROOTS):
+            # A test names its fixtures; the folder is a root only where the gate runs
+            # it, since a generated eval task's own `tests/` is no CI partition.
+            python_roots.extend(_suites_naming(path))
             if in_registered_test_root(path):
                 python_roots.extend(tests_reaching(path))
             elif not admitted(path) and not deleted_unread(path):
-                # A fixture in a folder CI has no partition for: fail closed on it.
                 unknown.append(path)
         elif python_surface(path):
             # A file deleted or edited here may be read by a test in another package.

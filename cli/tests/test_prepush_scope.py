@@ -2182,6 +2182,16 @@ def test_a_plugin_prompt_selects_its_suite() -> None:
     assert "packages/plugins/alert-triage/tests" in roots
 
 
+def test_a_fixture_in_a_folder_ci_does_not_run_selects_the_tests_that_name_it() -> None:
+    """A folder no partition holds is no root, but the test that names the fixture
+    still runs, so a change is never silently unselected."""
+    parts = ("cli", "example", "gateway-smoke-hello", "tests", "test.sh")
+    roots, _, unknown = gate.touched_surfaces(["/".join(parts)])
+
+    assert "cli/tests/test_gateway_smoke.py" in roots
+    assert unknown == []
+
+
 def test_an_unowned_fixture_in_an_unregistered_folder_fails_closed() -> None:
     """A fixture under a folder named `tests` that no registered root holds has no
     suite, so the gate refuses it instead of passing with nothing selected."""
