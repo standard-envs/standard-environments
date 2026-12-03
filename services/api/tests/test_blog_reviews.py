@@ -192,18 +192,30 @@ async def test_export_applies_every_requested_scope():
     assert {path, round_id, reviewer_id} <= set(compiled.params.values())
 
 
-def test_csv_export_neutralizes_formula_cells():
-    """Spreadsheet formulas are exported as literal text, not formulas."""
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("=2+3", "'=2+3"),
+        ("+2+3", "'+2+3"),
+        ("-2+3", "'-2+3"),
+        ("@2+3", "'@2+3"),
+        ("\t2+3", "'\t2+3"),
+        ("\r2+3", "'\r2+3"),
+        ("\n2+3", "'\n2+3"),
+    ],
+)
+def test_csv_export_neutralizes_formula_cells(body, expected):
+    """Each spreadsheet formula prefix is exported as literal text."""
     import csv
     import io
 
     from ge_api.services import blog_reviews
 
     result = "".join(
-        blog_reviews.csv_lines([{"body": "=1+1", "reviewer_name": "Reader"}])
+        blog_reviews.csv_lines([{"body": body, "reviewer_name": "Reader"}])
     )
     [row] = list(csv.DictReader(io.StringIO(result)))
-    assert row["body"] == "'=1+1"
+    assert row["body"] == expected
     assert row["reviewer_name"] == "Reader"
 
 

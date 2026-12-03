@@ -13,6 +13,16 @@ def test_draft_path_cannot_receive_public_comments():
     assert caught.value.status_code == 400
 
 
+def test_published_post_path_length_boundary():
+    """A 512-character post path is accepted, while 513 characters are refused."""
+    allowed = "/blog/" + "a" * 505 + "/"
+    rejected = "/blog/" + "a" * 506 + "/"
+    assert blog_comments.post_path(allowed) == allowed
+    with pytest.raises(HTTPException) as caught:
+        blog_comments.post_path(rejected)
+    assert caught.value.status_code == 400
+
+
 @pytest.mark.parametrize(
     "path",
     [
