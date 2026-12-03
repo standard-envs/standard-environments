@@ -290,3 +290,40 @@ async def test_the_readable_check_cancels_reads_in_flight_when_one_is_refused(
 
     assert started
     assert sorted(cancelled) == sorted(started)
+
+
+def _a_token() -> str:
+    """A string shaped like one of this deployment's platform keys."""
+    from ge_core.config import get_settings
+
+    return f"{get_settings().identity.api_key_prefix}a1b2c3d4e5f6.{'x' * 24}"
+
+
+def test_an_error_that_looks_like_a_credential_is_recognized() -> None:
+    """A plain failure is not a credential; a failure carrying a platform-key shape is,
+    so the same scan that guards uploads guards what a reader sees."""
+    from ge_api.services import plugin_results
+
+    assert plugin_results._looks_like_a_credential("the CLI exited 1") is False
+    assert plugin_results._looks_like_a_credential(f"boom {_a_token()}") is True
+
+
+def test_a_credential_in_an_error_is_replaced_before_it_is_shown() -> None:
+    """The upload check's refusal is reused here: an error naming a key is replaced by
+    a generic line, and every other error is shown as it came."""
+    from ge_api.services import plugin_results
+
+    assert plugin_results._public_error("the CLI exited 1") == "the CLI exited 1"
+    assert plugin_results._public_error(f"boom {_a_token()}") == (
+        "the plugin run failed; its error looked like a credential"
+    )
+
+
+def test_a_failed_outcome_shows_only_the_public_error() -> None:
+    """A failed run keeps its status and the redacted error, so filing shows no key."""
+    from ge_api.services import plugin_results
+
+    failed = plugin_results._failed(f"boom {_a_token()}")
+    assert failed.status is plugin_results.AnalysisStatus.FAILED
+    assert failed.error == "the plugin run failed; its error looked like a credential"
+    assert plugin_results._failed("the CLI exited 1").error == "the CLI exited 1"
