@@ -350,13 +350,14 @@ async def test_a_creators_own_run_rewrites_their_pool_with_no_board_marked(monke
     yet their pool counts it: each dataset holding the family rewrites its creators."""
     dataset = uuid4()
     pool = ("dataset", dataset, "u1")
-    holdings, locked = _held(monkeypatch, {pool}, {dataset: {FAMILY}})
+    holdings, locked = _held(monkeypatch, set(), {dataset: {FAMILY}})
     stored = AsyncMock()
     monkeypatch.setattr(leaderboard_totals, "store_owner_totals", stored)
     monkeypatch.setattr(
         leaderboard_totals, "returned_parents", AsyncMock(return_value={})
     )
-    session = SimpleNamespace(execute=AsyncMock(side_effect=[[(dataset, "u1")], []]))
+    rows = [[(dataset, "u1")], [], [(dataset, "u1", *FAMILY)], None]
+    session = SimpleNamespace(execute=AsyncMock(side_effect=rows))
 
     await leaderboard_totals.store_task_totals(session, {}, {FAMILY})
 
@@ -365,28 +366,35 @@ async def test_a_creators_own_run_rewrites_their_pool_with_no_board_marked(monke
     assert [call.args[1:] for call in stored.await_args_list] == [(pool, {FAMILY})]
 
 
-async def test_a_creator_pool_rewrites_only_its_datasets_families(monkeypatch):
-    """With two owners in one call, a dataset creator's pool rewrites only the families
-    its dataset holds, and the fork pairs are read once for both."""
+async def test_a_score_stores_the_community_once_and_only_its_private_creators(
+    monkeypatch,
+):
+    """A score rewrites each owner's own pool once and, of a dataset's creators, only
+    one with a private trial in the dataset's asked families; the rest store nothing."""
     dataset = uuid4()
-    marked, pool = ("dataset", dataset), ("dataset", dataset, "u1")
-    _held(monkeypatch, {STORED, (*marked, ""), pool}, {dataset: {SIBLING}})
+    marked = ("dataset", dataset)
+    mine = ("dataset", dataset, "u1")
+    _held(monkeypatch, {STORED, (*marked, "")}, {dataset: {SIBLING}})
     parents = AsyncMock(return_value={})
     monkeypatch.setattr(leaderboard_totals, "returned_parents", parents)
     stored = AsyncMock()
     monkeypatch.setattr(leaderboard_totals, "store_owner_totals", stored)
-    session = SimpleNamespace(execute=AsyncMock(side_effect=[[(dataset, "u1")], []]))
+    private = [(dataset, "u1", *FAMILY), (dataset, "u1", *SIBLING)]
+    rows = [[(dataset, "u1"), (dataset, "u2")], [], private, None]
+    session = SimpleNamespace(execute=AsyncMock(side_effect=rows))
 
     await leaderboard_totals.store_task_totals(
         session, {OWNER: {FAMILY}, marked: {SIBLING}}
     )
 
     parents.assert_awaited_once()
-    assert {call.args[1]: call.args[2] for call in stored.await_args_list} == {
-        STORED: {FAMILY},
-        (*marked, ""): {SIBLING},
-        pool: {SIBLING},
-    }
+    assert [call.args[1:] for call in stored.await_args_list] == [
+        (STORED, {FAMILY}),
+        ((*marked, ""), {SIBLING}),
+        (mine, {SIBLING}),
+    ]
+    dropped = session.execute.await_args_list[-1].args[0]
+    assert isinstance(dropped, sa.Delete)
 
 
 def _numbering(scope) -> str:

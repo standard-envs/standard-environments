@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB, aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
-from ge_api.db.base import text_array
+from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
     CLI_TASK_RUN,
     Analysis,
@@ -341,6 +341,51 @@ def creator_scope(dataset_id: UUID, creator_id: str) -> RoundScope:
         )
 
     return replace(community, restrict_rounds=rounds)
+
+
+def creator_private_families(
+    creators: Collection[tuple[UUID, str]], families: Collection[tuple[str, str]] | None
+) -> sa.Select[tuple[UUID, str, str, str]]:
+    """Each (dataset, creator) of *creators* with the slot families, of *families* or
+    all, holding an eligible member trial of their own run that is not public."""
+    # Only these trials put a creator pool (`creator_scope`) apart from the community's;
+    # the totals store a creator's rows for these families alone (STA-254).
+    ran = run_family("ran_task")
+    pinned = sa.orm.aliased(Task, name="pinned_task")
+    launched = group_job_membership(
+        group_ids=sa.select(RunGroup.group_id).where(
+            in_arrays(
+                (RunGroup.dataset_id, RunGroup.submitted_by),
+                uuid_array(dataset_id for dataset_id, _ in sorted(creators)),
+                text_array(creator for _, creator in sorted(creators)),
+            )
+        )
+    )
+    trials = (
+        sa.select(RunGroup.dataset_id, RunGroup.submitted_by, pinned.org, pinned.name)
+        .select_from(TrialOutcome)
+        .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
+        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+        .join(launched, launched.c.job_id == TrialOutcome.root_agent_job_id)
+        .join(RunGroup, RunGroup.group_id == launched.c.group_id)
+    )
+    statement = _member_trials(
+        trials, ran, pinned, CanonicalDatasetTask.dataset_id == RunGroup.dataset_id
+    ).where(
+        TrialOutcome.eligible,
+        JobSubmission.purged_at.is_(None),
+        JobSubmission.kind == HARBOR_RUN_KIND,
+        ~public_task_trial_clause(),
+    )
+    if families is not None:
+        statement = statement.where(
+            in_arrays(
+                (pinned.org, pinned.name),
+                text_array(org for org, _ in sorted(families)),
+                text_array(name for _, name in sorted(families)),
+            )
+        )
+    return statement.distinct()
 
 
 def _branched(base: str, suffix: str) -> str:

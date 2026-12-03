@@ -936,14 +936,22 @@ its families, and the families it scores; a plan that marks nothing, such as a l
 scores none, since it changed no evidence and the drain locked none of its holders. It reads
 `analyze_stats.returned_parents` once over all of them, so an owner's filled families are its
 own plus the parent of each returned fork of them. Each custom group or setup creator on a
-dataset among the owners or holding one of
-those families gets its own pool rewritten too (`with_creators`), over only the families its
-dataset holds: a creator's own run marks no board where no group of theirs compares the
-family, yet their pool counts it. The drain has locked every dataset holding the family. An
-owner with rows has its filled families' rows cleared in one delete and inserted again per
-family, its scope read once (`leaderboard_totals.owner_scope`) and narrowed to that family's
-slots before rounds are numbered (`leaderboard_totals.family_slots`). An owner with no rows
-yet is stored whole. The evidence is `group_evidence` over a benchmark's private group scope
+dataset among the owners or holding one of those families (`with_creators`) is rewritten over
+only the families their dataset asks (`leaderboard_totals._store_creators`): a creator's own
+run marks no board where no group of theirs compares the family, yet their pool counts it.
+The drain has locked every dataset holding the family. An owner with rows has its filled
+families' rows cleared in one delete and inserted again per family, its scope read once
+(`leaderboard_totals.owner_scope`) and narrowed to that family's slots before rounds are
+numbered (`leaderboard_totals.family_slots`). An owner with no rows yet is stored whole.
+Since STA-254 (2026-12-02) a creator keeps rows only for the families where their pool
+differs from the community's, those holding an eligible, unpurged member trial of a run they
+launched on the dataset that is not public (`dataset_leaderboard.creator_private_families`);
+each such row is their whole pool for that family. The drain reads those families for every
+creator at once (`leaderboard_totals.private_families`), deletes the creator rows of each
+dataset's asked families in one statement keyed by (dataset, family), and inserts only the
+private ones, so a score stores the community pool once however many creators the dataset has.
+A reader folds a creator's row for a family, else the community row (the rule STA-155's
+readers follow). The evidence is `group_evidence` over a benchmark's private group scope
 as its owner reads it, a dataset's community pool, or a creator's `creator_scope`, joined to
 `trial_outcomes` for the sample order key and to the slot task for `task_key`
 (`keyed_evidence`). So a regrade that changes the kept attempt, a removal and a fork's round
@@ -964,9 +972,11 @@ Zero does not publish the table.
 
 Each process's start pass (`score_projection._project_queued`, after its other backfills)
 runs `leaderboard_totals.backfill_task_totals`: every owner holding a row in any of its kind's
-board tables, and each creator on those datasets, that has no totals row is stored whole, each
-in its own commit under the owner lock the drain takes (`lock_order.lock_owners`), re-checked
-under that lock. Two starts or a start and a drain therefore store an owner once, and a crash
+board tables that has no totals row is stored whole, and each creator on those datasets whose
+rows are not their private families is synced to them (`_private_gaps`, `_store_gap`): the
+private families with no rows are stored and the rows of families not private deleted. Each
+owner is done in its own commit under the owner lock the drain takes
+(`lock_order.lock_owners`), its gap re-read under that lock. Two starts or a start and a drain therefore store an owner once, and a crash
 leaves the rest for the next start. Every published dataset has a rounds header row by then
 (`backfill_dataset_headers` runs first). A benchmark with no board row yet is skipped, and is
 stored whole once a drain's `mark_family_boards` returns it (a setup or a `/rounds` change).
@@ -974,26 +984,37 @@ A failure is logged per owner and the pass goes on; it logs
 `leaderboard totals backfill owners= stored= ms=`, then raises the first failure, so
 `project_queued` arms its one retry, which stores only the owners still without rows. The
 migration to these columns empties the table, which nothing read, so the first start pass
-after it refills every owner.
+after it refills every owner. STA-254's migration (`20261202_leaderboard_totals_sparse_creators`)
+deletes every creator row, so the next start pass stores only their private families. Its
+downgrade deletes them again, since the older start pass takes any creator with rows as
+stored and stores only rowless ones whole. A pod
+still on the older code between the migration and the deploy may store a creator whole again;
+the next start pass or dataset rebuild drops those rows. The lists these reads and deletes
+take (creators, families, owners, (dataset, family) pairs) each bind one array per column
+(`db.base.in_arrays`), so a pass over many stays under asyncpg's 32767-parameter limit.
 
-Since STA-255 (2026-12-02) a creator is stored whole when they become one. A custom group
+Since STA-255 (2026-12-02) a creator is stored when they become one, and since STA-254 only
+their private families. A custom group
 (`dataset_groups.create_dataset_group`) or a dataset's new custom setup
 (`leaderboard_model_groups.write_model_settings`) that is the creator's only one on the
 dataset calls `leaderboard_totals.unstore_new_creator` in the save's transaction, after its
 flush: under the dataset's owner lock it deletes that creator's rows, left from an earlier
-spell as a creator, so `stored_owners` never takes them for complete. The save adds one count
+spell as a creator, so the store never takes them for current. The save adds one count
 and that delete. The count reads the creator's custom rows `FOR KEY SHARE`, so a delete of
 their last group or setup still uncommitted in another save is waited out and skipped, never
 counted as a second row that would keep the old rows; the drain's `dirty` mark on a setup, a
 non-key update, does not wait on it. Two overlapping first saves both delete, and
-each one's rebuild stores the rows again. The store runs after the commit, as the dataset board rebuild's last step
-(`analyze_stats._rebuild_creator_totals`, the pass's `totals` lap): `store_new_creators`
-stores whole each of the dataset's creators with no rows through the backfill's loop (its own
-commit, the owner lock, a re-check under it), so a creator a drain stored first is not stored
-again, and the dataset's community pool is left to the drain. A failed creator fails the pass
-after the rest, logged as step `totals`, and the workflow reruns it; a crash is recovered by
-the next start pass. Between the save and that step the creator has no rows, which STA-155's
-readers treat as unstored, never as zero totals. A creator whose last group or setup goes
+each one's rebuild stores the rows again. The store runs after the commit, as the dataset
+board rebuild's first step, before the rounds header and the group boards, so the boards that
+pass builds read the new rows (`analyze_stats._rebuild_creator_totals`, the pass's `totals`
+lap): `store_new_creators` reads the dataset's creators' private families and their stored
+keys once each, then syncs each creator whose rows differ through the backfill's loop (its own
+commit, the owner lock, the gap re-read under it), so a family a drain stored first is not
+stored again, a creator with no private trial stores nothing, and the dataset's community
+pool is left to the drain. With no change, the step is those two reads. A failed creator fails the pass after the rest, logged as
+step `totals`, and the workflow reruns it; a crash is recovered by the next start pass.
+Between the save and that step a new creator's private families have no rows, so a reader
+shows them the community numbers there until the step commits. A creator whose last group or setup goes
 keeps their rows: every reader names owners through `with_creators`, which no longer lists
 them, and their return replaces the rows. A benchmark is not stored when created, since it
 gains attempts only through its own run groups, whose scoring drains it and stores it whole;
@@ -1857,9 +1878,9 @@ The `_ms` fields are two families. The **phases** (`REBUILD_PHASES`) say where i
 the time went and do not overlap: the group steps of `_rebuild_marked`, the judge step,
 `rebuild_model_group_settings`,
 the public listing refresh, which only a `kind=listing` pass has, and the rounds store,
-which `rebuild_benchmark` runs at its end and `rebuild_dataset` runs first, for the
-dataset's rounds header, the creator totals step, which only `rebuild_dataset` runs, last
-(STA-255), and `other_ms`, the pass's time less
+which `rebuild_benchmark` runs at its end and `rebuild_dataset` runs for the dataset's rounds
+header right after the creator totals step, which only `rebuild_dataset` runs, first (STA-254),
+and `other_ms`, the pass's time less
 the six phases. The listing refresh is one phase and is not split further. Each field is
 rounded to a millisecond on its own, so `total_ms` is logged as the sum of the six logged
 phases and `other_ms`, and the line always adds up; it can differ from the pass's clock time

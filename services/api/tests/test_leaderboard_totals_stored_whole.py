@@ -1,5 +1,5 @@
-"""Who a dataset's creators are, and how an owner with no totals is stored whole:
-the start pass, a creator's first group or setup, and the dataset rebuild (STA-255)."""
+"""Who a dataset's creators are, and how owners and creators' private families with no
+totals are stored: the start pass, a creator's first save, the dataset rebuild."""
 
 import logging
 import re
@@ -28,6 +28,8 @@ from ge_core.ports.identity import Principal, Role
 #: A benchmark owner as the drain names it, and as its totals rows key it.
 OWNER = ("benchmark", uuid4())
 STORED = (*OWNER, "")
+FAMILY = ("org", "a")
+SIBLING = ("org", "sibling")
 
 
 async def test_a_datasets_creators_get_their_own_pools():
@@ -218,17 +220,66 @@ async def test_a_creators_first_custom_group_or_setup_unstores_them(monkeypatch)
     second.execute.assert_not_awaited()
 
 
-async def test_a_board_rebuild_stores_its_datasets_unstored_creators_whole(
+def _private_store(stored: dict, fail: tuple | None = None) -> tuple:
+    """A store holding each owner's family keys in *stored*, where storing *fail*
+    raises; returns its sessions, stored_families, store and lock, and their log."""
+    log: dict[str, list] = {"locked": [], "stored": [], "deleted": []}
+
+    @asynccontextmanager
+    async def begin():
+        """No transaction."""
+        yield
+
+    async def execute(statement):
+        """Record a statement's SQL."""
+        log["deleted"].append(_sql(statement))
+
+    @asynccontextmanager
+    async def sessions():
+        """One stub session that records what it runs."""
+        yield SimpleNamespace(begin=begin, execute=execute)
+
+    async def stored_families(session, owners):
+        """Each of *owners*' stored family keys."""
+        return {owner: set(stored[owner]) for owner in owners if owner in stored}
+
+    async def store(session, owner, families):
+        """Record a store of *families* (None for whole), or fail for *fail*."""
+        if owner == fail:
+            raise RuntimeError("boom")
+        log["stored"].append((owner, families))
+        keys = {leaderboard_totals.family_key(*family) for family in families or ()}
+        stored.setdefault(owner, set()).update(keys)
+
+    async def lock(session, owner_ids):
+        """Record the lock."""
+        log["locked"].extend(owner_ids)
+
+    return sessions, stored_families, store, lock, log
+
+
+async def test_a_board_rebuild_syncs_each_creator_to_their_private_families(
     monkeypatch, caplog
 ):
-    """The dataset rebuild's totals step stores whole each of its creator pools with no
-    rows, under the owner lock, and fails once the rest are stored; stored ones stay."""
+    """The rebuild's totals step stores a creator's private families with no rows and
+    drops their rows of other families under the owner lock, failing after the rest."""
     dataset = uuid4()
-    broken, new, kept = (("dataset", dataset, user) for user in ("u1", "u2", "u3"))
-    sessions, log, stored_owners, store, lock = _sessions(set(), {kept}, fail=broken)
-    creators = AsyncMock(return_value=[broken, new, kept])
+    broken, new, kept, quiet, left = (
+        ("dataset", dataset, user) for user in ("u1", "u2", "u3", "u4", "u5")
+    )
+    table = {broken: {FAMILY}, new: {FAMILY, SIBLING}, kept: {FAMILY}}
+    sessions, stored_families, store, lock, log = _private_store(
+        {new: {"org/a"}, kept: {"org/a"}, left: {"org/gone"}}, fail=broken
+    )
+    creators = AsyncMock(return_value=[broken, new, kept, quiet, left])
+    private = AsyncMock(
+        side_effect=lambda session, owners, families=None: {
+            owner: table[owner] for owner in owners if owner in table
+        }
+    )
     monkeypatch.setattr(leaderboard_totals, "with_creators", creators)
-    monkeypatch.setattr(leaderboard_totals, "stored_owners", stored_owners)
+    monkeypatch.setattr(leaderboard_totals, "private_families", private)
+    monkeypatch.setattr(leaderboard_totals, "stored_families", stored_families)
     monkeypatch.setattr(leaderboard_totals, "store_owner_totals", store)
     monkeypatch.setattr(leaderboard_totals, "lock_owners", lock)
 
@@ -240,11 +291,58 @@ async def test_a_board_rebuild_stores_its_datasets_unstored_creators_whole(
 
     # No board owner is named, so the dataset's community pool is not stored here.
     assert creators.await_args.args[1:] == ([], [dataset])
-    assert log == {"locked": [dataset, dataset], "stored": [new]}
+    assert private.await_args_list[0].args[1:] == ([broken, new, kept, quiet, left],)
+    assert log["locked"] == [dataset] * 3
+    assert log["stored"] == [(new, {SIBLING})]
+    [dropped] = log["deleted"]
+    assert _filters(dropped, "leaderboard_task_totals") == {
+        "leaderboard_task_totals.owner_kind = 'dataset'",
+        f"leaderboard_task_totals.owner_id = '{dataset}'",
+        "leaderboard_task_totals.creator = 'u5'",
+        "leaderboard_task_totals.task_key = ANY (ARRAY['org/gone'])",
+    }
     assert (
         f"leaderboard totals rebuild failed kind=dataset owner={dataset} creator=u1 "
         "type=RuntimeError error=boom"
     ) in caplog.messages
+
+
+async def test_the_start_pass_stores_creators_unstored_private_families(monkeypatch):
+    """The start pass stores a rowless own pool whole and a creator's unstored private
+    families, re-read under the lock so a family a drain stored meanwhile is skipped."""
+    dataset = uuid4()
+    community, mine = ("dataset", dataset, ""), ("dataset", dataset, "u1")
+    _, _, store, lock, log = _private_store({})
+    listed = AsyncMock(side_effect=[{}, {mine: {"org/sibling"}}])
+    private = AsyncMock(return_value={mine: {FAMILY, SIBLING}})
+    monkeypatch.setattr(
+        leaderboard_totals,
+        "BOARD_OWNERS",
+        [
+            SimpleNamespace(
+                kind="dataset", tables=[LeaderboardTaskTotals], owner_column="owner_id"
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        leaderboard_totals, "with_creators", AsyncMock(return_value=[community, mine])
+    )
+    monkeypatch.setattr(
+        leaderboard_totals, "stored_owners", AsyncMock(return_value=set())
+    )
+    monkeypatch.setattr(leaderboard_totals, "private_families", private)
+    monkeypatch.setattr(leaderboard_totals, "stored_families", listed)
+    monkeypatch.setattr(leaderboard_totals, "store_owner_totals", store)
+    monkeypatch.setattr(leaderboard_totals, "lock_owners", lock)
+    sessions = _sessions({("dataset", dataset)}, set())[0]
+
+    assert await leaderboard_totals.backfill_task_totals(sessions) == 2
+    assert private.await_args.args[1:] == ([mine],)
+    assert log == {
+        "locked": [dataset, dataset],
+        "stored": [(community, None), (mine, {FAMILY})],
+        "deleted": [],
+    }
 
 
 def _dataset_rebuild(monkeypatch) -> tuple[Any, AsyncMock]:
@@ -285,6 +383,31 @@ async def test_a_dataset_rebuild_stores_its_new_creators(monkeypatch, caplog):
         f"analyze board rebuild failed kind=dataset owner={dataset} step=totals "
         "type=RuntimeError error=boom"
     ) in caplog.messages
+
+
+async def test_a_dataset_rebuild_stores_totals_before_building_its_boards(
+    monkeypatch,
+):
+    """The totals step ends before the header, group boards and setups start, so the
+    boards this pass builds read a new creator's private rows."""
+    sessions, totals = _dataset_rebuild(monkeypatch)
+    order: list[str] = []
+
+    def stepped(name: str) -> AsyncMock:
+        """A passing step that records *name* when it runs."""
+        done = analyze_rebuild.RebuildPass()
+        return AsyncMock(side_effect=lambda *args, **kwargs: order.append(name) or done)
+
+    for step in ("_rebuild_rounds_header", "_rebuild_marked"):
+        monkeypatch.setattr(analyze_stats, step, stepped(step))
+    monkeypatch.setattr(
+        analyze_stats, "rebuild_model_group_settings", stepped("setups")
+    )
+    totals.side_effect = lambda *args: order.append("totals")
+
+    await analyze_stats.rebuild_dataset(sessions, uuid4())
+
+    assert order == ["totals", "_rebuild_rounds_header", "_rebuild_marked", "setups"]
 
 
 async def test_a_dataset_rebuilds_totals_step_is_timed_as_totals(monkeypatch, caplog):
