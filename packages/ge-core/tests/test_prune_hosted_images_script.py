@@ -803,3 +803,179 @@ def test_an_invalid_payload_refuses_delete_before_any_registry_call(
     assert exited.value.code == 2
     assert calls == []
     assert error in capsys.readouterr().err
+
+
+_PINNED = "sha256:" + "a" * 64
+
+
+def _bundle(tmp_path: Path, name: str) -> Path:
+    """An eval bundle as `bundle.toml` writes it: `[images]` pins `name` by digest."""
+    bundle = tmp_path / "bundle.toml"
+    bundle.write_text(
+        "[images]\n"
+        f'python = "python:3.13-slim@sha256:{"d" * 64}"\n'
+        f'{name.replace("-", "_")} = "r/ge/{name}:sha-{"a" * 40}@{_PINNED}"\n'
+    )
+    return bundle
+
+
+def _pruned(module, monkeypatch, name: str, *extra: str) -> set[str]:
+    """Run `main --delete` on one image whose oldest-but-one build `a` is pinned;
+    returns every digest it deleted."""
+    repo = f"r/ge/{name}"
+    versions = [*_build("x", 1), *_build("a", 5), *_build("b", 10), *_build("c", 20)]
+    for version in versions:
+        version["package"] = repo
+    pinned = next(v for v in versions if v["version"] == "sha256:a-index")
+    pinned.update(version=_PINNED, tags=["sha-a"])
+    removed: list[str] = []
+    monkeypatch.setattr(module, "list_versions", lambda _: versions)
+    monkeypatch.setattr(module, "_gcloud", lambda *_: "token")
+    monkeypatch.setattr(
+        module,
+        "index_children",
+        lambda *_: lambda d: _children("sha256:a-index" if d == _PINNED else d),
+    )
+    monkeypatch.setattr(module, "delete", lambda _p, digest: removed.append(digest))
+    assert module.main([name, "--registry", "r/ge", "--delete", *extra]) == 0
+    return set(removed)
+
+
+@pytest.mark.parametrize("name", ["control-plane", "web", "plugin-run", "zero"])
+def test_a_digest_an_eval_bundle_pins_outlives_the_keep_floor(
+    name: str, tmp_path: Path, monkeypatch
+) -> None:
+    """STA-327: Deploy deleted the plugin-run build alert-triage's bundle pins, twice
+    in two days; a bundle's digest is held like a payload's."""
+    module = _load()
+    older = {"sha256:x-image", "sha256:x-attestation", "sha256:x-index"}
+    pinned = {_PINNED, "sha256:a-image", "sha256:a-attestation"}
+
+    assert _pruned(module, monkeypatch, name) == older | pinned
+    held = _pruned(
+        module, monkeypatch, name, "--keep-bundle", str(_bundle(tmp_path, name))
+    )
+    assert held == older
+
+
+def test_a_bundle_holds_every_digest_it_names_for_each_package(tmp_path: Path) -> None:
+    """Any depth, any package: refs outside the registry (a Python base) are no pins."""
+    module = _load()
+    bundle = tmp_path / "bundle.toml"
+    bundle.write_text(
+        f'python = "python:3.13-slim@sha256:{"d" * 64}"\n'
+        f'[images]\nweb = "r/ge/web:sha-x@sha256:{"1" * 64}"\n'
+        f'[nested.deeper]\nrefs = ["r/ge/zero@sha256:{"2" * 64}", '
+        f'"r/ge/zero:content-y@sha256:{"3" * 64}"]\n'
+    )
+
+    assert module.bundle_holds([bundle], "r/ge") == {
+        "web": {"sha256:" + "1" * 64},
+        "zero": {"sha256:" + "2" * 64, "sha256:" + "3" * 64},
+    }
+
+
+def test_every_committed_eval_bundle_names_images_under_the_pruned_registry() -> None:
+    """A ref outside `DEFAULT_REGISTRY` reads as no pin, so its image would go."""
+    module = _load()
+    bundles = sorted(
+        SCRIPTS.parent.glob("packages/plugins/*/evals/generator/bundle.toml")
+    )
+
+    holds = module.bundle_holds(bundles, module.DEFAULT_REGISTRY)
+
+    assert {"plugin-run", "judge-bridge"} <= set(holds)
+
+
+@pytest.mark.parametrize(
+    ("text", "error"),
+    [
+        (
+            f'[images]\nplugin_run = "r/ge/plugin-run:sha-a@sha256:{"x" * 64}"\n',
+            "bundle.toml: invalid image reference",
+        ),
+        (
+            '[images]\nplugin_run = "r/ge/plugin-run:sha-a"\n',
+            "bundle.toml: invalid image reference",
+        ),
+        ("[images\n", "bundle.toml: "),
+        (None, "bundle.toml"),
+    ],
+)
+def test_an_unreadable_or_malformed_bundle_refuses_delete_before_any_registry_call(
+    text: str | None, error: str, tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Like a bad payload: a bundle the prune cannot read in full holds nothing, so the
+    pass stops with exit 2 before a credential, listing or delete."""
+    module = _load()
+    bundle = tmp_path / "bundle.toml"
+    if text is not None:
+        bundle.write_text(text)
+    calls = []
+
+    def registry(*args):
+        """Record credential, listing or delete access if validation regresses."""
+        calls.append(args)
+        return ""
+
+    monkeypatch.setattr(module, "_gcloud", registry)
+    monkeypatch.setattr(module, "list_versions", registry)
+    monkeypatch.setattr(module, "index_children", registry)
+    monkeypatch.setattr(module, "delete", registry)
+    with pytest.raises(SystemExit) as exited:
+        module.main(["--registry", "r/ge", "--delete", "--keep-bundle", str(bundle)])
+    assert exited.value.code == 2
+    assert calls == []
+    assert error in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("plugins", [["alpha", "beta", "gamma"], []])
+def test_deploy_names_every_eval_bundle_to_the_prune(
+    plugins: list[str], tmp_path: Path
+) -> None:
+    """STA-327: the step globs the bundles, so a new plugin's bundle needs no workflow
+    edit, a plugin with no bundle is not named, and no bundle at all passes no glob."""
+    import yaml
+
+    workflow = SCRIPTS.parent / ".github" / "workflows" / "deploy.yml"
+    steps = yaml.safe_load(workflow.read_text())["jobs"]["apply"]["steps"]
+    step = next(
+        s
+        for s in steps
+        if s.get("name") == "Delete superseded builds of the hosted images"
+    )
+    scripts = tmp_path / "infra/main-vm"
+    scripts.mkdir(parents=True)
+    previous = scripts / "last-release.sh"
+    previous.write_text("#!/bin/sh\nprintf '{}\\n'\n")
+    previous.chmod(0o755)
+    uv = tmp_path / "uv"
+    uv.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$RUNNER_TEMP/prune-args"\n')
+    uv.chmod(0o755)
+    for plugin in plugins:
+        folder = tmp_path / "packages/plugins" / plugin / "evals/generator"
+        folder.mkdir(parents=True)
+        (folder / "bundle.toml").write_text("[images]\n")
+    (tmp_path / "packages/plugins/bare/evals/generator").mkdir(parents=True)
+    env = {
+        **os.environ,
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "RUNNER_TEMP": str(tmp_path),
+        "COMMIT": "c" * 40,
+    }
+
+    outcome = subprocess.run(
+        ["bash", "-c", step["run"]],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+    assert outcome.returncode == 0, outcome.stderr
+    args = (tmp_path / "prune-args").read_text().splitlines()
+    named = [args[i + 1] for i, arg in enumerate(args) if arg == "--keep-bundle"]
+    assert named == [
+        f"packages/plugins/{plugin}/evals/generator/bundle.toml" for plugin in plugins
+    ]
+    assert args.count("--keep-payload") == 2

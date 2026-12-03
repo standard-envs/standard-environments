@@ -1,0 +1,14 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-327-prune-keeps-bundle-pins"
+  at: "2026-12-03T07:46:22.243950Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Deploy row's prune sentences (keep rules, payload holds, the new bundle hold, the lasts-only-while-named sentence, the malformed-bundle stop) against scripts/prune_hosted_images.py bundle_holds and main, and the deploy.yml step 'Delete superseded builds of the hosted images'; ran test_prune_hosted_images_script.py (46 passed). Not read: the rest of the row (gateway, terraform, Zero, Error Reporting)."
+  details: "STA-327: the prune also holds every digest an eval bundle names, globbed by the Deploy step; the hold ends when a re-pin drops the digest."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-327-prune-keeps-bundle-pins"
+  at: "2026-12-03T07:46:23.355381Z"
+  kind: reread
+  status: pass
+  method: "Re-read the generator paragraph's pin sentence against bundle.toml's [images] plugin_run (now sha-e37cf7613e @ 139436fb, checked live by gcloud describe 2026-12-03 07:43Z) and the Deploy prune hold in scripts/prune_hosted_images.py; ran the alert-triage eval tests that read the bundle (108 passed, 2 xfailed). Not read: the rest of the note, unchanged by this PR."
+  details: "STA-327: the pinned image is kept by Deploy's prune while bundle.toml names it; the pin moved to the build of e37cf7613e."
