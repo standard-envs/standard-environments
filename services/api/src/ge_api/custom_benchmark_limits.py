@@ -1,6 +1,4 @@
-"""The shared capacity bound for benchmark appends and full-list edits."""
-
-CUSTOM_BENCHMARK_MEMBER_LIMIT = 100_000
+"""Fork batch size and benchmark snapshot bounds."""
 
 FORK_BATCH_LIMIT = 50
 

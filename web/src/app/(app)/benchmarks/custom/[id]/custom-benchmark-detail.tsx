@@ -184,7 +184,7 @@ function CustomBenchmarkDetailView({
     await rereadAfterDelete(queryClient);
   }
 
-  /** Refetches the benchmark and the list only; members, which can run to 100,000, stay. */
+  /** Refetches the benchmark and the list only; the member list stays. */
   async function refreshFields() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.list(identity.userId), exact: true }),

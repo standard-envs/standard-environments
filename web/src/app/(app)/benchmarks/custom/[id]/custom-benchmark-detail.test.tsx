@@ -1141,7 +1141,7 @@ it("keeps an order save pending across a members refetch", async () => {
 });
 
 // Code review, PR 577: archiving awaited a refresh that re-read every member page
-// (up to 100,000 tasks) before the redirect.
+// before the redirect.
 it("archives without reading the members again", async () => {
   serve([member(1)]);
   vi.spyOn(customBenchmarksApi, "archiveCustomBenchmark").mockResolvedValue(

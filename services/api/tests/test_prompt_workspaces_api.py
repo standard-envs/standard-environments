@@ -268,23 +268,15 @@ def test_a_bulk_edit_takes_every_task_a_select_all_ticks() -> None:
     assert len(replace.task_ids) == len(append.task_ids) == 1001
 
 
-def test_a_bulk_edit_never_names_more_tasks_than_a_benchmark_can_hold() -> None:
-    """Past the benchmark member limit no list can be real, so it is refused unread."""
-    from uuid import uuid4
+def test_a_bulk_edit_sets_no_member_count_cap() -> None:
+    """A bulk edit names as many tasks as the caller sends."""
+    from annotated_types import MaxLen
 
-    from pydantic import TypeAdapter, ValidationError
+    from ge_api.prompt_workspace_schemas import AppendInstructions, ReplaceInstructions
 
-    from ge_api.custom_benchmark_limits import CUSTOM_BENCHMARK_MEMBER_LIMIT
-    from ge_api.prompt_workspace_schemas import InstructionsEdit
-
-    ids = [str(uuid4()) for _ in range(CUSTOM_BENCHMARK_MEMBER_LIMIT + 1)]
-    adapter = TypeAdapter(InstructionsEdit)
-    with pytest.raises(ValidationError, match="too_long|at most"):
-        adapter.validate_python({"op": "append", "task_ids": ids, "text": "a"})
-    with pytest.raises(ValidationError, match="too_long|at most"):
-        adapter.validate_python(
-            {"op": "replace", "task_ids": ids, "old": "a", "new": "b"}
-        )
+    for model in (AppendInstructions, ReplaceInstructions):
+        metadata = model.model_fields["task_ids"].metadata
+        assert not any(isinstance(item, MaxLen) for item in metadata)
 
 
 def _base(can_edit: bool = True):

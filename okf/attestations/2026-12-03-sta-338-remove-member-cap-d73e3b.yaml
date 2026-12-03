@@ -1,0 +1,106 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "grok/sta-338-remove-member-cap"
+  at: "2026-12-03T16:24:51.740492Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the sentences this change edits. prompt-workspaces.md instructions route against prompt_workspace_schemas.py task_ids (min_length=1, no max length). zero-display-sync.md advisory-lock sentence drops the constant and 100,000; task_keys.py was not edited and was not re-read. custom-benchmarks.md membership paragraphs and the create sentence against _append_members, CustomBenchmarkOrder, and the create route's separate max_length=1000. repo-imports.md move-refusal sentence against replace_owned_tasks. The rest of each note was not re-read."
+  details: "Member count no longer has CUSTOM_BENCHMARK_MEMBER_LIMIT. The module stays for the fork-batch and snapshot bounds."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "grok/sta-338-remove-member-cap"
+  at: "2026-12-03T16:24:51.740492Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the sentences this change edits. prompt-workspaces.md instructions route against prompt_workspace_schemas.py task_ids (min_length=1, no max length). zero-display-sync.md advisory-lock sentence drops the constant and 100,000; task_keys.py was not edited and was not re-read. custom-benchmarks.md membership paragraphs and the create sentence against _append_members, CustomBenchmarkOrder, and the create route's separate max_length=1000. repo-imports.md move-refusal sentence against replace_owned_tasks. The rest of each note was not re-read."
+  details: "Member count no longer has CUSTOM_BENCHMARK_MEMBER_LIMIT. The module stays for the fork-batch and snapshot bounds."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "grok/sta-338-remove-member-cap"
+  at: "2026-12-03T16:24:51.740492Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the sentences this change edits. prompt-workspaces.md instructions route against prompt_workspace_schemas.py task_ids (min_length=1, no max length). zero-display-sync.md advisory-lock sentence drops the constant and 100,000; task_keys.py was not edited and was not re-read. custom-benchmarks.md membership paragraphs and the create sentence against _append_members, CustomBenchmarkOrder, and the create route's separate max_length=1000. repo-imports.md move-refusal sentence against replace_owned_tasks. The rest of each note was not re-read."
+  details: "Member count no longer has CUSTOM_BENCHMARK_MEMBER_LIMIT. The module stays for the fork-batch and snapshot bounds."
+- note: "okf/architectures/repo-imports.md"
+  by: "grok/sta-338-remove-member-cap"
+  at: "2026-12-03T16:24:51.740492Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the sentences this change edits. prompt-workspaces.md instructions route against prompt_workspace_schemas.py task_ids (min_length=1, no max length). zero-display-sync.md advisory-lock sentence drops the constant and 100,000; task_keys.py was not edited and was not re-read. custom-benchmarks.md membership paragraphs and the create sentence against _append_members, CustomBenchmarkOrder, and the create route's separate max_length=1000. repo-imports.md move-refusal sentence against replace_owned_tasks. The rest of each note was not re-read."
+  details: "Member count no longer has CUSTOM_BENCHMARK_MEMBER_LIMIT. The module stays for the fork-batch and snapshot bounds."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "grok/sta-338-remove-member-cap"
+  at: "2026-12-03T16:24:53.792313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because prompt-workspaces.md, zero-display-sync.md, custom-benchmarks.md, openapi.json, or benchmark_builder_tools.py changed. Searched each note for CUSTOM_BENCHMARK_MEMBER_LIMIT, member limit, 100,000 cap, 100,000 ids, 100,000-member, and member-count cap: no matches. Bodies not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "grok/sta-338-remove-member-cap"
+  at: "2026-12-03T16:24:53.792313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because prompt-workspaces.md, zero-display-sync.md, custom-benchmarks.md, openapi.json, or benchmark_builder_tools.py changed. Searched each note for CUSTOM_BENCHMARK_MEMBER_LIMIT, member limit, 100,000 cap, 100,000 ids, 100,000-member, and member-count cap: no matches. Bodies not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "grok/sta-338-remove-member-cap"
+  at: "2026-12-03T16:24:53.792313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because prompt-workspaces.md, zero-display-sync.md, custom-benchmarks.md, openapi.json, or benchmark_builder_tools.py changed. Searched each note for CUSTOM_BENCHMARK_MEMBER_LIMIT, member limit, 100,000 cap, 100,000 ids, 100,000-member, and member-count cap: no matches. Bodies not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "grok/sta-338-remove-member-cap"
+  at: "2026-12-03T16:24:53.792313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because prompt-workspaces.md, zero-display-sync.md, custom-benchmarks.md, openapi.json, or benchmark_builder_tools.py changed. Searched each note for CUSTOM_BENCHMARK_MEMBER_LIMIT, member limit, 100,000 cap, 100,000 ids, 100,000-member, and member-count cap: no matches. Bodies not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "grok/sta-338-remove-member-cap"
+  at: "2026-12-03T16:24:53.792313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because prompt-workspaces.md, zero-display-sync.md, custom-benchmarks.md, openapi.json, or benchmark_builder_tools.py changed. Searched each note for CUSTOM_BENCHMARK_MEMBER_LIMIT, member limit, 100,000 cap, 100,000 ids, 100,000-member, and member-count cap: no matches. Bodies not re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "grok/sta-338-remove-member-cap"
+  at: "2026-12-03T16:24:53.792313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because prompt-workspaces.md, zero-display-sync.md, custom-benchmarks.md, openapi.json, or benchmark_builder_tools.py changed. Searched each note for CUSTOM_BENCHMARK_MEMBER_LIMIT, member limit, 100,000 cap, 100,000 ids, 100,000-member, and member-count cap: no matches. Bodies not re-read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "grok/sta-338-remove-member-cap"
+  at: "2026-12-03T16:24:53.792313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because prompt-workspaces.md, zero-display-sync.md, custom-benchmarks.md, openapi.json, or benchmark_builder_tools.py changed. Searched each note for CUSTOM_BENCHMARK_MEMBER_LIMIT, member limit, 100,000 cap, 100,000 ids, 100,000-member, and member-count cap: no matches. Bodies not re-read."
+- note: "okf/architectures/rest-inventory.md"
+  by: "grok/sta-338-remove-member-cap"
+  at: "2026-12-03T16:24:53.792313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because prompt-workspaces.md, zero-display-sync.md, custom-benchmarks.md, openapi.json, or benchmark_builder_tools.py changed. Searched each note for CUSTOM_BENCHMARK_MEMBER_LIMIT, member limit, 100,000 cap, 100,000 ids, 100,000-member, and member-count cap: no matches. Bodies not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "grok/sta-338-remove-member-cap"
+  at: "2026-12-03T16:24:53.792313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because prompt-workspaces.md, zero-display-sync.md, custom-benchmarks.md, openapi.json, or benchmark_builder_tools.py changed. Searched each note for CUSTOM_BENCHMARK_MEMBER_LIMIT, member limit, 100,000 cap, 100,000 ids, 100,000-member, and member-count cap: no matches. Bodies not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "grok/sta-338-remove-member-cap"
+  at: "2026-12-03T16:24:53.792313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because prompt-workspaces.md, zero-display-sync.md, custom-benchmarks.md, openapi.json, or benchmark_builder_tools.py changed. Searched each note for CUSTOM_BENCHMARK_MEMBER_LIMIT, member limit, 100,000 cap, 100,000 ids, 100,000-member, and member-count cap: no matches. Bodies not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "grok/sta-338-remove-member-cap"
+  at: "2026-12-03T16:24:53.792313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because prompt-workspaces.md, zero-display-sync.md, custom-benchmarks.md, openapi.json, or benchmark_builder_tools.py changed. Searched each note for CUSTOM_BENCHMARK_MEMBER_LIMIT, member limit, 100,000 cap, 100,000 ids, 100,000-member, and member-count cap: no matches. Bodies not re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "grok/sta-338-remove-member-cap"
+  at: "2026-12-03T16:24:53.792313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because prompt-workspaces.md, zero-display-sync.md, custom-benchmarks.md, openapi.json, or benchmark_builder_tools.py changed. Searched each note for CUSTOM_BENCHMARK_MEMBER_LIMIT, member limit, 100,000 cap, 100,000 ids, 100,000-member, and member-count cap: no matches. Bodies not re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "grok/sta-338-remove-member-cap"
+  at: "2026-12-03T16:24:53.792313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because prompt-workspaces.md, zero-display-sync.md, custom-benchmarks.md, openapi.json, or benchmark_builder_tools.py changed. Searched each note for CUSTOM_BENCHMARK_MEMBER_LIMIT, member limit, 100,000 cap, 100,000 ids, 100,000-member, and member-count cap: no matches. Bodies not re-read."

@@ -799,9 +799,9 @@ A returned fork also counts as its parent, at the parent's version (`run_family`
 
 ## Membership
 
-A repository benchmark (`repo_benchmarks`) is moved by its eval set's imports (each `se.toml` of a repository is a set): `replace_owned_tasks` appends the import's versions through the owned-version append, then keeps exactly those, in folder-path order, with the same in-place rewrite the reorder uses, all under the benchmark lock. Anything else in it, a fork included, is dropped; an archived one keeps what it held, and archiving frees its set for a new benchmark. Because the append runs first, the old and new members together count against the 100,000 cap, so a move that would pass it is refused and the benchmark keeps its members. The `has_prompts` field on a benchmark read is true when a repository keeps the benchmark and the caller is its owner or an admin, the same callers `load_owned` lets into Prompts. It holds whoever owns the repository source, so clients read this field instead of inferring it from `/repo-sources`, which lists only the caller's own sources.
+A repository benchmark (`repo_benchmarks`) is moved by its eval set's imports (each `se.toml` of a repository is a set): `replace_owned_tasks` appends the import's versions through the owned-version append, then keeps exactly those, in folder-path order, with the same in-place rewrite the reorder uses, all under the benchmark lock. Anything else in it, a fork included, is dropped; an archived one keeps what it held, and archiving frees its set for a new benchmark. The append runs first and the rewrite then keeps exactly the import's versions; member count does not refuse the move. The `has_prompts` field on a benchmark read is true when a repository keeps the benchmark and the caller is its owner or an admin, the same callers `load_owned` lets into Prompts. It holds whoever owns the repository source, so clients read this field instead of inferring it from `/repo-sources`, which lists only the caller's own sources.
 
-Fork and owned-version appends enforce the same 100,000-member capacity as full-list edits under the benchmark lock. Duplicate owned-version references already present do not consume capacity; removal makes room for later appends.
+Fork and owned-version appends and full-list edits set no member-count cap. Duplicate owned-version references already present are not added again.
 
 `custom_benchmark_tasks` pins each member to an exact `(task_id, task_digest)`
 pair by foreign key, in `ordinal` order. Fork admission requires the benchmark owner and `forked_from_digest`. A separate
@@ -814,7 +814,7 @@ its new order with `expected_task_ids`, the members the client read (`require_me
 which `fork_for_user` also applies under the benchmark lock when a builder chat forks); a member
 left out is removed, an id that is not a member is refused, so reordering never
 adds, and a member set that changed since the read is refused with 409 so a stale
-tab cannot drop a fork added elsewhere. Each list holds at most 100,000 ids. The
+tab cannot drop a fork added elsewhere. The
 reorder deletes dropped members and renumbers the ones whose place moved with one `UPDATE` over
 `unnest(ids) WITH ORDINALITY`, the ids bound as one array (one bind each would
 pass Postgres's 32,767 limit), never re-inserting a row, so it takes no lock on a member task; the `(benchmark_id,
@@ -1611,7 +1611,7 @@ stops at the first other member, so a superset, a subset, an archived benchmark 
 owner's never does and no benchmark's whole membership is read. The CLI has no selection
 run, so it has no caller.
 
-`POST /custom-benchmarks` takes optional `tasks`, up to 1,000 exact versions the caller owns, and creates the benchmark holding them in request order in one transaction: a repeated task, another owner's, another digest or one past the member limit refuses the create (422) and leaves no benchmark. `POST /custom-benchmarks/{benchmark_id}/tasks/append` appends exact owned task IDs in request order under sorted task and benchmark locks. It rejects foreign tasks and archived benchmarks and keeps duplicates once. Skill2Env tasks therefore join an owned benchmark without being forked first. Runtime receipt eligibility remains separate from benchmark membership and publication approval. See [Skill2Env private records](../architectures/skill2env-authoring.md).
+`POST /custom-benchmarks` takes optional `tasks`, up to 1,000 exact versions the caller owns, and creates the benchmark holding them in request order in one transaction: a repeated task, another owner's, or another digest refuses the create (422) and leaves no benchmark. `POST /custom-benchmarks/{benchmark_id}/tasks/append` appends exact owned task IDs in request order under sorted task and benchmark locks. It rejects foreign tasks and archived benchmarks and keeps duplicates once. Skill2Env tasks therefore join an owned benchmark without being forked first. Runtime receipt eligibility remains separate from benchmark membership and publication approval. See [Skill2Env private records](../architectures/skill2env-authoring.md).
 
 ## Task QA
 

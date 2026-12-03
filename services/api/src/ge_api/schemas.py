@@ -54,10 +54,7 @@ from ge_api.analysis_targets import (
     MeasuredVerdict,
     PluginLaunch,
 )
-from ge_api.custom_benchmark_limits import (
-    CUSTOM_BENCHMARK_MEMBER_LIMIT,
-    FORK_BATCH_LIMIT,
-)
+from ge_api.custom_benchmark_limits import FORK_BATCH_LIMIT
 from ge_api.gate_diagnostics import (
     GateSchemaDiagnostic,
     schema_diagnostics_from_notes,
@@ -2744,10 +2741,9 @@ class CustomBenchmarkOrder(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    #: Bounded far above any real benchmark (the largest import is about 12,000).
-    task_ids: list[UUID] = Field(max_length=CUSTOM_BENCHMARK_MEMBER_LIMIT)
+    task_ids: list[UUID]
     #: The members the client read; a member added since then refuses the save.
-    expected_task_ids: list[UUID] = Field(max_length=CUSTOM_BENCHMARK_MEMBER_LIMIT)
+    expected_task_ids: list[UUID]
 
 
 class CustomBenchmarkTaskRead(BaseModel):
