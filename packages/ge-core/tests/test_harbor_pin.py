@@ -1023,3 +1023,99 @@ async def test_the_pin_pins_main_to_the_cpus_ge_gives_it(
     started._cleanup_resources_compose_file()
 
     assert (main["cpus"], main["cpuset"]) == pinned
+
+
+@pytest.mark.parametrize(
+    "environment",
+    [
+        "guarded_environment.GuardedDockerEnvironment",
+        "pinned_environment.PinnedDockerEnvironment",
+        "source_environment.SourceDockerEnvironment",
+    ],
+)
+async def test_two_starts_take_the_host_lock_in_turn_and_disjoint_cores(
+    environment: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two GE starts on one host each create main holding the host lock, and the second
+    picks its cores only once the first's main exists, so their cores do not overlap."""
+    import asyncio
+    import fcntl
+    import importlib
+    from unittest.mock import AsyncMock, MagicMock
+
+    import yaml
+    from harbor.environments.docker import docker as docker_module
+    from harbor.models.task.config import EnvironmentConfig
+    from harbor.models.trial.paths import TrialPaths
+
+    from ge_core.harbor.guarded_environment import CONTAINER_CPUS_ENV
+
+    lock_path = tmp_path / "cpuset.lock"
+    monkeypatch.setattr(docker_module, "CPUSET_LOCK_PATH", lock_path)
+    monkeypatch.setattr(docker_module.DockerEnvironment, "_cpuset_lock", asyncio.Lock())
+    monkeypatch.delenv(CONTAINER_CPUS_ENV, raising=False)
+    module, name = environment.split(".")
+    environment_class = getattr(
+        importlib.import_module(f"ge_core.harbor.{module}"), name
+    )
+    # A 12-CPU engine with one container already on cores 0-1.
+    running = ["0-1"]
+    events: list[tuple[str, str]] = []
+
+    def host_lock_held() -> bool:
+        """Whether another open file holds the host's cpuset flock right now."""
+        with lock_path.open("a") as probe:
+            try:
+                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            fcntl.flock(probe, fcntl.LOCK_UN)
+            return False
+
+    async def start(session: str) -> None:
+        """Start one environment on a faked engine, logging each pick and `up`."""
+        paths = TrialPaths(tmp_path / session)
+        paths.mkdir()
+        config = {"docker_image": "ubuntu:24.04", "cpus": 4, "pin_cpus": True}
+        env = environment_class(
+            environment_dir=tmp_path,
+            environment_name="pin",
+            session_id=session,
+            trial_paths=paths,
+            task_env_config=EnvironmentConfig.model_validate(config),
+        )
+
+        async def pinned_cpusets() -> list[str]:
+            """The engine's view: every container whose `up` has finished."""
+            events.append((session, "pick"))
+            return list(running)
+
+        async def compose(command: list[str], *args: Any, **kwargs: Any) -> MagicMock:
+            """Fake Compose: `up` notes whether the lock is held, then creates main."""
+            if command[0] == "up":
+                events.append((session, "up" if host_lock_held() else "up unlocked"))
+                await asyncio.sleep(0)
+                override = yaml.safe_load(env._resources_compose_path.read_text())
+                running.append(override["services"]["main"]["cpuset"])
+            return MagicMock()
+
+        env._engine_output = AsyncMock(return_value="12")
+        env._pinned_cpusets = pinned_cpusets
+        env._run_docker_compose_command = compose
+        env._validate_daemon_mode = MagicMock()
+        for step in (
+            "_validate_image_os",
+            "_wait_until_compose_exec_ready",
+            "_apply_egress_control_bypass",
+            "ensure_dirs",
+            "_upload_environment_dir_after_start",
+        ):
+            setattr(env, step, AsyncMock())
+        await env.start(force_build=False)
+
+    await asyncio.gather(start("a"), start("b"))
+
+    first = events[0][0]
+    second = "b" if first == "a" else "a"
+    assert events == [(first, "pick"), (first, "up"), (second, "pick"), (second, "up")]
+    assert running == ["0-1", "2-5", "6-9"]
