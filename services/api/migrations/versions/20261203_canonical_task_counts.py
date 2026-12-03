@@ -116,6 +116,42 @@ superseded_agent_jobs(job_id) AS (
         )
     ) IS NOT NULL
 ),
+counted_trials AS (
+    SELECT tr.trial_id, tr.job_id, tr.owner_only
+    FROM trials tr
+    WHERE tr.finished_at IS NOT NULL
+      AND tr.exception_type IS NULL
+      AND (tr.harbor_payload ->> '_ge_evidence_authority') IS DISTINCT FROM 'absent'
+      AND (tr.harbor_payload ->> '_ge_attempt_outcome') IS DISTINCT FROM 'failed'
+      AND (
+          (tr.harbor_payload ->> '_ge_score_reason') IS DISTINCT FROM 'no_answer'
+          OR coalesce(tr.n_output_tokens, 0) > 0
+          OR jsonb_path_exists(
+              tr.harbor_payload,
+              CAST('$ ? (@.agent_result.n_output_tokens > 0 || @.step_results[*].agent_result.n_output_tokens > 0)' AS JSONPATH)
+          )
+      )
+      AND EXISTS (SELECT 1 FROM trial_rewards r WHERE r.trial_id = tr.trial_id AND r.dimension = 'reward' AND r.status = 'scored')
+      AND NOT EXISTS (SELECT 1 FROM trial_rewards r WHERE r.trial_id = tr.trial_id AND r.status = 'errored')
+),
+authoritative_counted_trials AS (
+    SELECT ct.trial_id, ct.job_id, ct.owner_only
+    FROM counted_trials ct
+    JOIN job_submissions js ON js.job_id = ct.job_id
+    WHERE js.grading_purpose IS DISTINCT FROM 'additional'
+      AND NOT EXISTS (
+          SELECT 1 FROM job_submissions rj JOIN counted_trials rct ON rct.job_id = rj.job_id
+          WHERE rj.retry_of_trial_id = ct.trial_id AND rj.grading_purpose = 'replace' AND rj.status = 'succeeded' AND rj.purged_at IS NULL
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM job_submissions oj JOIN job_submissions lj
+            ON lj.retry_of_trial_id = oj.retry_of_trial_id AND lj.job_id != oj.job_id
+           AND lj.grading_purpose = 'replace' AND lj.status = 'succeeded' AND lj.purged_at IS NULL
+           AND (lj.submitted_at > oj.submitted_at OR (lj.submitted_at = oj.submitted_at AND lj.job_id > oj.job_id))
+          JOIN counted_trials lct ON lct.job_id = lj.job_id
+          WHERE oj.job_id = ct.job_id AND oj.retry_of_trial_id IS NOT NULL
+      )
+),
 eligible_jobs AS (
     SELECT
         ft.org,
@@ -187,22 +223,7 @@ eligible_jobs AS (
             AND jb.n_total_trials = (SELECT count(*) FROM trials tr WHERE tr.job_id = js.job_id)
       )
       AND EXISTS (
-          SELECT 1 FROM trials tr
-          WHERE tr.job_id = js.job_id
-            AND tr.finished_at IS NOT NULL
-            AND tr.exception_type IS NULL
-            AND (tr.harbor_payload ->> '_ge_evidence_authority') IS DISTINCT FROM 'absent'
-            AND (tr.harbor_payload ->> '_ge_attempt_outcome') IS DISTINCT FROM 'failed'
-            AND (
-                (tr.harbor_payload ->> '_ge_score_reason') IS DISTINCT FROM 'no_answer'
-                OR coalesce(tr.n_output_tokens, 0) > 0
-                OR jsonb_path_exists(
-                    tr.harbor_payload,
-                    CAST('$ ? (@.agent_result.n_output_tokens > 0 || @.step_results[*].agent_result.n_output_tokens > 0)' AS JSONPATH)
-                )
-            )
-            AND EXISTS (SELECT 1 FROM trial_rewards r WHERE r.trial_id = tr.trial_id AND r.dimension = 'reward' AND r.status = 'scored')
-            AND NOT EXISTS (SELECT 1 FROM trial_rewards r WHERE r.trial_id = tr.trial_id AND r.status = 'errored')
+          SELECT 1 FROM authoritative_counted_trials act WHERE act.job_id = js.job_id
       )
       AND coalesce(
           (SELECT rt.job_id FROM trials rt WHERE rt.trial_id = js.retry_of_trial_id),
@@ -213,45 +234,12 @@ eligible_trials AS (
     SELECT
         ej.org,
         ej.name,
-        tr.trial_id,
-        ej.no_private_evidence AND tr.owner_only IS FALSE AS trial_allowed,
+        act.trial_id,
+        ej.no_private_evidence AND act.owner_only IS FALSE AS trial_allowed,
         ej.public_task AND ej.not_unreviewed_or_draft AS public_trial,
         ej.open_benchmark_shared AS open_bench_trial
     FROM eligible_jobs ej
-    JOIN trials tr ON tr.job_id = ej.job_id
-    WHERE tr.finished_at IS NOT NULL
-      AND tr.exception_type IS NULL
-      AND (tr.harbor_payload ->> '_ge_evidence_authority') IS DISTINCT FROM 'absent'
-      AND (tr.harbor_payload ->> '_ge_attempt_outcome') IS DISTINCT FROM 'failed'
-      AND (
-          (tr.harbor_payload ->> '_ge_score_reason') IS DISTINCT FROM 'no_answer'
-          OR coalesce(tr.n_output_tokens, 0) > 0
-          OR jsonb_path_exists(
-              tr.harbor_payload,
-              CAST('$ ? (@.agent_result.n_output_tokens > 0 || @.step_results[*].agent_result.n_output_tokens > 0)' AS JSONPATH)
-          )
-      )
-      AND EXISTS (SELECT 1 FROM trial_rewards r WHERE r.trial_id = tr.trial_id AND r.dimension = 'reward' AND r.status = 'scored')
-      AND NOT EXISTS (SELECT 1 FROM trial_rewards r WHERE r.trial_id = tr.trial_id AND r.status = 'errored')
-      AND NOT EXISTS (
-          SELECT 1 FROM job_submissions g WHERE g.job_id = tr.job_id AND g.grading_purpose = 'additional'
-      )
-      AND NOT EXISTS (
-          SELECT 1 FROM job_submissions rj JOIN trials rtr ON rtr.job_id = rj.job_id
-          WHERE rj.retry_of_trial_id = tr.trial_id AND rj.grading_purpose = 'replace' AND rj.status = 'succeeded' AND rj.purged_at IS NULL
-            AND EXISTS (SELECT 1 FROM trial_rewards rr WHERE rr.trial_id = rtr.trial_id AND rr.dimension = 'reward' AND rr.status = 'scored')
-            AND NOT EXISTS (SELECT 1 FROM trial_rewards rr WHERE rr.trial_id = rtr.trial_id AND rr.status = 'errored')
-      )
-      AND NOT EXISTS (
-          SELECT 1 FROM job_submissions oj JOIN job_submissions lj
-            ON lj.retry_of_trial_id = oj.retry_of_trial_id AND lj.job_id != oj.job_id
-           AND lj.grading_purpose = 'replace' AND lj.status = 'succeeded' AND lj.purged_at IS NULL
-           AND (lj.submitted_at > oj.submitted_at OR (lj.submitted_at = oj.submitted_at AND lj.job_id > oj.job_id))
-          JOIN trials ltr ON ltr.job_id = lj.job_id
-          WHERE oj.job_id = tr.job_id AND oj.retry_of_trial_id IS NOT NULL
-            AND EXISTS (SELECT 1 FROM trial_rewards lr WHERE lr.trial_id = ltr.trial_id AND lr.dimension = 'reward' AND lr.status = 'scored')
-            AND NOT EXISTS (SELECT 1 FROM trial_rewards lr WHERE lr.trial_id = ltr.trial_id AND lr.status = 'errored')
-      )
+    JOIN authoritative_counted_trials act ON act.job_id = ej.job_id
 ),
 job_counts AS (
     SELECT
@@ -286,8 +274,8 @@ updated_members AS (
                 'admission', 'no_bundle',
                 'reason', 'the version has no stored bundle to run'
             )
-            WHEN orig.task_id IS NOT NULL THEN CASE
-                WHEN orig.digest = t.digest AND orig.evidence_digest IS NOT NULL THEN jsonb_build_object(
+            WHEN t.generated_origin IS NOT NULL THEN CASE
+                WHEN orig.task_id IS NOT NULL AND orig.digest = t.digest AND orig.evidence_digest IS NOT NULL THEN jsonb_build_object(
                     'runnable', true,
                     'admission', 'generated',
                     'reason', CASE WHEN orig.validated_at IS NOT NULL THEN NULL ELSE 'its first run is admitted on the creation receipt, read at launch' END
@@ -311,7 +299,9 @@ updated_members AS (
                 'admission', 'accepted',
                 'reason', NULL
             )
-            WHEN trust.task_id IS NOT NULL THEN jsonb_build_object(
+            WHEN t.digest IS NOT NULL
+                 AND t.visibility IN ('private', 'shared', 'collaborative')
+                 AND vgr.schema_valid IS TRUE THEN jsonb_build_object(
                 'runnable', true,
                 'admission', 'trusted',
                 'reason', NULL
@@ -321,7 +311,7 @@ updated_members AS (
                 'admission', 'unindexed',
                 'reason', 'its runtime is not indexed, so whether it builds images on demand is unknown; re-push it, or have it accepted'
             )
-            WHEN t.visibility IN ('listed', 'benchmark') THEN jsonb_build_object(
+            WHEN t.visibility IN ('private', 'shared', 'collaborative') THEN jsonb_build_object(
                 'runnable', false,
                 'admission', 'needs_trust',
                 'reason', 'it builds its images on demand and failed the server''s schema check, so its author fixes and re-pushes it'
@@ -336,7 +326,7 @@ updated_members AS (
     LEFT JOIN job_counts jc ON jc.org = t.org AND jc.name = t.name
     LEFT JOIN trial_counts tc ON tc.org = t.org AND tc.name = t.name
     LEFT JOIN skill2env_task_origins orig ON orig.task_id = t.task_id
-    LEFT JOIN task_owner_trusts trust ON trust.task_id = t.task_id AND trust.digest = t.digest AND trust.trusted_by = t.contributor_id
+    LEFT JOIN validity_gate_results vgr ON vgr.task_id = t.task_id
     WHERE m.task_id = t.task_id
 )
 INSERT INTO canonical_task_viewer_counts (key, task_org, task_name, run_count, graded_trial_count)

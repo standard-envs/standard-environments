@@ -10,6 +10,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import InstrumentedAttribute
 
 from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
@@ -537,25 +538,34 @@ async def refresh_canonical_member_readiness(
     return changed
 
 
-async def queue_benchmark_families(session: AsyncSession, benchmark_id: UUID) -> int:
-    """Queue `(org, name)` families touched by runs or members of *benchmark_id*."""
+def _benchmark_families_select(
+    benchmark_ids: sa.Select[tuple[UUID]] | UUID,
+) -> sa.CompoundSelect[tuple[str, str]]:
+    """Select `(org, name)` families touched by members or runs of *benchmark_ids*."""
+
+    def _matches(col: InstrumentedAttribute[Any]) -> sa.ColumnElement[bool]:
+        """Match *col* against a single benchmark ID or a subquery of IDs."""
+        if isinstance(benchmark_ids, UUID):
+            return col == benchmark_ids
+        return col.in_(benchmark_ids)
+
     from_tasks = (
         sa.select(Task.org.label("org"), Task.name.label("name"))
         .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id)
-        .where(CustomBenchmarkTask.benchmark_id == benchmark_id)
+        .where(_matches(CustomBenchmarkTask.benchmark_id))
     )
     from_group_tasks = (
         sa.select(Task.org.label("org"), Task.name.label("name"))
         .join(RunGroupTask, RunGroupTask.task_id == Task.task_id)
         .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
-        .where(RunGroup.custom_benchmark_id == benchmark_id)
+        .where(_matches(RunGroup.custom_benchmark_id))
     )
     from_group_jobs = (
         sa.select(Task.org.label("org"), Task.name.label("name"))
         .join(JobSubmission, JobSubmission.task_id == Task.task_id)
         .join(RunGroupJob, RunGroupJob.job_id == JobSubmission.job_id)
         .join(RunGroup, RunGroup.group_id == RunGroupJob.group_id)
-        .where(RunGroup.custom_benchmark_id == benchmark_id)
+        .where(_matches(RunGroup.custom_benchmark_id))
     )
     from_executions = (
         sa.select(Task.org.label("org"), Task.name.label("name"))
@@ -563,13 +573,14 @@ async def queue_benchmark_families(session: AsyncSession, benchmark_id: UUID) ->
             RunGroupAttemptExecution, RunGroupAttemptExecution.task_id == Task.task_id
         )
         .join(RunGroup, RunGroup.group_id == RunGroupAttemptExecution.group_id)
-        .where(RunGroup.custom_benchmark_id == benchmark_id)
+        .where(_matches(RunGroup.custom_benchmark_id))
     )
-    rows = (
-        await session.execute(
-            sa.union(from_tasks, from_group_tasks, from_group_jobs, from_executions)
-        )
-    ).all()
+    return sa.union(from_tasks, from_group_tasks, from_group_jobs, from_executions)
+
+
+async def queue_benchmark_families(session: AsyncSession, benchmark_id: UUID) -> int:
+    """Queue `(org, name)` families touched by runs or members of *benchmark_id*."""
+    rows = (await session.execute(_benchmark_families_select(benchmark_id))).all()
     families = sorted({(org, name) for org, name in rows})
     if not families:
         return 0
@@ -600,8 +611,42 @@ async def refresh_user_canonical_task_counts(
         .join(Trial, Trial.task_id == Task.task_id)
         .where(Trial.submitted_by == user_id)
     )
+    parent_trial = sa.orm.aliased(Trial)
+    from_regraded_trials = (
+        sa.select(Task.org.label("org"), Task.name.label("name"))
+        .join(JobSubmission, JobSubmission.task_id == Task.task_id)
+        .join(parent_trial, parent_trial.trial_id == JobSubmission.retry_of_trial_id)
+        .where(
+            JobSubmission.adds_grade.is_(True),
+            parent_trial.submitted_by == user_id,
+        )
+    )
+    from_task_shares = (
+        sa.select(Task.org.label("org"), Task.name.label("name"))
+        .join(TaskShare, TaskShare.task_id == Task.task_id)
+        .where(TaskShare.user_id == user_id)
+    )
+    user_benchmarks = sa.select(CustomBenchmark.benchmark_id).where(
+        sa.or_(
+            CustomBenchmark.owner_id == user_id,
+            CustomBenchmark.benchmark_id.in_(
+                sa.select(CustomBenchmarkShare.benchmark_id).where(
+                    CustomBenchmarkShare.user_id == user_id
+                )
+            ),
+        )
+    )
     rows = (
-        await session.execute(sa.union(from_existing, from_jobs, from_trials))
+        await session.execute(
+            sa.union(
+                from_existing,
+                from_jobs,
+                from_trials,
+                from_regraded_trials,
+                from_task_shares,
+                _benchmark_families_select(user_benchmarks),
+            )
+        )
     ).all()
     if not rows:
         return 0

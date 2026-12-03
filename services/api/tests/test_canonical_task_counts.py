@@ -88,6 +88,16 @@ def test_migration_adds_count_columns_viewer_table_and_backfill() -> None:
     executed = "\n".join(call.args[0] for call in op.execute.call_args_list)
     assert "UPDATE canonical_dataset_task_members m" in executed
     assert "INSERT INTO canonical_task_viewer_counts" in executed
+    # Backfill excludes additional-grade jobs and aligns run_admission branches.
+    assert "authoritative_counted_trials" in executed
+    assert "js.grading_purpose IS DISTINCT FROM 'additional'" in executed
+    assert (
+        "WHEN t.visibility IN ('private', 'shared', 'collaborative') THEN "
+        "jsonb_build_object(\n                'runnable', false,\n"
+        "                'admission', 'needs_trust'"
+    ) in executed
+    assert "WHEN t.generated_origin IS NOT NULL THEN" in executed
+    assert "validity_gate_results vgr" in executed
 
 
 @pytest.mark.asyncio
@@ -718,6 +728,38 @@ async def test_role_change_crossing_admin_boundary_refreshes_user_viewer_counts(
 
     await user_roles.set_role(session, "u1", Role.DEV)
     refresh_user.assert_awaited_once_with(session, "u1")
+
+
+@pytest.mark.asyncio
+async def test_role_change_refreshes_shared_only_families(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Role demotion refreshes families reachable only via task or benchmark shares."""
+    captured: dict[str, object] = {}
+
+    async def fake_refresh(_session, **kwargs):
+        """Capture families refreshed for the role-changed user."""
+        captured.update(kwargs)
+        return len(kwargs.get("families", ()))
+
+    monkeypatch.setattr(
+        canonical_task_counts, "refresh_canonical_task_counts", fake_refresh
+    )
+    session = SimpleNamespace(
+        execute=AsyncMock(
+            return_value=_scalars_result([("shared-org", "bench-shared")])
+        )
+    )
+    changed = await canonical_task_counts.refresh_user_canonical_task_counts(
+        session,
+        "demoted-admin",  # type: ignore[arg-type]
+    )
+    assert changed == 1
+    assert captured["user_ids"] == ["demoted-admin"]
+    sql = str(session.execute.await_args.args[0])
+    assert "task_shares" in sql
+    assert "custom_benchmark_shares" in sql
+    assert "custom_benchmarks" in sql
 
 
 def test_fork_return_and_purge_triggers_cover_remaining_write_paths() -> None:
