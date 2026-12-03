@@ -93,6 +93,10 @@ def upgrade() -> None:
         "plugin_history_conversations",
         ["plugin", sa.text("created_at DESC"), sa.text("session_id DESC")],
     )
+    # CREATE TRIGGER takes SHARE ROW EXCLUSIVE on each source. Both locks stay
+    # through backfill until commit. A local PostgreSQL 18 replay held them for
+    # at most 270 ms with 10,000 rows per source and two descriptors per chat.
+    # https://www.postgresql.org/docs/18/explicit-locking.html
     op.execute(f"""
         CREATE FUNCTION plugin_history_run_sync() RETURNS trigger
         LANGUAGE plpgsql AS $$

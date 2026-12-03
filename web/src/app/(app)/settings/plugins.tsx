@@ -700,7 +700,7 @@ function PluginRunHistory({ plugin }: { plugin: string }) {
   return <PluginHistory plugin={plugin} noun={noun} items={items} {...rows} isError={rows.isError || rows.isFetchNextPageError} />;
 }
 
-/** The shared list state for runs and cumulative conversation pages. */
+/** The shared list state for runs and conversation pages. */
 interface PluginHistoryState {
   readonly items: readonly KeptRow[];
   readonly isError: boolean;
@@ -725,20 +725,63 @@ function PluginConversationHistory({ plugin }: { plugin: string }) {
   </>;
 }
 
+/** One live page linked to its preceding pages. */
+interface ConversationPageNode {
+  readonly previous?: ConversationPageNode;
+  readonly items: readonly KeptRow[];
+  readonly carried: readonly KeptRow[];
+}
+
+/** Compare an exclusive cursor without dropping its submillisecond timestamp precision. */
+function beforeConversationCursor(row: KeptRow, after: PluginConversationAfter): boolean {
+  const milliseconds = Date.parse(row.createdAt) - Date.parse(after.createdAt);
+  if (milliseconds) return milliseconds < 0;
+  const left = /\.(\d+)/.exec(row.createdAt)?.[1] ?? "";
+  const right = /\.(\d+)/.exec(after.createdAt)?.[1] ?? "";
+  const fraction = left.padEnd(6, "0").slice(3).localeCompare(right.padEnd(6, "0").slice(3));
+  return (fraction || row.id.localeCompare(after.id)) < 0;
+}
+
 /** Keep every loaded cursor subscribed so updates and withdrawals reach earlier pages. */
-function ConversationPages({ plugin, after, previous = EMPTY_HISTORY.items, pages, loadMore, report, previousError = false, previousFetching = false }: {
-  plugin: string; after?: PluginConversationAfter; previous?: readonly KeptRow[]; pages: number; loadMore: () => void; previousError?: boolean; previousFetching?: boolean; report: (history: PluginHistoryState) => void;
+function ConversationPages({ plugin, after, previous, pages, loadMore, report, previousError = false, previousFetching = false }: {
+  plugin: string; after?: PluginConversationAfter; previous?: ConversationPageNode; pages: number; loadMore: () => void; previousError?: boolean; previousFetching?: boolean; report: (history: PluginHistoryState) => void;
 }) {
   const page = usePluginConversationsPage(plugin, after);
-  const items = useMemo(/** Merge the loaded pages without duplicating a boundary row. */ () => {
-    const seen = new Set(previous.map(/** Previously shown ids. */ (row) => row.id));
-    return [...previous, ...(page.data ?? []).slice(0, PLUGIN_HISTORY_PAGE_SIZE)
-      .filter(/** A live change may move a row across a loaded boundary. */ (row) => !seen.has(row.sessionId)).map(conversationRow)];
-  }, [page.data, previous]);
-  const boundary = page.data && page.data.length > PLUGIN_HISTORY_PAGE_SIZE ? page.data[PLUGIN_HISTORY_PAGE_SIZE - 1] : undefined;
+  const cursor = after ? pluginCursor(after.createdAt, after.id) : undefined;
+  const [last, setLast] = useState({ authority: page.authority, cursor, data: page.data, previous: previous?.items });
+  if ((page.data !== undefined || !page.zeroPending || last.authority !== page.authority)
+    && (last.authority !== page.authority || last.cursor !== cursor || last.data !== page.data || last.previous !== previous?.items)) {
+    setLast({ authority: page.authority, cursor, data: page.data, previous: previous?.items });
+  }
+  const retaining = page.zeroPending && !!after && last.cursor !== cursor && last.authority === page.authority;
+  const data = page.data ?? (retaining ? last.data : undefined);
+  const carried = useMemo(/** Keep displayed predecessor rows that moved behind the replacement cursor. */ () =>
+    retaining && after ? (last.previous ?? []).filter(/** Only rows now belonging to this older page. */ (row) => beforeConversationCursor(row, after)) : EMPTY_HISTORY.items,
+  [retaining, after, last.previous]);
+  const local = useMemo(/** Map this page's displayed metadata once. */ () =>
+    (data ?? []).slice(0, PLUGIN_HISTORY_PAGE_SIZE).map(conversationRow), [data]);
+  const node = useMemo(/** Link page-local rows to earlier live pages. */ () => ({ previous, items: local, carried }), [previous, local, carried]);
+  const boundary = data && data.length > PLUGIN_HISTORY_PAGE_SIZE ? data[PLUGIN_HISTORY_PAGE_SIZE - 1] : undefined;
   const next = useMemo(/** The next page's exact exclusive boundary. */ () => boundary
     ? { createdAt: boundary.createdAt, id: boundary.sessionId } : undefined, [boundary]);
   const nested = pages > 1 && !!next;
+  const items = useMemo(/** Flatten and deduplicate once at the loaded leaf. */ () => {
+    if (nested) return EMPTY_HISTORY.items;
+    const chain: ConversationPageNode[] = [];
+    for (let current: ConversationPageNode | undefined = node; current; current = current.previous) chain.push(current);
+    const seen = new Set<string>();
+    const combined: KeptRow[] = [];
+    for (const part of chain.reverse()) {
+      for (const rows of [part.carried, part.items]) {
+        for (const row of rows) {
+          if (seen.has(row.id)) continue;
+          seen.add(row.id);
+          combined.push(row);
+        }
+      }
+    }
+    return combined;
+  }, [nested, node]);
   const { isError, isSuccess, isFetching, refetch } = page;
   useLayoutEffect(/** Publish before paint without moving the rendered list under a new cursor component. */ () => {
     if (nested) return;
@@ -746,7 +789,7 @@ function ConversationPages({ plugin, after, previous = EMPTY_HISTORY.items, page
       hasNextPage: !!boundary || (!!after && !page.data),
       fetchNextPage: /** Load another live page, or retry the failed page. */ () => boundary ? loadMore() : void refetch() });
   }, [nested, items, isError, isSuccess, isFetching, after, boundary, page.data, refetch, loadMore, previousError, previousFetching, report]);
-  return nested && next ? <ConversationPages key={pluginCursor(next.createdAt, next.id)} plugin={plugin} after={next} previous={items} pages={pages - 1} loadMore={loadMore} previousError={previousError || isError} previousFetching={previousFetching || isFetching} report={report} /> : null;
+  return nested && next ? <ConversationPages plugin={plugin} after={next} previous={node} pages={pages - 1} loadMore={loadMore} previousError={previousError || isError} previousFetching={previousFetching || isFetching} report={report} /> : null;
 }
 
 /** The existing expandable rows and download actions for either history reader. */

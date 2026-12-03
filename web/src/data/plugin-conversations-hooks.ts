@@ -11,10 +11,10 @@ import { useZeroListChange, useZeroPluginConversations, type PluginConversationA
 
 import { ApiRequestError } from "./client";
 import { PLUGINS_KEY } from "./plugin-cards-hooks";
-import { fetchPluginConversations, pluginConversationFromWire, pluginConversationWireSchema, pluginCursor, PLUGIN_HISTORY_PAGE_SIZE } from "./plugin-settings-client";
+import { fetchPluginConversations, pluginConversationFromWire, pluginConversationWireSchema, pluginCursor, PLUGIN_HISTORY_PAGE_SIZE, type PluginConversation } from "./plugin-settings-client";
 
 /** Normalize UTC offsets and pad fractions without passing microseconds through Date. */
-export function canonicalConversationAfter(after: PluginConversationAfter): PluginConversationAfter | undefined {
+function canonicalConversationAfter(after: PluginConversationAfter): PluginConversationAfter | undefined {
   const matched = /^(.*T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}:\d{2})$/.exec(after.createdAt);
   if (!matched || !z.iso.datetime({ offset: true }).safeParse(after.createdAt).success) return undefined;
   const instant = new Date(`${matched[1]}${matched[3]}`);
@@ -42,7 +42,7 @@ export function usePluginConversationsPage(plugin: string, after?: PluginConvers
   }, [rows, plugin]);
   const waiting = rows === ZERO_PENDING;
   const revoked = rows && typeof rows === "object" && "zeroReadRevokedAt" in rows ? rows.zeroReadRevokedAt : undefined;
-  const scope = JSON.stringify([identity.userId, enabled, plugin]);
+  const scope = JSON.stringify([identity.userId, identity.role, enabled, plugin]);
   const [authority, setAuthority] = useState({ scope, revoked });
   if (authority.scope !== scope || (revoked !== undefined && authority.revoked !== revoked)) setAuthority({ scope, revoked });
   const generation = authority.scope === scope ? revoked ?? authority.revoked : revoked;
@@ -54,7 +54,12 @@ export function usePluginConversationsPage(plugin: string, after?: PluginConvers
   });
   const status = zeroQueryStatus(replica !== undefined, rest, waiting);
   const denied = rest.error instanceof ApiRequestError && [401, 403, 404].includes(rest.error.status);
-  return { ...status, data: waiting || !enabled ? undefined : replica ?? (denied ? undefined : rest.data),
+  let data: PluginConversation[] | undefined;
+  if (enabled && !waiting) {
+    if (replica !== undefined) data = replica;
+    else if (!denied) data = rest.data;
+  }
+  return { ...status, authority: JSON.stringify([scope, generation, listGeneration]), zeroPending: waiting, data,
     isSuccess: !waiting && enabled && (replica !== undefined || rest.isSuccess),
     isFetching: waiting || (replica === undefined && rest.isFetching), refetch: rest.refetch };
 }

@@ -1,6 +1,7 @@
 import {defineQueries, defineQuery, type Query, type Row} from '@rocicorp/zero';
 import {z} from 'zod';
 import {isAdminRole} from './benchmark-flags.ts';
+import {PLUGIN_HISTORY_PAGE_SIZE} from './plugin-history-page.ts';
 import {zql, type Schema, type SyncContext} from './schema.ts';
 
 const taskId = z.object({taskId: z.uuid()});
@@ -57,7 +58,7 @@ const runStatus = z.enum(['pending', 'running', 'succeeded', 'failed', 'cancelle
 /** A UUID in the lower case the replica stores, whatever case its caller wrote it in, as REST parses one in any case. */
 const lowerUuid = z.uuid().transform(id => id.toLowerCase());
 /** One existing REST history page, with the extra row that tells the client another page exists. */
-const PLUGIN_HISTORY_WINDOW = 50 + 1;
+const PLUGIN_HISTORY_WINDOW = PLUGIN_HISTORY_PAGE_SIZE + 1;
 /** Exact plugin selection and an exclusive cursor in the projection's canonical UTC microsecond form. */
 const pluginHistoryArgs = z.strictObject({plugin: z.string().min(1), after: z.strictObject({
   createdAt: z.iso.datetime({precision: 6}), id: z.guid().transform(/** Match PostgreSQL UUID text without requiring RFC version bits. */ id => id.toLowerCase()),

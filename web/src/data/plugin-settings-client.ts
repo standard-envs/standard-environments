@@ -12,6 +12,8 @@ import { ApiRequestError } from "@/data/client";
 import type { RunLaunchRequest } from "@/data/run-setup";
 import { API_BASE_URL } from "@/lib/api-base";
 
+export { PLUGIN_HISTORY_PAGE_SIZE } from "../../../services/zero/src/plugin-history-page";
+
 /** Everyone may launch, admins only, or nobody. */
 export type PluginLaunch = "everyone" | "admins" | "off";
 
@@ -351,10 +353,6 @@ const pluginRunWireSchema = z.object({
   error: z.string().nullable(),
   created_at: z.string(),
 });
-
-// Review (PR 2961), not valid: this is a page size, not a cap — every older run or
-// conversation is reached via Load more, and 50 matches the server default.
-export const PLUGIN_HISTORY_PAGE_SIZE = 50;
 
 /** Keyset cursor from the last item of a previous plugin runs or conversations page. */
 export function pluginCursor(createdAt: string, id: string): string {

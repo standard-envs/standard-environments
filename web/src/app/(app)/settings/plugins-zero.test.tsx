@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -354,6 +354,75 @@ it("keeps an expanded conversation open while loading another live page", async 
   expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(51);
   expect(panel.querySelector(`[data-analysis-id="${first[0].sessionId}"] button[data-run-summary]`)).toHaveAttribute("aria-expanded", "true");
   expect(within(panel).getByRole("button", { name: first[0].files[0].path })).toBeInTheDocument();
+});
+
+it.each([1, 3])("keeps expanded boundary and older rows while %i insertions replace a live cursor", async (count) => {
+  const first = Array.from({ length: 51 }, (_, index) => conversation(index + 1));
+  const key = JSON.stringify(["benchmark-builder", undefined]);
+  const secondKey = JSON.stringify(["benchmark-builder", { createdAt: first[49].createdAt, id: first[49].sessionId }]);
+  const added = Array.from({ length: count }, (_, index) => ({ ...conversation(1000 + index), createdAt: `2026-12-03T12:00:01.${String(999999 - index).padStart(6, "0")}Z` }));
+  const inserted = [...added, ...first].slice(0, 51);
+  const replacementKey = JSON.stringify(["benchmark-builder", { createdAt: first[49 - count].createdAt, id: first[49 - count].sessionId }]);
+  chatRows({ [key]: first, [secondKey]: [first[50]] });
+  show();
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  fireEvent.click(within(panel).getByRole("button", { name: "Load more" }));
+  const oldRow = panel.querySelector(`[data-analysis-id="${first[50].sessionId}"]`) as HTMLElement;
+  const boundaryRow = panel.querySelector(`[data-analysis-id="${first[49].sessionId}"]`) as HTMLElement;
+  const boundarySummary = within(boundaryRow).getByRole("button");
+  fireEvent.click(boundarySummary);
+  const summary = within(oldRow).getByRole("button");
+  fireEvent.click(summary);
+  summary.focus();
+
+  act(() => replica.commit({ conversations: { [key]: inserted, [secondKey]: [first[50]], [replacementKey]: ZERO_PENDING } }));
+  expect(oldRow).toBeInTheDocument();
+  expect(boundaryRow).toBeInTheDocument();
+  expect(boundarySummary).toHaveAttribute("aria-expanded", "true");
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(51 + count);
+  expect(summary).toHaveAttribute("aria-expanded", "true");
+  expect(summary).toHaveFocus();
+
+  act(() => replica.commit({ conversations: { [key]: inserted, [replacementKey]: [...first.slice(50 - count, 50), { ...first[50], status: "failed" }] } }));
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(51 + count);
+  expect(oldRow).toHaveTextContent("failed");
+  expect(boundaryRow).toBeInTheDocument();
+  expect(boundarySummary).toHaveAttribute("aria-expanded", "true");
+  expect(summary).toHaveAttribute("aria-expanded", "true");
+  expect(summary).toHaveFocus();
+  expect(within(oldRow).getByRole("button", { name: first[50].files[0].path })).toBeInTheDocument();
+  expect(pluginsApi.fetchPluginConversations).not.toHaveBeenCalled();
+});
+
+it.each(["viewer", "role", "allowed role", "list generation", "Zero revocation", "denied REST"])("clears a retained cursor tail after %s changes its authority", async (change) => {
+  const first = Array.from({ length: 51 }, (_, index) => conversation(index + 1));
+  const key = JSON.stringify(["benchmark-builder", undefined]);
+  const secondKey = JSON.stringify(["benchmark-builder", { createdAt: first[49].createdAt, id: first[49].sessionId }]);
+  const inserted = [conversation(0), ...first.slice(0, 50)];
+  const replacementKey = JSON.stringify(["benchmark-builder", { createdAt: first[48].createdAt, id: first[48].sessionId }]);
+  chatRows({ [key]: first, [secondKey]: [first[50]] });
+  show();
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  fireEvent.click(within(panel).getByRole("button", { name: "Load more" }));
+  const oldRow = panel.querySelector(`[data-analysis-id="${first[50].sessionId}"]`) as HTMLElement;
+  const boundaryRow = panel.querySelector(`[data-analysis-id="${first[49].sessionId}"]`) as HTMLElement;
+  fireEvent.click(within(boundaryRow).getByRole("button"));
+  fireEvent.click(within(oldRow).getByRole("button"));
+  act(() => replica.commit({ conversations: { [key]: inserted, [replacementKey]: ZERO_PENDING } }));
+  expect(oldRow).toBeInTheDocument();
+  expect(boundaryRow).toBeInTheDocument();
+
+  vi.mocked(pluginsApi.fetchPluginConversations).mockRejectedValue(new api.ApiRequestError("Forbidden", 403));
+  act(() => {
+    if (change === "viewer") identityStore.setIdentity({ ...identityStore.PRESETS.admin, userId: "33333333-3333-4333-8333-333333333333" });
+    if (change === "role") identityStore.setIdentity(identityStore.PRESETS.contributor);
+    if (change === "allowed role") identityStore.setIdentity({ ...identityStore.PRESETS.admin, role: "dev" });
+    if (change === "list generation") replica.commit({ listGeneration: 2 });
+    if (change === "Zero revocation") replica.commit({ conversations: { [key]: inserted, [replacementKey]: { zeroReadRevokedAt: 1 } } });
+    if (change === "denied REST") replica.commit({ conversations: { [key]: inserted } });
+  });
+  await waitFor(() => expect(oldRow).not.toBeInTheDocument());
+  expect(boundaryRow).not.toBeInTheDocument();
 });
 
 it.each([
