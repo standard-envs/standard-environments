@@ -1,0 +1,7 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "gemini/sta-105-threat-model-owners"
+  at: "2026-12-03T20:48:46.759086Z"
+  kind: reread
+  status: pass
+  method: "Read TM-01, TM-27, TM-29, TM-30, TM-31..35, TM-36, TM-38, Risk acceptance, and Source review against Dave's STA-105 Linear decisions; unrelated rows and live infrastructure were not re-verified."
+  details: "Renewed TM-29, TM-30, TM-36, TM-38 narrowly to 2027-03-01 with owner Dave; assigned owner Dave (and 2027-03-01 review dates; 2027-01-01 kept on TM-32) to TM-31..35; left TM-01 and TM-27 pending on their controls."
