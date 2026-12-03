@@ -339,3 +339,11 @@ def test_unportable_images_exclude_published_registry_digests():
         images={registry.reference: registry, local.reference: local},
     )
     assert report.unportable_images == [local]
+
+
+@pytest.mark.parametrize("value", [None, 123])
+def test_nontext_harbor_timestamp_is_absent(value):
+    """Missing or non-text Harbor timestamps cannot become instants."""
+    from ge_api.services.ingest import _as_datetime
+
+    assert _as_datetime(value) is None
