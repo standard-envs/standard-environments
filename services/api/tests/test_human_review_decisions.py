@@ -439,6 +439,9 @@ async def test_replaying_the_same_request_reads_the_round_it_saved_on(
 async def test_replaying_a_key_with_a_changed_body_is_refused(world):
     """A reused key with a different body is refused as already used."""
     first = _body(selected_candidate_ids=[CANDIDATE_B])
+    # Seeds the stored digest with the production helper, as a saved row holds one.
+    # Dropping selected_candidate_ids from that helper matches the digests, so no
+    # conflict is raised and the raises assertion fails (checked by mutation).
     stored = decisions._digest(first.model_dump(mode="json", exclude_none=True))
     replayed = SimpleNamespace(request_digest=stored, collection_id=COLLECTION_ID)
     session = _session(executes=[[replayed]])

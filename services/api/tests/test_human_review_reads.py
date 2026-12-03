@@ -27,7 +27,16 @@ from human_review_session_support import (
     unread_answers,
 )
 
-from ge_api.db.tables import JobSubmission, RunGroup, RunGroupTask
+from ge_api.db.tables import (
+    JobSubmission,
+    RunGroup,
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
+    RunGroupAttemptSlot,
+    RunGroupTarget,
+    RunGroupTask,
+    Task,
+)
 from ge_api.db.tables.harbor import TrialReward
 from ge_api.db.tables.human_reviews import HumanReviewDecision
 from ge_api.human_review_schemas import HumanReviewRead
@@ -58,17 +67,39 @@ def _decision(revision=1, outcome="favorite"):
     )
 
 
-def _job_row(status):
-    """Build an inventory row with its group, task and job set and the rest empty."""
+def _job_row(status, *, retries=0):
+    """Build an inventory row joined as production joins it: every slot present."""
+    slot_id, job_id = uuid4(), uuid4()
     fields: dict[str, Any] = dict(
-        group=RunGroup(group_id=GROUP_ID, target_count=2, retry_max_retries=0),
+        group=RunGroup(group_id=GROUP_ID, target_count=2, retry_max_retries=retries),
         task=RunGroupTask(group_id=GROUP_ID, task_id=TASK_ID),
-        slot=None,
-        current_execution=None,
-        execution=None,
-        job=JobSubmission(status=status),
-        target=None,
-        version=None,
+        slot=RunGroupAttemptSlot(
+            slot_id=slot_id,
+            group_id=GROUP_ID,
+            task_id=TASK_ID,
+            target_ordinal=0,
+            sample_ordinal=0,
+        ),
+        current_execution=RunGroupAttemptCurrentExecution(
+            slot_id=slot_id, attempt_number=1, job_id=job_id
+        ),
+        execution=RunGroupAttemptExecution(
+            slot_id=slot_id,
+            attempt_number=1,
+            group_id=GROUP_ID,
+            task_id=TASK_ID,
+            job_id=job_id,
+            automatic_retry_decision=None,
+        ),
+        job=JobSubmission(job_id=job_id, task_id=TASK_ID, status=status),
+        target=RunGroupTarget(group_id=GROUP_ID, ordinal=0, harness="harbor"),
+        version=Task(
+            task_id=TASK_ID,
+            org="org",
+            name="task",
+            version=1,
+            digest=_digest_of("task"),
+        ),
     )
     return _InventoryRow(**fields)
 
@@ -153,6 +184,17 @@ async def test_round_less_launch_still_collecting_names_its_waiting_state(
     monkeypatch.setattr(reads, "_inventory", inventory)
     result = await reads.read_human_review(_session(), REVIEWER, GROUP_ID, TASK_ID)
     assert (result.state, result.intended_count) == (state, 2)
+
+
+async def test_a_failed_run_with_an_automatic_retry_pending_stays_collecting(
+    monkeypatch, world
+):
+    """A failed run whose automatic retry is still pending is not done yet."""
+    rows = [_job_row(RunStatus.FAILED, retries=2) for _ in range(2)]
+    monkeypatch.setattr(reads, "_collection", _returning(None))
+    monkeypatch.setattr(reads, "_inventory", _returning((None, None, rows, None)))
+    result = await reads.read_human_review(_session(), REVIEWER, GROUP_ID, TASK_ID)
+    assert (result.state, result.intended_count) == ("collecting_runs", 2)
 
 
 @pytest.mark.parametrize(
