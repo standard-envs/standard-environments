@@ -935,22 +935,44 @@ function declarations(body) {
   });
 }
 
-// Review finding shown invalid: drawsBox has no test of its own, since planting in landing.css a rule it must flag
-// and one it must pass is its red-then-green proof, recorded in this PR's OKF attestation.
-/** Tells whether a declaration draws a button's box: any `--button` value, or a background, padding or border property
- * unless every part is a zero length, none or a clear color, or it is a border shorthand with zero width or no style. */
+/** Tells whether a declaration draws a button's box, which a border shorthand with zero width or no style never does. Otherwise any `--button`
+ * value does, as does a background, padding or border value with a part that is not a zero length, none, `transparent` or a zero-alpha hex color. */
 function drawsBox([property, value]) {
-  if (value.includes("var(--button")) return true;
-  if (!/^(background|padding|border(?!-(collapse|spacing)$))(-[\w-]+)?$/.test(property)) return false;
   // Each function call, innermost first, becomes one `fn` part, so a zero inside a color never counts as a width.
   let flat = value;
   while (/[\w-]*\([^()]*\)/.test(flat)) flat = flat.replace(/[\w-]*\([^()]*\)/g, "fn");
   const parts = flat.split(/[\s,]+/);
   const zero = /^[+-]?(0+\.?0*|\.0+)([a-z]+|%)?$/;
-  if (parts.every(/** Tells whether one part draws nothing. */ (part) => zero.test(part) || /^(none|transparent|#[\da-f]{3}0|#[\da-f]{6}00)$/.test(part))) return false;
   const shorthand = /^border(-(top|right|bottom|left|block|inline)(-(start|end))?)?$/.test(property);
-  return !(shorthand && parts.some(/** Finds a zero width or a none or hidden style. */ (part) => zero.test(part) || /^(none|hidden)$/.test(part)));
+  if (shorthand && parts.some(/** Finds a zero width or a none or hidden style. */ (part) => zero.test(part) || /^(none|hidden)$/.test(part))) return false;
+  if (value.includes("var(--button")) return true;
+  if (!/^(background|padding|border(?!-(collapse|spacing)$))(-[\w-]+)?$/.test(property)) return false;
+  return !parts.every(/** Tells whether one part draws nothing. */ (part) => zero.test(part) || /^(none|transparent|#[\da-f]{3}0|#[\da-f]{6}00)$/.test(part));
 }
+
+/** Checks drawsBox on declarations the built styles may not contain: each box it must flag and each reset it must pass. */
+test("a footer-link declaration counts as a button's box only when it draws one", () => {
+  const cases = [
+    ["background: var(--button)", true],
+    ["color: var(--button-text)", true],
+    ["padding-inline: 8px", true],
+    ["background-image: linear-gradient(red, blue)", true],
+    ["border: 1px solid black", true],
+    ["border: 1px solid rgb(0, 0, 0)", true],
+    ["border-top: 2px solid hsl(0 0% 0%)", true],
+    ["background: transparent !important", false],
+    ["background: transparent /* was var(--button) */", false],
+    ["background: #0000", false],
+    ["padding: 0 0", false],
+    ["border: none", false],
+    ["border-bottom: 2px hidden currentColor", false],
+    ["border: 0 solid rgb(0, 0, 0)", false],
+    ["border: 0 solid var(--button)", false],
+    ["border-collapse: collapse", false],
+    ["text-decoration: underline", false],
+  ];
+  for (const [text, box] of cases) assert.equal(drawsBox(declarations(text)[0]), box, text);
+});
 
 /** Checks no built style reaches a footer link, in any state or theme, with a button's box or colors, by matching each selector on every page. */
 test("no built style gives a footer link the button styling", () => {

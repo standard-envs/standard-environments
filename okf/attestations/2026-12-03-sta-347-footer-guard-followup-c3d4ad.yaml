@@ -19,3 +19,10 @@
   status: pass
   method: "Read the public-site footer sentence of main-vm.md against drawsBox and the button-styling test in landing/tests/landing-build.test.mjs on this branch. With border: 0px solid transparent, background: transparent and --note: x background: red planted, the old guard failed and the new one passed; with padding: 0 4px, border: 1px solid transparent, a background after a custom property, a var(--button) background and a 2px border-bottom planted, both failed; all 49 tests in the file passed with the plants removed. The rest of the note was not reread."
   details: "The footer sentence now says a declaration passes the button-styling test when every part of its value is a zero length, none or a clear color, or when it is a border shorthand with zero width or no style."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-347-footer-guard-followup"
+  at: "2026-12-03T20:20:20.094639Z"
+  kind: reread
+  status: pass
+  method: "Reread the landing footer paragraph against drawsBox and the new table test in landing/tests/landing-build.test.mjs, and ran the build's esbuild 0.28.2 with --minify on rgba(0,0,0,0), hsl(0 0% 0% / 0) and rgb(0 0 0 / 0%), which it writes as #0000; the rest of the runbook was not reread."
+  details: "The footer guard's exemption now names transparent and zero-alpha hex colors instead of any clear color, and a zero-width or styleless border shorthand passes whatever its color."
