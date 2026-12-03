@@ -3,19 +3,25 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Sequence
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
+    CliJobImport,
     Dataset,
     JobSubmission,
     Task,
+    Trial,
 )
 from ge_api.services import cli_run_import, results
 from ge_api.services.cli_run_artifacts import (
@@ -25,10 +31,12 @@ from ge_api.services.cli_run_artifacts import (
 )
 from ge_api.services.cli_run_import import (
     CliRunArtifactError,
+    CliRunImportConflict,
     apply_cli_run_import,
 )
 from ge_api.services.results import _TrialCandidate, _TrialEvidence
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -289,6 +297,991 @@ async def _publication(session) -> tuple[UUID, list[Task]]:
 
 def _candidate(payload: dict[str, object]) -> _TrialCandidate:
     return _TrialCandidate(result=payload, evidence=_TrialEvidence())
+
+
+def _canonical_attribution_rows() -> tuple[
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    Task,
+    CanonicalDatasetTask,
+    Task,
+]:
+    """Build a publication with two complete canonical task memberships."""
+    dataset_id = uuid4()
+    publication = CanonicalDatasetPublication(
+        dataset_id=dataset_id,
+        name="example/benchmark",
+        version="1.0.0",
+        source_revision_kind="git_commit",
+        source_revision_value=_commit("source"),
+        manifest_digest=_digest("manifest"),
+        manifest_format="ge.harbor-dataset-manifest/v1",
+        converter_name="harbor-convert",
+        converter_version="1",
+        converter_mapping_digest=_digest("mapping"),
+        harbor_version="1",
+        source_upstream="https://example.invalid/benchmark",
+        source_digest=_digest("source"),
+        license_expression="Apache-2.0",
+        license_source="https://example.invalid/LICENSE",
+        notices=[],
+        created_by=ADMIN.user_id,
+        created_at=datetime(2026, 8, 25, tzinfo=UTC),
+        signed_in_scored_run_count=0,
+        public_scored_run_count=0,
+        is_current=True,
+    )
+    tasks: list[Task] = []
+    memberships: list[CanonicalDatasetTask] = []
+    for ordinal, marker in enumerate(("a", "b")):
+        task = Task(
+            task_id=uuid4(),
+            org="example",
+            name=f"task-{marker}",
+            version=1,
+            digest=_digest(f"canonical-{marker}"),
+            archive_digest=_digest(f"archive-{marker}"),
+            contributor_id=ADMIN.user_id,
+            title=f"Task {marker}",
+            domain="science",
+            state=ReviewState.ACCEPTED,
+            provenance=TaskProvenance.BENCHMARK_REFERENCE,
+            visibility=TaskVisibility.BENCHMARK,
+        )
+        membership = CanonicalDatasetTask(
+            dataset_id=dataset_id,
+            ordinal=ordinal,
+            source_task_id=f"task-{marker}",
+            harbor_name=f"example/task-{marker}",
+            bundle_path=f"tasks/task-{marker}",
+            task_id=task.task_id,
+            task_digest=task.digest,
+            bundle_manifest_digest=task.archive_digest,
+            step_count=1,
+            verifier_environment_mode="separate",
+            environment_type="docker",
+            criterion_count=1,
+            dimensions=["reward"],
+            app_identities=[],
+        )
+        tasks.append(task)
+        memberships.append(membership)
+    return publication, memberships[0], tasks[0], memberships[1], tasks[1]
+
+
+def _canonical_artifact(executed_task_digest: str) -> CliTrialArtifact:
+    """Build a typed retained run whose task name identifies task-a."""
+    source_job_id = uuid4()
+    source_trial_id = uuid4()
+    trial_name = "task-a__trial"
+    source_job_dir = Path("/retained/jobs/source")
+    source_trial_dir = source_job_dir / trial_name
+    analysis_job_id = uuid4()
+    analysis_trial_id = uuid4()
+    analysis = CliAnalysisArtifact(
+        source_harbor_job_id=analysis_job_id,
+        source_analysis_trial_id=analysis_trial_id,
+        target_trial_name=trial_name,
+        job_ref="jobs/example/analyze",
+        trial_ref="jobs/example/analyze/analysis-task-a",
+        job_digest=_digest("analysis-job"),
+        trial_digest=_digest("analysis-trial"),
+        report_digest=_digest("analysis-report"),
+        report={
+            "checks": {
+                "reward_hacking": {"outcome": "pass", "explanation": "clear"},
+                "task_specification": {"outcome": "pass", "explanation": "clear"},
+            }
+        },
+        agent="codex",
+        model="openai/gpt-5.5",
+        job_payload={"id": str(analysis_job_id), "n_total_trials": 1},
+        trial_candidate=_candidate(
+            {"id": str(analysis_trial_id), "trial_name": "analysis-task-a"}
+        ),
+        source_job_dir=Path("/retained/jobs/analyze"),
+        source_trial_dir=Path("/retained/jobs/analyze/analysis-task-a"),
+    )
+    return CliTrialArtifact(
+        catalog_dataset_id="example/benchmark",
+        verification_run_id="accepted-run",
+        source_harbor_job_id=source_job_id,
+        source_trial_id=source_trial_id,
+        trial_name=trial_name,
+        task_name="example/task-a",
+        source_task_id_hint="task-a",
+        executed_task_digest=executed_task_digest,
+        job_ref="jobs/example/source/run",
+        trial_ref=f"jobs/example/source/run/{trial_name}",
+        job_digest=_digest("source-job"),
+        trial_digest=_digest("source-trial"),
+        job_payload={"id": str(source_job_id), "n_total_trials": 1},
+        trial_candidate=_candidate(
+            {
+                "id": str(source_trial_id),
+                "trial_name": trial_name,
+                "task_name": "example/task-a",
+                "_lock_task_digest": executed_task_digest,
+            }
+        ),
+        source_job_dir=source_job_dir,
+        source_trial_dir=source_trial_dir,
+        analysis=analysis,
+    )
+
+
+def _cli_run_import_record(
+    artifact: CliTrialArtifact, task: Task, dataset_id: UUID
+) -> CliJobImport:
+    """Build complete run-projection provenance for a retained source trial."""
+    return CliJobImport(
+        job_id=uuid4(),
+        projection_kind=cli_run_import.CLI_TASK_RUN,
+        source_harbor_job_id=artifact.source_harbor_job_id,
+        source_trial_id=artifact.source_trial_id,
+        source_job_digest=artifact.job_digest,
+        source_trial_digest=artifact.trial_digest,
+        source_report_digest=None,
+        executed_task_digest=artifact.executed_task_digest,
+        canonical_task_id=task.task_id,
+        canonical_task_digest=task.digest,
+        dataset_id=dataset_id,
+        artifact_ref=artifact.trial_ref,
+        importer_version=cli_run_import.IMPORTER_VERSION,
+    )
+
+
+def _projection_fixture():
+    """Return independent expected values and durable rows for one run projection."""
+    publication, membership, task, _, _ = _canonical_attribution_rows()
+    artifact = _canonical_artifact(task.digest)
+    projected_id = uuid4()
+    expected = {
+        "projection_kind": cli_run_import.CLI_TASK_RUN,
+        "source_harbor_job_id": artifact.source_harbor_job_id,
+        "source_trial_id": artifact.source_trial_id,
+        "source_job_digest": artifact.job_digest,
+        "source_trial_digest": artifact.trial_digest,
+        "source_report_digest": None,
+        "executed_task_digest": artifact.executed_task_digest,
+        "canonical_task_id": task.task_id,
+        "canonical_task_digest": task.digest,
+        "dataset_id": publication.dataset_id,
+        "artifact_ref": artifact.trial_ref,
+        "importer_version": cli_run_import.IMPORTER_VERSION,
+    }
+    record = _cli_run_import_record(artifact, task, publication.dataset_id)
+    record.job_id = projected_id
+    submission = JobSubmission(
+        job_id=projected_id,
+        kind="harbor_run",
+        submitted_by=ADMIN.user_id,
+        task_id=task.task_id,
+        status=RunStatus.SUCCEEDED,
+        environment="docker",
+        harbor_job_config={
+            "agents": [{"name": "codex", "model_name": "openai/gpt-5.5"}],
+            "tasks": [{"name": artifact.task_name}],
+        },
+        attempts=0,
+        max_attempts=3,
+        orchestration="external",
+        deployment="local",
+    )
+    trial = Trial(
+        trial_id=artifact.source_trial_id,
+        job_id=projected_id,
+        trial_name=artifact.trial_name,
+        task_name=artifact.task_name,
+        agent_name="codex",
+        credential_source=CredentialSource.UNKNOWN,
+    )
+    return artifact, projected_id, expected, record, submission, trial
+
+
+class _Rows:
+    """Provide row access for session execute results."""
+
+    def __init__(self, rows: Sequence[tuple[object, ...]]) -> None:
+        """Hold rows returned by a fake session read."""
+        self._rows = list(rows)
+
+    def all(self) -> list[tuple[object, ...]]:
+        """Return every configured row."""
+        return self._rows
+
+    def first(self) -> tuple[object, ...] | None:
+        """Return the first configured row, if any."""
+        return self._rows[0] if self._rows else None
+
+
+class _Values:
+    """Provide access to a scalar query result."""
+
+    def __init__(self, values: list[object]) -> None:
+        """Hold scalar values returned by a fake session read."""
+        self._values = values
+
+    def all(self) -> list[object]:
+        """Return every configured scalar value."""
+        return self._values
+
+
+class _CanonicalSession:
+    """Answer canonical reads from transient publication and task rows."""
+
+    def __init__(
+        self,
+        publication: CanonicalDatasetPublication,
+        memberships: list[CanonicalDatasetTask],
+        tasks: list[Task],
+        artifact: CliTrialArtifact,
+        imported_elsewhere: list[tuple[CliJobImport, str]] | None = None,
+    ) -> None:
+        """Keep domain rows for keyed responses at the session boundary."""
+        self.publication = publication
+        self.memberships = memberships
+        self.tasks = tasks
+        self.artifact = artifact
+        self.imported_elsewhere = imported_elsewhere or []
+
+    async def scalar(self, statement):
+        """Return a publication or matching membership field by its key."""
+        description = statement.column_descriptions[0]
+        values = tuple(statement.compile().params.values())
+        if description["entity"] is CanonicalDatasetPublication:
+            pinned = next((value for value in values if isinstance(value, UUID)), None)
+            if pinned is not None and pinned != self.publication.dataset_id:
+                return None
+            return self.publication
+        name = description["name"]
+        if name == "harbor_name":
+            return next(
+                (
+                    membership.harbor_name
+                    for membership in self.memberships
+                    if membership.dataset_id == self.publication.dataset_id
+                    and membership.task_digest == self.artifact.executed_task_digest
+                ),
+                None,
+            )
+        if name == "source_task_id":
+            return next(
+                (
+                    membership.source_task_id
+                    for membership in self.memberships
+                    if membership.dataset_id in values
+                    and (
+                        membership.task_id in values
+                        or membership.source_task_id in values
+                    )
+                ),
+                None,
+            )
+        return None
+
+    async def scalars(self, statement):
+        """Return source ids for the artifact's named canonical membership."""
+        values = tuple(statement.compile().params.values())
+        if self.artifact.task_name not in values:
+            return _Values([])
+        return _Values(
+            [
+                membership.source_task_id
+                for membership in self.memberships
+                if membership.dataset_id == self.publication.dataset_id
+                and membership.harbor_name == self.artifact.task_name
+            ]
+        )
+
+    async def execute(self, statement):
+        """Return external imports or rows matching the artifact's canonical key."""
+        entities = tuple(
+            description["entity"] for description in statement.column_descriptions
+        )
+        values = tuple(statement.compile().params.values())
+        if entities[0] is CliJobImport:
+            return _Rows(
+                [
+                    (record, name)
+                    for record, name in self.imported_elsewhere
+                    if record.source_trial_id == self.artifact.source_trial_id
+                    and record.dataset_id != self.publication.dataset_id
+                ]
+            )
+        if entities == (CanonicalDatasetTask, Task):
+            exact_digest = self.artifact.executed_task_digest in values
+            rows = []
+            for membership in self.memberships:
+                identity_matches = (
+                    membership.harbor_name == self.artifact.task_name
+                    or self.artifact.source_task_id_hint in values
+                    and membership.source_task_id == self.artifact.source_task_id_hint
+                )
+                if (
+                    membership.dataset_id != self.publication.dataset_id
+                    or not identity_matches
+                    or exact_digest
+                    and membership.task_digest != self.artifact.executed_task_digest
+                ):
+                    continue
+                task = next(
+                    (
+                        task
+                        for task in self.tasks
+                        if task.task_id == membership.task_id
+                        and task.digest == membership.task_digest
+                    ),
+                    None,
+                )
+                if task is not None:
+                    rows.append((membership, task))
+            return _Rows(rows)
+        return _Rows([])
+
+
+class _ProjectionSession:
+    """Answer provenance, job and trial reads with complete ORM values."""
+
+    def __init__(self, record, jobs=None, trials=None) -> None:
+        """Store read-boundary responses for a projection decision."""
+        self.record = record
+        self.jobs = jobs or {}
+        self.trials = trials or {}
+
+    async def scalar(self, statement):
+        """Return the configured import provenance row."""
+        return self.record
+
+    async def get(self, model, identity):
+        """Return the configured durable job or retained source trial."""
+        if model is JobSubmission:
+            return self.jobs.get(identity)
+        if model is Trial:
+            return self.trials.get(identity)
+        return None
+
+
+async def test_name_fallback_refuses_digest_owned_by_another_published_task() -> None:
+    """Do not attach a name fallback when its digest belongs to task-b."""
+    publication, named_membership, named_task, digest_membership, digest_task = (
+        _canonical_attribution_rows()
+    )
+    artifact = _canonical_artifact(digest_task.digest)
+    session = _CanonicalSession(
+        publication,
+        [named_membership, digest_membership],
+        [named_task, digest_task],
+        artifact,
+    )
+
+    with pytest.raises(
+        CliRunImportConflict,
+        match="executed task digest belongs to another published task",
+    ):
+        await cli_run_import.resolve_canonical_target(
+            cast(AsyncSession, session),
+            artifact,
+        )
+
+
+async def test_canonical_target_uses_matching_task_digest() -> None:
+    """Resolve a run to the published membership with its executed digest."""
+    publication, named_membership, named_task, other_membership, other_task = (
+        _canonical_attribution_rows()
+    )
+    artifact = _canonical_artifact(named_task.digest)
+    target = await cli_run_import.resolve_canonical_target(
+        cast(
+            AsyncSession,
+            _CanonicalSession(
+                publication,
+                [named_membership, other_membership],
+                [named_task, other_task],
+                artifact,
+            ),
+        ),
+        artifact,
+    )
+
+    assert target.task.task_id == named_task.task_id
+    assert target.matched_by_name is False
+
+
+async def test_canonical_target_uses_same_name_for_unpublished_digest() -> None:
+    """Attach by name when the publication has no owner for the digest."""
+    publication, named_membership, named_task, other_membership, other_task = (
+        _canonical_attribution_rows()
+    )
+    artifact = _canonical_artifact(_digest("old-unpublished-task"))
+    target = await cli_run_import.resolve_canonical_target(
+        cast(
+            AsyncSession,
+            _CanonicalSession(
+                publication,
+                [named_membership, other_membership],
+                [named_task, other_task],
+                artifact,
+            ),
+        ),
+        artifact,
+    )
+
+    assert target.task.task_id == named_task.task_id
+    assert target.matched_by_name is True
+
+
+async def test_existing_publication_refuses_name_fallback() -> None:
+    """Require exact digest membership when repairing an existing publication."""
+    publication, named_membership, named_task, other_membership, other_task = (
+        _canonical_attribution_rows()
+    )
+    artifact = _canonical_artifact(_digest("old-unpublished-task"))
+
+    with pytest.raises(
+        CliRunImportConflict, match="canonical task attribution is missing"
+    ):
+        await cli_run_import.resolve_canonical_target(
+            cast(
+                AsyncSession,
+                _CanonicalSession(
+                    publication,
+                    [named_membership, other_membership],
+                    [named_task, other_task],
+                    artifact,
+                ),
+            ),
+            artifact,
+            attach_by_name=False,
+        )
+
+
+async def test_canonical_target_refuses_mismatched_verification_task_id() -> None:
+    """Reject a published name paired with a distinct hinted task identity."""
+    publication, named_membership, named_task, other_membership, other_task = (
+        _canonical_attribution_rows()
+    )
+    artifact = replace(
+        _canonical_artifact(other_task.digest), source_task_id_hint="task-b"
+    )
+
+    with pytest.raises(
+        CliRunImportConflict,
+        match="verification task id disagrees with canonical membership",
+    ):
+        await cli_run_import.resolve_canonical_target(
+            cast(
+                AsyncSession,
+                _CanonicalSession(
+                    publication,
+                    [named_membership, other_membership],
+                    [named_task, other_task],
+                    artifact,
+                ),
+            ),
+            artifact,
+        )
+
+
+async def test_canonical_target_reports_unpublished_task() -> None:
+    """Report a not-published issue when neither digest nor name is a member."""
+    publication, named_membership, named_task, other_membership, other_task = (
+        _canonical_attribution_rows()
+    )
+    artifact = replace(
+        _canonical_artifact(_digest("unpublished")),
+        task_name="example/not-published",
+        source_task_id_hint=None,
+    )
+
+    with pytest.raises(
+        cli_run_import.CliRunTaskNotPublished,
+        match="task example/not-published is not published in this dataset",
+    ):
+        await cli_run_import.resolve_canonical_target(
+            cast(
+                AsyncSession,
+                _CanonicalSession(
+                    publication,
+                    [named_membership, other_membership],
+                    [named_task, other_task],
+                    artifact,
+                ),
+            ),
+            artifact,
+        )
+
+
+async def test_unpublished_name_with_published_hint_is_conflict() -> None:
+    """Reject an unpublished name when its verification hint names another task."""
+    publication, named_membership, named_task, other_membership, other_task = (
+        _canonical_attribution_rows()
+    )
+    artifact = replace(
+        _canonical_artifact(_digest("unpublished")),
+        task_name="example/not-published",
+        source_task_id_hint="task-b",
+    )
+
+    with pytest.raises(
+        CliRunImportConflict,
+        match="verification task id disagrees with canonical membership",
+    ):
+        await cli_run_import.resolve_canonical_target(
+            cast(
+                AsyncSession,
+                _CanonicalSession(
+                    publication,
+                    [named_membership, other_membership],
+                    [named_task, other_task],
+                    artifact,
+                ),
+            ),
+            artifact,
+        )
+
+
+async def test_canonical_publication_missing_is_conflict() -> None:
+    """Refuse an import whose catalog dataset has no canonical publication."""
+
+    class MissingPublicationSession:
+        """Return no row for the canonical publication read."""
+
+        async def scalar(self, statement):
+            """Model an absent canonical publication."""
+            return None
+
+    with pytest.raises(CliRunImportConflict, match="canonical publication is missing"):
+        await cli_run_import._resolve_canonical_publication(
+            cast(AsyncSession, MissingPublicationSession()), "example/benchmark"
+        )
+
+
+async def test_run_imported_against_same_dataset_name_is_attached_elsewhere() -> None:
+    """Keep an identical prior run attached to its earlier publication."""
+    publication, named_membership, named_task, other_membership, other_task = (
+        _canonical_attribution_rows()
+    )
+    artifact = _canonical_artifact(named_task.digest)
+    other_dataset_id = uuid4()
+    old_membership = CanonicalDatasetTask(
+        dataset_id=other_dataset_id,
+        ordinal=named_membership.ordinal,
+        source_task_id=named_membership.source_task_id,
+        harbor_name=named_membership.harbor_name,
+        bundle_path=named_membership.bundle_path,
+        task_id=named_membership.task_id,
+        task_digest=named_membership.task_digest,
+        bundle_manifest_digest=named_membership.bundle_manifest_digest,
+        step_count=named_membership.step_count,
+        verifier_environment_mode=named_membership.verifier_environment_mode,
+        environment_type=named_membership.environment_type,
+        criterion_count=named_membership.criterion_count,
+        dimensions=named_membership.dimensions,
+        app_identities=named_membership.app_identities,
+    )
+    record = _cli_run_import_record(artifact, named_task, other_dataset_id)
+    session = _CanonicalSession(
+        publication,
+        [named_membership, other_membership, old_membership],
+        [named_task, other_task],
+        artifact,
+        [(record, publication.name)],
+    )
+
+    with pytest.raises(
+        cli_run_import.CliRunAttachedElsewhere,
+        match="already imported against another publication of this dataset",
+    ):
+        await cli_run_import._refuse_run_imported_elsewhere(
+            cast(AsyncSession, session),
+            publication,
+            artifact,
+        )
+
+
+async def test_run_imported_under_different_dataset_name_is_conflict() -> None:
+    """Refuse a source trial already owned by an unrelated dataset import."""
+    publication, named_membership, named_task, other_membership, other_task = (
+        _canonical_attribution_rows()
+    )
+    artifact = _canonical_artifact(named_task.digest)
+    record = _cli_run_import_record(artifact, named_task, uuid4())
+    session = _CanonicalSession(
+        publication,
+        [named_membership, other_membership],
+        [named_task, other_task],
+        artifact,
+        [(record, "example/another-dataset")],
+    )
+
+    with pytest.raises(
+        CliRunImportConflict, match="source trial identity is already occupied"
+    ):
+        await cli_run_import._refuse_run_imported_elsewhere(
+            cast(AsyncSession, session),
+            publication,
+            artifact,
+        )
+
+
+async def test_run_imported_elsewhere_refuses_changed_source() -> None:
+    """Refuse prior provenance when its source trial digest has changed."""
+    publication, named_membership, named_task, other_membership, other_task = (
+        _canonical_attribution_rows()
+    )
+    artifact = _canonical_artifact(named_task.digest)
+    record = _cli_run_import_record(artifact, named_task, uuid4())
+    record.source_trial_digest = _digest("changed-source-trial")
+    session = _CanonicalSession(
+        publication,
+        [named_membership, other_membership],
+        [named_task, other_task],
+        artifact,
+        [(record, publication.name)],
+    )
+
+    with pytest.raises(
+        CliRunImportConflict, match="source trial changed or attribution differs"
+    ):
+        await cli_run_import._refuse_run_imported_elsewhere(
+            cast(AsyncSession, session),
+            publication,
+            artifact,
+        )
+
+
+async def test_run_imported_elsewhere_refuses_mismatched_task_hint() -> None:
+    """Refuse an otherwise matching prior import with a different task hint."""
+    publication, named_membership, named_task, other_membership, other_task = (
+        _canonical_attribution_rows()
+    )
+    artifact = replace(
+        _canonical_artifact(named_task.digest), source_task_id_hint="task-b"
+    )
+    other_dataset_id = uuid4()
+    old_membership = CanonicalDatasetTask(
+        dataset_id=other_dataset_id,
+        ordinal=named_membership.ordinal,
+        source_task_id=named_membership.source_task_id,
+        harbor_name=named_membership.harbor_name,
+        bundle_path=named_membership.bundle_path,
+        task_id=named_membership.task_id,
+        task_digest=named_membership.task_digest,
+        bundle_manifest_digest=named_membership.bundle_manifest_digest,
+        step_count=named_membership.step_count,
+        verifier_environment_mode=named_membership.verifier_environment_mode,
+        environment_type=named_membership.environment_type,
+        criterion_count=named_membership.criterion_count,
+        dimensions=named_membership.dimensions,
+        app_identities=named_membership.app_identities,
+    )
+    record = _cli_run_import_record(artifact, named_task, other_dataset_id)
+    session = _CanonicalSession(
+        publication,
+        [named_membership, other_membership, old_membership],
+        [named_task, other_task],
+        artifact,
+        [(record, publication.name)],
+    )
+
+    with pytest.raises(
+        CliRunImportConflict,
+        match="verification task id disagrees with canonical membership",
+    ):
+        await cli_run_import._refuse_run_imported_elsewhere(
+            cast(AsyncSession, session),
+            publication,
+            artifact,
+        )
+
+
+async def test_unrecorded_projection_is_new_when_ids_are_free() -> None:
+    """Treat an import as new when neither projected identity is occupied."""
+    artifact, projected_id, expected, _, _, _ = _projection_fixture()
+
+    exists = await cli_run_import._existing_projection(
+        cast(AsyncSession, _ProjectionSession(None)),
+        source_trial_id=artifact.source_trial_id,
+        projected_id=projected_id,
+        expected=expected,
+        changed_message="source trial changed or attribution differs",
+    )
+
+    assert exists is False
+
+
+async def test_projection_refuses_occupied_projected_job_id() -> None:
+    """Do not reuse a deterministic job id that has no import provenance."""
+    artifact, projected_id, expected, _, submission, _ = _projection_fixture()
+
+    with pytest.raises(
+        CliRunImportConflict, match="projected job identity is already occupied"
+    ):
+        await cli_run_import._existing_projection(
+            cast(AsyncSession, _ProjectionSession(None, {projected_id: submission})),
+            source_trial_id=artifact.source_trial_id,
+            projected_id=projected_id,
+            expected=expected,
+            changed_message="source trial changed or attribution differs",
+        )
+
+
+async def test_projection_refuses_occupied_source_trial_id() -> None:
+    """Do not adopt a retained trial id without its import provenance."""
+    artifact, projected_id, expected, _, _, trial = _projection_fixture()
+
+    with pytest.raises(
+        CliRunImportConflict, match="source trial identity is already occupied"
+    ):
+        await cli_run_import._existing_projection(
+            cast(
+                AsyncSession,
+                _ProjectionSession(None, trials={artifact.source_trial_id: trial}),
+            ),
+            source_trial_id=artifact.source_trial_id,
+            projected_id=projected_id,
+            expected=expected,
+            changed_message="source trial changed or attribution differs",
+        )
+
+
+async def test_projection_reuses_matching_provenance_and_durable_job() -> None:
+    """Recognize a replay when its provenance and durable job both match."""
+    artifact, projected_id, expected, record, submission, _ = _projection_fixture()
+
+    exists = await cli_run_import._existing_projection(
+        cast(AsyncSession, _ProjectionSession(record, {projected_id: submission})),
+        source_trial_id=artifact.source_trial_id,
+        projected_id=projected_id,
+        expected=expected,
+        changed_message="source trial changed or attribution differs",
+    )
+
+    assert exists is True
+
+
+async def test_projection_refuses_historic_job_id_after_projection_repin() -> None:
+    """Reject a valid historic import id that differs from the current projection id."""
+    artifact, projected_id, expected, record, submission, _ = _projection_fixture()
+    historic_job_id = uuid4()
+    record.job_id = historic_job_id
+    submission.job_id = historic_job_id
+
+    with pytest.raises(
+        CliRunImportConflict, match="source trial changed or attribution differs"
+    ):
+        await cli_run_import._existing_projection(
+            cast(
+                AsyncSession,
+                _ProjectionSession(record, {historic_job_id: submission}),
+            ),
+            source_trial_id=artifact.source_trial_id,
+            projected_id=projected_id,
+            expected=expected,
+            changed_message="source trial changed or attribution differs",
+        )
+
+
+async def test_projection_refuses_changed_attribution() -> None:
+    """Reject changed source evidence when provenance still pins the older digest."""
+    artifact, projected_id, expected, record, submission, _ = _projection_fixture()
+    changed_artifact = replace(artifact, trial_digest=_digest("changed-source"))
+    changed_expected = {
+        **expected,
+        "source_trial_digest": changed_artifact.trial_digest,
+    }
+
+    with pytest.raises(
+        CliRunImportConflict, match="source trial changed or attribution differs"
+    ):
+        await cli_run_import._existing_projection(
+            cast(AsyncSession, _ProjectionSession(record, {projected_id: submission})),
+            source_trial_id=changed_artifact.source_trial_id,
+            projected_id=projected_id,
+            expected=changed_expected,
+            changed_message="source trial changed or attribution differs",
+        )
+
+
+async def test_projection_detects_job_deleted_after_provenance_read() -> None:
+    """Detect a concurrent job deletion between provenance and job reads."""
+    artifact, projected_id, expected, record, _, _ = _projection_fixture()
+
+    with pytest.raises(
+        CliRunImportConflict, match="projection provenance has no durable job"
+    ):
+        await cli_run_import._existing_projection(
+            cast(AsyncSession, _ProjectionSession(record)),
+            source_trial_id=artifact.source_trial_id,
+            projected_id=projected_id,
+            expected=expected,
+            changed_message="source trial changed or attribution differs",
+        )
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param(17, None, id="non-string"),
+        pytest.param("not-a-timestamp", None, id="invalid"),
+        pytest.param(
+            "2026-08-25T22:03:16Z",
+            datetime(2026, 8, 25, 22, 3, 16, tzinfo=UTC),
+            id="zulu",
+        ),
+        pytest.param(
+            "2026-08-25T22:03:16",
+            datetime(2026, 8, 25, 22, 3, 16, tzinfo=UTC),
+            id="naive-utc",
+        ),
+        pytest.param(
+            "2026-08-25T22:03:16+02:00",
+            datetime(2026, 8, 25, 22, 3, 16, tzinfo=timezone(timedelta(hours=2))),
+            id="offset-aware",
+        ),
+    ],
+)
+def test_import_timestamp_normalizes_supported_values(value, expected) -> None:
+    """Normalize retained timestamp strings and ignore invalid values."""
+    assert cli_run_import._timestamp(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        pytest.param(
+            RunStatus.SUCCEEDED,
+            {
+                "n_completed_trials": 1,
+                "n_errored_trials": 0,
+                "n_running_trials": 0,
+                "n_pending_trials": 0,
+                "n_cancelled_trials": 0,
+                "n_retries": 0,
+            },
+            id="succeeded",
+        ),
+        pytest.param(
+            RunStatus.FAILED,
+            {
+                "n_completed_trials": 0,
+                "n_errored_trials": 1,
+                "n_running_trials": 0,
+                "n_pending_trials": 0,
+                "n_cancelled_trials": 0,
+                "n_retries": 0,
+            },
+            id="failed",
+        ),
+        pytest.param(
+            RunStatus.CANCELLED,
+            {
+                "n_completed_trials": 0,
+                "n_errored_trials": 0,
+                "n_running_trials": 0,
+                "n_pending_trials": 0,
+                "n_cancelled_trials": 1,
+                "n_retries": 0,
+            },
+            id="cancelled",
+        ),
+    ],
+)
+def test_trial_projection_payload_counts_terminal_status(status, expected) -> None:
+    """Project one terminal trial with only its matching Harbor count."""
+    payload = cli_run_import._one_trial_job_payload(
+        {
+            "id": "source-job",
+            "stats": {"n_completed_trials": 8},
+            "trial_results": ["not copied"],
+            "n_total_trials": 8,
+            "started_at": "2026-08-25T22:02:16Z",
+            "task_name": "example/task-a",
+        },
+        status=status,
+    )
+
+    assert payload["n_total_trials"] == 1
+    assert payload["stats"] == expected
+    assert "id" not in payload
+    assert "trial_results" not in payload
+
+
+async def test_reported_task_run_count_defaults_to_zero() -> None:
+    """Treat a missing observed task-run count as zero."""
+
+    class EmptyCountSession:
+        """Return no count row at the session boundary."""
+
+        async def scalar(self, statement):
+            """Model no matching imported runs."""
+            return None
+
+    assert (
+        await cli_run_import._observed_count(
+            cast(AsyncSession, EmptyCountSession()), uuid4()
+        )
+        == 0
+    )
+
+
+def test_import_report_counts_runs_analyses_and_name_attachments() -> None:
+    """Count new run and analysis projections plus name-based attribution."""
+    publication, membership, task, _, _ = _canonical_attribution_rows()
+    fallback_artifact = _canonical_artifact(_digest("old-unpublished-task"))
+    exact_artifact_one = _canonical_artifact(task.digest)
+    exact_artifact_two = _canonical_artifact(task.digest)
+    target_by_name = cli_run_import.CanonicalTarget(publication, membership, task, True)
+    target_by_digest = cli_run_import.CanonicalTarget(
+        publication, membership, task, False
+    )
+    planned = [
+        cli_run_import._PlannedTrial(
+            fallback_artifact,
+            target_by_name,
+            uuid4(),
+            uuid4(),
+            run_exists=True,
+            analysis_exists=False,
+        ),
+        cli_run_import._PlannedTrial(
+            exact_artifact_one,
+            target_by_digest,
+            uuid4(),
+            uuid4(),
+            run_exists=True,
+            analysis_exists=True,
+        ),
+        cli_run_import._PlannedTrial(
+            exact_artifact_two,
+            target_by_digest,
+            uuid4(),
+            uuid4(),
+            run_exists=False,
+            analysis_exists=True,
+        ),
+    ]
+    inventory = DatasetRunInventory(
+        "example/benchmark",
+        "accepted-run",
+        (fallback_artifact, exact_artifact_one, exact_artifact_two),
+    )
+
+    report = cli_run_import._report(
+        inventory,
+        dry_run=True,
+        planned=planned,
+        already_present=4,
+        created_runs=0,
+        created_analyses=0,
+        artifact_snapshots_attached=0,
+        observed_task_run_count=5,
+    )
+
+    assert report.would_create_runs == 1
+    assert report.would_create_analyses == 1
+    assert report.attached_by_name == 1
 
 
 def _inventory(root: Path) -> DatasetRunInventory:
