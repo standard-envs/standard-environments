@@ -397,14 +397,10 @@ const orgMemberRelations = relationships(orgMembers, /** A named member's publis
 const githubInstallationGrantRelations = relationships(githubInstallationGrants, /** A grant holder's published account name and role. */ ({one}) => ({
   user: one({sourceField: ['userId'], destField: ['userId'], destSchema: scrubOwners}),
 }));
-const canonicalDatasetPublicationRelations = relationships(canonicalDatasetPublications, /** Each publication joins its legacy datasets row for org, task count, and description. */ ({one}) => ({
+const canonicalDatasetPublicationRelations = relationships(canonicalDatasetPublications, /** Each publication joins its legacy datasets row, stored facet pairs, and stale marks. */ ({many, one}) => ({
   dataset: one({sourceField: ['datasetId'], destField: ['datasetId'], destSchema: datasets}),
-}));
-const benchmarkFacetPairRelations = relationships(benchmarkFacetPairs, /** Each stored facet pair links to its canonical publication to filter current rows. */ ({one}) => ({
-  publication: one({sourceField: ['datasetId'], destField: ['datasetId'], destSchema: canonicalDatasetPublications}),
-}));
-const benchmarkFacetStaleRelations = relationships(benchmarkFacetStale, /** Each stale mark links to its canonical publication to detect pending current rebuilds. */ ({one}) => ({
-  publication: one({sourceField: ['datasetId'], destField: ['datasetId'], destSchema: canonicalDatasetPublications}),
+  facetPairs: many({sourceField: ['datasetId'], destField: ['datasetId'], destSchema: benchmarkFacetPairs}),
+  staleMarks: many({sourceField: ['datasetId'], destField: ['datasetId'], destSchema: benchmarkFacetStale}),
 }));
 const customBenchmarkRelations = relationships(customBenchmarks, /** A custom benchmark's read keys and header metadata links. */ ({many, one}) => ({
   keys: many({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarkKeys}),
@@ -415,7 +411,7 @@ const customBenchmarkRelations = relationships(customBenchmarks, /** A custom be
 }));
 
 export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, peopleDirectory, peopleInvitations, peopleDirectoryState, activityInFlightCounts, activityInFlightDeltas, activityLaunchBuckets, apiKeys, userCredentials, credentialVaultOptions, vaultEndpoints, repoSources, orgs, orgMembers, githubInstallationGrants, datasets, canonicalDatasetPublications, benchmarkFacetPairs, benchmarkFacetStale, siteCounts, repoBenchmarks, customBenchmarks, campaignViewers, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, taskDisplay, canonicalDatasetTaskMembers, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
-  relationships: [taskDisplayRelations, canonicalDatasetTaskMemberRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, repoBenchmarkRelations, canonicalDatasetPublicationRelations, benchmarkFacetPairRelations, benchmarkFacetStaleRelations, customBenchmarkRelations]});
+  relationships: [taskDisplayRelations, canonicalDatasetTaskMemberRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, repoBenchmarkRelations, canonicalDatasetPublicationRelations, customBenchmarkRelations]});
 export type Schema = typeof schema;
 /** `keys` is the viewer's stored permission list (`users.permissions`); a client evaluating a query has none. */
 export type SyncContext = {userId: string; keys?: string[]; role?: string};

@@ -780,7 +780,7 @@ it("composes a canonical member page from the count and the keyset window", asyn
   expect(screen.getByTestId("members")).toHaveTextContent('"next":1');
 });
 
-it("composes the Library facets snapshot only once all five views complete and releases them on unmount", /** Verify `useZeroDatasetFacets` stays pending until all five queries settle and cleans up every view. */ async () => {
+it("composes the Library facets snapshot only once all three views complete and releases them on unmount", /** Verify `useZeroDatasetFacets` stays pending until all three queries settle and cleans up every view. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("fetch", vi.fn(/** Return a sync token. */ async () => Response.json({ token: "sync-jwt" })));
   /** Render the current facet snapshot state. */
@@ -788,27 +788,33 @@ it("composes the Library facets snapshot only once all five views complete and r
     const snapshot = useZeroDatasetFacets(true);
     return <span data-testid="facets">{snapshot === ZERO_PENDING ? "pending" : JSON.stringify(snapshot)}</span>;
   }
+  const basePub = {
+    datasetId: "11111111-1111-4111-8111-111111111111",
+    name: "a/b",
+    notices: [],
+    dataset: { datasetId: "11111111-1111-4111-8111-111111111111", name: "a/b", org: "a", taskCount: 1 },
+    facetPairs: [{ pairId: 1, datasetId: "11111111-1111-4111-8111-111111111111", domainKey: "mathematics", domainLabel: "Mathematics", capabilityKey: "tool_api_use", capabilityLabel: "Tool & API Use" }],
+    staleMarks: [] as Array<{ markId: number; datasetId: string }>,
+  };
   const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
   try {
-    await waitFor(/** Wait for all five backing facet subscriptions to open. */ () => expect(sync.listeners).toHaveLength(5));
+    await waitFor(/** Wait for all three backing facet subscriptions to open. */ () => expect(sync.listeners).toHaveLength(3));
     expect(screen.getByTestId("facets")).toHaveTextContent("pending");
-    act(/** Complete publications, pairs, taxonomy stamp, and stale marks (4 of 5). */ () => {
-      sync.listeners[0]([{ datasetId: "11111111-1111-4111-8111-111111111111", name: "a/b", notices: [], dataset: { datasetId: "11111111-1111-4111-8111-111111111111", name: "a/b", org: "a", taskCount: 1 } }], "complete");
-      sync.listeners[1]([{ pairId: 1, datasetId: "11111111-1111-4111-8111-111111111111", domainKey: "mathematics", domainLabel: "Mathematics", capabilityKey: "tool_api_use", capabilityLabel: "Tool & API Use" }], "complete");
-      sync.listeners[2]({ id: true, facetsTaxonomyVersion: "v1" }, "complete");
-      sync.listeners[3]([], "complete");
+    await act(/** Complete atomic publication facets and taxonomy stamp (2 of 3). */ async () => {
+      sync.listeners[0]([basePub], "complete");
+      sync.listeners[1]({ id: true, facetsTaxonomyVersion: "v1" }, "complete");
     });
     expect(screen.getByTestId("facets")).toHaveTextContent("pending");
-    act(/** Completing the fifth view emits the composed snapshot. */ () => {
-      sync.listeners[4](0, "complete");
+    await act(/** Completing the third view emits the composed snapshot. */ async () => {
+      sync.listeners[2](0, "complete");
     });
     await waitFor(/** Composed snapshot carries taxonomyVersion, pairs, and zero stale/viewer-only flags. */ () =>
       expect(screen.getByTestId("facets")).toHaveTextContent('"taxonomyVersion":"v1"'),
     );
     expect(screen.getByTestId("facets")).toHaveTextContent('"hasStaleMarks":false');
     expect(screen.getByTestId("facets")).toHaveTextContent('"viewerOnlyMemberCount":0');
-    act(/** Adding a stale mark flips hasStaleMarks to true. */ () => {
-      sync.listeners[3]([{ markId: 1, datasetId: "11111111-1111-4111-8111-111111111111" }], "complete");
+    await act(/** Adding a stale mark on the atomic publication row flips hasStaleMarks to true. */ async () => {
+      sync.listeners[0]([{ ...basePub, staleMarks: [{ markId: 1, datasetId: basePub.datasetId }] }], "complete");
     });
     await waitFor(/** Stale mark is surfaced for REST fallback. */ () =>
       expect(screen.getByTestId("facets")).toHaveTextContent('"hasStaleMarks":true'),
@@ -816,6 +822,6 @@ it("composes the Library facets snapshot only once all five views complete and r
   } finally {
     view.unmount();
   }
-  expect(sync.unsubscribe).toHaveBeenCalledTimes(5);
-  expect(sync.destroy).toHaveBeenCalledTimes(5);
+  expect(sync.unsubscribe).toHaveBeenCalledTimes(3);
+  expect(sync.destroy).toHaveBeenCalledTimes(3);
 });

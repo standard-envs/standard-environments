@@ -1045,7 +1045,7 @@ unfiltered Benchmark Library cards (`useDatasets`), non-task-search Library face
 (`useDatasetFacets`, reusing stored `benchmark_facet_pairs`, `benchmark_facet_stale`,
 and `site_counts.facets_taxonomy_version` alongside a `viewerOnlyFacetMemberCount`
 guard), and canonical detail headers (`useDataset`) read `datasets.list`
-(`is_current = true`), `datasets.facetPairs`/`facetState`/`facetStale`/`viewerOnlyFacetMemberCount`,
+(`is_current = true`), `datasets.facets`/`facetState`/`viewerOnlyFacetMemberCount`,
 and `datasets.get` over Zero with REST fallback, while filtered Library card queries,
 task-text facet searches (`q` with `search_tasks=true`), stale/version-skewed facet
 snapshots, and signed-out visitors read REST directly.

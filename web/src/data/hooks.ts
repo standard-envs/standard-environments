@@ -599,7 +599,7 @@ export function useDatasetFacets(devUserId: string, filters: datasetApi.DatasetF
     queryFn: /** Read Library facets from REST when Zero cannot answer. */ (signal) =>
       datasetApi.fetchDatasetFacets(filters, signal),
     restEnabled,
-    zeroAnswer: zeroSnapshot,
+    zeroAnswer: zeroData,
   });
   if (zeroData !== undefined) {
     return {

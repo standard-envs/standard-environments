@@ -880,6 +880,16 @@ describe("useDatasetFacets over Zero", /** Cover stored-pair Library facets, cro
     await waitFor(/** Losing Zero refetches REST facets instead of keeping the pre-Zero cache. */ () => expect(fetch).toHaveBeenCalledTimes(2));
     await waitFor(/** Fresh REST facets replace the pre-Zero count. */ () => expect(second.result.current.data?.domains[0]?.benchmark_count).toBe(4));
     expect(invalidate).not.toHaveBeenCalled();
+
+    // Unusable Zero snapshots (e.g. viewer-only private members) must not re-arm REST refetches on unrelated emissions.
+    replica.facets = zeroFacetsSnapshot({ viewerOnlyMemberCount: 1 });
+    second.rerender();
+    await Promise.resolve();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    replica.facets = zeroFacetsSnapshot({ viewerOnlyMemberCount: 1 });
+    second.rerender();
+    await Promise.resolve();
+    expect(fetch).toHaveBeenCalledTimes(2);
     client.clear();
   });
 });
