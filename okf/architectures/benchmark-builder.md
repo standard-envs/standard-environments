@@ -14,6 +14,9 @@ covers:
   - "services/api/src/ge_api/services/benchmark_builder_tools.py"
   - "services/api/src/ge_api/services/task_catalog_search.py"
   - "services/api/src/ge_api/services/task_run_times.py"
+  - "services/api/tests/benchmark_builder_tools_support.py"
+  - "services/api/tests/test_benchmark_builder_build.py"
+  - "services/api/tests/test_benchmark_builder_catalog.py"
   - "services/api/tests/test_benchmark_builder_tools.py"
   - "services/api/tests/test_builder_run_times.py"
   - "services/api/tests/test_task_catalog_search.py"
@@ -52,9 +55,13 @@ broker checks on every call.
 | `build_benchmark` | Reconciles the benchmark to that list, up to `FORK_BATCH_LIMIT` forks a call. |
 | `chat_state` | The latest list, each pick's status, and the benchmark's state. |
 
-`test_benchmark_builder_tools.py` unit-tests every operation with no database (STA-269). Each operation runs
-against fakes of the store functions it calls and a session that answers from queued rows. Two SQL-only paths
-stay untested, the plain read in `_member_rows` and the `FOR UPDATE` lock on the chat's built benchmark.
+Every operation is unit-tested with no database (STA-269). `test_benchmark_builder_catalog.py` covers dispatch,
+task reads, searches, greps, benchmark searches and run times. `test_benchmark_builder_build.py` covers lists,
+builds, the chat's state and the build lock. Both run each operation against the fakes in
+`benchmark_builder_tools_support.py`: fakes of the store functions it calls, and a session that answers from
+queued rows.
+Two SQL-only paths stay untested, the plain read in `_member_rows` and the `FOR UPDATE` lock on the chat's built
+benchmark.
 
 ## Catalog search
 
