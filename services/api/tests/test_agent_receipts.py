@@ -6,7 +6,8 @@ from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
-from sqlalchemy.sql import Select
+from sqlalchemy.sql import Select, operators
+from sqlalchemy.sql.elements import BooleanClauseList
 
 from ge_api.db.tables import JobSubmission, Trial
 from ge_api.services.agent_receipts import (
@@ -51,22 +52,35 @@ def test_split_receipts_and_counted_receipt_sql_match_root_trial() -> None:
 
 
 def test_agent_spent_sql_checks_jsonpath_and_all_usage_columns() -> None:
-    """agent_spent_sql accepts agent timestamps, trajectories, tokens, or cost."""
-    sql, params = _compile(agent_spent_sql(Trial))
-    assert "jsonb_path_exists(trials.harbor_payload" in sql
+    """agent_spent_sql ORs agent timestamps, trajectories, tokens, and cost."""
+    clause = agent_spent_sql(Trial)
+    assert isinstance(clause, BooleanClauseList)
+    assert clause.operator is operators.or_
+    sql, params = _compile(clause)
+    branches = [_compile(part)[0] for part in clause.clauses]
+    assert len(branches) == 5
+    assert "jsonb_path_exists(trials.harbor_payload" in branches[0]
     jsonpath = next(
         v for v in params.values() if isinstance(v, str) and "agent_execution" in v
     )
     assert f"@.{RETAINED_METRICS_KEY}.observed_trajectories > 0" in jsonpath
     assert "@.step_results[*].agent_execution.started_at != null" in jsonpath
-    for col in ("n_input_tokens", "n_output_tokens", "n_cache_tokens", "cost_usd"):
-        assert f"trials.{col} IS NOT NULL" in sql
+    expected_cols = ("n_input_tokens", "n_output_tokens", "n_cache_tokens", "cost_usd")
+    assert branches[1:] == [f"trials.{col} IS NOT NULL" for col in expected_cols]
+    assert sql.count(" OR ") == 4
+    assert " AND " not in sql
 
 
 def test_replaces_its_ancestors_and_replaced_by_retry_closure_predicates() -> None:
     """Supersession requires succeeded non-regrade retries and emits one shared CTE."""
-    rule_sql, rule_params = _compile(replaces_its_ancestors(JobSubmission))
+    rule = replaces_its_ancestors(JobSubmission)
+    assert isinstance(rule, BooleanClauseList)
+    assert rule.operator is operators.and_
+    assert len(rule.clauses) == 2
+    rule_sql, rule_params = _compile(rule)
     assert "job_submissions.status =" in rule_sql
+    assert " AND " in rule_sql
+    assert " OR " not in rule_sql
     assert "job_submissions.retry_of_trial_id IS NULL" in rule_sql
     assert "succeeded" in rule_params.values()
 

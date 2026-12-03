@@ -7,7 +7,8 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy.dialects import postgresql
-from sqlalchemy.sql import ColumnElement
+from sqlalchemy.sql import ColumnElement, operators
+from sqlalchemy.sql.elements import BooleanClauseList
 
 from ge_api.db.tables import CustomBenchmark, Task
 from ge_api.services.task_access import (
@@ -22,7 +23,7 @@ from ge_api.services.task_access import (
     unapproved_origin,
     visible_to,
 )
-from ge_core.models.task import TaskProvenance
+from ge_core.models.task import SHARE_SCOPED, TaskProvenance
 from ge_core.ports.identity import Principal, Role
 
 
@@ -127,21 +128,52 @@ def test_visible_to_and_runnable_to_cover_anonymous_admin_and_contributor() -> N
     anon_curated_sql = _compile(visible_to(None))
     assert anon_curated_sql == "tasks.visibility = 'benchmark'"
 
-    anon_bench_sql = _compile(visible_to(None, benchmark_id=bench_id))
-    assert "tasks.visibility = 'benchmark'" in anon_bench_sql
-    assert "tasks.visibility = 'listed' AND tasks.state = 'accepted'" in anon_bench_sql
+    anon_bench_clause = visible_to(None, benchmark_id=bench_id)
+    assert isinstance(anon_bench_clause, BooleanClauseList)
+    assert anon_bench_clause.operator is operators.or_
+    anon_branches = [_compile(part) for part in anon_bench_clause.clauses]
+    assert len(anon_branches) == 5
+    assert "true" not in anon_branches
+    anon_bench_sql = _compile(anon_bench_clause)
+    assert "tasks.visibility = 'benchmark'" in anon_branches
+    assert "tasks.visibility = 'listed' AND tasks.state = 'accepted'" in anon_branches
     assert "custom_benchmarks.benchmark_id =" in anon_bench_sql
     assert str(bench_id) in anon_bench_sql
     assert "NOT (custom_benchmarks.visibility = 'public'" in anon_bench_sql
-    assert "task_run_returns.fork_task_id = tasks.task_id" in anon_bench_sql
+    assert "task_run_returns.fork_task_id = tasks.task_id" in anon_branches[-1]
 
     admin_sql = _compile(visible_to(Principal(user_id="op", role=Role.ADMIN)))
     assert admin_sql == "true"
 
-    read_sql = _compile(visible_to(contrib))
-    run_sql = _compile(runnable_to(contrib))
-    assert "task_shares.user_id =" in read_sql
-    assert "task_run_returns.fork_task_id = tasks.task_id" in read_sql
-    assert "custom_benchmark_shares.can_edit IS true" not in read_sql
-    assert "custom_benchmark_shares.can_edit IS true" in run_sql
-    assert "task_run_returns.fork_task_id = tasks.task_id" not in run_sql
+    read_clause = visible_to(contrib)
+    run_clause = runnable_to(contrib)
+    assert isinstance(read_clause, BooleanClauseList)
+    assert read_clause.operator is operators.or_
+    assert isinstance(run_clause, BooleanClauseList)
+    assert run_clause.operator is operators.or_
+
+    read_branches = [_compile(part) for part in read_clause.clauses]
+    run_branches = [_compile(part) for part in run_clause.clauses]
+    assert len(read_branches) == 7
+    assert len(run_branches) == 6
+    assert "true" not in read_branches
+    assert "true" not in run_branches
+    scoped = ", ".join(f"'{value}'" for value in sorted(SHARE_SCOPED))
+    for branch_list in (read_branches, run_branches):
+        assert "tasks.contributor_id = 'contrib-1'" in branch_list
+        assert "tasks.visibility = 'benchmark'" in branch_list
+        assert "tasks.visibility = 'listed' AND tasks.state = 'accepted'" in branch_list
+        assert any(
+            f"tasks.visibility IN ({scoped}) AND (EXISTS (" in b
+            and "task_shares.user_id = 'contrib-1'" in b
+            for b in branch_list
+        )
+        assert any("custom_benchmarks.visibility = 'public'" in b for b in branch_list)
+
+    assert "custom_benchmark_shares.user_id = 'contrib-1'" in read_branches[4]
+    assert "custom_benchmark_shares.can_edit IS true" not in read_branches[4]
+    assert "task_run_returns.fork_task_id = tasks.task_id" in read_branches[6]
+
+    assert "custom_benchmark_shares.can_edit IS true" in run_branches[4]
+    assert "custom_benchmarks.archived_at IS NULL" in run_branches[4]
+    assert not any("task_run_returns" in branch for branch in run_branches)
