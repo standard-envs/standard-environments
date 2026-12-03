@@ -39,14 +39,14 @@ vi.mock("next/navigation", /** The router over `nav`. */ async () => {
 
 /** The replica's plugin rows; `commit` shows what a transaction replicated. */
 const replica = vi.hoisted(() => {
-  let rows: Record<string, unknown[]> = { cards: [], picks: [], settings: [], roles: [] };
+  let rows: Record<string, unknown> = { cards: [], picks: [], settings: [], roles: [] };
   const listeners = new Set<() => void>();
   return {
     /** Every table's rows as last committed. */
     rows: () => rows,
-    /** Show what one transaction replicated. */
-    commit(next: Partial<Record<string, unknown[]>>) {
-      rows = { ...rows, ...next } as Record<string, unknown[]>;
+    /** Show what one transaction replicated: rows, or the pending sentinel before a read answers. */
+    commit(next: Record<string, unknown>) {
+      rows = { ...rows, ...next };
       listeners.forEach((listener) => listener());
     },
     /** Listen for commits until unsubscribed. */
@@ -184,7 +184,7 @@ it("mounts no form from a cached REST answer while the replica has not answered"
     ...NOTHING, clis: ["antigravity-cli"], gateway: null, launch: "everyone",
   });
   const rows = replica.rows();
-  replica.commit({ cards: ZERO_PENDING as never });
+  replica.commit({ cards: ZERO_PENDING });
   nav.go("/settings?section=plugins&plugin=harbor-checks");
   show(client);
   expect(screen.queryByLabelText("Who can press Harbor checks")).not.toBeInTheDocument();

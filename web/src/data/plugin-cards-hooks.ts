@@ -104,6 +104,9 @@ function useReplicaOrRest<Data>(
   }, [expired, enabled, refetch]);
   // A save's answer stays shown until its commit reaches the replica or its one shot ends.
   const writes = usePendingWrites<Data | undefined>(writeKey, replica);
+  // Review finding (a failed expiry read keeps the saved answer over a newer replica row), kept: preferring
+  // the replica would show the pre-save card when the commit never arrived; every `pending-writes` consumer
+  // reads this way, and the page says the read failed.
   // An unanswered replica read shows no cached REST answer: a form copies what it is first given.
   const answered = expired ? (rest.data ?? replica) : (replica ?? rest.data);
   const shown = waiting ? undefined : answered;
