@@ -265,7 +265,8 @@ Bundled corpus trials join by task ID or digest. The existing `GET /tasks/{org}/
 includes readable versions with zero API trials. For a version named only by a trial, the page
 verifies task visibility with `GET /tasks/{task_id}` before adding matching bundled runs. A visible
 trial's family version labels the matching corpus runs, including returned forks. The readable task
-version supplies the fallback label. A run the platform failed before grading (`attempt_outcome: failed`)
+version supplies the fallback label. This Runs visibility rule applies across Docker, GKE, and
+GCP Batch and to bundled rows with no recorded lane. A run the platform failed before grading (`attempt_outcome: failed`)
 reads **Failed**, not a dash, and its Error cell names the `attempt_failure` code
 with the message in the tooltip; every lane and harness is shown the same way. The
 table scrolls sideways when it is wider than the pane. One observer starts each row's

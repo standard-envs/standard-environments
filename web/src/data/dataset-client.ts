@@ -1834,6 +1834,8 @@ async function taskCorpusRuns(
     }
   }
   // Ownership can make a trial visible without making its task version readable.
+  // Imports can share an executed digest across task IDs with different visibility.
+  // Confirm each candidate ID once so those visibility decisions stay independent.
   const confirmed = await Promise.all([...unconfirmed].map((id) => readCorpusRunVersion(id, signal)));
   for (const version of confirmed) {
     if (version) readable.set(version.id, version);

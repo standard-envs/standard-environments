@@ -61,3 +61,10 @@
   status: unknown
   method: "Dependency-only: Searched the named notes for fetchTaskRuns, all_versions, the bundled corpus, moved page boundaries, and the shared retry. Compared the task Runs sections in the source and note diff. No matching body passage describes the changed Workbench join or retry. The rest of these notes were outside this read."
   details: "The change affects Workbench history membership and labeling. Campaigns, review artifacts, task QA, worker execution, run classification and dataset publication use their existing reads."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/lane4"
+  at: "2026-12-03T01:30:23.851673Z"
+  kind: reread
+  status: pass
+  method: "Read the task Runs corpus visibility paragraph against taskCorpusRuns and the registered Docker, GKE and GCP Batch lane table in ge_core/lanes.py. Other passages were outside this reread."
+  details: "The Runs visibility rule applies to every registered execution lane and to bundled rows with no recorded lane."

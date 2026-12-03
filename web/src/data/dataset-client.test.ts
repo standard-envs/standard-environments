@@ -1774,6 +1774,48 @@ describe("fetchTaskRuns", () => {
     expect(read.mock.calls.filter(([input]) => String(input) === apiUrl(`/tasks/${FORK_FAMILY.id}`))).toHaveLength(1);
   });
 
+  it("rejects a successful task detail response for a different task ID", async () => {
+    const wrongVersion = { ...returnedForkTask, task_id: EARLIER_VERSION_TASK_ID };
+    const read = vi.fn<typeof globalThis.fetch>((input) => Promise.resolve(
+      String(input) === apiUrl(`/tasks/${FORK_FAMILY.id}`)
+        ? json(wrongVersion)
+        : trialsPage([returnedForkTrial]),
+    ));
+    stubTrialRead(read);
+
+    await expect(fetchTaskRuns(TASK_RUN_FAMILY)).rejects.toThrow("Invalid task version read");
+  });
+
+  it("confirms each distinct task ID once when imported trials share a bundled digest", async () => {
+    const alias = {
+      ...returnedForkTrial,
+      task_id: UNCOVERED_TASK_ID,
+      trial_id: "7875f342-8b96-4d95-9e99-d9273939aa23",
+    };
+    const trials = [
+      returnedForkTrial,
+      { ...returnedForkTrial, trial_id: "2c1d7e0a-4b6f-4a3d-8e5c-1f9a0b7d6c42" },
+      alias,
+      { ...alias, trial_id: "bd6763a1-3ee2-44da-9a01-ced3ca3e5ff3" },
+    ];
+    const forkPath = apiUrl(`/tasks/${FORK_FAMILY.id}`);
+    const aliasPath = apiUrl(`/tasks/${UNCOVERED_TASK_ID}`);
+    const read = vi.fn<typeof globalThis.fetch>((input) => {
+      if (String(input) === forkPath) return Promise.resolve(json(returnedForkTask));
+      if (String(input) === aliasPath) return Promise.resolve(json({ detail: "Task not found" }, 404));
+      return Promise.resolve(trialsPage(trials));
+    });
+    stubTrialRead(read);
+
+    const runs = await fetchTaskRuns(TASK_RUN_FAMILY);
+
+    const detailReads = read.mock.calls.map(([input]) => String(input))
+      .filter((url) => url === forkPath || url === aliasPath);
+    expect(detailReads).toEqual([forkPath, aliasPath]);
+    expect(runs.items.filter((run) => run.source === "api")).toHaveLength(trials.length);
+    expect(runs.items.find((run) => run.trialId === "stub-fork-run")?.taskVersion).toBe(7);
+  });
+
   it.each([403, 404])("keeps a caller-owned API trial when its task detail returns %i", async (status) => {
     const ownedTrial = { ...returnedForkTrial, task_name: "mercor/apex-0001", submitted_by: "caller" };
     const read = vi.fn<typeof globalThis.fetch>((input) => Promise.resolve(
