@@ -103,7 +103,7 @@ class _Session:
         """The next queued select answer, or no rows."""
         # Review finding shown invalid: an empty queue answers no rows on purpose, since
         # locks and writes also go through `execute`; raising, or checking a statement,
-        # would test the SQL text or how many statements run, which STA-264 bars.
+        # would test the SQL wording or the statement count, not what the code does.
         return self.executes.pop(0) if self.executes else _Result()
 
     async def scalar(self, _statement: object) -> Any:
@@ -380,7 +380,8 @@ class _Store:
         task_ids: list[UUID],
         **options: object,
     ) -> ForkBatch:
-        """Fork *task_ids*, refusing the first one the test marked refused."""
+        """Fork *task_ids* onto the end of the members, as the real fork appends them,
+        refusing the first one the test marked refused."""
         self.fork_options.append(options)
         self._raise("fork_for_user")
         for task_id in task_ids:
@@ -388,6 +389,10 @@ class _Store:
                 refused = ForkRefused(f"{task_id} is not runnable")
                 refused.task_id = task_id
                 raise refused
+        for parent in task_ids:
+            fork = self.forks[parent]
+            follows = self.catalog[parent][0].digest
+            self.members[fork.task_id] = _member(fork, follows=follows)
         return ForkBatch(
             forks=[self.forks[task_id] for task_id in task_ids], benchmark=None
         )
@@ -421,9 +426,10 @@ class _Store:
         order: list[UUID],
         _expected: list[UUID],
     ) -> None:
-        """Record the member order the build set."""
+        """Record the order the build set, and keep only the members it names, in it."""
         self._raise("set_member_order")
         self.orders.append(order)
+        self.members = {task_id: self.members[task_id] for task_id in order}
 
     async def update_custom_benchmark(
         self,

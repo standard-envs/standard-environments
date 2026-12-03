@@ -59,7 +59,8 @@ Every operation is unit-tested with no database (STA-269). `test_benchmark_build
 task reads, searches, greps, benchmark searches and run times. `test_benchmark_builder_build.py` covers lists,
 builds, the chat's state and the build lock. Both run each operation against the fakes in
 `benchmark_builder_tools_support.py`: fakes of the store functions it calls, and a session that answers from
-queued rows.
+queued rows. The store fake appends each fork to the members and applies the order a build sets, so a test
+checks the member IDs a build stores, which a later list's page-edit conflict check reads.
 Two SQL-only paths stay untested, the plain read in `_member_rows` and the `FOR UPDATE` lock on the chat's built
 benchmark.
 

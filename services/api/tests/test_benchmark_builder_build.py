@@ -248,23 +248,23 @@ async def test_a_list_for_a_benchmark_the_chat_cannot_change_is_refused(
 async def test_a_first_build_makes_the_benchmark_and_orders_the_forks_as_listed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The first build creates the benchmark without marking its board, the chat
-    records it, and the forks are put in the list's order with its fields written."""
+    """The first build makes the benchmark without marking its board, records it on the
+    chat, writes its fields, and orders the forks as listed, storing them as members."""
     first, second = _task("first"), _task("second")
     benchmark = _benchmark()
     store = _Store(monkeypatch, catalog=[first, second], benchmark=benchmark)
     store.forks = {first.task_id: _fork(first), second.task_id: _fork(second)}
     chat = _conversation()
     listing = _stored_list(chat, [second, first])
+    ordered = [store.forks[second.task_id].task_id, store.forks[first.task_id].task_id]
 
     answer, _ = await _build(store, chat, [listing], listing)
 
     assert (answer["status"], answer["remaining"]) == ("built", 0)
     assert chat.built_benchmark_id == benchmark.benchmark_id
     assert store.created == [(BenchmarkFields(**FIELDS), False)]
-    assert store.orders == [
-        [store.forks[second.task_id].task_id, store.forks[first.task_id].task_id]
-    ]
+    assert store.orders == [ordered]
+    assert listing.result["members"] == [str(task_id) for task_id in ordered]
     assert (listing.status, listing.result["fields_written"]) == ("built", True)
 
 
@@ -417,7 +417,7 @@ async def test_members_moved_on_the_page_conflict_until_a_list_settles_them(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A member change made on the page since this chat's last write answers a conflict
-    naming those members, and a new list that settles that member set builds."""
+    naming those members, and a list settling them builds and stores what it left."""
     benchmark = _benchmark()
     old, added = _fork(_task("old")), _fork(_task("added"))
     pick = _task("ledger")
@@ -449,6 +449,7 @@ async def test_members_moved_on_the_page_conflict_until_a_list_settles_them(
         [],
     )
     assert answer["status"] == "built"
+    assert settling.result["members"] == [str(store.forks[pick.task_id].task_id)]
 
 
 @pytest.mark.parametrize("created", [True, False])
@@ -716,8 +717,8 @@ async def test_chat_state_shows_each_pick_of_the_latest_list_with_its_status(
 
 
 # Review finding shown invalid: for a chat with a built benchmark the lock only adds a
-# `FOR UPDATE` select, which nothing but its SQL text or a count of `execute` calls
-# could show, and STA-264 bars asserting either.
+# `FOR UPDATE` select, whose effect, holding off a concurrent writer, only a database
+# can show (CLAUDE.md Tests 5); its SQL text would test the wording, not the lock.
 async def test_a_build_locks_its_next_chunks_parents_and_their_fork_names(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

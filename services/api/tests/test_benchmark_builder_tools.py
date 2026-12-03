@@ -43,9 +43,9 @@ from ge_core.ports.identity import Principal, Role
 CURATOR = Principal(user_id="dev-admin", role=Role.ADMIN)
 
 
-# Review finding shown invalid: `Storage` through `_added` are database-era helpers
-# STA-107 left without a caller, kept for its slow-test cleanup to remove; `_tools`
-# cannot replace the shared `_builder`, as it takes this `Storage` and no turn.
+# Review finding shown invalid: `Storage` through `_added` are database-era helpers no
+# test has called since the database fixtures went, left for the slow-test cleanup;
+# `_tools` cannot replace the shared `_builder`, as it takes this `Storage` and no turn.
 class Storage:
     """The CAS reads a task read makes, served from stored bytes by digest."""
 
