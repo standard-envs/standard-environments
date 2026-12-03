@@ -1,0 +1,38 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-290-benchmark-cards-followup"
+  at: "2026-12-02T23:52:38.587132Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence (React keys each Community, My benchmarks and /tasks card chip by its axis and term key) against the tags list in custom-benchmark-cards.tsx and CappedChips in benchmark-card-parts.tsx (key is chip.id ?? chip.label); test: keys a card's chips by axis. Not read: the rest of the note."
+  details: "STA-290 follow-up (2026-12-02): chip keys carry the axis, so one label on two axes gives no duplicate React key."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-290-benchmark-cards-followup"
+  at: "2026-12-02T23:52:40.634289Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence (the unheld card's missing-task pager returns to its first page when the shown round's progressActionKey changes) against returnedRoundKey, roundChanged and setMissingOffset in web/src/components/benchmark-leaderboard.tsx and progressActionKey in round-completion.tsx; test: resets missing-task pagination when another pool's round has the same digest and number. Not read: the rest of the note."
+  details: "STA-290 follow-up (2026-12-02): the leaderboard told rounds apart by digest and number only, so another pool's round with the same two kept the missing-task page; it now uses progressActionKey."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-290-benchmark-cards-followup"
+  at: "2026-12-02T23:52:42.471361Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because web/src/components/benchmark-leaderboard.tsx is among its sources. Searched the note for round_pool, round key, round identity, missing-task and pagination statements: it describes the API's full round key (configuration digest, round pool, round number) and nothing about the web card's round identity, which the change aligns with it. Not read: the rest of the note."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-290-benchmark-cards-followup"
+  at: "2026-12-02T23:55:07.268072Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because it depends on okf/datasets/custom-benchmarks.md, which gained one sentence (React keys each Community card chip by axis and term key). Searched the note for chip, React key and card: its cards are the Analyze board's and say nothing about benchmark card chips. Not read: the rest of the note."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-290-benchmark-cards-followup"
+  at: "2026-12-02T23:55:09.071306Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because it depends on okf/datasets/custom-benchmarks.md, which gained one sentence (React keys each Community card chip by axis and term key). Searched the note for chip, React key and card: its card is the Task QA picks card (benchmark-picks-card.tsx), which this change does not touch, and it names no chip. Not read: the rest of the note."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-290-benchmark-cards-followup"
+  at: "2026-12-02T23:55:11.741433Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because it depends on okf/datasets/custom-benchmarks.md, which gained one sentence (React keys each Community card chip by axis and term key). Searched the README for chip, React key, card and taxonomy: it is about scoring a benchmark's runs and has no statement about benchmark cards. Not read: the rest of the file."

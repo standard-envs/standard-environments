@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import * as customBenchmarksHooks from "@/data/custom-benchmarks-hooks";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import * as datasetApi from "@/data/dataset-client";
 import {
@@ -62,6 +63,17 @@ it("lists published benchmarks with their owner, never the caller's private ones
   expect(mine).not.toHaveBeenCalled();
 });
 
+it("lays the cards out one column, two from sm and three from lg (STA-290)", async () => {
+  vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([
+    customBenchmark({ name: "RandomBench", visibility: "public", taskCount: 254 }),
+  ]);
+
+  renderPage();
+
+  const grid = (await screen.findByText("RandomBench")).closest("ul") as HTMLElement;
+  expect(grid).toHaveClass("grid", "sm:grid-cols-2", "lg:grid-cols-3");
+});
+
 it("shows a Multiple benchmark's card as two chips and a +N that names the rest", async () => {
   vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(BENCHMARK_TAXONOMY);
   vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([
@@ -107,6 +119,35 @@ it("lets a chip truncate its label and keeps the label whole in a title (STA-290
     expect(label.parentElement).toHaveAttribute("title", text);
     expect(label.parentElement).toHaveClass("min-w-0");
   }
+});
+
+it("keys a card's chips by axis, so one label on two axes gives React no duplicate key (STA-290)", async () => {
+  const planning = { label: "Planning", definition: "A term the registry lists on two axes." };
+  const data = {
+    ...BENCHMARK_TAXONOMY,
+    axes: BENCHMARK_TAXONOMY.axes.map((axis) => (
+      axis.axis === "environment" ? axis : { ...axis, terms: [{ key: `${axis.axis}_planning`, ...planning }] }
+    )),
+  };
+  vi.spyOn(customBenchmarksHooks, "useTaxonomyRegistry").mockReturnValue({
+    data, isPending: false, isLoading: false, isError: false, error: null, status: "success",
+    refetch: () => Promise.resolve({ data }),
+  });
+  vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([
+    customBenchmark({
+      name: "RandomBench",
+      visibility: "public",
+      domainKeys: ["domain_planning"],
+      capabilityKeys: ["capability_planning"],
+    }),
+  ]);
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+
+  renderPage();
+
+  const card = within(await screen.findByRole("link", { name: /RandomBench/ }));
+  await waitFor(() => expect(card.getAllByText("Planning")).toHaveLength(2));
+  expect(errors.mock.calls.flat().join(" ")).not.toMatch(/same key/);
 });
 
 it("keeps a description the card clips to two lines whole in its title", async () => {

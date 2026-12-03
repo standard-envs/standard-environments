@@ -402,7 +402,7 @@ The Community page (`/benchmarks/custom`) lists them as cards naming their owner
 one domain and one capability select. Cards sit three across from the `lg` breakpoint, two from `sm`, one below, the
 same grid the Library uses (`BENCHMARK_CARD_GRID`). A card, here and under My benchmarks, shows its task count, a
 description clamped to two lines, and its primary domain and capabilities as two chips and a `+N` chip whose title names
-the rest (2026-12-02, STA-290). A chip wider than its row truncates its label and keeps the whole label in its `title`. The detail header lists every domain and capability. A Library | Community switch sits beside Start A Campaign on the
+the rest (2026-12-02, STA-290). A chip wider than its row truncates its label and keeps the whole label in its `title`. React keys each chip by its axis and term key, since the registry may list one label on two axes. The detail header lists every domain and capability. A Library | Community switch sits beside Start A Campaign on the
 Library and on the Community page, and the same switch inside Start A Campaign picks either kind of
 benchmark; each Community card the viewer can launch that holds a task offers Start A Campaign too.
 A campaign on a published benchmark pins its members at start, and every member edit that can add then appends

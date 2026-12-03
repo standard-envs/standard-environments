@@ -1712,6 +1712,80 @@ describe("BenchmarkLeaderboard", () => {
     });
   });
 
+  it("resets missing-task pagination when another pool's round has the same digest and number (STA-290)", async () => {
+    const user = userEvent.setup();
+    const configuration = {
+      digest: `sha256:${"b".repeat(64)}`,
+      modelProvider: "anthropic",
+      modelName: "claude-sonnet-5",
+      modelQuantization: null,
+      harness: "claude-code",
+      harnessVersion: "2.1.266",
+      reasoningEffort: "xhigh",
+      agentOptions: {},
+      credentialSource: "byo_oauth" as const,
+      judges: [{
+        backend: "claude-code",
+        model: "claude-haiku-4-5-20251001",
+        effort: "provider_default",
+        modelQuantization: null,
+        credentialSource: "byo_oauth" as const,
+        credentialProvider: "anthropic",
+        trialCount: 1,
+      }],
+    };
+    const missingTask = {
+      taskId: "d0be0102-a79e-4db0-aea4-c4017e65d3c7",
+      name: "128-jr-1-f7f95d92",
+      taskVersion: 1,
+    };
+    /** Round 1 of *pool* over 480 tasks with 21 missing, listing *missingTasks* from *missingTaskOffset*. */
+    const progress = (
+      pool: string,
+      missingTaskOffset: number,
+      missingTasks: datasetApi.DatasetLeaderboardProgress["missingTasks"],
+    ): datasetApi.DatasetLeaderboardProgress => ({
+      configuration,
+      contributors: [],
+      roundNumber: 1,
+      coveredTaskCount: 459,
+      olderVersionTaskCount: 0,
+      taskCount: 480,
+      latestCompletedAt: "2026-09-23T10:00:00Z",
+      missingTaskTotal: 21,
+      missingTaskLimit: 20,
+      missingTaskOffset,
+      missingTasks,
+      roundKey: { config_digest: configuration.digest, round_pool: pool, round_number: 1 },
+    });
+    /** A leaderboard page with no rows whose nearest incomplete round is *nearestIncompleteRound*. */
+    const page = (nearestIncompleteRound: datasetApi.DatasetLeaderboardProgress) => ({
+      total: 0,
+      limit: 500,
+      offset: 0,
+      taskCount: 480,
+      items: [],
+      incompleteRoundTotal: 1,
+      incompleteRoundOffset: 0,
+      nearestIncompleteRound,
+    });
+    const leaderboard = mockLeaderboard()
+      .mockResolvedValueOnce(page(progress("community", 0, [missingTask])))
+      .mockResolvedValueOnce(page(progress("lab", 20, [])))
+      .mockResolvedValue(page(progress("lab", 0, [missingTask])));
+
+    renderLeaderboard();
+    await user.click(await screen.findByRole("button", { name: "Next missing tasks" }));
+
+    await waitFor(() => {
+      expect(leaderboard).toHaveBeenLastCalledWith(
+        APEX_AGENTS.id,
+        expect.any(AbortSignal),
+        expect.objectContaining({ incompleteOffset: 0, missingOffset: 0 }),
+      );
+    });
+  });
+
   it("clamps an emptied last missing-task page after progress refreshes", async () => {
     const user = userEvent.setup();
     const configuration = {
