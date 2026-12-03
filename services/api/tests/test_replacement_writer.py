@@ -9,7 +9,7 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from test_attempt_outcome_backfill import _trial
+from attempt_outcome_backfill_support import _trial
 from test_attempt_outcome_backfill_replacements import _batch_job, _scored_in
 
 from ge_api.db.background import drain_beside, run_beside
@@ -86,11 +86,11 @@ async def _world(
         seed.add(User(user_id="dev-admin", role=Role.ADMIN, display_name="Dev Admin"))
         await seed.flush()
         source_job = await _batch_job(seed, **job_fields)
-        source = await _scored_in(seed, _trial(412), source_job)
+        source = await _scored_in(seed, _trial(usage=412), source_job)
         fields, ids, previous = _link(shape, source_job, source.trial_id), [], source
         for _ in range(retries):
             job = await _batch_job(seed, **fields, **job_fields)
-            previous = await _scored_in(seed, _trial(412), job)
+            previous = await _scored_in(seed, _trial(usage=412), job)
             await _hand_to(seed, owner, job, previous.trial_id)
             ids.append(previous.trial_id)
             fields = {"retry_of_trial_id": previous.trial_id}
