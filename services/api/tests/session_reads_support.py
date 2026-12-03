@@ -33,10 +33,10 @@ def _db(
 ) -> Any:
     """A session answering each read by what it selects, "table.column" or the table
     for a whole-row select, not by read order."""
-    # Review finding shown invalid: the where clauses (`_live_name_clause`, the trial,
-    # share, campaign and backfill `job_id`, `after`, `limit` and label predicates) stay
-    # unpinned, as pinning them needs a database test (CLAUDE.md Tests 5) or a SQL-text
-    # assert (STA-264 brief), and both are barred. An unlisted column raises KeyError.
+    # The where clauses (`_live_name_clause`, the trial, share, campaign and backfill
+    # `job_id`, `after`, `limit` and label predicates) stay unpinned: pinning them needs
+    # a database test (CLAUDE.md Tests 5) or a SQL-text assert (STA-264 brief), both
+    # barred. An unlisted column raises KeyError.
     answers, many, loaded = scalar or {}, scalars or {}, get or {}
 
     async def one(statement: Any) -> Any:
@@ -47,9 +47,11 @@ def _db(
         """The values a column read returns."""
         return list(many[_column(statement)])
 
-    async def load(model: Any, *_: Any, **__: Any) -> Any:
-        """The row a primary-key load finds."""
-        return loaded[model]
+    async def load(model: Any, key: Any = None, *_: Any, **__: Any) -> Any:
+        """The row a primary-key load finds: the model's one row, or, when its entry is
+        a dict, the row under *key* (None when absent, as a real load)."""
+        row = loaded[model]
+        return row.get(key) if isinstance(row, dict) else row
 
     return SimpleNamespace(
         scalar=AsyncMock(side_effect=one),

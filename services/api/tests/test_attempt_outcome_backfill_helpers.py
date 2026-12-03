@@ -14,7 +14,7 @@ from attempt_outcome_backfill_support import (
 )
 from session_reads_support import _db
 
-from ge_api.db.tables import Job, JobSubmission, TrialReward
+from ge_api.db.tables import Job, JobSubmission, Trial, TrialReward
 from ge_api.services import attempt_outcome_backfill
 from ge_api.services.attempt_outcome_backfill import (
     _graded_failure_record,
@@ -44,14 +44,20 @@ def _job(job_id: UUID | None = None) -> Job:
     return Job(job_id=job_id or uuid4(), harbor_job_id=uuid4())
 
 
-def _inspectors(monkeypatch: pytest.MonkeyPatch, *, allowed: bool = True) -> None:
-    """Make each inspector answer with its own authority, so a tree keeps its stored
-    authority only when the right inspector read it."""
+def _inspectors(
+    monkeypatch: pytest.MonkeyPatch, trial: Trial, job: Job, *, allowed: bool = True
+) -> None:
+    """Make each inspector answer with its own authority, and attest only the *trial*
+    of *job* it is asked about, so a tree keeps its authority from the right one."""
 
     def batch(output: Any, *, expected_platform_job_id: Any, trial_ids: Any) -> dict:
         """The Batch grader's verdict on each trial."""
+        bound = expected_platform_job_id == trial.job_id
         return {
-            t: FilesystemEvidence("batch_attested", None, allowed) for t in trial_ids
+            t: FilesystemEvidence(
+                "batch_attested", None, allowed and bound and t == trial.trial_id
+            )
+            for t in trial_ids
         }
 
     def completed(
@@ -62,8 +68,15 @@ def _inspectors(monkeypatch: pytest.MonkeyPatch, *, allowed: bool = True) -> Non
         trial_ids: Any,
     ) -> dict:
         """The host's verdict on each trial."""
+        bound = (
+            expected_platform_job_id == trial.job_id
+            and expected_harbor_job_id == job.harbor_job_id
+        )
         return {
-            t: FilesystemEvidence("host_attested", None, allowed) for t in trial_ids
+            t: FilesystemEvidence(
+                "host_attested", None, allowed and bound and t == trial.trial_id
+            )
+            for t in trial_ids
         }
 
     monkeypatch.setattr(attempt_outcome_backfill, "inspect_batch_runs", batch)
@@ -125,11 +138,12 @@ def test_a_host_tree_is_re_inspected_under_the_authority_ingest_recorded(
     keeps: bool,
 ) -> None:
     """A regrade is a Batch run whatever its row says; only that inspector reads it."""
-    _inspectors(monkeypatch, allowed=allowed)
     trial = _trial(extra={AUTHORITY: authority})
+    job = _job(trial.job_id)
+    _inspectors(monkeypatch, trial, job, allowed=allowed)
 
     validate = retained_evidence_validator(
-        trial, _job(trial.job_id), _resolved(stored=False), regrade=regrade
+        trial, job, _resolved(stored=False), regrade=regrade
     )
 
     assert validate() is keeps
@@ -171,7 +185,7 @@ async def test_a_trial_of_a_protected_projection_has_no_public_score_reason() ->
         """A tree lookup the projection must not reach."""
         raise AssertionError("a protected projection reads no tree")
 
-    session = _db(get={JobSubmission: submission})
+    session = _db(get={JobSubmission: {trial.job_id: submission}})
 
     assert await _retained_no_answer(session, trial, resolve) is None
 
@@ -184,7 +198,7 @@ async def test_a_trial_with_no_retained_tree_is_not_labelled() -> None:
         """No tree is kept for the trial."""
 
     submission = JobSubmission(job_id=trial.job_id, harbor_job_config={})
-    session = _db(get={JobSubmission: submission})
+    session = _db(get={JobSubmission: {trial.job_id: submission}})
 
     assert await _retained_no_answer(session, trial, resolve) is None
 
@@ -236,8 +250,10 @@ async def test_retained_details_name_the_dimensions_only_when_none_was_judged(
     monkeypatch.setattr(attempt_outcome_backfill, "read_retained_reward_details", read)
     session = _db(
         get={
-            JobSubmission: JobSubmission(job_id=trial.job_id, harbor_job_config={}),
-            Job: _job(trial.job_id),
+            JobSubmission: {
+                trial.job_id: JobSubmission(job_id=trial.job_id, harbor_job_config={})
+            },
+            Job: {trial.job_id: _job(trial.job_id)},
         }
     )
 
