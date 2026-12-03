@@ -155,6 +155,29 @@ it("says loading while a replica is about to answer, and unavailable once it is 
   expect(await screen.findByText("Graded runs unavailable.")).toBeInTheDocument();
 });
 
+it("stops reading REST once a replica answers, dropping its pages and their score banners", async () => {
+  const load = vi.spyOn(api, "fetchTaskRunBatch").mockResolvedValue(new Map([["task", {
+    ...page(0, 1, 2), scoresUpdating: true, hasMore: true,
+  }]]));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Rerender the expansion with the same cache while the replica's answer changes. */
+  const view = render(<QueryClientProvider client={client}>
+    <TaskRunExpansion taskId="task" family="apex-agents/apex-1" devUserId="viewer" />
+  </QueryClientProvider>);
+  expect(await screen.findByText("Scores are still updating.")).toBeInTheDocument();
+  const region = screen.getByRole("region");
+  vi.mocked(useZeroRunsByFamily).mockReturnValue([zeroRow(1, { outcomes: { [TRIALS[0]]: outcome(true) } })]);
+  view.rerender(<QueryClientProvider client={client}>
+    <TaskRunExpansion taskId="task" family="apex-agents/apex-1" devUserId="viewer" />
+  </QueryClientProvider>);
+  expect(await screen.findByText("100.00%")).toBeInTheDocument();
+  expect(screen.queryByText("Scores are still updating.")).not.toBeInTheDocument();
+  const reads = load.mock.calls.length;
+  fireEvent.scroll(region);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(load).toHaveBeenCalledTimes(reads);
+});
+
 it("shows an empty family as no graded runs", async () => {
   vi.mocked(useZeroRunsByFamily).mockReturnValue([]);
   setup();

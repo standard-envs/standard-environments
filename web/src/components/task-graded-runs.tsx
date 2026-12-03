@@ -153,7 +153,7 @@ export function TaskRunExpansion({
   const { refetch, fetchNextPage, hasNextPage, isFetching, isError } = runs;
 
   useEffect(() => {
-    if (!active || !viewport.current || !sentinel.current || !hasNextPage || isFetching || isError) return;
+    if (!active || !reading || !viewport.current || !sentinel.current || !hasNextPage || isFetching || isError) return;
     if (typeof IntersectionObserver === "undefined") {
       if (viewport.current.clientHeight > 0
         && viewport.current.scrollHeight <= viewport.current.clientHeight) {
@@ -166,14 +166,14 @@ export function TaskRunExpansion({
     }, { root: viewport.current, rootMargin: "0px 0px 100px 0px" });
     observer.observe(sentinel.current);
     return () => observer.disconnect();
-  }, [active, fetchNextPage, hasNextPage, isFetching, isError]);
+  }, [active, reading, fetchNextPage, hasNextPage, isFetching, isError]);
 
   /** Drain older history serially after a trial disclosure opens, stopping on an error. */
   useEffect(() => {
-    if (active && loadAllRounds && hasNextPage && !isFetching && !isError) {
+    if (active && reading && loadAllRounds && hasNextPage && !isFetching && !isError) {
       void fetchNextPage({ cancelRefetch: false });
     }
-  }, [active, loadAllRounds, hasNextPage, isFetching, isError, fetchNextPage]);
+  }, [active, reading, loadAllRounds, hasNextPage, isFetching, isError, fetchNextPage]);
 
   if (replica === ZERO_PENDING && !folded) return <p className="text-faint">loading…</p>;
   // A revoked grant is final for the page: sibling reads show unavailable rather than read REST for it.
@@ -187,7 +187,8 @@ export function TaskRunExpansion({
     return <p className="text-faint">Graded runs unavailable.</p>;
   }
   if (reading && !pages) return <p className="text-faint">loading…</p>;
-  const loaded = (pages ?? []).filter((page): page is TaskRunBatchPage => page !== null);
+  // Only a REST-fed expansion reads its pages; a replica's answer replaces them, flags included.
+  const loaded = reading ? (pages ?? []).filter((page): page is TaskRunBatchPage => page !== null) : [];
   const restRuns = loaded.flatMap((page) => page.items);
   const items = folded ? folded.runs : restRuns;
   // Every REST page totals the same runs; a later page only adds configurations.

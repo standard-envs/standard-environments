@@ -98,6 +98,13 @@ describe("familyTotals", () => {
     expect(gradeCounts).toEqual({ [TRIALS[0]]: 2 });
   });
 
+  it("leaves an ungraded row the list never parses out of the rendered runs", () => {
+    const broken = { ...row(2, { graded: false }), row: { job_id: "not-a-run" } };
+    const { runs, totals } = familyTotals([row(1, { outcomes: { [TRIALS[0]]: outcome(true) } }), broken]);
+    expect(runs.map((run) => run.jobId)).toEqual(["3990fc52-2a51-4a02-9a8a-0b4f4f3e2c01"]);
+    expect(totals.get(`${TASK} ${DIGEST}`)?.trialCount).toBe(1);
+  });
+
   it("skips an ineligible outcome in the totals but keeps its grade count", () => {
     const { totals, gradeCounts } = familyTotals([row(1, { outcomes: {
       [TRIALS[0]]: { configuration: DIGEST, eligible: false, graded: true, solved: true, reward: 1, grades: ["a", "b"] },

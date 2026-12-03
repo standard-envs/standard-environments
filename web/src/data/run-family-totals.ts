@@ -59,10 +59,10 @@ function outcomesOf(row: ZeroRunRow): Map<string, Collected> {
     const parsed = outcomeSchema.safeParse(raw);
     const seen = merged.get(trialId);
     if (!parsed.success) return;
-    const full = typeof raw === "object" && raw !== null && ("eligible" in raw || "configuration" in raw);
+    const full = typeof raw === "object" && raw !== null && Object.keys(raw).some((key) => key !== "grades");
     const grades = new Set([...(seen?.grades ?? []), ...parsed.data.grades]);
     // A part a key opens for its grades alone carries no outcome; a body that arrives later is the trial's.
-    const body = full || !seen?.full ? parsed.data : seen.body;
+    const body = full || !seen ? parsed.data : seen.body;
     merged.set(trialId, { body, full: full || seen?.full === true, grades });
   };
   for (const [trialId, body] of Object.entries(publicOutcomes(row))) add(trialId, body);
@@ -79,12 +79,12 @@ export function familyTotals(rows: readonly ZeroRunRow[]): FamilyRuns {
   const tallies = new Map<string, Tally>();
   const gradeCounts: Record<string, number> = {};
   for (const stored of rows) {
-    const run = runFromZeroRow(stored);
-    if (stored.graded) runs.push(run);
-    const taskId = run.taskId;
+    // A family's ungraded rows still tally, but only a listed row is parsed as a page reads it.
+    const taskId = (stored.row as { task_id?: unknown } | null)?.task_id;
+    if (stored.graded) runs.push(runFromZeroRow(stored));
     for (const [trialId, { body: outcome, grades }] of outcomesOf(stored)) {
       if (grades.size > 1) gradeCounts[trialId] = grades.size;
-      if (!outcome.eligible || !outcome.configuration || !taskId) continue;
+      if (!outcome.eligible || !outcome.configuration || typeof taskId !== "string") continue;
       const key = configurationTotalKey(taskId, outcome.configuration);
       const tally = tallies.get(key) ?? { taskId, digest: outcome.configuration, trials: 0, graded: 0, successes: 0, bestReward: null, bestTrialId: null };
       tally.trials += 1;
