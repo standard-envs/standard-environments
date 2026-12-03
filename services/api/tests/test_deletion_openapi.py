@@ -81,13 +81,19 @@ def test_deletion_confirmation_schema_names(path, name):
 
 
 def test_deletion_routers_are_registered_in_the_app(monkeypatch: pytest.MonkeyPatch):
-    """The app registers every deletion router once without changing its path."""
-    registrations: list[tuple[APIRouter, str]] = []
+    """The app registers each deletion router once as schema-visible and unprefixed."""
+    registrations: list[tuple[APIRouter, str, bool]] = []
     include_router = FastAPI.include_router
 
     def capture_registration(app: FastAPI, router: APIRouter, **kwargs: Any) -> None:
         """Record the registration before calling FastAPI's original method."""
-        registrations.append((router, kwargs.get("prefix", "")))
+        registrations.append(
+            (
+                router,
+                kwargs.get("prefix", ""),
+                kwargs.get("include_in_schema", True),
+            )
+        )
         include_router(app, router, **kwargs)
 
     monkeypatch.setattr(FastAPI, "include_router", capture_registration)
@@ -95,8 +101,12 @@ def test_deletion_routers_are_registered_in_the_app(monkeypatch: pytest.MonkeyPa
 
     expected = {router for router, _path, _name in DELETION_CASES}
     for router in expected:
-        assert registrations.count((router, "")) == 1
-    assert all(prefix == "" for router, prefix in registrations if router in expected)
+        assert registrations.count((router, "", True)) == 1
+    assert all(
+        prefix == "" and include_in_schema
+        for router, prefix, include_in_schema in registrations
+        if router in expected
+    )
 
 
 def test_deletion_component_names_are_unique_across_api_sources():
