@@ -19,6 +19,7 @@ from ge_core.harbor.trajectory_metrics import (
     RETAINED_METRICS_KEY,
     combine_summaries,
     harness_estimate_total,
+    metric_number,
     metric_sum,
     with_recorded_job_cost,
 )
@@ -179,12 +180,29 @@ def summed_cost_source(
     return CostMeasurementSource.HARBOR_CONTEXT
 
 
+def _known_trial_cost(
+    summary: Any, cost: float | None, source: CostMeasurementSource | None
+) -> tuple[float, CostMeasurementSource | None] | None:
+    """Measured trial cost, falling back to a partial multi-trajectory subtotal."""
+    if cost is not None:
+        return (cost, source)
+    if isinstance(summary, Mapping):
+        known = metric_number(summary.get("known_cost_usd"))
+        if known is not None and known > 0:
+            return (known, CostMeasurementSource.HARBOR_CONTEXT)
+    return None
+
+
 def _partial_trial_cost_values(
     rows: Sequence[tuple[Any, float | None, CostMeasurementSource | None]],
     expected_trials: int,
 ) -> dict[str, Any]:
     """Record a measured subtotal while keeping the job's coverage partial."""
-    measured = [(cost, source) for _, cost, source in rows if cost is not None]
+    measured = [
+        measurement
+        for summary, cost, source in rows
+        if (measurement := _known_trial_cost(summary, cost, source)) is not None
+    ]
     subtotal = metric_sum([cost for cost, _ in measured])
     if subtotal is None or subtotal <= 0:
         return {}
@@ -390,7 +408,10 @@ async def project_retained_job_metrics(
                     recorded_cost is None or recorded_cost == 0
                 ):
                     positive_trial_cost = any(
-                        row[4] is not None and row[4] > 0 for row in retained_trials
+                        (measurement := _known_trial_cost(row[0], row[4], row[5]))
+                        is not None
+                        and measurement[0] > 0
+                        for row in retained_trials
                     )
                     recorded_cost = None if positive_trial_cost else 0.0
                     recorded_source = CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT

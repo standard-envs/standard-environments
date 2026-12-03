@@ -1025,3 +1025,66 @@ def test_group_partial_subtotal_merges_into_costless_retry_retained_metrics():
     assert usage.cost_usd is None
     assert combined.retained_metrics["known_prompt_tokens"] == 30
     assert cost_label(usage) == "$0.7500 recorded · partial"
+
+
+@pytest.mark.parametrize(
+    "complete_first", [False, True], ids=["partial-first", "complete-first"]
+)
+def test_group_complete_receipt_replaces_partial_summary_in_either_order(
+    complete_first: bool,
+):
+    """A complete receipt wins over a partial source summary in both row orders."""
+    from ge_api.services.public_run_labels import cost_label
+    from ge_api.services.retained_metrics import retained_metrics_read
+    from ge_api.services.run_groups import (
+        RetainedJobProjection,
+        _agent_metric_jobs,
+        _cost_usd,
+    )
+
+    group, task, source, retry = (uuid4() for _ in range(4))
+    partial_metrics = summarize_trajectories(
+        [{}, {}], [{"total_prompt_tokens": 10, "cost_usd": 0.25}, {}]
+    )
+    complete_metrics_doc = summarize_trajectories(
+        [{}, {}],
+        [
+            {"total_prompt_tokens": 10, "cost_usd": 0.25},
+            {"total_prompt_tokens": 20, "cost_usd": 0.50},
+        ],
+    )
+    partial_row = RetainedJobProjection(
+        group,
+        task,
+        source,
+        0.25,
+        None,
+        None,
+        None,
+        partial_trial_cost=True,
+        retained_metrics=partial_metrics,
+    )
+    complete_row = RetainedJobProjection(
+        group,
+        task,
+        retry,
+        0.75,
+        None,
+        None,
+        None,
+        partial_trial_cost=False,
+        retained_metrics=complete_metrics_doc,
+        source_agent_job_id=source,
+    )
+
+    rows = (
+        [complete_row, partial_row] if complete_first else [partial_row, complete_row]
+    )
+    normalized = _agent_metric_jobs(rows)
+    [combined] = normalized
+    summary = retained_metrics_read(combine_summaries([combined.retained_metrics]))
+    usage = SimpleNamespace(cost_usd=_cost_usd(normalized), retained_metrics=summary)
+
+    assert usage.cost_usd == 0.75
+    assert combined.retained_metrics["known_prompt_tokens"] == 30
+    assert cost_label(usage) == "$0.75"

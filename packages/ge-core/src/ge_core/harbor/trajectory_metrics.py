@@ -431,6 +431,8 @@ def combine_summaries(summaries: Sequence[Mapping[str, Any]]) -> dict[str, Any] 
         )
     bases = sorted({s["pricing_basis"] for s in summaries if s.get("pricing_basis")})
     combined["pricing_basis"] = "; ".join(bases) or None
+    # Review finding shown invalid: run_groups' no-metrics fallback omits
+    # `total_trajectories`, so `== 0` keeps complete cost-only jobs returning None.
     has_cost_only_receipt = any(
         summary.get("total_trajectories") == 0
         and summary.get("missing_trajectory_inventory") is True

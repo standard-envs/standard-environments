@@ -925,6 +925,146 @@ async def test_a_partial_subtotal_allows_authenticated_receipt_bootstrap(
         assert results._EVIDENCE_JOB_HMAC not in stored.harbor_payload
 
 
+@pytest.mark.parametrize(
+    ("expected_trials", "incomplete"),
+    [(1, False), (2, True)],
+    ids=["complete-inventory", "incomplete-inventory"],
+)
+async def test_metered_zero_recovery_preserves_partial_trajectory_cost(
+    expected_trials: int, incomplete: bool
+) -> None:
+    """Keep a multi-trajectory trial's positive known_cost_usd over metered zero."""
+    job_id = uuid4()
+    partial_trial_summary = {
+        "total_trajectories": 2,
+        "observed_trajectories": 2,
+        "known_cost_usd": 0.25,
+        "cost_usd_covered_trajectories": 1,
+    }
+    if incomplete:
+        side_effect: list[Any] = [
+            Mock(all=Mock(return_value=[(partial_trial_summary, None, None)])),
+            None,
+        ]
+    else:
+        side_effect = [
+            Mock(
+                all=Mock(
+                    return_value=[
+                        (partial_trial_summary, 10, 0, 5, None, None),
+                    ]
+                )
+            ),
+            Mock(
+                one=Mock(
+                    return_value=SimpleNamespace(
+                        cost_usd=0.0, cost_measurement_source=_HARBOR
+                    )
+                )
+            ),
+            None,
+        ]
+    session: Any = SimpleNamespace(execute=AsyncMock(side_effect=side_effect))
+
+    await retained_job_metrics.project_retained_job_metrics(
+        session,
+        job_id,
+        n_trials=1,
+        expected_trials=expected_trials,
+        n_unreadable=1 if incomplete else 0,
+        quarantined=[],
+        trial_candidates=[],
+        reported_cost=0.0,
+        previous_cost=0.0,
+        previous_reported_cost=None,
+        previous_gateway_cost=0.0,
+        previous_source=_GATEWAY,
+        gateway_usage=None,
+        harbor_replay_costs={},
+    )
+
+    update = session.execute.await_args_list[-1].args[0]
+    params = update.compile(dialect=postgresql.dialect()).params
+    (patch_doc,) = [v for v in params.values() if isinstance(v, dict)]
+    assert params["cost_usd"] == 0.25
+    assert params["cost_measurement_source"] is _HARBOR
+    assert patch_doc[retained_job_metrics.PARTIAL_TRIAL_COST_KEY] is True
+    written = patch_doc[RETAINED_METRICS_KEY]
+    assert written["known_cost_usd"] == 0.25
+    assert written["cost_usd_covered_trajectories"] == 1
+    assert written["total_trajectories"] == 2
+    assert "recorded_cost_scope" not in written
+
+
+async def test_metered_zero_recovery_complete_inventory_keeps_partial_subtotal() -> (
+    None
+):
+    """Two retained trials, one measured and one costless, keep a partial subtotal."""
+    job_id = uuid4()
+    measured_summary = {
+        "total_trajectories": 1,
+        "observed_trajectories": 1,
+        "known_cost_usd": 0.25,
+        "cost_usd_covered_trajectories": 1,
+    }
+    costless_summary = {
+        "total_trajectories": 1,
+        "observed_trajectories": 1,
+        "cost_usd_covered_trajectories": 0,
+    }
+    session: Any = SimpleNamespace(
+        execute=AsyncMock(
+            side_effect=[
+                Mock(
+                    all=Mock(
+                        return_value=[
+                            (measured_summary, 10, 0, 5, 0.25, _GATEWAY),
+                            (costless_summary, 8, 0, 4, None, None),
+                        ]
+                    )
+                ),
+                Mock(
+                    one=Mock(
+                        return_value=SimpleNamespace(
+                            cost_usd=0.0, cost_measurement_source=_HARBOR
+                        )
+                    )
+                ),
+                None,
+            ]
+        )
+    )
+
+    await retained_job_metrics.project_retained_job_metrics(
+        session,
+        job_id,
+        n_trials=2,
+        expected_trials=2,
+        n_unreadable=0,
+        quarantined=[],
+        trial_candidates=[],
+        reported_cost=0.0,
+        previous_cost=0.0,
+        previous_reported_cost=None,
+        previous_gateway_cost=0.0,
+        previous_source=_GATEWAY,
+        gateway_usage=None,
+        harbor_replay_costs={},
+    )
+
+    update = session.execute.await_args_list[-1].args[0]
+    params = update.compile(dialect=postgresql.dialect()).params
+    (patch_doc,) = [v for v in params.values() if isinstance(v, dict)]
+    assert params["cost_usd"] == 0.25
+    assert params["cost_measurement_source"] is _GATEWAY
+    assert patch_doc[retained_job_metrics.PARTIAL_TRIAL_COST_KEY] is True
+    written = patch_doc[RETAINED_METRICS_KEY]
+    assert written["known_cost_usd"] == 0.25
+    assert written["cost_usd_covered_trajectories"] == 1
+    assert written["total_trajectories"] == 2
+    assert "recorded_cost_scope" not in written
+
+
 async def test_a_protected_replay_raises_the_judge_spend_but_never_lowers_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
