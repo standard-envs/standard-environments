@@ -135,3 +135,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because user_permissions.py now imports OWNER_AUDIENCE_KEY from ge_api.db.tables.activity (identical runtime value 'audience:owner'). Searched custom-benchmarks.md for OWNER_AUDIENCE_KEY, audience:owner, activity_in_flight, activity_launch: zero matches. Not otherwise reread."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-220-activity-counts-zero"
+  at: "2026-12-03T00:06:22.651508Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because docs_seed/settings-admin.json's Activity paragraph was updated for STA-220. Searched docs-authoring.md for settings-admin, settings-activity, Activity: matches checked and no authoring schema or guide workflow changed. Not otherwise reread."

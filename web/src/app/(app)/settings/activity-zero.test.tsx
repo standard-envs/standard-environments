@@ -70,7 +70,7 @@ function open() {
   return { ...renderResult, client };
 }
 
-beforeEach(() => {
+beforeEach(/** Reset fake EventSource and mocked Zero slices before each test. */ () => {
   installFakeEventSource();
   replica.inFlight = [];
   replica.inFlightDeltas = [];
@@ -78,14 +78,14 @@ beforeEach(() => {
   replica.names = [];
 });
 
-afterEach(() => {
+afterEach(/** Restore mocks, real timers, and fetch globals after each test. */ () => {
   vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
-describe("activityFromZero", () => {
-  it("folds deltas over base counts, drops zeroed groups, and aggregates multi-source 1ms buckets", () => {
+describe("activityFromZero", /** Unit tests for pure Zero Activity projection folding. */ () => {
+  it("folds deltas over base counts, drops zeroed groups, and aggregates multi-source 1ms buckets", /** Verify in-flight deltas, distinct users, and 7d/30d cutoffs. */ () => {
     const now = new Date("2026-12-02T12:00:00.000Z").getTime();
     const day = 24 * 60 * 60 * 1000;
     const result = activityFromZero({
@@ -153,8 +153,8 @@ describe("activityFromZero", () => {
   });
 });
 
-describe("Activity over Zero", () => {
-  it("mounts from Zero, folds live deltas, and switches 30d/7d with zero REST fetches", async () => {
+describe("Activity over Zero", /** UI integration tests for `<Activity />` with Zero-first reads and timers. */ () => {
+  it("mounts from Zero, folds live deltas, and switches 30d/7d with zero REST fetches", /** Render `<Activity />` from Zero, fold live updates, and toggle windows. */ async () => {
     const now = new Date("2026-12-02T12:00:00.000Z").getTime();
     vi.spyOn(Date, "now").mockReturnValue(now);
     const day = 24 * 60 * 60 * 1000;
@@ -203,7 +203,7 @@ describe("Activity over Zero", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("fires a single one-shot expiry at the nearest bucket boundary without looping", () => {
+  it("fires a single one-shot expiry at the nearest bucket boundary without looping", /** Verify boundary exit fires one timeout and schedules none afterward. */ () => {
     const start = new Date("2026-12-02T12:00:00.000Z").getTime();
     const day = 24 * 60 * 60 * 1000;
     vi.useFakeTimers();
@@ -227,14 +227,14 @@ describe("Activity over Zero", () => {
     open();
     const plugins = screen.getByRole("table", { name: "Plugins" });
     expect(within(plugins).getByText("run-analysis")).toBeInTheDocument();
-    expect(setTimeoutSpy.mock.calls.filter(([, delay]) => delay === 501)).toHaveLength(1);
+    expect(setTimeoutSpy.mock.calls.filter(/** Match boundary timer. */ ([, delay]) => delay === 501)).toHaveLength(1);
 
-    act(() => {
+    act(/** Advance to exact last inclusive ms. */ () => {
       vi.advanceTimersByTime(500);
     });
     expect(within(plugins).getByText("run-analysis")).toBeInTheDocument();
 
-    act(() => {
+    act(/** Advance 1ms past window boundary. */ () => {
       vi.advanceTimersByTime(1);
     });
     expect(within(plugins).queryByText("run-analysis")).not.toBeInTheDocument();
@@ -242,7 +242,7 @@ describe("Activity over Zero", () => {
 
     // Advancing further with no remaining buckets schedules zero additional timers.
     const callsAfterExpiry = setTimeoutSpy.mock.calls.length;
-    act(() => {
+    act(/** Confirm no recurring timer fires while idle. */ () => {
       vi.advanceTimersByTime(60_000);
     });
     expect(setTimeoutSpy.mock.calls.length).toBe(callsAfterExpiry);
@@ -252,8 +252,8 @@ describe("Activity over Zero", () => {
     expect(within(plugins).getByText("No plugin was launched in this window.")).toBeInTheDocument();
   });
 
-  it("waits on ZERO_PENDING and falls back to REST only when Zero cannot answer", async () => {
-    const fetchMock = vi.fn(async (input: string) => {
+  it("waits on ZERO_PENDING and falls back to REST only when Zero cannot answer", /** Verify pending replica holds off REST until disconnected. */ async () => {
+    const fetchMock = vi.fn(/** Serve REST Activity fallback payload. */ async (input: string) => {
       if (input.startsWith(apiUrl("/admin/activity"))) {
         return Response.json({
           since: "2026-11-02T12:00:00Z",
@@ -290,7 +290,7 @@ describe("Activity over Zero", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
   });
 
-  it("re-arms past MAX_TIMEOUT_MS until the full 30-day bucket boundary", () => {
+  it("re-arms past MAX_TIMEOUT_MS until the full 30-day bucket boundary", /** Verify long waits split cleanly at MAX_TIMEOUT_MS without looping. */ () => {
     const start = new Date("2026-12-02T12:00:00.000Z").getTime();
     const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
     const remainingMs = thirtyDaysMs + 1 - MAX_TIMEOUT_MS;
@@ -314,21 +314,21 @@ describe("Activity over Zero", () => {
     open();
     const plugins = screen.getByRole("table", { name: "Plugins" });
     expect(within(plugins).getByText("fresh-plugin")).toBeInTheDocument();
-    expect(setTimeoutSpy.mock.calls.filter(([, delay]) => delay === MAX_TIMEOUT_MS)).toHaveLength(1);
+    expect(setTimeoutSpy.mock.calls.filter(/** Match clamped MAX_TIMEOUT_MS timer. */ ([, delay]) => delay === MAX_TIMEOUT_MS)).toHaveLength(1);
 
-    act(() => {
+    act(/** Advance through clamped timeout step. */ () => {
       vi.advanceTimersByTime(MAX_TIMEOUT_MS);
     });
     // Still inside 30d window; re-arms for the remainder.
     expect(within(plugins).getByText("fresh-plugin")).toBeInTheDocument();
-    expect(setTimeoutSpy.mock.calls.filter(([, delay]) => delay === remainingMs)).toHaveLength(1);
+    expect(setTimeoutSpy.mock.calls.filter(/** Match remainder boundary timer. */ ([, delay]) => delay === remainingMs)).toHaveLength(1);
 
-    act(() => {
+    act(/** Advance through remainder to expire bucket. */ () => {
       vi.advanceTimersByTime(remainingMs);
     });
     expect(within(plugins).queryByText("fresh-plugin")).not.toBeInTheDocument();
     const callsAfterExpiry = setTimeoutSpy.mock.calls.length;
-    act(() => {
+    act(/** Confirm no further timers fire once empty. */ () => {
       vi.advanceTimersByTime(60_000);
     });
     expect(setTimeoutSpy.mock.calls.length).toBe(callsAfterExpiry);

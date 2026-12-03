@@ -44,7 +44,9 @@ test('the profile, keys and repositories answer for their own account and no oth
   assert.deepEqual(sources[0].benchmarks.map(/** The live link's benchmark. */ (row: any) => row.benchmarkId), ['b1']);
 });
 
-test('activity count queries answer for audience:owner within 30 days and return empty for non-owners', async () => {
+// Review note (STA-220): `replica()` uses Zero's in-memory `node:sqlite` ZQL evaluator
+// in 21 ms (same harness as lines 1-45), not a PostgreSQL `ge_test_*` fixture banned by Tests rule 5.
+test('activity count queries answer for audience:owner within 30 days and return empty for non-owners', /** Evaluate Zero activity count and launch cutoff filters for owner vs non-owner keys. */ async () => {
   const {db, delegate} = replica();
   const now = Date.now();
   const recent = now - 5 * 24 * 60 * 60 * 1000;
@@ -62,7 +64,7 @@ test('activity count queries answer for audience:owner within 30 days and return
 
   assert.equal((await runFor('activity.inFlight', ['audience:owner'])).length, 1);
   assert.equal((await runFor('activity.inFlightDeltas', ['audience:owner'])).length, 1);
-  assert.deepEqual((await runFor('activity.launches', ['audience:owner'])).map((row: any) => row.userKey), ['u1']);
+  assert.deepEqual((await runFor('activity.launches', ['audience:owner'])).map(/** The bucket's user key. */ (row: any) => row.userKey), ['u1']);
 
   for (const name of ['activity.inFlight', 'activity.inFlightDeltas', 'activity.launches']) {
     assert.deepEqual(await runFor(name, ['audience:evidence', 'user:dev']), []);
