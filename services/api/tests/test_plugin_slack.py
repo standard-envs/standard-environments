@@ -3,7 +3,9 @@ users the plugin's `[slack]` table names may press, and the plugin's code answer
 
 from __future__ import annotations
 
+import json
 import time
+from urllib.parse import urlencode
 
 import httpx
 import pytest
@@ -128,3 +130,128 @@ async def test_a_reply_slack_will_not_take_is_logged_not_raised(
 
     assert delivered is False
     assert "slack reply failed" in caplog.text
+
+
+def _press_body(
+    *,
+    actions=None,
+    value=None,
+    response_url: str = "https://hooks.slack.com/actions/T1/2/3",
+    message=None,
+) -> bytes:
+    """A Slack `block_actions` interaction body around one press."""
+    chosen = value or {
+        "plugin": PLUGIN,
+        "analysis_id": "6f1d2c3b-4a5e-4f60-8b71-9c2d3e4f5061",
+    }
+    payload = {
+        "type": "block_actions",
+        "user": {"id": ALLOWED},
+        "response_url": response_url,
+        "actions": actions
+        if actions is not None
+        else [{"action_id": "close", "value": json.dumps(chosen)}],
+        "message": {"text": TEXT} if message is None else message,
+    }
+    return urlencode({"payload": json.dumps(payload)}).encode()
+
+
+def test_a_press_body_becomes_the_fields_the_api_acts_on() -> None:
+    """The plugin, run, action, presser and response URL are read from the form body,
+    with the message text when Slack sends one."""
+    press = route.read_press(_press_body())
+
+    assert press is not None
+    assert (press.plugin, press.action, press.user) == (PLUGIN, "close", ALLOWED)
+    assert str(press.analysis_id) == "6f1d2c3b-4a5e-4f60-8b71-9c2d3e4f5061"
+    assert press.response_url == "https://hooks.slack.com/actions/T1/2/3"
+    assert press.text == TEXT
+    empty = route.read_press(_press_body(message={}))
+    assert empty is not None and empty.text == ""
+
+
+def test_a_body_that_is_not_one_press_is_ignored() -> None:
+    """No payload, two buttons, a value that is not JSON, a run id that is not a UUID
+    or a URL off Slack's host all read as no press rather than an error."""
+    assert route.read_press(b"payload=%7Bbroken") is None
+    assert route.read_press(_press_body(actions=[])) is None
+    assert (
+        route.read_press(
+            _press_body(
+                actions=[
+                    {"action_id": "close", "value": json.dumps({"plugin": PLUGIN})},
+                    {"action_id": "reopen", "value": json.dumps({"plugin": PLUGIN})},
+                ]
+            )
+        )
+        is None
+    )
+    assert route.read_press(_press_body(value={"plugin": PLUGIN})) is None
+    assert (
+        route.read_press(
+            _press_body(actions=[{"action_id": "close", "value": "not json"}])
+        )
+        is None
+    )
+    assert (
+        route.read_press(
+            _press_body(value={"plugin": PLUGIN, "analysis_id": "not-a-uuid"})
+        )
+        is None
+    )
+    assert (
+        route.read_press(_press_body(response_url="https://evil.test/actions/T1/2/3"))
+        is None
+    )
+
+
+def test_only_slacks_own_hooks_host_is_answered() -> None:
+    """A response URL is answered only on Slack's hooks host; another host, or plain
+    HTTP, is refused."""
+    from ge_api.services.plugin_slack import _slack_url
+
+    assert _slack_url("https://hooks.slack.com/actions/T1/2/3") == (
+        "https://hooks.slack.com/actions/T1/2/3"
+    )
+    with pytest.raises(ValueError, match="not Slack's"):
+        _slack_url("https://hooks.slack.com.evil.test/actions/T1/2/3")
+    with pytest.raises(ValueError, match="not Slack's"):
+        _slack_url("http://hooks.slack.com/actions/T1/2/3")
+
+
+def test_an_answered_press_replaces_the_buttons_and_a_refused_one_only_answers() -> (
+    None
+):
+    """A done reply replaces the message with the original and the line; a reply that
+    did nothing is ephemeral and leaves the buttons."""
+    from ge_api.services.plugin_slack import Reply
+
+    assert Reply("Closed.", done=True).message("Alert") == {
+        "replace_original": True,
+        "text": "Alert\nClosed.",
+    }
+    assert Reply("Only admins.", done=False).message("Alert") == {
+        "replace_original": False,
+        "response_type": "ephemeral",
+        "text": "Only admins.",
+    }
+
+
+def test_a_signature_is_refused_outside_the_replay_window() -> None:
+    """A signature exactly five minutes old is accepted; one over five minutes either
+    way, including a stamp in the future, is not."""
+    body = b"payload=x"
+    stamp = "1531420618"
+    claimed = slack_signature(SECRET, stamp, body)
+
+    assert signature_matches(SECRET, stamp, claimed, body, 1531420618 + 300)
+    assert not signature_matches(SECRET, stamp, claimed, body, 1531420618 - 301)
+
+
+def test_a_stamp_of_non_ascii_digits_is_not_a_time_slack_sent() -> None:
+    """Only ASCII digits name a time; a numeral in another script is refused."""
+    stamp = "١٥٣١٤٢٠٦١٨"
+    body = b"payload=x"
+    claimed = slack_signature(SECRET, stamp, body)
+
+    assert not signature_matches(SECRET, stamp, claimed, body, 1531420618)
