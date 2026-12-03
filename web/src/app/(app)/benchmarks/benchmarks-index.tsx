@@ -101,9 +101,7 @@ export function BenchmarksIndex() {
         {facets.error ? <p role="alert" className="mt-3 text-xs text-err">Domain and capability options could not be loaded. <button type="button" className="underline" onClick={() => void facets.refetch()}>Retry</button></p> : null}
 
         {/* An empty answer is still content, so a search with no match says "0 benchmarks found". */}
-        {view === "content" ? (
-          benchmarks.fromZero ? <ResultLine count={count} /> : <BenchmarkFreshness query={benchmarks} count={count} />
-        ) : null}
+        {view === "content" ? <LibraryResultLine query={benchmarks} count={count} /> : null}
         {view === "failed" ? (
           <p role="alert" className="mt-5 font-mono text-[11.5px] text-err">
             {benchmarks.error?.message}
@@ -137,6 +135,11 @@ export function BenchmarksIndex() {
       </div>
     </div>
   );
+}
+
+/** The Library's result line: the count alone on a live Zero read, with the update time and Refresh now on an API read. */
+function LibraryResultLine({ query, count }: { query: ReturnType<typeof useDatasets>; count?: string }) {
+  return query.fromZero ? <ResultLine count={count} /> : <BenchmarkFreshness query={query} count={count} />;
 }
 
 /**

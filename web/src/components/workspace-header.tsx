@@ -5,7 +5,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 interface WorkspaceHeaderProps {
-  title?: string;
+  title: string;
   /** A page's fixed blurb: the title's tooltip, also read to assistive tech; text read from the page's own data goes under the header. */
   description?: string;
   actions?: ReactNode;

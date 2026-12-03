@@ -188,6 +188,7 @@ it("narrows the list by domain and says when nothing matches", async () => {
     expect(community).toHaveBeenLastCalledWith({ domain: "software_computing" }, expect.anything()),
   );
   expect(await screen.findByText("No Community benchmarks match these filters.")).toBeInTheDocument();
+  expect(screen.getByText("0 benchmarks found")).toBeInTheDocument();
 });
 
 it("asks for a shorter search instead of retrying a validation error", /** Validation needs an edit, not a retry. */ async () => {

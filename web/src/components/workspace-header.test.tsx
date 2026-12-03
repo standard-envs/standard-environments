@@ -100,6 +100,13 @@ describe("WorkspaceHeader slim line (STA-291)", () => {
     expect(screen.getByRole("heading", { name: "Runs" })).not.toHaveAttribute("aria-describedby");
   });
 
+  it("needs a title, since a description is read through the heading it belongs to", () => {
+    // @ts-expect-error a masthead with a description and no title is not a supported shape
+    render(<WorkspaceHeader description="Explore the code." />);
+
+    expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+  });
+
   it("keeps the meta chips and the actions on the line with the title", () => {
     render(
       <WorkspaceHeader
