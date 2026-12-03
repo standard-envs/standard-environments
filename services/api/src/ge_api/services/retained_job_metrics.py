@@ -395,6 +395,10 @@ async def project_retained_job_metrics(
                 )
                 return
 
+    # Review finding (a failed-only snapshot replaces the cost) shown invalid: every
+    # spend path counts failed rows as metered (`record_job_spend_without_result`,
+    # `_merge_gateway_usage`) because LiteLLM logs what it charged on them; answered
+    # requests (`_successful_gateway_requests`) decide only the run outcome.
     if (
         previous_source is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
         and previous_cost is not None
