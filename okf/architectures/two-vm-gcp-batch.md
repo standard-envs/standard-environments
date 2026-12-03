@@ -276,7 +276,7 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    A standalone job shows the failure and is regraded by an operator's Retry.
    Every phase also records what it used: the runner samples `docker stats` for each trial's
    containers (grouped by compose project), `/proc/meminfo` and the boot disk's used GiB
-   (`disk_peak_gib`, since 2026-12-03) every 5 s, reads the disk once more when sampling stops
+   (`disk_peak_gib`, since 2026-12-03, rounded up since it sizes the next disk) every 5 s, reads the disk once more when sampling stops
    (Harbor collects a trial's files at its end), and counts Docker's `oom`
    events from before Harbor starts (`docker events --since` the sampler's start, so a kill before
    the stream opens is replayed; `gcp_batch/usage.py`; `oom_watched` turns false when that

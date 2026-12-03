@@ -53,8 +53,8 @@ class PhaseUsage(BaseModel):
     trials_with_failed_collection: int = 0
     disk_used_gib: int | None = None
     disk_total_gib: int | None = None
-    #: The boot disk's highest used GiB, read at each sample and at `stop`, so it sees a
-    #: copy on the disk at any of those reads, not only `disk_used_gib`'s three.
+    #: The boot disk's highest use in GiB, rounded up since it sizes the next disk, read
+    #: at each sample and at `stop`, so it sees a copy at any of those reads.
     disk_peak_gib: int | None = None
     #: The container limits trials ran under; None is the task's declaration.
     limit_cpus: int | None = None
@@ -219,9 +219,10 @@ class UsageSampler:
         return self._usage
 
     def _read_disk(self) -> None:
-        """Raise the disk peak to the disk's use now; a failed read changes nothing."""
+        """Raise the disk peak to the disk's use now, in GiB rounded up; a failed read
+        changes nothing."""
         with contextlib.suppress(OSError):
-            used = shutil.disk_usage(self._disk).used // 1024**3
+            used = -(-shutil.disk_usage(self._disk).used // 1024**3)
             self._usage.disk_peak_gib = max(self._usage.disk_peak_gib or 0, used)
 
     async def sample(self) -> None:

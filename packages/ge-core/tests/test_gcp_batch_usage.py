@@ -114,6 +114,26 @@ async def test_the_boot_disks_peak_is_kept_between_point_reads(
     assert (await sampler.stop()).disk_peak_gib == 49
 
 
+async def test_the_disk_peak_rounds_a_part_gib_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The peak sizes the next disk at peak + 20 GB, so 49.9 GiB used keeps 50, not
+    49, and the next disk never falls short of what the run used."""
+
+    def disk_usage(_path: Path) -> SimpleNamespace:
+        """49.9 GiB used."""
+        return SimpleNamespace(used=int(49.9 * 1024**3))
+
+    async def nothing(_args: list[str]) -> str:
+        """No trial is running."""
+        return ""
+
+    monkeypatch.setattr("ge_core.gcp_batch.usage.shutil.disk_usage", disk_usage)
+    sampler = UsageSampler(meminfo=tmp_path / "missing", disk=tmp_path, output=nothing)
+    await sampler.sample()
+    assert (await sampler.stop()).disk_peak_gib == 50
+
+
 async def test_the_disk_is_read_again_when_sampling_stops(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):

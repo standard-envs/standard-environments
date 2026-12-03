@@ -96,3 +96,17 @@
   status: pass
   method: "code-read"
   details: "Read the disk_peak_gib sentence against UsageSampler._read_disk, called from sample() each 5 s and from stop() before the peaks return."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T03:27:51.593938Z"
+  kind: reread
+  status: pass
+  method: "code-read"
+  details: "Re-read the sampler sentence against UsageSampler._read_disk after PR 3291 round 1: disk_peak_gib is the used bytes rounded up to a whole GiB, read at each 5 s sample and at stop."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T03:27:53.118859Z"
+  kind: reread
+  status: pass
+  method: "code-read"
+  details: "Re-read the disk_peak_gib sentence against UsageSampler._read_disk after PR 3291 round 1: highest use in GiB rounded up, read at each sample and at stop."
