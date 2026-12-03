@@ -9,9 +9,8 @@ from typing import Any
 import httpx
 import pytest
 
-from ge_api.services.workos_http import _MAX_BODY, WorkOSUnavailable, workos_request
+from ge_api.services.workos_http import WorkOSUnavailable, workos_request
 from ge_api.services.workos_invitations import (
-    _MAX_PAGES,
     Invitation,
     InvitationRefused,
     InvitationsUnavailable,
@@ -62,7 +61,7 @@ async def test_workos_request_bounds_body_disables_redirects_and_maps_errors() -
         if request.url.path == "/redirect":
             return httpx.Response(302, headers={"Location": "https://other.test/"})
         if request.url.path == "/huge":
-            return httpx.Response(200, content=b"x" * (_MAX_BODY + 1))
+            return httpx.Response(200, content=b"x" * 1_000_001)
         raise httpx.ConnectError("network down", request=request)
 
     transport = httpx.MockTransport(handler)
@@ -207,7 +206,6 @@ async def test_invitations_pending_paginates_filters_and_enforces_limits() -> No
     )
     with pytest.raises(InvitationsUnavailable, match="exceeds the page limit"):
         await infinite_client.pending()
-    assert _MAX_PAGES == 10
 
     bad_list_client = WorkOSInvitations(
         "synth-workos-key",
@@ -220,8 +218,8 @@ async def test_invitations_pending_paginates_filters_and_enforces_limits() -> No
 
 
 @pytest.mark.anyio
-async def test_invitations_maps_refusals_transport_and_schema_failures() -> None:
-    """Validation, auth, server, redirect, malformed JSON, and 4xx errors map."""
+async def test_invitations_rejects_malformed_invitation_ids_before_network() -> None:
+    """Malformed or overly long invitation IDs refuse locally with zero I/O."""
     called = False
 
     def spy_handler(_request: httpx.Request) -> httpx.Response:
@@ -237,6 +235,31 @@ async def test_invitations_maps_refusals_transport_and_schema_failures() -> None
         with pytest.raises(InvitationRefused, match="not a WorkOS invitation id"):
             await guard_client.revoke(bad_id)
     assert not called
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("email_case", "expected_exc", "expected_match"),
+    [
+        ("transport@example.com", InvitationsUnavailable, "did not answer"),
+        ("unauth@example.com", InvitationsUnavailable, "did not accept GE's API key"),
+        (
+            "forbidden@example.com",
+            InvitationsUnavailable,
+            "did not accept GE's API key",
+        ),
+        ("server@example.com", InvitationsUnavailable, "HTTP 502"),
+        ("redirect@example.com", InvitationsUnavailable, "HTTP 307"),
+        ("errors-array@example.com", InvitationRefused, "Email already invited"),
+        ("message@example.com", InvitationRefused, "Invalid email domain"),
+        ("fallback@example.com", InvitationRefused, r"WorkOS refused \(HTTP 404\)"),
+        ("bad-shape@example.com", InvitationsUnavailable, "unreadable invitation"),
+    ],
+)
+async def test_invitations_maps_http_transport_and_schema_failures(
+    email_case: str, expected_exc: type[Exception], expected_match: str
+) -> None:
+    """Transport, auth, server, redirect, malformed JSON, and 4xx errors map."""
 
     def error_handler(request: httpx.Request) -> httpx.Response:
         """Serve HTTP and JSON failure variants selected by email local-part."""
@@ -271,28 +294,5 @@ async def test_invitations_maps_refusals_transport_and_schema_failures() -> None
     client = WorkOSInvitations(
         "synth-workos-key", transport=httpx.MockTransport(error_handler)
     )
-
-    with pytest.raises(InvitationsUnavailable, match="did not answer"):
-        await client.send("transport@example.com")
-
-    for email in ("unauth@example.com", "forbidden@example.com"):
-        with pytest.raises(InvitationsUnavailable, match="did not accept GE's API key"):
-            await client.send(email)
-
-    with pytest.raises(InvitationsUnavailable, match="HTTP 502"):
-        await client.send("server@example.com")
-
-    with pytest.raises(InvitationsUnavailable, match="HTTP 307"):
-        await client.send("redirect@example.com")
-
-    with pytest.raises(InvitationRefused, match="Email already invited"):
-        await client.send("errors-array@example.com")
-
-    with pytest.raises(InvitationRefused, match="Invalid email domain"):
-        await client.send("message@example.com")
-
-    with pytest.raises(InvitationRefused, match="WorkOS refused \\(HTTP 404\\)"):
-        await client.send("fallback@example.com")
-
-    with pytest.raises(InvitationsUnavailable, match="unreadable invitation"):
-        await client.send("bad-shape@example.com")
+    with pytest.raises(expected_exc, match=expected_match):
+        await client.send(email_case)

@@ -452,11 +452,13 @@ def _make_usage_credential(
 
 
 @pytest.mark.anyio
-async def test_usage_http_client_returns_async_client() -> None:
-    """usage_http_client constructs an httpx.AsyncClient instance."""
+async def test_usage_http_client_disables_redirects_and_sets_timeout() -> None:
+    """usage_http_client returns an AsyncClient that does not follow redirects."""
     client = usage.usage_http_client()
     try:
         assert isinstance(client, httpx.AsyncClient)
+        assert client.follow_redirects is False
+        assert client.timeout == httpx.Timeout(5.0)
     finally:
         await client.aclose()
 
@@ -741,19 +743,29 @@ async def test_check_usage_covers_refreshable_unsupported_errors_and_admin_links
 
     links = usage._admin_links([revoked_admin, key_with_dead_admin])
     assert links[key_with_dead_admin.credential_id].admin_live is False
-    suppressed = usage._with_assigned_spend(
-        [
-            by_id[key_with_dead_admin.credential_id],
-            usage.CredentialUsageReport(
-                revoked_admin.credential_id,
-                UsageRead(UsageStatus.OK, "stale admin report"),
-                datetime.now(UTC),
-                "fp-dead",
+    stale_reports = [
+        by_id[key_with_dead_admin.credential_id],
+        usage.CredentialUsageReport(
+            revoked_admin.credential_id,
+            UsageRead(
+                UsageStatus.OK,
+                "stale admin report",
+                key_spend=(KeySpend("2222", UsageBalance("9.99", "USD", "Used")),),
             ),
-        ],
-        links,
-    )
+            datetime.now(UTC),
+            "fp-dead",
+        ),
+    ]
+    suppressed = usage._with_assigned_spend(stale_reports, links)
     assert suppressed[0].read.detail == "Its admin key dead-admin was revoked."
+    live_links = {
+        key_with_dead_admin.credential_id: usage._AdminLink(
+            "2222", revoked_admin.credential_id, "dead-admin", True
+        )
+    }
+    unsuppressed = usage._with_assigned_spend(stale_reports, live_links)
+    assert unsuppressed[0].read.status is UsageStatus.OK
+    assert unsuppressed[0].read.spent == UsageBalance("9.99", "USD", "Used")
 
 
 @pytest.mark.anyio

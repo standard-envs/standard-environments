@@ -8,16 +8,19 @@ import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql import Select
 
 from ge_api.db.session import _WAKE_KEY
 from ge_api.db.tables import UserCredential
 from ge_api.services import credential_import
-from ge_api.services.credentials import CredentialConflict
+from ge_api.services.credentials import EXPIRY_WARNING_WINDOW, CredentialConflict
 from ge_core.models.credential import (
     CredentialHealth,
     CredentialKind,
@@ -48,12 +51,12 @@ class _FakeSession:
         """Initialize queued query responses and empty recording containers."""
         self.scalar_results = list(scalar_results or [])
         self.expiring_session_ids = list(expiring_session_ids or [])
-        self.scalar_statements: list[object] = []
+        self.scalar_statements: list[Select[Any]] = []
         self.executed_statements: list[object] = []
         self.flushed = 0
         self.sync_session = SimpleNamespace(info={})
 
-    async def scalar(self, statement: object) -> UserCredential | None:
+    async def scalar(self, statement: Select[Any]) -> UserCredential | None:
         """Record a scalar query and return the next queued credential row."""
         self.scalar_statements.append(statement)
         if not self.scalar_results:
@@ -71,6 +74,19 @@ class _FakeSession:
     async def flush(self) -> None:
         """Count session flushes issued after backfilling credential metadata."""
         self.flushed += 1
+
+
+def _fake_session(
+    *,
+    scalar_results: list[UserCredential | None] | None = None,
+    expiring_session_ids: list[object] | None = None,
+) -> tuple[AsyncSession, _FakeSession]:
+    """Build a fake session typed as AsyncSession alongside its recorder."""
+    fake = _FakeSession(
+        scalar_results=scalar_results,
+        expiring_session_ids=expiring_session_ids,
+    )
+    return cast(AsyncSession, fake), fake
 
 
 @pytest.fixture(autouse=True)
@@ -127,13 +143,13 @@ async def test_import_credentials_reports_imported_backfill_dry_run_and_refused(
         expires_at=None,
     )
     live_session_id = uuid4()
-    session = _FakeSession(
+    db_session, session = _fake_session(
         scalar_results=[existing_row], expiring_session_ids=[live_session_id]
     )
     store = AsyncMock()
 
     dry_report = await credential_import.import_credentials(
-        session,
+        db_session,
         store,
         user_id="owner-1",
         salt=salt,
@@ -187,7 +203,7 @@ async def test_import_credentials_reports_imported_backfill_dry_run_and_refused(
     monkeypatch.setattr(credential_import, "register_credential", fake_register)
 
     report = await credential_import.import_credentials(
-        session,
+        db_session,
         store,
         user_id="owner-1",
         salt=salt,
@@ -210,8 +226,9 @@ async def test_import_credentials_reports_imported_backfill_dry_run_and_refused(
     assert already.detail == "already vaulted; expiry backfilled"
     expected_expiry = datetime.fromtimestamp(exp_ts, tz=UTC)
     assert existing_row.expires_at == expected_expiry
-    assert existing_row.display_health in set(CredentialHealth)
-    assert existing_row.display_next_at is not None
+    assert existing_row.display_health is CredentialHealth.VALID
+    assert existing_row.display_unusable_reason is None
+    assert existing_row.display_next_at == expected_expiry - EXPIRY_WARNING_WINDOW
     assert session.flushed == 1
     assert session.sync_session.info[_WAKE_KEY] is True
     assert len(session.executed_statements) == 1
@@ -490,9 +507,9 @@ async def test_backfill_expiry_skips_missing_or_known_rows_and_wakes_only_if_nee
         source="env:OPENAI_API_KEY",
         expires_at=None,
     )
-    empty_session = _FakeSession()
+    empty_db, empty_session = _fake_session()
     assert not await credential_import._backfill_expiry(
-        empty_session, no_exp, user_id="owner-1", salt=salt
+        empty_db, no_exp, user_id="owner-1", salt=salt
     )
     assert empty_session.scalar_statements == []
 
@@ -505,8 +522,9 @@ async def test_backfill_expiry_skips_missing_or_known_rows_and_wakes_only_if_nee
         source=str(tmp_path / "auth.json"),
         expires_at=exp,
     )
+    none_db, _none_recorder = _fake_session(scalar_results=[None])
     assert not await credential_import._backfill_expiry(
-        _FakeSession(scalar_results=[None]), with_exp, user_id="owner-1", salt=salt
+        none_db, with_exp, user_id="owner-1", salt=salt
     )
 
     known_exp = datetime(2030, 1, 1, tzinfo=UTC)
@@ -521,8 +539,9 @@ async def test_backfill_expiry_skips_missing_or_known_rows_and_wakes_only_if_nee
         hint="...blob",
         expires_at=known_exp,
     )
+    known_db, _known_recorder = _fake_session(scalar_results=[already_set_row])
     assert not await credential_import._backfill_expiry(
-        _FakeSession(scalar_results=[already_set_row]),
+        known_db,
         with_exp,
         user_id="owner-1",
         salt=salt,
@@ -540,9 +559,11 @@ async def test_backfill_expiry_skips_missing_or_known_rows_and_wakes_only_if_nee
         hint="...blob",
         expires_at=None,
     )
-    quiet_session = _FakeSession(scalar_results=[unset_row], expiring_session_ids=[])
+    quiet_db, quiet_session = _fake_session(
+        scalar_results=[unset_row], expiring_session_ids=[]
+    )
     assert await credential_import._backfill_expiry(
-        quiet_session, with_exp, user_id="owner-1", salt=salt
+        quiet_db, with_exp, user_id="owner-1", salt=salt
     )
     assert unset_row.expires_at == exp
     assert quiet_session.flushed == 1
@@ -555,8 +576,9 @@ async def test_backfill_expiry_skips_missing_or_known_rows_and_wakes_only_if_nee
         raise CredentialConflict("already vaulted")
 
     monkeypatch.setattr(credential_import, "register_credential", conflict_register)
+    conflict_db, _conflict_recorder = _fake_session()
     conflict_report = await credential_import.import_credentials(
-        _FakeSession(),
+        conflict_db,
         AsyncMock(),
         user_id="owner-1",
         salt=salt,
