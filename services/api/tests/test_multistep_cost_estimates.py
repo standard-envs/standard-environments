@@ -883,3 +883,98 @@ def test_group_partial_trial_subtotal_cannot_become_a_complete_total(trajectorie
 
     assert cost_label(usage) == "$0.7500 recorded · partial"
     assert usage.cost_usd is None
+
+
+def test_group_partial_only_agent_without_retained_metrics_keeps_known_subtotal():
+    """Partial-only agents with no retained summary still expose their subtotal."""
+    from ge_api.services.public_run_labels import cost_label
+    from ge_api.services.retained_metrics import retained_metrics_read
+    from ge_api.services.run_groups import (
+        RetainedJobProjection,
+        _agent_metric_jobs,
+        _cost_usd,
+    )
+
+    row = RetainedJobProjection(
+        uuid4(),
+        uuid4(),
+        uuid4(),
+        0.75,
+        None,
+        None,
+        None,
+        partial_trial_cost=True,
+        retained_metrics=None,
+    )
+    normalized = _agent_metric_jobs([row])
+    [agent] = normalized
+    fallback = agent.retained_metrics or {
+        "missing_trajectory_inventory": True,
+        "known_cost_usd": agent.cost_usd,
+    }
+    summary = retained_metrics_read(combine_summaries([fallback]))
+    usage = SimpleNamespace(cost_usd=_cost_usd(normalized), retained_metrics=summary)
+
+    assert usage.cost_usd is None
+    assert cost_label(usage) == "$0.7500 recorded · partial"
+
+
+def test_group_retained_jobs_query_projects_partial_trial_cost_marker():
+    """The run-group SQL projection reads the stored partial marker into group cost."""
+    import sqlalchemy as sa
+    from sqlalchemy.dialects import postgresql
+
+    from ge_api.services import retained_job_metrics
+    from ge_api.services.public_run_labels import cost_label
+    from ge_api.services.retained_metrics import retained_metrics_read
+    from ge_api.services.run_groups import (
+        _agent_metric_jobs,
+        _cost_usd,
+        _retained_job_projection,
+        _retained_jobs_query,
+    )
+    from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
+    from ge_core.models.trial import CostMeasurementSource
+
+    lineage = sa.table(
+        "lineage", sa.column("group_id"), sa.column("task_id"), sa.column("job_id")
+    )
+    metric_jobs = sa.table(
+        "metric", sa.column("group_id"), sa.column("task_id"), sa.column("job_id")
+    )
+    trial_summaries = sa.table("summaries", sa.column("job_id"), sa.column("metrics"))
+    compiled = _retained_jobs_query(lineage, metric_jobs, trial_summaries).compile(
+        dialect=postgresql.dialect()
+    )
+    sql = str(compiled)
+    assert "AS partial_trial_cost" in sql
+    assert retained_job_metrics.PARTIAL_TRIAL_COST_KEY in compiled.params.values()
+
+    values = retained_job_metrics._partial_trial_cost_values(
+        [(None, 0.75, CostMeasurementSource.HARBOR_CONTEXT)], 2
+    )
+    patch = values["harbor_payload"].compile(dialect=postgresql.dialect())
+    (stored,) = [value for value in patch.params.values() if isinstance(value, dict)]
+    row = SimpleNamespace(
+        group_id=uuid4(),
+        task_id=uuid4(),
+        job_id=uuid4(),
+        cost_usd=values["cost_usd"],
+        started_at=None,
+        finished_at=None,
+        harbor_evals=None,
+        retained_metrics=stored.get(RETAINED_METRICS_KEY),
+        trial_summaries=None,
+        n_total_trials=2,
+        source_agent_job_id=None,
+        partial_trial_cost=stored[retained_job_metrics.PARTIAL_TRIAL_COST_KEY],
+    )
+    projected = _retained_job_projection(row, {})
+    assert projected.partial_trial_cost is True
+
+    normalized = _agent_metric_jobs([projected])
+    [agent] = normalized
+    summary = retained_metrics_read(combine_summaries([agent.retained_metrics]))
+    usage = SimpleNamespace(cost_usd=_cost_usd(normalized), retained_metrics=summary)
+    assert usage.cost_usd is None
+    assert cost_label(usage) == "$0.7500 recorded · partial"
