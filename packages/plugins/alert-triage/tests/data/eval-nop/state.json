@@ -432,12 +432,18 @@
       "alert-triage-github-app": [
         "{\"app_id\": \"1\", \"installation_id\": 1, \"private_key\": \"[redacted:keyed]\"}"
       ],
-      "alert-triage-github-oauth-token": "[redacted:keyed]",
+      "alert-triage-github-oauth-token": [
+        "[redacted:keyed]"
+      ],
       "alert-triage-gmail-oauth-client": [
         "{\"installed\": {\"client_id\": \"38684092f24eaaf6.apps.googleusercontent.com\", \"client_secret\": \"[redacted:keyed]\"}}"
       ],
-      "alert-triage-gmail-refresh-token": "[redacted:keyed]",
-      "alert-triage-slack-bot-token": "[redacted:keyed]"
+      "alert-triage-gmail-refresh-token": [
+        "[redacted:keyed]"
+      ],
+      "alert-triage-slack-bot-token": [
+        "[redacted:keyed]"
+      ]
     }
   },
   "slack": {

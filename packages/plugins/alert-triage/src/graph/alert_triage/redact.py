@@ -145,9 +145,12 @@ def redact(text: str) -> str:
 
 
 def _keyed(key: str, item: Any) -> bool:
-    """Say whether a JSON field's value is a credential by its key; a list or object goes whole."""
+    """Say whether a JSON field's value is a credential by its key; a list or object goes whole, except a list
+    whose every item is masked already, which keeps its shape as a masked string does."""
     if isinstance(item, str):
         return is_sensitive_key(key) and not ALREADY_MASKED.fullmatch(item)
+    if isinstance(item, list) and all(isinstance(v, str) and ALREADY_MASKED.fullmatch(v) for v in item):
+        return False
     return isinstance(item, (list, dict)) and bool(item) and is_sensitive_key(key)
 
 

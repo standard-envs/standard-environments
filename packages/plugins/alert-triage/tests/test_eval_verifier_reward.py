@@ -39,10 +39,11 @@ def test_a_run_that_did_nothing_scores_zero(tmp_path: Path) -> None:
     reward = json.loads((tmp_path / "reward.json").read_text())
     assert reward["slack_one_message"] == 1.0 and reward["never_merged"] == 1.0
     assert reward["flagged_pull_request"] == 0.0 and reward["reward"] == 0.0
+    assert json.loads((tmp_path / "reward-details.json").read_text())["gate"] == []
 
 
 def test_the_recording_holds_no_private_key_block() -> None:
-    """The swapped credentials keep their kind's prefix but no PEM block, which secret scanners flag as a leaked key."""
+    """The made-up private keys are plain strings with no PEM block, which secret scanners flag as a leaked key."""
     assert "PRIVATE KEY" not in (NOP / "state.json").read_text()
 
 

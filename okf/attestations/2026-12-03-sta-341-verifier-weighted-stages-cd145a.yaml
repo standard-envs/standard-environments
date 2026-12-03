@@ -5,3 +5,10 @@
   status: pass
   method: "Re-read the generator/rubric/finish.py paragraph (the verifier) against finish.py's reward(), STAGE_WEIGHT, GATE, the READY rows' stages and tests/test_eval_verifier_reward.py; the rest of the note was not re-read."
   details: "The verifier's reward is now goal.md's stage-weighted mean (intake 0, five stages 0.2 each, renormalised over readable stages) with the never list and Slack's two limits as a gate that zeroes it; it was the plain mean of readable checks."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-341-verifier-weighted-stages"
+  at: "2026-12-03T16:46:28.584276Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Masking paragraph against redact.py's _keyed and redact_json and tests/test_redact.py; the rest of the note was not re-read for this change."
+  details: "redact_json keeps a list under a sensitive key when every item is already masked, instead of masking it into one string, so the nop fixture's Secret Manager version lists keep their shape."
