@@ -29,6 +29,10 @@ def _asked(statement: Any) -> str:
             return table
         column = str(next(iter(statement.selected_columns)))
         if column == "count(*)":
+            # Review note (STA-272E), shown invalid: a joined count is already
+            # pinned by the unfinished-run sampling test, which raises
+            # AttributeError if the from has no name and this branch is removed.
+            # KeyError("count") is the same unanswered-read signal as every other key.
             source = statement.get_final_froms()[0]
             name = getattr(source, "name", None) or getattr(
                 getattr(source, "left", None), "name", None

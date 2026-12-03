@@ -1416,8 +1416,8 @@ async def test_a_claim_with_no_time_left_is_released(
     assert endpoint.probe_requested_at is None
 
 
-# Review note: these refresh and edit decisions stay in this file. The STA-272E
-# ruling adds them with the other endpoint session tests.
+# Review note: refresh and edit decisions stay beside the other endpoint
+# session tests. A second file would split one module's fakes across two.
 def _failed_probe(moment: datetime) -> tuple[Any, ...]:
     """A probe that timed out, dated at *moment*."""
     reason = CatalogUnavailableReason.PROVIDER_TIMEOUT
@@ -1485,11 +1485,15 @@ async def test_a_newer_prior_probe_supersedes_this_one() -> None:
 async def test_a_failed_probe_disconnects_a_public_endpoint() -> None:
     """A failed probe clears the catalog date and marks a public server down."""
     endpoint = _public_endpoint(
-        status=EndpointStatus.CONNECTED, last_probe_at=_MOMENT, probed_at=None
+        status=EndpointStatus.CONNECTED,
+        last_probe_at=_MOMENT,
+        probed_at=None,
+        relay_lapsed_at=_MOMENT,
     )
     await _refresh(endpoint, prior_probe=_failed_probe(_MOMENT))
     assert endpoint.status is EndpointStatus.DISCONNECTED
     assert endpoint.last_probe_at is None
+    assert endpoint.relay_lapsed_at is None
     assert endpoint.probe_reason == "provider_timeout"
 
 
@@ -1502,6 +1506,13 @@ async def test_a_settled_relay_keeps_its_status_through_a_failed_probe() -> None
     await _refresh(endpoint, prior_probe=_failed_probe(_MOMENT))
     assert endpoint.status is EndpointStatus.CONNECTED
     assert endpoint.probe_reason == "provider_timeout"
+
+
+async def test_a_failed_probe_leaves_a_pending_relay_pending() -> None:
+    """A relay that has never connected stays pending when a probe fails."""
+    endpoint = _relay_endpoint(status=EndpointStatus.PENDING, last_seen_at=None)
+    await _refresh(endpoint, prior_probe=_failed_probe(_MOMENT))
+    assert endpoint.status is EndpointStatus.PENDING
 
 
 async def test_update_refuses_a_revoked_endpoint() -> None:
@@ -1552,15 +1563,26 @@ async def test_update_refuses_a_bad_url_before_storing_a_secret() -> None:
             _host_settings(),
             endpoint=endpoint,
             public_url="http://made-up.example/v1",
+            upstream_api_key=_KEY,
         )
     assert store.issued == []
+    assert endpoint.upstream_key_secret_ref is None
     assert endpoint.public_url == "https://made-up.example/v1"
 
 
 async def test_a_routing_edit_clears_the_probe_and_the_judge_mark() -> None:
     """A new URL drops the catalog date and a certification of the old route."""
-    model = _model(judge_certified_at=_MOMENT, judge_certification_reason="held")
-    endpoint = _public_endpoint(last_probe_at=_MOMENT)
+    model = _model(
+        judge_certified_at=_MOMENT,
+        judge_certification_reason="held",
+        model_format="gguf",
+        quantization="Q4_K_M",
+        quantization_unrecognized=True,
+        rejected_quantization_digest="made-up-digest",
+    )
+    endpoint = _public_endpoint(
+        last_probe_at=_MOMENT, confirmed_server_kind=ServerKind.OPENAI_COMPATIBLE
+    )
     endpoint.models = [model]
     _endpoint, _old, reprobe = await endpoints.update_endpoint(
         endpoint_session(),
@@ -1576,6 +1598,13 @@ async def test_a_routing_edit_clears_the_probe_and_the_judge_mark() -> None:
     assert model.judge_certification_reason == (
         "the endpoint route changed; certify again"
     )
+    assert endpoint.confirmed_server_kind is None
+    assert model.model_format is None
+    assert model.quantization is None
+    assert model.quantization_unrecognized is False
+    assert model.rejected_quantization_digest is None
+    # The studio fact fence is an increment update. The fake accepts it, and
+    # the compiled value is not a column this test can read back.
 
 
 async def test_certify_refuses_a_revoked_endpoint() -> None:
@@ -1596,7 +1625,7 @@ async def test_certify_refuses_a_revoked_endpoint() -> None:
 async def test_certify_refuses_a_missing_model() -> None:
     """An alias the endpoint does not serve is not found."""
     endpoint = _public_endpoint()
-    with pytest.raises(endpoints.EndpointNotFound):
+    with pytest.raises(endpoints.EndpointNotFound, match="sh-missing"):
         await endpoints.certify_endpoint_judge(
             endpoint_session(), None, endpoint, gateway_alias_value="sh-missing"
         )
@@ -1607,7 +1636,7 @@ async def test_certify_refuses_a_disappeared_model() -> None:
     model = _model(disappeared_at=_MOMENT, judge_certified_at=None)
     endpoint = _public_endpoint()
     endpoint.models = [model]
-    with pytest.raises(endpoints.EndpointNotFound):
+    with pytest.raises(endpoints.EndpointNotFound, match="sh-made-up"):
         await endpoints.certify_endpoint_judge(
             endpoint_session(),
             None,
@@ -1629,7 +1658,7 @@ async def test_declare_refuses_a_revoked_endpoint() -> None:
 async def test_declare_refuses_a_missing_model() -> None:
     """Declaring a quantization for an unknown alias is not found."""
     endpoint = _public_endpoint()
-    with pytest.raises(endpoints.EndpointNotFound):
+    with pytest.raises(endpoints.EndpointNotFound, match="sh-missing"):
         await endpoints.declare_model_quantization(
             endpoint_session(), endpoint, gateway_alias="sh-missing", value="Q4_K_M"
         )
@@ -1701,6 +1730,25 @@ async def test_a_declaration_that_changes_the_build_drops_certification() -> Non
     assert model.judge_certification_reason == "the served model changed; certify again"
 
 
+async def test_the_same_declared_build_keeps_its_certification() -> None:
+    """Declaring the build a run already uses leaves the certification."""
+    model = _model(
+        model_format="gguf",
+        declared_quantization="Q4_K_M",
+        judge_certified_at=_MOMENT,
+        judge_certification_reason="held",
+    )
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    await endpoints.declare_model_quantization(
+        endpoint_session(),
+        endpoint,
+        gateway_alias=model.gateway_alias,
+        value="Q4_K_M",
+    )
+    assert model.judge_certified_at == _MOMENT
+
+
 async def test_sampling_refuses_a_revoked_endpoint() -> None:
     """A revoked endpoint cannot have its sampling changed."""
     endpoint = _public_endpoint(revoked_at=_MOMENT)
@@ -1719,7 +1767,7 @@ async def test_sampling_refuses_a_revoked_endpoint() -> None:
 async def test_sampling_refuses_a_missing_model() -> None:
     """Sampling for an alias the endpoint does not serve is not found."""
     endpoint = _public_endpoint()
-    with pytest.raises(endpoints.EndpointNotFound):
+    with pytest.raises(endpoints.EndpointNotFound, match="sh-missing"):
         await endpoints.set_model_sampling(
             endpoint_session(),
             MemoryStore(),
