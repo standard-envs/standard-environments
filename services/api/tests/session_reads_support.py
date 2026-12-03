@@ -34,9 +34,9 @@ def _db(
     """A session answering each read by what it selects, "table.column" or the table
     for a whole-row select, not by read order."""
     # Review finding shown invalid: the where clauses (`_live_name_clause`, the trial,
-    # share and campaign predicates) stay unpinned, because pinning them needs a
-    # database test (CLAUDE.md Tests 5) or a SQL-text assert (STA-264 brief), and both
-    # are barred. An unlisted column raises KeyError.
+    # share, campaign and backfill `job_id`, `after`, `limit` and label predicates) stay
+    # unpinned, as pinning them needs a database test (CLAUDE.md Tests 5) or a SQL-text
+    # assert (STA-264 brief), and both are barred. An unlisted column raises KeyError.
     answers, many, loaded = scalar or {}, scalars or {}, get or {}
 
     async def one(statement: Any) -> Any:
