@@ -130,6 +130,26 @@ def _chunk(loaded: Loaded, index: int, **fields: Any) -> TrialDisplayChunk:
     )
 
 
+def _job(loaded: Loaded, **fields: Any) -> DisplayProjectionJob:
+    """A queued preparation for *loaded*'s trial, with the one subject key it needs."""
+    return DisplayProjectionJob(
+        **{
+            "trial_id": loaded[0].trial_id,
+            "error": None,
+            "lease_id": None,
+            "attempts": 0,
+            **fields,
+        }
+    )
+
+
+def test_a_queued_job_names_exactly_one_subject_as_the_table_requires() -> None:
+    """The fixture's job has a trial key and no task key, as `one_subject` demands."""
+    job = _job(_loaded())
+    assert unset_required(job) == []
+    assert (job.trial_id is None) != (job.task_id is None)
+
+
 def test_a_stored_chunk_carries_every_column_the_table_requires() -> None:
     """The fixture sets each required `TrialDisplayChunk` column, as the writer does."""
     assert unset_required(_chunk(_loaded(), 0)) == []
@@ -342,7 +362,7 @@ async def test_a_step_still_being_prepared_fails_only_after_its_attempts_are_spe
 ) -> None:
     """A step fails only when its job has an error, no lease and no attempts left."""
     loaded = _loaded()
-    job = DisplayProjectionJob(error=error, lease_id=lease, attempts=attempts)
+    job = _job(loaded, error=error, lease_id=lease, attempts=attempts)
     session = _session(loaded, scalar=(None, job), get=(_row(loaded),))
     shown = await display.read_display(session, VIEWER, loaded[0].trial_id, "steps/a")
     assert shown is not None
@@ -369,7 +389,7 @@ async def test_a_failed_root_fails_its_steps_with_its_own_reason(
     """A failed root fails every missing step with its reason, queued job or not."""
     loaded = _loaded()
     root = _row(loaded, state="failed", reason="display_limit", metadata_document=None)
-    job = DisplayProjectionJob(error=None, lease_id=None, attempts=0)
+    job = _job(loaded)
     session = _session(loaded, scalar=(None, job if preparing else None), get=(root,))
     shown = await display.read_display(session, VIEWER, loaded[0].trial_id, "steps/a")
     assert shown is not None

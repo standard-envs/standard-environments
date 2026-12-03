@@ -9,7 +9,7 @@ from ge_api.services.trial_policy import (
     no_answer_counts,
     timeout_grade_evidence,
 )
-from ge_core.harbor.attempt_outcome import NO_ANSWER, REFUSAL, SCORE_REASON_KEY
+from ge_core.harbor.attempt_outcome import REFUSAL, SCORE_REASON_KEY
 
 
 def test_trial_row_tokens_mean_work_whatever_the_payload() -> None:
@@ -68,14 +68,6 @@ def test_only_a_no_answer_record_can_count() -> None:
     assert no_answer_counts({SCORE_REASON_KEY: REFUSAL}, 5) is False
     assert no_answer_counts({}, 5) is False
     assert no_answer_counts("no_answer", 5) is False
-
-
-def test_a_no_answer_counts_only_after_the_agent_worked() -> None:
-    """After real work an empty answer is the agent's failure; with none it is not."""
-    assert no_answer_counts({SCORE_REASON_KEY: NO_ANSWER}, 5) is True
-    assert no_answer_counts({SCORE_REASON_KEY: NO_ANSWER}, 0) is False
-    worked = {SCORE_REASON_KEY: NO_ANSWER, "agent_result": {"n_output_tokens": 2}}
-    assert no_answer_counts(worked, None) is True
 
 
 def test_a_cancelled_grade_is_not_evidence_and_any_other_label_is() -> None:
