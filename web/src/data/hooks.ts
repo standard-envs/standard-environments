@@ -817,6 +817,7 @@ function canonicalTaskFromZero(row: ZeroCanonicalMember): datasetApi.CorpusTask 
 }
 
 /** One canonical benchmark member page: the replica first, REST when it cannot answer. */
+/** One canonical benchmark page: replica members, viewer facts and REST fallback. */
 export function useCanonicalTaskPage(
   devUserId: string,
   query: datasetApi.CorpusQuery & { readonly after?: number },
@@ -836,11 +837,19 @@ export function useCanonicalTaskPage(
   const zeroIds = useMemo(() => zeroPage?.items.map((row) => row.taskId) ?? [], [zeroPage]);
   const pageFacts = useBenchmarkTaskPageCounts(devUserId, query.datasetId ?? "", zeroIds,
     enabled && zeroPage !== undefined, live);
-  const fallback = zeroPage === undefined || pageFacts.isError;
-  const legacy = useBenchmarkTaskNames(query.datasetId ?? "", devUserId,
-    enabled && fallback && query.datasetId !== undefined, { live });
   const rest = useCorpusTasks(devUserId, query,
     enabled && (zero === undefined || revoked || pageFacts.isError));
+  const restIds = useMemo(() => rest.data?.items.map((task) => task.id) ?? [], [rest.data]);
+  const restPageFacts = useBenchmarkTaskPageCounts(devUserId, query.datasetId ?? "", restIds,
+    enabled && zeroPage === undefined && rest.data !== undefined, live);
+  const legacy = useBenchmarkTaskNames(query.datasetId ?? "", devUserId,
+    enabled && query.datasetId !== undefined
+      && ((zeroPage === undefined && rest.data !== undefined && restPageFacts.isError)
+        || (zeroPage !== undefined && pageFacts.isError)), { live });
+  const emptyZeroData = useMemo(() => zeroPage === undefined || zeroPage.items.length !== 0 ? undefined : {
+    items: [] as datasetApi.CorpusTask[], total: zeroPage.total, limit: query.limit ?? 50,
+    offset: query.offset ?? 0,
+  }, [zeroPage, query.limit, query.offset]);
   const zeroData = useMemo(() => zeroPage === undefined || pageFacts.data === undefined ? undefined : {
     items: zeroPage.items.map((row) => {
       const task = canonicalTaskFromZero(row);
@@ -865,24 +874,32 @@ export function useCanonicalTaskPage(
       }] as const];
     }));
   }, [legacy.data, rest.data]);
+  if (emptyZeroData !== undefined) {
+    return {
+      data: emptyZeroData, error: null, isPending: false, isPlaceholderData: false,
+      source: "zero" as const, next: null, facts: EMPTY_PAGE_FACTS, truncated: false,
+    };
+  }
   if (zeroPage !== undefined && pageFacts.data !== undefined) {
     return {
       data: zeroData, error: null, isPending: false, isPlaceholderData: false,
-      next: zeroPage.next, facts: pageFacts.data, truncated: false,
+      source: "zero" as const, next: zeroPage.next, facts: pageFacts.data, truncated: false,
     };
   }
   if (zeroPage !== undefined && pageFacts.isError) {
     return {
       data: rest.data, error: legacy.error ?? rest.error, isPending: rest.isPending,
-      isPlaceholderData: rest.isPlaceholderData, next: undefined, facts: legacyFacts,
+      isPlaceholderData: rest.isPlaceholderData, source: "rest" as const, next: undefined,
+      facts: restPageFacts.data ?? legacyFacts,
       truncated: legacy.data?.truncated ?? false,
     };
   }
   if (zero === ZERO_PENDING || (zeroPage !== undefined && pageFacts.data === undefined)) {
-    return { data: undefined, error: null, isPending: true, isPlaceholderData: false, next: null, facts: undefined, truncated: false };
+    return { data: undefined, error: null, isPending: true, isPlaceholderData: false, source: undefined, next: null, facts: undefined, truncated: false };
   }
   return {
-    ...rest, error: legacy.error ?? rest.error, next: undefined, facts: legacyFacts,
+    ...rest, error: legacy.error ?? rest.error, source: "rest" as const, next: undefined,
+    facts: restPageFacts.data ?? legacyFacts,
     truncated: legacy.data?.truncated ?? false,
   };
 }
@@ -972,6 +989,8 @@ export function useBenchmarkTaxonomyFacets(
   });
 }
 
+/** An empty page has no per-task facts. */
+const EMPTY_PAGE_FACTS: ReadonlyMap<string, datasetApi.BenchmarkTaskCount> = new Map();
 /** Keep one page's fact map unchanged for an unchanged response. */
 const pageCountFacts = (rows: readonly datasetApi.BenchmarkTaskCount[]) => new Map(rows.map((row) => [row.taskId, row] as const));
 

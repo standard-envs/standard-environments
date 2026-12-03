@@ -143,7 +143,9 @@ def upgrade() -> None:
     op.execute(_TRIGGERS)
     # The triggers are live before the seed: a write that commits during this
     # INSERT is kept by its trigger, and the seed never overwrites it.
-    op.execute(_MEMBER.format(where="true") + " ON CONFLICT (dataset_id, ordinal) DO NOTHING")
+    op.execute(
+        _MEMBER.format(where="true") + " ON CONFLICT (dataset_id, ordinal) DO NOTHING"
+    )
 
 
 def downgrade() -> None:
@@ -162,8 +164,5 @@ def downgrade() -> None:
     op.execute("DROP FUNCTION IF EXISTS upsert_canonical_task_members(uuid)")
     op.drop_index(
         "ix_canonical_task_members_task", table_name="canonical_dataset_task_members"
-    )
-    op.drop_index(
-        "ix_canonical_task_members_ordinal", table_name="canonical_dataset_task_members"
     )
     op.drop_table("canonical_dataset_task_members")

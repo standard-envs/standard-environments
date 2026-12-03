@@ -255,8 +255,8 @@ async def membership_counts(
     dataset_id: UUID,
     task_ids: Sequence[UUID],
 ) -> dict[UUID, tuple[int, int, Task]]:
-    """The viewer-scoped run and graded-trial counts for named members, one
-    statement."""
+    """The viewer-scoped run and graded-trial counts for named members: one member
+    statement plus the shared count helper."""
     if not task_ids:
         return {}
     join = sa.join(

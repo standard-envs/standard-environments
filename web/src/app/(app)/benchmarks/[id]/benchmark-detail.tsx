@@ -174,6 +174,14 @@ function BenchmarkDetailForDataset({
     offset,
     limit: pageSize,
   }, tasksVisible, view === "tasks");
+  const sourceRef = useRef(tasks.source);
+  useEffect(() => {
+    if (sourceRef.current === "zero" && tasks.source === "rest") {
+      setOffset(0);
+      cursors.current = { 0: undefined };
+    }
+    sourceRef.current = tasks.source;
+  }, [tasks.source]);
   const hasDomains = (domains.data?.items.length ?? 0) > 0;
   const hasCategories = (categories.data?.items.length ?? 0) > 0;
 
@@ -575,11 +583,6 @@ function BenchmarkDetailForDataset({
         </p>
       ) : null}
 
-      {tasks.truncated ? (
-        <p className="border-b border-border-soft px-3.5 py-2 font-mono text-[11px] text-faint">
-          The batched counts walk hit its page cap; per-task counts may be incomplete.
-        </p>
-      ) : null}
       {tasks.isPending ? (
         <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
       ) : tasks.error ? (

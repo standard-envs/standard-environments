@@ -123,6 +123,7 @@ import { useZeroCanonicalMemberPage } from "@/lib/zero-reads";
 const NO_RUN_TOTALS = { configurations: [], gradeCounts: {}, scoresUpdating: false, scoresStale: false } as const;
 
 beforeEach(() => {
+  vi.mocked(useZeroCanonicalMemberPage).mockReset();
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockImplementation(
     async (_datasetId, field) =>
@@ -2347,6 +2348,15 @@ describe("BenchmarkDetail runs tab", () => {
    * per-task run counts on the Tasks view. A failed walk is reported there
    * rather than silently drawing every count as a dash.
    */
+  it("shows an empty replica page without waiting for counts", /** An empty filtered page is a complete answer. */ async () => {
+    vi.mocked(useZeroCanonicalMemberPage).mockReturnValue({ items: [], total: 0, next: null });
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
+
+    renderDetail(APEX_AGENTS_ID);
+
+    expect(await screen.findByText("No tasks match this filter.")).toBeInTheDocument();
+  });
+
   it("uses the successful batched counts and readiness for a replica page", /** The healthy counts path feeds the table and its blocked state. */ async () => {
     const first = task(1);
     vi.mocked(useZeroCanonicalMemberPage).mockReturnValue({

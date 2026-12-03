@@ -10393,13 +10393,14 @@
         "type": "object"
       },
       "DatasetTaskCountsRequest": {
-        "description": "The member ids one Tasks page is showing, at most a page of 500.",
+        "description": "The member ids one Tasks page is showing: the page's own 500-row maximum.",
         "properties": {
           "task_ids": {
             "items": {
               "format": "uuid",
               "type": "string"
             },
+            "maxItems": 500,
             "title": "Task Ids",
             "type": "array"
           }
