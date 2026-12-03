@@ -634,6 +634,8 @@ def reward(graded: dict[str, tuple[Check, Verdict]]) -> tuple[dict[str, float], 
         if read:
             means[stage] = sum(read) / len(read)
     broken = [name for name, (check, v) in graded.items() if check.stage == GATE and v.status == "missed"]
+    # Review findings shown invalid: `weight` is never 0, since `flagged_pull_request` always reads met or missed, so
+    # publish always counts; and one check carrying its stage's whole weight is goal.md's rule of weighing stages.
     weight = sum(STAGE_WEIGHT[stage] for stage in means)
     total = 0.0 if broken else sum(STAGE_WEIGHT[stage] * mean for stage, mean in means.items()) / weight
     statuses = {v.status for _, v in graded.values()}

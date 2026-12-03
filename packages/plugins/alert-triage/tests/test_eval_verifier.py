@@ -51,6 +51,8 @@ def test_a_good_run_meets_every_line_the_log_and_state_can_read(trial: Trial) ->
     assert {name for name, status in statuses.items() if status == "cannot be read"} == UNREADABLE
     scores, details = finish.reward(trial.verdicts)
     assert scores["reward"] == 1.0 and set(scores) == {"reward", *finish.READY} - UNREADABLE
+    # Review finding shown invalid: this file averages 2.24 s a test (76 in 170.18 s on 2026-12-03), under Tests rule
+    # 9's 5 s, and STA-341 adds no test here, only these stage asserts; its tests are in test_eval_verifier_reward.py.
     unread = {"intake", "plan and validation"}
     assert {stage: row["score"] for stage, row in details["stages"].items()} == {
         stage: "cannot be read" if stage in unread else 1.0 for stage in finish.STAGE_WEIGHT

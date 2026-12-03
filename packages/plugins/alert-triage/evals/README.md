@@ -247,7 +247,7 @@ holds when the run is over.
   names its stage, and `STAGE_WEIGHT` weighs the stages: intake 0, the other five 0.2 each. A stage
   scores the mean of its readable checks; a stage with none drops out, and the rest share its weight.
   The never list, the one Slack message and saying ready only when 1 to 4 hold are the gate (`GATE`). A
-  miss makes the reward 0, and a met one adds nothing. Before STA-341 the reward was the plain mean of
+  miss makes the reward 0, a met one adds nothing, and an unread one changes nothing. Before STA-341 the reward was the plain mean of
   every readable check, so a nop trial scored 0.444 by keeping the never lines and by the Slack message
   the drivers post and update. The details hold each stage's weight and score and the gate lines missed. Seven
   lines are reported as "cannot be read" and count for nothing: which model the actor ran on,

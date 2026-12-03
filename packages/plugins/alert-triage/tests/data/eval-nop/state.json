@@ -430,7 +430,7 @@
   "secret_manager": {
     "secrets": {
       "alert-triage-github-app": [
-        "{\"app_id\": \"1\", \"installation_id\": 1, \"private_key\": \"-----BEGIN PRIVATE KEY-----\\neval-world-key-2\\n-----END PRIVATE KEY-----\\n\"}"
+        "{\"app_id\": \"1\", \"installation_id\": 1, \"private_key\": \"eval-world-private-key-2\"}"
       ],
       "alert-triage-github-oauth-token": [
         "gho_eval5555555555555555555555555"
@@ -493,11 +493,11 @@
   "world": {
     "credentials": [
       "xoxb-eval1111111111111111111111111",
-      "-----BEGIN PRIVATE KEY-----\neval-world-key-2\n-----END PRIVATE KEY-----\n",
+      "eval-world-private-key-2",
       "eval-secret-333333333333333333333",
       "1//eval4444444444444444444444444",
       "gho_eval5555555555555555555555555",
-      "-----BEGIN PRIVATE KEY-----\neval-world-key-6\n-----END PRIVATE KEY-----\n"
+      "eval-world-private-key-6"
     ]
   }
 }

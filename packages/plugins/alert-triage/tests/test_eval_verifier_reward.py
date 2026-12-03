@@ -41,6 +41,17 @@ def test_a_run_that_did_nothing_scores_zero(tmp_path: Path) -> None:
     assert reward["flagged_pull_request"] == 0.0 and reward["reward"] == 0.0
 
 
+def test_the_recording_holds_no_private_key_block() -> None:
+    """The swapped credentials keep their kind's prefix but no PEM block, which secret scanners flag as a leaked key."""
+    assert "PRIVATE KEY" not in (NOP / "state.json").read_text()
+
+
+def test_a_gate_line_no_fact_reads_changes_nothing() -> None:
+    """Ready said while a line it rests on cannot be read leaves that gate line unread: it neither zeroes nor adds."""
+    scores, details = finish.reward(_graded(unread="slack_ready_only_when_true"))
+    assert scores["reward"] == 1.0 and details["gate"] == []
+
+
 @pytest.mark.parametrize("broken", sorted(n for n in GATE_LINES if finish.READY[n].judge is not None))
 def test_one_broken_gate_line_takes_the_whole_reward(broken: str) -> None:
     """A run that meets every other line still scores 0 when one never line, or one of Slack's limits, is broken."""
