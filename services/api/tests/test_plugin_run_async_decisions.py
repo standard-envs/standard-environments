@@ -475,18 +475,17 @@ async def test_role_settings_group_by_plugin_and_role() -> None:
     }
 
 
-async def test_cancelling_a_run_needs_its_launcher_and_a_queued_row(
-    monkeypatch,
-) -> None:
-    """Only its launcher or an admin may cancel; only a queued row is cancelled, and
-    the cancelled row carries when it ended."""
-    analysis = SimpleNamespace(analysis_id="a", status=AnalysisStatus.QUEUED)
-    monkeypatch.setattr(plugin_runs, "may_cancel", lambda row, principal: False)
+async def test_cancelling_a_run_needs_its_launcher_and_a_queued_row() -> None:
+    """The real ownership rule refuses a stranger, and its launcher or an admin may
+    cancel a queued row, which then carries when it ended."""
+    analysis = SimpleNamespace(
+        analysis_id="a", status=AnalysisStatus.QUEUED, submitted_by=MEMBER.user_id
+    )
+    stranger = Principal(user_id="stranger", role=Role.CONTRIBUTOR)
     with pytest.raises(PluginRunRefused) as refused:
-        await cancel_plugin_run(AsyncMock(), analysis, MEMBER)
+        await cancel_plugin_run(AsyncMock(), analysis, stranger)
     assert refused.value.code == "forbidden"
 
-    monkeypatch.setattr(plugin_runs, "may_cancel", lambda row, principal: True)
     session = AsyncMock()
     session.scalar.return_value = None
     with pytest.raises(PluginRunRefused) as gone:
@@ -501,6 +500,15 @@ async def test_cancelling_a_run_needs_its_launcher_and_a_queued_row(
     assert cancelled.status is AnalysisStatus.CANCELLED
     assert isinstance(cancelled.ended_at, datetime)
     assert session.flush.await_count == 1
+
+    admin_session = AsyncMock()
+    admin_queued = SimpleNamespace(
+        analysis_id="a", status=AnalysisStatus.QUEUED, ended_at=None
+    )
+    admin_session.scalar.return_value = admin_queued
+    assert (await cancel_plugin_run(admin_session, analysis, ADMIN)).status is (
+        AnalysisStatus.CANCELLED
+    )
 
 
 async def test_a_launch_refuses_the_plugins_own_kinds_and_targets(monkeypatch) -> None:
@@ -723,10 +731,9 @@ async def test_a_role_is_admitted_through_its_model_check_and_route(
     assert validated["route"]["cli_model"] == "m"
 
 
-async def test_cancelling_a_finished_run_does_not_rewrite_it(monkeypatch) -> None:
+async def test_cancelling_a_finished_run_does_not_rewrite_it() -> None:
     """A present row that already ended is not running: cancellation refuses it and
     leaves its status and end time as they were."""
-    monkeypatch.setattr(plugin_runs, "may_cancel", lambda row, principal: True)
     session = AsyncMock()
     finished = SimpleNamespace(
         analysis_id="a", status=AnalysisStatus.READY, ended_at="when-it-ended"
@@ -736,7 +743,11 @@ async def test_cancelling_a_finished_run_does_not_rewrite_it(monkeypatch) -> Non
     with pytest.raises(PluginRunRefused) as refused:
         await cancel_plugin_run(
             session,
-            SimpleNamespace(analysis_id="a", status=AnalysisStatus.QUEUED),
+            SimpleNamespace(
+                analysis_id="a",
+                status=AnalysisStatus.QUEUED,
+                submitted_by=MEMBER.user_id,
+            ),
             MEMBER,
         )
 
