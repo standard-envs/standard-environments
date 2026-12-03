@@ -1292,6 +1292,22 @@ async def test_a_relay_endpoint_carries_the_assigned_port(tmp_path: Path) -> Non
     assert store.destroyed == []
 
 
+async def test_a_relay_with_no_free_port_destroys_its_token(tmp_path: Path) -> None:
+    """A relay registration that finds no free port destroys the token it stored."""
+    store = MemoryStore()
+    with pytest.raises(endpoints.EndpointRefused, match="no free relay port"):
+        await _register(
+            endpoint_session(port=None),
+            store,
+            _relay_settings(_ca_file(tmp_path)),
+            access=EndpointAccess.RELAY,
+            local_port=11434,
+        )
+    assert store.held == {}
+    assert store.destroyed == store.issued
+    assert store.issued
+
+
 async def test_a_stale_endpoint_is_handed_to_defer() -> None:
     """Each id the stale read returns is handed to defer."""
     endpoint_id = uuid4()

@@ -173,9 +173,10 @@ def endpoint_session(
     endpoint_ids: Iterable[Any] | None = None,
     endpoint: ModelEndpoint | None = None,
     claim: Any = _UNSET,
-    port: int | None = None,
+    port: Any = _UNSET,
 ) -> AskedSession:
-    """A session with this user's live count, stale ids, loaded row, claim, and port."""
+    """A session with this user's live count, stale ids, loaded row, claim, and port.
+    A port of None is the slot read finding nothing free."""
     scalar: dict[str, Any] = {"model_endpoints.count": live}
     batches: dict[str, list[Any]] = {"model_endpoints": []}
     if endpoint_ids is not None:
@@ -184,7 +185,7 @@ def endpoint_session(
         scalar["model_endpoints"] = endpoint
     if claim is not _UNSET:
         scalar["model_endpoints.endpoint_id"] = claim
-    if port is not None:
+    if port is not _UNSET:
         scalar["relay_slots.count"] = 0
         scalar["relay_slots.port"] = port
     return AskedSession(scalar=scalar, scalars=batches)
