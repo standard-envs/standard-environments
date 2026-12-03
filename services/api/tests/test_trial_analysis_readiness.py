@@ -234,6 +234,9 @@ async def test_a_trial_with_no_recorded_model_is_blocked(agent, needs_key) -> No
         ),
     ],
 )
+# Review (nop with a BYOK route): no such trial exists. Route planning refuses nop
+# (credentialless, gateway_protocol unproven), so no nop job holds a route, and
+# readiness takes no agent override; the nop test below covers the no-route case.
 @pytest.mark.parametrize(
     ("route_fields", "needs_key"),
     [
