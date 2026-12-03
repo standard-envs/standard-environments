@@ -573,8 +573,8 @@ def test_a_report_renders_its_summary_its_checks_and_every_other_key() -> None:
 def test_a_malformed_check_keeps_its_heading_and_a_malformed_summary_is_dropped() -> (
     None
 ):
-    """A check that is not an object keeps its heading only, and a summary that is not
-    text or checks that are not an object are left out rather than guessed at."""
+    """A check that is not an object keeps its heading only; a summary that is not
+    text, or checks that are not an object, are left out."""
     analysis = _analysis(report={"summary": 5, "checks": ["x"], "extra": 1})
     other = _analysis(report={"checks": {"reward_hacking": "pass"}})
 
