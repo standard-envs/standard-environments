@@ -1,0 +1,49 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-347-footer-guard-followup-2"
+  at: "2026-12-03T20:54:20.270417Z"
+  kind: reread
+  status: pass
+  method: "Read the public-site footer passage of main-vm.md against drawsBox, reaching, clearColor, footerReach and the four footer tests in landing/tests/landing-build.test.mjs on this branch. With .footer nav a{color:var(--footer-link-color)} aliasing a --button color, .footer:after{content:\"Harbor\"} and a .footer a:hover{border-color:red} planted, the old guard missed the alias and Harbor and flagged the hover rule; the new guard flagged the alias and Harbor on 24 pages and passed the hover rule; all 51 tests in the file passed with the plants removed. The rest of the runbook was not reread."
+  details: "The footer passage now names the test that fails on Harbor shown as generated content, says only background, background-color, background-image, padding, border and border-style draw a box, that a zero-alpha color of any form and a border shorthand with no line style pass, and that both style checks follow custom properties to a --button variable or Harbor."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-347-footer-guard-followup-2"
+  at: "2026-12-03T21:02:16.306925Z"
+  kind: reread
+  status: pass
+  method: "Reread the public-site footer passage of main-vm.md against declarations, reaching, shownText, harborValue and drawsBox in landing/tests/landing-build.test.mjs after the pre-push review fixes. Six mutations (split at every semicolon, ignore escapes in quotes, no string join, no escape decoding, Harbor matched on the raw value, inherit drawing no line) each failed a test; all 53 tests in the file passed unmutated. The rest of the runbook was not reread."
+  details: "The footer passage now says the Harbor check counts split strings like \"Har\" \"bor\" and CSS escapes like \\48arbor, that a border shorthand with no line style passes unless a var(), inherit or revert could still supply one, and that a custom property counts wherever the styles set it."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-347-footer-guard-followup-2"
+  at: "2026-12-03T21:29:45.574876Z"
+  kind: reread
+  status: pass
+  method: "Reread the public-site footer passage of main-vm.md against shownText and the Harbor-value table in landing/tests/landing-build.test.mjs after gitar-bot's finding on #3395. shownText reads up to six hex digits, so \\48arbor decodes as U+048A then rbor; the table now pins that row as not Harbor, and all 53 tests in the file passed. The rest of the runbook was not reread."
+  details: "The footer passage's CSS escape example now reads \\48 arbor, which shows Harbor; the earlier \\48arbor does not."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-347-footer-guard-followup-2"
+  at: "2026-12-03T21:51:17.576574Z"
+  kind: reread
+  status: pass
+  method: "Reread the public-site footer passage of main-vm.md against declarations, harborValue, namesHarbor, drawsBox and footerReach in landing/tests/footer-style.mjs after the round-2 review of #3395. The five table tests in footer-style.test.mjs failed before the fixes (comment marker in a string, var() and fallback joins, font-family named Harbor, border-color and background-position reading --button, style attributes) and pass after; landing-build.test.mjs passed 50 of 50 on the built site. The rest of the runbook was not reread."
+  details: "The footer passage now says only content, quotes and list-style properties are read for Harbor, that the Harbor check replaces each var() with every value set for it and its fallback and keeps comment markers inside strings, that a border's width or color passes even when it reads a --button variable, that style attributes count, and where the scanner and its table tests live."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-347-footer-guard-followup-2"
+  at: "2026-12-03T22:09:03.323964Z"
+  kind: reread
+  status: pass
+  method: "reread the public-site footer paragraph against landing/tests/footer-style.mjs after the round-3 fix"
+  details: "Added that both style checks read ::before, ::after and ::marker as their element, and read names as CSS does (escapes outside strings decoded, non-ASCII letters kept); checked against inSomeState, declarations, NAME and the new footer-style.test.mjs cases, which pass (6/6), and landing-build.test.mjs (50/50)."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-347-footer-guard-followup-2"
+  at: "2026-12-03T22:16:33.868571Z"
+  kind: reread
+  status: pass
+  method: "reread the public-site footer paragraph against landing/tests/footer-style.mjs after the round-4 fix"
+  details: "Changed the Harbor-reading sentence: each string's escapes are decoded before strings join (\"\\48\" \"arbor\" shows Harbor), and a var( inside a string stays text while only var() outside strings is replaced; checked against stringEnd, shownText, varAt and harborValue, with footer-style.test.mjs 6/6 and landing-build.test.mjs 50/50."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-347-footer-guard-followup-2"
+  at: "2026-12-03T22:38:56.856693Z"
+  kind: reread
+  status: pass
+  method: "reread the public-site footer paragraph against landing/tests/footer-style.mjs after the round-5 fix (shownText, CONTINUATION); the rest of main-vm.md was not reread"
+  details: "The Harbor check now drops a backslash before a newline inside a string, so a string continued across lines still shows Harbor."
