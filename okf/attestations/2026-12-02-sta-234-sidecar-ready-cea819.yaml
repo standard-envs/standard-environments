@@ -47,3 +47,10 @@
   status: pass
   method: "Compared the generator bullet's start.sh sentence with generate.start_sh and its Harbor sentence with generate.healthcheck_block and bundle.toml sidecar_ready_sec and opened_timeout_sec. The STA-318 start-test-postgres clauses in that bullet and in the plugin-run image paragraph were kept from main and were not re-read against start-test-postgres.sh or the Dockerfile. The rest of the note was not re-read."
   details: "Rebase onto main kept Harbor's two deadlines and took main's STA-318 wording for the eval's triage user."
+- note: "okf/architectures/alert-triage.md"
+  by: "agent8/sta-234-sidecar-ready"
+  at: "2026-12-03T05:28:56.005467Z"
+  kind: reread
+  status: pass
+  method: "Compared the generator bullet's start.sh sentence with generate.start_sh and its Harbor sentence with generate.healthcheck_block and bundle.toml sidecar_ready_sec and opened_timeout_sec. The STA-317 sentence in the world bullet was kept from main and was not re-read against fake_github_gh.py. The rest of the note was not re-read."
+  details: "Rebase onto STA-317 kept Harbor's two deadlines and main's sentence that the gh fake answers finish report's gate read."
