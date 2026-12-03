@@ -392,6 +392,7 @@ function BenchmarkRunLauncherIntent({
   // A response lands only while mounted and on the selection it was launched for.
   const mounted = useRef(true);
   const currentSelectionKey = useRef(controlledSelectionKey);
+  const currentStudioPicks = useRef({ targets, judgeModel: judge.judgeModel });
   const page = tasks.data;
   const rows = page?.items ?? [];
   const people = usePersonNames(rows.map((task) => task.org));
@@ -551,7 +552,8 @@ function BenchmarkRunLauncherIntent({
 
   useLayoutEffect(() => {
     currentSelectionKey.current = controlledSelectionKey;
-  }, [controlledSelectionKey]);
+    currentStudioPicks.current = { targets, judgeModel: judge.judgeModel };
+  }, [controlledSelectionKey, judge.judgeModel, targets]);
 
   useEffect(() => {
     mounted.current = true;
@@ -662,9 +664,11 @@ function BenchmarkRunLauncherIntent({
       return next && next.gatewayAlias !== model.gatewayAlias ? [[model.gatewayAlias, next.gatewayAlias]] : [];
     }));
     if (!aliases.size) return;
-    const judgeAlias = aliases.get(judge.judgeModel);
+    // The user can choose a different judge while a manual save awaits detail.
+    const { targets: currentTargets, judgeModel } = currentStudioPicks.current;
+    const judgeAlias = aliases.get(judgeModel);
     if (save && (judgeAlias
-      || targets.some((target) => target.providerModelId && aliases.has(target.providerModelId)))) {
+      || currentTargets.some((target) => target.providerModelId && aliases.has(target.providerModelId)))) {
       save.rekeyed = true;
     }
     setTargets((previousTargets) => previousTargets.map((target) => {
