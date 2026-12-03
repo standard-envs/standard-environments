@@ -59,7 +59,10 @@ fixture under `tests/fixtures/` into `~/.cache/ge-landing-tests/` and checks the
 An article is a folder `src/content/articles/<slug>/` holding `index.mdx` and any CSV
 or image files it uses; it is served at `/blog/<slug>/`. A lab note is one file
 `src/content/notes/<slug>.md` (or `.mdx`) with a single result, served at
-`/blog/notes/<slug>/`. Frontmatter, checked by `src/content.config.ts`:
+`/blog/notes/<slug>/`. Links in post prose stay inline, including links given the `button`
+class; actions outside the post body retain their button styling.
+
+Frontmatter is checked by `src/content.config.ts`:
 
 ```yaml
 title: The title
