@@ -301,6 +301,169 @@ describe("what the servers panel shows", () => {
   });
 });
 
+describe("revoked history and live endpoint state", () => {
+  it("hides the empty state while history is pending and shows it after an empty result", /** The empty message returns only after the optional read settles. */ async () => {
+    let finishHistory!: (rows: readonly ModelEndpoint[]) => void;
+    const listRevoked = vi.fn(
+      () => new Promise<readonly ModelEndpoint[]>((resolve) => { finishHistory = resolve; }),
+    );
+    renderModule([], { "endpoints.listRevoked": listRevoked });
+
+    expect(screen.getByText(/No servers registered/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show revoked" }));
+    expect(screen.getByRole("button", { name: "Loading revoked…" })).toBeDisabled();
+    expect(screen.queryByText(/No servers registered/)).toBeNull();
+    expect(listRevoked).toHaveBeenCalledTimes(1);
+
+    await act(async () => finishHistory([]));
+    expect(screen.getByText(/No servers registered/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Hide revoked (0)" })).toBeInTheDocument();
+    expect(listRevoked).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a successful DELETE hidden after history closes and Zero is stale", /** Retain local suppression until the authorized live list catches up. */ async () => {
+    const live = endpoint();
+    const revoked = endpoint({ status: "revoked", revokedAt: "2026-09-03T00:00:00Z" });
+    const listRevoked = vi.fn(async () => []);
+    const revoke = vi.fn(async () => revoked);
+    const user = userEvent.setup();
+    const view = renderModule([live], {
+      "endpoints.listRevoked": listRevoked,
+      "endpoints.revoke": revoke,
+    });
+
+    expect(listRevoked).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Show revoked" }));
+    expect(screen.getByRole("button", { name: "Hide revoked (0)" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Revoke" }));
+    expect(revoke).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Hide revoked (1)" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Hide revoked (1)" }));
+    expect(screen.queryByText("workstation")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Revoke" })).toBeNull();
+    expect(listRevoked).toHaveBeenCalledTimes(1);
+    expect(revoke).toHaveBeenCalledTimes(1);
+
+    view.rerender(
+      <SelfHostedServers
+        instanceId="sh"
+        config={config()}
+        data={{ endpoints: [], agentRoster: roster(true) }}
+        actions={view.moduleActions}
+        capabilities={CAPS}
+      />,
+    );
+    view.rerender(
+      <SelfHostedServers
+        instanceId="sh"
+        config={config()}
+        data={{ endpoints: [live], agentRoster: roster(true) }}
+        actions={view.moduleActions}
+        capabilities={CAPS}
+      />,
+    );
+    expect(screen.getByText("workstation")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Revoke" })).toBeInTheDocument();
+    expect(listRevoked).toHaveBeenCalledTimes(1);
+    expect(revoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a successful DELETE hidden when its pending history read fails", /** A failed history snapshot cannot undo the successful local DELETE. */ async () => {
+    const live = endpoint();
+    const revoked = endpoint({ status: "revoked", revokedAt: "2026-09-03T00:00:00Z" });
+    let failHistory!: (reason: Error) => void;
+    const listRevoked = vi.fn(
+      () => new Promise<readonly ModelEndpoint[]>((_, reject) => { failHistory = reject; }),
+    );
+    const revoke = vi.fn(async () => revoked);
+    renderModule([live], {
+      "endpoints.listRevoked": listRevoked,
+      "endpoints.revoke": revoke,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Show revoked" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Revoke" })); });
+    expect(revoke).toHaveBeenCalledTimes(1);
+    expect(listRevoked).toHaveBeenCalledTimes(1);
+
+    await act(async () => failHistory(new Error("history read failed")));
+    expect(screen.getByRole("alert")).toHaveTextContent("history read failed");
+    expect(screen.queryByText("workstation")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Revoke" })).toBeNull();
+    expect(listRevoked).toHaveBeenCalledTimes(1);
+    expect(revoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not apply a late DELETE to the replacement owner with the same endpoint id", /** Scope identity protects a reused row id from prior-owner completion. */ async () => {
+    const oldEndpoint = endpoint();
+    let finishDelete!: (row: ModelEndpoint) => void;
+    const revoke = vi.fn(
+      () => new Promise<ModelEndpoint>((resolve) => { finishDelete = resolve; }),
+    );
+    const listRevoked = vi.fn(async () => []);
+    const view = renderModule([oldEndpoint], {
+      "endpoints.listRevoked": listRevoked,
+      "endpoints.revoke": revoke,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+    expect(revoke).toHaveBeenCalledWith(oldEndpoint.id);
+
+    const replacement = endpoint({ label: "replacement owner's server" });
+    const replacementHistory = vi.fn(async () => []);
+    view.rerender(
+      <SelfHostedServers
+        instanceId="sh"
+        config={config()}
+        data={{ endpoints: [replacement], agentRoster: roster(true) }}
+        actions={{ ...view.moduleActions, "endpoints.listRevoked": replacementHistory }}
+        capabilities={CAPS}
+      />,
+    );
+    expect(screen.getByText("replacement owner's server")).toBeInTheDocument();
+
+    await act(async () => finishDelete(
+      endpoint({ status: "revoked", revokedAt: "2026-09-03T00:00:00Z" }),
+    ));
+    expect(screen.getByText("replacement owner's server")).toBeInTheDocument();
+    expect(screen.queryByText("workstation")).toBeNull();
+    expect(listRevoked).not.toHaveBeenCalled();
+    expect(replacementHistory).not.toHaveBeenCalled();
+  });
+
+  it("shows history and refresh failures independently and retries history on an explicit click", /** Keep both errors visible until the owner explicitly retries history. */ async () => {
+    const revoked = endpoint({ id: "old", label: "revoked box", status: "revoked", revokedAt: "2026-09-03T00:00:00Z" });
+    const listRevoked = vi.fn<() => Promise<readonly ModelEndpoint[]>>()
+      .mockRejectedValueOnce(new Error("history request failed"))
+      .mockResolvedValueOnce([revoked]);
+    const refresh = vi.fn(async () => { throw new Error("live refresh failed"); });
+    const user = userEvent.setup();
+    renderModule([endpoint()], {
+      "endpoints.listRevoked": listRevoked,
+      "endpoints.refresh": refresh,
+    });
+
+    expect(listRevoked).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Show revoked" }));
+    expect(await screen.findByText("history request failed")).toBeInTheDocument();
+    expect(listRevoked).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "Refresh models for workstation" }));
+    expect(await screen.findByText("live refresh failed")).toBeInTheDocument();
+    expect(screen.getByText("history request failed")).toBeInTheDocument();
+    expect(listRevoked).toHaveBeenCalledTimes(1);
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "Show revoked" }));
+    expect(await screen.findByText("revoked box")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Hide revoked (1)" })).toBeInTheDocument();
+    expect(screen.getByText("live refresh failed")).toBeInTheDocument();
+    expect(screen.queryByText("history request failed")).toBeNull();
+    expect(listRevoked).toHaveBeenCalledTimes(2);
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("what the servers panel does", () => {
   it("names each server's model refresh by that server", () => {
     renderModule([
@@ -327,6 +490,11 @@ describe("what the servers panel does", () => {
 
   it("keeps a row's refresh disabled while another action starts and ends", async () => {
     const user = userEvent.setup();
+    const workstation = endpoint();
+    const spareBox = endpoint({
+      id: "1a2b3c4d-0000-4000-8000-000000000002",
+      label: "spare box",
+    });
     let finishRefresh: () => void = () => {};
     const refresh = vi.fn(
       () =>
@@ -334,18 +502,18 @@ describe("what the servers panel does", () => {
           finishRefresh = resolve;
         }),
     );
-    const revoke = vi.fn(/** Return the persisted revocation. */ async () =>
-      endpoint({ status: "revoked", revokedAt: "2026-09-03T00:00:00Z" }));
-    renderModule([endpoint()], {
+    const revoke = vi.fn(/** Return the persisted revocation. */ async (id: string) =>
+      endpoint({ id, label: "spare box", status: "revoked", revokedAt: "2026-09-03T00:00:00Z" }));
+    renderModule([workstation, spareBox], {
       "endpoints.refresh": refresh,
       "endpoints.revoke": revoke,
     });
     const refreshButton = screen.getByRole("button", { name: "Refresh models for workstation" });
     await user.click(refreshButton);
     expect(screen.getByRole("button", { name: "Probing models for workstation" })).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: "Revoke" }));
-    expect(revoke).toHaveBeenCalledTimes(1);
-    // The revoke finishing must not re-enable the refresh still in flight.
+    await user.click(screen.getAllByRole("button", { name: "Revoke" })[1]!);
+    expect(revoke).toHaveBeenCalledWith(spareBox.id);
+    // Revoking another row must not re-enable the refresh still in flight.
     expect(screen.getByRole("button", { name: "Probing models for workstation" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Probing models for workstation" }));
     expect(refresh).toHaveBeenCalledTimes(1);

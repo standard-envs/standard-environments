@@ -237,5 +237,9 @@ re-probes automatically after saving. A label-only edit does not re-probe.
 ## Revoke
 
 **Revoke** deletes the gateway deployments, releases the relay port, and
-deletes the connector token and server token. The row stays, greyed, for
-receipts. Stop `frpc` afterwards; it will fail to log in from then on.
+deletes the connector token and server token. The server disappears from the
+live list as soon as the revoke succeeds. Select **Show revoked** to load
+history. The count appears after the history loads and updates when you revoke
+another server with history open. If history fails to load, select **Show
+revoked** again. A failed live action shows its own error. Stop `frpc`
+afterwards because the revoked connector can no longer log in.
