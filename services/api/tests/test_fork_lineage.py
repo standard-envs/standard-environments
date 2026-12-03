@@ -25,6 +25,22 @@ def _compile_sql_with_params(statement: ClauseElement) -> tuple[str, dict[str, A
     return " ".join(str(compiled).split()), dict(compiled.params)
 
 
+def _assert_contributor_parent_lookup(
+    statement: ClauseElement, *, expected_task_id: UUID, expected_user_id: str
+) -> None:
+    """Verify parent lookup fails closed on both task_id and contributor_id."""
+    sql, params = _compile_sql_with_params(statement)
+    where_clause = sql.split(" WHERE ", 1)[1]
+    assert " OR " not in where_clause
+    assert "true" not in where_clause.lower()
+    clauses = where_clause.split(" AND ")
+    assert len(clauses) == 2
+    assert clauses[0].startswith("tasks.task_id = ")
+    assert clauses[1].startswith("tasks.contributor_id = ")
+    assert expected_task_id in params.values()
+    assert expected_user_id in params.values()
+
+
 class _FakeScalarsResult:
     """Result wrapper exposing `.all()` over queued ORM rows."""
 
@@ -230,11 +246,11 @@ async def test_read_task_forks_raises_when_parent_inaccessible() -> None:
             cast(AsyncSession, contrib_fake), contrib, target_id
         )
 
-    sql, params = _compile_sql_with_params(contrib_fake.scalar_statements[0])
-    assert "tasks.task_id =" in sql
-    assert target_id in params.values()
-    assert "tasks.contributor_id =" in sql
-    assert "contrib-1" in params.values()
+    _assert_contributor_parent_lookup(
+        contrib_fake.scalar_statements[0],
+        expected_task_id=target_id,
+        expected_user_id="contrib-1",
+    )
 
 
 @pytest.mark.anyio
@@ -274,13 +290,11 @@ async def test_read_task_forks_enforces_visibility_by_role_and_maps_refs() -> No
         ),
     )
 
-    parent_sql, parent_params = _compile_sql_with_params(
-        contrib_fake.scalar_statements[0]
+    _assert_contributor_parent_lookup(
+        contrib_fake.scalar_statements[0],
+        expected_task_id=parent.task_id,
+        expected_user_id="contrib-1",
     )
-    assert "tasks.task_id =" in parent_sql
-    assert parent.task_id in parent_params.values()
-    assert "tasks.contributor_id =" in parent_sql
-    assert "contrib-1" in parent_params.values()
     draft_sql, draft_params = _compile_sql_with_params(
         contrib_fake.scalars_statements[0]
     )
