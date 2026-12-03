@@ -18,6 +18,7 @@ from ge_api.services.pass_timing import DRAIN_BOARD_TIMING, DrainBoardTiming
 
 A, B, C, S = ("acme", "a"), ("acme", "b"), ("acme", "c"), ("acme", "s")
 J1, J2, RUN, ASKED_RUN, ASKED_JOB = (uuid4() for _ in range(5))
+LOCK_SECONDS, PROJECT_SECONDS = 2.0, 1.5
 
 
 def _row(queue_id: int, family: tuple[str, str], job: Any = None) -> SimpleNamespace:
@@ -131,6 +132,11 @@ async def test_a_drain_given_no_rows_logs_nothing(monkeypatch) -> None:
     assert await sp.drain(session, []) == 0
 
     lines.info.assert_not_called()
+    assert [call[1] for call in events.listened] == [
+        "before_cursor_execute",
+        "after_cursor_execute",
+        "handle_error",
+    ]
     assert events.removed == events.listened
 
 
@@ -221,7 +227,7 @@ class _Stages:
         return [call[1:] for call in self.calls if call[0] == name]
 
     async def skip(self, _s: Any, queued: Any, deferred: Any) -> list[Any]:
-        """Dequeue the skipped families' rows from *queued* and name them."""
+        """Drop the skipped families' rows from the *queued* list and name them."""
         self.calls.append(("skip",))
         found = self.options.get("skipped", {})
         deferred.update(found)
@@ -229,9 +235,9 @@ class _Stages:
         return [row for row in queued if row.queue_id not in gone]
 
     async def lock_families(self, _s: Any, families: Any) -> None:
-        """Take two seconds to lock *families*, or fail as the test asks."""
+        """Spend `LOCK_SECONDS` locking *families*, or fail as the test asks."""
         self.calls.append(("lock_families", set(families)))
-        self.clock.now += 2.0
+        self.clock.now += LOCK_SECONDS
         if (error := self.options.get("lock_error")) is not None:
             raise error
 
@@ -269,9 +275,9 @@ class _Stages:
     async def project(
         self, _s: Any, org: str, name: str, plan: sp._Plan, _tally: Any
     ) -> None:
-        """Take a second and a half to project the family, or fail as asked."""
+        """Spend `PROJECT_SECONDS` projecting the family, or fail as asked."""
         self.calls.append(("project", (org, name)))
-        self.clock.now += 1.5
+        self.clock.now += PROJECT_SECONDS
         if (org, name) in self.options.get("project_fails", ()):
             raise RuntimeError(f"project {name}")
 
@@ -331,7 +337,10 @@ async def test_the_stages_take_their_locks_in_order_and_follow_what_projected(
     assert stages.args("follow_comparisons") == [({J1, J2},)]
     assert stages.tally.families == 2
     assert stages.tally.projected == {J1, J2}
-    assert (stages.tally.looping, stages.tally.looped) == (2.0, 5.0)
+    assert (stages.tally.looping, stages.tally.looped) == (
+        LOCK_SECONDS,
+        LOCK_SECONDS + 2 * PROJECT_SECONDS,
+    )
     assert DRAIN_BOARD_TIMING.get() is None
 
 

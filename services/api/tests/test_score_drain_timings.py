@@ -7,8 +7,11 @@ from typing import Any
 from unittest.mock import Mock
 
 import pytest
+import sqlalchemy as sa
 from score_drain_support import Clock, SyncSession, _lines
+from sqlalchemy.orm import Session
 
+from ge_api.db import session as session_module
 from ge_api.services import score_projection as sp
 
 VALUES = tuple(range(20))
@@ -22,6 +25,40 @@ def _line(clock: Clock, values: tuple[int, ...] | None = VALUES) -> sp._DrainLin
 def _held(logger: Mock) -> list[int]:
     """The commit window, in ms, each logged line carried as its last argument."""
     return [call.args[-1] for call in logger.info.call_args_list]
+
+
+@pytest.mark.parametrize(
+    ("event", "listener", "function", "args"),
+    [
+        pytest.param(
+            "after_commit",
+            "_log_score_drain_timings",
+            "commit_drain_timings",
+            ("session",),
+            id="commit",
+        ),
+        pytest.param(
+            "after_transaction_end",
+            "_end_score_drain_timings",
+            "discard_drain_timings",
+            ("session", "transaction"),
+            id="transaction-end",
+        ),
+    ],
+)
+def test_the_session_events_hand_the_timing_functions_their_arguments(
+    monkeypatch, event, listener, function, args
+) -> None:
+    """Each timing function is reached by a listener registered on `Session`, which
+    passes it the session, and the ended transaction for the end event."""
+    hook = getattr(session_module, listener)
+    called = Mock()
+    monkeypatch.setattr(sp, function, called)
+
+    hook(*args)
+
+    assert sa.event.contains(Session, event, hook)
+    called.assert_called_once_with(*args)
 
 
 @pytest.mark.parametrize(
