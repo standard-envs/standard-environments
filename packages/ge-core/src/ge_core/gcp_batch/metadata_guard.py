@@ -7,7 +7,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 WORKLOAD_SLICE = "geworkload.slice"
@@ -20,6 +19,8 @@ _PROC = Path("/proc")
 
 def _set_default_parent() -> None:
     """Preserve the host's other Docker settings when installing the parent."""
+    import tempfile  # local so the control-plane guard's row covers only this function
+
     try:
         config = json.loads(_DAEMON_CONFIG.read_text())
     except FileNotFoundError:

@@ -81,6 +81,13 @@ host = "EH"
 reason = "Batch VM bootstrap"
 
 [[allow]]
+module = "packages/ge-core/src/ge_core/gcp_batch/metadata_guard.py"
+function = "_set_default_parent"
+names = ["tempfile"]
+host = "EH"
+reason = "client.py embeds this file's text as a Batch host script, where it stages daemon.json; the control plane imports only RUNNER_SLICE"
+
+[[allow]]
 module = "packages/ge-core/src/ge_core/source_token_channel.py"
 names = ["/tmp", "tempfile"]
 host = "EH"
