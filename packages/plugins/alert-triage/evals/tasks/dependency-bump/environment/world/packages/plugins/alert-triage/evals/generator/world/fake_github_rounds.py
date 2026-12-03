@@ -343,6 +343,9 @@ class Reviewer:
         #: Each pull request's card, once a read has shown it.
         self._cards: dict[tuple[str, int], dict[str, Any]] = {}
 
+    # Review (headless, 2026-12-03), not changed: only a `gh` GraphQL call starts the reviews, as
+    # `evals/world/github-review-rounds.md` says. REST serves no card (`pulls/{n}` holds no comments and
+    # `issues/{n}/comments` is a 404), so a REST-only run sees none; a later start never credits a run sooner.
     def begin(self) -> None:
         """Start both reviews at the fake's clock on each open pull request's head they have not seen, changing no
         card; a pull request a refused create removed is forgotten, so one opened again under its number starts over."""

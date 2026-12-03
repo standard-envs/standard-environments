@@ -318,6 +318,9 @@ def put_on_top(bare: Path, branch: str, patches: list[Path], scratch: Path, name
     if (found := git("rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}")).returncode:
         raise ValueError(f"{name}: the served repository has no branch {branch} to put its patches on")
     base = found.stdout.strip()
+    # Review (headless, 2026-12-03), not changed: `base` is verified a commit above, so `show -s` (that one object,
+    # shallow repository or not) and `read-tree` of it do not fail, and `read-tree` replaces any index left in
+    # `scratch` whole; once every patch applies, `write-tree` has nothing to refuse.
     date = git("show", "-s", "--format=%cd", "--date=raw", base).stdout.strip()
     git("read-tree", base).check_returncode()
     try:
