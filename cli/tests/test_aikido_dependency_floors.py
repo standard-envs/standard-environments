@@ -10,7 +10,7 @@ import subprocess
 import tarfile
 import tomllib
 from pathlib import Path
-from typing import Any
+from typing import NamedTuple
 
 import pytest
 from packaging.version import Version
@@ -317,7 +317,20 @@ def test_plugin_run_validates_pnpm_integrity(locator: str, status: int) -> None:
     assert result.returncode == status, result.stderr
 
 
-def _install_offline_corepack(tmp_path: Path, *, matching: bool) -> dict[str, Any]:
+class _OfflineCorepack(NamedTuple):
+    """Result and paths from running the image's `corepack install` offline."""
+
+    release: str
+    locator: str
+    expected: str
+    digest: str
+    url: str
+    cache: Path
+    env: dict[str, str]
+    result: subprocess.CompletedProcess[str]
+
+
+def _install_offline_corepack(tmp_path: Path, *, matching: bool) -> _OfflineCorepack:
     """Run the image's `corepack install` against an offline pnpm tarball."""
     release = (ROOT / ".nvmrc").read_text().strip()
     data = Path(
@@ -412,16 +425,16 @@ def _install_offline_corepack(tmp_path: Path, *, matching: bool) -> dict[str, An
         text=True,
         check=False,
     )
-    return {
-        "release": release,
-        "locator": locator,
-        "expected": expected,
-        "digest": digest,
-        "url": url,
-        "cache": cache,
-        "env": env,
-        "result": result,
-    }
+    return _OfflineCorepack(
+        release=release,
+        locator=locator,
+        expected=expected,
+        digest=digest,
+        url=url,
+        cache=cache,
+        env=env,
+        result=result,
+    )
 
 
 @pytest.mark.parametrize("matching", [True, False], ids=["matching", "wrong-hash"])
@@ -430,33 +443,30 @@ def test_plugin_run_corepack_checks_downloaded_pnpm_integrity(
 ) -> None:
     """Run the image's install command through bundled Corepack with offline bytes."""
     run = _install_offline_corepack(tmp_path, matching=matching)
-    result, cache = run["result"], run["cache"]
+    result, cache = run.result, run.cache
     output = result.stdout + result.stderr
     (tmp_path / "corepack-output.txt").write_text(output)
     assert json.loads((tmp_path / "args.json").read_text()) == {
-        "node": run["release"],
-        "args": ["install", "--global", run["locator"]],
+        "node": run.release,
+        "args": ["install", "--global", run.locator],
     }
-    assert (tmp_path / "requests").read_text().splitlines() == [run["url"]]
+    assert (tmp_path / "requests").read_text().splitlines() == [run.url]
     if matching:
         assert result.returncode == 0, result.stderr
         assert json.loads((cache / "lastKnownGood.json").read_text()) == {
-            "pnpm": run["locator"].removeprefix("pnpm@")
+            "pnpm": run.locator.removeprefix("pnpm@")
         }
     else:
         assert result.returncode != 0
-        assert (
-            f"Mismatch hashes. Expected {run['expected']}, got {run['digest']}"
-            in output
-        )
+        assert f"Mismatch hashes. Expected {run.expected}, got {run.digest}" in output
         assert not (cache / "lastKnownGood.json").exists()
 
 
 def test_plugin_run_corepack_cache_runs_read_only_across_homes(tmp_path: Path) -> None:
     """A read-only `COREPACK_HOME` serves another `HOME` offline; unsetting it fails."""
     run = _install_offline_corepack(tmp_path, matching=True)
-    assert run["result"].returncode == 0, run["result"].stderr
-    cache, requests = run["cache"], tmp_path / "requests"
+    assert run.result.returncode == 0, run.result.stderr
+    cache, requests = run.cache, tmp_path / "requests"
     requests.write_text("")
     other_home = tmp_path / "triage-home"
     other_home.mkdir()
@@ -464,7 +474,7 @@ def test_plugin_run_corepack_cache_runs_read_only_across_homes(tmp_path: Path) -
     for entry in reversed(nodes):
         entry.chmod(0o555 if entry.is_dir() else 0o444)
     try:
-        base_env = {**run["env"], "HOME": str(other_home), "TEST_FAIL_FETCH": "1"}
+        base_env = {**run.env, "HOME": str(other_home), "TEST_FAIL_FETCH": "1"}
         cmd = [
             base_env["TEST_NODE"],
             "--require",
