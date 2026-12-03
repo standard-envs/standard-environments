@@ -144,6 +144,13 @@ class Analysis(Base):
     submitted_by: Mapped[str | None] = mapped_column(
         sa.Text, sa.ForeignKey("users.user_id", ondelete="SET NULL"), index=True
     )
+    #: Billing organization; filled on insert by `trg_analyses_fill_organization`.
+    organization_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("organizations.organization_id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     created_at: Mapped[datetime] = created_at()
 
 

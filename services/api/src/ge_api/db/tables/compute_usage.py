@@ -68,6 +68,9 @@ class ComputeUsageAttempt(Base):
             name="charge_requires_cost",
         ),
         sa.Index("ix_compute_usage_attempts_user_started", "user_id", "started_at"),
+        sa.Index(
+            "ix_compute_usage_attempts_org_started", "organization_id", "started_at"
+        ),
         sa.Index("ix_compute_usage_attempts_subject", "subject_kind", "subject_id"),
     )
 
@@ -80,6 +83,8 @@ class ComputeUsageAttempt(Base):
     )
     #: Who started it; NULL for a launch no user asked for, which the platform pays.
     user_id: Mapped[str | None] = mapped_column(sa.Text)
+    #: Soft billing organization UUID; NULL for platform-paid launches with no user.
+    organization_id: Mapped[str | None] = mapped_column(sa.Text)
     feature: Mapped[str] = mapped_column(sa.Text, nullable=False)
     lane: Mapped[str] = mapped_column(sa.Text, nullable=False)
     #: "job", "analysis" or "task_qa_session"; with `subject_id`, a soft reference.

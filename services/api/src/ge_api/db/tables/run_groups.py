@@ -133,6 +133,13 @@ class RunGroup(Base):
     submitted_by: Mapped[str] = mapped_column(
         sa.Text, sa.ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False
     )
+    #: Billing organization; filled on insert by `trg_run_groups_fill_organization`.
+    organization_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("organizations.organization_id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     idempotency_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
     request_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     task_set_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
