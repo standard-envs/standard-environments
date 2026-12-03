@@ -355,23 +355,41 @@ async def test_an_append_past_the_member_limit_is_refused(
         assert placed(session) == [(start, versions[0].task_id, versions[0].digest)]
 
 
-@pytest.mark.parametrize("visibility", ["public", "private"])
+@pytest.mark.parametrize(
+    ("visibility", "refused"),
+    [("public", False), ("private", False), ("public", True)],
+)
 async def test_an_append_to_a_published_benchmark_needs_approved_members(
-    monkeypatch: pytest.MonkeyPatch, notices: AsyncMock, visibility: str
+    monkeypatch: pytest.MonkeyPatch, notices: AsyncMock, visibility: str, refused: bool
 ) -> None:
     """Appending to a published benchmark first checks every added version is
-    approved; a private benchmark checks nothing."""
-    approved = AsyncMock()
+    approved, and a refusal adds and notifies nothing; a private one checks nothing."""
+    refusal = CustomBenchmarkInvalid("Generated tasks require security approval")
+    approved = AsyncMock(side_effect=refusal if refused else None)
     monkeypatch.setattr(benchmark_sharing, "require_approved_members", approved)
     first, second = task("first"), task("second")
+    session = Session(executes=[[(0, 0)]])
 
-    await cb._append_members(
-        Session(executes=[[(0, 0)]]), benchmark(visibility=visibility), [first, second]
-    )
+    if refused:
+        with pytest.raises(CustomBenchmarkInvalid) as caught:
+            await cb._append_members(
+                session, benchmark(visibility=visibility), [first, second]
+            )
+        assert caught.value is refusal
+    else:
+        await cb._append_members(
+            session, benchmark(visibility=visibility), [first, second]
+        )
 
     assert [checked.kwargs["adding"] for checked in approved.await_args_list] == (
         [[first.task_id, second.task_id]] if visibility == "public" else []
     )
+    assert placed(session) == (
+        []
+        if refused
+        else [(0, first.task_id, first.digest), (1, second.task_id, second.digest)]
+    )
+    assert notices.await_count == (0 if refused else 1)
 
 
 @pytest.mark.parametrize("joined", [True, False])
