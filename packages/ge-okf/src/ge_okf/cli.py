@@ -43,6 +43,7 @@ from ge_okf.validator import (
     ValidationProfile,
     find_repo_root,
     markup_free,
+    strip_terminal_controls,
     validate_directory,
     validate_file,
 )
@@ -117,7 +118,9 @@ def impact_cmd(
                 if source in report.excluded_paths
                 else "advisory"
             )
-            console.print(f"{source}: {disposition}", markup=False)
+            console.print(
+                f"{strip_terminal_controls(source)}: {disposition}", markup=False
+            )
         for item in report.missing_updates:
             concepts = ", ".join(item.concept_paths)
             console.print(
@@ -126,7 +129,8 @@ def impact_cmd(
             )
         for note in report.edited_dependency_only:
             console.print(
-                f"{note}: edited here, so a dependency-only record does not apply;"
+                f"{strip_terminal_controls(note)}: edited here, so a dependency-only"
+                " record does not apply;"
                 " remove the dependency-only record (the edit already counts), then"
                 " stamp a reread if you read the note",
                 style="red",
@@ -799,7 +803,7 @@ def freshness_cmd(
                 with summary_file.open("a", encoding="utf-8") as output:
                     output.write(comparison.markdown())
         except (ValueError, OSError) as exc:
-            err_console.print(f"error: {exc}", markup=False)
+            err_console.print(f"error: {strip_terminal_controls(exc)}", markup=False)
             raise typer.Exit(code=2) from exc
         typer.echo(
             json.dumps(comparison.as_json_dict(), indent=2)

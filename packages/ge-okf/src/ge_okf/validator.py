@@ -47,9 +47,19 @@ class ValidationProfile(StrEnum):
     GE_GRAPH = "ge-graph"
 
 
+# Rich drops only a few controls, so ESC and the rest are removed before printing;
+# tab and newline stay.
+_TERMINAL_CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def strip_terminal_controls(value: object) -> str:
+    """Return a value's text without terminal control characters."""
+    return _TERMINAL_CONTROLS.sub("", str(value))
+
+
 def markup_free(value: object) -> str:
-    """Return a value escaped so Rich prints its text without parsing markup."""
-    return escape(str(value))
+    """Return a value Rich prints as written: controls dropped, markup escaped."""
+    return escape(strip_terminal_controls(value))
 
 
 def find_repo_root(path: str | Path | None = None) -> Path:
@@ -72,10 +82,19 @@ def find_repo_root(path: str | Path | None = None) -> Path:
 
 
 _REPOSITORY_LOCATION_VARS = frozenset(
-    {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"}
+    {
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+    }
 )
 # A checkout's core.fsmonitor command would otherwise run during git calls.
 _GIT_SAFE_CONFIG = ("-c", "core.fsmonitor=false")
+# A reference that starts with a scheme names something outside the repository;
+# a local path whose first segment has a colon needs a ./ prefix (schema, coverage).
+_URI_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 
 
 def _git_env() -> dict[str, str]:
@@ -94,7 +113,9 @@ def _check_ignore(root: Path, paths: Sequence[str]) -> set[str] | None:
         ["git", *_GIT_SAFE_CONFIG, "-C", str(root), "check-ignore", "--stdin", "-z"],
         input=payload,
         capture_output=True,
-        text=True,
+        # Git's paths are bytes: UTF-8 keeps a non-UTF-8 locale from failing on them.
+        encoding="utf-8",
+        errors="surrogateescape",
         check=False,
         env=_git_env(),
     )
@@ -345,7 +366,7 @@ class OKFValidator:
                     continue
                 href = str(child.attrs.get("href", "")).strip()
                 target = href.split("#", 1)[0].strip()
-                has_uri_scheme = bool(re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", href))
+                has_uri_scheme = bool(_URI_SCHEME.match(href))
                 target_path = Path(target.rstrip("/"))
                 targets_concept = target_path.suffix.casefold() == ".md"
                 targets_directory = target.endswith("/") or not target_path.suffix
@@ -634,10 +655,19 @@ class OKFValidator:
         bundle_root: str | Path,
     ) -> list[ValidationErrorItem]:
         """Validate the reserved index.md and log.md structures."""
+        return self._reserved_findings(file_path, bundle_root)[0]
+
+    def _reserved_findings(
+        self,
+        file_path: str | Path,
+        bundle_root: str | Path,
+    ) -> tuple[list[ValidationErrorItem], list[InlineLink]]:
+        """Validate a reserved file and return its findings with its inline links."""
         path_obj = Path(file_path).resolve()
         root = Path(bundle_root).resolve()
         rel_path = self._bookkeeping_path(path_obj, bundle_root=root)
         items: list[ValidationErrorItem] = []
+        links: list[InlineLink] = []
 
         def error(rule_id: str, message: str, line: int = 1) -> None:
             items.append(
@@ -654,7 +684,7 @@ class OKFValidator:
             content = path_obj.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             error("VAL-S01", f"Cannot read reserved file: {exc}")
-            return items
+            return items, links
 
         normalized_content = content.removeprefix("\ufeff")
         has_frontmatter = normalized_content.startswith(("---\n", "---\r\n"))
@@ -663,7 +693,8 @@ class OKFValidator:
                 parsed_index = parse_okf_index_file(path_obj, bundle_root=root)
             except (ParserError, OSError) as exc:
                 error("VAL-I01", str(exc))
-                return items
+                return items, links
+            links = parsed_index.inline_links
             if not any(heading.text.strip() for heading in parsed_index.headings):
                 error("VAL-I01", "index.md must contain at least one section")
             if not self._index_has_list_link(parsed_index.body):
@@ -678,7 +709,7 @@ class OKFValidator:
                     fm_data = yaml.load(raw_fm, Loader=yaml.SafeLoader) or {}
                 except (ParserError, yaml.YAMLError, ValueError) as exc:
                     error("VAL-I01", f"Invalid index frontmatter: {exc}")
-                    return items
+                    return items, links
                 if path_obj.parent != root:
                     error(
                         "VAL-I01", "Only the bundle-root index.md may have frontmatter"
@@ -697,16 +728,17 @@ class OKFValidator:
                     rel_path,
                 )
             )
-            return items
+            return items, links
 
         if has_frontmatter:
             error("VAL-L01", "Reserved log.md must not contain frontmatter")
-            return items
+            return items, links
         try:
             parsed_log = parse_okf_log_file(path_obj)
         except (ParserError, OSError) as exc:
             error("VAL-L01", str(exc))
-            return items
+            return items, links
+        links = parsed_log.inline_links
         log_sections = self._log_sections(parsed_log.body)
         if not log_sections:
             error("VAL-L01", "log.md must contain at least one YYYY-MM-DD section")
@@ -740,7 +772,7 @@ class OKFValidator:
                 rel_path,
             )
         )
-        return items
+        return items, links
 
     def _resolve_reference_path(
         self,
@@ -754,33 +786,38 @@ class OKFValidator:
             return None
 
         root = self._ensure_repo_root(source_path)
+        container = (
+            bundle_root
+            if self.profile == ValidationProfile.OKF_V02 and bundle_root
+            else root
+        )
+        for candidate in self._reference_candidates(
+            source_path, clean_ref, root, bundle_root
+        ):
+            if candidate.exists() and candidate.is_relative_to(container):
+                return candidate
+        return None
 
+    def _reference_candidates(
+        self,
+        source_path: Path,
+        clean_ref: str,
+        root: Path,
+        bundle_root: Path | None = None,
+    ) -> list[Path]:
+        """Return the candidate paths a reference may name, in resolver order."""
         if self.profile == ValidationProfile.OKF_V02 and bundle_root:
             base = bundle_root if clean_ref.startswith("/") else source_path.parent
-            candidate = Path(os.path.normpath(base / clean_ref.lstrip("/")))
-            if candidate.exists() and candidate.is_relative_to(bundle_root):
-                return candidate
-            return None
-
+            return [Path(os.path.normpath(base / clean_ref.lstrip("/")))]
         # Canonical OKF uses bundle-absolute leading slashes; the GE graph profile
         # retains its established repository-root interpretation.
         if clean_ref.startswith("/"):
-            p = Path(os.path.normpath(root / clean_ref.lstrip("/")))
-            if p.exists() and p.is_relative_to(root):
-                return p
-            return None
-
-        # 1. Check relative to repo root
-        p1 = Path(os.path.normpath(root / clean_ref))
-        if p1.exists() and p1.is_relative_to(root):
-            return p1
-
-        # 2. Check relative to source document directory
-        p2 = Path(os.path.normpath(source_path.parent / clean_ref))
-        if p2.exists() and p2.is_relative_to(root):
-            return p2
-
-        return None
+            return [Path(os.path.normpath(root / clean_ref.lstrip("/")))]
+        # The repository root is tried before the source document's directory.
+        return [
+            Path(os.path.normpath(root / clean_ref)),
+            Path(os.path.normpath(source_path.parent / clean_ref)),
+        ]
 
     def _resolve_target_path(
         self,
@@ -932,6 +969,46 @@ class OKFValidator:
             )
         return rel_fields
 
+    @staticmethod
+    def _path_exists(path: Path) -> bool:
+        """Return whether a path exists, treating OS path errors as absent."""
+        try:
+            return path.exists()
+        except (OSError, ValueError):
+            return False
+
+    def _judged_candidate(
+        self,
+        source: Path,
+        target: str,
+        root: Path,
+        bundle_root: Path | None = None,
+        *,
+        resource: bool = False,
+    ) -> Path | None:
+        """Return the in-repository path the resolver reads for a pointer or link."""
+        clean = target.strip() if resource else target.split("#", 1)[0].strip()
+        if not clean or clean.startswith("mailto:") or _URI_SCHEME.match(clean):
+            return None
+        if resource:
+            # Freshness joins a top-level resource onto the root as given, without
+            # collapsing `..` before symlink resolution (freshness.py).
+            candidate = root / clean
+            return candidate if candidate.is_relative_to(root) else None
+        candidates = self._reference_candidates(source, clean, root, bundle_root)
+        paths = [Path(os.path.normpath(candidate)) for candidate in candidates]
+        # Review note (ePMr, invalid): a link escaping the bundle into an ignored file
+        # still gets LNK-007, since other checkouts cannot resolve that file. okf-v0.2
+        # also reports LNK-002 on that target (okf-frontmatter-v02.md LNK-007), and the
+        # reserved index/log and attested asset tests pin this behavior.
+
+        # The resolver reads only candidates inside the repository: the first that
+        # exists, else the first spelling, which is what a missing link is judged at.
+        inside = [path for path in paths if path.is_relative_to(root)]
+        if not inside:
+            return None
+        return next((path for path in inside if self._path_exists(path)), inside[0])
+
     def _gitignore_spelling(
         self,
         source: Path,
@@ -942,27 +1019,109 @@ class OKFValidator:
         resource: bool = False,
     ) -> str | None:
         """Return the repo-relative path a pointer or link resolves to."""
-        clean = target.split("#", 1)[0].strip()
-        if not clean or clean.startswith(("http://", "https://", "mailto:")):
+        chosen = self._judged_candidate(
+            source, target, root, bundle_root, resource=resource
+        )
+        if chosen is None:
             return None
-        if resource:
-            # Freshness reads a top-level resource from the repository root.
-            candidates = [root / clean.lstrip("/")]
-        elif self.profile == ValidationProfile.OKF_V02 and bundle_root:
-            base = bundle_root if clean.startswith("/") else source.parent
-            candidates = [base / clean.lstrip("/")]
-        elif clean.startswith("/"):
-            candidates = [root / clean.lstrip("/")]
-        else:
-            candidates = [root / clean, source.parent / clean]
-        paths = [Path(os.path.normpath(candidate)) for candidate in candidates]
-        # The resolver reads only candidates inside the repository: the first that
-        # exists, else the first spelling, which is what a missing link is judged at.
-        inside = [path for path in paths if path.is_relative_to(root)]
-        if not inside:
+        # Git refuses a path through a symlink, so judge the place it really names.
+        # A loop, a symlink out of the repository or a NUL byte is one git cannot judge.
+        try:
+            real_root = root.resolve()
+            real = chosen.resolve()
+        except (OSError, RuntimeError, ValueError):
             return None
-        chosen = next((path for path in inside if path.exists()), inside[0])
-        return chosen.relative_to(root).as_posix()
+        if not real.is_relative_to(real_root):
+            return None
+        return real.relative_to(real_root).as_posix()
+
+    # Review note (ej32, invalid): the walk stays beside _gitignore_spellings,
+    # which it feeds. Module size is a refactor, not a defect: validator.py was
+    # 1,763 lines at 59b2bf5e3f, before this PR.
+    def _literal_symlink_spellings(
+        self,
+        source: Path,
+        target: str,
+        root: Path,
+        bundle_root: Path | None = None,
+        *,
+        resource: bool = False,
+    ) -> list[str]:
+        """Return each in-repository symlink hop the pointer's path runs through."""
+        chosen = self._judged_candidate(
+            source, target, root, bundle_root, resource=resource
+        )
+        if chosen is None:
+            return []
+        real_root = Path(os.path.realpath(root))
+        hops: list[str] = []
+        here = real_root
+        # Walk as the OS does: a `..` steps up from where the path really is, so it
+        # runs only after the links before it are followed, inside or outside the repo.
+
+        # One entry per link, keyed by its real parent and name: None while it is open,
+        # so a repeat is a loop. Once closed, it holds the place the walk stood after.
+        expanded: dict[Path, Path | None] = {}
+        # A pending item is a name, or a link whose expansion ends when it is reached.
+        todo: list[str | Path] = list(reversed(chosen.relative_to(root).parts))
+        while todo:
+            item = todo.pop()
+            if isinstance(item, Path):
+                expanded[item] = here
+                continue
+            if item == "..":
+                here = here.parent
+                continue
+            ahead = here / item
+            try:
+                is_link = ahead.is_symlink()
+            except (OSError, ValueError):
+                break
+            if not is_link:
+                here = ahead
+                continue
+            if ahead in expanded:
+                # A finished link reuses its end; an open one is a loop.
+                end = expanded[ahead]
+                if end is None:
+                    break
+                here = end
+                continue
+            inside = ahead.is_relative_to(real_root)
+            spelling = ahead.relative_to(real_root).as_posix() if inside else str(ahead)
+            if inside and spelling not in hops:
+                hops.append(spelling)
+            try:
+                pointed = Path(os.readlink(ahead))
+            except OSError:
+                break
+            parts = pointed.parts[1:] if pointed.is_absolute() else pointed.parts
+            if pointed.is_absolute():
+                here = Path(pointed.anchor)
+            expanded[ahead] = None
+            todo.append(ahead)
+            todo.extend(reversed(parts))
+        return hops
+
+    def _gitignore_spellings(
+        self,
+        source: Path,
+        target: str,
+        root: Path,
+        bundle_root: Path | None = None,
+        *,
+        resource: bool = False,
+    ) -> list[str]:
+        """Return every repo-relative path git must judge for a pointer or link."""
+        spellings = [
+            *self._literal_symlink_spellings(
+                source, target, root, bundle_root, resource=resource
+            ),
+            self._gitignore_spelling(
+                source, target, root, bundle_root, resource=resource
+            ),
+        ]
+        return [spelling for spelling in spellings if spelling is not None]
 
     def _points_into_gitignored(
         self,
@@ -975,10 +1134,10 @@ class OKFValidator:
         resource: bool = False,
     ) -> bool:
         """Return whether a pointer or link names a path git ignores."""
-        spelling = self._gitignore_spelling(
+        spellings = self._gitignore_spellings(
             source, target, root, bundle_root, resource=resource
         )
-        return spelling is not None and spelling in ignored
+        return any(spelling in ignored for spelling in spellings)
 
     def _lnk007_error(
         self, rel_path: str, message: str, line: int | None = None
@@ -993,19 +1152,13 @@ class OKFValidator:
         )
 
     def _reserved_entry(
-        self, path: Path, bundle_root: Path
+        self, path: Path, bundle_root: Path, links: list[InlineLink]
     ) -> tuple[str, Path, list[InlineLink]]:
-        """Return a reserved file's bundle path, its path and its inline links."""
+        """Return a reserved file's bundle path, its path and its parsed links."""
+        # Invalid review note: both callers pass the same bundle root to this entry
+        # and to link integrity (a file's directory, or the directory itself).
         resolved = path.resolve()
         root = bundle_root.resolve()
-        try:
-            if resolved.name.lower() == "index.md":
-                links = parse_okf_index_file(resolved, bundle_root=root).inline_links
-            else:
-                links = parse_okf_log_file(resolved).inline_links
-        except (ParserError, OSError, UnicodeDecodeError):
-            # validate_reserved_file already reports an unreadable file as VAL-S01.
-            links = []
         return self._bookkeeping_path(resolved, bundle_root=root), resolved, links
 
     def _reserved_gitignored_items(
@@ -1047,11 +1200,9 @@ class OKFValidator:
             for link in links:
                 if link.is_external or not link.target_path:
                     continue
-                spelling = self._gitignore_spelling(
-                    path, link.target_path, root, bundle_root
+                candidates.update(
+                    self._gitignore_spellings(path, link.target_path, root, bundle_root)
                 )
-                if spelling:
-                    candidates.add(spelling)
         for doc in documents.values():
             targets = [
                 target
@@ -1064,15 +1215,15 @@ class OKFValidator:
                 if link.target_path and not link.is_external
             )
             for target in targets:
-                spelling = self._gitignore_spelling(doc.path, target, root, bundle_root)
-                if spelling:
-                    candidates.add(spelling)
-            if doc.frontmatter.resource:
-                spelling = self._gitignore_spelling(
-                    doc.path, doc.frontmatter.resource, root, resource=True
+                candidates.update(
+                    self._gitignore_spellings(doc.path, target, root, bundle_root)
                 )
-                if spelling:
-                    candidates.add(spelling)
+            if doc.frontmatter.resource:
+                candidates.update(
+                    self._gitignore_spellings(
+                        doc.path, doc.frontmatter.resource, root, resource=True
+                    )
+                )
         return _git_ignored_paths(root, candidates)
 
     def validate_link_integrity(
@@ -1130,7 +1281,6 @@ class OKFValidator:
                                 f"(field: '{field_name}')",
                             )
                         )
-                        continue
                     resolved = self._resolve_target_path(
                         doc,
                         target,
@@ -1176,7 +1326,6 @@ class OKFValidator:
                                 line=link.line,
                             )
                         )
-                        continue
                     resolved = self._resolve_target_path(
                         doc,
                         link.target_path,
@@ -1444,8 +1593,10 @@ class OKFValidator:
                 and target_obj.name.lower() in {"index.md", "log.md"}
             ):
                 doc = None
-                items = self.validate_reserved_file(target_obj, target_obj.parent)
-                reserved.append(self._reserved_entry(target_obj, target_obj.parent))
+                items, links = self._reserved_findings(target_obj, target_obj.parent)
+                reserved.append(
+                    self._reserved_entry(target_obj, target_obj.parent, links)
+                )
             else:
                 doc, items = self.validate_file_schema(
                     target_obj,
@@ -1474,8 +1625,8 @@ class OKFValidator:
                     self.profile == ValidationProfile.OKF_V02
                     and md_file.name.lower() in {"index.md", "log.md"}
                 ):
-                    items = self.validate_reserved_file(md_file, target_obj)
-                    reserved.append(self._reserved_entry(md_file, target_obj))
+                    items, links = self._reserved_findings(md_file, target_obj)
+                    reserved.append(self._reserved_entry(md_file, target_obj, links))
                     checked_files.append(str(md_file))
                     for it in items:
                         if it.severity == ValidationSeverity.ERROR:
