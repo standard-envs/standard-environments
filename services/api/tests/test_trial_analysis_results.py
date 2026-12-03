@@ -116,6 +116,8 @@ async def test_the_job_loader_reloads_the_row_with_its_relationships() -> None:
 
     loaded = await trial_analysis._load_job(cast(AsyncSession, session), job.job_id)
 
+    # SQLAlchemy is pinned with `==`, and a loader option offers no public way to read
+    # its strategy, so this reads the two attributes that hold it.
     kwargs = session.get.await_args.kwargs
     assert loaded is job
     assert kwargs["populate_existing"] is True
@@ -422,6 +424,8 @@ async def test_a_later_analysis_inherits_the_callers_last_analysis_and_its_job()
 ):
     """The caller's newest analysis of the trial fixes the harness, the model and the
     job whose outputs a repeat reads."""
+    # The double ignores where clauses: the caller filter and newest-first order of
+    # the read are run here, not pinned, and a second user cannot be told apart.
     previous = _analysis(agent="claude-code", model="claude-sonnet-5-5")
     earlier_job = _job(job_id=previous.job_id)
     session = _db(
@@ -643,7 +647,7 @@ def _reading(
     *files*, or raises *fails*."""
     asked: list[str] = []
 
-    def read(_resolved: Any, name: str, **_kwargs: Any) -> TrialArtifactContent | None:
+    def read(_tree: Any, name: str, **_kwargs: Any) -> TrialArtifactContent | None:
         """Record the name, then raise, serve the file, or find none."""
         asked.append(name)
         if fails is not None:
@@ -654,7 +658,7 @@ def _reading(
             name=name,
             kind="analysis",
             media_type="application/json",
-            size_bytes=len(files[name]),
+            size_bytes=len(files[name].encode()),
             truncated=False,
             text=files[name],
         )
@@ -756,15 +760,16 @@ async def test_a_result_must_be_exactly_one_trial(monkeypatch, count: int) -> No
 
 
 @pytest.mark.parametrize(
-    "scene",
+    "scene_kwargs",
     [
-        pytest.param(_scene(result_job=False), id="no-job-row"),
-        pytest.param(_scene(output_dir=None), id="no-output-dir"),
+        pytest.param({"result_job": False}, id="no-job-row"),
+        pytest.param({"output_dir": None}, id="no-output-dir"),
     ],
 )
-async def test_a_result_job_without_retained_outputs_refuses(scene) -> None:
+async def test_a_result_job_without_retained_outputs_refuses(scene_kwargs) -> None:
     """A succeeded analysis whose job row is gone or keeps no outputs cannot be
     recorded."""
+    scene = _scene(**scene_kwargs)
     with pytest.raises(TrialAnalysisRefused, match="analysis job disappeared"):
         await _record(scene)
 
@@ -886,13 +891,17 @@ async def test_a_report_is_published_when_storage_is_given(monkeypatch) -> None:
     without it no digest is kept."""
     _resolving(monkeypatch, _resolved())
     _reading(monkeypatch, {REPORT_FILE: '{"summary": "ok"}'})
-    stored, plain = _scene(), _scene()
+    stored, plain, storage = _scene(), _scene(), _storage()
 
-    await _record(stored, storage=_storage())
+    await _record(stored, storage=storage)
     await _record(plain)
 
-    assert stored.analysis.report_digest == DIGEST
-    assert plain.analysis.report_digest is None
+    body = storage.put_bytes.await_args.args[0].decode()
+    assert (stored.analysis.report_digest, plain.analysis.report_digest) == (
+        DIGEST,
+        None,
+    )
+    assert body.startswith("# Harbor analysis\n") and "\nok\n" in body
 
 
 async def test_a_failed_publication_keeps_the_report_and_logs_it(
