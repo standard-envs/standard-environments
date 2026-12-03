@@ -884,6 +884,8 @@ test("every built page renders one identical footer of plain links", () => {
   }
   assert.equal(hrefs.includes("/blog/"), Boolean(readBuilt(site.out, "blog/index.html")), "the footer's Blog link does not match whether the blog was built");
   for (const anchor of anchors) assert.ok(!anchor.classList.contains("button"), `${anchor.textContent} is styled as a button`);
+  // Review finding shown invalid: an exact href set would fail each time a page adds its row to SiteFooter.astro's registry,
+  // which that registry invites, and STA-347 asks only that the Harbor link stay out.
   const harbor = anchors.filter(/** Keeps a footer link that points to or names Harbor. */ (anchor) => /harbor/i.test(`${anchor.getAttribute("href")} ${anchor.textContent}`));
   assert.deepEqual(harbor.map(/** Reads the link's label. */ (anchor) => anchor.textContent), [], "the footer links to Harbor");
 });

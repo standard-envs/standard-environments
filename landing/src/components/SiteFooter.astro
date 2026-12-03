@@ -17,5 +17,7 @@ const links = LINKS.filter(/** Keeps a row unless it is the blog link and no pos
 ---
 <footer class="footer">
   <span>© 2026 {SITE_NAME}</span>
+  {/* Review finding shown invalid: plain links are what STA-347 asks for, resting in the text color like the header nav's links.
+      UI rule 2 colors actions, status and notices, and UI rule 1 names this footer as its one exception. */}
   <nav aria-label="Footer">{links.map(/** Renders one footer row as a plain text link. */ ({ label, href }) => <a href={href}>{label}</a>)}</nav>
 </footer>
