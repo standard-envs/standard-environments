@@ -31062,6 +31062,371 @@
         "title": "TaxonomyTermRead",
         "type": "object"
       },
+      "TraceFolderDetailRead": {
+        "description": "A folder and its uploaded group summaries.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "folder_id": {
+            "format": "uuid",
+            "title": "Folder Id",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/TraceGroupRead"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_id": {
+            "title": "Owner Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "folder_id",
+          "owner_id",
+          "name",
+          "created_at",
+          "groups"
+        ],
+        "title": "TraceFolderDetailRead",
+        "type": "object"
+      },
+      "TraceFolderNameWrite": {
+        "additionalProperties": false,
+        "description": "A folder name supplied for creation or rename.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "TraceFolderNameWrite",
+        "type": "object"
+      },
+      "TraceFolderRead": {
+        "description": "The public fields of an uploaded trace folder.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "folder_id": {
+            "format": "uuid",
+            "title": "Folder Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_id": {
+            "title": "Owner Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "folder_id",
+          "owner_id",
+          "name",
+          "created_at"
+        ],
+        "title": "TraceFolderRead",
+        "type": "object"
+      },
+      "TraceFolderShareWrite": {
+        "additionalProperties": false,
+        "description": "The account receiving folder read access.",
+        "properties": {
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "TraceFolderShareWrite",
+        "type": "object"
+      },
+      "TraceGroupDetailRead": {
+        "description": "A group and its parent-linked lane tree.",
+        "properties": {
+          "byte_count": {
+            "title": "Byte Count",
+            "type": "integer"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          },
+          "folder_id": {
+            "format": "uuid",
+            "title": "Folder Id",
+            "type": "string"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "lane_count": {
+            "title": "Lane Count",
+            "type": "integer"
+          },
+          "lanes": {
+            "items": {
+              "$ref": "#/components/schemas/TraceLaneRead"
+            },
+            "title": "Lanes",
+            "type": "array"
+          },
+          "source": {
+            "$ref": "#/components/schemas/TraceSource"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TraceGroupStatus"
+          },
+          "uploaded_at": {
+            "format": "date-time",
+            "title": "Uploaded At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id",
+          "folder_id",
+          "label",
+          "source",
+          "status",
+          "failure",
+          "uploaded_at",
+          "byte_count",
+          "lane_count",
+          "lanes"
+        ],
+        "title": "TraceGroupDetailRead",
+        "type": "object"
+      },
+      "TraceGroupRead": {
+        "description": "The public fields of an uploaded trace group.",
+        "properties": {
+          "byte_count": {
+            "title": "Byte Count",
+            "type": "integer"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          },
+          "folder_id": {
+            "format": "uuid",
+            "title": "Folder Id",
+            "type": "string"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "lane_count": {
+            "title": "Lane Count",
+            "type": "integer"
+          },
+          "source": {
+            "$ref": "#/components/schemas/TraceSource"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TraceGroupStatus"
+          },
+          "uploaded_at": {
+            "format": "date-time",
+            "title": "Uploaded At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id",
+          "folder_id",
+          "label",
+          "source",
+          "status",
+          "failure",
+          "uploaded_at",
+          "byte_count",
+          "lane_count"
+        ],
+        "title": "TraceGroupRead",
+        "type": "object"
+      },
+      "TraceGroupStatus": {
+        "description": "The conversion state of one uploaded trace group.",
+        "enum": [
+          "uploaded",
+          "converting",
+          "ready",
+          "failed"
+        ],
+        "title": "TraceGroupStatus",
+        "type": "string"
+      },
+      "TraceLaneDisplayRead": {
+        "description": "The scrubbed ATIF playback document and its fragments.",
+        "properties": {
+          "chunks": {
+            "items": {
+              "$ref": "#/components/schemas/TracePlaybackChunkRead"
+            },
+            "title": "Chunks",
+            "type": "array"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "title": "Metadata",
+            "type": "object"
+          },
+          "total_bytes": {
+            "title": "Total Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "metadata",
+          "chunks",
+          "total_bytes"
+        ],
+        "title": "TraceLaneDisplayRead",
+        "type": "object"
+      },
+      "TraceLaneRead": {
+        "description": "One public lane in a nested trace tree.",
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/TraceLaneRead"
+            },
+            "title": "Children",
+            "type": "array"
+          },
+          "depth": {
+            "title": "Depth",
+            "type": "integer"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "event_count": {
+            "title": "Event Count",
+            "type": "integer"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "harness": {
+            "title": "Harness",
+            "type": "string"
+          },
+          "lane_id": {
+            "format": "uuid",
+            "title": "Lane Id",
+            "type": "string"
+          },
+          "parent_lane_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Lane Id"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          }
+        },
+        "required": [
+          "lane_id",
+          "group_id",
+          "parent_lane_id",
+          "agent_id",
+          "harness",
+          "event_count",
+          "started_at",
+          "ended_at",
+          "depth"
+        ],
+        "title": "TraceLaneRead",
+        "type": "object"
+      },
       "TraceMeasurementRead": {
         "description": "A trace measurement with its source and observed versus eligible coverage.",
         "properties": {
@@ -31190,6 +31555,40 @@
         "title": "TraceMetricsRead",
         "type": "object"
       },
+      "TracePlaybackChunkRead": {
+        "description": "One scrubbed fragment of a trace step.",
+        "properties": {
+          "chunk_index": {
+            "title": "Chunk Index",
+            "type": "integer"
+          },
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "part_count": {
+            "title": "Part Count",
+            "type": "integer"
+          },
+          "part_index": {
+            "title": "Part Index",
+            "type": "integer"
+          },
+          "step_index": {
+            "title": "Step Index",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "chunk_index",
+          "step_index",
+          "part_index",
+          "part_count",
+          "content"
+        ],
+        "title": "TracePlaybackChunkRead",
+        "type": "object"
+      },
       "TraceProjectionRead": {
         "description": "Compact trace fields shared by cold reads and cached snapshot entries.",
         "properties": {
@@ -31302,6 +31701,19 @@
         ],
         "title": "TraceProjectionRead",
         "type": "object"
+      },
+      "TraceSource": {
+        "description": "The native harness represented by a trace group.",
+        "enum": [
+          "claude-code",
+          "codex",
+          "antigravity",
+          "cursor",
+          "harbor",
+          "mixed"
+        ],
+        "title": "TraceSource",
+        "type": "string"
       },
       "TraceStepMetricsRead": {
         "description": "Observed turn and tool-call counts for a retained task step.",
@@ -59019,6 +59431,419 @@
         "summary": "Read one visible immutable task as an authoring workspace",
         "tags": [
           "authoring"
+        ]
+      }
+    },
+    "/trace-folders": {
+      "get": {
+        "description": "List folders visible to the caller.",
+        "operationId": "listTraceFolders",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TraceFolderRead"
+                  },
+                  "title": "Response Listtracefolders",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Trace Folders",
+        "tags": [
+          "traces"
+        ]
+      },
+      "post": {
+        "description": "Create a private trace folder for the caller.",
+        "operationId": "createTraceFolder",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TraceFolderNameWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraceFolderRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Trace Folder",
+        "tags": [
+          "traces"
+        ]
+      }
+    },
+    "/trace-folders/{folder_id}": {
+      "delete": {
+        "description": "Delete a folder owned by the caller.",
+        "operationId": "deleteTraceFolder",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "folder_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Folder Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Trace Folder",
+        "tags": [
+          "traces"
+        ]
+      },
+      "get": {
+        "description": "Return an authorized folder and its group summaries.",
+        "operationId": "getTraceFolder",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "folder_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Folder Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraceFolderDetailRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Trace Folder",
+        "tags": [
+          "traces"
+        ]
+      },
+      "patch": {
+        "description": "Rename a folder owned by the caller.",
+        "operationId": "renameTraceFolder",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "folder_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Folder Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TraceFolderNameWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraceFolderRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rename Trace Folder",
+        "tags": [
+          "traces"
+        ]
+      }
+    },
+    "/trace-folders/{folder_id}/shares": {
+      "post": {
+        "description": "Grant a reader access to a folder owned by the caller.",
+        "operationId": "shareTraceFolder",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "folder_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Folder Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TraceFolderShareWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Share Trace Folder",
+        "tags": [
+          "traces"
+        ]
+      }
+    },
+    "/trace-folders/{folder_id}/shares/{user_id}": {
+      "delete": {
+        "description": "Withdraw a reader's access to a folder owned by the caller.",
+        "operationId": "unshareTraceFolder",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "folder_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Folder Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unshare Trace Folder",
+        "tags": [
+          "traces"
+        ]
+      }
+    },
+    "/trace-groups/{group_id}": {
+      "delete": {
+        "description": "Delete a trace group owned by the caller.",
+        "operationId": "deleteTraceGroup",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Trace Group",
+        "tags": [
+          "traces"
+        ]
+      },
+      "get": {
+        "description": "Return an authorized group and its nested lane tree.",
+        "operationId": "getTraceGroup",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraceGroupDetailRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Trace Group",
+        "tags": [
+          "traces"
+        ]
+      }
+    },
+    "/trace-lanes/{lane_id}/display": {
+      "get": {
+        "description": "Return the authorized lane's scrubbed ATIF playback.",
+        "operationId": "getTraceLaneDisplay",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lane_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Lane Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraceLaneDisplayRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Trace Lane Display",
+        "tags": [
+          "traces"
         ]
       }
     },

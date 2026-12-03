@@ -1,0 +1,63 @@
+- note: "okf/architectures/trace-data.md"
+  by: "codex/agent4"
+  at: "2026-12-03T23:49:51.626446Z"
+  kind: reread
+  status: pass
+  method: "Read the trace model, read and write routes, playback and root persistence against the note. Checked compiled SQL and the mocked affected tests."
+  details: "Document folder grants, group and lane reads, ATIF playback, and reclaiming trace roots with the stopped-writers sweep."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-03T23:49:51.626446Z"
+  kind: reread
+  status: pass
+  method: "Read the trace model, read and write routes, playback and root persistence against the note. Checked compiled SQL and the mocked affected tests."
+  details: "Document folder grants, group and lane reads, ATIF playback, and reclaiming trace roots with the stopped-writers sweep."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-12-03T23:49:53.241496Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the linked notes for trace-folder, trace-group and trace-lane routes, upload traces, CAS sweep and deleted-analysis ledger terms. This attestation covers those searches and the API router registration diff. The remainder of each note was outside the reread."
+  details: "The source edit registers the trace router and the run submission note documents reclaiming trace CAS roots through the existing sweep."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/agent4"
+  at: "2026-12-03T23:49:53.241496Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the linked notes for trace-folder, trace-group and trace-lane routes, upload traces, CAS sweep and deleted-analysis ledger terms. This attestation covers those searches and the API router registration diff. The remainder of each note was outside the reread."
+  details: "The source edit registers the trace router and the run submission note documents reclaiming trace CAS roots through the existing sweep."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/agent4"
+  at: "2026-12-03T23:49:53.241496Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the linked notes for trace-folder, trace-group and trace-lane routes, upload traces, CAS sweep and deleted-analysis ledger terms. This attestation covers those searches and the API router registration diff. The remainder of each note was outside the reread."
+  details: "The source edit registers the trace router and the run submission note documents reclaiming trace CAS roots through the existing sweep."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/agent4"
+  at: "2026-12-03T23:49:53.241496Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the linked notes for trace-folder, trace-group and trace-lane routes, upload traces, CAS sweep and deleted-analysis ledger terms. This attestation covers those searches and the API router registration diff. The remainder of each note was outside the reread."
+  details: "The source edit registers the trace router and the run submission note documents reclaiming trace CAS roots through the existing sweep."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/agent4"
+  at: "2026-12-03T23:49:53.241496Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the linked notes for trace-folder, trace-group and trace-lane routes, upload traces, CAS sweep and deleted-analysis ledger terms. This attestation covers those searches and the API router registration diff. The remainder of each note was outside the reread."
+  details: "The source edit registers the trace router and the run submission note documents reclaiming trace CAS roots through the existing sweep."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent4"
+  at: "2026-12-03T23:49:53.241496Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the linked notes for trace-folder, trace-group and trace-lane routes, upload traces, CAS sweep and deleted-analysis ledger terms. This attestation covers those searches and the API router registration diff. The remainder of each note was outside the reread."
+  details: "The source edit registers the trace router and the run submission note documents reclaiming trace CAS roots through the existing sweep."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent4"
+  at: "2026-12-03T23:49:53.241496Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the linked notes for trace-folder, trace-group and trace-lane routes, upload traces, CAS sweep and deleted-analysis ledger terms. This attestation covers those searches and the API router registration diff. The remainder of each note was outside the reread."
+  details: "The source edit registers the trace router and the run submission note documents reclaiming trace CAS roots through the existing sweep."

@@ -89,6 +89,7 @@ from ge_api.routers import (
     task_deletion,
     task_qa,
     tasks,
+    traces,
     trials,
     uploads,
     workos_webhook,
@@ -774,6 +775,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(harbor_checks.router)
     app.include_router(diagnostics.router)
     app.include_router(trials.router)
+    app.include_router(traces.router)
     app.include_router(observability.router)
     app.include_router(jobs.router)
     app.include_router(judges.router)

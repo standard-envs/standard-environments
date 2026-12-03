@@ -1,0 +1,303 @@
+"""Private uploaded trace folders, inherited read grants and retained CAS roots."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import TraceFolder, TraceFolderShare, TraceGroup, TraceLane
+from ge_api.services.deleted_analysis_trees import remember_deleted_cas_roots
+from ge_api.services.trial_display import MAX_PLAYBACK_BYTES, playback_chunks
+from ge_core.layer_manifest import LayerEntry
+from ge_core.ports.identity import Principal
+from ge_core.ports.storage import ObjectStorage
+from ge_core.scrubber import scrub
+from ge_core.storage_stream import CorruptObject, TooLarge, read_entry
+
+
+class TraceNotFound(Exception):
+    """A trace resource is absent or the caller may not access it."""
+
+
+class TraceConflict(Exception):
+    """A trace mutation conflicts with the stored records."""
+
+
+class TraceDisplayTooLarge(Exception):
+    """The ATIF exceeds the existing trial playback limits."""
+
+
+def _require_reader(principal: Principal) -> None:
+    """Refuse operators before querying any private trace records."""
+    if principal.is_admin:
+        raise TraceNotFound
+
+
+def _read_access(principal: Principal) -> sa.ColumnElement[bool]:
+    """Inherit folder access through ownership or one explicit recipient grant."""
+    return sa.or_(
+        TraceFolder.owner_id == principal.user_id,
+        sa.select(TraceFolderShare.folder_id)
+        .where(
+            TraceFolderShare.folder_id == TraceFolder.folder_id,
+            TraceFolderShare.user_id == principal.user_id,
+        )
+        .exists(),
+    )
+
+
+async def list_trace_folders(
+    session: AsyncSession, principal: Principal
+) -> list[TraceFolder]:
+    """List the caller's own and explicitly shared folders, once per folder."""
+    _require_reader(principal)
+    return list(
+        await session.scalars(
+            sa.select(TraceFolder)
+            .where(_read_access(principal))
+            .order_by(TraceFolder.created_at.desc(), TraceFolder.folder_id)
+        )
+    )
+
+
+async def read_trace_folder(
+    session: AsyncSession, principal: Principal, folder_id: UUID
+) -> tuple[TraceFolder, list[TraceGroup]]:
+    """Authorize the folder before reading its uploaded groups."""
+    _require_reader(principal)
+    folder = await session.scalar(
+        sa.select(TraceFolder).where(
+            TraceFolder.folder_id == folder_id, _read_access(principal)
+        )
+    )
+    if folder is None:
+        raise TraceNotFound
+    groups = list(
+        await session.scalars(
+            sa.select(TraceGroup)
+            .where(TraceGroup.folder_id == folder_id)
+            .order_by(TraceGroup.uploaded_at.desc(), TraceGroup.group_id)
+        )
+    )
+    return folder, groups
+
+
+async def read_trace_group(
+    session: AsyncSession, principal: Principal, group_id: UUID
+) -> tuple[TraceGroup, list[TraceLane]]:
+    """Authorize through the parent folder before reading the group's lanes."""
+    _require_reader(principal)
+    group = await session.scalar(
+        sa.select(TraceGroup)
+        .join(TraceFolder, TraceFolder.folder_id == TraceGroup.folder_id)
+        .where(TraceGroup.group_id == group_id, _read_access(principal))
+    )
+    if group is None:
+        raise TraceNotFound
+    lanes = list(
+        await session.scalars(
+            sa.select(TraceLane)
+            .where(TraceLane.group_id == group_id)
+            .order_by(TraceLane.depth, TraceLane.lane_id)
+        )
+    )
+    return group, lanes
+
+
+async def read_trace_lane_display(
+    session: AsyncSession,
+    principal: Principal,
+    storage: ObjectStorage,
+    lane_id: UUID,
+) -> tuple[dict[str, Any], list[dict[str, Any]], int]:
+    """Authorize the lane before a bounded, verified read of its masked ATIF."""
+    _require_reader(principal)
+    lane = await session.scalar(
+        sa.select(TraceLane)
+        .join(TraceGroup, TraceGroup.group_id == TraceLane.group_id)
+        .join(TraceFolder, TraceFolder.folder_id == TraceGroup.folder_id)
+        .where(TraceLane.lane_id == lane_id, _read_access(principal))
+    )
+    if lane is None or lane.atif_digest is None:
+        raise TraceNotFound
+    try:
+        size = await storage.stat(lane.atif_digest)
+        data = await read_entry(
+            storage,
+            LayerEntry(path="trajectory.json", digest=lane.atif_digest, size=size),
+            cap=MAX_PLAYBACK_BYTES,
+        )
+        document = json.loads(data)
+        if not isinstance(document, dict):
+            raise TraceNotFound
+        return playback_chunks(document, scrub)
+    except TooLarge as exc:
+        raise TraceDisplayTooLarge from exc
+    except (FileNotFoundError, CorruptObject, ValueError) as exc:
+        raise TraceNotFound from exc
+
+
+async def _owned_folder(
+    session: AsyncSession, principal: Principal, folder_id: UUID
+) -> TraceFolder:
+    """Lock the owning folder before changing any of its grants or descendants."""
+    _require_reader(principal)
+    folder = await session.scalar(
+        sa.select(TraceFolder)
+        .where(
+            TraceFolder.folder_id == folder_id,
+            TraceFolder.owner_id == principal.user_id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if folder is None:
+        raise TraceNotFound
+    return folder
+
+
+async def create_trace_folder(
+    session: AsyncSession, principal: Principal, name: str
+) -> TraceFolder:
+    """Create a private folder owned by the authenticated non-operator account."""
+    _require_reader(principal)
+    folder = TraceFolder(owner_id=principal.user_id, name=name)
+    session.add(folder)
+    await _flush_folder_name(session)
+    return folder
+
+
+async def rename_trace_folder(
+    session: AsyncSession, principal: Principal, folder_id: UUID, name: str
+) -> TraceFolder:
+    """Rename a folder after locking and verifying its exact owner."""
+    folder = await _owned_folder(session, principal, folder_id)
+    folder.name = name
+    await _flush_folder_name(session)
+    return folder
+
+
+async def _flush_folder_name(session: AsyncSession) -> None:
+    """Translate only the database's owner/name collision into a named conflict."""
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        if "uq_trace_folders_owner_id_name" in str(exc):
+            raise TraceConflict(
+                "you already have a trace folder with that name"
+            ) from exc
+        raise
+
+
+async def _remember_group_roots(
+    session: AsyncSession, groups: list[TraceGroup]
+) -> None:
+    """Lock lanes after their groups and retain every root the cascade removes."""
+    if not groups:
+        return
+    lanes = list(
+        await session.scalars(
+            sa.select(TraceLane)
+            .where(TraceLane.group_id.in_([group.group_id for group in groups]))
+            .order_by(TraceLane.lane_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+    roots = {
+        group.upload_manifest_digest for group in groups if group.upload_manifest_digest
+    }
+    roots.update(
+        digest
+        for lane in lanes
+        for digest in (lane.native_digest, lane.atif_digest)
+        if digest
+    )
+    await remember_deleted_cas_roots(session, roots)
+
+
+async def delete_trace_folder(
+    session: AsyncSession, principal: Principal, folder_id: UUID
+) -> None:
+    """Retain roots and cascade a locked owner's folder in the caller's transaction."""
+    await _owned_folder(session, principal, folder_id)
+    groups = list(
+        await session.scalars(
+            sa.select(TraceGroup)
+            .where(TraceGroup.folder_id == folder_id)
+            .order_by(TraceGroup.group_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+    await _remember_group_roots(session, groups)
+    await session.execute(
+        sa.delete(TraceFolder).where(TraceFolder.folder_id == folder_id)
+    )
+    await session.flush()
+
+
+async def delete_trace_group(
+    session: AsyncSession, principal: Principal, group_id: UUID
+) -> None:
+    """Lock folder, group and lanes before retaining roots and cascading a group."""
+    _require_reader(principal)
+    folder_id = await session.scalar(
+        sa.select(TraceGroup.folder_id)
+        .join(TraceFolder, TraceFolder.folder_id == TraceGroup.folder_id)
+        .where(
+            TraceGroup.group_id == group_id,
+            TraceFolder.owner_id == principal.user_id,
+        )
+    )
+    if folder_id is None:
+        raise TraceNotFound
+    await _owned_folder(session, principal, folder_id)
+    group = await session.scalar(
+        sa.select(TraceGroup)
+        .where(TraceGroup.group_id == group_id, TraceGroup.folder_id == folder_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if group is None:
+        raise TraceNotFound
+    await _remember_group_roots(session, [group])
+    await session.execute(sa.delete(TraceGroup).where(TraceGroup.group_id == group_id))
+    await session.flush()
+
+
+async def share_trace_folder(
+    session: AsyncSession, principal: Principal, folder_id: UUID, user_id: str
+) -> None:
+    """Idempotently grant read access while holding the owning folder lock."""
+    await _owned_folder(session, principal, folder_id)
+    try:
+        await session.execute(
+            pg_insert(TraceFolderShare)
+            .values(folder_id=folder_id, user_id=user_id)
+            .on_conflict_do_nothing(
+                index_elements=[TraceFolderShare.folder_id, TraceFolderShare.user_id]
+            )
+        )
+        await session.flush()
+    except IntegrityError as exc:
+        raise TraceConflict from exc
+
+
+async def unshare_trace_folder(
+    session: AsyncSession, principal: Principal, folder_id: UUID, user_id: str
+) -> None:
+    """Withdraw a read grant while holding the owning folder lock."""
+    await _owned_folder(session, principal, folder_id)
+    await session.execute(
+        sa.delete(TraceFolderShare).where(
+            TraceFolderShare.folder_id == folder_id, TraceFolderShare.user_id == user_id
+        )
+    )
+    await session.flush()
