@@ -27,7 +27,7 @@ function replica(): {db: Database; delegate: QueryDelegate} {
   db.exec('CREATE TABLE "campaignTasks" ("campaignId" TEXT, "taskId" TEXT, "ordinal" REAL, "taskName" TEXT, "state" TEXT, "contributorRef" TEXT, "contributorLabel" TEXT, "jobId" TEXT, "trialId" TEXT, "reward" REAL, "returnCount" REAL, "lastFailure" TEXT, "finishedAt" REAL, "updatedAt" REAL, PRIMARY KEY ("campaignId", "taskId"))');
   db.exec('CREATE TABLE "campaignComparisons" ("campaignId" TEXT PRIMARY KEY, "payload" JSON)');
   db.exec('CREATE TABLE "campaignKeys" ("campaignId" TEXT, "key" TEXT, PRIMARY KEY ("campaignId", "key"))');
-  db.exec('CREATE TABLE "datasets" ("datasetId" TEXT PRIMARY KEY, "name" TEXT, "org" TEXT)');
+  db.exec('CREATE TABLE "datasets" ("datasetId" TEXT PRIMARY KEY, "name" TEXT, "org" TEXT, "taskCount" INTEGER, "description" TEXT)');
   db.exec('CREATE TABLE "customBenchmarks" ("benchmarkId" TEXT PRIMARY KEY, "ownerId" TEXT, "name" TEXT, "description" TEXT, "visibility" TEXT, "publishedAt" REAL, "domainKeys" TEXT, "capabilityKeys" TEXT, "environmentKeys" TEXT, "taxonomyVersion" TEXT, "tags" TEXT, "approvedTaskCount" INTEGER, "hasPrompts" INTEGER, "deletionStartedAt" REAL, "archivedAt" REAL, "updatedAt" REAL, "createdAt" REAL)');
   db.exec('CREATE TABLE "campaignViewers" ("campaignId" TEXT, "userId" TEXT, "contributorRef" TEXT, "groupIds" TEXT, "isStarter" INTEGER, PRIMARY KEY ("campaignId", "userId"))');
   for (const id of EVERY) {
