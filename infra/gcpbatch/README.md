@@ -71,7 +71,15 @@ Deploy's apply of this root resolves the family: the next merge's, or, after a b
 with no merge, the one a dispatched `gh workflow run migrate-database.yml` starts.
 `terraform output -json dataset_boot_images`
 feeds `GE_GCPBATCH__DATASET_BOOT_IMAGES`. The runner still pulls by digest; with the layers
-resident that is a manifest check. Rebake after every `scripts/push_task_image.py`.
+resident that is a manifest check. Run an explicit bake with updated digest refs after every
+`scripts/push_task_image.py`. Because baked disks freeze `cloud-batch-agent` (observed
+2026-12-03 in STA-81, ~97 days after baking, when 2026-08-28 images carrying
+`cloud-batch-agent_20260708.00_p00` were rejected with `FailedPrecondition: outdated Batch
+agent version used`), each baked image stores its resolved source image, flags, and
+digest-pinned refs in its GCE `--description` JSON. Pass
+`IMAGES="--family ge-batch-<dataset> --rebake"` to refresh only the base image and Batch
+agent using those recorded digests (fails closed without a valid recorded recipe; families
+baked before STA-348 need one explicit bake first).
 
 ### Sysbox boot image
 

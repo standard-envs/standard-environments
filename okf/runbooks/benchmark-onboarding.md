@@ -92,6 +92,14 @@ make bake-batch-boot-image GE_BATCH_PROJECT=<project> GE_BATCH_ZONE=us-east1-b \
 
 Verify that the new image family `ge-batch-<dataset>` exists in GCP Compute Engine.
 
+Every baked image snapshots `batch-debian-12-official` at bake time, which freezes `cloud-batch-agent` on that disk. Google Batch retires old agent versions over time (observed 2026-12-03 during STA-81 smoke runs, ~97 days after baking: the 2026-08-28 `apex-agents`, `agencybench`, and `ace-food` images built on `batch-debian-12-20260730-00-p01` / `cloud-batch-agent_20260708.00_p00` were rejected before runnable 0 with `FailedPrecondition: outdated Batch agent version used`, stalling jobs in `SCHEDULED`). `scripts/bake_batch_boot_image.py` records its resolved source image, flags (`--disk-gb`, `--sysbox`, `--kernel-6-12`), registry host, and digest-pinned refs in the GCE image's `--description` JSON (families baked before STA-348 need one explicit bake first). To refresh only the base image and Batch agent using the recorded digests (new task image pushes still require explicit refs), run manually (fails closed if no valid recipe is recorded):
+
+```bash
+make bake-batch-boot-image GE_BATCH_PROJECT=<project> GE_BATCH_ZONE=us-east1-b \
+  GE_BATCH_RUNNER_SA=ge-batch-runner@<project>.iam.gserviceaccount.com \
+  IMAGES="--family ge-batch-<dataset> --rebake"
+```
+
 A dataset whose tasks run Docker inside the task on the Sysbox runtime (`runtime: sysbox-runc` under `[metadata.ge] privileged_environment = true`, `okf/schemas/task-toml.md`) needs `--sysbox` in `IMAGES` too, ahead of the refs; the script then installs `fuse3` and Sysbox CE 0.7.1 before the images pull. Without it the environment fails to start on that family.
 
 ## Step 5: Update Terraform Infrastructure Configuration

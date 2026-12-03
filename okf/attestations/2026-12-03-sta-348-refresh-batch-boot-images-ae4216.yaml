@@ -1,0 +1,21 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "gemini/sta-348-refresh-batch-boot-images"
+  at: "2026-12-03T19:16:49.593063Z"
+  kind: reread
+  status: pass
+  method: "Read the Resident Boot Disk Image Baking section of okf/architectures/two-vm-gcp-batch.md and Step 4 of okf/runbooks/benchmark-onboarding.md against scripts/bake_batch_boot_image.py and packages/ge-core/tests/test_bake_batch_boot_image_script.py (35 mocked tests passed). Other sections were not reread."
+  details: "Documented --description recipe stamping (omitted with warning over 2048 chars), strict host/ref validation, manual fail-closed --rebake, and the observed 2026-12-03 cloud-batch-agent expiry."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "gemini/sta-348-refresh-batch-boot-images"
+  at: "2026-12-03T19:16:49.593063Z"
+  kind: reread
+  status: pass
+  method: "Read the Resident Boot Disk Image Baking section of okf/architectures/two-vm-gcp-batch.md and Step 4 of okf/runbooks/benchmark-onboarding.md against scripts/bake_batch_boot_image.py and packages/ge-core/tests/test_bake_batch_boot_image_script.py (35 mocked tests passed). Other sections were not reread."
+  details: "Documented --description recipe stamping (omitted with warning over 2048 chars), strict host/ref validation, manual fail-closed --rebake, and the observed 2026-12-03 cloud-batch-agent expiry."
+- note: "okf/architectures/live-events.md"
+  by: "gemini/sta-348-refresh-batch-boot-images"
+  at: "2026-12-03T19:16:50.840335Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/live-events.md for bake_batch_boot_image.py (line 1459); the 20 s VM status wait loop is unchanged by this diff. Other sections were not read."
+  details: "scripts/bake_batch_boot_image.py wait loop unchanged; only recipe description stamping, input validation, and --rebake were added."
