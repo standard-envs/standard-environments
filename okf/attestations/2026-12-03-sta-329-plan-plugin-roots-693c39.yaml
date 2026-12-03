@@ -1,0 +1,13 @@
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/sta-329-plan-plugin-roots"
+  at: "2026-12-03T09:37:11.193255Z"
+  kind: reread
+  status: pass
+  method: "Read the two changed sentences (the plugins partition in the CI planner selection paragraph and the eight-partition count) against scripts/ci_test_plan.py PLUGIN_ROOTS and FULL_MATRIX, scripts/surface_map.py test_roots, and test_a_plugin_test_selects_its_own_plugin_suite_without_going_full and test_python_shards_cover_every_configured_suite_exactly_once, both red before the fix; the rest of the note was not re-read."
+  details: "STA-329: plugin suites are the planner's eighth partition, derived from surface_map.test_roots, so a plugin test no longer selects everything."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-329-plan-plugin-roots"
+  at: "2026-12-03T09:37:13.018353Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because cli/tests/test_ci_gate.py changed. Searched the runbook for ci_test_plan, partition, plugin, dispatch, test_ci_gate, FULL_MATRIX and unmapped: its plugin and shard passages describe the local pre-push selection, which this PR does not change; the note was not otherwise re-read."
