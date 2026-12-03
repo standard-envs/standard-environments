@@ -179,6 +179,42 @@ function buildLaunchStudioMatcher(
   return { usesLaunchStudioModel, unresolvedAliasesForEndpoint, unresolvedAliasesByPrefix };
 }
 
+interface LaunchReadOutcome {
+  readonly endpointId: string;
+  readonly entries: readonly SupersededStudioRefresh[];
+  readonly current: ModelEndpoint | null;
+  readonly error: unknown;
+}
+
+/** Return once a read confirms the alias and every selected model has settled, or when all reads have. */
+function settleLaunchReads(
+  reads: readonly { direct: boolean; promise: Promise<LaunchReadOutcome> }[],
+  confirms: (outcome: LaunchReadOutcome) => boolean,
+): Promise<LaunchReadOutcome[]> {
+  const settled: LaunchReadOutcome[] = [];
+  return new Promise(/** Watch each read and release when the alias is confirmed or every read has settled. */ (resolve, reject) => {
+    let remaining = reads.length;
+    let pendingDirect = reads.filter(/** Count selected-model reads that must finish. */ (read) => read.direct).length;
+    let confirmed = false;
+    if (remaining === 0) {
+      resolve(settled);
+      return;
+    }
+    for (const read of reads) {
+      read.promise.then(
+        /** Keep the outcome, and release once the alias is confirmed or every read has settled. */ (outcome) => {
+          settled.push(outcome);
+          remaining -= 1;
+          if (read.direct) pendingDirect -= 1;
+          if (confirms(outcome)) confirmed = true;
+          if ((confirmed && pendingDirect === 0) || remaining === 0) resolve(settled);
+        },
+        reject,
+      );
+    }
+  });
+}
+
 /** Save mounted Studio forms, await matching refreshes, and concurrently re-verify unverified models. */
 export async function verifyLaunchStudioRefreshes(options: {
   readonly groups: readonly (readonly RunTargetSelection[])[];
@@ -304,21 +340,25 @@ export async function verifyLaunchStudioRefreshes(options: {
   const revokedUnresolvedPrefixes = new Set<string>();
   const prefixOnlyReadErrors = new Map<string, unknown>();
   if (pendingByEndpoint.size > 0) {
-    // Review finding shown invalid: a prefix-only sibling still waits with the others, and a
-    // deadline would be a new cap with no measured stall. A selected model's read failure
-    // rejects here without waiting for that sibling.
-    const outcomes = await Promise.all(
-      [...pendingByEndpoint.entries()].map(
-        /** Read each endpoint, and keep a prefix-only failure apart from a selected model's failure. */
-        async ([endpointId, entries]) => {
-          try {
-            return { endpointId, entries, current: await fetchEndpoint(endpointId), error: null as unknown };
-          } catch (error) {
+    // Review finding shown invalid: a prefix-only failure still waits for the other reads, because
+    // the first failure must not refuse a launch a later sibling confirms. A deadline would be a
+    // new cap with no measured stall. A selected model's failure rejects immediately, and a
+    // confirmed alias releases the launch while a prefix sibling is still pending.
+    const outcomes = await settleLaunchReads(
+      [...pendingByEndpoint.entries()].map(/** Read one endpoint, and let a selected model's failure reject at once. */ ([endpointId, entries]) => ({
+        direct: entries.length > 0,
+        promise: fetchEndpoint(endpointId).then(
+          /** Keep a server that answered. */ (current) => ({ endpointId, entries, current, error: null as unknown }),
+          /** Store a prefix-only failure, and rethrow a selected model's failure. */ (error: unknown) => {
             if (entries.length > 0) throw error;
             return { endpointId, entries, current: null, error };
-          }
-        },
-      ),
+          },
+        ),
+      })),
+      /** True when this read lists an alias the launch still has not seen. */ (outcome) => {
+        const aliases = unresolvedAliasesByPrefix.get(endpointPrefix(outcome.endpointId));
+        return Boolean(outcome.current && aliases && outcome.current.models.some(/** Match the missing alias on this server. */ (model) => aliases.has(model.gatewayAlias)));
+      },
     );
     const fetchedEndpoints = [];
     for (const outcome of outcomes) {

@@ -986,4 +986,59 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
     expect(fetches).toBeGreaterThan(before);
     h.cleanup();
   });
+
+  it("launches once one server confirms the alias while a prefix sibling is still pending", /** A confirmed alias must not wait on a prefix-only read that has not settled. */ async () => {
+    const siblingId = "1a2b3c4d-0000-4000-8000-000000000002";
+    const missing = "sh-1a2b3c4d-nemotron-q8";
+    const h = setupStudioHarness({ detailMode: "immediate", pick: "judge", taskCount: 1 });
+    const page = api.endpointFromWire(api.endpointWireSchema.parse({
+      ...h.oldDisplay, endpoint_id: ENDPOINT_ID, created_at: CREATED_AT,
+      last_seen_at: null, revoked_at: null, status: "connected",
+    }));
+    const confirmed = api.endpointFromWire(api.endpointWireSchema.parse({
+      ...h.oldDisplay, models: [{
+        ...h.oldModel, model_id: "nemotron", display_name: "Nemotron",
+        gateway_alias: missing, harbor_model_name: `openai/${missing}`, judge_certified: true,
+      }],
+      endpoint_id: ENDPOINT_ID, created_at: CREATED_AT, last_seen_at: null,
+      revoked_at: null, status: "connected",
+    }));
+    const sibling = api.endpointFromWire(api.endpointWireSchema.parse({
+      ...h.oldDisplay, endpoint_id: siblingId, created_at: CREATED_AT,
+      last_seen_at: null, revoked_at: null, status: "connected",
+    }));
+    const unverified = new Map<string, { endpointId: string; modelId: string; previousAliases: Set<string> }>();
+    recordUnverifiedStudioModel(unverified, ENDPOINT_ID, page.models[0]!);
+    let releaseSibling: (endpoint: ReturnType<typeof api.endpointFromWire>) => void = /** Hold the sibling until the assertion has run. */ () => undefined;
+    const siblingGate = new Promise<ReturnType<typeof api.endpointFromWire>>(/** Capture the sibling release so the test can finish it. */ (resolve) => {
+      releaseSibling = resolve;
+    });
+    const checked = verifyLaunchStudioRefreshes({
+      groups: [[{ harness: "grok-build" }]],
+      judgeBackend: "self-hosted",
+      judgeModel: missing,
+      endpoints: [page, sibling],
+      freshRestEndpoints: /** No REST snapshot is active for this check. */ () => undefined,
+      saveModelSettings: /** This check reads the server and does not save settings. */ async () => undefined,
+      pendingStudioRefreshes: new Set(),
+      unverifiedStudioModels: unverified,
+      unresolvedPrefixEndpoints: new Map(),
+      save: createStudioSave(),
+      stale: /** The launch under check is still current. */ () => false,
+      fetchEndpoint: /** Confirm the selected server and leave the prefix sibling pending. */ async (endpointId: string) => {
+        if (endpointId === siblingId) return siblingGate;
+        return confirmed;
+      },
+      applyEndpointDetail: /** Keep the fetched server so the confirmed alias can finish the check. */ (current, launchSave) => {
+        launchSave?.endpoints.set(current.id, current);
+      },
+    });
+    const outcome = await Promise.race([
+      checked.then(/** Record a launch that finished. */ (verified) => verified, /** Record a launch that refused. */ (error: unknown) => error),
+      siblingGate.then(/** The sibling settled before the confirmed alias released the launch. */ () => "sibling" as const),
+    ]);
+    expect(outcome).toBe(true);
+    releaseSibling(sibling);
+    h.cleanup();
+  });
 });
