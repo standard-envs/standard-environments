@@ -3867,8 +3867,14 @@ async def test_sandbox_env_sets_shared_corepack_home(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The sandbox inherits no env, so `plugin_exec` sets `COREPACK_HOME` explicitly."""
-    from ge_core.plugin_exec import SANDBOX_COREPACK_HOME
+    from ge_core.plugin_exec import SANDBOX_COREPACK_HOME, SANDBOX_PATH, sandbox_env
 
     monkeypatch.delenv("COREPACK_HOME", raising=False)
+    row = pinned_cli("codex")
+    assert row is not None
+    direct = sandbox_env(row, tmp_path / "direct")
+    assert direct["PATH"] == SANDBOX_PATH
+    assert direct["COREPACK_HOME"] == SANDBOX_COREPACK_HOME
+
     _, seen, _ = await _run(tmp_path, CredentialKind.SIGNIN)
     assert seen["corepack_home"] == SANDBOX_COREPACK_HOME

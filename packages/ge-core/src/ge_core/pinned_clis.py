@@ -46,6 +46,7 @@ INHERITED_ENV = (
     "https_proxy",
     "http_proxy",
     "no_proxy",
+    # Unset on hosts/control-plane; forwards plugin-run's shared read-only cache.
     "COREPACK_HOME",
 )
 _DIGEST_LENGTHS = {"sha256": 64, "sha512": 128}
