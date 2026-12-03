@@ -895,3 +895,33 @@ did not move, and RewardKit is unchanged.
 - `test_the_pin_still_copies_a_folder_whole_when_the_pack_fails_otherwise` in the same file
   holds the fallback for those other causes. It passes on both pins, and it fails if Harbor
   records such a folder as `failed` instead of copying it whole.
+
+## 2026-12-03 pin move for pinned CPUs
+
+The pin moved from `fc9e9889` to `be2359de` (`harbor-patches#116`, `STA-353`). Upstream's base
+did not move, and RewardKit is unchanged.
+`packages/ge-core/pyproject.toml` (both `harbor[dspy]` and `harbor-rewardkit`),
+`packages/ge-criteria/pyproject.toml`, and `uv.lock` all name `be2359de`.
+
+- **#116 (`EnvironmentConfig.pin_cpus`, `DockerEnvironment._cpus_pinned`).** A task's `cpus`
+  was a Compose `cpus:` quota alone. A quota leaves CPU affinity alone, so `nproc` and Node's
+  `availableParallelism` inside `main` counted every host CPU. The alert-triage gate sized its
+  vitest pool from that count inside a 4-CPU, 8 GB container. One case timed out 17 tests, and
+  the other was killed by the memory cgroup with 33 vitest threads alive.
+  With `[environment] pin_cpus = true`, Docker and Podman take an exclusive `flock` on
+  `~/.cache/harbor/cpuset.lock` after the image build. They read every running container's
+  cpuset in one `inspect` and write `cpuset` beside `cpus` in the resources override. The cores
+  are the ones the fewest containers hold, lowest first, and the lock is held until `up` has
+  created the container. The field is unset by default, and a task that leaves it unset dumps
+  and runs as before. A fractional count and a Windows host are refused before the build, and a
+  count above the host's CPUs is refused under the lock. With no CPU limit, Harbor warns and does
+  not pin. `/proc/cpuinfo` and `/proc/meminfo` still show the host, which would take LXCFS.
+- The count is `_resource_limit_value("cpu")`. That reads `_resource_value`, which GE's
+  `GuardedDockerEnvironment` lowers to the VM's `GE_BATCH_CONTAINER_CPUS`, so the cores pinned
+  are the quota's. `PinnedDockerEnvironment` and `SourceDockerEnvironment` reach the pin through
+  their `start`'s `super()` chain.
+- `test_the_pin_pins_main_to_the_cpus_ge_gives_it` in `packages/ge-core/tests/test_harbor_pin.py`
+  (all three GE Docker environments, with the task's 4 CPUs and with a VM holding 2) fails on
+  `fc9e9889` and passes on `be2359de`.
+- The alert-triage eval turns the field on, and its generator sizes `main` to the plugin lane's
+  machine type ([alert-triage.md](alert-triage.md)).

@@ -118,8 +118,8 @@ def test_each_task_carries_the_oracle_with_its_case_and_the_reviewers_model(
 def test_main_takes_the_lane_vm_whole_and_pinned_to_its_cores(fresh_tasks: dict[str, Path], slug: str) -> None:
     """`main` gets the plugin lane's e2-standard-4: its 4 vCPUs as whole cores, and its 16 GiB less the host's
     2 GiB, so `nproc` and the memory cgroup agree with the VM the trial runs on."""
-    environment = tomllib.loads((fresh_tasks[slug] / "task.toml").read_text())["environment"]
-    assert (environment["cpus"], environment["memory_mb"], environment["pin_cpus"]) == (4, 14336, True)
+    config = TaskConfig.model_validate(tomllib.loads((fresh_tasks[slug] / "task.toml").read_text())).environment
+    assert (config.cpus, config.memory_mb, config.pin_cpus) == (4, 14336, True)
 
 
 def test_a_larger_lane_vm_sizes_main_to_it(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -958,3 +958,52 @@ def test_pinned_harbor_muse_code_accepts_a_task_s_mcp_servers() -> None:
     from harbor.agents.installed.muse_code import MuseCode
 
     assert MuseCode.capabilities.mcp_servers is True
+
+
+@pytest.mark.parametrize(
+    "environment",
+    [
+        "guarded_environment.GuardedDockerEnvironment",
+        "pinned_environment.PinnedDockerEnvironment",
+        "source_environment.SourceDockerEnvironment",
+    ],
+)
+@pytest.mark.parametrize(
+    ("vm_cpus", "pinned"), [(None, 4), ("2", 2)], ids=["task", "vm"]
+)
+def test_the_pin_pins_main_to_the_cpus_ge_gives_it(
+    environment: str,
+    vm_cpus: str | None,
+    pinned: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A task's `pin_cpus` reaches every GE Docker environment and pins main to the
+    cores GE's quota gives it: the task's `cpus`, or the VM's count when lower."""
+    import importlib
+
+    from harbor.models.task.config import EnvironmentConfig
+    from harbor.models.trial.paths import TrialPaths
+
+    from ge_core.harbor.guarded_environment import CONTAINER_CPUS_ENV
+
+    module, name = environment.split(".")
+    environment_class = getattr(
+        importlib.import_module(f"ge_core.harbor.{module}"), name
+    )
+    if vm_cpus is None:
+        monkeypatch.delenv(CONTAINER_CPUS_ENV, raising=False)
+    else:
+        monkeypatch.setenv(CONTAINER_CPUS_ENV, vm_cpus)
+    paths = TrialPaths(tmp_path / "trial")
+    paths.mkdir()
+    config = {"docker_image": "ubuntu:24.04", "cpus": 4, "pin_cpus": True}
+    started = environment_class(
+        environment_dir=tmp_path,
+        environment_name="pin",
+        session_id="pin",
+        trial_paths=paths,
+        task_env_config=EnvironmentConfig.model_validate(config),
+    )
+
+    assert started._cpus_to_pin() == pinned
