@@ -118,6 +118,7 @@ from ge_core.gcp_batch.shape import (
     LaunchNeed,
     at_once_of,
     declared_task,
+    grader_boot_disk_gb,
     parse_host_kernel_min,
     parse_kernel_version,
     run_seconds,
@@ -137,6 +138,11 @@ from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
 from ge_core.harbor.guarded_environment import CONTAINER_CPUS_ENV, CONTAINER_MEMORY_ENV
 from ge_core.harbor.image_sources import EXECUTED_COMPOSE_FILE
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
+from ge_core.layer_manifest import (
+    decode_layer_manifest,
+    read_layer_manifest,
+    tree_resources,
+)
 from ge_core.metering.shapes import machine_shape
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import (
@@ -2973,6 +2979,9 @@ class GcpBatchRunner:
             ),
             placement_started_at=self._clock(),
         )
+        typed = typed.model_copy(
+            update={"grader_boot_disk_gb": await self._grader_disk(typed)}
+        )
         await self._write_handle(typed)
         return self._run_handle(typed, RunStatus.RUNNING)
 
@@ -3026,6 +3035,7 @@ class GcpBatchRunner:
             update={
                 "phase": BatchPhase.GRADER,
                 "grader": grader,
+                "grader_boot_disk_gb": await self._grader_disk(typed),
                 "advance_pending": None,
                 "placement_started_at": self._clock(),
             }
@@ -3085,7 +3095,7 @@ class GcpBatchRunner:
     async def handle_boot_disk(self, job_id: UUID) -> int | None:
         """The boot disk *job_id*'s handle launches with; None before it has one."""
         typed = await self.read_typed_handle(job_id)
-        return None if typed is None else self._boot_disk_of(typed)
+        return None if typed is None else self._boot_disk_of(typed, BatchPhase.AGENT)
 
     async def handle_launch_type(self, job_id: UUID) -> tuple[str, bool] | None:
         """The type *job_id*'s handle launches its agent on, and whether its task sized
@@ -3410,8 +3420,35 @@ class GcpBatchRunner:
     def _boot_image_of(self, typed: GcpBatchHandle) -> str:
         return typed.boot_image or self._settings.boot_image
 
-    def _boot_disk_of(self, typed: GcpBatchHandle) -> int:
+    def _boot_disk_of(
+        self, typed: GcpBatchHandle, phase: BatchPhase | None = None
+    ) -> int:
+        """The disk *phase* (default: the live one) launches on: a grader's own when its
+        agent tree set one, else the job's."""
+        if (phase or typed.phase) is BatchPhase.GRADER and typed.grader_boot_disk_gb:
+            return typed.grader_boot_disk_gb
         return typed.boot_disk_gb or self._settings.boot_disk_gb
+
+    async def _grader_disk(self, typed: GcpBatchHandle) -> int | None:
+        """The grader's disk from the size of the agent tree it stores; None keeps the
+        job's disk, as does a tree whose manifest cannot be read."""
+        digest = typed.agent.output_digest
+        if digest is None:
+            return None
+        try:
+            store = self._tree_store(await self._c(), typed)
+            raw = await read_layer_manifest(store, digest)
+            tree_bytes = tree_resources(decode_layer_manifest(raw))["logical_bytes"]
+        except Exception:  # noqa: BLE001 -- the grader's own read reports a bad tree
+            logger.warning(
+                "agent tree of %s unreadable; grader keeps the job's disk", typed.job_id
+            )
+            return None
+        return grader_boot_disk_gb(
+            self._boot_disk_of(typed, BatchPhase.AGENT),
+            tree_bytes,
+            cap=self._settings.boot_disk_gb_max,
+        )
 
     def _provisioning_of(self, typed: GcpBatchHandle) -> str:
         return typed.provisioning_model or self._settings.provisioning_model

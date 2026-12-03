@@ -29,6 +29,9 @@ BOOT_DISK_IMAGE_FACTOR = 2
 #: filled 50-56 GB at 2x (diffusiondpo, shell_010, mlflow; 2026-10-29/30).
 BOOT_DISK_BUILT_VERIFIER_FACTOR = 4
 BOOT_DISK_OS_GIB = 20
+#: A grader stores the agent tree, then Harbor's regrade copies its /app again; a full
+#: 50 GB disk lost trial 3a9217b9's /app on 2026-12-01.
+BOOT_DISK_GRADER_TREE_FACTOR = 2
 
 #: MiB per vCPU of a predefined (family, class); sizing and metering both read it.
 MEMORY_MIB_PER_VCPU: dict[tuple[str, str], int] = {
@@ -413,6 +416,13 @@ def boot_disk_gb(
             f"({image_bytes / GIB:.1f} GiB of images) but the estate cap is {cap} GB"
         )
     return max(default, wanted)
+
+
+def grader_boot_disk_gb(agent_disk: int, tree_bytes: int, *, cap: int) -> int | None:
+    """The agent's disk plus twice its tree, at most *cap*; None when the tree adds no
+    whole GB, so the grader keeps the agent's disk."""
+    extra = BOOT_DISK_GRADER_TREE_FACTOR * tree_bytes // GIB
+    return min(agent_disk + extra, cap) if extra else None
 
 
 def legacy_mb(env: Mapping[str, Any], key: str) -> int:

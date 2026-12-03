@@ -65,6 +65,7 @@ from ge_core.gcp_batch.manifest import (
     CasLocation,
     PhaseManifest,
     SecretPayload,
+    done_object,
     manifest_object,
     usage_object,
 )
@@ -73,6 +74,7 @@ from ge_core.gcp_batch.placement import (
     GLOBAL_CPUS_METRIC,
 )
 from ge_core.gcp_batch.registry import ImageMetadata
+from ge_core.gcp_batch.shape import GIB
 from ge_core.gcp_batch.testing import (
     CODE_WHEEL_NAME,
     DIGEST,
@@ -94,6 +96,7 @@ from ge_core.gcp_batch.testing import (
 from ge_core.gcp_batch.usage import PhaseUsage
 from ge_core.harbor.batch_evidence import inspect_batch_runs
 from ge_core.harbor.evidence import FilesystemEvidence
+from ge_core.layer_manifest import REGULAR_MODE, LayerEntry, encode_layer_manifest
 from ge_core.models.market import CredentialSource
 from ge_core.ports.runner import (
     LaunchRecord,
@@ -1291,6 +1294,103 @@ async def test_an_agent_phase_without_that_count_hands_off_to_a_grader(
     assert not typed.settled_at_agent
     assert typed.phase is BatchPhase.GRADER and typed.grader is not None
     assert len(h.batch.requests) == 2
+
+
+async def _stored_tree(h: Harness, size: int) -> str:
+    """A tree in the shared CAS whose one file the manifest records at *size* bytes."""
+    entry = LayerEntry(
+        path="app/frames.bin", digest="sha256:" + "f" * 64, size=size, mode=REGULAR_MODE
+    )
+    return (await h.tree_cas.put_bytes(encode_layer_manifest([entry]))).digest
+
+
+@pytest.mark.parametrize(
+    ("tree_bytes", "grader_disk"),
+    [(400 * 1024**2, 50), (120 * GIB, 290), (400 * GIB, 500)],
+    ids=["small-tree", "large-tree", "clamped-at-the-estate-cap"],
+)
+async def test_a_grader_disk_holds_the_agent_tree_twice(
+    tmp_path: Path, tree_bytes: int, grader_disk: int
+) -> None:
+    """The grader stores the agent tree and Harbor's regrade copies it again, so its
+    disk is the agent's plus twice the tree, up to `boot_disk_gb_max`."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    done = await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    tree = await _stored_tree(h, tree_bytes)
+    await h.named.write(
+        done_object(spec.job_id, BatchPhase.AGENT),
+        done.model_copy(update={"output_digest": tree}).model_dump_json().encode(),
+    )
+
+    await h.runner.status(handle)
+
+    agent, grader = h.batch.requests
+    assert (agent.boot_disk_gb, grader.boot_disk_gb) == (50, grader_disk)
+
+
+async def test_a_regrade_only_grader_disk_holds_its_source_tree_twice(
+    tmp_path: Path,
+) -> None:
+    """A regrade-only job starts at its grader, which stores the source job's tree, so
+    its disk adds twice that tree as an advanced grader's does."""
+    h = Harness(tmp_path)
+    tree = await _stored_tree(h, 120 * GIB)
+    spec = h.spec()
+    spec = spec.model_copy(
+        update={
+            "harbor_job_config": {
+                "tasks": spec.harbor_job_config["tasks"],
+                "verifier": {"env": {"REWARDKIT_JUDGE": "codex"}},
+                "source_jobs": [
+                    {
+                        "action": "regrade",
+                        "type": "cas",
+                        "path": f"{TASK_PATH_SCHEME}{tree}:{uuid4()}",
+                    }
+                ],
+            }
+        }
+    )
+
+    await h.launch(spec)
+
+    assert [r.boot_disk_gb for r in h.batch.requests] == [290]
+
+
+async def test_a_handle_without_a_grader_disk_grades_on_the_agent_disk(
+    tmp_path: Path,
+) -> None:
+    """A handle saved before `grader_boot_disk_gb` existed still loads, and its grader
+    launches on the job's disk, as every grader did before."""
+    h = Harness(tmp_path)
+    handle = await h.launch(h.spec(disk_gb=80))
+    saved = json.loads(handle.external_ref or "{}")
+    saved.pop("grader_boot_disk_gb", None)
+
+    older = GcpBatchHandle.model_validate(saved).model_copy(
+        update={"phase": BatchPhase.GRADER}
+    )
+
+    assert h.runner._boot_disk_of(older, BatchPhase.GRADER) == 80
+
+
+@pytest.mark.parametrize(
+    "digest", [None, "sha256:" + "0" * 64], ids=["none", "missing"]
+)
+async def test_an_agent_tree_with_no_readable_manifest_keeps_the_job_disk(
+    tmp_path: Path, digest: str | None
+) -> None:
+    """With no agent tree, or one whose manifest is not in the CAS, the grader is sized
+    as before rather than failing its advance."""
+    h = Harness(tmp_path)
+    handle = await h.launch(h.spec())
+    typed = GcpBatchHandle.model_validate_json(handle.external_ref or "{}")
+    typed.agent.output_digest = digest
+
+    assert await h.runner._grader_disk(typed) is None
 
 
 async def test_a_handle_already_settled_at_agent_never_advances_to_grader(
