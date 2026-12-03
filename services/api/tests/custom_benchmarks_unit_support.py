@@ -1,5 +1,5 @@
 """Fakes for unit tests of the custom benchmark services: a session that answers each
-read from a queue and keeps each write, and the rows those services read."""
+read from a queue and keeps each write, the rows those services read, and the notice."""
 
 from __future__ import annotations
 
@@ -9,9 +9,13 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from hashlib import sha256
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import pytest
+
 from ge_api.db.tables import CustomBenchmark, Task
+from ge_api.services import live_changes
 from ge_core.models.common import DIGEST_PATTERN
 from ge_core.ports.identity import Principal, Role
 from ge_core.task_taxonomy import BENCHMARK_TAXONOMY_REGISTRY, TaxonomyAxis
@@ -23,6 +27,16 @@ DOMAINS = [
 ]
 CAPABILITY = BENCHMARK_TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.CAPABILITY)[0].key
 PUBLISHED_AT = datetime(2026, 10, 1, tzinfo=UTC)
+EARLIER = datetime(2026, 11, 1, tzinfo=UTC)
+LATER = datetime(2026, 12, 1, tzinfo=UTC)
+
+
+@pytest.fixture
+def notices(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    """The live notice a member write sends readers of the comparison definition."""
+    notice = AsyncMock()
+    monkeypatch.setattr(live_changes, "notify_comparison_definition", notice)
+    return notice
 
 
 class Scalars(list[Any]):
