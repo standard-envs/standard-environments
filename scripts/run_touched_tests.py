@@ -1638,6 +1638,14 @@ def _touched_surfaces(
             if "/tests/" in path and in_registered_test_root(path):
                 # A doc under a test root is test data: its readers, else its root.
                 python_roots.extend(fixture_readers(path))
+            elif (
+                "/tests/" in path
+                and path.startswith(PYTHON_TEST_ROOTS)
+                and not admitted(path)
+                and not deleted_unread(path)
+            ):
+                # The Markdown branch runs before the fixture branch: fail closed too.
+                unknown.append(path)
             elif path.startswith("packages/plugins/") and python_surface(path) is None:
                 # A file beside the plugins is in no plugin; the CLI's tooling reads it.
                 python_roots.append("cli/tests")

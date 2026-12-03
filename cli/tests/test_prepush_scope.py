@@ -2219,10 +2219,11 @@ def test_a_fixture_in_a_folder_ci_does_not_run_selects_the_tests_that_name_it() 
 def test_an_unowned_fixture_in_an_unregistered_folder_fails_closed() -> None:
     """A fixture under a folder named `tests` that no registered root holds has no
     suite, so the gate refuses it instead of passing with nothing selected."""
-    parts = ("services", "api", "src", "tests", "fixture.json")
-    _, _, unknown = gate.touched_surfaces(["/".join(parts)])
+    for name in ("fixture.json", "fixture.md"):
+        parts = ("services", "api", "src", "tests", name)
+        _, _, unknown = gate.touched_surfaces(["/".join(parts)])
 
-    assert unknown == ["/".join(parts)]
+        assert unknown == ["/".join(parts)]
 
 
 def test_a_plugin_manifest_selects_its_own_suite() -> None:
@@ -2333,8 +2334,9 @@ def test_a_plugin_suite_with_no_runnable_tests_selects_nothing(
     suite = tmp_path / "packages" / "plugins" / "helpers" / "tests"
     suite.mkdir(parents=True)
     (suite / "conftest.py").write_text("")
+    roots, _, _ = gate.touched_surfaces(["packages/plugins/helpers/plugin.toml"])
 
-    assert gate.plugin_asset_suite("packages/plugins/helpers/plugin.toml") is None
+    assert "packages/plugins/helpers/tests" not in roots
 
 
 def test_an_unnamed_plugin_asset_runs_its_suite_and_stays_mapped() -> None:
