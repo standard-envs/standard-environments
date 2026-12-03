@@ -61,7 +61,7 @@ def _decision(revision=1, outcome="favorite"):
 def _job_row(status):
     """Build an inventory row with its group, task and job set and the rest empty."""
     fields: dict[str, Any] = dict(
-        group=RunGroup(group_id=GROUP_ID, target_count=2),
+        group=RunGroup(group_id=GROUP_ID, target_count=2, retry_max_retries=0),
         task=RunGroupTask(group_id=GROUP_ID, task_id=TASK_ID),
         slot=None,
         current_execution=None,
@@ -135,6 +135,8 @@ async def test_round_less_launch_without_a_contract_reads_as_unsupported(
     [
         ([RunStatus.SUCCEEDED, RunStatus.SUCCEEDED], "awaiting_preparation"),
         ([RunStatus.SUCCEEDED, RunStatus.RUNNING], "collecting_runs"),
+        ([RunStatus.FAILED, RunStatus.FAILED], "awaiting_preparation"),
+        ([RunStatus.CANCELLED, RunStatus.CANCELLED], "awaiting_preparation"),
     ],
 )
 async def test_round_less_launch_still_collecting_names_its_waiting_state(

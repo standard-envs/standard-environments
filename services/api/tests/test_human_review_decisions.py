@@ -416,18 +416,24 @@ async def test_replaying_the_same_request_reads_the_round_it_saved_on(
     """A retry of the same request writes nothing and reads the round it saved on."""
     read_rounds = []
 
+    read_model = object()
+
     async def read(_session, _principal, _group, _task, collection_id=None):
-        """Record the round the replay read, and return nothing."""
+        """Record the round the replay read, and return the read model."""
         read_rounds.append(collection_id)
+        return read_model
 
     monkeypatch.setattr(decisions, "read_human_review", read)
     # The first save stored this digest; its omitted shown_task_ids must stay out.
     stored = decisions._digest(_body().model_dump(mode="json", exclude_none=True))
     replayed = SimpleNamespace(request_digest=stored, collection_id=OLDER_COLLECTION_ID)
     session = _session(executes=[[replayed]])
-    await decisions.save_human_review(session, REVIEWER, GROUP_ID, TASK_ID, _body())
+    result = await decisions.save_human_review(
+        session, REVIEWER, GROUP_ID, TASK_ID, _body()
+    )
     assert session.added == []
     assert read_rounds == [OLDER_COLLECTION_ID]
+    assert result is read_model
 
 
 async def test_replaying_a_key_with_a_changed_body_is_refused(world):
