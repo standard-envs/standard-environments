@@ -1169,6 +1169,8 @@ async def test_a_batch_is_written_a_table_at_a_time_and_committed(
     monkeypatch, path, kind, text
 ):
     """Steps or text go in one insert and the file's row in another; none when empty."""
+    # Built twice on purpose: the sent rows are checked against an untouched copy, so a
+    # write_batch that edits its rows in place fails; one shared build would pass it.
     *leading, (_, file) = _rows_of(monkeypatch, path, kind, text)
     batch = _rows_of(monkeypatch, path, kind, text)
     trial_id, session = uuid4(), _writes()
