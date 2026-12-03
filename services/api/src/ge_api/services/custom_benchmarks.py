@@ -22,10 +22,8 @@ from ge_api.db.tables import (
     CustomBenchmarkTask,
     PublicBenchmark,
     RepoBenchmark,
-    ScoreRefreshQueue,
     Task,
 )
-from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.db.tables.identity import User
 from ge_api.services.analyze_rebuild import LISTING, request_rebuilds
 from ge_api.services.benchmark_access import (
@@ -707,7 +705,7 @@ async def _follow_dropped(
     extra: Collection[UUID] = (),
 ) -> None:
     """Follow the carries a dropped member's publication kept counting, as a task change
-    does; no score row is queued, because the projection reads no member list."""
+    does; the rows the member and publish triggers queued project first."""
     # Local: the campaign and projection modules import this one.
     from ge_api.services.campaign_cells import follow_queued_jobs
     from ge_api.services.comparison_verdicts import follow_comparisons
@@ -756,19 +754,6 @@ async def append_forks(
         await _mark_member_boards(session, benchmark)
 
 
-async def _widens_readers(session: AsyncSession, benchmark: CustomBenchmark) -> bool:
-    """Whether accounts beyond the owner read this benchmark's members: it is published
-    or has a share, so their boards may count a version only this membership opens."""
-    # Review finding shown invalid (2026-11-26): #2831 adds a trigger on
-    # custom_benchmarks.visibility that queues a publish's members' families, not this
-    # code; an unpublish needs none because viewer_may_read_stored_page sends a viewer
-    # who lost access live; only an add needs a row here.
-    shared = sa.exists().where(
-        CustomBenchmarkShare.benchmark_id == benchmark.benchmark_id
-    )
-    return is_published(benchmark) or bool(await session.scalar(sa.select(shared)))
-
-
 async def _append_members(
     session: AsyncSession, benchmark: CustomBenchmark, tasks: Sequence[Task]
 ) -> None:
@@ -801,13 +786,8 @@ async def _append_members(
         )
         for offset, fork in enumerate(tasks)
     )
-    # A reader's board may count a regrade on these versions now; an add removes
-    # nothing a board stores, so the rows wait for the drain as an insert's do.
-    if tasks and await _widens_readers(session, benchmark):
-        session.add_all(
-            ScoreRefreshQueue(task_org=org, task_name=name, queued_by_insert=True)
-            for org, name in sorted({(task.org, task.name) for task in tasks})
-        )
+    # A member of a published or shared benchmark queues its family by trigger
+    # (20261202_benchmark_access_marks_boards), as its drop and repoint do.
     benchmark.updated_at = datetime.now(UTC)
     await session.flush()
     if tasks:
@@ -926,9 +906,8 @@ async def repoint_members(
 ) -> None:
     """Move editable live benchmarks and open tiles, then mark their boards.
     Archived, deleting and non-admin published benchmarks stay on the old version."""
-    # Review finding shown invalid (2026-11-26): no add row here; both callers pass a
-    # version minted or ingested in this request, whose insert row is queued and which
-    # has no trials yet.
+    # The member trigger queues a move on a published or shared benchmark, since the old
+    # version leaves what its readers see.
     # Local: the campaign and projection modules import this one.
     from ge_api.services.campaign_cells import (
         PINNED_STATUSES,
@@ -959,9 +938,7 @@ async def repoint_members(
     if not moved_benchmarks:
         return
     moved = [benchmark.benchmark_id for benchmark in moved_benchmarks]
-    # Queued scores project first (`lock_order.STAGES`): their families, turns and
-    # owners lock with the moved owners, so nothing below asks an earlier stage.
-    projected, changed = await project_before_locks(session, moved, defer=True)
+    # Rows first: the member trigger queues the move, which projects with the rest.
     await session.execute(
         sa.update(CustomBenchmarkTask)
         .where(
@@ -975,6 +952,9 @@ async def repoint_members(
         .where(CustomBenchmark.benchmark_id.in_(moved))
         .values(updated_at=datetime.now(UTC))
     )
+    # Queued scores project first (`lock_order.STAGES`): their families, turns and
+    # owners lock with the moved owners, so nothing below asks an earlier stage.
+    projected, changed = await project_before_locks(session, moved, defer=True)
     await _mark_member_boards_batch(session, moved, [old.task_id, new.task_id])
     pinned = sa.select(Campaign.campaign_id).where(
         Campaign.custom_benchmark_id.in_(moved), Campaign.status.in_(PINNED_STATUSES)

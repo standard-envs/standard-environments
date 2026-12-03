@@ -182,6 +182,11 @@ class ScoreRefreshQueue(Base):
     queued_by_insert: Mapped[bool] = mapped_column(
         sa.Boolean, server_default=sa.text("false")
     )
+    #: Whether a reader-access change queued it, which waits for the drain even alone,
+    #: since its request may hold the board-key lock (STA-316).
+    drain_only: Mapped[bool] = mapped_column(
+        sa.Boolean, server_default=sa.text("false")
+    )
     queued_at: Mapped[datetime] = created_at()
     failed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(sa.Text)

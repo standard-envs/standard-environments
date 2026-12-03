@@ -1,0 +1,139 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-316-score-refresh-outside-runs"
+  at: "2026-12-03T03:19:16.652330Z"
+  kind: reread
+  status: pass
+  method: "Read the edited bullets (member edits, benchmark share, member trigger, admin roles, publish flip, dataset groups, public pool, totals) against 20261202_benchmark_access_marks_boards.py, queue_score_refresh (20261126 publish/share revisions), custom_benchmarks._rewrite_members/repoint_members, task_access.public_benchmark/public_member/visible_to, benchmark_evaluation_access and leaderboard_totals.backfill_task_totals; checked by a real local Postgres upgrade/downgrade firing each event. The rest of the note was not re-read."
+  details: "STA-316 (2026-12-02): the share bullet says a revoke now queues its members' families; new bullets for member add/drop/repoint on a published or shared benchmark and for admin role changes; the publish bullet covers unpublish, archive and deletion start; the member-edit paragraph names the trigger; the totals repair delete moved to STA-155 (#3304)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-316-score-refresh-outside-runs"
+  at: "2026-12-03T03:19:18.377325Z"
+  kind: reread
+  status: pass
+  method: "Read the share and member-queue sentences of line 318 against the 20261202 migration's MEMBERS and SHARE_FAMILIES triggers and custom_benchmarks._append_members after the edit (no queue code left). The rest of the note was not re-read."
+  details: "STA-316 (2026-12-02): the share passage says a revoke queues the members' families and that member adds, drops and repoints on a published or shared benchmark queue by trigger (20261202_benchmark_access_marks_boards) instead of _append_members."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-316-score-refresh-outside-runs"
+  at: "2026-12-03T03:19:20.880222Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed. Searched campaigns.md for public_member, score_refresh, queue_score_refresh, queued_by_insert, benchmark share and admin; only line 62's published-benchmark conversion and line 60's closing rule mention the touched access rules, and neither makes a score-queue claim. The rest of the note was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-316-score-refresh-outside-runs"
+  at: "2026-12-03T03:47:10.653681Z"
+  kind: reread
+  status: pass
+  method: "Read the edited member-edit, benchmark-share, member-trigger, admin-role, publish and insert-row passages against 20261202_benchmark_access_marks_boards.py (DRAIN_ONLY_QUEUE, TRIGGERS, DELETED), score_projection.project_pending and QUEUE_COLUMNS, custom_benchmarks.repoint_members and task_access.shared_task; checked by a real ge_test Postgres run of each event (upgrade, downgrade, re-upgrade) and of repoint, revoke, set-role and hard delete with and without a drain starter. The rest of the note was not re-read."
+  details: "STA-316 review fixes: access-trigger rows (grant included) are drain_only and wait for the drain even for one family when a starter exists; a BEFORE DELETE row trigger queues a shared or public benchmark's members before a hard delete's cascade; repoint_members updates members before project_before_locks; set-role without a starter still projects inline."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-316-score-refresh-outside-runs"
+  at: "2026-12-03T03:47:12.392852Z"
+  kind: reread
+  status: pass
+  method: "Read the edited 'Three cases still project in the commit' sentence against score_projection.project_pending (later = _is_bulk or all drain_only) and score_drain.can_drain; checked by the real-DB path run (revoke and set-role deferred with a starter, inline without). The rest of the note was not re-read."
+  details: "STA-316: the in-commit cases name the drain_only exception for one family and ge users set-role as a no-starter process."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/dave-sta-316-score-refresh-outside-runs"
+  at: "2026-12-03T10:07:52.723618Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'principal grants Dev' step against cli._run_users_set_role (set_score_drain_starter(_leave_queued) around set_role, cleared in finally, then drain_queued after the commit) and user_roles.set_role."
+  details: "set-role now drains the waiting score refreshes after its commit, outside the board-key lock."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave-sta-316-score-refresh-outside-runs"
+  at: "2026-12-03T10:07:54.866752Z"
+  kind: reread
+  status: pass
+  method: "Re-read the removal paragraph and the access-trigger drain-only paragraph against project_pending (own rows, _is_bulk, _removes(session, own)), _project_families (failed rows go with waiting ones) and cli._run_users_set_role."
+  details: "Only a commit's own rows veto the drain as removals; set-role leaves its rows queued through its commit and runs drain_queued after it."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/dave-sta-316-score-refresh-outside-runs"
+  at: "2026-12-03T10:07:56.398719Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli.py changed (users set-role drains its score rows after its commit). Searched each note for set-role, set_role, users set, _run_users, drain_queued, score drain and drain starter; the hits in live-events, run-outcome-classification, security-threat-model and dataset-taxonomy-publication describe the score drain in general or API keys, none the set-role command. The rest of each note was not read."
+  details: "No change to what these notes describe."
+- note: "okf/architectures/live-events.md"
+  by: "claude/dave-sta-316-score-refresh-outside-runs"
+  at: "2026-12-03T10:07:56.398719Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli.py changed (users set-role drains its score rows after its commit). Searched each note for set-role, set_role, users set, _run_users, drain_queued, score drain and drain starter; the hits in live-events, run-outcome-classification, security-threat-model and dataset-taxonomy-publication describe the score drain in general or API keys, none the set-role command. The rest of each note was not read."
+  details: "No change to what these notes describe."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/dave-sta-316-score-refresh-outside-runs"
+  at: "2026-12-03T10:07:56.398719Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli.py changed (users set-role drains its score rows after its commit). Searched each note for set-role, set_role, users set, _run_users, drain_queued, score drain and drain starter; the hits in live-events, run-outcome-classification, security-threat-model and dataset-taxonomy-publication describe the score drain in general or API keys, none the set-role command. The rest of each note was not read."
+  details: "No change to what these notes describe."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/dave-sta-316-score-refresh-outside-runs"
+  at: "2026-12-03T10:07:56.398719Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli.py changed (users set-role drains its score rows after its commit). Searched each note for set-role, set_role, users set, _run_users, drain_queued, score drain and drain starter; the hits in live-events, run-outcome-classification, security-threat-model and dataset-taxonomy-publication describe the score drain in general or API keys, none the set-role command. The rest of each note was not read."
+  details: "No change to what these notes describe."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave-sta-316-score-refresh-outside-runs"
+  at: "2026-12-03T10:07:56.398719Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli.py changed (users set-role drains its score rows after its commit). Searched each note for set-role, set_role, users set, _run_users, drain_queued, score drain and drain starter; the hits in live-events, run-outcome-classification, security-threat-model and dataset-taxonomy-publication describe the score drain in general or API keys, none the set-role command. The rest of each note was not read."
+  details: "No change to what these notes describe."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/dave-sta-316-score-refresh-outside-runs"
+  at: "2026-12-03T10:07:56.398719Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli.py changed (users set-role drains its score rows after its commit). Searched each note for set-role, set_role, users set, _run_users, drain_queued, score drain and drain starter; the hits in live-events, run-outcome-classification, security-threat-model and dataset-taxonomy-publication describe the score drain in general or API keys, none the set-role command. The rest of each note was not read."
+  details: "No change to what these notes describe."
+- note: "okf/architectures/task-metadata-documents.md"
+  by: "claude/dave-sta-316-score-refresh-outside-runs"
+  at: "2026-12-03T10:07:56.398719Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli.py changed (users set-role drains its score rows after its commit). Searched each note for set-role, set_role, users set, _run_users, drain_queued, score drain and drain starter; the hits in live-events, run-outcome-classification, security-threat-model and dataset-taxonomy-publication describe the score drain in general or API keys, none the set-role command. The rest of each note was not read."
+  details: "No change to what these notes describe."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/dave-sta-316-score-refresh-outside-runs"
+  at: "2026-12-03T10:07:56.398719Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli.py changed (users set-role drains its score rows after its commit). Searched each note for set-role, set_role, users set, _run_users, drain_queued, score drain and drain starter; the hits in live-events, run-outcome-classification, security-threat-model and dataset-taxonomy-publication describe the score drain in general or API keys, none the set-role command. The rest of each note was not read."
+  details: "No change to what these notes describe."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "claude/dave-sta-316-score-refresh-outside-runs"
+  at: "2026-12-03T10:07:56.398719Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli.py changed (users set-role drains its score rows after its commit). Searched each note for set-role, set_role, users set, _run_users, drain_queued, score drain and drain starter; the hits in live-events, run-outcome-classification, security-threat-model and dataset-taxonomy-publication describe the score drain in general or API keys, none the set-role command. The rest of each note was not read."
+  details: "No change to what these notes describe."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/dave-sta-316-score-refresh-outside-runs"
+  at: "2026-12-03T10:07:56.398719Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli.py changed (users set-role drains its score rows after its commit). Searched each note for set-role, set_role, users set, _run_users, drain_queued, score drain and drain starter; the hits in live-events, run-outcome-classification, security-threat-model and dataset-taxonomy-publication describe the score drain in general or API keys, none the set-role command. The rest of each note was not read."
+  details: "No change to what these notes describe."
+- note: "okf/runbooks/incident-response.md"
+  by: "claude/dave-sta-316-score-refresh-outside-runs"
+  at: "2026-12-03T10:07:56.398719Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli.py changed (users set-role drains its score rows after its commit). Searched each note for set-role, set_role, users set, _run_users, drain_queued, score drain and drain starter; the hits in live-events, run-outcome-classification, security-threat-model and dataset-taxonomy-publication describe the score drain in general or API keys, none the set-role command. The rest of each note was not read."
+  details: "No change to what these notes describe."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/dave-sta-316-score-refresh-outside-runs"
+  at: "2026-12-03T11:08:39.393516Z"
+  kind: reread
+  status: pass
+  method: "worker-loop.md: re-read the 'Three cases still project in the commit' sentence against score_projection.project_pending and cli._run_users_set_role (set_score_drain_starter(_leave_queued), cleared in finally, drain_queued after commit). analyze-board.md: re-read the access-trigger paragraph's one-time pass sentence against QUEUE_MEMBERS and upgrade() in 20261202_benchmark_access_marks_boards.py, and the member-edit sentence. The rest of each note was not re-read."
+  details: "set-role is no longer a no-starter example: it waits through its commit and drains after; the upgrade queues each family a custom benchmark holds or its groups' slots name once, drain-only."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave-sta-316-score-refresh-outside-runs"
+  at: "2026-12-03T11:08:39.393516Z"
+  kind: reread
+  status: pass
+  method: "worker-loop.md: re-read the 'Three cases still project in the commit' sentence against score_projection.project_pending and cli._run_users_set_role (set_score_drain_starter(_leave_queued), cleared in finally, drain_queued after commit). analyze-board.md: re-read the access-trigger paragraph's one-time pass sentence against QUEUE_MEMBERS and upgrade() in 20261202_benchmark_access_marks_boards.py, and the member-edit sentence. The rest of each note was not re-read."
+  details: "set-role is no longer a no-starter example: it waits through its commit and drains after; the upgrade queues each family a custom benchmark holds or its groups' slots name once, drain-only."

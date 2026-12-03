@@ -254,6 +254,8 @@ from ge_api.services.reasoning_effort_backfill import (
 from ge_api.services.round_registry_ask import set_round_registry_starter
 from ge_api.services.run_group_lanes import EXECUTION_LANES, lane_providers
 from ge_api.services.sandbox import resolve_sandbox
+from ge_api.services.score_drain import set_score_drain_starter
+from ge_api.services.score_projection import drain_queued
 from ge_api.services.se_key_access import grant_se_key
 from ge_api.services.skill_overlays import (
     SkillOverlayNotFound,
@@ -5439,13 +5441,23 @@ async def _run_credentials_list(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _leave_queued() -> None:
+    """A drain start that starts nothing: the command drains its rows after commit."""
+
+
 async def _run_users_set_role(args: argparse.Namespace) -> int:
+    """Change a user's role; its score rows wait for the commit, which releases the
+    board-key lock, and project after it."""
+    set_score_drain_starter(_leave_queued)
     try:
         async with session_scope() as session:
             before = await set_role(session, args.user_id, Role(args.role))
     except RoleChangeRefused as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    finally:
+        set_score_drain_starter(None)
+    await drain_queued(get_sessionmaker())
     print(f"{args.user_id}: {before.value} -> {args.role}")
     return 0
 

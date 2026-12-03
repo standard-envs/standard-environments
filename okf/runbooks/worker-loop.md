@@ -1713,9 +1713,12 @@ now leaves those rows queued and, once committed, starts `ScoreDrainWorkflow`
 arrived during a pass runs one more. Pages read the waiting rows as updating
 (`score_state.family_states`) until they leave, so a retried run group's scores can lag
 its commit by the length of the drain. The result is the one `project_family` writes in a
-commit. Three cases still project in the commit: one family, a change that removes or
-hides data (`_removes`: a family-wide row a task's change or delete queued, or a gone or
-purged job), and a process with no starter, such as a migration or a script. A row an
+commit. Three cases still project in the commit: one family, unless every row the commit
+queued is `drain_only` (a reader-access trigger's, STA-316: share, member, publish, role and
+hard delete; an older row of that family waiting from another commit does not count), a change that removes or hides data (`_removes`: a family-wide row a task's
+change or delete queued, or a gone or purged job), and a process with no starter, such
+as a migration or a script. `ge users set-role` instead sets a starter that starts nothing,
+so its rows wait through the commit, and runs `drain_queued` after it. A row an
 insert queued (`queued_by_insert`, also set by a trigger's optional third argument, as a
 benchmark publish's trigger sets it) removes nothing, so a dataset publish's new task rows,
 one family each, wait for the drain; until 2026-11-06 they projected in the publish's
