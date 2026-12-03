@@ -219,6 +219,14 @@ const TRANSITION_CASES: readonly TransitionCase[] = [
     expectedEntries: [],
   },
   {
+    id: "T9d: Bridging + OBSERVE(live model loses Studio loadOptions) -> Idle",
+    state: BRIDGING_AB_TO_C,
+    run: /** Retire when live model stays present but drops Studio loadOptions. */ (s) => observeStudioAliasHandoff(s, [EP_NON_STUDIO], ["alias-c"], SCOPE),
+    expectedEntries: [],
+    reconcileInput: [EP_A],
+    expectedReconciledAlias: "alias-a",
+  },
+  {
     id: "T10: Bridging + OBSERVE(deselected) -> Idle",
     state: BRIDGING_AB_TO_C,
     run: /** Retire when neither target nor any superseded alias is selected. */ (s) => observeStudioAliasHandoff(s, [EP_A], ["other-model"], SCOPE),

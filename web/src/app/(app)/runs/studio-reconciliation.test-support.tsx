@@ -141,6 +141,33 @@ export interface StudioHarnessOptions {
   readonly taskCount?: number;
 }
 
+/** Convert a judge alias slug into a catalog model option with no effort levels. */
+function toJudgeChoice(slug: string) {
+  return { slug, efforts: [] as string[] };
+}
+
+/** Build one self-hosted MUSE roster row for *alias*. */
+function toRosterModel(alias: string) {
+  return {
+    providerModelId: alias,
+    harborModelName: `openai/${alias}`,
+    displayName: "MUSE",
+    contextLength: 4096,
+    inputModalities: ["text"],
+    outputModalities: ["text"],
+    supportedParameters: [] as string[],
+    price: null,
+    efforts: [] as string[],
+    isFree: true,
+    available: true,
+  };
+}
+
+/** Build a 1-based corpus task fixture for *index*. */
+function numberedTask(_unused: unknown, index: number) {
+  return task(index + 1);
+}
+
 /** Wire mocks, draft state, and deferred controls for one Studio launcher reconciliation test. */
 export function setupStudioHarness(options: StudioHarnessOptions = {}) {
   const {
@@ -197,9 +224,9 @@ export function setupStudioHarness(options: StudioHarnessOptions = {}) {
     credentialKinds: [], credentialRequired: false, judgeRoutePrefix: "openai",
   };
   vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([
-    { ...judgeCatalog, models: initialJudgeAliases.map(/** Build judge model choice. */ (slug) => ({ slug, efforts: [] })) },
+    { ...judgeCatalog, models: initialJudgeAliases.map(toJudgeChoice) },
   ]);
-  const corpusTasks = Array.from({ length: taskCount }, /** Build numbered corpus task. */ (_, index) => task(index + 1));
+  const corpusTasks = Array.from({ length: taskCount }, numberedTask);
   vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: corpusTasks, total: taskCount, limit: 500, offset: 0 });
 
   const initialChoices = includeBothRosterAliases ? [PREVIOUS_ALIAS, currentAlias] : [PREVIOUS_ALIAS];
@@ -207,11 +234,7 @@ export function setupStudioHarness(options: StudioHarnessOptions = {}) {
     ...gatewayOnlyEntry(),
     selfHostedModels: {
       state: "gateway_proven", freshness: "fresh", choices: initialChoices,
-      models: initialChoices.map(/** Build self-hosted roster row. */ (alias) => ({
-        providerModelId: alias, harborModelName: `openai/${alias}`, displayName: "MUSE",
-        contextLength: 4096, inputModalities: ["text"], outputModalities: ["text"],
-        supportedParameters: [], price: null, efforts: [], isFree: true, available: true,
-      })),
+      models: initialChoices.map(toRosterModel),
     },
   } satisfies AgentRosterEntry;
   const roster = stubAgentRoster({ items: [agent] });
@@ -250,9 +273,7 @@ export function setupStudioHarness(options: StudioHarnessOptions = {}) {
           selfHostedModels: {
             ...agent.selfHostedModels,
             choices: [currentAlias],
-            models: agent.selfHostedModels.models.map(/** Update roster alias to the new variant. */ (model) => ({
-              ...model, providerModelId: currentAlias, harborModelName: `openai/${currentAlias}`,
-            })),
+            models: [toRosterModel(currentAlias)],
           },
         }],
       });
@@ -266,7 +287,7 @@ export function setupStudioHarness(options: StudioHarnessOptions = {}) {
       else if (detailMode === "held") aliases = [PREVIOUS_ALIAS, currentAlias];
       else if (detailMode === "rejected") aliases = [PREVIOUS_ALIAS];
       else aliases = [currentAlias];
-      return [{ ...judgeCatalog, models: aliases.map(/** Build refreshed judge choice. */ (slug) => ({ slug, efforts: [] })) }];
+      return [{ ...judgeCatalog, models: aliases.map(toJudgeChoice) }];
     });
     return loadState === "loading" ? { ...terminalStatus, state: "loading" as const } : terminalStatus;
   });
