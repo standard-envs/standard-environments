@@ -165,9 +165,8 @@ class MemoryStore:
         self.destroyed.append(ref)
 
 
-# Review note: live stays 0 so this slice does not pin the refusal. The cap is
-# still in _insert_endpoint; STA-336 removes it because it has no dated
-# incident. rowcount is what ensure_slots reads, and __iter__ is the sweep.
+# Review note: live stays 0 so the undated cap in _insert_endpoint stays unpinned
+# (STA-336). rowcount is what ensure_slots reads, and __iter__ is the sweep.
 def endpoint_session(
     *,
     live: int = 0,
