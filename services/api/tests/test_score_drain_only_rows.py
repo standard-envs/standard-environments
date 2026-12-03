@@ -85,3 +85,48 @@ async def test_an_older_ordinary_row_leaves_a_drain_only_commit_waiting() -> Non
 
     request.assert_called_once()
     drain.assert_not_awaited()
+
+
+async def test_an_older_removal_row_leaves_a_drain_only_commit_waiting() -> None:
+    """A failed task-change row left from earlier does not make a revoke project in its
+    commit; the drain takes it along with the revoke's family."""
+    request, drain = await _project(
+        [
+            Row(1, "org", "task", None, False, False, False),
+            Row(2, "org", "task", None, True, True, True),
+        ],
+        starter=True,
+    )
+
+    request.assert_called_once()
+    drain.assert_not_awaited()
+
+
+async def test_an_older_removal_row_leaves_a_bulk_commit_waiting() -> None:
+    """The same holds for a bulk change: only rows the commit queued can veto the
+    drain."""
+    request, drain = await _project(
+        [
+            Row(1, "org", "a", None, False, False, False),
+            Row(2, "org", "a", None, True, False, True),
+            Row(3, "org", "b", None, True, False, True),
+        ],
+        starter=True,
+    )
+
+    request.assert_called_once()
+    drain.assert_not_awaited()
+
+
+async def test_a_bulk_commit_that_removes_still_projects_in_its_commit() -> None:
+    """A bulk change whose own rows remove data still rebuilds at once."""
+    request, drain = await _project(
+        [
+            Row(1, "org", "a", None, False, False, True),
+            Row(2, "org", "b", None, True, False, True),
+        ],
+        starter=True,
+    )
+
+    request.assert_not_called()
+    drain.assert_awaited_once()

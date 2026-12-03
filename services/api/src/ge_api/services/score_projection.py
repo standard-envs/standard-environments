@@ -1142,10 +1142,11 @@ async def project_pending(session: AsyncSession) -> None:
     queued = [row for row in queued if row.queue_id not in left]
     if not queued:
         return
-    # Only this commit's rows decide: an older ordinary row would project inline while
-    # a revoke or role change holds the board-key lock.
-    later = _is_bulk(queued) or all(row.drain_only for row in queued if row.in_commit)
-    if can_drain() and later and not await _removes(session, queued):
+    # Only this commit's rows decide: an older insert or removal row would project
+    # inline under a revoke's board-key lock; the drain takes it with its family.
+    own = [row for row in queued if row.in_commit]
+    later = _is_bulk(queued) or all(row.drain_only for row in own)
+    if can_drain() and later and not await _removes(session, own):
         request_score_drain(session)
         return
     await drain(session, queued)
