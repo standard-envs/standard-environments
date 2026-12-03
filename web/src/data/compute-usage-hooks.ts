@@ -180,7 +180,7 @@ export function useCloudRunDays(month: string | null) {
 
 /** Hold a drill-down read until the month's stored document arrives (and always once refused), then
  *  refetch it when a document arrives or the markup in effect changes, so it agrees with People. */
-function useFollowsStoredMonth(month: string, queryKey: QueryKey): boolean {
+function useFollowsStoredMonth(month: string, queryKey: QueryKey): { ready: boolean; refused: boolean } {
   const client = useQueryClient();
   const books = useStoredBooks(month);
   const now = useUsageClock(books.source === "zero" ? books.markups : undefined);
@@ -193,19 +193,22 @@ function useFollowsStoredMonth(month: string, queryKey: QueryKey): boolean {
     if (document !== undefined && moved) void client.invalidateQueries({ queryKey, exact: true });
     seen.current = { document, markupId };
   }, [client, document, markupId, queryKey]);
-  if (books.source === "pending" || books.source === "refused") return false;
-  return !(books.source === "zero" && document === undefined);
+  const refused = books.source === "refused";
+  if (refused || books.source === "pending") return { ready: false, refused };
+  return { ready: !(books.source === "zero" && document === undefined), refused };
 }
 
 /** One person's features for a month. */
 export function useUsageFeatures(month: string, userId: string) {
   const queryKey = useMemo(() => [...computeUsageKeys.month(month), "user", userId, "features"], [month, userId]);
-  const ready = useFollowsStoredMonth(month, queryKey);
-  return useQuery({
+  const { ready, refused } = useFollowsStoredMonth(month, queryKey);
+  const read = useQuery({
     queryKey,
     queryFn: ({ signal }) => fetchUsageFeatures(month, userId, signal),
     enabled: ready,
   });
+  // A refusal hides what was read before it, as it hides the month's books.
+  return { ...read, data: refused ? undefined : read.data };
 }
 
 /** One page of a person's attempts. */
@@ -221,13 +224,14 @@ export function useUsageAttempts(query: {
     () => [...computeUsageKeys.month(month), "user", userId, "attempts", { month, userId, feature, sort, page }],
     [month, userId, feature, sort, page],
   );
-  const ready = useFollowsStoredMonth(month, queryKey);
-  return useQuery({
+  const { ready, refused } = useFollowsStoredMonth(month, queryKey);
+  const read = useQuery({
     queryKey,
     queryFn: ({ signal }) => fetchUsageAttempts(query, signal),
     enabled: ready,
     placeholderData: keepPreviousData,
   });
+  return { ...read, data: refused ? undefined : read.data };
 }
 
 /** The mutation key every month's close shares, so its state outlives the page's parts. */
@@ -238,6 +242,8 @@ export function useCloseUsageMonth() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationKey: CLOSE_KEY,
+    // Kept for the page's life, since the stored month may carry the close after the 5-minute default.
+    gcTime: Infinity,
     mutationFn: (month: string) => closeUsageMonth(month),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: computeUsageKeys.all }),
   });

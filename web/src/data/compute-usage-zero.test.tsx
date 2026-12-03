@@ -252,6 +252,21 @@ it("reads no person's features or attempts once refused", async () => {
   expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([0, 0]);
 });
 
+it.each([["the owner refusal", "state", []], ["a revoked month read", "month", { zeroReadRevokedAt: 1 }]] as const)(
+  "drops a person's features and attempts it already read on %s",
+  async (_how, read, refused) => {
+    vi.spyOn(api, "fetchUsageFeatures").mockResolvedValue([{ feature: "harbor_run" }] as never);
+    vi.spyOn(api, "fetchUsageAttempts").mockResolvedValue({ attempts: [], page: 1, pageSize: 50, total: 1 });
+    const query = { month: "2026-11", userId: "alice", feature: null, sort: "started" as const, page: 1 };
+    const hook = renderHook(() => [useUsageFeatures("2026-11", "alice"), useUsageAttempts(query)], { wrapper: wrapper() });
+    await waitFor(() => expect(hook.result.current.every((each) => each.data !== undefined)).toBe(true));
+
+    replica[read] = refused as never;
+    hook.rerender();
+    expect(hook.result.current.map((each) => each.data)).toEqual([undefined, undefined]);
+  },
+);
+
 it.each([["through a connecting read", true], ["directly", false]])("refetches REST-read features and attempts once when the first stored month arrives %s", async (_how, connecting) => {
   replica.state = undefined as never;
   const features = vi.spyOn(api, "fetchUsageFeatures").mockResolvedValue([]);

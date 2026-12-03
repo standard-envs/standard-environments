@@ -485,6 +485,50 @@ describe("ComputeUsage", () => {
     expect(within(confirm).getByRole("button", { name: "Cancel" })).toBeDisabled();
   });
 
+  it("shows a failed close and lets the admin retry or cancel", async () => {
+    /** Whether the next close POST fails. */
+    let fails = true;
+    const fetchMock = serve(
+      base({
+        "POST /months/2026-09/close": () =>
+          fails ? response({ detail: "Server error" }, 500) : response({ ...CLOSE, invoice_month: "2026-09" }, 201),
+      }),
+    );
+    mount();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Close month" }));
+    const confirm = screen.getByRole("group", { name: "Confirm close" });
+    await userEvent.click(within(confirm).getByRole("button", { name: "Close 2026-09 permanently" }));
+    expect(await within(confirm).findByRole("alert")).toHaveTextContent("Server error");
+    expect(within(confirm).getByRole("button", { name: "Cancel" })).toBeEnabled();
+    fails = false;
+    await userEvent.click(within(confirm).getByRole("button", { name: "Close 2026-09 permanently" }));
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(2));
+  });
+
+  it("keeps a succeeded close done after the page is left for longer than idle work is cached", async () => {
+    const fetchMock = serve(
+      base({ "POST /months/2026-09/close": () => response({ ...CLOSE, invoice_month: "2026-09" }, 201) }),
+    );
+    const { ui } = open();
+    const view = render(ui);
+    await userEvent.click(await screen.findByRole("button", { name: "Close month" }));
+    await userEvent.click(
+      within(screen.getByRole("group", { name: "Confirm close" })).getByRole("button", { name: "Close 2026-09 permanently" }),
+    );
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1));
+
+    // TanStack Query drops idle work after 5 minutes by default; the stored month may take longer.
+    vi.useFakeTimers();
+    view.unmount();
+    vi.advanceTimersByTime(5 * 60 * 1000 + 1);
+    vi.useRealTimers();
+    render(ui);
+    await userEvent.click(await screen.findByRole("button", { name: "Close month" }));
+    const group = within(screen.getByRole("group", { name: "Confirm close" }));
+    expect(group.getByRole("button", { name: "Close 2026-09 permanently" })).toBeDisabled();
+  });
+
   it("keeps a succeeded close done while the books still read the month open, so it is not sent twice", async () => {
     const fetchMock = serve(
       base({ "POST /months/2026-09/close": () => response({ ...CLOSE, invoice_month: "2026-09" }, 201) }),

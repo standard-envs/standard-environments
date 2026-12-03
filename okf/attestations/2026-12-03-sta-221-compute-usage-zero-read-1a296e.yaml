@@ -66,3 +66,10 @@
   status: unknown
   method: "Dependency-only: Searched both notes for compute usage (no matches); not reread. Named only because zero-display-sync.md, which they depend on, changed in its Compute usage paragraph"
   details: "No change: the edit is confined to zero-display-sync.md's Compute usage paragraph, which neither note cites"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T12:18:43.434484Z"
+  kind: reread
+  status: pass
+  method: "Read the compute usage paragraph against compute-usage-hooks.ts after the round-3 fixes: useFollowsStoredMonth, useUsageFeatures, useUsageAttempts, useCloseUsageMonth and useMonthCloseSent."
+  details: "Added that a refusal hides features and attempts already read, that the close mutation is kept for the page's life (gcTime Infinity), and that a failed close re-enables retry and Cancel."
