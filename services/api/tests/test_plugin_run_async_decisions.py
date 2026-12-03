@@ -218,11 +218,16 @@ async def test_saving_an_own_pick_refuses_a_closed_card_before_any_check(
         checked.append("checked")
 
     monkeypatch.setattr(plugin_runs, "_checked_picks", never)
-    with pytest.raises(PluginRunRefused) as refused:
-        await save_own_pick(
-            session, MEMBER, "review", pick=PluginPick(None, None, None)
-        )
-    assert refused.value.code == "off"
+    for launch, code in (
+        (PluginLaunch.OFF, "off"),
+        (PluginLaunch.ADMINS, "admins_only"),
+    ):
+        session.get.return_value = SimpleNamespace(launch=launch)
+        with pytest.raises(PluginRunRefused) as refused:
+            await save_own_pick(
+                session, MEMBER, "review", pick=PluginPick(None, None, None)
+            )
+        assert refused.value.code == code
     assert checked == []
 
     written = []
@@ -247,13 +252,16 @@ async def test_saving_an_own_pick_refuses_a_closed_card_before_any_check(
         """A complete pick of the caller's own."""
         return {plugin_runs.DEFAULT_ROLE: PluginPick("claude", "m", "c1")}
 
+    found = _found()
+    monkeypatch.setattr(plugin_runs, "load", lambda name: found)
     monkeypatch.setattr(plugin_runs, "_checked_picks", complete)
     monkeypatch.setattr(plugin_runs, "_write_own_picks", write)
     await save_own_pick(session, MEMBER, "review", pick=PluginPick(None, None, None))
     assert len(written) == 1
     written_session, written_user, written_found, written_given = written[0]
     assert written_session is session
-    assert (written_user, written_found) == (MEMBER.user_id, plugin_runs.load("review"))
+    assert written_user == MEMBER.user_id
+    assert written_found is found
     assert written_given == {plugin_runs.DEFAULT_ROLE: PluginPick("claude", "m", "c1")}
 
 
@@ -438,16 +446,6 @@ async def test_an_external_api_key_order_pins_its_model_on_the_gateway(
     assert order.model == "m"
     assert dict(order.env) == {"BASE": "https://gateway.test/k/work/m"}
     assert order.key_env == "PROVIDER_KEY"
-
-
-def _async_value(value):
-    """A seam that returns *value*."""
-
-    async def returns(*_args, **_kwargs):
-        """The seam's value."""
-        return value
-
-    return returns
 
 
 async def test_the_shipped_plugins_read_with_their_saved_settings(monkeypatch) -> None:
