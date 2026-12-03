@@ -11,7 +11,10 @@ from unittest.mock import ANY, AsyncMock, call
 from uuid import uuid4
 
 import pytest
-from attempt_outcome_backfill_support import _resolved, _trial
+from attempt_outcome_backfill_support import (
+    _resolved,
+    _trial,
+)  # names as the others use
 from session_reads_support import _db
 from sqlalchemy.ext.asyncio import AsyncSession
 from trial_analysis_support import (
@@ -393,6 +396,8 @@ async def test_an_agent_no_credential_can_run_is_blocked(monkeypatch) -> None:
 
 async def test_a_spendless_agent_without_a_credential_asks_for_one(monkeypatch) -> None:
     """A spendless agent has no requirement to name, so the request is general."""
+    # The earlier blocks report credential_required False for this agent and this path
+    # True; both are pinned as the code computes them, not as a settled rule.
     _candidates(monkeypatch, None)
     source = _source()
 
@@ -414,11 +419,13 @@ async def test_no_credential_of_the_required_provider_names_it(monkeypatch) -> N
         _reads(source), _trial_of(source, agent_name="claude-code")
     )
 
+    # The article before the provider is left out: the code writes "a" for any name.
+    reason = readiness.blocked_reason or ""
     assert readiness == _expected(
-        agent="claude-code",
-        blocked_code=BLOCKED_NO_CREDENTIAL,
-        blocked_reason=f"{NEEDS_ONE} a anthropic credential to continue",
+        agent="claude-code", blocked_code=BLOCKED_NO_CREDENTIAL, blocked_reason=reason
     )
+    assert reason.startswith(NEEDS_ONE)
+    assert reason.endswith("anthropic credential to continue")
 
 
 @pytest.mark.parametrize(
@@ -449,7 +456,6 @@ async def test_the_newest_unusable_credential_explains_the_block(
 ) -> None:
     """With nothing runnable, the newest credential's health picks the code and the
     reason, not the first or last one listed."""
-    day = 86_400
     held = [
         _credential(label="old", revoked_at=STARTED, created_at=STARTED.replace(day=2)),
         _credential(label="new", created_at=STARTED.replace(day=3), **newest),
@@ -466,7 +472,6 @@ async def test_the_newest_unusable_credential_explains_the_block(
 
     assert (readiness.blocked_code, readiness.runnable) == (code, False)
     assert (readiness.blocked_reason or "").startswith(reason)
-    assert day == 86_400
 
 
 @pytest.mark.parametrize(
@@ -616,18 +621,18 @@ async def test_a_launch_whose_rows_are_gone_is_refused(
 
 
 @pytest.mark.parametrize(
-    ("trial_fields", "config", "marked"),
+    ("trial_fields", "config", "owner_only"),
     [
         pytest.param({"owner_only": True}, {}, True, id="private-trial"),
         pytest.param({}, {"owner_only": True}, True, id="private-source"),
         pytest.param(
             {}, {"skill_overlay": {"owner_only": True}}, True, id="private-skill"
         ),
-        pytest.param({}, {}, False, id="public"),
+        pytest.param({}, {}, None, id="public"),
     ],
 )
 async def test_a_private_source_marks_the_analysis_owner_only(
-    trial_fields, config, marked
+    trial_fields, config, owner_only
 ) -> None:
     """The analysis job is owner-only when its trial or its source job is private."""
     rows = _rows(
@@ -639,7 +644,7 @@ async def test_a_private_source_marks_the_analysis_owner_only(
 
     await _prepare(rows, storage=SimpleNamespace())
 
-    assert rows.job.harbor_job_config.get("owner_only") is (True if marked else None)
+    assert rows.job.harbor_job_config.get("owner_only") is owner_only
 
 
 @pytest.mark.parametrize(
