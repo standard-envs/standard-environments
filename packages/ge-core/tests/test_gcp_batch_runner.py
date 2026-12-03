@@ -1413,6 +1413,36 @@ async def test_a_tree_read_fault_fails_rather_than_shrinking_the_grader_disk(
         await h.runner._grader_disk(typed)
 
 
+async def test_a_regrade_only_submit_whose_tree_read_fails_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A storage fault sizing a regrade-only grader fails the submit before its
+    manifest or credential secret is written, so no handleless job leaves them."""
+
+    class Unavailable(Exception):
+        """A 503 from the shared CAS."""
+
+    h = Harness(tmp_path)
+    tree = await _stored_tree(h, 120 * GIB)
+    spec = _regrade_spec(h, tree)
+    read = h.tree_cas.get_prefix
+
+    async def failing(digest: str, max_bytes: int) -> bytes:
+        """The source tree's manifest read fails; every other read succeeds."""
+        if digest == tree:
+            raise Unavailable("503")
+        return await read(digest, max_bytes)
+
+    monkeypatch.setattr(h.tree_cas, "get_prefix", failing)
+
+    with pytest.raises(Unavailable):
+        await h.launch(spec)
+
+    assert h.secrets.payloads == {}
+    with pytest.raises(FileNotFoundError):
+        await h.named.read(manifest_object(spec.job_id, BatchPhase.GRADER))
+
+
 async def test_a_handle_without_a_grader_disk_grades_on_the_agent_disk(
     tmp_path: Path,
 ) -> None:

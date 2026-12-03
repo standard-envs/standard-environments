@@ -2927,25 +2927,7 @@ class GcpBatchRunner:
             submitted_by=spec.submitted_by,
             n_concurrent_trials=self._n_concurrent_trials,
         )
-        await self._write_named(
-            manifest_object(spec.job_id, BatchPhase.GRADER),
-            manifest.model_dump_json().encode(),
-        )
-        payload = SecretPayload(
-            judge_credential=spec.judge_credential,
-            litellm_key=spec.litellm_key,
-            gateway_runtime=spec.gateway_runtime,
-            judge_gateway_runtime=spec.judge_gateway_runtime,
-            task_secrets=spec.task_secrets,
-        )
         secret_id = secret_id_for(spec.job_id)
-        assert s.runner_service_account
-        await self._ensure_secret(
-            secret_id,
-            payload.model_dump_json().encode(),
-            accessor=s.runner_service_account,
-            labels={MANAGED_LABEL: "true", JOB_LABEL: str(spec.job_id)},
-        )
         typed = GcpBatchHandle(
             job_id=spec.job_id,
             project=s.project,
@@ -2979,8 +2961,27 @@ class GcpBatchRunner:
             ),
             placement_started_at=self._clock(),
         )
+        # Read before writing: a failed read leaves no manifest or secret behind.
         typed = typed.model_copy(
             update={"grader_boot_disk_gb": await self._grader_disk(typed)}
+        )
+        await self._write_named(
+            manifest_object(spec.job_id, BatchPhase.GRADER),
+            manifest.model_dump_json().encode(),
+        )
+        payload = SecretPayload(
+            judge_credential=spec.judge_credential,
+            litellm_key=spec.litellm_key,
+            gateway_runtime=spec.gateway_runtime,
+            judge_gateway_runtime=spec.judge_gateway_runtime,
+            task_secrets=spec.task_secrets,
+        )
+        assert s.runner_service_account
+        await self._ensure_secret(
+            secret_id,
+            payload.model_dump_json().encode(),
+            accessor=s.runner_service_account,
+            labels={MANAGED_LABEL: "true", JOB_LABEL: str(spec.job_id)},
         )
         await self._write_handle(typed)
         return self._run_handle(typed, RunStatus.RUNNING)
@@ -3095,6 +3096,8 @@ class GcpBatchRunner:
         if regrade is None:
             return shape.need
         # A regrade's only VM is its grader, which stores the source tree it regrades.
+        # Review finding shown invalid: a worker with no CAS client returned unread in
+        # `_submit_shape` above, and an unread need counts at the group's disk.
         tree = await self._tree_bytes(
             self._task_cas, spec.job_id, regrade.source_output_digest
         )
@@ -3111,6 +3114,8 @@ class GcpBatchRunner:
         typed = await self.read_typed_handle(job_id)
         if typed is None:
             return None
+        # Review finding shown invalid: only a job's agent phase decides its group's
+        # placement (placement_observer.py, KTD3), so no grader re-pick reads this.
         phase = BatchPhase.GRADER if typed.regrade_source_job_id else BatchPhase.AGENT
         return self._boot_disk_of(typed, phase)
 
@@ -3474,6 +3479,9 @@ class GcpBatchRunner:
                 ),
             )
             return tree_resources(decode_layer_manifest(raw))["logical_bytes"]
+        # Review finding shown invalid: a manifest over 32 MiB (`TooLarge`) also fails
+        # ingest, which reads each phase manifest under that bound (batch_evidence.py),
+        # so a larger grader disk would not save the job.
         except (FileNotFoundError, ValueError) as exc:
             logger.warning(
                 "tree %s of %s unreadable, so its grader keeps the job's disk: %r",
