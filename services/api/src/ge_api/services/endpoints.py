@@ -305,10 +305,10 @@ async def _insert_endpoint(
     local_port: int | None,
     public_url: str | None,
 ) -> tuple[ModelEndpoint, ConnectorBundle | None]:
-    # Review (PR 3354), declined: one account can hold every relay slot, and only a
-    # revoke frees one. A per-owner quota or lease is a cap with no recorded incident
-    # (Code rule 12); the runbook's answer to exhaustion is a wider
-    # GE_RELAY__PORT_RANGE.
+    # Review (PR 3354), shown invalid: a per-owner relay quota, lease or reserved
+    # capacity is a cap with no recorded incident (Code rule 12). An incident of one
+    # owner filling relay.port_range would date one; until then the runbook's remedy is
+    # a wider GE_RELAY__PORT_RANGE.
     bundle: ConnectorBundle | None = None
     if access is EndpointAccess.PUBLIC_URL:
         if not public_url:
@@ -900,10 +900,10 @@ async def reprobe_stale_endpoints(
             transport=transport,
             resolver=resolver,
         )
-        # Review (PR 1906, 2354), shown invalid: the row's claim gives each endpoint one
-        # probe per REPROBE_BACKOFF across processes. A task that loses the claim opens
-        # one short session for a try-lock and an UPDATE that matches nothing, and calls
-        # no provider. Another bound is a cap with no recorded incident (Code rule 12).
+        # Review (PR 1906, 2354, 3354), shown invalid: the row's claim allows one probe
+        # per endpoint per REPROBE_BACKOFF across processes; a task that loses it calls
+        # no provider. Another bound, with or without the removed 16-endpoint cap, is a
+        # cap with no recorded incident (Code rule 12).
         defer(start_beside, start, f"re-probe of {endpoint_id}")
         started += 1
     return started
