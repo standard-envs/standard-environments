@@ -962,8 +962,27 @@ in sample order (trial id breaks a tie, which the live order leaves open), with 
 checks that a fold has every `group_evidence` column a reader reads, and another reads the
 compiled SQL: each array unnests back into the column it was written from, in one order, and
 a judge is read at its 0-based position. With no test database since STA-107, no test runs
-the fold's SQL. No build or read uses it yet: STA-155 moves the
-builds onto it and STA-156 the reads.
+the fold's SQL.
+
+Since STA-155 (2026-12-03) the builds read the table. `leaderboard_totals.folded_evidence`
+gives an owner's stored rows as `group_evidence` would: a creator's row for a family where
+one exists, else the community's (anti-joined on `task_key`). It returns None while the
+owner's own scope is unstored (`stored_owners`: no rows, or a row below `WRITER_VERSION`, see
+below), and that build reads live. For a creator it also returns None while their stored keys
+are not exactly their private families (`_private_gaps`), with none missing and none stale: a
+first save landing after a pass's totals step, or a failed step, leaves private families
+rowless with no mark to come, and a fold would store community numbers for them. The benchmark group build
+(`analyze_stats._refresh_group`, legacy and comparison groups), the dataset group build
+(`_refresh_dataset_group`, a custom group as its creator) and the setup build
+(`leaderboard_model_groups.build_model_group_settings`, a dataset's custom setup as its
+creator) pass it as `evidence`. The legacy matcher (`custom_benchmark_leaderboard.
+_matching_samples`) takes `task_digest`, `job_id`, `task_name` and `ran_task_id` from the
+evidence instead of joining `trials`, and drops the fold's `executed_version`: the private
+scope numbers every version as one, live evidence carries none, and the scorer would report
+it. GET reads stay live until STA-156, and the statistics inputs, `_failed_attempts`,
+rounds, judge and campaign reads stay live too. A 3-config, 6-task and a 10-config,
+33-task seed built every stored row identically live and folded (legacy, comparison
+combined and separate, benchmark setup, dataset public and custom groups and setups).
 
 The score drain writes the table in the projection's commit
 (`score_projection._project_and_mark`, `leaderboard_totals.store_task_totals`). Each call
@@ -971,7 +990,12 @@ takes the owners `mark_family_boards` returned, the held score's owners included
 its families, and the families it scores; a plan that marks nothing, such as a launch,
 scores none, since it changed no evidence and the drain locked none of its holders. It reads
 `analyze_stats.returned_parents` once over all of them, so an owner's filled families are its
-own plus the parent of each returned fork of them. Each custom group or setup creator on a
+own plus the parent of each returned fork of them. Since STA-155 every holder of a scored
+family whose owner lock the drain holds (`lock_order.held_owners` over each board kind's
+`holdings`) and that already has rows gets that family rewritten too, even when the score
+marks none of its boards, such as a benchmark holding it only through its member list. One
+that began holding it after those locks were taken holds no attempt of it yet, and an
+unstored one reads live until it is stored whole, so neither is stored here. Each custom group or setup creator on a
 dataset among the owners or holding one of those families (`with_creators`) is rewritten over
 only the families their dataset asks (`leaderboard_totals._store_creators`): a creator's own
 run marks no board where no group of theirs compares the family, yet their pool counts it.
@@ -986,8 +1010,7 @@ each such row is their whole pool for that family. The drain reads those familie
 creator at once (`leaderboard_totals.private_families`), deletes the creator rows of each
 dataset's asked families in one statement keyed by (dataset, family), and inserts only the
 private ones, so a score stores the community pool once however many creators the dataset has.
-A reader folds a creator's row for a family, else the community row (the rule STA-155's
-readers follow). The evidence is `group_evidence` over a benchmark's private group scope
+A reader folds a creator's row for a family, else the community row (`folded_evidence`, above). The evidence is `group_evidence` over a benchmark's private group scope
 as its owner reads it, a dataset's community pool, or a creator's `creator_scope`, joined to
 `trial_outcomes` for the sample order key and to the slot task for `task_key`
 (`keyed_evidence`). So a regrade that changes the kept attempt, a removal and a fork's round
@@ -1008,7 +1031,7 @@ Zero does not publish the table.
 
 Each process's start pass (`score_projection._project_queued`, after its other backfills)
 runs `leaderboard_totals.backfill_task_totals`: every owner holding a row in any of its kind's
-board tables that has no totals row is stored whole, and each creator on those datasets whose
+board tables that is unstored (`stored_owners`) is stored whole, and each creator on those datasets whose
 rows are not their private families is synced to them (`_private_gaps`, `_store_gap`): the
 private families with no rows are stored and the rows of families not private deleted. Each
 owner is done in its own commit under the owner lock the drain takes
@@ -1018,7 +1041,7 @@ leaves the rest for the next start. Every published dataset has a rounds header 
 stored whole once a drain's `mark_family_boards` returns it (a setup or a `/rounds` change).
 A failure is logged per owner and the pass goes on; it logs
 `leaderboard totals backfill owners= stored= ms=`, then raises the first failure, so
-`project_queued` arms its one retry, which stores only the owners still without rows. The
+`project_queued` arms its one retry, which stores only the owners still unstored. The
 migration to these columns empties the table, which nothing read, so the first start pass
 after it refills every owner. STA-254's migration (`20261202_leaderboard_totals_sparse_creators`)
 deletes every creator row, so the next start pass stores only their private families. Its
@@ -1028,6 +1051,20 @@ still on the older code between the migration and the deploy may store a creator
 the next start pass or dataset rebuild drops those rows. The lists these reads and deletes
 take (creators, families, owners, (dataset, family) pairs) each bind one array per column
 (`db.base.in_arrays`), so a pass over many stays under asyncpg's 32767-parameter limit.
+Since STA-155 each row carries `writer_version`. This code writes
+`leaderboard_totals.WRITER_VERSION` (2), and `stored_owners` takes an owner as stored only
+when none of its rows is below it, so an owner holding a row an older writer left reads live
+until the start pass or a drain stores it whole. Pods on older code leave the column default,
+1: their drain skips a score's unmarked holders, so rows they write between the migration and
+the deploy (a gap `DEPLOY_PAUSED` leaves open) can be stale, and a build folding them would
+show a wrong number. STA-155's migration (`20261203_leaderboard_totals_writer_version`) adds
+the column at 1 for every existing row, so the first start pass on this code stores every
+owner whole again, datasets included. Rows stored before it could be stale too: a score left
+an unmarked holder's rows alone, and before STA-316 an unpublish, archive, share revoke,
+member drop or admin-role change queued no family. The version replaces the earlier delete of
+every benchmark row, which it makes redundant. Only owners' own scopes are checked: a
+creator's rows are kept by their dataset's drain, which older pods run too, since every
+holding dataset is marked. Its downgrade drops the column.
 
 Since STA-255 (2026-12-02) a creator is stored when they become one, and since STA-254 only
 their private families. A custom group
@@ -1049,8 +1086,8 @@ commit, the owner lock, the gap re-read under it), so a family a drain stored fi
 stored again, a creator with no private trial stores nothing, and the dataset's community
 pool is left to the drain. With no change, the step is those two reads. A failed creator fails the pass after the rest, logged as
 step `totals`, and the workflow reruns it; a crash is recovered by the next start pass.
-Between the save and that step a new creator's private families have no rows, so a reader
-shows them the community numbers there until the step commits. A creator whose last group or setup goes
+Between the save and that step a new creator's private families have no rows, so since
+STA-155 a build reads that creator live until the step commits (`folded_evidence`). A creator whose last group or setup goes
 keeps their rows: every reader names owners through `with_creators`, which no longer lists
 them, and their return replaces the rows. A benchmark is not stored when created, since it
 gains attempts only through its own run groups, whose scoring drains it and stores it whole;

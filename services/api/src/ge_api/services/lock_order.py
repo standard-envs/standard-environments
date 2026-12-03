@@ -168,6 +168,19 @@ def library_score_is_fenced(
     )
 
 
+def held_owners(session: AsyncSession | Session, owners: Iterable[UUID]) -> set[UUID]:
+    """Those of *owners* whose lock (`lock_owners`) this transaction holds."""
+    chain = _open(session)
+    if not chain:
+        return set()
+    held = {
+        key
+        for stage, key, transaction in session.info.get(_LOCKS, ())
+        if stage == "owners" and _outermost(transaction) is chain[-1]
+    }
+    return {owner for owner in owners if _owner_key(owner) in held}
+
+
 async def lock_runs(session: AsyncSession, runs: Iterable[UUID]) -> None:
     """Take the run-end turns of these runs, sorted."""
     # The key keeps its old name so processes on both sides of a deploy share a turn.

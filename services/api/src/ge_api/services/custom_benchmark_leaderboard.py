@@ -270,16 +270,15 @@ async def _matching_samples(
     principal: Principal,
     members: dict[str, str],
     pools: dict[str, str],
+    evidence: sa.CTE | None = None,
 ) -> sa.CTE | None:
-    """Match selected task rules to stored eligible trials as the scorer's samples;
-    None when no pool or member could match."""
+    """Match selected task rules to *evidence* (stored eligible trials when None) as the
+    scorer's samples; None when no pool or member could match."""
     selected_pools = list(pools)
     if not selected_pools or not members:
         return None
-    eligible = eligible_round_trials(
-        private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal),
-        rank_samples=True,
-        include_run_metrics=False,
+    eligible = (
+        evidence if evidence is not None else _live_evidence(benchmark, principal)
     )
     exact = {
         key: value
@@ -299,18 +298,13 @@ async def _matching_samples(
             )
         ):
             families[str(task_id)] = [org, name]
-    base = (
-        sa.select(
-            eligible,
-            Trial.task_digest,
-            Trial.job_id,
-            Trial.task_name,
-            eligible.c.config_digest.label("config_key"),
-            eligible.c.task_id.label("executed_task_id"),
-        )
-        .join(Trial, Trial.trial_id == eligible.c.trial_id)
-        .where(eligible.c.round_pool.in_(selected_pools))
-    )
+    # The private scope numbers every version as one, so a folded row's executed version
+    # stays out, as live evidence has none and the scorer would report it.
+    base = sa.select(
+        *(column for column in eligible.c if column.name != "executed_version"),
+        eligible.c.config_digest.label("config_key"),
+        eligible.c.task_id.label("executed_task_id"),
+    ).where(eligible.c.round_pool.in_(selected_pools))
     statements = []
     if exact:
         selected = sa.func.jsonb_each_text(sa.literal(exact, type_=JSONB)).table_valued(
@@ -322,8 +316,8 @@ async def _matching_samples(
             ).join(
                 selected,
                 sa.and_(
-                    Trial.task_id == sa.cast(selected.c.key, sa.Uuid),
-                    Trial.task_digest == selected.c.value,
+                    eligible.c.ran_task_id == sa.cast(selected.c.key, sa.Uuid),
+                    eligible.c.task_digest == selected.c.value,
                 ),
             )
         )
@@ -336,7 +330,7 @@ async def _matching_samples(
             base.add_columns(
                 selected.c.key.label("task_key"), sa.literal(1).label("match_order")
             )
-            .join(executed_task, executed_task.task_id == Trial.task_id)
+            .join(executed_task, executed_task.task_id == eligible.c.ran_task_id)
             .join(
                 selected,
                 sa.and_(
@@ -349,6 +343,27 @@ async def _matching_samples(
         # Only legacy `*` members whose tasks were deleted: nothing can match.
         return None
     return sa.union_all(*statements).cte("leaderboard_samples")
+
+
+def _live_evidence(benchmark: CustomBenchmark, principal: Principal) -> sa.CTE:
+    """The benchmark's eligible trials as *principal* reads them, with the columns of a
+    folded totals row the matcher reads (`leaderboard_totals.stored_evidence`)."""
+    eligible = eligible_round_trials(
+        private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal),
+        rank_samples=True,
+        include_run_metrics=False,
+    )
+    return (
+        sa.select(
+            eligible,
+            Trial.task_digest,
+            Trial.job_id,
+            Trial.task_name,
+            Trial.task_id.label("ran_task_id"),
+        )
+        .join(Trial, Trial.trial_id == eligible.c.trial_id)
+        .cte("leaderboard_eligible")
+    )
 
 
 async def read_leaderboard(
@@ -415,9 +430,10 @@ async def benchmark_leaderboard(
     partition_id: str | None = None,
     include_usage: bool = True,
     sort: Sequence[SortKey] = (),
+    evidence: sa.CTE | None = None,
 ) -> BenchmarkLeaderboardPage:
-    """Rank complete rounds within a saved group or legacy benchmark revision, live;
-    `read_leaderboard` answers a saved group from its stored page first."""
+    """Rank complete rounds within a saved group or legacy benchmark revision over
+    *evidence*, else live; `read_leaderboard` answers from a stored page first."""
     if group_id is not None:
         stored = await benchmark_owner(benchmark).definitions(session)
         group = next((g for g in saved_groups(stored) if g.group_id == group_id), None)
@@ -434,6 +450,7 @@ async def benchmark_leaderboard(
                 offset,
                 include_usage=include_usage,
                 sort=sort,
+                evidence=evidence,
             )
     (
         current,
@@ -459,7 +476,9 @@ async def benchmark_leaderboard(
         raise BenchmarkRevisionNotFound("unknown benchmark revision")
     members = snapshots[chosen]
     updating, stale = await scores_state(session, [UUID(key) for key in members])
-    samples = await _matching_samples(session, benchmark, principal, members, pools)
+    samples = await _matching_samples(
+        session, benchmark, principal, members, pools, evidence
+    )
     scored = (
         await score_samples(session, samples, list(members))
         if samples is not None

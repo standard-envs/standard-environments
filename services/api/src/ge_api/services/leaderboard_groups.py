@@ -1118,12 +1118,11 @@ async def comparison_leaderboard(
     *,
     include_usage: bool = True,
     sort: Sequence[SortKey] = (),
+    evidence: sa.CTE | None = None,
 ) -> BenchmarkLeaderboardPage:
-    """Filter stored eligible attempts in SQL and score the chosen partition there,
-    keeping each attempt's original configuration as provenance."""
-    evidence, slots, runs = await benchmark_group_evidence(
-        session, benchmark, principal
-    )
+    """Filter *evidence* (stored eligible attempts when None) in SQL and score the
+    chosen partition there, keeping each attempt's configuration as provenance."""
+    live, slots, runs = await benchmark_group_evidence(session, benchmark, principal)
 
     async def partitions(families: dict[tuple[str, str], str]) -> dict[str, Any]:
         """One partition per run, or per revision set for `separate` versions."""
@@ -1136,7 +1135,7 @@ async def comparison_leaderboard(
         group,
         GroupEvidence(
             owner_id=benchmark.benchmark_id,
-            evidence=evidence,
+            evidence=live if evidence is None else evidence,
             runs=runs,
             visible_tasks=await visible_benchmark_group_tasks(
                 session, benchmark, principal

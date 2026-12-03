@@ -217,6 +217,48 @@ def test_a_root_is_kept_once_per_slot_family():
     }
 
 
+async def _stored_check() -> tuple[list[str], int]:
+    """The owner key `stored_owners` groups by and the least writer version it takes."""
+    session = SimpleNamespace(execute=AsyncMock(return_value=[]))
+    await leaderboard_totals.stored_owners(session, [STORED])
+    compiled = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    check = re.search(
+        r"GROUP BY (.*?)\s+HAVING min\(leaderboard_task_totals\.writer_version\) >= "
+        r"%\((\w+)\)s",
+        str(compiled),
+    )
+    assert check is not None
+    return check.group(1).split(", "), compiled.params[check.group(2)]
+
+
+async def test_an_owner_holding_an_older_writers_row_reads_live():
+    """A row written without the column (the default an older pod's drain leaves) keeps
+    its owner unstored, so builds read it live until the start pass stores it whole."""
+    key, least = await _stored_check()
+    default = LeaderboardTaskTotals.__table__.c.writer_version.server_default.arg
+
+    assert key == [
+        f"leaderboard_task_totals.{name}"
+        for name in ("owner_kind", "owner_id", "creator")
+    ]
+    assert least > int(default)
+
+
+async def test_a_rewritten_owner_folds():
+    """A rewrite fills each column `TOTALS_COLUMNS` names, its writer version among
+    them, at a version `stored_owners` takes, so the owner's builds fold its rows."""
+    totals = leaderboard_totals.totals_select(_evidence(_rows()), STORED)
+    written = totals.compile(dialect=postgresql.dialect())
+    stamp = re.search(r"%\((\w+)\)s AS writer_version", str(written))
+    _, least = await _stored_check()
+
+    assert [column.name for column in totals.selected_columns] == list(
+        leaderboard_totals.TOTALS_COLUMNS
+    )
+    assert stamp is not None
+    assert written.params[stamp.group(1)] >= least
+
+
 async def test_a_deleted_benchmark_takes_its_totals_in_its_own_commit(monkeypatch):
     """With no foreign key on totals, the benchmark's commit removes its rows, and its
     owner lock then waits out a drain that wrote some unseen, whose rows go after."""
@@ -329,16 +371,29 @@ async def test_an_owner_with_no_rows_is_stored_whole(monkeypatch):
     }
 
 
-def _held(monkeypatch, stored: set, pools: dict | None = None) -> tuple:
-    """Datasets hold *pools* (none by default), the owners in *stored* have rows, and
-    locks pass; returns the dataset holdings and lock mocks."""
+def _held(
+    monkeypatch,
+    stored: set,
+    pools: dict | None = None,
+    benchmarks: dict | None = None,
+    locked_out: frozenset = frozenset(),
+) -> tuple:
+    """Datasets hold *pools* and benchmarks *benchmarks* (none by default), *stored*
+    have rows, and every holder but *locked_out* is locked; returns the mocks."""
     holdings, locked = AsyncMock(return_value=pools or {}), AsyncMock()
     kinds = (
-        SimpleNamespace(kind="benchmark"),
+        SimpleNamespace(
+            kind="benchmark", holdings=AsyncMock(return_value=benchmarks or {})
+        ),
         SimpleNamespace(kind="dataset", holdings=holdings),
     )
     monkeypatch.setattr(leaderboard_totals, "BOARD_OWNERS", kinds)
     monkeypatch.setattr(leaderboard_totals, "lock_owners", locked)
+    monkeypatch.setattr(
+        leaderboard_totals,
+        "held_owners",
+        lambda session, found: set(found) - locked_out,
+    )
     monkeypatch.setattr(
         leaderboard_totals, "stored_owners", AsyncMock(return_value=stored)
     )
@@ -364,6 +419,79 @@ async def test_a_creators_own_run_rewrites_their_pool_with_no_board_marked(monke
     holdings.assert_awaited_once_with(session, {FAMILY}, None)
     locked.assert_awaited_once_with(session, [dataset])
     assert [call.args[1:] for call in stored.await_args_list] == [(pool, {FAMILY})]
+
+
+async def test_a_benchmark_holding_a_scored_family_with_no_marked_board_rewrites_it(
+    monkeypatch,
+):
+    """A benchmark whose task list or runs hold the scored family is rewritten though
+    no board of it was marked (#3118 review); one this drain did not lock is not."""
+    quiet, late = uuid4(), uuid4()
+    _held(
+        monkeypatch,
+        {STORED, ("benchmark", quiet, ""), ("benchmark", late, "")},
+        benchmarks={quiet: {FAMILY, SIBLING}, late: {FAMILY}},
+        locked_out=frozenset({late}),
+    )
+    monkeypatch.setattr(
+        leaderboard_totals, "returned_parents", AsyncMock(return_value={})
+    )
+    stored = AsyncMock()
+    monkeypatch.setattr(leaderboard_totals, "store_owner_totals", stored)
+
+    await leaderboard_totals.store_task_totals(
+        SimpleNamespace(), {OWNER: {FAMILY}}, {FAMILY}
+    )
+
+    assert {call.args[1]: call.args[2] for call in stored.await_args_list} == {
+        STORED: {FAMILY},
+        ("benchmark", quiet, ""): {FAMILY},
+    }
+
+
+async def test_a_stored_holder_of_a_scored_forks_parent_rewrites_the_parent(
+    monkeypatch,
+):
+    """A returned fork's score fills its parent's slot too (`run_family`), so a locked,
+    stored holder of only the parent, with no board marked, rewrites the parent."""
+    fork, parent_holder = ("org", "a-fork"), uuid4()
+    _held(
+        monkeypatch,
+        {STORED, ("benchmark", parent_holder, "")},
+        benchmarks={parent_holder: {FAMILY}},
+    )
+    monkeypatch.setattr(
+        leaderboard_totals, "returned_parents", AsyncMock(return_value={fork: {FAMILY}})
+    )
+    stored = AsyncMock()
+    monkeypatch.setattr(leaderboard_totals, "store_owner_totals", stored)
+
+    await leaderboard_totals.store_task_totals(
+        SimpleNamespace(), {OWNER: {fork}}, {fork}
+    )
+
+    assert {call.args[1]: call.args[2] for call in stored.await_args_list} == {
+        STORED: {fork, FAMILY},
+        ("benchmark", parent_holder, ""): {FAMILY},
+    }
+
+
+async def test_a_rowless_holder_with_no_marked_board_is_left_to_read_live(monkeypatch):
+    """A holder with no rows whose boards a score marks none of reads live until stored
+    whole, so the drain does not store it on every score (STA-155 pre-push review)."""
+    rowless = uuid4()
+    _held(monkeypatch, {STORED}, benchmarks={rowless: {FAMILY}})
+    monkeypatch.setattr(
+        leaderboard_totals, "returned_parents", AsyncMock(return_value={})
+    )
+    stored = AsyncMock()
+    monkeypatch.setattr(leaderboard_totals, "store_owner_totals", stored)
+
+    await leaderboard_totals.store_task_totals(
+        SimpleNamespace(), {OWNER: {FAMILY}}, {FAMILY}
+    )
+
+    assert [call.args[1] for call in stored.await_args_list] == [STORED]
 
 
 async def test_a_score_stores_the_community_once_and_only_its_private_creators(

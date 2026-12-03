@@ -33,7 +33,7 @@ from ge_api.services.dataset_leaderboard import (
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import group_evidence, private_group_scope
 from ge_api.services.leaderboard_scoring import kept_samples
-from ge_api.services.lock_order import lock_owners
+from ge_api.services.lock_order import held_owners, lock_owners
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +93,12 @@ TOTALS_COLUMNS = (
     "successes",
     *(stored for stored, _ in ATTEMPTS),
     "judges",
+    "writer_version",
 )
+
+#: The `writer_version` this code writes; older pods' drains skip unmarked holders, so
+#: their rows (the column default, 1) are unstored until rewritten whole (STA-155).
+WRITER_VERSION = 2
 
 
 def family_key(org: str, name: str) -> str:
@@ -184,6 +189,7 @@ def totals_select(evidence: sa.CTE, owner: Owner) -> sa.Select[Any]:
         counted.c.successes,
         *(listed.c[stored] for stored, _ in ATTEMPTS),
         listed.c.judges,
+        sa.literal(WRITER_VERSION, sa.SmallInteger).label("writer_version"),
     ).join(counted, sa.and_(*(listed.c[key] == counted.c[key] for key in keys)))
 
 
@@ -226,6 +232,47 @@ def stored_evidence(totals: sa.FromClause) -> sa.CTE:
         .join(attempt, sa.true())
         .cte("stored_evidence")
     )
+
+
+async def folded_evidence(session: AsyncSession, owner: Owner) -> sa.CTE | None:
+    """*owner*'s stored attempts as `group_evidence` reads them, a creator's row per
+    family else the community's; None (read live) while the owner is unstored."""
+    kind, owner_id, creator = owner
+    if not await stored_owners(session, [(kind, owner_id, "")]):
+        return None
+    # A creator's keys must be their private families, none missing or stale; a save
+    # after a pass's totals step, or a failed step, can leave either, so it reads live.
+    # Review finding (#3304, creator rows skip the writer version) does not hold: every
+    # drain, older pods' too, rewrites each holding dataset's creators as this code does
+    # (`store_task_totals`), so their rows are current; only an unmarked benchmark
+    # holder's rows went stale, and `stored_owners` reads those live.
+    if creator and await _private_gaps(session, [owner]):
+        return None
+    totals = LeaderboardTaskTotals
+    own = sa.select(totals).where(
+        totals.owner_kind == kind, totals.owner_id == owner_id, totals.creator == ""
+    )
+    if creator:
+        mine = aliased(LeaderboardTaskTotals, name="creator_totals")
+        held = (
+            sa.select(mine.task_key)
+            .where(
+                mine.owner_kind == kind,
+                mine.owner_id == owner_id,
+                mine.creator == creator,
+                mine.task_key == totals.task_key,
+            )
+            .exists()
+        )
+        pool = own.where(~held).union_all(
+            sa.select(totals).where(
+                totals.owner_kind == kind,
+                totals.owner_id == owner_id,
+                totals.creator == creator,
+            )
+        )
+        return stored_evidence(pool.subquery("folded_totals"))
+    return stored_evidence(own.subquery("folded_totals"))
 
 
 async def owner_scope(session: AsyncSession, owner: Owner) -> RoundScope | None:
@@ -279,7 +326,7 @@ async def with_creators(
 
 
 async def stored_owners(session: AsyncSession, owners: Iterable[Owner]) -> set[Owner]:
-    """Those of *owners* with any totals row."""
+    """Those of *owners* with totals rows, each written at `WRITER_VERSION` or later."""
     key = (
         LeaderboardTaskTotals.owner_kind,
         LeaderboardTaskTotals.owner_id,
@@ -291,7 +338,10 @@ async def stored_owners(session: AsyncSession, owners: Iterable[Owner]) -> set[O
     return {
         (kind, owner_id, creator)
         for kind, owner_id, creator in await session.execute(
-            sa.select(*key).where(sa.tuple_(*key).in_(wanted)).distinct()
+            sa.select(*key)
+            .where(sa.tuple_(*key).in_(wanted))
+            .group_by(*key)
+            .having(sa.func.min(LeaderboardTaskTotals.writer_version) >= WRITER_VERSION)
         )
     }
 
@@ -378,8 +428,8 @@ async def store_task_totals(
     held: Mapping[tuple[str, UUID], Collection[Family]],
     scored: Collection[Family] = (),
 ) -> None:
-    """Rewrite each owner's *held* families and their forks' parents, an unstored one
-    whole, and those and *scored* for each holding dataset's creators."""
+    """Rewrite each owner's *held* families, each holder's *scored* ones, their forks'
+    parents, an unstored owner whole, and each holding dataset's creators."""
     asked = {*scored, *(f for fams in held.values() for f in fams)}
     if not asked:
         return
@@ -394,11 +444,28 @@ async def store_task_totals(
     # hold: publishing a dataset task drains its families under their family locks
     # (`project_then_mark`), which this drain holds; a fork's parent has the window each
     # later family's `mark_family_boards` lock already has.
-    datasets = next(board for board in BOARD_OWNERS if board.kind == "dataset")
     every = {*asked, *(p for f in asked for p in parents.get(f, ()))}
-    pools = await datasets.holdings(session, every, None)
+    holdings = {
+        board.kind: await board.holdings(session, every, None) for board in BOARD_OWNERS
+    }
+    pools = holdings["dataset"]
     await lock_owners(session, sorted(pools))
-    owners = await with_creators(session, held, pools)
+    # A holder whose boards a score marks none of still folds the family (#3118 review);
+    # one holding it only since the drain's owner locks holds no attempt of it yet.
+    counted = {*scored, *(p for f in scored for p in parents.get(f, ()))}
+    unmarked = {
+        (kind, owner_id): mine
+        for kind, found in holdings.items()
+        for owner_id in held_owners(session, found)
+        if (kind, owner_id) not in filled and (mine := found[owner_id] & counted)
+    }
+    # An unstored one reads live until stored whole, so storing it each score is waste.
+    rowed = await stored_owners(session, [(*owner, "") for owner in unmarked])
+    # Review finding (#3304, rewrite only holders that can count the run) does not hold:
+    # the drain already locks every holder (`mark_family_boards`) and rewrites every
+    # holding dataset, and a rewrite recomputes only the owner's own scope.
+    filled.update((o, mine) for o, mine in unmarked.items() if (*o, "") in rowed)
+    owners = await with_creators(session, filled, pools)
     creators = [owner for owner in owners if owner[2]]
     owners = [owner for owner in owners if not owner[2]]
     stored = await stored_owners(session, owners)
@@ -514,7 +581,7 @@ async def _private_gaps(
 
 
 async def _store_gap(session: AsyncSession, owner: Owner) -> bool:
-    """Under the caller's owner lock, store *owner* whole if rowless, or sync a creator
+    """Under the caller's owner lock, store *owner* whole if unstored, or sync a creator
     to their private families; returns whether anything was written."""
     if not owner[2]:
         if await stored_owners(session, [owner]):
@@ -542,7 +609,7 @@ async def _store_gap(session: AsyncSession, owner: Owner) -> bool:
 async def _sync_pending(
     sessions: async_sessionmaker[AsyncSession], pending: Iterable[Owner], caller: str
 ) -> tuple[int, Exception | None]:
-    """Sync each of *pending* still rowless, or still off its private families, under
+    """Sync each of *pending* still unstored, or still off its private families, under
     its owner lock, each in its own commit; returns the count and the first failure."""
     done = 0
     failed: Exception | None = None
@@ -581,7 +648,7 @@ async def store_new_creators(
 
 
 async def backfill_task_totals(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Store each rowless board owner whole and each creator's unstored private family,
+    """Store each unstored board owner whole and each creator's unstored private family,
     each in its own commit under the drain's owner lock, so none is left half stored."""
     started = time.monotonic()
     # Review finding (#3118, catch a failed owner read) does not hold: `project_queued`
@@ -609,7 +676,7 @@ async def backfill_task_totals(sessions: async_sessionmaker[AsyncSession]) -> in
         (time.monotonic() - started) * 1000,
     )
     # A failed owner fails the pass once the rest are stored, so `project_queued`
-    # arms its retry, which stores only the owners still without rows.
+    # arms its retry, which stores only the owners still unstored.
     if failed is not None:
         raise failed
     return done

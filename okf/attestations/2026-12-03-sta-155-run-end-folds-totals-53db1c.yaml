@@ -1,0 +1,25 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/dave/sta-155-run-end-folds-totals"
+  at: "2026-12-03T05:35:27.448997Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because leaderboard_groups.py changed. Searched the note for leaderboard_groups, comparison and group_evidence: it lists the file only in covers and says nothing of comparison_leaderboard's evidence, which gained an optional evidence argument. The rest was not reread."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave/sta-155-run-end-folds-totals"
+  at: "2026-12-03T05:35:30.817104Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze-board.md changed. Searched the note for analyze-board: it cites only round completion on a Standard saved group, which STA-155 does not touch (STA-155 changes the totals section and the builds' evidence). The rest was not reread."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-155-run-end-folds-totals"
+  at: "2026-12-03T12:13:07.618600Z"
+  kind: reread
+  status: pass
+  method: "Read the totals section against leaderboard_totals.py after adding writer_version: stored_owners, folded_evidence, store_task_totals, _store_gap, backfill_task_totals and the 20261203 migration."
+  details: "Updated the fold, drain and start-pass paragraphs to say unstored (no rows, or a row below WRITER_VERSION) and replaced the benchmark-delete paragraph with the writer_version rule."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave/sta-155-run-end-folds-totals"
+  at: "2026-12-03T12:13:09.243800Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze-board.md changed again. Searched the note for analyze-board, totals and writer_version: it cites only round completion on a Standard saved group, which this change (the totals writer_version) does not touch. The rest was not reread."

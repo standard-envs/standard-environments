@@ -477,8 +477,10 @@ async def _score(
     limit: int,
     offset: int,
     sort: Sequence[SortKey],
+    evidence: sa.CTE | None = None,
 ) -> BenchmarkLeaderboardPage:
-    """Score *group* over *scope*'s single pool, as a custom group's page is scored."""
+    """Score *group* over *scope*'s single pool, or *evidence* folded from it, as a
+    custom group's page is scored."""
 
     async def partitions(families: dict[tuple[str, str], str]) -> dict[str, Any]:
         """The whole pool, keyed by the pool the scope names, is one partition."""
@@ -490,7 +492,7 @@ async def _score(
         group,
         GroupEvidence(
             owner_id=dataset_id,
-            evidence=group_evidence(scope),
+            evidence=group_evidence(scope) if evidence is None else evidence,
             runs=[],
             visible_tasks=await _members(session, dataset_id, principal),
             stored=[definition],
@@ -545,9 +547,10 @@ async def score_saved_group(
     limit: int,
     offset: int,
     sort: Sequence[SortKey] = (),
+    evidence: sa.CTE | None = None,
 ) -> BenchmarkLeaderboardPage:
-    """A saved group's page over its kind's pool as *viewer* sees the members; a board
-    scores a public group as no one (public tasks only), a custom one as its creator."""
+    """A saved group's page over its kind's pool (or *evidence*) as *viewer* sees the
+    members; a board scores a public group as no one, a custom one as its creator."""
     return await _score(
         session,
         dataset_id,
@@ -559,6 +562,7 @@ async def score_saved_group(
         limit,
         offset,
         sort,
+        evidence,
     )
 
 
