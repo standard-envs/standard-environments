@@ -167,6 +167,10 @@ def _patch_publish_dependencies(
         "refresh_publication_run_counts",
         AsyncMock(side_effect=lambda *_a, **_k: events.append("refresh_counts")),
     )
+    monkeypatch.setattr(
+        "ge_api.services.canonical_task_counts.refresh_canonical_task_counts",
+        AsyncMock(side_effect=lambda *_a, **_k: events.append("refresh_task_counts")),
+    )
 
 
 def test_publication_declares_is_current_column_and_partial_index() -> None:

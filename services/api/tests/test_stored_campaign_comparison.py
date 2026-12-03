@@ -425,6 +425,10 @@ async def test_republication_rebuilds_by_source_even_after_all_pins_change(monke
     )
     monkeypatch.setattr(benchmark_publishing, "require_approved_members", AsyncMock())
     monkeypatch.setattr(benchmark_publishing, "publication_changed", AsyncMock())
+    monkeypatch.setattr(
+        "ge_api.services.canonical_task_counts.queue_benchmark_families",
+        AsyncMock(return_value=0),
+    )
     session = AsyncMock()
 
     await benchmark_publishing.set_published(
