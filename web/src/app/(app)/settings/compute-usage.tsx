@@ -26,6 +26,7 @@ import {
 import {
   useCloseUsageMonth,
   useCloudRunDays,
+  useMonthCloseSent,
   useUsageAccuracy,
   useUsageAttempts,
   useUsageFeatures,
@@ -269,7 +270,7 @@ function Lines({ books, closed, ended }: { books: UsageMonth; closed: boolean; e
           {books.close ? (
             <ClosedMonth books={books} />
           ) : closed ? null : ended ? (
-            <CloseMonth books={books} />
+            <CloseMonth key={books.month} books={books} />
           ) : (
             <Status>Closes once the month has ended</Status>
           )}
@@ -306,10 +307,12 @@ function ClosedMonth({ books }: { books: UsageMonth }) {
 function CloseMonth({ books }: { books: UsageMonth }) {
   const [confirming, setConfirming] = useState(false);
   const close = useCloseUsageMonth();
+  // A close on its way or done stays so, even across month switches, until the stored month carries it.
+  const closing = useMonthCloseSent(books.month);
   if (!confirming) {
     return (
       <div className="border-t border-border pt-3">
-        <Button size="sm" variant="ghost" onClick={() => setConfirming(true)}>
+        <Button size="sm" variant="ghost" disabled={closing} onClick={() => setConfirming(true)}>
           Close month
         </Button>
       </div>
@@ -323,10 +326,10 @@ function CloseMonth({ books }: { books: UsageMonth }) {
         {books.latestUsageDate ?? "none"}.
       </p>
       <div className="flex gap-2">
-        <Button size="sm" disabled={close.isPending} onClick={() => close.mutate(books.month)}>
+        <Button size="sm" disabled={closing} onClick={() => close.mutate(books.month)}>
           Close {books.month} permanently
         </Button>
-        <Button size="sm" variant="ghost" disabled={close.isPending} onClick={() => { close.reset(); setConfirming(false); }}>
+        <Button size="sm" variant="ghost" disabled={closing} onClick={() => { close.reset(); setConfirming(false); }}>
           Cancel
         </Button>
       </div>

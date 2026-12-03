@@ -10,6 +10,7 @@ import { markFirstRows, markToken, useReportFallback, type FallbackReason } from
 import { queries } from "../../../services/zero/src/queries";
 import type { BoardPart } from "@/data/analyze-board";
 import type { CampaignTask } from "@/data/campaigns-client";
+import type { StoredMarkup, StoredMonthIndexEntry, StoredUsageMonth } from "@/data/compute-usage-stored";
 import type { DatasetPipelineDefinition, DatasetPipelineRun, DatasetPipelinePage, PipelinePageRequest } from "@/data/dataset-pipeline-client";
 import type { Role } from "@/contracts";
 import { API_BASE_URL } from "@/lib/api-base";
@@ -534,6 +535,59 @@ export function useZeroActivityInFlightDeltas(enabled: boolean): ZeroActivityInF
 /** Owner-only 1ms plugin-launch buckets over the 30-day window; empty list is a valid answer. */
 export function useZeroActivityLaunches(enabled: boolean): ZeroActivityLaunchBucket[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   return useZeroRows("activity.launches", openActivityLaunches, pickActivityLaunch, enabled, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "activity.launches" });
+}
+
+// Review finding (move compute usage to its own module) does not hold: every page's Zero
+// openers live here on `useZeroRows`, and compute usage follows them.
+/** The owner's stored month index; `ready` once the first backfill stored every listed month. */
+export type ZeroComputeUsageState = { id: string; ready: boolean; monthIndex: StoredMonthIndexEntry[]; ownerKey: string };
+/** One month's stored books before markup. */
+export type ZeroComputeUsageMonth = { month: string; document: StoredUsageMonth; ownerKey: string };
+/** One stored markup row, future effective dates included. */
+export type ZeroComputeUsageMarkup = StoredMarkup & { ownerKey: string };
+/** A waiting rewrite of a month's lines or view; a view ask with no month covers every month. */
+export type ZeroComputeUsageAsk = { askId: number; month: string | null; ownerKey: string };
+/** The ids of the month-scoped reads, so one month's three reads keep apart deadlines. */
+const usageId = (read: string, month: string | null) => (month === null ? undefined : `${read}:${month}`);
+/** The month an id from `usageId` names. */
+const usageMonth = (id: string) => id.slice(id.indexOf(":") + 1);
+/** Open the owner's month index view. */
+const openUsageIndex = (zero: Zero<Schema>) => zero.materialize(queries.computeUsage.index({}), { ttl: 60 }) as FileView;
+/** Open one month's stored books. */
+const openUsageMonth = (zero: Zero<Schema>, id: string) => zero.materialize(queries.computeUsage.month({ month: usageMonth(id) }), { ttl: 60 }) as FileView;
+/** Open the owner's markup rows. */
+const openUsageMarkups = (zero: Zero<Schema>) => zero.materialize(queries.computeUsage.markups({}), { ttl: 60 }) as FileView;
+/** Open the probe for a waiting rewrite of one month's lines. */
+const openUsagePendingMonths = (zero: Zero<Schema>, id: string) => zero.materialize(queries.computeUsage.pendingMonths({ month: usageMonth(id) }), { ttl: 60 }) as FileView;
+/** Open the probe for a waiting rebuild of one month's view. */
+const openUsagePendingViews = (zero: Zero<Schema>, id: string) => zero.materialize(queries.computeUsage.pendingViews({ month: usageMonth(id) }), { ttl: 60 }) as FileView;
+/** An index row unchanged. */
+const pickUsageState = (row: ZeroComputeUsageState): ZeroComputeUsageState => row;
+/** A month row unchanged. */
+const pickUsageMonth = (row: ZeroComputeUsageMonth): ZeroComputeUsageMonth => row;
+/** A markup row unchanged. */
+const pickUsageMarkup = (row: ZeroComputeUsageMarkup): ZeroComputeUsageMarkup => row;
+/** An ask row unchanged. */
+const pickUsageAsk = (row: ZeroComputeUsageAsk): ZeroComputeUsageAsk => row;
+/** The owner's month index row; an empty list is the refusal a non-owner gets. */
+export function useZeroComputeUsageIndex(enabled: boolean): ZeroComputeUsageState[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRows("computeUsage.index", openUsageIndex, pickUsageState, enabled, { emptyIsAnswer: true, read: "computeUsage.index" });
+}
+/** One month's stored books; an empty list means no view is stored for it. */
+export function useZeroComputeUsageMonth(month: string | null, enabled: boolean): ZeroComputeUsageMonth[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRows(usageId("computeUsage.month", month), openUsageMonth, pickUsageMonth, enabled, { emptyIsAnswer: true, read: "computeUsage.month" });
+}
+/** The owner's markup rows; an empty list means there is no markup. */
+export function useZeroComputeUsageMarkups(enabled: boolean): ZeroComputeUsageMarkup[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRows("computeUsage.markups", openUsageMarkups, pickUsageMarkup, enabled, { emptyIsAnswer: true, read: "computeUsage.markups" });
+}
+/** At most one waiting rewrite of the month's lines; empty when none waits. */
+export function useZeroComputeUsagePendingMonths(month: string | null, enabled: boolean): ZeroComputeUsageAsk[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRows(usageId("computeUsage.pendingMonths", month), openUsagePendingMonths, pickUsageAsk, enabled, { emptyIsAnswer: true, read: "computeUsage.pendingMonths" });
+}
+/** At most one waiting rebuild of the month's view; empty when none waits. */
+export function useZeroComputeUsagePendingViews(month: string | null, enabled: boolean): ZeroComputeUsageAsk[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRows(usageId("computeUsage.pendingViews", month), openUsagePendingViews, pickUsageAsk, enabled, { emptyIsAnswer: true, read: "computeUsage.pendingViews" });
 }
 
 /** One eval set a connected repository keeps as a benchmark. */

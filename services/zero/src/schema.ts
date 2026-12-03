@@ -49,6 +49,24 @@ const activityLaunchBuckets = table('activityLaunchBuckets').from('activity_laun
   bucketAt: number().from('bucket_at'), userId: string().from('user_id').optional(),
   launches: number(), ownerKey: string().from('owner_key'),
 }).primaryKey('sourceTable', 'plugin', 'userKey', 'bucketAt');
+// The owner's stored compute usage books: the month index, each month's document before markup, and
+// the markup rows; the two ask queues are read only to say whether a month's rebuild still waits.
+const computeUsageViewState = table('computeUsageViewState').from('compute_usage_view_state').columns({
+  id: string(), ready: boolean(), monthIndex: json().from('month_index'), ownerKey: string().from('owner_key'),
+}).primaryKey('id');
+const computeUsageMonthViews = table('computeUsageMonthViews').from('compute_usage_month_views').columns({
+  month: string(), document: json(), ownerKey: string().from('owner_key'),
+}).primaryKey('month');
+const computeUsageMarkupViews = table('computeUsageMarkupViews').from('compute_usage_markup_views').columns({
+  markupId: string().from('markup_id'), multiplier: string(), effectiveFrom: string().from('effective_from'),
+  ownerKey: string().from('owner_key'),
+}).primaryKey('markupId');
+const computeUsageMonthAsks = table('computeUsageMonthAsks').from('compute_usage_month_asks').columns({
+  askId: number().from('ask_id'), month: string(), ownerKey: string().from('owner_key'),
+}).primaryKey('askId');
+const computeUsageViewAsks = table('computeUsageViewAsks').from('compute_usage_view_asks').columns({
+  askId: number().from('ask_id'), month: string().optional(), ownerKey: string().from('owner_key'),
+}).primaryKey('askId');
 // Named columns only: the salt, hash and secret stay behind REST.
 const apiKeys = table('apiKeys').from('api_keys').columns({
   prefix: string(), userId: string().from('user_id'), label: string().optional(),
@@ -440,7 +458,7 @@ const customBenchmarkRelations = relationships(customBenchmarks, /** A custom be
   behindForks: one({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarkBehindForks}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, peopleDirectory, peopleInvitations, peopleDirectoryState, activityInFlightCounts, activityInFlightDeltas, activityLaunchBuckets, apiKeys, userCredentials, credentialVaultOptions, vaultEndpoints, pluginCards, pluginSettings, pluginRoleSettings, userPluginPicks, repoSources, orgs, orgMembers, githubInstallationGrants, datasets, canonicalDatasetPublications, benchmarkFacetPairs, benchmarkFacetCounts, benchmarkFacetStale, benchmarkFacetCountStale, siteCounts, repoBenchmarks, customBenchmarks, campaignViewers, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, taskDisplay, canonicalDatasetTaskMembers, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, peopleDirectory, peopleInvitations, peopleDirectoryState, activityInFlightCounts, activityInFlightDeltas, activityLaunchBuckets, computeUsageViewState, computeUsageMonthViews, computeUsageMarkupViews, computeUsageMonthAsks, computeUsageViewAsks, apiKeys, userCredentials, credentialVaultOptions, vaultEndpoints, pluginCards, pluginSettings, pluginRoleSettings, userPluginPicks, repoSources, orgs, orgMembers, githubInstallationGrants, datasets, canonicalDatasetPublications, benchmarkFacetPairs, benchmarkFacetCounts, benchmarkFacetStale, benchmarkFacetCountStale, siteCounts, repoBenchmarks, customBenchmarks, campaignViewers, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, taskDisplay, canonicalDatasetTaskMembers, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
   relationships: [taskDisplayRelations, canonicalDatasetTaskMemberRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, repoBenchmarkRelations, canonicalDatasetPublicationRelations, customBenchmarkRelations]});
 export type Schema = typeof schema;
 /** `keys` is the viewer's stored permission list (`users.permissions`); a client evaluating a query has none. */

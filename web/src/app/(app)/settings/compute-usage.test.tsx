@@ -485,6 +485,157 @@ describe("ComputeUsage", () => {
     expect(within(confirm).getByRole("button", { name: "Cancel" })).toBeDisabled();
   });
 
+  // Review finding (#3311, test callbacks need docstrings) does not hold: a test's name describes its case, as in most of the repo's tests.
+  it("shows a failed close and lets the admin retry or cancel", async () => {
+    /** Whether the next close POST fails. */
+    let fails = true;
+    const fetchMock = serve(
+      base({
+        "POST /months/2026-09/close": () =>
+          fails ? response({ detail: "Server error" }, 500) : response({ ...CLOSE, invoice_month: "2026-09" }, 201),
+      }),
+    );
+    mount();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Close month" }));
+    const confirm = screen.getByRole("group", { name: "Confirm close" });
+    await userEvent.click(within(confirm).getByRole("button", { name: "Close 2026-09 permanently" }));
+    expect(await within(confirm).findByRole("alert")).toHaveTextContent("Server error");
+    expect(within(confirm).getByRole("button", { name: "Cancel" })).toBeEnabled();
+    fails = false;
+    await userEvent.click(within(confirm).getByRole("button", { name: "Close 2026-09 permanently" }));
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(2));
+  });
+
+  it("keeps a succeeded close done after the page is left for longer than idle work is cached", async () => {
+    const fetchMock = serve(
+      base({ "POST /months/2026-09/close": () => response({ ...CLOSE, invoice_month: "2026-09" }, 201) }),
+    );
+    const { ui } = open();
+    const view = render(ui);
+    await userEvent.click(await screen.findByRole("button", { name: "Close month" }));
+    await userEvent.click(
+      within(screen.getByRole("group", { name: "Confirm close" })).getByRole("button", { name: "Close 2026-09 permanently" }),
+    );
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1));
+
+    // TanStack Query drops idle work after 5 minutes by default; the stored month may take longer.
+    vi.useFakeTimers();
+    view.unmount();
+    vi.advanceTimersByTime(5 * 60 * 1000 + 1);
+    vi.useRealTimers();
+    render(ui);
+    expect(await screen.findByRole("button", { name: "Close month" })).toBeDisabled();
+  });
+
+  it("keeps a succeeded close done while the books still read the month open, so it is not sent twice", async () => {
+    const fetchMock = serve(
+      base({ "POST /months/2026-09/close": () => response({ ...CLOSE, invoice_month: "2026-09" }, 201) }),
+    );
+    mount();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Close month" }));
+    const confirm = screen.getByRole("group", { name: "Confirm close" });
+    await userEvent.click(within(confirm).getByRole("button", { name: "Close 2026-09 permanently" }));
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1));
+    // The refetched books still read 2026-09 open, as a stored month does until its rebuild lands.
+    await waitFor(() => expect(within(confirm).getByRole("button", { name: "Close 2026-09 permanently" })).toBeDisabled());
+    expect(within(confirm).getByRole("button", { name: "Cancel" })).toBeDisabled();
+  });
+
+  it("offers another month's Close afresh after a close succeeded, even when its books are already loaded", async () => {
+    const fetchMock = serve(
+      base({
+        "GET /months": () =>
+          response({
+            months: [
+              { month: "2026-10", closed: false, ended: true, latest_usage_date: "2026-10-31" },
+              { month: "2026-09", closed: false, ended: true, latest_usage_date: "2026-09-30" },
+            ],
+            markup: MARKUP,
+          }),
+        "GET /months/2026-10": () => response(month("2026-10")),
+        "GET /months/2026-10/users": () => response([]),
+        "GET /months/2026-10/accuracy": () => response([]),
+        "GET /months/2026-10/cloud-run-days": () => response([]),
+        "POST /months/2026-09/close": () => response({ ...CLOSE, invoice_month: "2026-09" }, 201),
+      }),
+    );
+    const { ui, client } = open();
+    const view = render(ui);
+    /** The page again under the same client, after the URL moved to another month. */
+    const reopen = () => view.rerender(<QueryClientProvider client={client}><ComputeUsage /></QueryClientProvider>);
+    await screen.findByRole("button", { name: "Close month" });
+
+    url.search = new URLSearchParams("section=compute-usage&month=2026-09");
+    reopen();
+    await screen.findByRole("button", { name: /^Amy/ });
+    await userEvent.click(screen.getByRole("button", { name: "Close month" }));
+    await userEvent.click(
+      within(screen.getByRole("group", { name: "Confirm close" })).getByRole("button", { name: "Close 2026-09 permanently" }),
+    );
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1));
+
+    // 2026-10's books are cached, so they show at once rather than after a load.
+    url.search = new URLSearchParams("section=compute-usage&month=2026-10");
+    reopen();
+    await userEvent.click(await screen.findByRole("button", { name: "Close month" }));
+    const group = within(screen.getByRole("group", { name: "Confirm close" }));
+    expect(group.getByRole("button", { name: "Close 2026-10 permanently" })).toBeEnabled();
+    expect(group.getByRole("button", { name: "Cancel" })).toBeEnabled();
+  });
+
+  it("keeps a month's Close month button off when you leave and come back, while its close is in flight and after it succeeds", async () => {
+    /** Answers the close POST when the test says so. */
+    let answer: (value: Response) => void = () => undefined;
+    const posted = new Promise<Response>((resolve) => { answer = resolve; });
+    const fetchMock = serve(
+      base({
+        "GET /months": () =>
+          response({
+            months: [
+              { month: "2026-10", closed: false, ended: true, latest_usage_date: "2026-10-31" },
+              { month: "2026-09", closed: false, ended: true, latest_usage_date: "2026-09-30" },
+            ],
+            markup: MARKUP,
+          }),
+        "GET /months/2026-10": () => response(month("2026-10")),
+        "GET /months/2026-10/users": () => response([]),
+        "GET /months/2026-10/accuracy": () => response([]),
+        "GET /months/2026-10/cloud-run-days": () => response([]),
+        "POST /months/2026-09/close": () => posted,
+      }),
+    );
+    const { ui, client } = open();
+    const view = render(ui);
+    /** The page again under the same client, after the URL moved to *target*. */
+    const visit = async (target: string) => {
+      url.search = new URLSearchParams(`section=compute-usage&month=${target}`);
+      view.rerender(<QueryClientProvider client={client}><ComputeUsage /></QueryClientProvider>);
+      await screen.findByRole("button", { name: "Close month" });
+    };
+    /** 2026-09's confirm button, after opening its Close again. */
+    const confirm = async () => {
+      await userEvent.click(screen.getByRole("button", { name: "Close month" }));
+      return within(screen.getByRole("group", { name: "Confirm close" })).getByRole("button", { name: "Close 2026-09 permanently" });
+    };
+    await screen.findByRole("button", { name: "Close month" });
+    await visit("2026-09");
+    await screen.findByRole("button", { name: /^Amy/ });
+    await userEvent.click(await confirm());
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1));
+
+    await visit("2026-10");
+    await visit("2026-09");
+    expect(screen.getByRole("button", { name: "Close month" })).toBeDisabled();
+
+    answer(response({ ...CLOSE, invoice_month: "2026-09" }, 201));
+    await visit("2026-10");
+    await visit("2026-09");
+    expect(screen.getByRole("button", { name: "Close month" })).toBeDisabled();
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+  });
+
   it("offers no Close control for a month that has not ended", async () => {
     serve({
       ...base(),

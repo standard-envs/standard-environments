@@ -1,0 +1,136 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T09:11:42.117091Z"
+  kind: reread
+  status: pass
+  method: "Reread both notes' page, view and Compute usage sections against compute-usage-hooks.ts, compute-usage-stored.ts, zero-reads.tsx, services/zero/src/queries.ts and schema.ts on this branch; the worker passes were not reread (unchanged)."
+  details: "The Settings page reads its five figures from the stored views over Zero, with REST only when Zero is disabled or unavailable; new Compute usage section in zero-display-sync."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T09:11:42.117091Z"
+  kind: reread
+  status: pass
+  method: "Reread both notes' page, view and Compute usage sections against compute-usage-hooks.ts, compute-usage-stored.ts, zero-reads.tsx, services/zero/src/queries.ts and schema.ts on this branch; the worker passes were not reread (unchanged)."
+  details: "The Settings page reads its five figures from the stored views over Zero, with REST only when Zero is disabled or unavailable; new Compute usage section in zero-display-sync."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T09:11:43.490691Z"
+  kind: reread
+  status: pass
+  method: "Reread the Admin guide Compute usage passage and the test_docs_seed_content checks list against settings-admin.json; the rest of the note was not reread."
+  details: "Records the guide's new refresh, Loading\u2026 and boundary sentences."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T09:11:45.256110Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they cite zero-display-sync.md; searched both for compute usage, owner keys and KEYED_QUERIES with no hit. The added Compute usage section changes no Campaign boards or comparison text they cite; neither note was reread in full."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T09:11:45.256110Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they cite zero-display-sync.md; searched both for compute usage, owner keys and KEYED_QUERIES with no hit. The added Compute usage section changes no Campaign boards or comparison text they cite; neither note was reread in full."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T09:41:56.451467Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Compute usage section's review-fix sentences against compute-usage-hooks.ts (useStoredBooks' usageMonthArgs gate, useFollowsStoredMonth), compute-usage.tsx (CloseMonth's closing flag, months.isLoading as the only Loading\u2026) and their tests."
+  details: "Review fixes: an owed month's parts stay empty as a loading REST month's do, a refused month reads REST, a succeeded close keeps its buttons off, features and attempts refetch when the stored document is replaced."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T09:41:59.158868Z"
+  kind: reread
+  status: pass
+  method: "Re-read the STA-221 guide sentence against settings-admin.json's compute usage paragraph and the same hooks and page code."
+  details: "Guide now says a month fills in once its first figures are stored, only the month list shows Loading\u2026, Close's buttons stay off after success, and features and attempts are read again when the figures change."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T11:47:32.642399Z"
+  kind: reread
+  status: pass
+  method: "Reread the page paragraph (Settings, Compute usage: five figures from stored views over Zero, REST only when Zero is disabled or unavailable, features and attempts always on their routes) and the stored-views paragraph against compute-usage-hooks.ts and compute-usage-stored.ts after the round-3 fixes"
+  details: "No change needed: the hooks now drop REST's copy once Zero answers, refetch the drill-down on the first stored document, hold it when refused, and export BILL_TIME_ZONE; the note defers those details to zero-display-sync.md, which carries them"
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T11:47:34.286206Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for compute usage (no matches); not reread. Named only because zero-display-sync.md, which they depend on, changed in its Compute usage paragraph"
+  details: "No change: the edit is confined to zero-display-sync.md's Compute usage paragraph, which neither note cites"
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T11:47:34.286206Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for compute usage (no matches); not reread. Named only because zero-display-sync.md, which they depend on, changed in its Compute usage paragraph"
+  details: "No change: the edit is confined to zero-display-sync.md's Compute usage paragraph, which neither note cites"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T12:18:43.434484Z"
+  kind: reread
+  status: pass
+  method: "Read the compute usage paragraph against compute-usage-hooks.ts after the round-3 fixes: useFollowsStoredMonth, useUsageFeatures, useUsageAttempts, useCloseUsageMonth and useMonthCloseSent."
+  details: "Added that a refusal hides features and attempts already read, that the close mutation is kept for the page's life (gcTime Infinity), and that a failed close re-enables retry and Cancel."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T12:38:39.894264Z"
+  kind: reread
+  status: pass
+  method: "Reread the compute usage drill-down sentence against useUsageFeatures and useUsageAttempts after adding refetchOnMount always."
+  details: "Added that the features and attempts refetch on every mount, since the stored month may have moved while they were unmounted."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T12:40:16.458202Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because zero-display-sync.md changed. Searched each for zero-display-sync: campaigns.md cites it for campaign boards' stored keys and the research note links it as related; this change edits only that note's compute usage paragraph. The rest was not reread."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/dave/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T12:40:16.458202Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because zero-display-sync.md changed. Searched each for zero-display-sync: campaigns.md cites it for campaign boards' stored keys and the research note links it as related; this change edits only that note's compute usage paragraph. The rest was not reread."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/dave/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T12:51:38.624566Z"
+  kind: reread
+  status: pass
+  method: "Reread 'The month close and the owner's page' against compute-usage-hooks.ts and compute-usage.tsx after the round-4 and round-5 fixes: the close route's refusals and the five figures over Zero still hold, and a person's features and attempts still always read their routes; the rest of the note was not reread."
+  details: "No change needed: the fixes alter only when the drill-down refetches or hides and how long the client keeps a sent close, which zero-display-sync.md carries."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/dave/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T12:51:40.157068Z"
+  kind: reread
+  status: pass
+  method: "Reread the Admin guide Compute usage entry against settings-admin.json's Close month paragraph after the round-4 fix; the rest of the note was not reread."
+  details: "Added that a failed close turns the buttons back on, as the guide now says."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T14:08:00.773555Z"
+  kind: reread
+  status: pass
+  method: "Reread the Compute usage drill-down sentences against useFollowsStoredMonth's invalidation in compute-usage-hooks.ts and the new cached-page and staggered-state tests; the rest of the note was not reread."
+  details: "Added that a rebuild or markup change marks every person's cached drill-down of the month stale by prefix and refetches only the shown reads, once."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T14:22:58.365861Z"
+  kind: reread
+  status: pass
+  method: "Reread the Compute usage close and drill-down sentences against CloseMonth in compute-usage.tsx and useFollowsStoredMonth's hidden/ready in compute-usage-hooks.ts after the last review fixes; the rest of the note was not reread."
+  details: "Close month itself stays off while a close is sent or done; drill-down data hides whenever the books do, and stays while Zero only connects."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/dave/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T14:23:00.729670Z"
+  kind: reread
+  status: pass
+  method: "Reread the Admin guide Compute usage entry against settings-admin.json's Close month paragraph after the last review fix; the rest of the note was not reread."
+  details: "The guide now says Close month itself stays off after a month switch while a close is sent or done."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T15:10:10.123004Z"
+  kind: reread
+  status: pass
+  method: "Reread the compute-usage drill-down paragraph against useFollowsStoredMonth, useUsageFeatures and useUsageAttempts in web/src/data/compute-usage-hooks.ts, and the useLiveSubjects rule in live-events.md; the rest of the note was not reread."
+  details: "A rebuild or markup change marks the month's drill-downs stale with no refetch; each hook reads its own shown drill-down again once, after a read already under way."
