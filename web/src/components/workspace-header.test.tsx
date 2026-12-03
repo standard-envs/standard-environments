@@ -59,6 +59,14 @@ describe("WorkspaceHeader slim line (STA-291)", () => {
     expect(screen.getByRole("heading", { name: "Campaigns" })).toHaveClass("text-base");
   });
 
+  it("keeps a wrapped row close to the next so a narrow screen stays slim", () => {
+    render(<WorkspaceHeader title="Campaigns" actions={<button type="button">New</button>} />);
+
+    const row = screen.getByRole("banner").firstElementChild!;
+    expect(row).toHaveClass("gap-y-1.5");
+    expect(row).not.toHaveClass("gap-y-3");
+  });
+
   it("gives the description as the title's tooltip and renders no paragraph", () => {
     render(<WorkspaceHeader title="Harnesses" description="Explore the code. Make it your own." />);
 

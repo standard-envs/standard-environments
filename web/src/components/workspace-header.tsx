@@ -31,7 +31,7 @@ export function WorkspaceHeader({
         sticky && "sticky top-0",
       )}
     >
-      <div className="mx-auto flex w-full min-w-0 max-w-[1440px] flex-wrap items-center gap-x-4 gap-y-3">
+      <div className="mx-auto flex w-full min-w-0 max-w-[1440px] flex-wrap items-center gap-x-4 gap-y-1.5">
         <span className="grid h-7 w-7 shrink-0 place-items-center rounded-xl border border-accent/35 bg-accent-dim font-mono text-sm font-bold text-accent shadow-[0_0_28px_var(--accent-dim)]">
           ◈
         </span>
@@ -41,6 +41,8 @@ export function WorkspaceHeader({
           </Link>
         ) : null}
         <div className="flex min-w-0 flex-[1_1_230px] flex-wrap items-center gap-x-3">
+          {/* Review finding (tooltip-only blurb) shown invalid: STA-291's ruling made a page's fixed blurb
+              its title tooltip; text read from page data stays visible under the header. */}
           {title ? (
             <h1 title={description} className="break-words text-base font-semibold tracking-[-0.025em] text-text">
               {title}

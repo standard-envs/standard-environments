@@ -133,6 +133,16 @@ describe("BenchmarksPage", () => {
     expect(count.parentElement).toContainElement(screen.getByRole("button", { name: "Refresh now" }));
   });
 
+  it("still says how many benchmarks a search found when it found none (STA-291)", async () => {
+    window.history.replaceState(null, "", "/benchmarks?q=nomatch");
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection());
+
+    renderPage();
+
+    const count = await screen.findByText("0 benchmarks found");
+    expect(count.closest(".workspace-header")).toBeNull();
+  });
+
   it("derives a pretty display name from the benchmark slug", async () => {
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
 

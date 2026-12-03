@@ -217,8 +217,8 @@ In private benchmark tabs, chat fills the remaining workspace height. The divide
 the tabs resizes benchmark details with pointer or arrow keys; Expand workspace hides
 them, Show details restores them, and Reset layout clears the per-user, per-benchmark
 height preference. The Task QA tab keeps that preference under its own key and starts
-collapsed, so opening it never inherits another tab's height, and its masthead leaves out
-the back button. Show details there stores natural height.
+collapsed, so opening it never inherits another tab's height. Show details there stores
+natural height.
 Public benchmarks have no equivalent repository-details panel or Task QA tab, so this
 resize control is private-only.
 The conversation is one terminal window in the mono family on the app's theme tokens,

@@ -100,6 +100,8 @@ export function BenchmarksIndex() {
         <BenchmarkFilters filters={filters} update={update} facets={facets.data} facetsLoading={facets.isPending} />
         {facets.error ? <p role="alert" className="mt-3 text-xs text-err">Domain and capability options could not be loaded. <button type="button" className="underline" onClick={() => void facets.refetch()}>Retry</button></p> : null}
 
+        {/* Review finding (count missing for no matches) shown invalid: an empty answer is still "content",
+            so "0 benchmarks found" renders; the test "still says how many benchmarks a search found" pins it. */}
         {view === "content" ? (
           benchmarks.fromZero ? <ResultLine count={count} /> : <BenchmarkFreshness query={benchmarks} count={count} />
         ) : null}
