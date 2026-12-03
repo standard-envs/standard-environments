@@ -304,7 +304,8 @@ def _fetch(bare: Path, source: Path, commit: str, ref: str, name: str) -> None:
     commit `source` lacks is refused as `name`."""
     # Review finding shown invalid (#1996): the depth is the design, not a cap. The world serves one commit
     # because history is this repository's 427 MiB pack per world built (2026-11-19); a push through the
-    # depth-1 world works (test_the_executors_github_sign_in_is_the_targets_owner_and_pushes_a_bot_branch).
+    # depth-1 world works (test_the_executors_github_sign_in_is_the_targets_owner_and_pushes_a_bot_branch),
+    # and so does uv 0.13.5's fetch of a pin with a parent (test_a_pin_with_a_parent_is_fetched_as_uv_does).
     fetch = ["git", "-C", str(bare), "fetch", "-q", "--depth=1", "--no-tags", source.resolve().as_uri()]
     done = subprocess.run([*fetch, f"{commit}:{ref}"], env=_git_env(), capture_output=True, text=True)
     if done.returncode:
@@ -339,8 +340,15 @@ def git_sources(lock: str) -> dict[str, list[str]]:
     return {repo: sorted(commits) for repo, commits in pinned.items()}
 
 
-def pinned(bare: Path, branch: str) -> dict[str, list[str]]:
-    """The git sources the `uv.lock` on `branch` of the bare repository pins; none when the branch holds no lock."""
+def _target() -> dict[str, Any]:
+    """The target row the plugin's settings name: the repository the world serves in full."""
+    settings = _toml(PLUGIN / "src" / "config" / "settings.toml")
+    return _toml(PLUGIN / "src" / "graph" / "targets" / f"{settings['target']}.toml")
+
+
+def pinned(bare: Path, branch: str, case: str) -> dict[str, list[str]]:
+    """The git sources the `uv.lock` on `branch` of the bare repository pins, none when it holds no lock; a lock that
+    pins the target, which the world serves in full already, is refused as `case`."""
     argv = ["git", "--git-dir", str(bare)]
     listed = subprocess.run(
         [*argv, "ls-tree", "--name-only", branch, "--", "uv.lock"], env=_git_env(), capture_output=True, text=True
@@ -352,7 +360,10 @@ def pinned(bare: Path, branch: str) -> dict[str, list[str]]:
     done = subprocess.run(
         [*argv, "show", f"{branch}:uv.lock"], env=_git_env(), capture_output=True, text=True, check=True
     )
-    return git_sources(done.stdout)
+    pins = git_sources(done.stdout)
+    if (repo := _target()["repo"]) in pins:
+        raise ValueError(f"{case}: its uv.lock pins {repo}, the target, which the world serves in full already")
+    return pins
 
 
 def copy_pins(bare: Path, source: Path, repo: str, commits: list[str]) -> None:
@@ -430,7 +441,7 @@ def build(case: Path, folder: Path, source: Path) -> World:
     # each case's codex to finishes or quota and the generator refuses quota by name.
     reviews = _needed(wanted, "codex", case) == "finishes"
     settings = _toml(PLUGIN / "src" / "config" / "settings.toml")
-    target = _toml(PLUGIN / "src" / "graph" / "targets" / f"{settings['target']}.toml")
+    target = _target()
     senders = _toml(PLUGIN / "src" / "intake" / "senders.toml")["senders"]
     mail = render_mail(_recorded(alert["email"]), alert, senders)
     project = _project(policy, alerts, case)
@@ -512,9 +523,7 @@ def build(case: Path, folder: Path, source: Path) -> World:
     if on_top := raw["repository"].get("on_top"):
         put_on_top(root / f"{repo}.git", branch, [PLUGIN / path for path in on_top], folder, case.name)
     # The commit's lock decides what else is served, so no case names its dependencies; each is read-only below.
-    pins = pinned(root / f"{repo}.git", branch)
-    if repo in pins:
-        raise ValueError(f"{case.name}: its uv.lock pins {repo}, the target, which the world serves in full already")
+    pins = pinned(root / f"{repo}.git", branch, case.name)
     serve_pins(root, source, pins)
     git = GithubGit(
         log,

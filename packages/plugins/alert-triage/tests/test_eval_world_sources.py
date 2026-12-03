@@ -97,10 +97,10 @@ def test_the_served_branchs_uv_lock_is_the_one_read(tmp_path: Path) -> None:
     for name in ("with", "without"):
         git(tmp_path, "clone", "-q", "--bare", str(tmp_path / name), str(tmp_path / f"{name}.git"))
 
-    assert world.pinned(tmp_path / "with.git", "main") == {DEPENDENCY: [OLD]}
-    assert world.pinned(tmp_path / "without.git", "main") == {}
+    assert world.pinned(tmp_path / "with.git", "main", "case") == {DEPENDENCY: [OLD]}
+    assert world.pinned(tmp_path / "without.git", "main", "case") == {}
     with pytest.raises(ValueError, match="with.git cannot list nope"):
-        world.pinned(tmp_path / "with.git", "nope")
+        world.pinned(tmp_path / "with.git", "nope", "case")
 
 
 class Served:
@@ -152,6 +152,32 @@ def test_ls_remote_and_a_fetch_of_the_pinned_commit_answer_for_a_sign_in(served,
     assert f"{served.sha}\trefs/pins/{served.sha}" in listed
     assert fetched.returncode == 0
     assert git(served.work, "cat-file", "-t", served.sha).stdout.strip() == "commit"
+
+
+def test_a_pin_with_a_parent_is_fetched_as_uv_does(tmp_path: Path) -> None:
+    """The depth-1 copy of a commit with history answers uv's `+<sha>:refs/commit/<sha>` fetch, and its tree reads."""
+    source = tmp_path / "source"
+    _repo(source, {"pyproject.toml": "[project]\nname = 'old'\n"})
+    (source / "pyproject.toml").write_text("[project]\nname = 'harbor'\n")
+    git(source, "commit", "-q", "-am", "pinned again")
+    sha = git(source, "rev-parse", "HEAD").stdout.strip()
+    made = Served(tmp_path, source, sha)
+    try:
+        git(
+            made.work,
+            *signed_in(STRANGER),
+            "fetch",
+            "--force",
+            "--update-head-ok",
+            made.remote,
+            f"+{sha}:refs/commit/{sha}",
+        )
+
+        assert git(made.work, "rev-parse", f"{sha}^0").stdout.strip() == sha
+        assert "name = 'harbor'" in git(made.work, "show", f"{sha}:pyproject.toml").stdout
+    finally:
+        made.server.shutdown()
+        made.server.server_close()
 
 
 def test_a_push_is_refused_as_github_refuses_one_without_write_access(served) -> None:
@@ -229,6 +255,18 @@ def test_a_lock_that_pins_the_target_itself_is_refused_by_name(tmp_path: Path, m
 
     with pytest.raises(ValueError, match=f"error-line-right-fix.*pins {TARGET}, the target"):
         world.build(PLUGIN / "evals" / "generator" / "cases" / "error-line-right-fix", folder, tmp_path)
+
+
+def test_a_source_run_refuses_a_lock_that_pins_the_target_as_the_build_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`generate --source` refuses by name the lock the build refuses, so the trial's world never fails on it later."""
+    source = tmp_path / "source"
+    sha = _repo(source, {"pyproject.toml": "[project]\nname = 'harbor'\n"})
+    monkeypatch.setattr(generate.world, "shallow_copy", _target_holding(tmp_path, _lock(("self", _pin(TARGET, sha)))))
+
+    with pytest.raises(ValueError, match=f"{CASE.name}.*pins {TARGET}, the target"):
+        generate.world_layout(tmp_path / "context", CASE, source)
 
 
 def test_a_source_run_lays_each_lock_pin_into_the_case_commit_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

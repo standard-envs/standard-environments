@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read the eval section's STA-323 sentences again after the review round (a lock that pins the target is refused by name, a commit with no uv.lock pins nothing, the read-only sign-in rule) against world.py pinned/build, fake_github_rest.py contents_access and test_eval_world_sources.py, and ran the world, generator and fake tests; the note's other sections were not re-read."
   details: "STA-323 review round: no uv.lock pins nothing, a lock pinning the target itself is refused by name."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-323-world-serves-uv-lock-git-sources"
+  at: "2026-12-03T06:18:10.993816Z"
+  kind: reread
+  status: pass
+  method: "Re-read the eval section's sentence on the lock that pins the target against world.pinned (refuses it by case name), world.build, generate.world_layout and generate._holds, which now pass the case name; not read: the rest of the note, unchanged by this round."
+  details: "STA-323 round 2: a lock that pins the target itself is refused by the case's name in generate --source as in the build."

@@ -281,6 +281,7 @@ it only while it is empty, never a task another run swapped in. A refusal prints
 - with `--source`, a repository `shallow_copy` cannot fetch the case's commit from, or that lacks a
   commit the case's `uv.lock` pins in a git source: the refusal names it and prints the one-time
   `git -C <source> fetch https://github.com/<repo> <sha>:refs/pins/<sha>` that fixes it;
+- with `--source`, a lock whose git source is the target itself, which `build` refuses the same way;
 - a run while another is writing the same `--out`, by name: each task's stage beside its folder
   has one name, so two runs at once would delete each other's work;
 - a file the sidecar's layout copies that is reached through a link or whose path leaves the

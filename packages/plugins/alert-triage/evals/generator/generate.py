@@ -187,7 +187,7 @@ def world_layout(root: Path, case: Path, source: Path | None) -> Path:
         commit = tomllib.loads((case / "case.toml").read_text(encoding="utf-8"))["repository"]["commit"]
         bare = root / sidecar.SOURCE.name
         world.shallow_copy(bare, "main", source, commit)
-        for repo, pins in world.pinned(bare, "main").items():  # the lock's git sources, which the world serves too
+        for repo, pins in world.pinned(bare, "main", case.name).items():  # the lock's git sources, served too
             world.copy_pins(bare, source, repo, pins)
     return root / (WORLD / "sidecar.py").relative_to(REPO_ROOT)
 
@@ -560,7 +560,9 @@ def _holds(copy: Path, slug: str) -> bool:
         capture_output=True,
         text=True,
     ).stdout.split()
-    return {sha for pins in world.pinned(copy, "main").values() for sha in pins} <= {
+    # Review (bot, 2026-12-03), not changed: only `copy_pins` writes `refs/pins/<sha>`, by fetching that sha, so a
+    # ref's name is its commit; `main` alone is compared by commit, since its name says nothing about it.
+    return {sha for pins in world.pinned(copy, "main", slug).values() for sha in pins} <= {
         ref.removeprefix(f"{world.PINS}/") for ref in kept
     }
 
