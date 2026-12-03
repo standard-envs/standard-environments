@@ -154,13 +154,11 @@ REST reads run, while Zero reconnects, and after transient REST failures.
 An owner change, Zero authorization withdrawal or REST access refusal clears
 prior rows and aborts in-flight history reads, including a refusal that lands
 while Zero is pending. The refusal travels on the shared query error, so every
-Vault observer on a page withdraws. A 403 on the revoked-history read while Zero
-has not answered becomes that query's refusal too, after any older list read is
-cancelled. A refused read that began before a newer complete Zero answer leaves
-that answer in place. After
-withdrawal, a successful
-owner REST read authorizes the new answer, which can stay visible through
-subsequent transient failures. A stored Studio
+Vault observer on a page withdraws. A refused read that began before a newer
+complete Zero answer leaves that answer in place. A failed history read never
+changes the list. A held REST list follows later REST answers while Zero is
+pending. After withdrawal, a successful owner REST read authorizes the new
+answer, which can stay visible through subsequent transient failures. A stored Studio
 request that no longer matches the schema is omitted from the display's prefill.
 
 Since 2026-12-02 (STA-219), Dataset imports reads its existing pipeline definitions

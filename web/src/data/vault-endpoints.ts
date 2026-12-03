@@ -45,13 +45,12 @@ export function useVaultEndpoints(userId: string, replica: EndpointReplica) {
   const endpointRevokedAt = replica && typeof replica === "object" && "zeroReadRevokedAt" in replica
     ? replica.zeroReadRevokedAt : undefined;
   const restEndpoints = replica === undefined || endpointRevokedAt !== undefined;
-  const committedSource = useRef({ key: endpointKey, zeroAnswered: 0, zeroLive: false });
+  const committedSource = useRef({ key: endpointKey, zeroAnswered: 0 });
   // Review, shown invalid: each observer reads its own materialized Zero view (`zero-reads.tsx`), so its held
   // rows are as new as its own view's answer; there is no one shared transition to stamp.
   useLayoutEffect(/** Order committed complete Zero answers, which outrank REST reads begun before them. */ () => {
-    const zeroLive = Array.isArray(replica);
     const prior = committedSource.current.key === endpointKey ? committedSource.current.zeroAnswered : 0;
-    committedSource.current = { key: endpointKey, zeroAnswered: zeroLive ? ++endpointReadOrder : prior, zeroLive };
+    committedSource.current = { key: endpointKey, zeroAnswered: Array.isArray(replica) ? ++endpointReadOrder : prior };
   }, [endpointKey, replica]);
   const [refusal, setRefusal] = useState<Error>();
 
@@ -78,7 +77,8 @@ export function useVaultEndpoints(userId: string, replica: EndpointReplica) {
     setEndpointAnswer(undefined);
   } else if (Array.isArray(replica) && (sameOwnerAnswer?.rows !== replica || sameOwnerAnswer.source !== "zero")) {
     setEndpointAnswer({ key: endpointKey, rows: replica, source: "zero" });
-  } else if (restEndpoints && !endpointResetting && endpoints.isSuccess && endpoints.data
+  // A held REST list keeps following the REST cache while Zero is pending; a held Zero list does not.
+  } else if ((restEndpoints || sameOwnerAnswer?.source === "rest") && !endpointResetting && endpoints.isSuccess && endpoints.data
     && (sameOwnerAnswer?.rows !== endpoints.data || sameOwnerAnswer.source !== "rest")) {
     setEndpointAnswer({ key: endpointKey, rows: endpoints.data, source: "rest" });
   }
@@ -106,26 +106,16 @@ export function useVaultEndpoints(userId: string, replica: EndpointReplica) {
   const listRevoked = useCallback(async () => {
     const controller = new AbortController();
     historyScope.requests.add(controller);
-    const began = ++endpointReadOrder;
+    // Review, shown invalid: this GET never answers 403 (`get_current_user` gives 401, profile checks refuse
+    // writes only), so a failed history read never withdraws the list; the list read and Zero decide it.
     try {
       const rows = await api.fetchEndpoints(controller.signal, true);
       controller.signal.throwIfAborted();
       return rows.filter(/** REST authenticates the owner; history contains only revoked rows. */ (row) => !!row.revokedAt);
-    } catch (error) {
-      // History is the list route: while Zero has not answered, its 403 is the list's refusal for every observer.
-      // Review: a 401 withdraws nothing on purpose. App-wide, only a 403 drops read rows (`query-client.ts`).
-      const { zeroAnswered, zeroLive } = committedSource.current;
-      if (!controller.signal.aborted && error instanceof api.ApiRequestError && refusedAccess(error) && !zeroLive && began > zeroAnswered) {
-        refusedListReads.set(error, began);
-        await queryClient.cancelQueries({ queryKey: endpointKey, exact: true });
-        queryClient.getQueryCache().find({ queryKey: endpointKey, exact: true })
-          ?.setState({ data: undefined, dataUpdatedAt: 0, error, errorUpdatedAt: Date.now(), status: "error" });
-      }
-      throw error;
     } finally {
       historyScope.requests.delete(controller);
     }
-  }, [historyScope, endpointKey, queryClient]);
+  }, [historyScope]);
 
   const heldEndpointData = !endpointRefusal && (endpointRevokedAt === undefined || !endpointResetting)
     ? sameOwnerAnswer?.rows : undefined;
