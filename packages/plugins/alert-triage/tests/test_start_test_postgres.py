@@ -53,7 +53,7 @@ def test_a_non_root_caller_whose_cluster_answers_as_ge_exits_zero(tmp_path):
     assert "already answers" in done.stdout
     probe = [call for call in calls if call.startswith("psql ")]
     assert len(probe) == 1 and all(
-        part in probe[0] for part in ("PGPASSWORD=ge", "-h 127.0.0.1", "-U ge", "-d postgres")
+        part in probe[0] for part in ("PGPASSWORD=ge", "-h 127.0.0.1", "-p 5432", "-U ge", "-d postgres")
     )
     assert [call for call in calls if not call.startswith("psql ")] == []
 
@@ -66,6 +66,8 @@ def test_a_non_root_caller_whose_cluster_does_not_answer_is_told_root_must_start
     assert [call for call in calls if not call.startswith("psql ")] == []
 
 
+# Review finding shown invalid (STA-318): the root branch is unchanged, and running this on Debian would need a
+# change to root's PATH line, which this PR leaves as it was; the principal's Mac gate runs it.
 @pytest.mark.skipif(
     any((Path(sbin) / "runuser").exists() for sbin in SBIN),
     reason="the script puts sbin ahead of the stubs, so this host's real runuser would run instead of the stub",
