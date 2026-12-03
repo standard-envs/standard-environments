@@ -59,6 +59,7 @@ const DEADLINE_CASES = {
   "20": "the fallback: reported once as slow under the read's own name, and only when the deadline passes",
   "21": "rows shown before the deadline: nothing is reported",
   "22": "a read that reported slow and then loses its connection: it also reports not-answering, once, and REST keeps answering",
+  "23": "REST at the deadline, then a reconnect with or without a failed connect: REST stays on screen, with no wait in between",
 } as const;
 /** The table rows that have a test, filled as the tests below register. */
 const covered = new Set<string>();
@@ -618,6 +619,29 @@ deadlineCaseEach("22", async ({ useRead, reported }) => {
     await elapse(ZERO_WAIT_DEADLINE_MS);
     expect(screen.getByTestId("read")).toHaveTextContent("rest");
     expect(fallbacks()).toEqual([`${reported}: slow`, `${reported}: not-answering`]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+deadlineCaseEach("23", async ({ useRead }) => {
+  visitFresh("/deadline-pair");
+  slowReplica();
+  try {
+    /** Show what one read returns. */
+    function Probe() { return <span data-testid="read">{shownRead(useRead())}</span>; }
+    render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.listeners).toHaveLength(1));
+    await elapse(ZERO_WAIT_DEADLINE_MS + MARGIN_MS);
+    expect(screen.getByTestId("read")).toHaveTextContent("rest");
+    act(() => connectTo("connecting"));
+    expect(screen.getByTestId("read")).toHaveTextContent("rest");
+    act(() => connectTo("connected"));
+    expect(screen.getByTestId("read")).toHaveTextContent("rest");
+    act(() => connectTo("connecting", "ConnectTimeout"));
+    act(() => connectTo("connected"));
+    await elapse(MARGIN_MS);
+    expect(screen.getByTestId("read")).toHaveTextContent("rest");
   } finally {
     vi.useRealTimers();
   }

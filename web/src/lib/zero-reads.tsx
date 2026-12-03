@@ -213,6 +213,8 @@ function useDeadlineKey(id: string | undefined): string {
 /** *settled*, with REST's answer in place of a wait that `useRestHold` holds, for list and display reads. */
 function useRestUntilZero<Answer>(key: string, { answer, reason }: { answer: Answer; reason?: FallbackReason }): { answer: Answer | undefined; reason?: FallbackReason } {
   const { held, record } = useRestHold(key, answer === ZERO_PENDING);
+  // Review (the deadline's REST answer is not recorded here) does not hold: `useZeroSlow` keeps that answer while the read waits under its key,
+  // reconnects included, and a wait ends only by an answer that records its own reason or would end the hold (deadline table row 23).
   record(answer === undefined && reason !== "no-row" ? reason : undefined);
   return held ? { answer: undefined, reason: held } : { answer, reason };
 }
