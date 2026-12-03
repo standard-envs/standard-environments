@@ -77,10 +77,13 @@ def test_a_lock_names_each_repository_once_with_every_commit_pinned_there() -> N
     [
         (f"https://gitlab.com/davidbzyk/harbor-patches?rev={OLD}#{OLD}", "gitlab.com"),
         (f"https://github.com/{DEPENDENCY}?rev={OLD}", "pins no commit"),
+        (f"https://github.com/../../outside?rev={OLD}#{OLD}", "not an owner/name repository"),
+        (f"https://github.com/{DEPENDENCY}/extra?rev={OLD}#{OLD}", "not an owner/name repository"),
     ],
 )
 def test_a_source_the_world_cannot_serve_is_refused_by_the_packages_name(url: str, refusal: str) -> None:
-    """Another host, or a source with no locked commit, is refused naming the package and why."""
+    """Another host, a source with no locked commit, or a path that is not `owner/name` (one that climbs out of the
+    served folder included), is refused naming the package and why."""
     with pytest.raises(ValueError, match=rf"harbor.*{refusal}"):
         world.git_sources(_lock(("harbor", url)))
 
@@ -167,7 +170,7 @@ def test_a_source_the_build_source_lacks_is_refused_by_name_with_the_command_tha
     """The refusal names the repository, the commit and the source, and prints the one-time fetch that fixes it."""
     source = tmp_path / "source"
     _repo(source, {"README.md": "no pin here\n"})
-    asked = f"git -C {source.resolve()} fetch https://github.com/{DEPENDENCY} {OLD}"
+    asked = f"git -C {source.resolve()} fetch https://github.com/{DEPENDENCY} {OLD}:refs/pins/{OLD}"
 
     with pytest.raises(ValueError, match=re.escape(f"{DEPENDENCY} {OLD} cannot be fetched from")) as refused:
         world.serve_pins(tmp_path / "served", source, {DEPENDENCY: [OLD]})

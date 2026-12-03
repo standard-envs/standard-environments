@@ -138,8 +138,8 @@ holds when the run is over.
   `uv.lock` on that branch and copies each commit a `git` source of it pins (the gate's `uv run`
   fetches `harbor-patches`) from the build source into its own repository, read-only: a sign-in
   reads it and a push gets GitHub's 403. A pin the source lacks is refused by repository and commit,
-  with the command that fetches it there once (`git -C <source> fetch https://github.com/<repo>
-  <sha>`). `put_on_top` moves its branch
+  with the command that fetches it there once, under a ref so `git gc` keeps it (`git -C <source> fetch
+  https://github.com/<repo> <sha>:refs/pins/<sha>`). `put_on_top` moves its branch
   to one commit holding the case's `on_top` patches, made by a fixed identity at the case commit's
   date so each build serves the same id, and a patch that does not apply fails the build naming the
   case and the patch. `dependency-bump` uses it to serve the gate's receipt checker as PR 1773 left
@@ -280,7 +280,7 @@ it only while it is empty, never a task another run swapped in. A refusal prints
   naming the package and the count;
 - with `--source`, a repository `shallow_copy` cannot fetch the case's commit from, or that lacks a
   commit the case's `uv.lock` pins in a git source: the refusal names it and prints the one-time
-  `git -C <source> fetch https://github.com/<repo> <sha>` that fixes it;
+  `git -C <source> fetch https://github.com/<repo> <sha>:refs/pins/<sha>` that fixes it;
 - a run while another is writing the same `--out`, by name: each task's stage beside its folder
   has one name, so two runs at once would delete each other's work;
 - a file the sidecar's layout copies that is reached through a link or whose path leaves the

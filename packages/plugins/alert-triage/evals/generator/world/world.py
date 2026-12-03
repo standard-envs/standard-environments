@@ -322,7 +322,7 @@ def shallow_copy(bare: Path, branch: str, source: Path, commit: str) -> None:
 
 def git_sources(lock: str) -> dict[str, list[str]]:
     """Each GitHub repository a package of the uv.lock text is pinned to, with the sorted commits pinned there; a
-    git source elsewhere, or with no locked commit, is refused by its package's name."""
+    git source elsewhere, with no locked commit or off `owner/name`, is refused by its package's name."""
     pinned: dict[str, set[str]] = {}
     for package in tomllib.loads(lock).get("package", []):
         if (url := package.get("source", {}).get("git")) is None:
@@ -332,7 +332,10 @@ def git_sources(lock: str) -> dict[str, list[str]]:
             raise ValueError(f"{package['name']}: the git source {url} is not on github.com, the one host served")
         if not found.fragment:
             raise ValueError(f"{package['name']}: the git source {url} pins no commit")
-        pinned.setdefault(found.path.strip("/").removesuffix(".git"), set()).add(found.fragment)
+        repo = found.path.strip("/").removesuffix(".git")
+        if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", repo):  # the path becomes a folder under the served root
+            raise ValueError(f"{package['name']}: the git source {url} is not an owner/name repository")
+        pinned.setdefault(repo, set()).add(found.fragment)
     return {repo: sorted(commits) for repo, commits in pinned.items()}
 
 
@@ -359,7 +362,7 @@ def copy_pins(bare: Path, source: Path, repo: str, commits: list[str]) -> None:
         try:
             _fetch(bare, source, commit, f"{PINS}/{commit}", f"{repo} {commit}")
         except ValueError as refused:
-            once = f"git -C {source.resolve()} fetch https://github.com/{repo} {commit}"
+            once = f"git -C {source.resolve()} fetch https://github.com/{repo} {commit}:{PINS}/{commit}"
             raise ValueError(f"{refused}; fetch it into the source once with: {once}") from None
 
 
