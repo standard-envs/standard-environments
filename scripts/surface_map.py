@@ -420,6 +420,7 @@ class SurfaceMap:
     fixtures: dict[str, frozenset[str]]
     imports: dict[str, frozenset[str]]
     direct: dict[str, frozenset[str]]
+    import_sources: dict[str, frozenset[str]]
 
     def uses(self) -> Counter[str]:
         """How many tests link to each source file."""
@@ -546,9 +547,11 @@ def build(files: dict[str, dict[str, Any]], ghosts: Iterable[str] = ()) -> Surfa
     links: dict[str, dict[str, str]] = {}
     direct: dict[str, frozenset[str]] = {}
     imports: dict[str, frozenset[str]] = {}
+    import_sources: dict[str, frozenset[str]] = {}
     for test in tests:
         facts = files[test]
         link: dict[str, str] = {}
+        statically_imported: set[str] = set()
         unknown_import = UNRESOLVED_DYNAMIC_IMPORT in facts["imports"]
         for key in facts["paths"]:
             for source in route_paths.get(key, ()):
@@ -559,6 +562,7 @@ def build(files: dict[str, dict[str, Any]], ghosts: Iterable[str] = ()) -> Surfa
                     unknown_import = True
                 else:
                     link[source] = "import"
+                    statically_imported.add(source)
         test_path = Path(test)
         unknown_import |= any(
             Path(helper).name == "conftest.py"
@@ -570,10 +574,20 @@ def build(files: dict[str, dict[str, Any]], ghosts: Iterable[str] = ()) -> Surfa
         direct[test] = frozenset(names[i] for i in facts["imports"] if i in names)
         for target in direct[test]:
             link[target] = "import"
+        statically_imported.update(direct[test])
+        statically_imported.update(
+            source
+            for helper in helpers.values()
+            if Path(helper).name == "conftest.py"
+            and test_path.is_relative_to(Path(helper).parent)
+            for source in helper_sources[helper]
+            if source != UNRESOLVED_DYNAMIC_IMPORT
+        )
         test_imports = set(facts["imports"])
         if unknown_import:
             test_imports.add(UNRESOLVED_DYNAMIC_IMPORT)
         imports[test] = frozenset(test_imports)
+        import_sources[test] = frozenset(statically_imported)
         for source in _named_sources(test, stems):
             link[source] = "named"
         links[test] = link
@@ -588,6 +602,7 @@ def build(files: dict[str, dict[str, Any]], ghosts: Iterable[str] = ()) -> Surfa
         fixtures={key: frozenset(value) for key, value in fixtures.items()},
         imports=imports,
         direct=direct,
+        import_sources=import_sources,
     )
 
 
@@ -1043,8 +1058,8 @@ def _unknown_importers(current: SurfaceMap, path: str) -> dict[str, str]:
             roots.add(str(owner / "scripts"))
         roots.update(
             linked_root
-            for linked, kind in current.links[test].items()
-            if kind == "import" and (linked_root := _source_root(linked))
+            for linked in current.import_sources[test]
+            if (linked_root := _source_root(linked))
         )
         if root in roots:
             found[test] = "unknown-import"
@@ -1186,7 +1201,7 @@ def linked(current: SurfaceMap, path: str) -> dict[str, str]:
 
 
 #: The map of a tree with nothing a test can be aimed at.
-NO_MAP = SurfaceMap(frozenset(), (), {}, {}, {}, {}, {}, {}, {}, {})
+NO_MAP = SurfaceMap(frozenset(), (), {}, {}, {}, {}, {}, {}, {}, {}, {})
 
 
 @dataclass(frozen=True)

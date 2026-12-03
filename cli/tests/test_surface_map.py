@@ -169,6 +169,57 @@ def test_unresolved_dynamic_import_stays_in_its_source_roots() -> None:
     assert _chosen(current, plugin_change) == {plugin_test}
 
 
+@pytest.mark.parametrize(
+    ("test_import", "support"),
+    [
+        ("from ge_api.settings import StorageSettings\n", {}),
+        (
+            "from settings_support import StorageSettings\n",
+            {
+                "packages/plugins/alert-triage/tests/settings_support.py": (
+                    "from ge_api.settings import StorageSettings\n"
+                )
+            },
+        ),
+        (
+            "def test_it(): ...\n",
+            {
+                "packages/plugins/alert-triage/tests/conftest.py": (
+                    "from ge_api.settings import StorageSettings\n"
+                    "import importlib\n"
+                    "importlib.import_module(resolve_target())\n"
+                )
+            },
+        ),
+    ],
+)
+def test_unresolved_import_keeps_imported_roots_when_named(
+    test_import: str, support: dict[str, str]
+) -> None:
+    """Named static and helper imports still scope unresolved loaders."""
+    imported = "services/api/src/ge_api/settings.py"
+    changed = "services/api/src/ge_api/workspaces.py"
+    test = "packages/plugins/alert-triage/tests/test_settings.py"
+    current = _map(
+        {
+            imported: "class StorageSettings: ...\n",
+            changed: "def route(): ...\n",
+        },
+        {
+            test: (
+                test_import
+                + "import importlib\n"
+                + "importlib.import_module(resolve_target())\n"
+            ),
+            **support,
+        },
+    )
+    change = sm.Change(changed, frozenset({"route"}), behaves_differently=True)
+
+    assert current.links[test][imported] == "named"
+    assert _chosen(current, change) == {test}
+
+
 @pytest.mark.parametrize("text", ["def broken(:\n", None])
 def test_a_file_that_cannot_be_compared_counts_as_changed(text: str | None) -> None:
     """A syntax error or a deletion selects tests instead of hiding the change."""
