@@ -383,8 +383,12 @@ _WITHIN = timedelta(hours=1)
 
 
 def decision_row(**overrides: object) -> UserCredential:
-    """A detached credential with the fields a decision reads replaced."""
+    """A detached credential whose expiry is unknown unless the test sets one.
+
+    Unknown expiry stays runnable, so these tests do not read the wall clock.
+    """
     row = credential_row()
+    row.expires_at = None
     for key, value in overrides.items():
         setattr(row, key, value)
     return row
@@ -534,7 +538,7 @@ async def test_openai_key_is_usable_for_an_agent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A live OpenAI API key is returned for the agent role."""
-    row = credential_row()
+    row = decision_row()
     _patch_read(monkeypatch, row)
     usable = await assert_usable_for_run(
         AsyncMock(), credential_id=row.credential_id, user_id=row.user_id

@@ -223,7 +223,7 @@ def _relay_ca_pem(settings: Settings) -> str:
         )
     try:
         pem = Path(path).read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise EndpointRefused("the platform relay's TLS CA file is unreadable") from exc
     if "BEGIN CERTIFICATE" not in pem:
         raise EndpointRefused("the platform relay's TLS CA file is not a PEM bundle")

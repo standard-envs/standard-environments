@@ -662,6 +662,14 @@ def test_relay_ca_pem_refuses_unreadable(tmp_path: Path) -> None:
         endpoints._relay_ca_pem(_ca_settings(str(missing)))
 
 
+def test_relay_ca_pem_refuses_a_non_utf8_file(tmp_path: Path) -> None:
+    """A CA file that is not UTF-8 is refused as unreadable."""
+    path = tmp_path / "ca.pem"
+    path.write_bytes(b"\xff\xfe not utf-8")
+    with pytest.raises(endpoints.EndpointRefused, match="unreadable"):
+        endpoints._relay_ca_pem(_ca_settings(str(path)))
+
+
 def test_relay_ca_pem_refuses_a_non_pem(tmp_path: Path) -> None:
     """A file without a certificate header is refused."""
     path = tmp_path / "ca.txt"
