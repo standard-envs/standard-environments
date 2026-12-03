@@ -868,8 +868,8 @@ test("SiteFooter is the only source that renders a footer element", () => {
   assert.deepEqual(own, ["components/SiteFooter.astro"], "a source other than SiteFooter renders its own footer");
 });
 
-/** Checks every built page renders exactly one footer, the same on every page, of button links, and Blog shows only when the blog was built. */
-test("every built page renders one identical footer of button links", () => {
+/** Checks every built page renders exactly one footer, the same on every page, of plain links with no Harbor row, and Blog only when the blog was built. */
+test("every built page renders one identical footer of plain links", () => {
   const pages = readdirSync(site.out, { recursive: true }).filter(/** Keeps the built HTML files. */ (file) => file.endsWith(".html"));
   const parsed = pages.map(/** Lists every footer element one built page renders. */ (file) => ({ file, found: [...parseHTML(readBuilt(site.out, file)).document.querySelectorAll("footer")] }));
   assert.deepEqual(parsed.filter(/** Keeps pages that do not render exactly one footer. */ ({ found }) => found.length !== 1).map(/** Names the page. */ ({ file }) => file), [], "these built pages do not render exactly one footer");
@@ -879,11 +879,13 @@ test("every built page renders one identical footer of button links", () => {
   assert.deepEqual(odd, [], `these pages render a footer that differs from ${footers[0].file}`);
   const anchors = [...parseHTML(`<body>${footers[0].html}</body>`).document.querySelectorAll("a")];
   const hrefs = anchors.map(/** Reads one footer link's address. */ (anchor) => anchor.getAttribute("href"));
-  for (const href of ["/about/", "/contact/", "/security-policy/", "/terms/", "https://github.com/laude-institute/harbor"]) {
+  for (const href of ["/about/", "/contact/", "/security-policy/", "/terms/"]) {
     assert.ok(hrefs.includes(href), `the footer has no link to ${href}`);
   }
   assert.equal(hrefs.includes("/blog/"), Boolean(readBuilt(site.out, "blog/index.html")), "the footer's Blog link does not match whether the blog was built");
-  for (const anchor of anchors) assert.ok(anchor.classList.contains("button"), `${anchor.textContent} is not styled as a button`);
+  for (const anchor of anchors) assert.ok(!anchor.classList.contains("button"), `${anchor.textContent} is styled as a button`);
+  const harbor = anchors.filter(/** Keeps a footer link that points to or names Harbor. */ (anchor) => /harbor/i.test(`${anchor.getAttribute("href")} ${anchor.textContent}`));
+  assert.deepEqual(harbor.map(/** Reads the link's label. */ (anchor) => anchor.textContent), [], "the footer links to Harbor");
 });
 
 /** Checks every link in the terms page body is styled as a button. */

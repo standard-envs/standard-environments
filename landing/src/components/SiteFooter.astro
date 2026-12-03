@@ -9,7 +9,6 @@ const LINKS = [
   { label: "Contact", href: "/contact/" },
   { label: "Security", href: "/security-policy/" },
   { label: "Terms", href: "/terms/" },
-  { label: "Built on Harbor", href: "https://github.com/laude-institute/harbor" },
 ];
 // Review finding shown invalid: Header.astro and Base.astro already call hasPublicBlog() on every page, so one more call
 // from the footer moves a cold `astro build` by less than the spread between runs.
@@ -18,6 +17,5 @@ const links = LINKS.filter(/** Keeps a row unless it is the blog link and no pos
 ---
 <footer class="footer">
   <span>© 2026 {SITE_NAME}</span>
-  {/* `.footer a` styles these too; the class stays because security-policy.test.mjs requires it on every footer link. */}
-  <nav aria-label="Footer">{links.map(/** Renders one footer row as a button link. */ ({ label, href }) => <a class="button" href={href}>{label}</a>)}</nav>
+  <nav aria-label="Footer">{links.map(/** Renders one footer row as a plain text link. */ ({ label, href }) => <a href={href}>{label}</a>)}</nav>
 </footer>

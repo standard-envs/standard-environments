@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-347-landing-footer-plain-links"
+  at: "2026-12-03T16:57:29.651888Z"
+  kind: reread
+  status: pass
+  method: "Read the public-site paragraph of main-vm.md (the SiteFooter sentence) against landing/src/components/SiteFooter.astro and landing/src/styles/landing.css on this branch; the rest of the note was not reread."
+  details: "The footer sentence now lists Blog, About, Contact, Security and Terms as plain text links, the one exception to CLAUDE.md UI rule 1, and no longer lists Built on Harbor."
