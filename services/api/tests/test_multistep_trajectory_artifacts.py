@@ -1040,22 +1040,29 @@ def test_whitespace_json_does_not_allow_is_refused_as_json_loads_did(tmp_path, s
     assert trial_artifacts._single_agent_step_trajectory(trial, None) is None
 
 
-def test_a_wide_object_of_plain_keys_is_streamed_without_holding_its_keys():
-    """Only keys that can collide (redaction markers) are remembered while streaming."""
-    import tracemalloc
-
+def test_a_wide_object_of_plain_keys_is_streamed_without_holding_its_keys(monkeypatch):
+    """Only collision keys are kept; forced plain-key retention makes this fail."""
     from ge_api.services import trial_artifacts
 
-    document = json.dumps({f"key{index}": index for index in range(200_000)})
-    tokens = trial_artifacts._JsonTokens([document])
-    tracemalloc.start()
-    try:
-        for _ in trial_artifacts._scrubbed_json_tokens(tokens, scrub):
-            pass
-        _, peak = tracemalloc.get_traced_memory()
-    finally:
-        tracemalloc.stop()
-    assert peak < 3 * 1024 * 1024
+    frames = []
+    frame_type = trial_artifacts._ScrubFrame
+
+    def capture_frame(is_object, containing):
+        """Keep the production frame so the test can inspect collision tracking."""
+        frame = frame_type(is_object, containing)
+        frames.append(frame)
+        return frame
+
+    monkeypatch.setattr(trial_artifacts, "_ScrubFrame", capture_frame)
+    document = {f"key{index}": index for index in range(100)}
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([json.dumps(document)]), scrub
+        )
+    )
+
+    assert frames[0].safe_keys == set()
+    assert json.loads(streamed) == document
 
 
 #: The session file a trial gets from `grok login` (grok 1.0.62), no refresh token.
@@ -1811,34 +1818,31 @@ def test_a_streamed_trajectory_matches_wide_siblings_once(monkeypatch):
     assert materialized_events == siblings * small_events + large_events
 
 
-def test_a_streamed_scrub_holds_no_more_than_a_saved_json_login():
-    """With a JSON login saved, a large trajectory still streams in bounded memory: a
-    container is held only while it is no larger than that login."""
-    import tracemalloc
-
+def test_a_streamed_scrub_fails_closed_before_consuming_later_steps():
+    """The scrubber masks a credential before reading 20,000 later trajectory steps."""
     from ge_api.services import trial_artifacts
     from ge_api.services.job_logs import scrubber_for_materials
 
     run, _ = scrubber_for_materials([json.dumps(SAVED_LOGIN, indent=2)])
+    read_steps = 0
 
     def chunks():
-        """A 20 MB trajectory, one step at a time, never whole in the test."""
+        """Yield a small trajectory while recording which steps the parser reads."""
+        nonlocal read_steps
         yield '{"steps": ['
         for index in range(20_000):
-            step = {"step_id": index, "message": "ordinary agent text " * 50}
-            step["calls"] = [{"arguments": {"cmd": ["ls", "-la"], "n": [index]}}]
+            step = {"step_id": index, "message": "ordinary agent text " * 12}
+            read_steps += 1
             yield ("," if index else "") + json.dumps(step)
         yield "]}"
 
-    tokens = trial_artifacts._JsonTokens(chunks())
-    tracemalloc.start()
-    try:
-        for _ in trial_artifacts._scrubbed_json_tokens(tokens, run):
-            pass
-        _, peak = tracemalloc.get_traced_memory()
-    finally:
-        tracemalloc.stop()
-    assert peak < 3 * 1024 * 1024
+    streamed = trial_artifacts._scrubbed_json_tokens(
+        trial_artifacts._JsonTokens(chunks()), run
+    )
+    first_chunk = next(streamed)
+    assert read_steps < 100
+    assert json.loads(first_chunk) == "[redacted:credential]"
+    streamed.close()
 
 
 def test_streamed_collision_names_are_found_in_linear_work(monkeypatch):

@@ -1,11 +1,12 @@
 """Workspace HTTP errors preserve their contract without coupling route modules."""
 
-import subprocess
-import sys
+import ast
+from pathlib import Path
 
 import httpx
 import pytest
 
+import ge_api
 from ge_api.services.prompt_workspaces import (
     WorkspaceInvalid,
     WorkspaceNotFound,
@@ -18,31 +19,85 @@ from ge_api.services.task_tree import (
 )
 from ge_api.workspace_errors import workspace_error
 
+SOURCE = Path(ge_api.__file__).parent
+
+
+def _module_source(module: str) -> Path | None:
+    """Find an API module's source file in this package."""
+    if module == "ge_api":
+        return SOURCE / "__init__.py"
+    relative = Path(*module.removeprefix("ge_api.").split("."))
+    source = SOURCE / relative.with_suffix(".py")
+    if source.is_file():
+        return source
+    initializer = SOURCE / relative / "__init__.py"
+    return initializer if initializer.is_file() else None
+
+
+def _api_imports(module: str) -> set[str]:
+    """Return API package modules imported here, including relative imports."""
+    source = _module_source(module)
+    if source is None:
+        return set()
+    package = module if source.name == "__init__.py" else module.rpartition(".")[0]
+    package_parts = package.split(".")
+    imports: set[str] = set()
+    for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            imports.update(
+                alias.name for alias in node.names if alias.name.startswith("ge_api.")
+            )
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                parts = package_parts[: len(package_parts) - node.level + 1]
+                suffix = node.module.split(".") if node.module else []
+                base = ".".join([*parts, *suffix])
+            else:
+                base = node.module or ""
+            if base == "ge_api" or base.startswith("ge_api."):
+                imports.add(base)
+                imports.update(
+                    candidate
+                    for alias in node.names
+                    if (candidate := f"{base}.{alias.name}").startswith("ge_api.")
+                    and _module_source(candidate) is not None
+                )
+        elif (
+            isinstance(node, ast.Call)
+            and (
+                getattr(node.func, "attr", None) in {"import_module", "__import__"}
+                or getattr(node.func, "id", None) in {"import_module", "__import__"}
+            )
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+            and node.args[0].value.startswith("ge_api.")
+        ):
+            imports.add(node.args[0].value)
+    return imports
+
+
+def _imports_module(start: str, target: str) -> bool:
+    """Check whether this API module can import a target through its dependencies."""
+    pending = ["ge_api.routers", start]
+    visited = set()
+    while pending:
+        module = pending.pop()
+        if module == target:
+            return True
+        if module in visited:
+            continue
+        visited.add(module)
+        pending.extend(_api_imports(module))
+    return False
+
 
 @pytest.mark.parametrize("router", ["task_qa", "prompt_workspaces"])
-def test_workspace_routers_load_without_each_other(router: str) -> None:
-    """Either route surface loads even when the sibling route module is unavailable."""
+def test_workspace_routers_import_without_each_other(router: str) -> None:
+    """Neither route imports the other, directly or through API helpers."""
     sibling = "prompt_workspaces" if router == "task_qa" else "task_qa"
-    program = f'''
-import importlib.abc
-import sys
-
-class UnavailableRouter(importlib.abc.MetaPathFinder):
-    """Simulate a sibling route surface that is not installed."""
-
-    def find_spec(self, fullname, path, target=None):
-        """Refuse the sibling router while allowing shared API and service modules."""
-        if fullname == "ge_api.routers.{sibling}":
-            raise ImportError("sibling router unavailable")
-
-sys.meta_path.insert(0, UnavailableRouter())
-from ge_api.routers import {router}
-assert {router}.router.routes
-'''
-    result = subprocess.run(
-        [sys.executable, "-c", program], capture_output=True, text=True, check=False
-    )
-    assert result.returncode == 0, result.stderr
+    sibling_name = f"ge_api.routers.{sibling}"
+    assert not _imports_module(f"ge_api.routers.{router}", sibling_name)
 
 
 @pytest.mark.parametrize(
