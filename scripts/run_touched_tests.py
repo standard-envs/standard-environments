@@ -750,6 +750,10 @@ def plugin_asset_suites(path: str) -> list[str]:
 def plugin_suites(path: str) -> list[str] | None:
     """A plugin file's suites, None when it is in no plugin; a file under
     `packages/plugins/shared/<name>/` gets each suite whose [skill] shared names it."""
+    # Review (cwd-relative glob, unguarded TOML) does not hold: the hook runs at the
+    # repository root, where every path here is relative (`Path(path).is_file()`),
+    # and a broken manifest already fails its own plugin's load and suite, so a
+    # loud traceback beats selecting around it.
     parts = Path(path).parts
     if parts[:3] != ("packages", "plugins", "shared") or len(parts) < 5:
         suite = python_surface(path)

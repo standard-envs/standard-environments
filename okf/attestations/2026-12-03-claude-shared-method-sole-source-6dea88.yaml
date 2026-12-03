@@ -1,0 +1,42 @@
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T05:15:25.349322Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "METHOD.md is the only source of the diagnosis keys (2026-12-03): diagnosis.toml deleted, ra_common.diagnosis() parses METHOD_LINES; Registries and failure-analysis paragraphs reread against ra_common.py and the new tests."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T05:15:28.406191Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "The Task QA method paragraph now says the keys come from the shared METHOD.md; reread against the docs_seed block and ra_common.diagnosis()."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T05:25:25.644951Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Pre-push review fixes (2026-12-03): METHOD_LINES section headings, KEY_LINE_SHAPE refusal of unread key lines, fence-aware ra_plan.demoted; reread against ra_common.py, ra_plan.py and the new tests."
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T05:25:27.230801Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "The pipeline digest reads [skill] shared from plugin.toml (2026-12-03); reread against se.toml and test_the_digest_covers_every_shared_component_plugin_toml_names."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T05:53:50.865953Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Rule 2 read to its sentence end, a comma list flags each rating, a label the table lacks is refused (Greptile on fd46eb2); reread against ra_common.diagnosis and the two rule-2 tests."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T06:55:15.101530Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the Registries paragraph against ra_common.diagnosis and ra_plan.demoted after the duplicate-key, rating-band, owner-scope and fence fixes."

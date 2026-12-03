@@ -73,7 +73,7 @@ If either is missing, stop and point the user at the plugin README. An app job u
   item you list with its file. The scripts own every other number.
 - A task analysis covers one problem on one configuration: a task and any grader variants of it
   (tasks that give the agent the same files) are analyzed together on one page. Each attempt gets a
-  failure analysis and a grader analysis (`config/diagnosis.toml`), and lists every grader, task,
+  failure analysis and a grader analysis (the shared `failure-analysis/METHOD.md`), and lists every grader, task,
   environment, harness or platform issue it met, whether or not it changed the score.
 - No report covers cost, tokens or time, and none suggests changes.
 - Running the skill again on the same `<out>` continues from what is complete. Adding a run group to the same folder redoes only the tasks that gained an attempt, their capability-group reports and the master summary.

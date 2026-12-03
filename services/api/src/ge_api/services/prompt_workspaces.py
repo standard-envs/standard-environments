@@ -261,6 +261,9 @@ def _joined(root: str, path: str) -> str:
     """*path* from the repository folder *root*, normalized, so a shared component's
     `../shared/<name>` names the tree path; refused when it leaves the repository."""
     joined = posixpath.normpath(f"{root}/{path}" if root else path)
+    # Review (one bad root manifest refuses the whole Prompts read) does not hold:
+    # the refusal names that manifest and path, and serving the rest would show a
+    # skill whose baked component is silently missing.
     if joined == ".." or joined.startswith("../"):
         raise WorkspaceRefused(
             f"{path} in {root or 'the root'}/plugin.toml is outside the repository"

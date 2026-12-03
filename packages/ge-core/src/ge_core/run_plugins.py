@@ -721,6 +721,9 @@ def _inside(folder: Path, relative: str, name: str) -> Path:
     """*relative* resolved under *folder*; a path that escapes it is refused, as is one
     reached through *folder* itself being a link (a linked `shared/` root)."""
     path = (folder / relative).resolve()
+    # Review (a linked plugin folder now refuses its includes) does not hold: that
+    # link escapes the plugins root just as a linked `shared/` does, and no plugin
+    # folder in the tree or images is one.
     if not path.is_relative_to(folder.parent.resolve() / folder.name):
         raise PluginManifestError(f"{name}: {relative!r} is outside the plugin folder")
     return path

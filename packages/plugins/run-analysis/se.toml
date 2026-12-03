@@ -9,9 +9,9 @@ command = ["uv", "run", "python", "packages/plugins/run-analysis/evals/generator
 output = "packages/plugins/run-analysis/evals/tasks"
 
 [pipeline]
-# Moves whenever anything the analyst runs (src/ and the shared failure-analysis method its skill bakes)
+# Moves whenever anything the analyst runs (src/ and each shared component plugin.toml's [skill] shared bakes)
 # or the evals are built from (evals/generator/) changes.
-digest_command = ["python3", "-c", "import hashlib, pathlib; r = pathlib.Path('packages/plugins/run-analysis'); h = hashlib.sha256(); [h.update(p.relative_to(r).as_posix().encode() + b'\\0' + p.read_bytes()) for d in ('src', 'evals/generator') for p in sorted((r / d).rglob('*')) if p.is_file() and '__pycache__' not in p.parts and p.relative_to(r).parts[2:5:2] != ('cases', 'inputs')]; s = r.parent / 'shared' / 'failure-analysis'; [h.update(p.relative_to(r.parent).as_posix().encode() + b'\\0' + p.read_bytes()) for p in sorted(s.rglob('*')) if p.is_file()]; print(h.hexdigest())"]
+digest_command = ["python3", "-c", "import hashlib, pathlib, tomllib; r = pathlib.Path('packages/plugins/run-analysis'); h = hashlib.sha256(); [h.update(p.relative_to(r).as_posix().encode() + b'\\0' + p.read_bytes()) for d in ('src', 'evals/generator') for p in sorted((r / d).rglob('*')) if p.is_file() and '__pycache__' not in p.parts and p.relative_to(r).parts[2:5:2] != ('cases', 'inputs')]; [h.update(p.relative_to(r.parent).as_posix().encode() + b'\\0' + p.read_bytes()) for n in tomllib.loads((r / 'plugin.toml').read_text())['skill']['shared'] for p in sorted((r.parent / 'shared' / n).rglob('*')) if p.is_file() and '__pycache__' not in p.parts]; print(h.hexdigest())"]
 
 [prompts]
 # The prompts the app's editor changes. plugin.toml beside src/ makes the skill below the whole

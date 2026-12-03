@@ -1043,6 +1043,7 @@ def test_the_pipeline_digest_ignores_the_local_inputs(tmp_path: Path) -> None:
     package = tmp_path / "packages" / "plugins" / "run-analysis"
     for part in ("src", "evals/generator/rubric"):
         shutil.copytree(GENERATOR.parents[1] / part, package / part)
+    shutil.copy(GENERATOR.parents[1] / "plugin.toml", package / "plugin.toml")
 
     def digest() -> str:
         """The manifest's digest command, run from the copy's root."""
@@ -1064,6 +1065,7 @@ def test_the_pipeline_digest_moves_when_the_shared_method_changes(tmp_path: Path
     plugins = tmp_path / "packages" / "plugins"
     shutil.copytree(GENERATOR.parents[1] / "src", plugins / "run-analysis" / "src")
     shutil.copytree(GENERATOR.parents[2] / "shared", plugins / "shared")
+    shutil.copy(GENERATOR.parents[1] / "plugin.toml", plugins / "run-analysis" / "plugin.toml")
 
     def digest() -> str:
         """The manifest's digest command, run from the copy's root."""
@@ -1714,3 +1716,22 @@ def test_the_diagnosis_judges_key_shows_what_a_grader_applied_never_whether_it_w
     prompt = " ".join((GENERATOR / "rubric" / "prompts" / "diagnosis.md").read_text(encoding="utf-8").split())
     for text in (" ".join(key.split()), prompt):
         assert "never whether it was right" in text or "never shows whether the grader was right" in text
+
+
+def test_the_digest_covers_every_shared_component_plugin_toml_names(tmp_path):
+    """A second component in `[skill] shared` moves the digest too; none is named in se.toml itself."""
+    se = tomllib.loads((GENERATOR.parents[1] / "se.toml").read_text())
+    plugin = tmp_path / "packages" / "plugins" / "run-analysis"
+    for path in ("src/x", "evals/generator/y", "../shared/a/m", "../shared/b/n"):
+        (plugin / path).parent.mkdir(parents=True, exist_ok=True)
+        (plugin / path).write_text("v1")
+    (plugin / "plugin.toml").write_text('[skill]\nshared = ["a", "b"]\n')
+
+    def digest() -> str:
+        """The pipeline digest of the tree under tmp_path."""
+        run = subprocess.run(se["pipeline"]["digest_command"], cwd=tmp_path, capture_output=True, text=True)
+        return run.stdout
+
+    before = digest()
+    (plugin / "../shared/b/n").write_text("v2")
+    assert before and digest() != before
