@@ -724,11 +724,10 @@ def python_surface(path: str) -> str | None:
 def plugin_asset_suite(path: str) -> str | None:
     """The suite beside a plugin's non-Python file, when that plugin ships one; a
     plugin's code keeps the map's selection and pytest exits 4 on a missing folder."""
-    if (
-        not path.startswith("packages/plugins/")
-        or path.endswith(".py")
-        or "/tests/" in path
-    ):
+    parts = Path(path).parts
+    if parts[:2] != ("packages", "plugins") or len(parts) < 4:
+        return None
+    if path.endswith(".py") or parts[3] == "tests":
         return None
     surface = python_surface(path)
     return surface if surface and Path(surface).is_dir() else None
@@ -1613,7 +1612,7 @@ def _touched_surfaces(
         python_roots.extend(guards)
         owners = _tree_owners(path)
         python_roots.extend(owners)
-        if suite := plugin_asset_suite(path):
+        if not owners and (suite := plugin_asset_suite(path)):
             python_roots.append(suite)
         if path.endswith(".md"):
             # A web test can read a doc under `web/src` that no import leads to.

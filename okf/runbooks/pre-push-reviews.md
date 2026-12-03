@@ -402,7 +402,8 @@ test that rebuilds and compares them, migrations by
 `services/api/tests/test_migrations.py`. Any other Python file a plugin's tests cannot
 import runs that plugin's own suite; the next tree is a row. A file in a plugin folder
 that is neither Python nor under its `tests/` — the manifest, a prompt, an asset — runs
-that plugin's suite when the folder has one; since 2026-11-12 a folder with none selects
+that plugin's suite when the folder has one, unless an `OWNED_TREES` row names the one
+test that owns it; since 2026-11-12 a folder with none selects
 no suite, because pytest exits 4 on a path that is not there. Since 2026-12-03 (STA-330)
 that is the only plugin rule that names a suite from a path: a plugin's Python source
 keeps the map's import selection as every other source does, and before then a manifest

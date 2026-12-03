@@ -2210,6 +2210,19 @@ def test_only_a_plugin_file_selects_a_plugin_suite() -> None:
     assert gate.plugin_asset_suite(manifest) == "packages/plugins/alert-triage/tests"
     # The doc beside the plugins is in no plugin, and pytest cannot run that folder.
     assert gate.plugin_asset_suite("packages/plugins/README.md") is None
+    # Only the plugin's own `tests/` is a test folder; a folder merely named one is not.
+    nested = "packages/plugins/alert-triage/src/tests/schema.json"
+    assert gate.plugin_asset_suite(nested) == "packages/plugins/alert-triage/tests"
+
+
+def test_a_plugin_owned_tree_file_keeps_its_one_owner() -> None:
+    """The registry row names the one test that rebuilds an eval task, so the plugin's
+    whole suite does not also run (Tests rule 1)."""
+    path = "packages/plugins/run-analysis/evals/tasks/new-case/Dockerfile"
+    roots, _, _ = gate.touched_surfaces([path])
+
+    assert "packages/plugins/run-analysis/tests/test_eval_generator.py" in roots
+    assert "packages/plugins/run-analysis/tests" not in roots
 
 
 def test_unrelated_shared_file_does_not_select_storage_guard() -> None:
