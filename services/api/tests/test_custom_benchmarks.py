@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
@@ -15,11 +15,14 @@ from custom_benchmarks_unit_support import (
     ADMIN,
     CAPABILITY,
     DOMAINS,
+    EARLIER,
+    LATER,
     OWNER,
     Session,
     benchmark,
     task,
 )
+from custom_benchmarks_unit_support import notices as notices
 from sqlalchemy.exc import IntegrityError
 
 import ge_api.services.custom_benchmarks as cb
@@ -30,7 +33,6 @@ from ge_api.services import (
     campaign_cells,
     campaigns,
     comparison_verdicts,
-    live_changes,
     score_projection,
 )
 from ge_api.services.analyze_rebuild import LISTING
@@ -46,8 +48,6 @@ from ge_core.models.common import DIGEST_PATTERN
 from ge_core.ports.identity import Principal
 from ge_core.task_taxonomy import BENCHMARK_TAXONOMY_REGISTRY
 
-EARLIER = datetime(2026, 11, 1, tzinfo=UTC)
-LATER = datetime(2026, 12, 1, tzinfo=UTC)
 FIELDS = BenchmarkFields(
     name="Ledger tasks",
     description="Reconciling books",
@@ -58,6 +58,9 @@ FIELDS = BenchmarkFields(
 )
 
 
+# Review finding shown invalid: the fake session never inserts, so no service test
+# fails when a builder drifts from its table. Greptile found three such drifts on
+# #3325; this test holds the builders to the table's checks (CLAUDE.md Tests 3).
 @pytest.mark.parametrize(
     "row",
     [task("ledger"), benchmark(), benchmark(visibility="public")],
@@ -115,14 +118,6 @@ def marked(monkeypatch: pytest.MonkeyPatch) -> list[CustomBenchmark]:
 
 
 @pytest.fixture
-def notices(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
-    """The live notice a member write sends readers of the comparison definition."""
-    notice = AsyncMock()
-    monkeypatch.setattr(live_changes, "notify_comparison_definition", notice)
-    return notice
-
-
-@pytest.fixture
 def rebuilds(monkeypatch: pytest.MonkeyPatch) -> Mock:
     """The listing refreshes a change asks for."""
     asked = Mock()
@@ -175,6 +170,10 @@ async def test_only_a_taken_live_name_becomes_a_name_conflict(
             await cb.update_custom_benchmark(session, OWNER, held.benchmark_id, FIELDS)
 
     assert caught.type is raised
+    if raised is IntegrityError:
+        assert caught.value is error
+    else:
+        assert str(caught.value) == "you already have a benchmark with that name"
 
 
 @pytest.mark.usefixtures("marked")
@@ -225,7 +224,7 @@ async def test_a_new_benchmark_holds_the_owners_versions_in_the_order_named(
         (created.benchmark_id, 1, first.task_id, first.digest),
     ]
     assert marked == [created]
-    notices.assert_awaited_once()
+    notices.assert_awaited_once_with(session, created.benchmark_id, benchmark=created)
 
 
 @pytest.mark.parametrize("mark", [True, False])
