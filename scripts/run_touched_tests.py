@@ -721,6 +721,19 @@ def python_surface(path: str) -> str | None:
     return None
 
 
+def plugin_asset_suite(path: str) -> str | None:
+    """The suite beside a plugin's non-Python file, when that plugin ships one; a
+    plugin's code keeps the map's selection and pytest exits 4 on a missing folder."""
+    if (
+        not path.startswith("packages/plugins/")
+        or path.endswith(".py")
+        or "/tests/" in path
+    ):
+        return None
+    surface = python_surface(path)
+    return surface if surface and Path(surface).is_dir() else None
+
+
 @functools.cache
 def _suite_texts(tree: str) -> tuple[tuple[str, str], ...]:
     """Read test modules and support files in each Python test root."""
@@ -1600,6 +1613,8 @@ def _touched_surfaces(
         python_roots.extend(guards)
         owners = _tree_owners(path)
         python_roots.extend(owners)
+        if suite := plugin_asset_suite(path):
+            python_roots.append(suite)
         if path.endswith(".md"):
             # A web test can read a doc under `web/src` that no import leads to.
             web = web or path.startswith("web/src/")
@@ -1608,12 +1623,9 @@ def _touched_surfaces(
             python_roots.append(TEMP_GUARD)
             if "/" in path:
                 python_roots.extend(_suites_naming(path))
-            if path.startswith("packages/plugins/"):
-                # A plugin's prompts are Markdown; its suite checks the evals that
-                # bake them in. A plugin with no suite has nothing more to run.
-                suite = python_surface(path)
-                if suite is None or Path(suite).is_dir():
-                    python_roots.append(suite or "cli/tests")
+            if path.startswith("packages/plugins/") and python_surface(path) is None:
+                # A file beside the plugins is in no plugin; the CLI's tooling reads it.
+                python_roots.append("cli/tests")
             continue
         if path in {*PYTHON_RUNTIME_INPUTS, "conftest.py"}:
             python_roots.extend(_suites_naming(path))

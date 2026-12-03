@@ -400,9 +400,13 @@ A file under an `OWNED_TREES` row is owned by that row's test: the run-analysis 
 tasks, and since 2026-12-02 (STA-191) the alert-triage eval tasks (`test_eval_generate.py`), by the
 test that rebuilds and compares them, migrations by
 `services/api/tests/test_migrations.py`. Any other Python file a plugin's tests cannot
-import runs that plugin's own suite; the next tree is a row. A Markdown file in a plugin
-folder also runs that plugin's suite when the folder has a `tests/`; since 2026-11-12 one
-with none selects no suite, because pytest exits 4 on a path that is not there. These static links are
+import runs that plugin's own suite; the next tree is a row. A file in a plugin folder
+that is neither Python nor under its `tests/` — the manifest, a prompt, an asset — runs
+that plugin's suite when the folder has one; since 2026-11-12 a folder with none selects
+no suite, because pytest exits 4 on a path that is not there. Since 2026-12-03 (STA-330)
+that is the only plugin rule that names a suite from a path: a plugin's Python source
+keeps the map's import selection as every other source does, and before then a manifest
+edit ran only the CLI test that names `plugin.toml` and never the plugin's own suite. These static links are
 candidates, not proof that the source executed. Empty initializers also require
 links: adding or removing one can change package resolution.
 

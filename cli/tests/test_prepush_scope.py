@@ -2172,6 +2172,46 @@ def test_another_plugin_manifest_does_not_select_the_run_analysis_tests() -> Non
     assert "packages/ge-core/tests/test_run_plugins.py" not in roots
 
 
+def test_a_plugin_manifest_selects_its_own_suite() -> None:
+    """A manifest edit runs the plugin's own tests, as a prompt edit already does."""
+    roots, _, _ = gate.touched_surfaces(["packages/plugins/alert-triage/plugin.toml"])
+
+    assert "packages/plugins/alert-triage/tests" in roots
+
+
+def test_a_plugin_manifest_selects_no_folder_that_does_not_exist() -> None:
+    """A plugin may hold a card and no tests; pytest exits 4 on a missing folder."""
+    roots, _, _ = gate.touched_surfaces(["packages/plugins/no-suite-card/plugin.toml"])
+
+    assert "packages/plugins/no-suite-card/tests" not in roots
+
+
+def test_a_plugin_source_keeps_its_import_selection() -> None:
+    """A plugin's Python source runs the tests the map and imports reach, never its
+    whole suite (Tests rule 1): only a non-Python plugin file names its suite."""
+    roots, _, _ = gate.touched_surfaces(
+        ["packages/plugins/alert-triage/src/intake/__init__.py"]
+    )
+
+    assert "packages/plugins/alert-triage/tests/test_intake_package.py" in roots
+    assert "packages/plugins/alert-triage/tests" not in roots
+
+
+def test_only_a_plugin_file_selects_a_plugin_suite() -> None:
+    """`python_surface` answers for `cli/`, `packages/*` and `services/*` too, so the
+    rule asks it of a plugin's non-Python file alone; a source keeps the map's."""
+    for source in (
+        "services/api/src/ge_api/visibility.py",
+        "packages/ge-core/src/ge_core/plugin_exec.py",
+        "packages/plugins/alert-triage/src/intake/__init__.py",
+    ):
+        assert gate.plugin_asset_suite(source) is None
+    manifest = "packages/plugins/alert-triage/plugin.toml"
+    assert gate.plugin_asset_suite(manifest) == "packages/plugins/alert-triage/tests"
+    # The doc beside the plugins is in no plugin, and pytest cannot run that folder.
+    assert gate.plugin_asset_suite("packages/plugins/README.md") is None
+
+
 def test_unrelated_shared_file_does_not_select_storage_guard() -> None:
     """A workflow without a storage-guard input keeps its ordinary readers."""
     roots, _, _ = gate.touched_surfaces([".github/workflows/new-check.yml"])

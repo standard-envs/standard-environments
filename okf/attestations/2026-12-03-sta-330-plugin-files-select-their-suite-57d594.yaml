@@ -1,0 +1,14 @@
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "pi/sta-330-plugin-files-select-their-suite"
+  at: "2026-12-03T11:06:13.662328Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sentence and the paragraph around it against scripts/run_touched_tests.py plugin_asset_suite, python_surface and _touched_surfaces, and against the four new tests in cli/tests/test_prepush_scope.py, the manifest one red before the fix and green after; the rest of the note was not re-read."
+  details: "One sentence in the Application-source-selection paragraph: a plugin's non-Python file retains that plugin's suite, while its Python source keeps the map's selection."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "pi/sta-330-plugin-files-select-their-suite"
+  at: "2026-12-03T11:06:17.897302Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten passage and the two sentences before it against scripts/run_touched_tests.py _touched_surfaces, plugin_asset_suite, python_surface, _tree_owners and PLUGIN_EVAL_TESTS, and against the plugin tests in cli/tests/test_prepush_scope.py (24 pass, the manifest one red before the fix); the rest of the runbook was not re-read."
+  details: "The plugin-selection passage in Before the push: a non-Python plugin file other than a test runs that plugin's suite, the manifest case named, and a plugin's Python source keeps the map's selection."

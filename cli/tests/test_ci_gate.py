@@ -412,6 +412,19 @@ def test_a_plugin_test_selects_its_own_plugin_suite_without_going_full():
     ]
 
 
+def test_a_plugin_manifest_selects_its_plugin_suite_in_the_plan():
+    """The hook and the dispatch plan agree: a manifest edit runs that plugin's own
+    tests, planned as the plugins surface rather than every suite."""
+    selected = plan(["packages/plugins/alert-triage/plugin.toml"])
+    assert selected["mode"] == "touched PR surfaces"
+    assert selected["unmapped"] == []
+    # The CLI test that names the manifest runs beside it, never the whole tools row.
+    assert {
+        "surface": "plugins",
+        "paths": "packages/plugins/alert-triage/tests",
+    } in selected["matrix"]["include"]
+
+
 def test_unknown_source_fails_over_to_full_coverage():
     selected = plan(["unmapped/launch.sh"])
     assert selected["matrix"] == plan([], full=True)["matrix"]
