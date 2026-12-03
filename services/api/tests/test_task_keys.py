@@ -58,20 +58,30 @@ def test_task_key_rows_gates_signed_in_and_private_keys_by_visibility() -> None:
 
 def test_refresh_task_keys_locks_operator_row_before_deleting_and_inserting() -> None:
     """refresh_task_keys short-circuits empty input and locks operator keys first."""
-    refresh_sql = task_key_sql()[1]
+    refresh_norm = " ".join(task_key_sql()[1].split())
 
-    assert "CREATE FUNCTION refresh_task_keys(targets uuid[])" in refresh_sql
-    assert "IF cardinality(targets) = 0 THEN RETURN; END IF;" in " ".join(
-        refresh_sql.split()
-    )
+    assert "CREATE FUNCTION refresh_task_keys(targets uuid[])" in refresh_norm
+    assert "IF cardinality(targets) = 0 THEN RETURN; END IF;" in refresh_norm
 
-    lock_pos = refresh_sql.index(
-        f"AND key = '{EVIDENCE_KEY}'\n        ORDER BY task_id FOR UPDATE;"
+    lock_stmt = (
+        f"PERFORM 1 FROM task_keys WHERE task_id = ANY(targets) "
+        f"AND key = '{EVIDENCE_KEY}' ORDER BY task_id FOR UPDATE;"
     )
-    delete_pos = refresh_sql.index("DELETE FROM task_keys")
-    insert_pos = refresh_sql.index("INSERT INTO task_keys")
-    assert lock_pos < delete_pos < insert_pos
-    assert "ON CONFLICT DO NOTHING;" in refresh_sql
+    delete_stmt = (
+        "DELETE FROM task_keys k WHERE k.task_id = ANY(targets) "
+        "AND NOT EXISTS ( SELECT 1 FROM task_key_rows(targets) w "
+        "WHERE w.task_id = k.task_id AND w.key = k.key);"
+    )
+    insert_stmt = (
+        "INSERT INTO task_keys (task_id, key) "
+        "SELECT w.task_id, w.key FROM task_key_rows(targets) w "
+        "ON CONFLICT DO NOTHING;"
+    )
+    assert (
+        refresh_norm.index(lock_stmt)
+        < refresh_norm.index(delete_stmt)
+        < refresh_norm.index(insert_stmt)
+    )
 
 
 def test_task_key_sql_registers_all_source_triggers_and_columns() -> None:

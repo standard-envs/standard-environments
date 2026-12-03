@@ -75,7 +75,9 @@ def test_unapproved_origin_returned_fork_and_public_member_predicates() -> None:
     assert ".visibility = 'benchmark'" in fork_sql
 
     member_sql = _compile(public_member())
-    assert "custom_benchmark_tasks.task_id" in member_sql
+    assert member_sql.startswith(
+        "tasks.task_id IN (SELECT custom_benchmark_tasks.task_id "
+    )
     assert "custom_benchmarks.benchmark_id = custom_benchmark_tasks.benchmark_id" in (
         member_sql
     )
@@ -140,7 +142,9 @@ def _assert_contributor_common_branches(branches: list[str], scoped: str) -> Non
         for branch in branches
     )
     assert any(
-        "custom_benchmarks.visibility = 'public'" in branch for branch in branches
+        branch.startswith("tasks.task_id IN (SELECT custom_benchmark_tasks.task_id ")
+        and "custom_benchmarks.visibility = 'public'" in branch
+        for branch in branches
     )
 
 
@@ -167,7 +171,12 @@ def test_visible_to_anonymous_audience_and_benchmark_scope() -> None:
         for branch in anon_branches
     )
     scoped_branch = next(branch for branch in anon_branches if str(bench_id) in branch)
-    assert "custom_benchmarks.benchmark_id =" in scoped_branch
+    assert "custom_benchmark_tasks.task_id = tasks.task_id" in scoped_branch
+    assert (
+        "custom_benchmarks.benchmark_id = custom_benchmark_tasks.benchmark_id"
+        in scoped_branch
+    )
+    assert f"custom_benchmarks.benchmark_id = '{bench_id}'" in scoped_branch
     assert (
         "NOT (custom_benchmarks.visibility = 'public' "
         "AND custom_benchmarks.archived_at IS NULL "
