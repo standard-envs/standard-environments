@@ -13,7 +13,7 @@ import {
   type QaExperiment,
   type QaSession,
 } from "@/data/task-qa-client";
-import { fetchPluginSettings } from "@/data/plugin-settings-client";
+import { usePluginCards } from "@/data/plugin-cards-hooks";
 import { pluginSettingsHref } from "@/app/(app)/settings/settings-sections";
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { ComparisonVerdicts } from "@/components/measured-verdicts";
@@ -191,11 +191,7 @@ export function Refinement({
     review.current?.scrollIntoView?.({ block: "start" });
     review.current?.focus();
   }, [preparedId, reviewContainer, preparedSlot]);
-  const settings = useQuery({
-    queryKey: ["refinement-settings", row.session_id],
-    enabled: open,
-    queryFn: ({ signal }) => fetchPluginSettings(signal),
-  });
+  const settings = usePluginCards(open);
   const configured = settings.data?.find(
     (item) => item.plugin === "skill-refinement",
   );

@@ -1,0 +1,35 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-229-plugin-cards-web"
+  at: "2026-12-03T17:35:46.626247Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for plugin; campaigns' refinement and plugin lines do not name these reads, and the comparison experiment names zero-display-sync only as a source. The rest of each note was not re-read."
+  details: "STA-229 PR B rewrote zero-display-sync's plugin cards paragraph (the web now reads them) and mapped the two new web join files."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-229-plugin-cards-web"
+  at: "2026-12-03T17:35:46.626247Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for plugin; campaigns' refinement and plugin lines do not name these reads, and the comparison experiment names zero-display-sync only as a source. The rest of each note was not re-read."
+  details: "STA-229 PR B rewrote zero-display-sync's plugin cards paragraph (the web now reads them) and mapped the two new web join files."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-229-plugin-cards-web"
+  at: "2026-12-03T17:35:48.631588Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for the Plugins guide and the guide-seed text, and read the seed import and media section; the rest was not re-read."
+  details: "STA-229 PR B added one paragraph to the Plugins guide (settings-plugins-plugins-live): tiles update on a save without a reload. Nothing about authoring or seeding changed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-229-plugin-cards-web"
+  at: "2026-12-03T17:36:31.832429Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for refinement, panel and task-qa.md text; benchmark-builder cites task-qa for the conversational plugin and Who may chat, and task-qa-comparisons for a refinement's evaluation origin, none of which changed. The rest of each note was not re-read."
+  details: "STA-229 PR B added to task-qa which plugin cards read the refinement panel names its harness and model from."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/sta-229-plugin-cards-web"
+  at: "2026-12-03T17:36:31.832429Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for refinement, panel and task-qa.md text; benchmark-builder cites task-qa for the conversational plugin and Who may chat, and task-qa-comparisons for a refinement's evaluation origin, none of which changed. The rest of each note was not re-read."
+  details: "STA-229 PR B added to task-qa which plugin cards read the refinement panel names its harness and model from."

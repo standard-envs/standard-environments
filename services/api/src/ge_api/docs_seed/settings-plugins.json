@@ -58,6 +58,19 @@
       "children": []
     },
     {
+      "id": "settings-plugins-plugins-live",
+      "type": "paragraph",
+      "props": {},
+      "content": [
+        {
+          "type": "text",
+          "text": "The tiles update by themselves: a save by you or by another admin shows without a reload.",
+          "styles": {}
+        }
+      ],
+      "children": []
+    },
+    {
       "id": "settings-plugins-plugins-offered",
       "type": "paragraph",
       "props": {},

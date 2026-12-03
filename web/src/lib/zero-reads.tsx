@@ -9,6 +9,7 @@ import { ZERO_PENDING, ZeroNoClientContext, ZeroReadStartingContext, useZeroConn
 import { markFirstRows, markToken, useReportFallback, type FallbackReason } from "./page-reads";
 import { queries } from "../../../services/zero/src/queries";
 import type { BoardPart } from "@/data/analyze-board";
+import type { ZeroOwnPick, ZeroPluginCard, ZeroRolePick, ZeroSharedPick } from "@/data/plugin-cards-zero";
 import type { CampaignTask } from "@/data/campaigns-client";
 import type { DatasetPipelineDefinition, DatasetPipelineRun, DatasetPipelinePage, PipelinePageRequest } from "@/data/dataset-pipeline-client";
 import type { Role } from "@/contracts";
@@ -605,6 +606,37 @@ export function useZeroVaultOptions(enabled: boolean) {
     zero.materialize(queries.vault.options({}), { ttl: 60 }), []);
   return useZeroDisplay("vault-options", materialize, enabled, "vault.options") as
     ZeroVaultOptions | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
+}
+
+/** The stored plugin cards the viewer is listed, live. */
+const openPluginCards = (zero: Zero<Schema>) => zero.materialize(queries.plugins.cards({}), { ttl: 60 }) as FileView;
+/** The viewer's own plugin picks, live. */
+const openPluginPicks = (zero: Zero<Schema>) => zero.materialize(queries.plugins.picks({}), { ttl: 60 }) as FileView;
+/** The shared plugin picks an admin reads, live. */
+const openPluginSettings = (zero: Zero<Schema>) => zero.materialize(queries.plugins.settings({}), { ttl: 60 }) as FileView;
+/** The shared role picks an admin reads, live. */
+const openPluginRoleSettings = (zero: Zero<Schema>) => zero.materialize(queries.plugins.roleSettings({}), { ttl: 60 }) as FileView;
+/** A plugin row unchanged; `plugin-cards-zero` joins them. */
+const pickPluginRow = <Stored,>(row: Stored): Stored => row;
+
+/** The stored cards; none means the API has not written them, so REST answers. */
+export function useZeroPluginCards(enabled: boolean) {
+  return useZeroRows<ZeroPluginCard>("plugin-cards", openPluginCards, pickPluginRow, enabled, { fallbackOnDisconnect: true, read: "plugins.cards" });
+}
+
+/** The viewer's own picks; an empty list is an answer. */
+export function useZeroPluginPicks(enabled: boolean) {
+  return useZeroRows<ZeroOwnPick>("plugin-picks", openPluginPicks, pickPluginRow, enabled, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "plugins.picks" });
+}
+
+/** The shared picks; an empty list is an answer. */
+export function useZeroPluginSettings(enabled: boolean) {
+  return useZeroRows<ZeroSharedPick>("plugin-settings", openPluginSettings, pickPluginRow, enabled, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "plugins.settings" });
+}
+
+/** The shared role picks; an empty list is an answer. */
+export function useZeroPluginRoleSettings(enabled: boolean) {
+  return useZeroRows<ZeroRolePick>("plugin-role-settings", openPluginRoleSettings, pickPluginRow, enabled, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "plugins.roleSettings" });
 }
 
 /** Whether the shared replica is connected now; a list read while it is not answers from REST. */

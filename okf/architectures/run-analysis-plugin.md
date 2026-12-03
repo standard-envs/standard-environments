@@ -86,7 +86,7 @@ With `GE_API_ZERO_ENABLED`, each API start writes `plugin_cards` (`plugin_cards.
 - **Removing a plugin.** A start never deletes a card, since a late older pod would delete a newer release's. A PR that removes a plugin deletes its `plugin_cards` row in a migration.
 - **Gateway flag.** `via_gateway` on `plugin_settings`, `plugin_role_settings` and `user_plugin_picks` is `picks_through_gateway` of the pick's key. Every save writes it, each start rewrites the ones a harness registry change moved (one row a transaction, only while the pick is unchanged), and a trigger clears it when the key's row is deleted. A save by an API older than the column leaves it until the next start. REST still derives it from the key.
 
-Who reads which rows is in [Zero display sync](zero-display-sync.md). The web reads cards and picks over REST until the PR that moves it.
+Who reads which rows is in [Zero display sync](zero-display-sync.md). The web reads cards and picks from them, with REST while the replica gives no answer.
 
 ## External plugins (2026-11-12)
 

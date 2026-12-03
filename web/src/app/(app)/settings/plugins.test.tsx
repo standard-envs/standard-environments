@@ -11,6 +11,7 @@ import * as pluginsApi from "@/data/plugin-settings-client";
 import { stubAgentRoster } from "@/data/roster.test-support";
 import * as download from "@/lib/download";
 import * as identityStore from "@/lib/identity-store";
+import { clearPendingWrites } from "@/lib/pending-writes";
 import { paletteForEntity } from "@/components/ui/entity-chip";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
@@ -44,6 +45,7 @@ vi.mock("next/navigation", async () => {
 import { Plugins } from "./plugins";
 
 afterEach(() => {
+  clearPendingWrites();
   vi.restoreAllMocks();
   identityStore.setIdentity(identityStore.PRESETS.contributor);
 });
@@ -188,6 +190,20 @@ const AGY_SECOND_CREDENTIAL: Credential = {
   fingerprint: "agy-second-fixture-fingerprint",
   isDefault: false,
 };
+
+it("starts the vault and verdict reads with the list, before it answers", async () => {
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockReturnValue(new Promise(() => {}));
+  const credentials = vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  const verdicts = vi.spyOn(api, "fetchAgentVerdicts").mockReturnValue(new Promise(() => {}));
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  await waitFor(() => expect(verdicts).toHaveBeenCalledWith(expect.anything(), true));
+  expect(credentials).toHaveBeenCalled();
+});
 
 it("saves who may launch a plugin, and an unpicked plugin as waiting", async () => {
   const user = userEvent.setup();

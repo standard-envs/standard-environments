@@ -9,13 +9,11 @@ import { Refinement } from "./refinement";
 import { mount, preparedRevision, RefinementComposer, row } from "./refinement-test-helpers";
 
 vi.mock("@/data/task-qa-client", () => ({ qaRequest: vi.fn() }));
-vi.mock("@/data/plugin-settings-client", () => ({
-  fetchPluginSettings: vi
-    .fn()
-    .mockResolvedValue([
-      { plugin: "skill-refinement", agent: "claude-code", model: "sonnet" },
-    ]),
-}));
+// The panel reads the viewer's own list: every card for an admin, those open to everyone otherwise.
+vi.mock("@/data/plugin-settings-client", () => {
+  const list = vi.fn().mockResolvedValue([{ plugin: "skill-refinement", agent: "claude-code", model: "sonnet" }]);
+  return { fetchPluginSettings: list, fetchOwnPluginPicks: list };
+});
 vi.mock("@/data/custom-benchmarks-client", () => ({
   fetchCustomBenchmark: vi.fn().mockResolvedValue({ benchmarkId: "benchmark", visibility: "private" }),
   fetchCustomBenchmarks: vi.fn().mockResolvedValue([]),
