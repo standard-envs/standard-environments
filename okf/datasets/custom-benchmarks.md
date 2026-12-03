@@ -2144,7 +2144,8 @@ This serializes task removal and unpublished-draft deletion without locking draf
 rows; a deletion that wins first causes the old settings or source token to fail.
 Unrelated new launches do not invalidate edits;
 changed source versions or saved settings return
-409. Invalid, empty or duplicate explicit selections return 422. Saving retains the
+409. Invalid, empty or duplicate explicit selections return 422; the write schema places no
+item cap on `task_ids`, relying on `write_settings` subset validation instead. Saving retains the
 previous and new nonempty task sets under existing snapshot quotas, without creating
 runs or changing benchmark membership. Saving updates the benchmark modification
 timestamp. All task reads share one cumulative budget. Historical selections retain

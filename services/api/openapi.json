@@ -3742,7 +3742,6 @@
                   "format": "uuid",
                   "type": "string"
                 },
-                "maxItems": 100000,
                 "type": "array"
               },
               {
@@ -33797,7 +33796,6 @@
             "items": {
               "$ref": "#/components/schemas/UploadFileRef"
             },
-            "maxItems": 100000,
             "minItems": 1,
             "title": "Files",
             "type": "array"
