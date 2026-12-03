@@ -6,9 +6,12 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
+from attempt_outcome_backfill_support import _trial
+
 from ge_api.db.tables import (
     JobGatewayRoute,
     JobSubmission,
+    Trial,
     TrialAnalysis,
     UserCredential,
 )
@@ -17,6 +20,7 @@ from ge_core.ports.runner import RunStatus
 
 USER = "dev-user"
 STARTED = datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
+FINISHED_AT = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
 
 
 def _job(**fields: Any) -> JobSubmission:
@@ -76,3 +80,17 @@ def _route(**fields: Any) -> JobGatewayRoute:
             **fields,
         }
     )
+
+
+def _source(**fields: Any) -> JobSubmission:
+    """A retained source job with outputs and no gateway route, *fields* overriding."""
+    return _job(**{"output_dir": "cas:abc", **fields})
+
+
+def _trial_of(source: JobSubmission, **fields: Any) -> Trial:
+    """A finished goose trial of *source* on the free model, *fields* overriding."""
+    trial = _trial(job_id=source.job_id)
+    trial.finished_at = FINISHED_AT
+    for name, value in fields.items():
+        setattr(trial, name, value)
+    return trial
