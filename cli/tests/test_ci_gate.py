@@ -412,6 +412,71 @@ def test_a_plugin_test_selects_its_own_plugin_suite_without_going_full():
     ]
 
 
+def test_a_plugin_manifest_selects_its_plugin_suite_in_the_plan():
+    """The hook and the dispatch plan agree: a manifest edit runs that plugin's own
+    tests, planned as the plugins surface rather than every suite."""
+    selected = plan(["packages/plugins/alert-triage/plugin.toml"])
+    assert selected["mode"] == "touched PR surfaces"
+    assert selected["unmapped"] == []
+    # Exact: the CLI test that names the manifest runs beside it, and nothing else.
+    assert selected["matrix"]["include"] == [
+        {"surface": "tools", "paths": "cli"},
+        {"surface": "plugins", "paths": "packages/plugins/alert-triage/tests"},
+    ]
+
+
+def test_an_unnamed_plugin_asset_stays_on_touched_surfaces():
+    """The plan follows the hook: a plugin's new asset is that plugin's tests, never
+    every suite."""
+    # Joined here: a literal would make the file a test's named reader.
+    asset = "/".join(("packages", "plugins", "alert-triage", "schemas", "new.json"))
+    selected = plan([asset])
+    assert selected["mode"] == "touched PR surfaces"
+    assert selected["unmapped"] == []
+    assert selected["python"] is True
+    assert selected["matrix"]["include"] == [
+        {"surface": "plugins", "paths": "packages/plugins/alert-triage/tests"}
+    ]
+
+
+def test_an_eval_task_fixture_does_not_fail_the_plan_over():
+    """A generated task's fixture is owned by its generator test, and its own `tests/`
+    folder is no partition, so the plan stays touched instead of running all."""
+    fixture = "/".join(
+        (
+            "packages",
+            "plugins",
+            "run-analysis",
+            "evals",
+            "tasks",
+            "ra-00000000",
+            "steps",
+            "master",
+            "tests",
+            "rubric",
+            "x.md",
+        )
+    )
+    selected = plan([fixture])
+    assert selected["mode"] == "touched PR surfaces"
+    assert selected["unmapped"] == []
+    assert selected["python"] is True
+    # Exact: the generator's suite and the temp guard read the task, nothing else runs.
+    assert selected["matrix"]["include"] == [
+        {"surface": "tools", "paths": "cli"},
+        {"surface": "plugins", "paths": "packages/plugins/run-analysis/tests"},
+    ]
+
+
+def test_an_unowned_fixture_in_an_unregistered_folder_runs_every_suite():
+    """Its folder has no CI partition, so the plan is full rather than a touched plan
+    that runs nothing."""
+    path = "/".join(("services", "api", "src", "tests", "fixture.json"))
+    selected = plan([path])
+    assert selected["mode"] == "full"
+    assert selected["matrix"] == plan([], full=True)["matrix"]
+
+
 def test_unknown_source_fails_over_to_full_coverage():
     selected = plan(["unmapped/launch.sh"])
     assert selected["matrix"] == plan([], full=True)["matrix"]

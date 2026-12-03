@@ -2172,6 +2172,225 @@ def test_another_plugin_manifest_does_not_select_the_run_analysis_tests() -> Non
     assert "packages/ge-core/tests/test_run_plugins.py" not in roots
 
 
+def test_a_plugin_prompt_selects_its_suite() -> None:
+    """A plugin's Markdown prompt runs that plugin's suite, as its manifest does; the
+    manifest test alone cannot catch a broken Markdown path."""
+    roots, _, _ = gate.touched_surfaces(
+        ["packages/plugins/alert-triage/src/intake/prompts/triage.md"]
+    )
+
+    assert "packages/plugins/alert-triage/tests" in roots
+
+
+def test_a_named_doc_fixture_runs_its_readers_and_not_the_root() -> None:
+    """A fixture a test names runs that test, never the whole owning suite, so a scoped
+    push does not grow into unrelated tests."""
+    parts = ("services", "api", "tests", "data", "notes.md")
+    roots, _, _ = gate.touched_surfaces(["/".join(parts)])
+
+    assert "services/api/tests/test_prompt_workspaces_api.py" in roots
+    assert "services/api/tests" not in roots
+
+
+def test_a_doc_in_a_root_with_no_runnable_tests_selects_no_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A registered root holding only helpers cannot run; adding it would exit 5 and
+    reject the push a fixture edit started."""
+    monkeypatch.chdir(tmp_path)
+    root = tmp_path / "cli" / "tests"
+    root.mkdir(parents=True)
+    (root / "conftest.py").write_text("")
+    roots, _, _ = gate.touched_surfaces(["cli/tests/data/notes.md"])
+
+    assert "cli/tests" not in roots
+
+
+def test_an_unimported_plugin_source_stays_unmapped() -> None:
+    """A plugin's Python file nothing imports or names keeps the map's selection; with
+    none it is unmapped, never handed the plugin's suite."""
+    # Split here: a literal name would make this test the file's own named reader.
+    name = "never" + "_imported.py"
+    parts = ("packages", "plugins", "alert-triage", "src", "intake", name)
+    roots, _, unknown = gate.touched_surfaces(["/".join(parts)])
+
+    assert "packages/plugins/alert-triage/tests" not in roots
+    assert unknown == ["/".join(parts)]
+
+
+def test_a_plugin_script_runs_the_plugin_suite_that_can_run() -> None:
+    """A plugin's script is code, so the plugin's runnable suite is selected and the
+    path stays mapped."""
+    parts = ("packages", "plugins", "alert-triage", "src", "run.sh")
+    roots, _, unknown = gate.touched_surfaces(["/".join(parts)])
+
+    assert "packages/plugins/alert-triage/tests" in roots
+    assert unknown == []
+
+
+def test_plugin_code_with_no_runnable_suite_fails_closed() -> None:
+    """A plugin's script is code: with no suite to run it, the push is refused rather
+    than admitted with nothing selected."""
+    parts = ("packages", "plugins", "no-suite-card", "hooks", "run.sh")
+    _, _, unknown = gate.touched_surfaces(["/".join(parts)])
+
+    assert unknown == ["/".join(parts)]
+
+
+def test_a_plugin_fixture_under_a_nested_tests_folder_fails_closed() -> None:
+    """A plugin fixture inside a folder named `tests` that no registered root holds is
+    no asset: it fails closed like the API one, never only the temp guard."""
+    parts = ("packages", "plugins", "alert-triage", "src", "tests", "data", "x.md")
+    _, _, unknown = gate.touched_surfaces(["/".join(parts)])
+
+    assert unknown == ["/".join(parts)]
+
+
+def test_a_fixture_in_a_folder_ci_does_not_run_selects_the_tests_that_name_it() -> None:
+    """A folder no partition holds is no root, but the test that names the fixture
+    still runs, so a change is never silently unselected."""
+    parts = ("cli", "example", "gateway-smoke-hello", "tests", "test.sh")
+    roots, _, unknown = gate.touched_surfaces(["/".join(parts)])
+
+    assert "cli/tests/test_gateway_smoke.py" in roots
+    assert unknown == []
+
+
+def test_an_unowned_fixture_in_an_unregistered_folder_fails_closed() -> None:
+    """A fixture under a folder named `tests` that no registered root holds has no
+    suite, so the gate refuses it instead of passing with nothing selected."""
+    for name in ("fixture.json", "fixture.md"):
+        parts = ("services", "api", "src", "tests", name)
+        _, _, unknown = gate.touched_surfaces(["/".join(parts)])
+
+        assert unknown == ["/".join(parts)]
+
+
+def test_a_plugin_manifest_selects_its_own_suite() -> None:
+    """A manifest edit runs the plugin's own tests, as a prompt edit already does."""
+    roots, _, _ = gate.touched_surfaces(["packages/plugins/alert-triage/plugin.toml"])
+
+    assert "packages/plugins/alert-triage/tests" in roots
+
+
+def test_a_plugin_manifest_selects_no_folder_that_does_not_exist() -> None:
+    """A plugin may hold a card and no tests; pytest exits 4 on a missing folder."""
+    roots, _, _ = gate.touched_surfaces(["packages/plugins/no-suite-card/plugin.toml"])
+
+    assert "packages/plugins/no-suite-card/tests" not in roots
+
+
+def test_a_plugin_source_keeps_its_import_selection() -> None:
+    """A plugin's Python source runs the tests the map and imports reach, never its
+    whole suite (Tests rule 1): only a non-Python plugin file names its suite."""
+    roots, _, _ = gate.touched_surfaces(
+        ["packages/plugins/alert-triage/src/intake/__init__.py"]
+    )
+
+    assert "packages/plugins/alert-triage/tests/test_intake_package.py" in roots
+    assert "packages/plugins/alert-triage/tests" not in roots
+
+
+def test_only_a_plugin_file_selects_a_plugin_suite() -> None:
+    """`python_surface` answers for `cli/`, `packages/*` and `services/*` too, so the
+    rule asks it of a plugin's non-Python file alone; a source keeps the map's."""
+    for source in (
+        "services/api/src/ge_api/visibility.py",
+        "packages/ge-core/src/ge_core/plugin_exec.py",
+        "packages/plugins/alert-triage/src/intake/__init__.py",
+    ):
+        assert gate.plugin_asset_suite(source) is None
+    manifest = "packages/plugins/alert-triage/plugin.toml"
+    assert gate.plugin_asset_suite(manifest) == "packages/plugins/alert-triage/tests"
+    # The doc beside the plugins is in no plugin, and pytest cannot run that folder.
+    assert gate.plugin_asset_suite("packages/plugins/README.md") is None
+    # Only the plugin's own `tests/` is a test folder; a folder merely named one is not.
+    nested = "packages/plugins/alert-triage/src/tests/schema.json"
+    assert gate.plugin_asset_suite(nested) == "packages/plugins/alert-triage/tests"
+
+
+@pytest.mark.parametrize(
+    ("parts", "suite"),
+    [
+        (
+            ("packages", "plugins", "alert-triage", "tests", "data", "unheard-of.md"),
+            "packages/plugins/alert-triage/tests",
+        ),
+        (("services", "api", "tests", "data", "unheard-of.md"), "services/api/tests"),
+    ],
+)
+def test_a_doc_inside_a_test_root_runs_its_suite(
+    parts: tuple[str, ...], suite: str
+) -> None:
+    """A Markdown fixture under a test root is test data: its readers, else its own
+    suite, as every other file under `tests/` is selected."""
+    roots, _, _ = gate.touched_surfaces(["/".join(parts)])
+
+    assert suite in roots
+
+
+@pytest.mark.parametrize("suffix", ["x.json", "x.md"])
+def test_an_eval_task_fixture_keeps_its_generator_and_no_folder_of_its_own(
+    suffix: str,
+) -> None:
+    """A generated task's own `tests/` folder is no CI partition: its generator test
+    owns the file, and naming that folder would plan every suite."""
+    parts = (
+        "packages",
+        "plugins",
+        "run-analysis",
+        "evals",
+        "tasks",
+        "ra-00000000",
+        "steps",
+        "master",
+        "tests",
+        "rubric",
+        suffix,
+    )
+    roots, _, unknown = gate.touched_surfaces(["/".join(parts)])
+
+    assert "packages/plugins/run-analysis/tests/test_eval_generator.py" in roots
+    assert "/".join(parts[:9]) not in roots
+    assert unknown == []
+
+
+def test_a_plugin_owned_tree_file_keeps_its_one_owner() -> None:
+    """The registry row names the one test that rebuilds an eval task, so the plugin's
+    whole suite does not also run (Tests rule 1)."""
+    path = "packages/plugins/run-analysis/evals/tasks/new-case/Dockerfile"
+    roots, _, _ = gate.touched_surfaces([path])
+
+    assert "packages/plugins/run-analysis/tests/test_eval_generator.py" in roots
+    assert "packages/plugins/run-analysis/tests" not in roots
+
+
+def test_a_plugin_suite_with_no_runnable_tests_selects_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A folder of helpers is no pytest target: a bare `conftest.py` would exit 5 and
+    fail the push a manifest edit started."""
+    monkeypatch.chdir(tmp_path)
+    suite = tmp_path / "packages" / "plugins" / "helpers" / "tests"
+    suite.mkdir(parents=True)
+    (suite / "conftest.py").write_text("")
+    roots, _, unknown = gate.touched_surfaces(["packages/plugins/helpers/plugin.toml"])
+
+    assert "packages/plugins/helpers/tests" not in roots
+    assert unknown == []
+
+
+def test_an_unnamed_plugin_asset_runs_its_suite_and_stays_mapped() -> None:
+    """An asset no test names yet still belongs to its plugin, so it runs that suite
+    and is not reported unmapped, which fails the plan over to every suite."""
+    # Joined here: naming the path in this file would alone admit it on main.
+    asset = "/".join(("packages", "plugins", "alert-triage", "schemas", "new.json"))
+    roots, _, unknown = gate.touched_surfaces([asset])
+
+    assert "packages/plugins/alert-triage/tests" in roots
+    assert unknown == []
+
+
 def test_unrelated_shared_file_does_not_select_storage_guard() -> None:
     """A workflow without a storage-guard input keeps its ordinary readers."""
     roots, _, _ = gate.touched_surfaces([".github/workflows/new-check.yml"])

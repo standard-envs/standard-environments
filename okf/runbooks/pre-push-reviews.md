@@ -399,10 +399,21 @@ single head so two migration PRs conflict on that file. Before then a revision s
 A file under an `OWNED_TREES` row is owned by that row's test: the run-analysis eval
 tasks, and since 2026-12-02 (STA-191) the alert-triage eval tasks (`test_eval_generate.py`), by the
 test that rebuilds and compares them, migrations by
-`services/api/tests/test_migrations.py`. Any other Python file a plugin's tests cannot
-import runs that plugin's own suite; the next tree is a row. A Markdown file in a plugin
-folder also runs that plugin's suite when the folder has a `tests/`; since 2026-11-12 one
-with none selects no suite, because pytest exits 4 on a path that is not there. These static links are
+`services/api/tests/test_migrations.py`. A plugin Python file nothing imports or names is
+unmapped and fails the push, as any other source is, never the plugin's suite; the next
+tree is a row. A file in a plugin folder
+that is neither Python nor under its `tests/` — the manifest, a prompt, an asset — runs
+that plugin's suite when the folder has one, unless an `OWNED_TREES` row names the one
+test that owns it; since 2026-11-12 a folder with none, or with only helpers,
+selects no suite, because pytest exits 4 or 5 on what cannot run; a data asset with no
+runnable suite stays mapped, so it never turns the plan full, while a plugin's code still
+fails closed. Since 2026-12-03 (STA-330)
+that is the only plugin rule that names a suite from a path: a plugin's Python source
+keeps the map's import selection as every other source does, and before then a manifest
+edit ran only the CLI test that names `plugin.toml` and never the plugin's own suite. A
+document inside a test root is test data too: it runs the tests that read it, else that
+root when it can run, and a nested `tests` folder no registered root holds (a generated
+eval task's own) is never selected. These static links are
 candidates, not proof that the source executed. Empty initializers also require
 links: adding or removing one can change package resolution.
 

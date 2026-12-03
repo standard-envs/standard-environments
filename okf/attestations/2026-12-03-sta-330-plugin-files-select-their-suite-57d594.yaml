@@ -1,0 +1,14 @@
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "pi/sta-330-plugin-files-select-their-suite"
+  at: "2026-12-03T13:47:43.715032Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sentence against scripts/run_touched_tests.py fixture_readers, _runnable_folder, in_registered_test_root and _touched_surfaces, and against the ten new selection tests in cli/tests/test_prepush_scope.py; the rest of the note was not re-read."
+  details: "The test-data sentence now says a document runs its readers, else its root when that root can run, and a nested tests folder no registered root holds is never selected."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "pi/sta-330-plugin-files-select-their-suite"
+  at: "2026-12-03T16:29:04.271629Z"
+  kind: reread
+  status: pass
+  method: "Read the corrected sentences against scripts/run_touched_tests.py plugin_asset_path, plugin_asset_suite, reached, admitted, fixture_readers and _touched_surfaces, and measured a plugin script with no suite and a plugin fixture under a nested tests folder on this head (both unknown); the rest of the runbook was not re-read."
+  details: "The plugin-selection passage: a plugin Python file or script nothing names is unmapped, a data asset with no runnable suite stays mapped, and a doc inside a test root runs its readers or its root."

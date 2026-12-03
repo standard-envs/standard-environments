@@ -482,6 +482,13 @@ def python_test_root(path: str) -> str:
     return surface_map.test_root(path)
 
 
+def in_registered_test_root(path: str) -> bool:
+    """Whether *path* sits in a test root the gate runs, not a folder that only holds
+    fixtures (a generated eval task's own `tests/`), which CI has no partition for."""
+    mine = Path(python_test_root(path)).resolve()
+    return mine in {root.resolve() for root in surface_map.test_roots(Path.cwd())}
+
+
 def root_has_runnable_tests(root: str) -> bool:
     directory = Path(root)
     return any(
@@ -719,6 +726,23 @@ def python_surface(path: str) -> str | None:
     if len(parts) >= 3 and parts[0] in {"packages", "services"}:
         return f"{parts[0]}/{parts[1]}/tests"
     return None
+
+
+def plugin_asset_path(path: str) -> bool:
+    """Whether *path* is a plugin's non-Python file outside that plugin's `tests/`."""
+    parts = Path(path).parts
+    if parts[:2] != ("packages", "plugins") or len(parts) < 4:
+        return False
+    return not path.endswith(".py") and parts[3] != "tests"
+
+
+def plugin_asset_suite(path: str) -> str | None:
+    """The plugin's own suite for its non-Python file, when that folder holds runnable
+    tests; a plugin's code keeps the map's selection."""
+    if not plugin_asset_path(path):
+        return None
+    surface = python_surface(path)
+    return surface if surface and _runnable_folder(Path(surface)) else None
 
 
 @functools.cache
@@ -1041,6 +1065,11 @@ def tests_reaching(path: str) -> list[str]:
 def _runnable_folder(folder: Path) -> list[str]:
     """*folder* as a pytest target, or nothing when it is gone or holds no tests."""
     return [str(folder)] if root_has_runnable_tests(str(folder)) else []
+
+
+def fixture_readers(path: str) -> list[str]:
+    """The tests that read a fixture under `tests/`, else its root when that can run."""
+    return helper_readers(path) or _runnable_folder(Path(python_test_root(path)))
 
 
 def _conftest_readers(path: str) -> list[str]:
@@ -1563,9 +1592,9 @@ def _touched_surfaces(
             return _pytest_plugin_readers(path)
         return []
 
-    def admitted(path: str) -> bool:
-        """Whether any test reaches *path*, whatever this change chose from it; the
-        import walk only answers yes or no, since it reaches 600 tests from a hub."""
+    def reached(path: str) -> bool:
+        """Whether a test names, owns or imports *path*, whatever this change chose
+        from it; the import walk only answers yes or no, since a hub reaches 600."""
         return bool(
             picked.chosen.get(path)
             or surface_map.linked(picked.current, path)
@@ -1574,6 +1603,15 @@ def _touched_surfaces(
             or plugin_readers(path)
             or _tree_owners(path)
             or import_readers(path)
+        )
+
+    def admitted(path: str) -> bool:
+        """Whether a test reaches *path* or a plugin's data asset names its suite; a
+        plugin's code still fails closed when nothing runs."""
+        return bool(
+            reached(path)
+            or plugin_asset_suite(path)
+            or (plugin_asset_path(path) and Path(path).suffix not in CODE_SUFFIXES)
         )
 
     # Git's own `D` record: the old side of a rename or copy carries `R` or `C`.
@@ -1600,6 +1638,8 @@ def _touched_surfaces(
         python_roots.extend(guards)
         owners = _tree_owners(path)
         python_roots.extend(owners)
+        if not owners and (suite := plugin_asset_suite(path)):
+            python_roots.append(suite)
         if path.endswith(".md"):
             # A web test can read a doc under `web/src` that no import leads to.
             web = web or path.startswith("web/src/")
@@ -1608,12 +1648,20 @@ def _touched_surfaces(
             python_roots.append(TEMP_GUARD)
             if "/" in path:
                 python_roots.extend(_suites_naming(path))
-            if path.startswith("packages/plugins/"):
-                # A plugin's prompts are Markdown; its suite checks the evals that
-                # bake them in. A plugin with no suite has nothing more to run.
-                suite = python_surface(path)
-                if suite is None or Path(suite).is_dir():
-                    python_roots.append(suite or "cli/tests")
+            if "/tests/" in path and in_registered_test_root(path):
+                # A doc under a test root is test data: its readers, else its root.
+                python_roots.extend(fixture_readers(path))
+            elif (
+                "/tests/" in path
+                and path.startswith(PYTHON_TEST_ROOTS)
+                and not reached(path)
+                and not deleted_unread(path)
+            ):
+                # The Markdown branch runs before the fixture branch: fail closed too.
+                unknown.append(path)
+            elif path.startswith("packages/plugins/") and python_surface(path) is None:
+                # A file beside the plugins is in no plugin; the CLI's tooling reads it.
+                python_roots.append("cli/tests")
             continue
         if path in {*PYTHON_RUNTIME_INPUTS, "conftest.py"}:
             python_roots.extend(_suites_naming(path))
@@ -1657,7 +1705,13 @@ def _touched_surfaces(
             # `lint` covers them; a test naming one still runs.
             python_roots.extend(_suites_naming(path))
         elif "/tests/" in path and path.startswith(PYTHON_TEST_ROOTS):
-            python_roots.extend(tests_reaching(path))
+            # A test names its fixtures; the folder is a root only where the gate runs
+            # it, since a generated eval task's own `tests/` is no CI partition.
+            python_roots.extend(_suites_naming(path))
+            if in_registered_test_root(path):
+                python_roots.extend(fixture_readers(path))
+            elif not reached(path) and not deleted_unread(path):
+                unknown.append(path)
         elif python_surface(path):
             # A file deleted or edited here may be read by a test in another package.
             named = _suites_naming(path)
