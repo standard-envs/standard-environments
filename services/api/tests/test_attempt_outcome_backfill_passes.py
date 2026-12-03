@@ -867,6 +867,34 @@ async def test_a_dry_run_rolls_the_repair_back_and_an_apply_keeps_it(
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
+async def test_a_dry_run_drops_the_zero_row_it_added_and_an_apply_keeps_it(
+    monkeypatch: pytest.MonkeyPatch, dry_run: bool
+) -> None:
+    """A timeout with no reward row is scored 0 in both runs; a dry run's rollback also
+    drops that row and its mark, an apply keeps them."""
+    _patching(monkeypatch)
+    _demoting(monkeypatch)
+    trial = _graded_timeout(
+        extra={
+            "verifier_result": None,
+            "verifier": {"started_at": FINISHED["started_at"]},
+        }
+    )
+    session = _repairing([trial])
+
+    repaired, _ = await _backfill_graded_agent_errors(
+        session, trial_ids=[trial.trial_id], dry_run=dry_run
+    )
+
+    assert repaired == [trial.trial_id]
+    assert session.add.call_count == 1
+    assert [row.dimension for row in session.added] == ([] if dry_run else ["reward"])
+    assert (trial.exception_type, TIMEOUT_ZERO_KEY in trial.harbor_payload) == (
+        ("AgentTimeoutError", False) if dry_run else (None, True)
+    )
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
 async def test_the_walk_reports_both_passes_and_spares_a_rescored_trials_retries(
     monkeypatch: pytest.MonkeyPatch, dry_run: bool
 ) -> None:

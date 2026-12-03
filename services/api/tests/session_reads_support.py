@@ -22,16 +22,21 @@ class Rows(list):
 
 class Savepoint:
     """One `begin_nested` call's async context; its `rollback` mock also restores the
-    tracked rows to how they stood when it opened."""
+    tracked rows and drops the rows added since it opened."""
 
-    def __init__(self, tracked: Sequence[Any] = ()) -> None:
-        """Track *tracked*, with a rollback no one has awaited."""
+    def __init__(
+        self, tracked: Sequence[Any] = (), added: list[Any] | None = None
+    ) -> None:
+        """Track *tracked* and the *added* rows, with a rollback no one has awaited."""
         self.tracked = tracked
+        self.added = [] if added is None else added
+        self.mark = 0
         self.opened: list[tuple[Any, dict[str, Any]]] = []
         self.rollback = AsyncMock(side_effect=self._restore)
 
     async def __aenter__(self) -> Savepoint:
-        """Open the savepoint, noting each tracked row's columns, and hand it over."""
+        """Open the savepoint, noting the added rows and each tracked row's columns."""
+        self.mark = len(self.added)
         self.opened = [
             (
                 row,
@@ -48,7 +53,8 @@ class Savepoint:
         """Close the savepoint without touching its rollback count."""
 
     async def _restore(self) -> None:
-        """Set each tracked row's columns back to the values noted at the open."""
+        """Drop the rows added since the open and reset each tracked row's columns."""
+        del self.added[self.mark :]
         for row, columns in self.opened:
             for key, value in columns.items():
                 setattr(row, key, value)
@@ -73,11 +79,10 @@ def _db(
 ) -> Any:
     """A session answering each read by what it selects ("table.column", or the table
     for a whole row), not by read order; `execute` reads `executes`, else `chain`."""
-    # The where clauses (`_live_name_clause`, the trial, share, campaign and backfill
-    # `job_id`, `after`, `limit` and label predicates) stay unpinned: pinning them needs
-    # a database test (CLAUDE.md Tests 5) or a SQL-text assert (STA-264 brief), both
-    # barred. An unlisted column raises KeyError.
+    # Where clauses stay unpinned: pinning needs a database test or a SQL-text assert,
+    # both barred (Tests 5, STA-264). An unlisted column raises KeyError.
     answers, many, loaded = scalar or {}, scalars or {}, get or {}
+    added: list[Any] = []
 
     async def one(statement: Any) -> Any:
         """The value a single-column read finds."""
@@ -104,7 +109,7 @@ def _db(
 
     def begin() -> Savepoint:
         """A new savepoint over the `tracked` rows, kept in `savepoints` as opened."""
-        savepoints.append(Savepoint(tracked))
+        savepoints.append(Savepoint(tracked, added))
         return savepoints[-1]
 
     return SimpleNamespace(
@@ -114,7 +119,8 @@ def _db(
         execute=AsyncMock(side_effect=run),
         begin_nested=Mock(side_effect=begin),
         savepoints=savepoints,
-        add=Mock(),
+        added=added,
+        add=Mock(side_effect=added.append),
         close=AsyncMock(),
         commit=AsyncMock(),
         flush=AsyncMock(),
