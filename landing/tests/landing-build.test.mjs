@@ -868,7 +868,7 @@ test("SiteFooter is the only source that renders a footer element", () => {
   assert.deepEqual(own, ["components/SiteFooter.astro"], "a source other than SiteFooter renders its own footer");
 });
 
-/** Checks every built page renders exactly one footer, the same on every page, of plain links with no Harbor row, and Blog only when the blog was built. */
+/** Checks every built page renders the same single footer of plain links, which never names Harbor and shows Blog only when the blog was built. */
 test("every built page renders one identical footer of plain links", () => {
   const pages = readdirSync(site.out, { recursive: true }).filter(/** Keeps the built HTML files. */ (file) => file.endsWith(".html"));
   const parsed = pages.map(/** Lists every footer element one built page renders. */ (file) => ({ file, found: [...parseHTML(readBuilt(site.out, file)).document.querySelectorAll("footer")] }));
@@ -885,9 +885,8 @@ test("every built page renders one identical footer of plain links", () => {
   assert.equal(hrefs.includes("/blog/"), Boolean(readBuilt(site.out, "blog/index.html")), "the footer's Blog link does not match whether the blog was built");
   for (const anchor of anchors) assert.ok(!anchor.classList.contains("button"), `${anchor.textContent} is styled as a button`);
   // Review finding shown invalid: an exact href set would fail each time a page adds its row to SiteFooter.astro's registry,
-  // which that registry invites, and STA-347 asks only that the Harbor link stay out.
-  const harbor = anchors.filter(/** Keeps a footer link that points to or names Harbor. */ (anchor) => /harbor/i.test(`${anchor.getAttribute("href")} ${anchor.textContent}`));
-  assert.deepEqual(harbor.map(/** Reads the link's label. */ (anchor) => anchor.textContent), [], "the footer links to Harbor");
+  // which that registry invites, and STA-347 asks only that Harbor stay out of the footer.
+  assert.doesNotMatch(footers[0].html, /harbor/i, "the footer names or links to Harbor");
 });
 
 /** Splits a stylesheet into rules: its selector list, cut at commas outside parentheses, and its declarations. */
@@ -931,7 +930,7 @@ test("no built style gives a footer link the button styling", () => {
   assert.ok(sheets.some(/** Finds the site's button rule. */ ({ selectors }) => selectors.includes(".button")), "the built styles have no button rule");
   // A theme is a root `data-theme` value the built styles name, which the theme script sets after load.
   const themes = [null, ...new Set([...css.matchAll(/\[data-theme="?([\w-]+)"?\]/g)].map(/** Reads one theme's name. */ ([, theme]) => theme))];
-  const buttonBox = /var\(--button|\b(background(-color)?|padding|border-radius)\s*:/;
+  const buttonBox = /var\(--button|\b(background(-color)?|padding|border(-[\w-]+)?)\s*:/;
   // `a { color: inherit }` hands a link its ancestors' color, so a rule giving any of them a button color counts too.
   const buttonColor = /(^|[;\s])color\s*:[^;]*var\(--button/;
   // Keyframe stops and the pseudo-elements left after `inSomeState` (::selection, ::backdrop) draw no link box and are skipped.
