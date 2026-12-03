@@ -116,6 +116,20 @@ def test_unresolved_dynamic_import_is_marked_as_unknown() -> None:
 
 
 @pytest.mark.parametrize(
+    "call",
+    [
+        "importlib.import_module('.child', package_name)",
+        "importlib.import_module('.child', package=package_name)",
+    ],
+)
+def test_relative_dynamic_import_with_computed_package_is_unknown(call: str) -> None:
+    """A computed package cannot resolve a literal relative dynamic import."""
+    module = ast.parse(f"import importlib\n{call}\n")
+
+    assert sm.UNRESOLVED_DYNAMIC_IMPORT in sm.imported(module, "ge_api.routers.jobs")
+
+
+@pytest.mark.parametrize(
     ("test_source", "support"),
     [
         (

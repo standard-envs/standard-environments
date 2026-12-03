@@ -173,16 +173,15 @@ def package_of(path: str) -> str:
     return dotted if path.endswith("__init__.py") else dotted.rpartition(".")[0]
 
 
-def _absolute(name: str, call: ast.Call) -> str:
-    """*name* as a loader finds it: a relative one resolved against the literal
-    package argument, left as written when there is none."""
+def _absolute(name: str, call: ast.Call) -> str | None:
+    """Resolve a relative loader name, or return `None` for a computed package."""
     anchor = call.args[1] if len(call.args) > 1 else None
     anchor = anchor or next(
         (k.value for k in call.keywords if k.arg == "package"), None
     )
-    if name.startswith(".") and isinstance(anchor, ast.Constant):
-        if not isinstance(anchor.value, str):
-            return name
+    if name.startswith(".") and anchor is not None:
+        if not isinstance(anchor, ast.Constant) or not isinstance(anchor.value, str):
+            return None
         try:
             return importlib.util.resolve_name(name, anchor.value)
         except (ImportError, TypeError, ValueError):
@@ -232,7 +231,8 @@ def imported(module: ast.Module, package: str) -> set[str]:
         elif isinstance(node, ast.Call) and _loads_by_name(node.func, loaders):
             first = node.args[0] if node.args else None
             if isinstance(first, ast.Constant) and isinstance(first.value, str):
-                names.add(_absolute(first.value, node))
+                absolute = _absolute(first.value, node)
+                names.add(absolute or UNRESOLVED_DYNAMIC_IMPORT)
             else:
                 names.add(UNRESOLVED_DYNAMIC_IMPORT)
     return names
