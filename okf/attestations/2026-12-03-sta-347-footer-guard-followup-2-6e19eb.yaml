@@ -12,3 +12,10 @@
   status: pass
   method: "Reread the public-site footer passage of main-vm.md against declarations, reaching, shownText, harborValue and drawsBox in landing/tests/landing-build.test.mjs after the pre-push review fixes. Six mutations (split at every semicolon, ignore escapes in quotes, no string join, no escape decoding, Harbor matched on the raw value, inherit drawing no line) each failed a test; all 53 tests in the file passed unmutated. The rest of the runbook was not reread."
   details: "The footer passage now says the Harbor check counts split strings like \"Har\" \"bor\" and CSS escapes like \\48arbor, that a border shorthand with no line style passes unless a var(), inherit or revert could still supply one, and that a custom property counts wherever the styles set it."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-347-footer-guard-followup-2"
+  at: "2026-12-03T21:29:45.574876Z"
+  kind: reread
+  status: pass
+  method: "Reread the public-site footer passage of main-vm.md against shownText and the Harbor-value table in landing/tests/landing-build.test.mjs after gitar-bot's finding on #3395. shownText reads up to six hex digits, so \\48arbor decodes as U+048A then rbor; the table now pins that row as not Harbor, and all 53 tests in the file passed. The rest of the runbook was not reread."
+  details: "The footer passage's CSS escape example now reads \\48 arbor, which shows Harbor; the earlier \\48arbor does not."

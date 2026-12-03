@@ -1068,6 +1068,7 @@ test("a style value names Harbor only when the text it shows does", () => {
     ["'Har' 'bor'", true],
     ['"\\48 arbor"', true],
     ['"\\000048arbor"', true],
+    ['"\\48arbor"', false],
     ["var(--label)", true],
     ['"Built on" var(--plain)', false],
     ['"Har" counter(n) "bor"', false],
