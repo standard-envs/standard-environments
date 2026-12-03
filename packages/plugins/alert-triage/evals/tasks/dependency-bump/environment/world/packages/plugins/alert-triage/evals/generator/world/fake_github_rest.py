@@ -175,6 +175,9 @@ class GithubRest:
         with self._lock:
             token, user = self._tokens.get(secret), self._users.get(secret)
             if user is not None:
+                # Review (headless, 2026-12-03), not changed: only a sign-in reads these, since the gate's `uv run`
+                # fetches with the fixer's sign-in and an App token reaches only the repositories it was minted
+                # for, as on GitHub. uv asks for the lock's own URL, so its case is the key, as the target's is.
                 if repo in self._read_only:
                     return "read"
                 return "write" if repo.split("/")[0] == user["login"] else "none"

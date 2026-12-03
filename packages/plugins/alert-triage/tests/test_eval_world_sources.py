@@ -86,7 +86,8 @@ def test_a_source_the_world_cannot_serve_is_refused_by_the_packages_name(url: st
 
 
 def test_the_served_branchs_uv_lock_is_the_one_read(tmp_path: Path) -> None:
-    """`pinned` reads `uv.lock` on the branch the world serves; a branch without one is refused by name."""
+    """`pinned` reads `uv.lock` on the branch the world serves; a branch without one pins nothing, and a branch git
+    cannot list is refused."""
     lock = _lock(("harbor", _pin(DEPENDENCY, OLD)))
     _repo(tmp_path / "with", {"uv.lock": lock})
     _repo(tmp_path / "without", {"README.md": "no lock\n"})
@@ -94,8 +95,9 @@ def test_the_served_branchs_uv_lock_is_the_one_read(tmp_path: Path) -> None:
         git(tmp_path, "clone", "-q", "--bare", str(tmp_path / name), str(tmp_path / f"{name}.git"))
 
     assert world.pinned(tmp_path / "with.git", "main") == {DEPENDENCY: [OLD]}
-    with pytest.raises(ValueError, match="without.git.*no uv.lock on main"):
-        world.pinned(tmp_path / "without.git", "main")
+    assert world.pinned(tmp_path / "without.git", "main") == {}
+    with pytest.raises(ValueError, match="with.git cannot list nope"):
+        world.pinned(tmp_path / "with.git", "nope")
 
 
 class Served:
@@ -211,6 +213,19 @@ def test_the_build_serves_what_the_case_commits_lock_pins(tmp_path: Path, monkey
     assert built.fakes["github-git"].refs(DEPENDENCY) == {f"refs/pins/{sha}": sha}
     assert built.fakes["github-rest"].contents_access(token, DEPENDENCY) == "read"
     assert built.fakes["github-rest"].contents_access(token, TARGET) == "write"
+    held = built.fakes["github-git"].state()["repos"][DEPENDENCY]
+    assert (list(held["refs"]), held["branches"]) == ([f"refs/pins/{sha}"], {})
+
+
+def test_a_lock_that_pins_the_target_itself_is_refused_by_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The target is already served at the case's commit and writable, so a pin of it would make it read-only."""
+    monkeypatch.setattr(world, "shallow_copy", _target_holding(tmp_path, _lock(("self", _pin(TARGET, OLD)))))
+    monkeypatch.setattr(world, "put_on_top", lambda *_: None)
+    folder = tmp_path / "world"
+    folder.mkdir()
+
+    with pytest.raises(ValueError, match=f"error-line-right-fix.*pins {TARGET}, the target"):
+        world.build(PLUGIN / "evals" / "generator" / "cases" / "error-line-right-fix", folder, tmp_path)
 
 
 def test_a_source_run_lays_each_lock_pin_into_the_case_commit_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

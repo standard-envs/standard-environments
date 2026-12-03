@@ -294,7 +294,8 @@ def hosts() -> list[str]:
 
 
 def _git_env() -> dict[str, str]:
-    """The environment of every git command here: this machine's git config and none of a calling hook's variables."""
+    """The environment of every git command here: PATH alone, with the system and global git config switched off, so
+    nothing of a calling hook's reaches git."""
     return {"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
 
 
@@ -336,10 +337,18 @@ def git_sources(lock: str) -> dict[str, list[str]]:
 
 
 def pinned(bare: Path, branch: str) -> dict[str, list[str]]:
-    """The git sources the `uv.lock` on `branch` of the bare repository pins; a branch with no lock is refused."""
-    argv = ["git", "--git-dir", str(bare), "show", f"{branch}:uv.lock"]
-    if (done := subprocess.run(argv, env=_git_env(), capture_output=True, text=True)).returncode:
-        raise ValueError(f"{bare} has no uv.lock on {branch}: {done.stderr.strip()}")
+    """The git sources the `uv.lock` on `branch` of the bare repository pins; none when the branch holds no lock."""
+    argv = ["git", "--git-dir", str(bare)]
+    listed = subprocess.run(
+        [*argv, "ls-tree", "--name-only", branch, "--", "uv.lock"], env=_git_env(), capture_output=True, text=True
+    )
+    if listed.returncode:
+        raise ValueError(f"{bare} cannot list {branch}: {listed.stderr.strip()}")
+    if not listed.stdout.strip():
+        return {}
+    done = subprocess.run(
+        [*argv, "show", f"{branch}:uv.lock"], env=_git_env(), capture_output=True, text=True, check=True
+    )
     return git_sources(done.stdout)
 
 
@@ -358,6 +367,8 @@ def serve_pins(root: Path, source: Path, pins: Mapping[str, list[str]]) -> None:
     """Copy each pinned commit of `pins` from `source` into its own bare repository `root/<repo>.git`, as
     `shallow_copy` copies the target."""
     for repo, commits in pins.items():
+        # Review (headless, 2026-12-03), not changed: HEAD stays git's own unborn branch. `state()` lists the repository
+        # by its `refs/pins/*` and no branch, and the verifier reads repositories by name or their ref names only.
         bare = root / f"{repo}.git"
         bare.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(["git", "init", "-q", "--bare", str(bare)], env=_git_env(), check=True, capture_output=True)
@@ -499,6 +510,8 @@ def build(case: Path, folder: Path, source: Path) -> World:
         put_on_top(root / f"{repo}.git", branch, [PLUGIN / path for path in on_top], folder, case.name)
     # The commit's lock decides what else is served, so no case names its dependencies; each is read-only below.
     pins = pinned(root / f"{repo}.git", branch)
+    if repo in pins:
+        raise ValueError(f"{case.name}: its uv.lock pins {repo}, the target, which the world serves in full already")
     serve_pins(root, source, pins)
     git = GithubGit(
         log,
