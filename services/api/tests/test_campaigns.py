@@ -294,6 +294,8 @@ def test_a_job_differs_from_the_lock_only_in_what_a_trial_records(
 COUNTS = ("count", "_no_label")
 #: The published read: the benchmark's own id while it is published and live.
 PUBLISHED = ("benchmark_id",)
+#: A published benchmark's member count.
+MEMBERS = ("count",)
 # Review finding shown invalid in part: a gate's operators and IS NULL tests stay
 # unpinned, as only the SQL text shows them (STA-264). The values each gate binds are
 # pinned, so a gate dropped from a read fails its test.
@@ -359,6 +361,8 @@ async def test_a_custom_benchmark_runs_only_when_published_with_members(
     assert session.asked[COUNTS] == []
     (published_read,) = session.asked[PUBLISHED]
     assert set(bound(published_read)) == {source.custom_benchmark_id, "public"}
+    if published:
+        assert bound(session.asked[MEMBERS][0]) == [source.custom_benchmark_id]
 
 
 async def test_pinning_copies_the_benchmark_members_and_counts_them() -> None:
@@ -369,7 +373,11 @@ async def test_pinning_copies_the_benchmark_members_and_counts_them() -> None:
 
     assert await campaigns._pin(session, campaign, benchmark) == 4
     (pin,) = session.asked[PIN]
-    assert {campaign, benchmark} <= set(bound(pin))
+    # Review finding shown invalid in part: `Reads` answers do not run the pin's insert,
+    # so the columns it copies and its join on each task's version are SQL text only
+    # (STA-264). Its binds are pinned: this campaign and benchmark, the open state, and
+    # the 1 taken off each row number so ordinals start at 0.
+    assert set(bound(pin)) == {campaign, benchmark, "open", 1}
 
 
 #: A campaign read with its benchmark's name and org.

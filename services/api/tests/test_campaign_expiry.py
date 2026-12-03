@@ -26,6 +26,8 @@ CLAIMS = ("campaign_id", "task_id", "join_key", "claimed_at")
 TILES = ("task_id", "join_key", "claimed_at", "ordinal")
 REOPEN = ("update", "CampaignTask")
 DROP = ("delete", "Campaign")
+#: The read of the seconds left to the earliest deadline.
+WAIT = ("_no_label",)
 
 
 @pytest.fixture
@@ -141,10 +143,10 @@ async def test_due_starts_and_claims_expire_one_campaign_per_commit(
     # instead; the direction of its comparison is SQL text only (STA-264).
     assert set(bound(session.asked[STARTS][0])) == {"starting", DUE}
     assert set(bound(session.asked[CLAIMS][0])) == {"open", DUE}
-    observed = {first, second, made_first, made_second, DUE}
+    observed = {first, second, made_first, made_second, DUE, "starting"}
     assert [observed & set(bound(drop)) for drop in session.asked[DROP]] == [
-        {first, made_first, DUE},
-        {second, made_second, DUE},
+        {first, made_first, DUE, "starting"},
+        {second, made_second, DUE, "starting"},
     ]
     assert [DUE in bound(tiles) for tiles in session.asked[TILES]] == [True, True]
     assert reopened(session) == [{holder, a, b}, {other, c}]
@@ -228,7 +230,13 @@ async def test_the_next_wait_is_the_earliest_deadline_and_never_negative(
 ) -> None:
     """With no deadline stored the loop waits only for a notice; an overdue deadline
     runs at once."""
-    assert await campaign_expiry._next_delay(Reads({}, scalar=[seconds])) == delay
+    session = Reads({}, scalar=[seconds])
+
+    assert await campaign_expiry._next_delay(session) == delay
+    # Review finding shown invalid in part: `Reads` answers do not run the query, so
+    # taking the later of the two deadlines differs only in SQL text (STA-264). Both
+    # deadline sources' states and the abandon window the read adds are pinned.
+    assert set(bound(session.asked[WAIT][0])) == {"starting", "open", ABANDONED_AFTER}
 
 
 class Down(Reads):
