@@ -645,7 +645,7 @@ async def test_a_build_that_adds_and_keeps_nothing_is_undone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """With every pick refused and no member kept there is nothing to order, so the
-    call rolls back and says why each pick was left out."""
+    call rolls back, chat included, and says why each pick was left out."""
     pick = _task("ledger")
     store = _Store(monkeypatch, catalog=[pick], benchmark=_benchmark())
     store.refuse = {pick.task_id}
@@ -658,7 +658,7 @@ async def test_a_build_that_adds_and_keeps_nothing_is_undone(
         "nothing_left",
         "refused",
     )
-    assert session.rolled_back is True
+    assert (session.rolled_back, chat.built_benchmark_id) == (True, None)
     assert store.orders == []
 
 
@@ -684,7 +684,7 @@ async def test_a_finish_the_page_overtook_is_rolled_back(
     expected: dict[str, Any],
 ) -> None:
     """A member order the page changed first, or a name taken since, rolls back the
-    whole call, forks included, so a conflict names only what the page changed."""
+    whole call, forks and chat included, so a conflict names only what the page did."""
     pick = _task("ledger")
     store = _Store(monkeypatch, catalog=[pick], benchmark=_benchmark())
     store.forks = {pick.task_id: _fork(pick)}
@@ -696,7 +696,7 @@ async def test_a_finish_the_page_overtook_is_rolled_back(
 
     assert {key: answer[key] for key in expected} == expected
     assert (session.rolled_back, store.members) == (True, {})
-    assert listing.status == "proposed"
+    assert (chat.built_benchmark_id, listing.status) == (None, "proposed")
 
 
 @pytest.mark.parametrize(

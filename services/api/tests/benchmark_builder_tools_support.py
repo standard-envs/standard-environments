@@ -82,7 +82,7 @@ class _Result:
 
 class _Session:
     """The session a builder uses: each read answers from a queue, each write is kept,
-    and a rollback undoes the member writes the store made through it."""
+    and a rollback undoes the chat's and the store's writes made through it."""
 
     def __init__(
         self,
@@ -131,7 +131,7 @@ class _Session:
                 row.proposal_id = uuid4()
 
     async def rollback(self) -> None:
-        """Undo the store's member writes, latest first, and record the rollback."""
+        """Undo the chat's and the store's writes, latest first, and record it."""
         while self.undo:
             self.undo.pop()()
         self.rolled_back = True
@@ -234,12 +234,16 @@ def _conversation(built: UUID | None = None) -> TaskQaSession:
 def _builder(
     session: _Session, chat: TaskQaSession | None = None, turn: UUID | None = None
 ) -> BuilderTools:
-    """The operations for one turn of *chat*."""
+    """The operations for one turn of *chat*, whose stored benchmark a rollback of
+    *session* puts back, as the ORM's rollback does."""
+    chat = chat or _conversation()
+    built = chat.built_benchmark_id
+    session.undo.append(partial(setattr, chat, "built_benchmark_id", built))
     return BuilderTools(
         cast(AsyncSession, session),
         cast(ObjectStorage, object()),
         OWNER,
-        chat or _conversation(),
+        chat,
         TaskQaTurn(turn_id=turn or uuid4()),
     )
 

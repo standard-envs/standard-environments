@@ -62,7 +62,8 @@ builds, the chat's state and the build lock. Both run each operation against the
 queued rows. The store fake appends each fork to the members and applies the order a build sets, so a test
 checks the member IDs a build stores, which a later list's page-edit conflict check reads. The session fake's
 rollback undoes those member writes, as the database does, so a rolled-back call's conflict names only what
-the page changed. The fake catalog read returns a public task that cannot run only when asked with
+the page changed. It also puts back the chat's stored benchmark, as the ORM's rollback does, so a first build
+that rolls back leaves the chat with no benchmark. The fake catalog read returns a public task that cannot run only when asked with
 `include_not_runnable`, as the search does. The tests therefore check that a list, a build and a successor
 skip such tasks, and that `read_task` and `task_times` still answer them.
 Two SQL-only paths stay untested, the plain read in `_member_rows` and the `FOR UPDATE` lock on the chat's built
