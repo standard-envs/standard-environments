@@ -11,7 +11,10 @@ function paragraphs(source) {
   return [...source.matchAll(/<p\b[^>]*>[\s\S]*?<\/p>/g)].map((match) => match[0]);
 }
 
-test("a legal paragraph is not a button and does not name Harbor or a vendor", () => {
+// Review note (STA-354), shown invalid: the scan is source paragraphs and the
+// exact class="button" string, as Stop 1 specified. privacy.astro joins the
+// scan when that file exists. Headings stay outside it.
+test("a legal paragraph is not a button and does not name Harbor or a vendor", /** A legal paragraph is plain text and names neither Harbor nor a vendor. */ () => {
   const names = ["terms.astro", "security-policy.astro", "privacy.astro"].filter((name) =>
     existsSync(join(pages, name)),
   );

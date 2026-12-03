@@ -1020,7 +1020,7 @@ test("no built style gives a footer link the button styling", () => {
   assert.deepEqual([...found], [], "these rules give footer links the button styling");
 });
 
-/** Checks every link in the terms page body is styled as a button. */
+/** Checks every link in the terms page body is a plain text link. */
 test("every link in the terms page body is a text link", () => {
   const { document } = parseHTML(readBuilt(site.out, "terms/index.html"));
   const links = [...document.querySelectorAll("main a")];
