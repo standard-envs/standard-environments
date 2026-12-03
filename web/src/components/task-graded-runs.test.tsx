@@ -122,8 +122,8 @@ it("lists a task family's graded runs, their totals and newest first from Zero w
   const read = vi.spyOn(api, "fetchTaskRunBatch");
   const older = { taskId: "00000002-ccea-4887-b7f7-d8e53cd0d2f3" };
   vi.mocked(useZeroRunsByFamily).mockReturnValue([
-    zeroRow(1, { taskId: TASK_ID, version: 1, outcomes: { [TRIALS[0]]: outcome(true), [TRIALS[1]]: outcome(false) } }),
-    zeroRow(2, { taskId: older.taskId, version: 2, outcomes: { [TRIALS[2]]: outcome(true) } }),
+    zeroRow(1, { taskId: TASK_ID, version: 2, outcomes: { [TRIALS[0]]: outcome(true), [TRIALS[1]]: outcome(false) } }),
+    zeroRow(2, { taskId: older.taskId, version: 1, outcomes: { [TRIALS[2]]: outcome(true) } }),
   ]);
   setup();
   expect(await screen.findByRole("columnheader", { name: "pass@1" })).toBeInTheDocument();
@@ -131,13 +131,17 @@ it("lists a task family's graded runs, their totals and newest first from Zero w
   // Each task version keeps its own total: version 1 is 1 of 2 solved at pass@1, version 2 is 1 of 1.
   expect(screen.getByText("50.00%")).toBeInTheDocument();
   expect(screen.getAllByText("100.00%")).toHaveLength(2);
-  // Newest first: the version 2 row leads the table.
-  expect(screen.getAllByRole("link", { name: "View run" })[0]).toHaveAttribute("href", `/trials/${TRIALS[2]}`);
+  // Newest first: the zero row with the later submit time (version 2) leads the table.
+  const rows = within(screen.getByRole("table", { name: "Graded runs" })).getAllByRole("row");
+  expect(rows[1]).toHaveTextContent("v2");
+  expect(rows[2]).toHaveTextContent("v1");
+  expect(within(rows[2]).getByRole("link", { name: "View run" })).toHaveAttribute("href", `/trials/${TRIALS[2]}`);
   expect(read).not.toHaveBeenCalled();
 });
 
 it("lists a family larger than one REST page without paging it", async () => {
   const read = vi.spyOn(api, "fetchTaskRunBatch");
+  /** A distinct trial id for the `n`th family row. */
   const trial = (n: number) => `11111111-1111-4111-8111-${String(n).padStart(12, "0")}`;
   vi.mocked(useZeroRunsByFamily).mockReturnValue(Array.from({ length: 25 }, (_, index) => {
     const n = index + 1;
