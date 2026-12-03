@@ -165,6 +165,22 @@ def root_of(monkeypatch: pytest.MonkeyPatch) -> Any:
     return install
 
 
+@pytest.fixture
+def judges_asked(monkeypatch: pytest.MonkeyPatch) -> list[set[UUID]]:
+    """Record the job ids each judge read asks for; the real read still answers."""
+    asked: list[set[UUID]] = []
+    real = gradings.judge_selectors_for_jobs
+
+    async def spy(session: AsyncSession, job_ids: Any) -> Any:
+        """Note which jobs judges are asked for, then answer as the real read does."""
+        ids = list(job_ids)
+        asked.append(set(ids))
+        return await real(session, ids)
+
+    monkeypatch.setattr(gradings, "judge_selectors_for_jobs", spy)
+    return asked
+
+
 async def test_the_counted_grading_leads_then_the_original_then_regrades_oldest_first(
     root_of: Any,
 ) -> None:
@@ -224,22 +240,12 @@ async def test_a_grade_whose_counted_flag_is_null_is_not_counted(root_of: Any) -
 
 
 async def test_a_grading_with_no_trial_yet_is_shown_by_its_job_status_and_judge(
-    root_of: Any, monkeypatch: pytest.MonkeyPatch
+    root_of: Any, judges_asked: list[set[UUID]]
 ) -> None:
     """A queued regrade shows its job's status and judge, but no grade or criteria."""
     original = _trial()
     queued = _job(uuid4(), "additional", 4, original, status=RunStatus.PENDING)
     root_of(original)
-    asked: list[set[UUID]] = []
-    real = gradings.judge_selectors_for_jobs
-
-    async def spy(session: AsyncSession, job_ids: Any) -> Any:
-        """Note which jobs judges are asked for, then answer as the real read does."""
-        ids = list(job_ids)
-        asked.append(set(ids))
-        return await real(session, ids)
-
-    monkeypatch.setattr(gradings, "judge_selectors_for_jobs", spy)
     session = _session(
         [(original, _job(original.job_id, "replace", 1), True)],
         trialless=[queued],
@@ -264,11 +270,11 @@ async def test_a_grading_with_no_trial_yet_is_shown_by_its_job_status_and_judge(
     assert (waiting.rewards, waiting.criteria) == ([], [])
     assert waiting.judge is not None
     assert (waiting.judge.backend, waiting.judge.model) == ("codex", "gpt-6")
-    assert asked == [{original.job_id, queued.job_id}]
+    assert judges_asked == [{original.job_id, queued.job_id}]
 
 
 async def test_each_grading_carries_the_judge_its_own_job_ran_with(
-    root_of: Any,
+    root_of: Any, judges_asked: list[set[UUID]]
 ) -> None:
     """Two jobs, two judges: each grading shows its own and never another's."""
     original, regrade, unjudged = _trial(), _trial(), _trial()
@@ -293,6 +299,7 @@ async def test_each_grading_carries_the_judge_its_own_job_ran_with(
         regrade.trial_id: "codex",
         unjudged.trial_id: None,
     }
+    assert judges_asked == [{original.job_id, regrade.job_id, unjudged.job_id}]
 
 
 async def test_rewards_and_criteria_group_under_their_own_trial_and_set_the_shown_grade(
