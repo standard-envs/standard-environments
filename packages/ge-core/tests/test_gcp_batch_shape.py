@@ -155,7 +155,9 @@ def test_storage_past_the_cap_counted_once_is_refused():
     task = declared_task(
         PAYMENTS.replace(b"storage_mb = 10240", b"storage_mb = 501760")
     )
-    with pytest.raises(ValueError, match="needs a 510 GB boot disk.*estate cap"):
+    with pytest.raises(
+        ValueError, match="needs at least a 510 GB boot disk.*estate cap"
+    ):
         boot_disk_gb(task, 0, default=50, cap=500)
 
 

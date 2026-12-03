@@ -410,12 +410,13 @@ def boot_disk_gb(
     )
     images = factor * image_bytes / GIB
     storage = task.storage_mib / 1024
-    # Storage counted once decides the refusal, as before 1614a8620: tasks sized to fit
-    # about 240 GB launch (2026-12-03), and their doubled disk is held to the cap.
+    # Review finding shown invalid: a disk short of the doubled need still launches. The
+    # refusal counts storage once so a task sized to fit its storage runs, and a copy
+    # that then fills the disk fails the run as `artifact_collection_failed`.
     needed = math.ceil(images + storage + BOOT_DISK_OS_GIB)
     if needed > cap:
         raise ValueError(
-            f"the phase needs a {needed} GB boot disk "
+            f"the phase needs at least a {needed} GB boot disk "
             f"({image_bytes / GIB:.1f} GiB of images) but the estate cap is {cap} GB"
         )
     wanted = math.ceil(images + BOOT_DISK_STORAGE_FACTOR * storage + BOOT_DISK_OS_GIB)
