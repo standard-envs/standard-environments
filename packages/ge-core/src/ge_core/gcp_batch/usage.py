@@ -15,7 +15,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
-from ge_core.harbor.regrade_policy import agent_outputs_recorded, collection_failed
+from ge_core.harbor.regrade_policy import agent_outputs_recorded, collection_lost
 
 logger = logging.getLogger(__name__)
 
@@ -129,20 +129,12 @@ def failed_collection_count(job_output: Path) -> int:
     for result in job_output.glob("*/result.json"):
         with contextlib.suppress(OSError, ValueError):
             recorded = json.loads(result.read_text())
-            if not isinstance(recorded, Mapping) or not agent_outputs_recorded(
-                recorded
-            ):
-                continue
-            steps = recorded.get("step_results")
-            units = [recorded, *(steps if isinstance(steps, list) else [])]
-            # Harbor collects from a dead container after a trial's own exception too.
             # Review finding shown invalid: only the split agent phase reads this count
             # (`_collection_lost_every_gradable_trial`), and that phase runs with its
             # verifier disabled (`_agent_config`), so no verifier exception reaches it.
-            crashed = any(
-                isinstance(u, Mapping) and u.get("exception_info") for u in units
+            found += isinstance(recorded, Mapping) and collection_lost(
+                result.parent, recorded
             )
-            found += not crashed and collection_failed(result.parent)
     return found
 
 

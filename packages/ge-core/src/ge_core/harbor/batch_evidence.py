@@ -447,7 +447,7 @@ def _trial_records(payload: Mapping[str, Any]) -> tuple[Mapping[str, Any], ...]:
     return tuple(record for record in candidates if isinstance(record, Mapping))
 
 
-def _has_any_rewards(payload: Mapping[str, Any]) -> bool:
+def has_any_rewards(payload: Mapping[str, Any]) -> bool:
     """True when top-level `verifier_result` or any step entry carries rewards."""
     return any(
         holds_rewards(record.get("verifier_result"))
@@ -504,7 +504,7 @@ def _agent_only_reason(trial: TaskPath, handle: GcpBatchHandle) -> _Reason | Non
         and (
             not _has_exception(payload)
             or agent_outputs_recorded(payload)
-            or _has_any_rewards(payload)
+            or has_any_rewards(payload)
             or _has_verifier_reward_files(trial)
             or _has_started_verifier(payload)
         )

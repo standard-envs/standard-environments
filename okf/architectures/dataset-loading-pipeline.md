@@ -460,6 +460,10 @@ Since 2026-11-13 so does a grade whose grader said its own run did not score, su
 `grade_details.json` whose run status is not `completed` (a check crashed)
 (`classify_grader_refusal`), whether or not the agent raised: import status is `failed` and grade admission refuses it with
 `verifier_not_scored`, as live ingest does ("A grader that says it did not score" in run-outcome-classification.md).
+Since STA-170 P4 (2026-12-03) so does a run with no reward and no agent error whose artifact
+copy failed, when no earlier check named a cause (`classify_collection_lost`, after
+`classify_grader_refusal`): import status is `failed` and grade admission refuses it as
+`artifact_collection_failed`, as live ingest does ("failed attempt (agent)" in run-outcome-classification.md).
 Replaying that retained timeout evidence also repairs a formerly failed imported
 job when its completed grade passes these checks, clearing its stored error and
 failure fields. Cancelled imports keep their cancellation status, fields and

@@ -471,8 +471,14 @@ adapter places no grader VM, marks the agent phase FAILED and fails the job at s
 refuses them as `batch_phase_not_succeeded`, so none is scored. A re-poll of a job its
 agent phase settled reads its stored decision back (`_settled`) instead of deriving it
 again. A packed job with only some trials lost still
-goes to the grader: its other trials are graded, and the lost ones are refused there as
-before (`verifier_not_scored`). That reason's retry-policy
+goes to the grader: its other trials are graded, and the lost ones are refused there.
+Since STA-170 P4, ingest stores each lost trial, in either case, as a failed attempt in
+the agent phase with code `artifact_collection_failed`. It finds the lost copy in the
+trial's agent-phase record and folder (`regrade_policy.collection_lost`,
+`classify_collection_lost`). Before that, a packed job's lost trial was stored as
+`verifier_not_scored`, a settled job's lost trial was stored with no failure code, and
+the group offered Regrade, which Harbor refuses. Now it offers
+Retry failed (`run-outcome-classification.md`). That reason's retry-policy
 row is `platform_failure` and not automatic, because a rerun on a disk of the same size
 would most likely fail the same way. Only an operator's Retry failed reruns it. The
 user still pays for the attempt's compute, as before this change: `metering/payer.py`

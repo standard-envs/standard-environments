@@ -266,6 +266,20 @@ def collection_failed(trial_dir: TaskPath) -> bool:
     return False
 
 
+def collection_lost(trial_dir: TaskPath, recorded: Mapping[str, Any]) -> bool:
+    """A trial whose agent recorded output with no exception at the top or in any step,
+    but whose artifacts Harbor's regrade refuses (`collection_failed`; 3a9217b9)."""
+    if not agent_outputs_recorded(recorded):
+        return False
+    steps = recorded.get("step_results")
+    units = [recorded, *(steps if isinstance(steps, list) else [])]
+    # Harbor collects from a dead container after a trial's own exception too, and a
+    # verifier that raised in the trial keeps that cause.
+    if any(isinstance(unit, Mapping) and unit.get("exception_info") for unit in units):
+        return False
+    return collection_failed(trial_dir)
+
+
 def recorded_state_paths(payload: Mapping[str, Any]) -> tuple[str, ...]:
     """Each container state folder a trial's result names, relative to the trial:
     the trial's own and every step's (Harbor's `container_state.path`)."""

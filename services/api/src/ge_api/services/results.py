@@ -223,6 +223,7 @@ from ge_core.harbor.attempt_outcome import (
     AttemptFailure,
     classify_agent_phase,
     classify_agent_record,
+    classify_collection_lost,
     classify_grader_attestation,
     classify_grader_refusal,
     classify_score_reason,
@@ -242,6 +243,7 @@ from ge_core.harbor.batch_evidence import (
     agent_phase_trial_dir,
     agent_phase_window,
     batch_job_dir,
+    has_any_rewards,
     inspect_batch_runs,
     read_batch_handle,
 )
@@ -266,6 +268,7 @@ from ge_core.harbor.pin import running_harbor_commit
 from ge_core.harbor.regrade_policy import (
     HARBOR_COMMIT_KEY,
     SOURCE_AGENT_OUTCOME_UNKNOWN,
+    collection_lost,
     source_agent_refusal,
 )
 from ge_core.harbor.reward_details import (
@@ -462,6 +465,8 @@ class _TrialEvidence:
     agent_trial_name: str | None = None
     #: The Harbor commit that wrote the record, for a run the platform launched.
     harbor_commit: str | None = None
+    #: Nothing scored and the agent run's artifact copy failed (`collection_lost`).
+    collection_lost: bool = False
 
     @property
     def source_agent(self) -> _SourceAgentEvidence:
@@ -719,6 +724,12 @@ def _read_trial_results(
             resolved_model_name = _resolved_model_name(trajectory_agent)
             # A batch grader trial's trajectory is not the agent CLI's own.
             reported_agent = _reported_agent(trajectory_agent)
+        # A Batch regrade's agent phase made the copy, so read its record and folder.
+        lost = not has_any_rewards(payload) and (
+            collection_lost(agent_trial, agent_record)
+            if agent_trial is not None and agent_record is not None
+            else collection_lost(result_path.parent, payload)
+        )
         candidates.append(
             _TrialCandidate(
                 result=payload,
@@ -757,6 +768,7 @@ def _read_trial_results(
                     grader_window=grader_windows.get(result_path),
                     agent_trial_name=agent_trial.name if agent_trial else None,
                     harbor_commit=harbor_commit,
+                    collection_lost=lost,
                     replay_payload_hmac=(
                         evidence.protected_payload_hmac
                         if evidence.replay_protected
@@ -2230,6 +2242,7 @@ async def ingest_trial_result(
             scrub(evidence.verifier_stdout) if evidence.verifier_stdout else None,
         )
         or classify_grader_refusal(evidence.reward_details)
+        or classify_collection_lost(evidence.collection_lost)
         or classify_grader_attestation(
             evidence.reason,
             verifier_stdout=(
