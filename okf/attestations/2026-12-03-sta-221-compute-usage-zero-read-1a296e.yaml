@@ -45,3 +45,24 @@
   status: pass
   method: "Re-read the STA-221 guide sentence against settings-admin.json's compute usage paragraph and the same hooks and page code."
   details: "Guide now says a month fills in once its first figures are stored, only the month list shows Loading\u2026, Close's buttons stay off after success, and features and attempts are read again when the figures change."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T11:47:32.642399Z"
+  kind: reread
+  status: pass
+  method: "Reread the page paragraph (Settings, Compute usage: five figures from stored views over Zero, REST only when Zero is disabled or unavailable, features and attempts always on their routes) and the stored-views paragraph against compute-usage-hooks.ts and compute-usage-stored.ts after the round-3 fixes"
+  details: "No change needed: the hooks now drop REST's copy once Zero answers, refetch the drill-down on the first stored document, hold it when refused, and export BILL_TIME_ZONE; the note defers those details to zero-display-sync.md, which carries them"
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T11:47:34.286206Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for compute usage (no matches); not reread. Named only because zero-display-sync.md, which they depend on, changed in its Compute usage paragraph"
+  details: "No change: the edit is confined to zero-display-sync.md's Compute usage paragraph, which neither note cites"
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T11:47:34.286206Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for compute usage (no matches); not reread. Named only because zero-display-sync.md, which they depend on, changed in its Compute usage paragraph"
+  details: "No change: the edit is confined to zero-display-sync.md's Compute usage paragraph, which neither note cites"

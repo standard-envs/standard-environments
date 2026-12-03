@@ -98,3 +98,22 @@ it.each([ZERO_PENDING, { zeroReadRevokedAt: 1 }])("does not fall back when the o
   hook.unmount();
   client.clear();
 });
+
+it("drops REST's figures with no GET once Zero answers while its first backfill is unfinished", async () => {
+  replica.answer = undefined;
+  const months = { months: [{ month: "2026-09", closed: false, ended: true, latestUsageDate: null }], markup: null };
+  const read = vi.spyOn(api, "fetchUsageMonths").mockResolvedValue(months);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** The test's query client around the hook. */
+  function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
+  const hook = renderHook(() => useUsageMonths(), { wrapper: Wrapper });
+  await waitFor(() => expect(hook.result.current.data).toEqual(months));
+
+  replica.answer = [{ id: "months", ready: false, ownerKey: "audience:owner", monthIndex: [] }];
+  hook.rerender();
+  expect(hook.result.current.data).toBeUndefined();
+  await waitFor(() => expect(hook.result.current).toMatchObject({ data: undefined, isLoading: true }));
+  expect(read).toHaveBeenCalledOnce();
+  hook.unmount();
+  client.clear();
+});

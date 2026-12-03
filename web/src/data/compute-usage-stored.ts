@@ -73,7 +73,8 @@ export function priceAtMarkup(cents: number, multiplier: string): number {
   const quotient = product / scale;
   const remainder = product % scale;
   const away = BigInt(2) * (remainder < zero ? -remainder : remainder) >= scale;
-  return Number(away ? quotient + BigInt(product < zero ? -1 : 1) : quotient);
+  const sign = BigInt(product < zero ? -1 : 1);
+  return Number(away ? quotient + sign : quotient);
 }
 
 /** The UTC day of *now*, the day `current_markup` is asked about. */
@@ -91,7 +92,10 @@ export function currentMarkup(rows: readonly StoredMarkup[], now: number): Store
   return found;
 }
 
-const BILL_DAY = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit" });
+/** `ge_core.metering.usage.BILL_DAY`'s zone, held to it by `test_compute_usage_bill_day_web.py`. */
+export const BILL_TIME_ZONE = "America/Los_Angeles";
+
+const BILL_DAY = new Intl.DateTimeFormat("en-US", { timeZone: BILL_TIME_ZONE, year: "numeric", month: "2-digit" });
 
 /** The `YYYY-MM` month *at* falls in on the bill day's calendar, as `month_of` reads it. */
 function billMonth(at: number): string {

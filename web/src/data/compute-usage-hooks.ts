@@ -69,6 +69,9 @@ interface StoredBooks {
   readonly document: StoredUsageMonth | undefined;
 }
 
+// Review finding (each month hook opens the same five Zero reads) is not changed: each hook opens
+// its own reads like every `useZero*` reader here, no cost has been measured, and Evidence rule 4
+// asks for a measured baseline before a performance change.
 /** The owner's stored books for *month* (the index alone when null). A stored month stays
  *  shown while its rebuild waits; one with no view yet waits unless nothing is owed for it. */
 function useStoredBooks(month: string | null): StoredBooks {
@@ -108,19 +111,22 @@ function useUsageClock(markups: readonly StoredMarkup[] | undefined): number {
   return now;
 }
 
-/** One page read: the stored books while Zero answers, REST only when it cannot, and
- *  neither once refused; REST's copy is dropped once Zero answers, so a later fallback reads again. */
+/** One page read: the stored books once Zero answers (none while its view is not ready), REST
+ *  only when it cannot, and neither once refused; REST's copy is dropped then, so a later fallback reads again. */
 function useBooksQuery<T>(queryKey: QueryKey, fetch: (signal: AbortSignal) => Promise<T>, enabled: boolean, source: Source, stored: T | undefined) {
-  const fromZero = source === "zero" && stored !== undefined;
+  const answered = source === "zero";
+  const fromZero = answered && stored !== undefined;
   const rest = useQuery({ queryKey, queryFn: ({ signal }) => fetch(signal), enabled: enabled && source === "rest" });
   const client = useQueryClient();
   const key = JSON.stringify(queryKey);
   useEffect(() => {
-    if (fromZero) void client.resetQueries({ queryKey: JSON.parse(key) as QueryKey, exact: true });
-  }, [client, key, fromZero]);
+    if (answered) void client.resetQueries({ queryKey: JSON.parse(key) as QueryKey, exact: true });
+  }, [client, key, answered]);
   const refused = source === "refused";
-  const waiting = enabled && (source === "pending" || (source === "zero" && stored === undefined));
-  const data = fromZero ? stored : refused ? undefined : rest.data;
+  const waiting = enabled && (source === "pending" || (answered && stored === undefined));
+  let data = rest.data;
+  if (answered) data = stored;
+  else if (refused) data = undefined;
   return { ...rest, ...zeroQueryStatus(fromZero || refused, rest, waiting), data };
 }
 
@@ -172,8 +178,8 @@ export function useCloudRunDays(month: string | null) {
   return useBooksQuery([...computeUsageKeys.month(month ?? ""), "cloud-run-days"], (signal) => fetchCloudRunDays(month!, signal), month !== null, books.source, stored);
 }
 
-/** Hold a drill-down read until the month's stored document arrives, then refetch it when that
- *  document is replaced or the markup in effect changes, so it agrees with People. */
+/** Hold a drill-down read until the month's stored document arrives (and always once refused), then
+ *  refetch it when a document arrives or the markup in effect changes, so it agrees with People. */
 function useFollowsStoredMonth(month: string, queryKey: QueryKey): boolean {
   const client = useQueryClient();
   const books = useStoredBooks(month);
@@ -184,12 +190,11 @@ function useFollowsStoredMonth(month: string, queryKey: QueryKey): boolean {
   useEffect(() => {
     const before = seen.current;
     const moved = document !== before.document || markupId !== before.markupId;
-    if (before.document !== undefined && document !== undefined && moved) {
-      void client.invalidateQueries({ queryKey, exact: true });
-    }
+    if (document !== undefined && moved) void client.invalidateQueries({ queryKey, exact: true });
     seen.current = { document, markupId };
   }, [client, document, markupId, queryKey]);
-  return books.source !== "pending" && !(books.source === "zero" && document === undefined);
+  if (books.source === "pending" || books.source === "refused") return false;
+  return !(books.source === "zero" && document === undefined);
 }
 
 /** One person's features for a month. */

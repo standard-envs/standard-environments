@@ -3,6 +3,7 @@ import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { ZERO_PENDING } from "@/lib/zero-connection";
 import * as api from "./compute-usage-client";
 import { useCloudRunDays, useUsageAccuracy, useUsageAttempts, useUsageFeatures, useUsageMonth, useUsageMonths, useUsageUsers } from "./compute-usage-hooks";
 
@@ -229,4 +230,48 @@ it("refetches a person's features and attempts once when the markup in effect ch
   replica.markups = [...stored.markups, current, future];
   hook.rerender();
   await waitFor(() => expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([2, 2]));
+});
+
+it.each(["month", "markups", "pendingMonths", "pendingViews"] as const)("refuses a month's books when only its %s read is revoked, with no GET and no figures", (read) => {
+  replica[read] = { zeroReadRevokedAt: 1 } as never;
+  const reads = billingReads();
+  const hook = renderHook(() => ({
+    month: useUsageMonth("2026-11"), users: useUsageUsers("2026-11"), accuracy: useUsageAccuracy("2026-11"), days: useCloudRunDays("2026-11"),
+  }), { wrapper: wrapper() });
+  for (const books of Object.values(hook.result.current)) expect(books.data).toBeUndefined();
+  for (const get of reads) expect(get).not.toHaveBeenCalled();
+});
+
+it("reads no person's features or attempts once refused", async () => {
+  replica.state = [];
+  const features = vi.spyOn(api, "fetchUsageFeatures").mockResolvedValue([]);
+  const attempts = vi.spyOn(api, "fetchUsageAttempts").mockResolvedValue({ attempts: [], page: 1, pageSize: 50, total: 0 });
+  const query = { month: "2026-11", userId: "alice", feature: null, sort: "started" as const, page: 1 };
+  renderHook(() => [useUsageFeatures("2026-11", "alice"), useUsageAttempts(query)], { wrapper: wrapper() });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([0, 0]);
+});
+
+it.each([["through a connecting read", true], ["directly", false]])("refetches REST-read features and attempts once when the first stored month arrives %s", async (_how, connecting) => {
+  replica.state = undefined as never;
+  const features = vi.spyOn(api, "fetchUsageFeatures").mockResolvedValue([]);
+  const attempts = vi.spyOn(api, "fetchUsageAttempts").mockResolvedValue({ attempts: [], page: 1, pageSize: 50, total: 0 });
+  const query = { month: "2026-11", userId: "alice", feature: null, sort: "started" as const, page: 1 };
+  // The app's 30 s staleTime, so the REST copy is still fresh when Zero answers.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  /** The test's query client around the hooks. */
+  function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
+  const hook = renderHook(() => [useUsageFeatures("2026-11", "alice"), useUsageAttempts(query)], { wrapper: Wrapper });
+  await waitFor(() => expect(hook.result.current.every((read) => read.isSuccess)).toBe(true));
+
+  if (connecting) {
+    replica.state = ZERO_PENDING as never;
+    hook.rerender();
+  }
+  replica.state = stored.state;
+  hook.rerender();
+  await waitFor(() => expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([2, 2]));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([2, 2]);
+  client.clear();
 });
