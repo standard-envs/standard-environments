@@ -385,7 +385,13 @@ export const queries = defineQueries({
   },
   canonicalBenchmarks: {
     // The count shares the page argument schema and does not apply its limit.
-    tasks: defineQuery(canonicalTaskArgs, /** One member page, with the visible task document. */ ({args, ctx}) => canonicalTaskRows(args, ctx.keys).orderBy('ordinal', 'asc').limit(args.limit + 1)),
+    tasks: defineQuery(canonicalTaskArgs, /** One member page with visible counts and readiness. */ ({args, ctx}) => {
+      const keys = ctx.keys;
+      const isAdmin = keys?.includes('audience:evidence') ?? false;
+      const countKeys = keys ? (isAdmin ? ['audience:evidence', `user:${ctx.userId}`] : [`user:${ctx.userId}`]) : undefined;
+      return canonicalTaskRows(args, keys).related('viewerCounts', /** Limit viewer count overrides to this viewer's keys. */ counts =>
+        countKeys ? counts.where('key', 'IN', countKeys) : counts).orderBy('ordinal', 'asc').limit(args.limit + 1);
+    }),
     taskCount: defineQuery(canonicalTaskArgs, /** The filtered member total, without the cursor. */ ({args, ctx}) => canonicalTaskRows({...args, after: undefined}, ctx.keys).count()),
   },
   tasks: {

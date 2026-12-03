@@ -301,7 +301,10 @@
         "primary_capability_key",
         "primary_domain_key",
         "provenance",
+        "run_readiness",
         "search_text",
+        "signed_in_graded_trial_count",
+        "signed_in_run_count",
         "state",
         "tags",
         "task_digest",
@@ -309,6 +312,16 @@
         "title",
         "version",
         "visibility"
+      ]
+    },
+    {
+      "table": "canonical_task_viewer_counts",
+      "columns": [
+        "graded_trial_count",
+        "key",
+        "run_count",
+        "task_name",
+        "task_org"
       ]
     },
     {

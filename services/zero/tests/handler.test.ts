@@ -321,6 +321,20 @@ test('canonical member pages are keyset, filtered and task-keyed', /** The query
   const countAst: QueryAST = (await count.json()).queries[0].ast;
   assert.equal(countAst.table, 'canonical_dataset_task_members');
   assert.equal(conjuncts(countAst.where).some(condition => condition.left?.name === 'ordinal'), false);
+
+  const attachedViewer = (ast as QueryAST & {related?: {subquery: QueryAST}[]}).related?.find(
+    related => related.subquery.table === 'canonical_task_viewer_counts',
+  )?.subquery;
+  assert.ok(attachedViewer, 'canonicalBenchmarks.tasks must attach viewerCounts');
+  requireScalar(attachedViewer, 'key', 'IN', [`user:${ACCOUNT}`]);
+
+  const adminResponse = await handleRequest(request('canonicalBenchmarks.tasks', { datasetId, limit: 3 }),
+    {secret: SECRET, held: async () => ({keys: ['audience:public', 'audience:evidence', `user:${ACCOUNT}`], role: 'admin'})});
+  assert.equal(adminResponse.status, 200);
+  const adminAst = (await adminResponse.json()).queries[0].ast as QueryAST & {related?: {subquery: QueryAST}[]};
+  const adminViewer = adminAst.related?.find(related => related.subquery.table === 'canonical_task_viewer_counts')?.subquery;
+  assert.ok(adminViewer);
+  requireScalar(adminViewer, 'key', 'IN', ['audience:evidence', `user:${ACCOUNT}`]);
 });
 
 /** A page past REST's list maximum is not a page of the benchmark task view. */

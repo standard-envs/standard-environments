@@ -7,7 +7,7 @@ same audience rule without creating a runs <-> dataset_reads import cycle.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -53,6 +53,7 @@ from ge_api.services.visibility import (
     public_task_trial_clause,
     ran_a_draft,
     returned_fork,
+    trial_evidence_allowed,
     trial_visible_to,
 )
 from ge_core.models.review import ReviewState
@@ -570,12 +571,14 @@ async def graded_counts(
     return await stored(session, principal, tasks)
 
 
-async def task_graded_counts(
-    session: AsyncSession, principal: Principal | None, tasks: Iterable[Task]
+async def _graded_counts_for_clauses(
+    session: AsyncSession,
+    families: Sequence[tuple[str, str]],
+    job_visibility: sa.ColumnElement[bool],
+    trial_visibility: sa.ColumnElement[bool],
 ) -> dict[tuple[str, str], tuple[int, int]]:
-    """Visible completed graded runs and their authoritative trials per `org/name`, on
-    any version or returned fork, in one statement; a family with no run is absent."""
-    families = sorted({(task.org, task.name) for task in tasks})
+    """Aggregate `(org, name) -> (run_count, graded_trial_count)` under explicit
+    job and trial visibility clauses in one statement."""
     if not families:
         return {}
     version = aliased(Task)
@@ -583,7 +586,7 @@ async def task_graded_counts(
         JobSubmission.kind == HARBOR_RUN_KIND,
         completed_graded_run(),
         JobSubmission.purged_at.is_(None),
-        job_visible_to(principal),
+        job_visibility,
         ~replaced_by_retry(),
     )
     jobs = sa.union_all(
@@ -617,7 +620,7 @@ async def task_graded_counts(
         .where(
             authoritative_trial(Trial),
             counted_trial(Trial),
-            trial_visible_to(principal) if principal else public_task_trial_clause(),
+            trial_visibility,
         )
         .group_by(*family)
         .subquery("graded_trials")
@@ -637,6 +640,59 @@ async def task_graded_counts(
             )
         )
     return {(org, name): (run, trial) for org, name, run, trial in rows.all()}
+
+
+async def audience_graded_counts(
+    session: AsyncSession,
+    audience: Audience,
+    families: Iterable[tuple[str, str]],
+) -> dict[tuple[str, str], tuple[int, int]]:
+    """Shared graded run and trial counts for an explicit audience (`public`,
+    `signed_in`, or `evidence`), matching a baseline viewer of that audience."""
+    ordered = sorted(set(families))
+    if not ordered:
+        return {}
+    if audience == "public":
+        job_clause = job_visible_to(None)
+        trial_clause = public_task_trial_clause()
+    elif audience == "signed_in":
+        job_clause = sa.and_(
+            job_evidence_allowed(None),
+            sa.or_(
+                shared_job(None, JobSubmission.job_id),
+                _public_task_runs(),
+            ),
+        )
+        trial_clause = sa.and_(
+            trial_evidence_allowed(None),
+            sa.or_(public_task_trial_clause(), shared_job(None, Trial.job_id)),
+        )
+    else:
+        job_clause = AUDIENCES["evidence"]()
+        trial_clause = trial_evidence_allowed(None)
+    return await _graded_counts_for_clauses(session, ordered, job_clause, trial_clause)
+
+
+class _TaskFamily(Protocol):
+    @property
+    def org(self) -> str: ...
+
+    @property
+    def name(self) -> str: ...
+
+
+async def task_graded_counts(
+    session: AsyncSession, principal: Principal | None, tasks: Iterable[_TaskFamily]
+) -> dict[tuple[str, str], tuple[int, int]]:
+    """Visible completed graded runs and their authoritative trials per `org/name`, on
+    any version or returned fork, in one statement; a family with no run is absent."""
+    families = sorted({(task.org, task.name) for task in tasks})
+    return await _graded_counts_for_clauses(
+        session,
+        families,
+        job_visible_to(principal),
+        trial_visible_to(principal) if principal else public_task_trial_clause(),
+    )
 
 
 def withheld_runs(

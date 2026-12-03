@@ -60,7 +60,10 @@ async def set_published(
         await end_benchmark_campaigns(session, benchmark_id)
         await close_listing(session, benchmark_id)
         await close_benchmark_pages(session, benchmark_id)
+    from ge_api.services.canonical_task_counts import queue_benchmark_families
+
     await publication_changed(session)
+    await queue_benchmark_families(session, benchmark_id)
     await session.flush()
     if published:
         from ge_api.services.campaign_comparison import mark_campaign_comparisons

@@ -289,6 +289,10 @@ async def test_a_deleted_benchmark_takes_its_totals_in_its_own_commit(monkeypatc
         ("_open_jobs", []),
     ):
         monkeypatch.setattr(benchmark_deletion, name, AsyncMock(return_value=value))
+    monkeypatch.setattr(
+        "ge_api.services.canonical_task_counts.queue_benchmark_families",
+        AsyncMock(return_value=0),
+    )
     monkeypatch.setattr(benchmark_deletion, "is_published", lambda b: False)
 
     async def execute(statement):
@@ -573,6 +577,10 @@ def _drain(monkeypatch, marked: list) -> AsyncMock:
         "ge_api.services.publication_ranking.refresh_publication_run_counts",
         AsyncMock(),
     )
+    monkeypatch.setattr(
+        "ge_api.services.canonical_task_counts.refresh_canonical_task_counts",
+        AsyncMock(),
+    )
     monkeypatch.setattr(score_projection, "_note_projection", Mock())
     monkeypatch.setattr(
         analyze_stats, "mark_family_boards", AsyncMock(side_effect=marked)
@@ -652,6 +660,10 @@ def _skipping(monkeypatch) -> AsyncMock:
     monkeypatch.setattr(completed_rounds, "mark_round_registry", AsyncMock())
     monkeypatch.setattr(
         "ge_api.services.publication_ranking.refresh_publication_run_counts",
+        AsyncMock(),
+    )
+    monkeypatch.setattr(
+        "ge_api.services.canonical_task_counts.refresh_canonical_task_counts",
         AsyncMock(),
     )
 
@@ -980,7 +992,11 @@ async def test_one_call_reads_the_fork_pairs_once_for_every_owner(monkeypatch):
 async def test_each_start_pass_backfills_the_totals(monkeypatch):
     """A process's start pass stores whole every owner a drain has not, with the pass's
     own sessions, after its other backfills."""
-    from ge_api.services import leaderboard_model_refresh, publication_ranking
+    from ge_api.services import (
+        canonical_task_counts,
+        leaderboard_model_refresh,
+        publication_ranking,
+    )
 
     steps = {
         score_projection: (
@@ -996,6 +1012,7 @@ async def test_each_start_pass_backfills_the_totals(monkeypatch):
             "refresh_all_publication_run_counts",
             "reconcile_publication_current_flags",
         ),
+        canonical_task_counts: ("refresh_all_canonical_task_counts",),
         analyze_stats: (
             "backfill_dataset_headers",
             "backfill_stored_pages",

@@ -396,6 +396,7 @@ async def grant_share(
         )
 
     share = await session.get(TaskShare, (task.task_id, user_id))
+    created = share is None
     if share is None:
         share = TaskShare(
             task_id=task.task_id,
@@ -407,6 +408,8 @@ async def grant_share(
     else:
         share.can_edit = can_edit
         share.granted_by = principal.user_id
+    if created:
+        session.add(ScoreRefreshQueue(task_org=task.org, task_name=task.name))
     await session.flush()
     return share
 
@@ -425,8 +428,11 @@ async def revoke_share(
             TaskShare.task_id == task.task_id, TaskShare.user_id == user_id
         )
     )
+    revoked = bool(cast(CursorResult[Any], result).rowcount)
+    if revoked:
+        session.add(ScoreRefreshQueue(task_org=task.org, task_name=task.name))
     await session.flush()
-    return bool(cast(CursorResult[Any], result).rowcount)
+    return revoked
 
 
 async def _require_security_approval(session: AsyncSession, task_id: UUID) -> None:

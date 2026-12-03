@@ -28,6 +28,7 @@ commit.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -373,3 +374,81 @@ class ImportAttempt(Base):
         sa.Text, sa.ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False
     )
     created_at: Mapped[datetime] = created_at()
+
+
+class CanonicalDatasetTaskMember(Base):
+    """Denormalized member projection synced to Zero for benchmark Tasks pages."""
+
+    __tablename__ = "canonical_dataset_task_members"
+    __table_args__ = (
+        sa.CheckConstraint("signed_in_run_count >= 0", name="si_runs_nonneg"),
+        sa.CheckConstraint(
+            "signed_in_graded_trial_count >= 0", name="si_trials_nonneg"
+        ),
+        sa.CheckConstraint("public_run_count >= 0", name="pub_runs_nonneg"),
+        sa.CheckConstraint("public_graded_trial_count >= 0", name="pub_trials_nonneg"),
+        sa.Index("ix_canonical_task_members_task", "task_id"),
+        sa.Index("ix_canonical_task_members_family", "org", "name"),
+    )
+
+    dataset_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("canonical_dataset_publications.dataset_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    ordinal: Mapped[int] = mapped_column(sa.Integer, primary_key=True)
+    task_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    task_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    org: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    name: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    title: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    domain: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    category: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    difficulty: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    tags: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    app_slugs: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    primary_domain_key: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    primary_capability_key: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    visibility: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    provenance: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    state: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    version: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    forked_from_digest: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), nullable=False
+    )
+    search_text: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    signed_in_run_count: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default=sa.text("0")
+    )
+    signed_in_graded_trial_count: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default=sa.text("0")
+    )
+    public_run_count: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default=sa.text("0")
+    )
+    public_graded_trial_count: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default=sa.text("0")
+    )
+    run_readiness: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
+
+
+class CanonicalTaskViewerCount(Base):
+    """Sparse per-viewer or evidence-audience task counts where a viewer differs
+    from their role's baseline on a canonical task family."""
+
+    __tablename__ = "canonical_task_viewer_counts"
+    __table_args__ = (
+        sa.CheckConstraint("run_count >= 0", name="runs_nonneg"),
+        sa.CheckConstraint("graded_trial_count >= 0", name="trials_nonneg"),
+        sa.Index("ix_canonical_task_viewer_counts_family", "task_org", "task_name"),
+    )
+
+    key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    task_org: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    task_name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    run_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    graded_trial_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)

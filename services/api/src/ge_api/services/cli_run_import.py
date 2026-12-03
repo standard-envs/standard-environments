@@ -1591,17 +1591,25 @@ async def apply_cli_run_import(
                 )
             )
     if planned:
+        from ge_api.services.canonical_task_counts import refresh_canonical_task_counts
         from ge_api.services.publication_ranking import refresh_publication_run_counts
         from ge_api.services.score_projection import project_then_mark
 
         async def _refresh_counts() -> None:
-            """Refresh stored publication counts after queued scores settle."""
+            """Refresh stored publication and task counts after queued scores settle."""
+            imported_families = [
+                (item.target.task.org, item.target.task.name) for item in planned
+            ]
+            dataset_scope = [publication_dataset_id] if publication_dataset_id else ()
             await refresh_publication_run_counts(
                 session,
-                families=[
-                    (item.target.task.org, item.target.task.name) for item in planned
-                ],
-                dataset_ids=[publication_dataset_id] if publication_dataset_id else (),
+                families=imported_families,
+                dataset_ids=dataset_scope,
+            )
+            await refresh_canonical_task_counts(
+                session,
+                families=imported_families,
+                dataset_ids=dataset_scope,
             )
 
         await project_then_mark(session, _refresh_counts)

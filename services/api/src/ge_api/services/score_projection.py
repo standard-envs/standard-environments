@@ -1057,6 +1057,7 @@ async def skip_unscored(
     from ge_api.services.analyze_rebuild import request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
     from ge_api.services.campaign_cells import follow_queued_jobs
+    from ge_api.services.canonical_task_counts import refresh_canonical_task_counts
     from ge_api.services.completed_rounds import mark_round_registry
     from ge_api.services.leaderboard_totals import store_task_totals
     from ge_api.services.publication_ranking import refresh_publication_run_counts
@@ -1087,6 +1088,7 @@ async def skip_unscored(
             await store_task_totals(session, owners, skipped)
             # Recount after owner locks are taken inside `mark_family_boards`.
             await refresh_publication_run_counts(session, families=skipped)
+            await refresh_canonical_task_counts(session, families=skipped)
             # As the drain does, the skipped task changes follow their carried tiles.
             await follow_queued_jobs(session, (), families=skipped)
     except LockOrderError:
@@ -1448,6 +1450,7 @@ async def _project_and_mark(
     from ge_api.services.analyze_parts import SCORE
     from ge_api.services.analyze_rebuild import note_held_scores, request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
+    from ge_api.services.canonical_task_counts import refresh_canonical_task_counts
     from ge_api.services.completed_rounds import mark_round_registry
     from ge_api.services.leaderboard_totals import store_task_totals
     from ge_api.services.publication_ranking import refresh_publication_run_counts
@@ -1461,6 +1464,7 @@ async def _project_and_mark(
     # queue without its datasets marked for the round registry's next sweep.
     await mark_round_registry(session, {(org, name)})
     await refresh_publication_run_counts(session, families={(org, name), *plan.ended})
+    await refresh_canonical_task_counts(session, families={(org, name), *plan.ended})
     _note_projection(session.sync_session, tally.line)
     owners: Collection[tuple[str, UUID]] = []
     held: Collection[tuple[str, UUID]] = []
@@ -1529,6 +1533,7 @@ async def _mark_skipped(
     boards and datasets once; a failure keeps their rows, returns the count."""
     from ge_api.services.analyze_rebuild import request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
+    from ge_api.services.canonical_task_counts import refresh_canonical_task_counts
     from ge_api.services.completed_rounds import mark_round_registry
     from ge_api.services.leaderboard_totals import store_task_totals
     from ge_api.services.publication_ranking import refresh_publication_run_counts
@@ -1548,6 +1553,7 @@ async def _mark_skipped(
         await store_task_totals(session, owners, set(skipped))
         # Recount after owner locks are taken inside `mark_family_boards`.
         await refresh_publication_run_counts(session, families=set(skipped))
+        await refresh_canonical_task_counts(session, families=set(skipped))
 
     error = await _isolated(session, work)
     if error is not None:
@@ -1866,6 +1872,9 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     # process wrote queued its family but marked no dataset, and this pass recovers it.
     # Review: "each restart re-registers every dataset" was shown invalid: marks of
     # workers starting together coalesce into one pass, replacing twelve passes an hour.
+    from ge_api.services.canonical_task_counts import (
+        refresh_all_canonical_task_counts,
+    )
     from ge_api.services.completed_rounds import mark_every_round_registry
     from ge_api.services.publication_ranking import (
         reconcile_publication_current_flags,
@@ -1876,6 +1885,7 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
         await mark_every_round_registry(session)
         await session.commit()
     await refresh_all_publication_run_counts(sessions)
+    await refresh_all_canonical_task_counts(sessions)
     await reconcile_publication_current_flags(sessions)
     # Boards stored before pages, pages stored before attempt times or roundless usage,
     # and setups saved before they were stored are each marked once, no score change.

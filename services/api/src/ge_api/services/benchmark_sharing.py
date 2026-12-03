@@ -147,8 +147,11 @@ async def grant_benchmark(
     )
     # Review finding (new Edit grant should wake the recipient) shown invalid:
     # gaining access is read on the next permission read; this wake covers loss.
+    from ge_api.services.canonical_task_counts import queue_benchmark_families
+
     if can_edit:
         await session.execute(change)
+        await queue_benchmark_families(session, benchmark_id)
         return
     # PostgreSQL 18 returns the row actually replaced,
     # including after a concurrent grant.
@@ -159,6 +162,7 @@ async def grant_benchmark(
             )
         )
     )
+    await queue_benchmark_families(session, benchmark_id)
     if downgraded_recipient is not None:
         from ge_api.services.live_changes import notify_comparison_definition
 

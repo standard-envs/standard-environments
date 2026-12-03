@@ -178,6 +178,12 @@ async def transition(
                 ),
             )
         )
+    if submission.task_id is not None and previous_state != target:
+        from ge_api.services.canonical_task_counts import (
+            refresh_canonical_member_readiness,
+        )
+
+        await refresh_canonical_member_readiness(session, [submission.task_id])
     return submission
 
 

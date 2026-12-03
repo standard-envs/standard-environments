@@ -14,7 +14,7 @@ from ge_api.services.access_looks import mark_access_looks
 from ge_api.services.board_keys import lock_board_keys, store_account_board_keys
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_core.models.user import ContributorStatus
-from ge_core.ports.identity import Role
+from ge_core.ports.identity import ADMIN_ROLES, Role
 
 #: Roles that author tasks, so a promotion gives them contributor standing.
 _AUTHORING_ROLES = frozenset({Role.CONTRIBUTOR, Role.DEV})
@@ -81,6 +81,12 @@ async def set_role(session: AsyncSession, user_id: str, role: Role) -> Role:
     # commit: a demoted operator's key leaves a board it no longer reads whole.
     await session.flush()
     await store_account_board_keys(session, user_id)
+    if (before in ADMIN_ROLES) != (role in ADMIN_ROLES):
+        from ge_api.services.canonical_task_counts import (
+            refresh_user_canonical_task_counts,
+        )
+
+        await refresh_user_canonical_task_counts(session, user_id)
     return before
 
 
