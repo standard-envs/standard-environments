@@ -545,10 +545,13 @@ async def test_a_launch_refuses_the_plugins_own_kinds_and_targets(monkeypatch) -
     assert external.value.code == "external"
 
     monkeypatch.setattr(plugin_runs, "load", lambda name: _found(targets=("round",)))
-    with pytest.raises(PluginRunRefused, match="does not read a"):
+    with pytest.raises(
+        PluginRunRefused, match="review does not read a event"
+    ) as unread:
         await launch_plugin_run(
             AsyncMock(), None, None, spec, MEMBER, "review", catalogs=None
         )
+    assert unread.value.code == "unsupported_target"
 
 
 async def test_a_launch_refuses_a_closed_card_a_round_and_a_missing_target(
