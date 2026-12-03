@@ -146,8 +146,6 @@ REPROBE_BACKOFF = timedelta(minutes=2)
 GATEWAY_UNCONFIRMED_REASON = "the gateway did not confirm its models; refresh models"
 #: Left on an endpoint whose re-probe ended in an unexpected error, for the same reason.
 REPROBE_FAILED_REASON = "the background re-check failed; refresh models"
-#: Live (unrevoked) endpoints one user may hold; the list route is unpaged.
-MAX_LIVE_ENDPOINTS = 16
 
 
 def effective_status(endpoint: ModelEndpoint, now: datetime) -> EndpointStatus:
@@ -308,22 +306,6 @@ async def _insert_endpoint(
     public_url: str | None,
 ) -> tuple[ModelEndpoint, ConnectorBundle | None]:
     bundle: ConnectorBundle | None = None
-    await session.execute(
-        sa.text("SELECT pg_advisory_xact_lock(hashtext(:owner))"),
-        {"owner": f"endpoints:{endpoint.user_id}"},
-    )
-    live = await session.scalar(
-        sa.select(sa.func.count())
-        .select_from(ModelEndpoint)
-        .where(
-            ModelEndpoint.user_id == endpoint.user_id,
-            ModelEndpoint.revoked_at.is_(None),
-        )
-    )
-    if (live or 0) >= MAX_LIVE_ENDPOINTS:
-        raise EndpointRefused(
-            f"at most {MAX_LIVE_ENDPOINTS} live endpoints per user; revoke one first"
-        )
     if access is EndpointAccess.PUBLIC_URL:
         if not public_url:
             raise EndpointRefused("a public endpoint needs its HTTPS URL")
