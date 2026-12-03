@@ -524,25 +524,27 @@ async def test_held_generations_keep_unbound_claims_and_say_whether_any_is_bound
 async def test_a_pinned_campaign_is_held_under_a_key_share(
     seams: SimpleNamespace, status: str
 ) -> None:
-    """A starting or live campaign answers with its status after its key share."""
+    """A starting or live campaign answers with its own status after its key share."""
     here = join()
     session = Reads({STATUS: [status]})
 
     assert await campaigns._hold_open(session, here) == status
     assert session.log == [("key share", [here.campaign_id])]
+    assert bound(session.asked[STATUS][0]) == [here.campaign_id]
 
 
 @pytest.mark.parametrize("status", [None, "ended", "complete"])
 async def test_a_closed_or_missing_campaign_is_refused_after_its_key_share(
     seams: SimpleNamespace, status: str | None
 ) -> None:
-    """A campaign that is gone or no longer pinned refuses the join by its status."""
+    """A campaign gone or no longer pinned refuses the join by its own status."""
     here = join()
     session = Reads({STATUS: [status]})
 
     with pytest.raises(campaigns.CampaignRefused, match=f"this campaign is {status}$"):
         await campaigns._hold_open(session, here)
     assert session.log == [("key share", [here.campaign_id])]
+    assert bound(session.asked[STATUS][0]) == [here.campaign_id]
 
 
 @pytest.mark.parametrize("restored", [False, True])
