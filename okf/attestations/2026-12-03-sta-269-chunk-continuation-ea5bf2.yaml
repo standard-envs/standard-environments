@@ -1,0 +1,21 @@
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/sta-269-chunk-continuation"
+  at: "2026-12-03T12:11:52.777874Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because benchmark-builder.md gained one testing sentence (a chunked build tested through its next call, STA-269). Searched this note for FORK_BATCH_LIMIT, chunk, test_benchmark_builder_build, fields_written, build_benchmark and remaining: one match, 'chunk size' (line 44) in the eval world's copy of the app's rules, which this change does not touch. The note was not otherwise re-read."
+  details: "No change: benchmark-builder.md's edit added only a sentence on how a build is tested."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/sta-269-chunk-continuation"
+  at: "2026-12-03T12:11:54.394646Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because benchmark-builder.md gained one testing sentence (a chunked build tested through its next call, STA-269). Searched this note for FORK_BATCH_LIMIT, chunk, test_benchmark_builder_build, fields_written, build_benchmark and remaining: no match. The note was not otherwise re-read."
+  details: "No change: benchmark-builder.md's edit added only a sentence on how a build is tested."
+- note: "okf/research/catalog-search-bakeoff-2026-11-09.md"
+  by: "claude/sta-269-chunk-continuation"
+  at: "2026-12-03T12:11:55.956437Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because benchmark-builder.md gained one testing sentence (a chunked build tested through its next call, STA-269). Searched this note for FORK_BATCH_LIMIT, chunk, test_benchmark_builder_build, fields_written, build_benchmark and remaining: no match. The note was not otherwise re-read."
+  details: "No change: benchmark-builder.md's edit added only a sentence on how a build is tested."
