@@ -82,8 +82,10 @@ def card_facts(found: Plugin) -> dict[str, Any]:
 # version guard stops a late older pod, the approval's rule. A rollback that must show
 # the older card deletes its row in a migration (the run-analysis plugin OKF note).
 def version_order(version: str) -> list[int]:
-    """A manifest version's numbers, so releases compare by number and not by text."""
-    return [int(part) for part in re.findall(r"\d+", version)]
+    """A version's numbers, compared by number, a pre-release below its release."""
+    release, dash, early = version.partition("+")[0].partition("-")
+    numbers = re.compile(r"\d+").findall
+    return [*map(int, numbers(release)), int(not dash), *map(int, numbers(early))]
 
 
 def _card_upsert(

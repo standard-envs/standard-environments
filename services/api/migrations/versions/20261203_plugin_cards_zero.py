@@ -28,7 +28,8 @@ def upgrade() -> None:
     )
     # Review finding (also clear the flag on any key change, for an older API's save),
     # shown invalid: only a pre-column API omits the flag, during the one swap that adds
-    # it, and every later API start restates each moved flag (`_restate_routes`).
+    # it. Nothing reads it until the web read ships, and that release's API start
+    # restates each moved flag (`_restate_routes`).
     for table in _PICKS:
         op.add_column(
             table,

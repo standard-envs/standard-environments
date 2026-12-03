@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from runpy import run_path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
@@ -143,9 +145,8 @@ async def test_an_older_release_does_not_overwrite_a_newer_card() -> None:
     await plugin_cards.publish_plugin_cards(sessions)
 
     written = _written(session)
-    assert written["run-analysis"]["version_order"] == [
-        int(part) for part in _SHIPPED["run-analysis"].version.split(".")
-    ]
+    shipped = _SHIPPED["run-analysis"].version.split(".")
+    assert written["run-analysis"]["version_order"] == [*map(int, shipped), 1]
     statement = next(
         call.args[0]
         for call in session.execute.await_args_list
@@ -158,6 +159,72 @@ async def test_an_older_release_does_not_overwrite_a_newer_card() -> None:
 def test_version_order_compares_releases_by_number() -> None:
     """0.21.0 is newer than 0.6.0, which a text comparison would get wrong."""
     assert plugin_cards.version_order("0.21.0") > plugin_cards.version_order("0.6.0")
+
+
+def test_a_stable_release_outranks_its_pre_releases() -> None:
+    """An rc card must not hold off the release it leads to."""
+    order = plugin_cards.version_order
+    releases = ["0.21.0", "0.22.0-rc.1", "0.22.0-rc.2", "0.22.0"]
+    assert sorted(reversed(releases), key=order) == releases
+    assert order("0.22.0+build.7") == order("0.22.0")
+
+
+def test_card_facts_carry_what_each_manifest_declares() -> None:
+    """Literal values: REST shares the helper, so parity cannot catch a wrong one."""
+    triage = plugin_cards.card_facts(_SHIPPED["alert-triage"])
+    assert triage["sign_ins"] == [
+        {"name": "gmail", "title": "Sign in to Gmail"},
+        {"name": "github", "title": "Sign in to GitHub"},
+    ]
+    sources = triage["sources"]
+    assert (sources["title"], sources["key"]) == ("Mail sources", "address")
+    names = [field["name"] for field in sources["fields"]]
+    assert names[:3] == ["address", "label", "source"]
+    review = plugin_cards.card_facts(_SHIPPED["code-review"])
+    assert (review["external"], review["conversational"]) == (True, False)
+    assert review["launch_levels"] == ["admins", "off"]
+    chat = plugin_cards.card_facts(_SHIPPED["task-qa"])
+    assert (chat["external"], chat["conversational"]) == (False, True)
+    assert (chat["sources"], chat["sign_ins"]) == (None, [])
+    assert chat["launch_levels"] == ["everyone", "admins", "off"]
+
+
+def _migration_sql(monkeypatch: pytest.MonkeyPatch, action: str) -> str:
+    """The SQL one direction of the card migration runs, with no database."""
+    versions = Path(__file__).parents[1] / "migrations/versions"
+    operation = run_path(str(versions / "20261203_plugin_cards_zero.py"))[action]
+    operations = MagicMock()
+    monkeypatch.setitem(operation.__globals__, "op", operations)
+    operation()
+    return " ".join(
+        " ".join(str(call.args[0]).split())
+        for call in operations.execute.call_args_list
+    )
+
+
+def test_the_migration_arms_and_drops_the_switch_and_key_triggers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A switch save reaches its card; a deleted key clears each pick's route."""
+    up = _migration_sql(monkeypatch, "upgrade")
+    down = _migration_sql(monkeypatch, "downgrade")
+
+    assert (
+        "AFTER INSERT OR UPDATE OF launch ON plugin_settings FOR EACH ROW"
+        " EXECUTE FUNCTION plugin_card_follows_switch()"
+    ) in up
+    assert "SET launch = NEW.launch WHERE plugin = NEW.plugin" in up
+    assert "NEW.via_gateway := false;" in up
+    assert "DROP TRIGGER plugin_card_follows_switch ON plugin_settings" in down
+    for table in ("plugin_settings", "plugin_role_settings", "user_plugin_picks"):
+        assert (
+            f"BEFORE UPDATE OF credential_id ON {table} FOR EACH ROW"
+            " WHEN (NEW.credential_id IS NULL)"
+            " EXECUTE FUNCTION plugin_pick_lost_key()"
+        ) in up
+        assert f"DROP TRIGGER plugin_pick_lost_key ON {table}" in down
+    for function in ("plugin_card_follows_switch", "plugin_pick_lost_key"):
+        assert f"DROP FUNCTION {function}()" in down
 
 
 def _credential(provider: CredentialProvider) -> UserCredential:
