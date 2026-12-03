@@ -39,6 +39,9 @@ export function useRestHold(key: string, waiting: boolean): { held?: FallbackRea
   const held = waiting && hold?.key === key ? hold.reason : undefined;
   const client = useContext(QueryClientContext);
   const holding = held !== undefined;
+  // Review findings (refetch only the read's own query; refetch fresh answers too), shown invalid: `type: "active", stale: true` is the set
+  // TanStack's own refetchOnReconnect re-reads at each browser reconnect, and the hold cannot see a consumer's REST key; an answer under the
+  // app's 30 s staleTime is not re-read, as before the hold, when re-enabling the query at the reconnect re-read it only if stale.
   // Once per reconnect, as the hold takes over, REST re-reads its stale active queries, so a grant withdrawn meanwhile is checked again;
   // one event, not a timer (Code rule 10), and `cancelRefetch: false` merges every read's call into one fetch per query.
   useEffect(() => { if (holding) void client?.refetchQueries({ type: "active", stale: true }, { cancelRefetch: false }); }, [holding, client]);
