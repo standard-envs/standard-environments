@@ -287,6 +287,9 @@ export async function verifyLaunchStudioRefreshes(options: {
   const revokedUnresolvedPrefixes = new Set<string>();
   const prefixOnlyReadErrors = new Map<string, unknown>();
   if (pendingByEndpoint.size > 0) {
+    // Review finding shown invalid: Promise.all already waited on every candidate before the
+    // catch, and a hanging read held launch then too. A deadline would be a new cap, and no
+    // measured stall is recorded for it.
     const outcomes = await Promise.all(
       [...pendingByEndpoint.entries()].map(
         /** Read each endpoint, and keep a prefix-only failure apart from a selected model's failure. */

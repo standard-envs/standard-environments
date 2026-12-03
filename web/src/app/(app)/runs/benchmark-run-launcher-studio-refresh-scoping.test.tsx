@@ -857,6 +857,10 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
         launchSave?.endpoints.set(current.id, current);
       },
     });
+    // Review finding shown invalid: the deletion lived in verify's model-id cleanup, which this
+    // call runs. With that cleanup present the assertion was false. applyEndpointDetail does not
+    // own that delete, and the alias is already in the snapshot because that is when the cleanup
+    // used to drop the shared key.
     expect(unverified.has(`${ENDPOINT_ID}:unresolved-alias`)).toBe(true);
     h.cleanup();
   });
