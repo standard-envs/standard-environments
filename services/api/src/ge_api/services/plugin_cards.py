@@ -78,9 +78,10 @@ def card_facts(found: Plugin) -> dict[str, Any]:
     }
 
 
-# Review finding (a rolled-back or reverted release keeps the newer card), kept: the
-# version guard stops a late older pod, the approval's rule. A rollback that must show
-# the older card deletes its row in a migration (the run-analysis plugin OKF note).
+# Review findings kept: a rolled-back release keeps the newer card until a migration
+# deletes its row (run-analysis plugin OKF note), and `rc` and `beta` of one number
+# tie, so the last start wins. No plugin has shipped a pre-release; the guard is for a
+# late older pod, and a tie costs one stale card until the next start.
 def version_order(version: str) -> list[int]:
     """A version's numbers, compared by number, a pre-release below its release."""
     release, dash, early = version.partition("+")[0].partition("-")
@@ -168,6 +169,8 @@ async def publish_plugin_cards(sessions: async_sessionmaker[AsyncSession]) -> No
         ]
         harbor_launch, _ = await checks_launch(session)
         harbor = {"plugin": PICK_PLUGIN, "clis": list(checker_clis())}
+        # Review finding (an older pod can restate this card's CLIs), kept: it has no
+        # manifest and the API no ordered revision, so the last start wins, as at a tie.
         cards.append((PICK_PLUGIN, harbor_launch, harbor, []))
         # One order for every pod, so two starting together cannot deadlock.
         for card in sorted(cards, key=itemgetter(0)):

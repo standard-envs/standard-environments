@@ -27,6 +27,8 @@ from ge_core.run_plugins import DEFAULT_ROLE, load_plugins, plugins_root
 _SHIPPED = {found.name: found for found in load_plugins(plugins_root())}
 
 
+# Review finding (these lambdas lack docstrings), shown invalid: a Python lambda cannot
+# hold one, and the repo's tests use them throughout.
 def _sessions(
     settings: list[Any] | None = None,
     picks: dict[type, list[tuple[Any, Any]]] | None = None,
@@ -256,11 +258,16 @@ async def test_start_restates_only_moved_routes_without_holding_rows(
                 **_PICK_KEYS[table],
                 agent="claude-code",
                 credential_id=key.credential_id,
-                via_gateway=False,
+                via_gateway=stored,
             ),
             key,
         )
-        for key in (other, other, native)
+        for key, stored in (
+            (other, False),
+            (other, False),
+            (native, False),
+            (native, True),
+        )
     ]
     sessions, session = _sessions(picks={table: picks})
 
@@ -274,7 +281,7 @@ async def test_start_restates_only_moved_routes_without_holding_rows(
         for item, statement in zip(compiled, statements, strict=True)
         if getattr(statement, "is_update", False)
     ]
-    assert [item.params["via_gateway"] for item in updates] == [True, True]
+    assert [item.params["via_gateway"] for item in updates] == [True, True, False]
     assert session.begin.call_count == 1 + len(updates)
     for column in (*_PICK_KEYS[table], "agent", "credential_id"):
         assert f"{table.__tablename__}.{column} " in str(updates[0])

@@ -527,9 +527,9 @@ export const queries = defineQueries({
       : zql.pluginCards),
     picks: defineQuery(viewerArgs, /** The viewer's own picks. */ ({ctx}) => zql.userPluginPicks.where('userId', ctx.userId)),
     settings: defineQuery(viewerArgs, /** The shared picks, for admins alone. */ ({ctx}) => mayReadAdminRows(ctx) === false
-      ? zql.pluginSettings.where('plugin', '') : zql.pluginSettings),
+      ? zql.pluginSettings.where(/** No row: an empty OR. */ ({or}) => or()) : zql.pluginSettings),
     roleSettings: defineQuery(viewerArgs, /** The shared role picks, for admins alone. */ ({ctx}) => mayReadAdminRows(ctx) === false
-      ? zql.pluginRoleSettings.where('plugin', '') : zql.pluginRoleSettings),
+      ? zql.pluginRoleSettings.where(/** No row: an empty OR. */ ({or}) => or()) : zql.pluginRoleSettings),
   },
   repoSources: {
     // The viewer's connected repositories, newest first, each with its eval-set links; no limit, since the

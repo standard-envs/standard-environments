@@ -45,7 +45,8 @@ test('anyone else receives no shared pick', /** A non-admin never syncs an admin
   for (const role of ['contributor', 'lab', '']) {
     for (const name of ['plugins.settings', 'plugins.roleSettings'] as const) {
       const ast = await queryAST(name, role);
-      assert.deepEqual(ast.where, equals('plugin', ''), `${name} ${role}`);
+      // An empty OR matches no row, whatever a stored key holds.
+      assert.deepEqual(ast.where, {type: 'or', conditions: []}, `${name} ${role}`);
     }
   }
 });
