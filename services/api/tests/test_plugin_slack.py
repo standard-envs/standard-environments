@@ -232,7 +232,8 @@ def test_an_answered_press_replaces_the_buttons_and_a_refused_one_only_answers()
 
 
 def test_a_signature_is_refused_outside_the_replay_window() -> None:
-    """A signature exactly five minutes old is accepted and one second older is not."""
+    """A signature exactly five minutes old is accepted; one over five minutes either
+    way, including a stamp in the future, is not."""
     body = b"payload=x"
     stamp = "1531420618"
     claimed = slack_signature(SECRET, stamp, body)
