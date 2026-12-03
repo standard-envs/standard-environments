@@ -1,0 +1,68 @@
+{
+  "recorded": "2026-12-03",
+  "method": "POST",
+  "url": "https://api.github.com/graphql",
+  "status": 200,
+  "query": "query($owner:String!,$name:String!,$number:Int!,$threadAfter:String,$checkAfter:String){\n  repository(owner:$owner,name:$name){\n    pullRequest(number:$number){\n      state\n      isDraft\n      mergeStateStatus\n      reviewThreads(first:100, after:$threadAfter){pageInfo{hasNextPage endCursor} nodes{isResolved}}\n      commits(last:1){nodes{commit{oid statusCheckRollup{\n        contexts(first:100, after:$checkAfter){pageInfo{hasNextPage endCursor} nodes{\n        __typename\n        ... on CheckRun {name status conclusion}\n        ... on StatusContext {context state}\n      }}}}}}\n    }\n  }\n}",
+  "variables": {
+    "owner": "davidbzyk",
+    "name": "general-environments",
+    "number": 3290
+  },
+  "answer": {
+    "data": {
+      "repository": {
+        "pullRequest": {
+          "state": "OPEN",
+          "isDraft": false,
+          "mergeStateStatus": "CLEAN",
+          "reviewThreads": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0wM1QwMzowMzoxOFrOvvQW6A=="
+            },
+            "nodes": [
+              {
+                "isResolved": false
+              },
+              {
+                "isResolved": false
+              }
+            ]
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "oid": "d3bdf13af9f6f12e05a575a479db0b7ebef1b012",
+                  "statusCheckRollup": {
+                    "contexts": {
+                      "pageInfo": {
+                        "hasNextPage": false,
+                        "endCursor": "MTE"
+                      },
+                      "nodes": [
+                        {
+                          "__typename": "CheckRun",
+                          "name": "rereview",
+                          "status": "COMPLETED",
+                          "conclusion": "SKIPPED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "name": "review",
+                          "status": "COMPLETED",
+                          "conclusion": "SUCCESS"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

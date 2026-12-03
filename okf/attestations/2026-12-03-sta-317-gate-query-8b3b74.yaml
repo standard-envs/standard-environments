@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-317-gate-query"
+  at: "2026-12-03T03:22:53.533182Z"
+  kind: reread
+  status: pass
+  method: "Read the eval paragraph's new gate-read sentences against fake_github_gh.py (the empty-name registry row, _by_number's name/number variables, _merge_state, the null statusCheckRollup in _commits), fake_github_git.py merges, finish.py GATE_QUERY/_review_state/_ready_blockers, and ran test_eval_fake_github_gate.py; the note's other sections were not re-read."
+  details: "STA-317: the eval's gh fake answers finish report's unnamed GATE_QUERY: mergeStateStatus from git's merge test (CLEAN, DIRTY, UNKNOWN when untestable or merged, as GitHub answered for 3286 and 2791 on 2026-12-03), the rounds fake's threads, and a null check rollup since the world holds no checks, so an eval run can end ready."

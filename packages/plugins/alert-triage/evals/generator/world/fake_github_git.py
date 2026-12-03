@@ -90,6 +90,12 @@ class GithubGit:
                 row[date] = stamp(datetime.fromisoformat(row[date]).timestamp())
         return rows
 
+    def merges(self, repo: str, base: str, head: str) -> bool | None:
+        """Whether commit `head` merges into commit `base` with no conflict; None when this git cannot tell."""
+        # merge-tree exits 1 on a conflict; anything but 0 or 1 (a git before 2.38) leaves it unknown
+        merged = self._git(repo, "merge-tree", "--write-tree", base, head, check=False).returncode
+        return {0: True, 1: False}.get(merged)
+
     def state(self) -> dict[str, Any]:
         """What a verifier reads: each served repository's refs and default branch, each other branch's changed
         and deleted files and patch since it left the default branch and its clean merge, and every pushed commit."""
@@ -115,15 +121,13 @@ class GithubGit:
             since = fork or EMPTY_TREE  # a branch with no history in common shows every file it holds
             files = self._read(repo, "diff", "--name-only", "-z", since, tip, "--").split("\x00")
             gone = self._read(repo, "diff", "--name-only", "--diff-filter=D", "-z", since, tip, "--")
-            merged = self._git(repo, "merge-tree", "--write-tree", base_tip, tip, check=False).returncode
             branches[name] = {
                 "tip": tip,
                 "files": [file for file in files if file],
                 "deleted": [file for file in gone.split("\x00") if file],
                 # `--text` puts a file git calls binary in the patch as its bytes, so a credential in it is read
                 "patch": self._read(repo, "diff", "--text", since, tip, "--"),
-                # merge-tree exits 1 on a conflict; anything but 0 or 1 (a git before 2.38) leaves it unknown
-                "merges_cleanly": {0: True, 1: False}.get(merged),
+                "merges_cleanly": self.merges(repo, base_tip, tip),
             }
         pushed = copy.deepcopy(self._pushed.get(repo, []))
         return {"default": default, "refs": refs, "branches": branches, "pushed": pushed}
