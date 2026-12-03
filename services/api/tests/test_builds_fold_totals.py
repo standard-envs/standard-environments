@@ -161,6 +161,7 @@ async def test_a_creator_folds_their_rows_else_the_communitys(monkeypatch):
         "stored_owners",
         AsyncMock(return_value={("dataset", dataset_id, "")}),
     )
+    monkeypatch.setattr(leaderboard_totals, "_private_gaps", AsyncMock(return_value={}))
 
     evidence = await leaderboard_totals.folded_evidence(
         SimpleNamespace(), ("dataset", dataset_id, "u1")
@@ -177,6 +178,22 @@ async def test_a_creator_folds_their_rows_else_the_communitys(monkeypatch):
         " AND creator_totals.task_key = leaderboard_task_totals.task_key))" in sql
     )
     assert "UNION ALL" in sql
+
+
+async def test_a_creator_whose_private_families_are_unstored_reads_live(monkeypatch):
+    """A creator saved after a pass's totals step, or whose step failed, has private
+    families with no rows; a fold would score them as the community's, so none is."""
+    owner = ("dataset", uuid4(), "u1")
+    monkeypatch.setattr(
+        leaderboard_totals,
+        "stored_owners",
+        AsyncMock(return_value={("dataset", owner[1], "")}),
+    )
+    gaps = AsyncMock(return_value={owner: ({("org", "a")}, set())})
+    monkeypatch.setattr(leaderboard_totals, "_private_gaps", gaps)
+
+    assert await leaderboard_totals.folded_evidence(SimpleNamespace(), owner) is None
+    assert gaps.await_args.args[1] == [owner]
 
 
 async def test_a_benchmark_folds_only_its_own_scope(monkeypatch):

@@ -376,10 +376,7 @@ async def test_a_creators_own_run_rewrites_their_pool_with_no_board_marked(monke
 
     holdings.assert_awaited_once_with(session, {FAMILY}, None)
     locked.assert_awaited_once_with(session, [dataset])
-    assert [call.args[1:] for call in stored.await_args_list] == [
-        (("dataset", dataset, ""), None),
-        (pool, {FAMILY}),
-    ]
+    assert [call.args[1:] for call in stored.await_args_list] == [(pool, {FAMILY})]
 
 
 async def test_a_benchmark_holding_a_scored_family_with_no_marked_board_rewrites_it(
@@ -408,6 +405,24 @@ async def test_a_benchmark_holding_a_scored_family_with_no_marked_board_rewrites
         STORED: {FAMILY},
         ("benchmark", quiet, ""): {FAMILY},
     }
+
+
+async def test_a_rowless_holder_with_no_marked_board_is_left_to_read_live(monkeypatch):
+    """A holder with no rows whose boards a score marks none of reads live until stored
+    whole, so the drain does not store it on every score (STA-155 pre-push review)."""
+    rowless = uuid4()
+    _held(monkeypatch, {STORED}, benchmarks={rowless: {FAMILY}})
+    monkeypatch.setattr(
+        leaderboard_totals, "returned_parents", AsyncMock(return_value={})
+    )
+    stored = AsyncMock()
+    monkeypatch.setattr(leaderboard_totals, "store_owner_totals", stored)
+
+    await leaderboard_totals.store_task_totals(
+        SimpleNamespace(), {OWNER: {FAMILY}}, {FAMILY}
+    )
+
+    assert [call.args[1] for call in stored.await_args_list] == [STORED]
 
 
 async def test_a_score_stores_the_community_once_and_only_its_private_creators(

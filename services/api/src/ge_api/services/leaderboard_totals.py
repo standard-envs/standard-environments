@@ -230,9 +230,13 @@ def stored_evidence(totals: sa.FromClause) -> sa.CTE:
 
 async def folded_evidence(session: AsyncSession, owner: Owner) -> sa.CTE | None:
     """*owner*'s stored attempts as `group_evidence` reads them, a creator's row per
-    family else the community's; None while its own scope is unstored, read live."""
+    family else the community's; None (read live) while any of its rows are unstored."""
     kind, owner_id, creator = owner
     if not await stored_owners(session, [(kind, owner_id, "")]):
+        return None
+    # A save after a pass's totals step, or a failed step, leaves private families
+    # rowless with no mark to come, so the build reads live (STA-155 pre-push review).
+    if creator and await _private_gaps(session, [owner]):
         return None
     totals = LeaderboardTaskTotals
     own = sa.select(totals).where(
@@ -436,10 +440,15 @@ async def store_task_totals(
     # A holder whose boards a score marks none of still folds the family (#3118 review);
     # one holding it only since the drain's owner locks holds no attempt of it yet.
     counted = {*scored, *(p for f in scored for p in parents.get(f, ()))}
-    for kind, found in holdings.items():
-        for owner_id in held_owners(session, found):
-            if mine := found[owner_id] & counted:
-                filled.setdefault((kind, owner_id), set()).update(mine)
+    unmarked = {
+        (kind, owner_id): mine
+        for kind, found in holdings.items()
+        for owner_id in held_owners(session, found)
+        if (kind, owner_id) not in filled and (mine := found[owner_id] & counted)
+    }
+    # A rowless one reads live until stored whole, so storing it each score is waste.
+    rowed = await stored_owners(session, [(*owner, "") for owner in unmarked])
+    filled.update((o, mine) for o, mine in unmarked.items() if (*o, "") in rowed)
     owners = await with_creators(session, filled, pools)
     creators = [owner for owner in owners if owner[2]]
     owners = [owner for owner in owners if not owner[2]]
