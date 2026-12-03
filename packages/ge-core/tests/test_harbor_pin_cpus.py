@@ -103,6 +103,34 @@ async def test_the_pin_pins_main_to_the_cpus_ge_gives_it(
 
 
 @pytest.mark.parametrize("environment", ENVIRONMENTS)
+async def test_the_pick_skips_the_cores_the_engine_reports_held(
+    environment: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Harbor asks the engine for each running container's cpuset, an unpinned one
+    holding none, and pins main around the cores they hold."""
+    monkeypatch.setattr(docker_module, "CPUSET_LOCK_PATH", tmp_path / "cpuset.lock")
+    monkeypatch.delenv(CONTAINER_CPUS_ENV, raising=False)
+    config = {"docker_image": "ubuntu:24.04", "cpus": 4, "pin_cpus": True}
+    env = _faked_environment(environment, tmp_path, "inspect", config)
+    held = {"a1": "0-1", "b2": "", "c3": "2-3"}
+
+    async def engine(*args: str, **kwargs: Any) -> str:
+        """Fake engine CLI: 12 CPUs, and `inspect` answers for the ids it is given."""
+        if args[0] == "ps":
+            return "\n".join(held) + "\n"
+        if args[0] == "inspect":
+            return "".join(f"{held[arg]}\n" for arg in args if arg in held)
+        return "12"
+
+    env._engine_output = engine
+    async with env._cpus_pinned(env._cpus_to_pin()):
+        override = yaml.safe_load(env._resources_compose_path.read_text())
+    env._cleanup_resources_compose_file()
+
+    assert override["services"]["main"]["cpuset"] == "4-7"
+
+
+@pytest.mark.parametrize("environment", ENVIRONMENTS)
 async def test_two_starts_take_the_host_lock_in_turn_and_disjoint_cores(
     environment: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -106,3 +106,17 @@
   status: pass
   method: "Re-read the test_harbor_pin_cpus.py table row against the module's five test docstrings; the rest of the runbook was not re-read."
   details: "The row adds the no-cpus fallback and the three refusals."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T23:44:47.708336Z"
+  kind: reread
+  status: pass
+  method: "Review round 5: re-read the 2026-12-03 section's test bullets against the six tests in packages/ge-core/tests/test_harbor_pin_cpus.py and Harbor's _pinned_cpusets (ps --quiet --no-trunc, then inspect of those ids); the rest of the note was not re-read."
+  details: "The bullet names the test that feeds the engine's ps and inspect answers through Harbor's _pinned_cpusets and checks the pick avoids those cores."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T23:44:49.466993Z"
+  kind: reread
+  status: pass
+  method: "Re-read the test_harbor_pin_cpus.py table row against the module's six test docstrings; the rest of the runbook was not re-read."
+  details: "The row adds the pick reading running containers' cpusets from the engine."

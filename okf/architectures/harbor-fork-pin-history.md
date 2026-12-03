@@ -932,6 +932,8 @@ did not move, and RewardKit is unchanged.
   `test_the_pin_refuses_cores_it_cannot_give_before_main_starts` fails if a fractional
   `cpus` or a Windows host gets past the start's first Compose command, or if more cores than
   the host holds are not refused before `up`. These are the rules the in-app task-format
-  guide states. The file is a `HARBOR_READERS` row, so a pin move runs it.
+  guide states. `test_the_pick_skips_the_cores_the_engine_reports_held` fails if Harbor stops
+  asking the engine for the cpusets of the containers `ps` lists, or stops picking around them.
+  The file is a `HARBOR_READERS` row, so a pin move runs it.
 - The alert-triage eval turns the field on, and its generator sizes `main` to the Batch lane's
   default machine type ([alert-triage.md](alert-triage.md)).
