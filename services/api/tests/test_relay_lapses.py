@@ -1418,26 +1418,38 @@ async def test_a_claim_with_no_time_left_is_released(
 
 # Review note: refresh and edit decisions stay beside the other endpoint
 # session tests. A second file would split one module's fakes across two.
-def _failed_probe(moment: datetime) -> tuple[Any, ...]:
+def _failed_probe(
+    moment: datetime,
+) -> tuple[datetime, CatalogUnavailableReason, endpoints.ProbeResult]:
     """A probe that timed out, dated at *moment*."""
     reason = CatalogUnavailableReason.PROVIDER_TIMEOUT
     return (moment, reason, endpoints.ProbeResult(None, (), False, reason))
 
 
-async def _refresh(endpoint: ModelEndpoint, **kwargs: Any) -> _AskedTransport:
+async def _refresh(
+    endpoint: ModelEndpoint,
+    *,
+    transport: _AskedTransport | None = None,
+    skip_if_fresh: timedelta | None = None,
+    expected_routing: tuple[str | None, str | None] | None = None,
+    prior_probe: tuple[datetime, CatalogUnavailableReason, endpoints.ProbeResult]
+    | None = None,
+) -> _AskedTransport:
     """Refresh *endpoint* on the fake session and return the transport it could ask."""
-    transport = kwargs.pop("transport", None) or _AskedTransport()
+    asked = transport or _AskedTransport()
     await endpoints.refresh_endpoint(
         endpoint_session(),
         MemoryStore(),
         _host_settings(),
         None,
         endpoint,
-        transport=transport,
+        transport=asked,
         resolver=_PublicResolver(),
-        **kwargs,
+        skip_if_fresh=skip_if_fresh,
+        expected_routing=expected_routing,
+        prior_probe=prior_probe,
     )
-    return transport
+    return asked
 
 
 async def test_a_revoked_refresh_does_not_probe() -> None:
