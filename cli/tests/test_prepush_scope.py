@@ -2206,6 +2206,24 @@ def test_a_doc_in_a_root_with_no_runnable_tests_selects_no_folder(
     assert "cli/tests" not in roots
 
 
+def test_plugin_code_with_no_runnable_suite_fails_closed() -> None:
+    """A plugin's script is code: with no suite to run it, the push is refused rather
+    than admitted with nothing selected."""
+    parts = ("packages", "plugins", "no-suite-card", "hooks", "run.sh")
+    _, _, unknown = gate.touched_surfaces(["/".join(parts)])
+
+    assert unknown == ["/".join(parts)]
+
+
+def test_a_plugin_fixture_under_a_nested_tests_folder_fails_closed() -> None:
+    """A plugin fixture inside a folder named `tests` that no registered root holds is
+    no asset: it fails closed like the API one, never only the temp guard."""
+    parts = ("packages", "plugins", "alert-triage", "src", "tests", "data", "x.md")
+    _, _, unknown = gate.touched_surfaces(["/".join(parts)])
+
+    assert unknown == ["/".join(parts)]
+
+
 def test_a_fixture_in_a_folder_ci_does_not_run_selects_the_tests_that_name_it() -> None:
     """A folder no partition holds is no root, but the test that names the fixture
     still runs, so a change is never silently unselected."""

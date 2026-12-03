@@ -1592,9 +1592,9 @@ def _touched_surfaces(
             return _pytest_plugin_readers(path)
         return []
 
-    def admitted(path: str) -> bool:
-        """Whether any test reaches *path*, whatever this change chose from it; the
-        import walk only answers yes or no, since it reaches 600 tests from a hub."""
+    def reached(path: str) -> bool:
+        """Whether a test names, owns or imports *path*, whatever this change chose
+        from it; the import walk only answers yes or no, since a hub reaches 600."""
         return bool(
             picked.chosen.get(path)
             or surface_map.linked(picked.current, path)
@@ -1602,8 +1602,16 @@ def _touched_surfaces(
             or launchers_reading(path)
             or plugin_readers(path)
             or _tree_owners(path)
-            or plugin_asset_path(path)
             or import_readers(path)
+        )
+
+    def admitted(path: str) -> bool:
+        """Whether a test reaches *path* or a plugin's data asset names its suite; a
+        plugin's code still fails closed when nothing runs."""
+        return bool(
+            reached(path)
+            or plugin_asset_suite(path)
+            or (plugin_asset_path(path) and Path(path).suffix not in CODE_SUFFIXES)
         )
 
     # Git's own `D` record: the old side of a rename or copy carries `R` or `C`.
@@ -1646,7 +1654,7 @@ def _touched_surfaces(
             elif (
                 "/tests/" in path
                 and path.startswith(PYTHON_TEST_ROOTS)
-                and not admitted(path)
+                and not reached(path)
                 and not deleted_unread(path)
             ):
                 # The Markdown branch runs before the fixture branch: fail closed too.
@@ -1702,7 +1710,7 @@ def _touched_surfaces(
             python_roots.extend(_suites_naming(path))
             if in_registered_test_root(path):
                 python_roots.extend(fixture_readers(path))
-            elif not admitted(path) and not deleted_unread(path):
+            elif not reached(path) and not deleted_unread(path):
                 unknown.append(path)
         elif python_surface(path):
             # A file deleted or edited here may be read by a test in another package.

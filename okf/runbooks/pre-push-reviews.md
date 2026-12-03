@@ -405,8 +405,9 @@ tree is a row. A file in a plugin folder
 that is neither Python nor under its `tests/` — the manifest, a prompt, an asset — runs
 that plugin's suite when the folder has one, unless an `OWNED_TREES` row names the one
 test that owns it; since 2026-11-12 a folder with none, or with only helpers,
-selects no suite, because pytest exits 4 or 5 on what cannot run, and the file stays
-mapped, so an asset with no runnable suite never turns the plan full. Since 2026-12-03 (STA-330)
+selects no suite, because pytest exits 4 or 5 on what cannot run; a data asset with no
+runnable suite stays mapped, so it never turns the plan full, while a plugin's code still
+fails closed. Since 2026-12-03 (STA-330)
 that is the only plugin rule that names a suite from a path: a plugin's Python source
 keeps the map's import selection as every other source does, and before then a manifest
 edit ran only the CLI test that names `plugin.toml` and never the plugin's own suite. A
