@@ -1,0 +1,575 @@
+import { act, fireEvent, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import * as api from "@/data/client";
+import * as personNamesApi from "@/data/person-names-client";
+import { stubAgentRoster } from "@/data/roster.test-support";
+import * as runGroupsApi from "@/data/run-groups-client";
+import { datasetSource } from "@/data/run-groups-client";
+import * as skillOverlaysApi from "@/data/skill-overlays-client";
+import { readLaunchDraft, writeLaunchDraft } from "@/lib/launch-draft";
+
+import { BenchmarkRunLauncher } from "./benchmark-run-launcher";
+import { judgeCredential } from "./benchmark-run-launcher.test-support";
+import {
+  CREATED_AT,
+  CURRENT_ALIAS,
+  DATASET_ID,
+  ENDPOINT_ID,
+  gatewayOnlyEntry,
+  JUDGE_CREDENTIAL_ID,
+  laneReadiness,
+  PREVIOUS_ALIAS,
+  setupStudioHarness,
+} from "./studio-reconciliation.test-support";
+
+const ENDPOINT_B_ID = "2b3c4d5e-0000-4000-8000-000000000002";
+
+beforeEach(/** Seed shared launcher API stubs before each test. */ () => {
+  vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness").mockResolvedValue(laneReadiness());
+  vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([
+    judgeCredential("f170263d-a7da-4471-9eb4-97d1972ba455", "first judge"),
+    judgeCredential(JUDGE_CREDENTIAL_ID, "chosen judge"),
+  ]);
+  vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+  vi.spyOn(skillOverlaysApi, "fetchSkillOverlays").mockResolvedValue([]);
+  vi.spyOn(personNamesApi, "fetchPersonNames").mockResolvedValue(new Map());
+});
+
+afterEach(/** Restore spies and clear browser storage after each test. */ () => {
+  vi.restoreAllMocks();
+  window.localStorage.clear();
+  vi.unstubAllGlobals();
+});
+
+describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /** Verify pending and superseded Studio refreshes only govern models used by the active launch. */ () => {
+  it("does not wait on or recheck a removed Studio model when launching a hosted model", /** Unrelated pending Studio reads from an earlier selection never delay or block a hosted launch. */ async () => {
+    const h = setupStudioHarness({ detailMode: "held", pick: "judge", taskCount: 2 });
+    const held1 = Promise.withResolvers<Response>();
+    let detailCalls = 0;
+    const previousFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", /** Hold selection A's detail GET and return revoked on any subsequent read. */ (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith(`/settings/endpoints/${ENDPOINT_ID}`) && init?.method === "GET") {
+        detailCalls += 1;
+        if (detailCalls === 1) return held1.promise;
+        return Promise.resolve(Response.json({
+          ...h.oldDisplay, endpoint_id: ENDPOINT_ID, created_at: CREATED_AT,
+          last_seen_at: null, revoked_at: "2026-09-02T11:00:00Z", status: "revoked",
+        }));
+      }
+      return previousFetch(input, init);
+    });
+    const selectionA = { mode: "subset" as const, taskIds: [h.corpusTasks[0]!.id] };
+    const selectionB = { mode: "subset" as const, taskIds: [h.corpusTasks[1]!.id] };
+    try {
+      const view = await h.renderLauncher({ taskSelection: selectionA, totalTaskCount: 2, selectedTaskCount: 1 });
+      await h.editStudioSettings();
+      await act(/** Start manual Studio save on selection A with owner detail held. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+      });
+      expect(detailCalls).toBe(1);
+      view.rerender(
+        <BenchmarkRunLauncher source={datasetSource(DATASET_ID)} devUserId="dev-contributor"
+          taskSelection={selectionB} totalTaskCount={2} selectedTaskCount={1} />,
+      );
+      await act(/** Switch judge off Studio so selection B launches only hosted models. */ async () => {
+        fireEvent.change(screen.getByRole("combobox", { name: "judge" }), { target: { value: "" } });
+      });
+      await act(/** Click Launch on selection B while the removed Studio model's detail read is still pending. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Launch run group" }));
+      });
+      expect(h.submit).toHaveBeenCalledOnce();
+      expect(detailCalls).toBe(1);
+    } finally {
+      held1.resolve(Response.json({ detail: "cleanup" }, { status: 503 }));
+      h.cleanup();
+    }
+  });
+
+  it("ignores a disappeared unrelated superseded model while launching a different Studio model", /** Stale superseded refreshes from a removed model never block another Studio model's launch. */ async () => {
+    const nemotronA = "sh-2b3c4d5e-nemotron";
+    const h = setupStudioHarness({ detailMode: "held", pick: "judge", taskCount: 2, initialJudgeAliases: [PREVIOUS_ALIAS, nemotronA] });
+    const nemotronModel = {
+      ...h.oldModel, model_id: "nemotron", display_name: "Nemotron",
+      gateway_alias: nemotronA, harbor_model_name: `openai/${nemotronA}`,
+    };
+    const epBDisplay = { ...h.oldDisplay, label: "Studio B", models: [nemotronModel] };
+    h.zero.mockReturnValue([
+      {
+        endpointId: ENDPOINT_ID, userId: "dev-contributor", createdAt: Date.parse(CREATED_AT), revokedAt: null,
+        status: "connected", lastSeenAt: null, label: null, display: h.oldDisplay,
+      },
+      {
+        endpointId: ENDPOINT_B_ID, userId: "dev-contributor", createdAt: Date.parse(CREATED_AT), revokedAt: null,
+        status: "connected", lastSeenAt: null, label: null, display: epBDisplay,
+      },
+    ]);
+    vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{
+      id: "self-hosted", state: "live" as const, label: "Self-hosted", credentialProvider: "openai",
+      credentialKinds: [], credentialRequired: false, judgeRoutePrefix: "openai",
+      models: [
+        { slug: PREVIOUS_ALIAS, efforts: [] },
+        { slug: nemotronA, efforts: [] },
+      ],
+    }]);
+    const heldMuse = Promise.withResolvers<Response>();
+    const holdNemotronSampling = Promise.withResolvers<void>();
+    let epADetailCalls = 0;
+    const previousFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", /** Hold muse's detail read on ep A, return empty models on any retry, and return nemotron on ep B. */ (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith(`/settings/endpoints/${ENDPOINT_ID}`) && init?.method === "GET") {
+        epADetailCalls += 1;
+        if (epADetailCalls === 1) return heldMuse.promise;
+        return Promise.resolve(Response.json({
+          ...h.oldDisplay, models: [], endpoint_id: ENDPOINT_ID, created_at: CREATED_AT,
+          last_seen_at: null, revoked_at: null, status: "connected",
+        }));
+      }
+      if (url.endsWith(`/settings/endpoints/${ENDPOINT_B_ID}`) && init?.method === "GET") {
+        return Promise.resolve(Response.json({
+          ...epBDisplay, endpoint_id: ENDPOINT_B_ID, created_at: CREATED_AT,
+          last_seen_at: null, revoked_at: null, status: "connected",
+        }));
+      }
+      return previousFetch(input, init);
+    });
+    const selectionA = { mode: "subset" as const, taskIds: [h.corpusTasks[0]!.id] };
+    const selectionB = { mode: "subset" as const, taskIds: [h.corpusTasks[1]!.id] };
+    try {
+      const view = await h.renderLauncher({ taskSelection: selectionA, totalTaskCount: 2, selectedTaskCount: 1 });
+      await h.editStudioSettings();
+      await act(/** Start manual save on muse under selection A with detail held. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+      });
+      expect(epADetailCalls).toBe(1);
+      view.rerender(
+        <BenchmarkRunLauncher source={datasetSource(DATASET_ID)} devUserId="dev-contributor"
+          taskSelection={selectionB} totalTaskCount={2} selectedTaskCount={1} />,
+      );
+      await act(/** Switch judge from muse to nemotron on selection B. */ async () => {
+        fireEvent.change(screen.getByRole("combobox", { name: /^judge model/i }), { target: { value: nemotronA } });
+      });
+      fireEvent.change(screen.getByLabelText("Context length"), { target: { value: "64000" } });
+      vi.mocked(api.loadStudioModel).mockImplementationOnce(/** Hold nemotron's load save so muse's stale read settles during launch B. */ async () => {
+        await holdNemotronSampling.promise;
+        return {
+          state: "loaded" as const, phase: null, fraction: null, bytesLoaded: null,
+          bytesTotal: null, startedAt: null, error: null,
+        };
+      });
+      await act(/** Launch selection B using nemotron while muse's selection-A detail is still pending. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Launch run group" }));
+      });
+      await act(/** Settle muse's stale read into save.superseded, then finish nemotron's sampling save. */ async () => {
+        heldMuse.resolve(Response.json({ detail: "Could not read the Studio endpoint." }, { status: 503 }));
+        await Promise.resolve();
+        holdNemotronSampling.resolve();
+      });
+      expect(epADetailCalls).toBe(1);
+      expect(h.submit).toHaveBeenCalledOnce();
+    } finally {
+      heldMuse.resolve(Response.json({ detail: "cleanup" }, { status: 503 }));
+      holdNemotronSampling.resolve();
+      h.cleanup();
+    }
+  });
+
+  it("refuses launch and retries with fresh verification when a same-selection pending refresh rejects after the editor unmounts", /** Rejected refreshes stay unverified across Retry launch until a fresh owner-detail read succeeds. */ async () => {
+    const h = setupStudioHarness({ detailMode: "held", pick: "target", taskCount: 1 });
+    const held1 = Promise.withResolvers<Response>();
+    let detailCalls = 0;
+    const emptyDisplay = { ...h.oldDisplay, models: [] };
+    const previousFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", /** Hold initial detail GET, then return empty models on retry verification. */ (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith(`/settings/endpoints/${ENDPOINT_ID}`) && init?.method === "GET") {
+        detailCalls += 1;
+        if (detailCalls === 1) return held1.promise;
+        return Promise.resolve(Response.json({
+          ...emptyDisplay, endpoint_id: ENDPOINT_ID, created_at: CREATED_AT,
+          last_seen_at: null, revoked_at: null, status: "connected",
+        }));
+      }
+      return previousFetch(input, init);
+    });
+    const selectionA = { mode: "subset" as const, taskIds: [h.corpusTasks[0]!.id] };
+    try {
+      const view = await h.renderLauncher({ taskSelection: selectionA, totalTaskCount: 1, selectedTaskCount: 1 });
+      await h.editStudioSettings();
+      await act(/** Start manual Studio save on selection A with detail held. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+      });
+      // Feed drops the model on the same controlled selection so its editor unmounts.
+      h.zero.mockReturnValue([{
+        endpointId: ENDPOINT_ID, userId: "dev-contributor", createdAt: Date.parse(CREATED_AT), revokedAt: null,
+        status: "connected", lastSeenAt: null, label: null, display: emptyDisplay,
+      }]);
+      view.rerender(
+        <BenchmarkRunLauncher source={datasetSource(DATASET_ID)} devUserId="dev-contributor"
+          taskSelection={selectionA} totalTaskCount={1} selectedTaskCount={1} />,
+      );
+      await act(/** Click Launch on the same selection while the unmounted editor's detail read is pending. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Launch run group" }));
+      });
+      expect(h.submit).not.toHaveBeenCalled();
+      await act(/** Fail the pending owner-detail read with 503. */ async () => {
+        held1.resolve(Response.json({ detail: "Could not read the Studio endpoint." }, { status: 503 }));
+      });
+      expect(h.submit).not.toHaveBeenCalled();
+      expect(screen.getByText(/Could not read the Studio endpoint/)).toBeVisible();
+      await act(/** Clicking Retry launch must perform a fresh owner-detail check instead of submitting unverified. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Retry launch" }));
+      });
+      expect(detailCalls).toBe(2);
+      expect(h.submit).not.toHaveBeenCalled();
+      expect(screen.getByText(/Studio model is no longer available/)).toBeVisible();
+    } finally {
+      held1.resolve(Response.json({ detail: "cleanup" }, { status: 503 }));
+      h.cleanup();
+    }
+  });
+
+  it("re-fetches independent superseded endpoints concurrently before reconciling", /** Independent superseded endpoints start their replay detail reads in parallel. */ async () => {
+    const nemotronA = "sh-2b3c4d5e-nemotron";
+    const nemotronB = "sh-2b3c4d5e-nemotron-q8";
+    const h = setupStudioHarness({ detailMode: "held", pick: "target", taskCount: 2 });
+    const nemotronOld = {
+      ...h.oldModel, model_id: "nemotron", display_name: "Nemotron",
+      gateway_alias: nemotronA, harbor_model_name: `openai/${nemotronA}`,
+    };
+    const nemotronNext = {
+      ...nemotronOld, gateway_alias: nemotronB, harbor_model_name: `openai/${nemotronB}`,
+      context_length: 64000, load_options: { ...nemotronOld.load_options, context_length: 64000, gguf_variant: "Q8_0" },
+    };
+    const epBDisplayOld = { ...h.oldDisplay, label: "Studio B", models: [nemotronOld] };
+    const epBDisplayNext = { ...epBDisplayOld, models: [nemotronNext] };
+    h.zero.mockReturnValue([
+      {
+        endpointId: ENDPOINT_ID, userId: "dev-contributor", createdAt: Date.parse(CREATED_AT), revokedAt: null,
+        status: "connected", lastSeenAt: null, label: null, display: h.oldDisplay,
+      },
+      {
+        endpointId: ENDPOINT_B_ID, userId: "dev-contributor", createdAt: Date.parse(CREATED_AT), revokedAt: null,
+        status: "connected", lastSeenAt: null, label: null, display: epBDisplayOld,
+      },
+    ]);
+    const choices = [PREVIOUS_ALIAS, CURRENT_ALIAS, nemotronA, nemotronB];
+    stubAgentRoster({
+      items: [{
+        ...gatewayOnlyEntry(),
+        harnessVersions: { versions: ["1.0.0", "0.9.0"], newestVersion: "1.0.0", syncedAt: "2026-10-07T10:00:00Z" },
+        selfHostedModels: {
+          state: "gateway_proven", freshness: "fresh", choices,
+          models: choices.map(/** Build self-hosted roster row for each alias. */ (alias) => ({
+            providerModelId: alias, harborModelName: `openai/${alias}`, displayName: alias.includes("nemotron") ? "Nemotron" : "MUSE",
+            contextLength: 4096, inputModalities: ["text"], outputModalities: ["text"],
+            supportedParameters: [], price: null, efforts: [], isFree: true, available: true,
+          })),
+        },
+      }],
+    });
+    const submitCompare = vi.spyOn(runGroupsApi, "submitComparison").mockResolvedValue({
+      comparisonId: "cmp-1", groups: [],
+    } as never);
+    writeLaunchDraft(h.slot, {
+      targets: [
+        { harness: "grok-build", harnessVersion: "1.0.0", providerModelId: PREVIOUS_ALIAS },
+        { harness: "grok-build", harnessVersion: "0.9.0", providerModelId: nemotronA },
+      ],
+      rounds: 1, maxConcurrency: null, useActiveSkill: false,
+      skillOverlay: { overlayId: "", compare: false }, automaticRetries: 1, runLane: "docker",
+      judge: { backend: "", model: "", effort: "", credentialId: "" },
+    });
+    const heldA1 = Promise.withResolvers<Response>();
+    const heldB1 = Promise.withResolvers<Response>();
+    const replayA = Promise.withResolvers<Response>();
+    const replayB = Promise.withResolvers<Response>();
+    let epACalls = 0;
+    let epBCalls = 0;
+    const previousFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", /** Hold both initial detail reads and both replay reads to verify parallel replay fetches. */ (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith(`/settings/endpoints/${ENDPOINT_ID}`) && init?.method === "GET") {
+        epACalls += 1;
+        return epACalls === 1 ? heldA1.promise : replayA.promise;
+      }
+      if (url.endsWith(`/settings/endpoints/${ENDPOINT_B_ID}`) && init?.method === "GET") {
+        epBCalls += 1;
+        return epBCalls === 1 ? heldB1.promise : replayB.promise;
+      }
+      return previousFetch(input, init);
+    });
+    const selectionA = { mode: "subset" as const, taskIds: [h.corpusTasks[0]!.id] };
+    const selectionB = { mode: "subset" as const, taskIds: [h.corpusTasks[1]!.id] };
+    try {
+      const view = await h.renderLauncher({ taskSelection: selectionA, totalTaskCount: 2, selectedTaskCount: 1 });
+      const ctxInputs = await screen.findAllByLabelText("Context length");
+      const variantInputs = screen.getAllByLabelText("GGUF variant");
+      fireEvent.change(ctxInputs[0]!, { target: { value: "128000" } });
+      fireEvent.change(variantInputs[0]!, { target: { value: "Q8_0" } });
+      fireEvent.change(ctxInputs[1]!, { target: { value: "128000" } });
+      fireEvent.change(variantInputs[1]!, { target: { value: "Q8_0" } });
+      const saveButtons = screen.getAllByRole("button", { name: "Save settings" });
+      await act(/** Start manual saves on both endpoints under selection A. */ async () => {
+        fireEvent.click(saveButtons[0]!);
+        fireEvent.click(saveButtons[1]!);
+      });
+      expect([epACalls, epBCalls]).toEqual([1, 1]);
+      view.rerender(
+        <BenchmarkRunLauncher source={datasetSource(DATASET_ID)} devUserId="dev-contributor"
+          taskSelection={selectionB} totalTaskCount={2} selectedTaskCount={1} />,
+      );
+      await act(/** Launch selection B so both pending saves join it. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Launch run group" }));
+      });
+      await act(/** Fail selection-A detail for ep A first so launch joins ep B's in-flight save next. */ async () => {
+        heldA1.resolve(Response.json({ detail: "Could not read the Studio endpoint." }, { status: 503 }));
+      });
+      await act(/** Fail selection-A detail for ep B so selection B replays both endpoints. */ async () => {
+        heldB1.resolve(Response.json({ detail: "Could not read the Studio endpoint." }, { status: 503 }));
+      });
+      // Both replay fetches must be in flight concurrently before either resolves.
+      expect([epACalls, epBCalls]).toEqual([2, 2]);
+      await act(/** Resolve both concurrent replay fetches. */ async () => {
+        replayA.resolve(Response.json({
+          ...h.currentDisplay, endpoint_id: ENDPOINT_ID, created_at: CREATED_AT,
+          last_seen_at: null, revoked_at: null, status: "connected",
+        }));
+        replayB.resolve(Response.json({
+          ...epBDisplayNext, endpoint_id: ENDPOINT_B_ID, created_at: CREATED_AT,
+          last_seen_at: null, revoked_at: null, status: "connected",
+        }));
+      });
+      expect(submitCompare).not.toHaveBeenCalled();
+      expect(screen.getByText(/Model variant updated/)).toBeVisible();
+      expect(readLaunchDraft(h.slot)?.targets.map(/** Extract updated target aliases. */ (t) => t.providerModelId)).toEqual([CURRENT_ALIAS, nemotronB]);
+    } finally {
+      heldA1.resolve(Response.json({ detail: "cleanup" }, { status: 503 }));
+      heldB1.resolve(Response.json({ detail: "cleanup" }, { status: 503 }));
+      replayA.resolve(Response.json({ detail: "cleanup" }, { status: 503 }));
+      replayB.resolve(Response.json({ detail: "cleanup" }, { status: 503 }));
+      h.cleanup();
+    }
+  });
+
+  it("keeps a model unverified when a standalone refresh sees it missing from owner detail", /** A non-launch refresh whose owner detail omits the model must still require verification before launch. */ async () => {
+    const h = setupStudioHarness({ detailMode: "held", pick: "target", taskCount: 1 });
+    const emptyDisplay = { ...h.oldDisplay, models: [] };
+    let detailCalls = 0;
+    const previousFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", /** Return empty models on both the standalone manual save read and the later launch verification read. */ (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith(`/settings/endpoints/${ENDPOINT_ID}`) && init?.method === "GET") {
+        detailCalls += 1;
+        return Promise.resolve(Response.json({
+          ...emptyDisplay, endpoint_id: ENDPOINT_ID, created_at: CREATED_AT,
+          last_seen_at: null, revoked_at: null, status: "connected",
+        }));
+      }
+      return previousFetch(input, init);
+    });
+    const selectionA = { mode: "subset" as const, taskIds: [h.corpusTasks[0]!.id] };
+    try {
+      const view = await h.renderLauncher({ taskSelection: selectionA, totalTaskCount: 1, selectedTaskCount: 1 });
+      await h.editStudioSettings();
+      await act(/** Finish manual save with no active launch while owner detail omits the model. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+      });
+      expect(detailCalls).toBe(1);
+      // Feed drops the model so its settings editor unmounts before launch.
+      h.zero.mockReturnValue([{
+        endpointId: ENDPOINT_ID, userId: "dev-contributor", createdAt: Date.parse(CREATED_AT), revokedAt: null,
+        status: "connected", lastSeenAt: null, label: null, display: emptyDisplay,
+      }]);
+      view.rerender(
+        <BenchmarkRunLauncher source={datasetSource(DATASET_ID)} devUserId="dev-contributor"
+          taskSelection={selectionA} totalTaskCount={1} selectedTaskCount={1} />,
+      );
+      await act(/** Launch must still re-verify the missing model and refuse submission. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Launch run group" }));
+      });
+      expect(detailCalls).toBe(2);
+      expect(h.submit).not.toHaveBeenCalled();
+      expect(screen.getByText(/Studio model is no longer available/)).toBeVisible();
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it("awaits pending endpoint verification when the user selects a renamed Studio alias before the endpoint snapshot updates", /** Selecting a renamed Studio alias from the judge catalog while Zero still shows the old alias must still await that endpoint's pending refresh. */ async () => {
+    const h = setupStudioHarness({
+      detailMode: "held",
+      pick: "judge",
+      initialJudgeAliases: [PREVIOUS_ALIAS, CURRENT_ALIAS],
+      taskCount: 1,
+    });
+    const held1 = Promise.withResolvers<Response>();
+    let detailCalls = 0;
+    const previousFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", /** Hold the initial manual save detail read until launch is waiting on the renamed judge alias. */ (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith(`/settings/endpoints/${ENDPOINT_ID}`) && init?.method === "GET") {
+        detailCalls += 1;
+        return held1.promise;
+      }
+      return previousFetch(input, init);
+    });
+    try {
+      await h.renderLauncher();
+      await h.editStudioSettings();
+      await act(/** Start manual save on the old alias with detail held. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+      });
+      expect(detailCalls).toBe(1);
+      await act(/** Pick the renamed alias from the judge catalog before the Zero endpoint snapshot catches up. */ async () => {
+        fireEvent.change(screen.getByRole("combobox", { name: /^judge model/i }), { target: { value: CURRENT_ALIAS } });
+      });
+      await act(/** Launch must wait for the endpoint's pending refresh instead of submitting immediately. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Launch run group" }));
+      });
+      expect(h.submit).not.toHaveBeenCalled();
+      await act(/** Resolve owner detail showing the renamed judge is uncertified. */ async () => {
+        held1.resolve(Response.json({
+          ...h.currentDisplay, endpoint_id: ENDPOINT_ID, created_at: CREATED_AT,
+          last_seen_at: null, revoked_at: null, status: "connected",
+        }));
+      });
+      expect(h.submit).not.toHaveBeenCalled();
+      expect(screen.getByText(/Servers.*Certify judge/)).toBeVisible();
+    } finally {
+      held1.resolve(Response.json({ detail: "cleanup" }, { status: 503 }));
+      h.cleanup();
+    }
+  });
+
+  it("does not let a removed sibling model on the same endpoint block launching an unresolved renamed alias", /** Resolving an unresolved renamed alias against fresh detail must ignore a removed sibling model's unverified marker on the same endpoint. */ async () => {
+    const nemotronA = "sh-1a2b3c4d-nemotron";
+    const nemotronB = "sh-1a2b3c4d-nemotron-q8";
+    const h = setupStudioHarness({
+      detailMode: "held",
+      pick: "judge",
+      initialJudgeAliases: [PREVIOUS_ALIAS, nemotronA, nemotronB],
+      taskCount: 1,
+    });
+    const nemotronOld = {
+      ...h.oldModel, model_id: "nemotron", display_name: "Nemotron",
+      gateway_alias: nemotronA, harbor_model_name: `openai/${nemotronA}`, judge_certified: true,
+    };
+    const nemotronRenamed = {
+      ...nemotronOld, gateway_alias: nemotronB, harbor_model_name: `openai/${nemotronB}`,
+      judge_certified: true, load_options: { ...nemotronOld.load_options, gguf_variant: "Q8_0" },
+    };
+    const twoModelDisplay = { ...h.oldDisplay, models: [h.oldModel, nemotronOld] };
+    const renamedWithoutMuse = { ...h.oldDisplay, models: [nemotronRenamed] };
+    h.zero.mockReturnValue([{
+      endpointId: ENDPOINT_ID, userId: "dev-contributor", createdAt: Date.parse(CREATED_AT), revokedAt: null,
+      status: "connected", lastSeenAt: null, label: null, display: twoModelDisplay,
+    }]);
+    let detailCalls = 0;
+    const previousFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", /** Fail muse's standalone detail read, then return fresh detail with only nemotronB present. */ (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith(`/settings/endpoints/${ENDPOINT_ID}`) && init?.method === "GET") {
+        detailCalls += 1;
+        if (detailCalls === 1) {
+          return Promise.resolve(Response.json({ detail: "Could not read the Studio endpoint." }, { status: 503 }));
+        }
+        return Promise.resolve(Response.json({
+          ...renamedWithoutMuse, endpoint_id: ENDPOINT_ID, created_at: CREATED_AT,
+          last_seen_at: null, revoked_at: null, status: "connected",
+        }));
+      }
+      return previousFetch(input, init);
+    });
+    try {
+      await h.renderLauncher();
+      await h.editStudioSettings();
+      await act(/** Run a failing standalone manual save on muse so ep-1:muse stays in unverifiedStudioModels. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+      });
+      expect(detailCalls).toBe(1);
+      await act(/** Pick nemotron's renamed alias before Zero catches up from nemotronA to nemotronB. */ async () => {
+        fireEvent.change(screen.getByRole("combobox", { name: /^judge model/i }), { target: { value: nemotronB } });
+      });
+      await act(/** Launch must verify nemotronB from fresh detail without throwing over removed muse. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Launch run group" }));
+      });
+      expect(detailCalls).toBe(2);
+      expect(h.submit).toHaveBeenCalledOnce();
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it("checks all prefix-colliding endpoints before refusing an unresolved renamed Studio alias", /** An unverified marker on a different endpoint sharing the same 8-hex prefix must not refuse a model owned by a colliding sibling endpoint. */ async () => {
+    const collidingEndpointId = "1a2b3c4d-0000-4000-8000-000000000002";
+    const nemotronA = "sh-1a2b3c4d-nemotron";
+    const nemotronB = "sh-1a2b3c4d-nemotron-q8";
+    const h = setupStudioHarness({
+      detailMode: "held",
+      pick: "judge",
+      initialJudgeAliases: [PREVIOUS_ALIAS, nemotronA, nemotronB],
+      taskCount: 1,
+    });
+    const nemotronOld = {
+      ...h.oldModel, model_id: "nemotron", display_name: "Nemotron",
+      gateway_alias: nemotronA, harbor_model_name: `openai/${nemotronA}`, judge_certified: true,
+    };
+    const nemotronRenamed = {
+      ...nemotronOld, gateway_alias: nemotronB, harbor_model_name: `openai/${nemotronB}`,
+      judge_certified: true, load_options: { ...nemotronOld.load_options, gguf_variant: "Q8_0" },
+    };
+    const ep2Old = { ...h.oldDisplay, label: "Studio Colliding", models: [nemotronOld] };
+    const ep2Renamed = { ...ep2Old, models: [nemotronRenamed] };
+    h.zero.mockReturnValue([
+      {
+        endpointId: ENDPOINT_ID, userId: "dev-contributor", createdAt: Date.parse(CREATED_AT), revokedAt: null,
+        status: "connected", lastSeenAt: null, label: null, display: h.oldDisplay,
+      },
+      {
+        endpointId: collidingEndpointId, userId: "dev-contributor", createdAt: Date.parse(CREATED_AT), revokedAt: null,
+        status: "connected", lastSeenAt: null, label: null, display: ep2Old,
+      },
+    ]);
+    let ep1Calls = 0;
+    let ep2Calls = 0;
+    const previousFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", /** Fail ep1's standalone save, then return ep1 without nemotronB and ep2 with nemotronB. */ (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith(`/settings/endpoints/${ENDPOINT_ID}`) && init?.method === "GET") {
+        ep1Calls += 1;
+        if (ep1Calls === 1) {
+          return Promise.resolve(Response.json({ detail: "Could not read the Studio endpoint." }, { status: 503 }));
+        }
+        return Promise.resolve(Response.json({
+          ...h.oldDisplay, endpoint_id: ENDPOINT_ID, created_at: CREATED_AT,
+          last_seen_at: null, revoked_at: null, status: "connected",
+        }));
+      }
+      if (url.endsWith(`/settings/endpoints/${collidingEndpointId}`) && init?.method === "GET") {
+        ep2Calls += 1;
+        return Promise.resolve(Response.json({
+          ...ep2Renamed, endpoint_id: collidingEndpointId, created_at: CREATED_AT,
+          last_seen_at: null, revoked_at: null, status: "connected",
+        }));
+      }
+      return previousFetch(input, init);
+    });
+    try {
+      await h.renderLauncher();
+      await h.editStudioSettings();
+      await act(/** Fail a standalone manual save on ep1 so ep1:muse stays in unverifiedStudioModels. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+      });
+      expect(ep1Calls).toBe(1);
+      await act(/** Pick nemotronB (owned by colliding ep2) before Zero updates from nemotronA. */ async () => {
+        fireEvent.change(screen.getByRole("combobox", { name: /^judge model/i }), { target: { value: nemotronB } });
+      });
+      await act(/** Launch must check both prefix-matched endpoints, find nemotronB on ep2, and submit. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Launch run group" }));
+      });
+      expect(ep2Calls).toBe(1);
+      expect(h.submit).toHaveBeenCalledOnce();
+    } finally {
+      h.cleanup();
+    }
+  });
+});

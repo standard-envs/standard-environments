@@ -1,0 +1,28 @@
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/sta-322-launch-refresh-scoping"
+  at: "2026-12-03T15:22:00.185889Z"
+  kind: reread
+  status: pass
+  method: "Read the updated Studio refresh-scoping sentence against benchmark-run-launcher.tsx (PendingStudioRefresh, FailedStudioRefresh, usesLaunchStudioModel, Promise.all replay) and verified all 4 new red-first tests in benchmark-run-launcher-studio-refresh-scoping.test.tsx plus 23 reconciliation tests pass. Rest of note not re-read."
+  details: "STA-322 follow-up: scoped pending Studio refreshes, same-selection refresh failures, and superseded replays to active launch models and parallelized superseded endpoint fetches."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/sta-322-launch-refresh-scoping"
+  at: "2026-12-03T15:22:02.432058Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched task-qa.md for Studio, handoff, superseded, and benchmark-run-launcher references; none describe Studio pending-refresh scoping or endpoint detail replay. Rest of note not read."
+  details: "Dependency-only impact from benchmark-run-launcher.tsx; Studio launch refresh scoping does not change Task QA behavior."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent9/sta-322-launch-refresh-scoping"
+  at: "2026-12-03T15:54:04.680333Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched docs-authoring.md for studio-launch and settings-credentials (only expiry-stops-conversations and self-hosted-servers-kept paragraphs are mentioned). Rest of note not read."
+  details: "Dependency-only impact from adding one sentence on removed-model refusal in settings-credentials-self-hosted-servers-studio-launch."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/sta-322-launch-refresh-scoping"
+  at: "2026-12-03T15:54:06.993213Z"
+  kind: reread
+  status: pass
+  method: "Read the updated Studio refresh-scoping sentence against studio-launch-verification.ts and benchmark-run-launcher.tsx and verified all 184 Studio/launcher Vitest tests and 82 docs pytest tests pass. Rest of note not re-read."
+  details: "PR #3344 Round 2: extracted studio-launch-verification.ts, persisted unverifiedStudioModels across Retry launch, and updated Studio launch docs."
