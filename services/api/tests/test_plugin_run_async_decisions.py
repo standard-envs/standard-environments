@@ -1,0 +1,759 @@
+"""Plugin store and async decisions: queued-run refusals, saved picks and settings,
+external orders, settings reads, cancellation and launch/freeze refusals."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+
+from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
+from ge_api.services import plugin_runs
+from ge_api.services.analyses import AnalysisTargetMissing, AnalysisTargetSpec
+from ge_api.services.plugin_runs import (
+    PluginPick,
+    PluginRunRefused,
+    _admit_role,
+    cancel_plugin_run,
+    external_order,
+    freeze_judge_route,
+    launch_plugin_run,
+    plugin_role_settings,
+    plugin_settings,
+    queued_run_refusal,
+    save_own_pick,
+    save_settings,
+)
+from ge_core.models.credential import CredentialKind
+from ge_core.ports.gateway_route import GatewayProtocol
+from ge_core.ports.identity import Principal, Role
+
+MEMBER = Principal(user_id="member", role=Role.CONTRIBUTOR)
+ADMIN = Principal(user_id="admin", role=Role.ADMIN)
+
+
+def _found(
+    *,
+    name: str = "review",
+    external: bool = False,
+    conversational: bool = False,
+    targets=("round",),
+):
+    """A loaded plugin as these paths read it."""
+    return SimpleNamespace(
+        name=name,
+        version="1.0.0",
+        targets=tuple(targets),
+        role_names=("lead",),
+        manifest=SimpleNamespace(
+            title="Review",
+            external=external,
+            conversational=conversational,
+            roles=(),
+            skill=None,
+        ),
+    )
+
+
+def _analysis(**overrides):
+    """A queued analysis row as the refusal reader sees it."""
+    values = {
+        "analysis_id": uuid4(),
+        "submitted_by": MEMBER.user_id,
+        "target_kind": AnalysisTarget.JOBS,
+        "skill_overlay_id": None,
+        "agent": "claude",
+        "model": "m",
+        "picked_model": None,
+        "effort": None,
+        "credential_id": "c1",
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+async def test_a_queued_run_refuses_when_its_launcher_is_suspended(monkeypatch):
+    """A launcher that no longer resolves stops the run before any other rule."""
+
+    async def missing(_session, _user_id):
+        """The launcher's account is gone."""
+        return None
+
+    monkeypatch.setattr(
+        plugin_runs.DatabasePrincipalRepository, "read_principal", missing
+    )
+
+    assert await queued_run_refusal(AsyncMock(), _analysis(), "review") == (
+        "the run's launcher is suspended"
+    )
+
+
+async def test_a_queued_run_refuses_when_its_shared_pick_moved(monkeypatch):
+    """An admin who changed or withdrew the card's pick stops a queued run that was
+    frozen on the old credential."""
+    monkeypatch.setattr(plugin_runs, "load", lambda name: _found())
+    session = AsyncMock()
+    session.get.return_value = SimpleNamespace(launch=PluginLaunch.ADMINS)
+
+    async def launcher(_session, _user_id):
+        """The launcher still resolves."""
+        return ADMIN
+
+    async def saved(*_args, **_kwargs):
+        """The card's pick moved to another credential."""
+        return {"lead": PluginPick("claude", "m", "c2")}
+
+    monkeypatch.setattr(
+        plugin_runs.DatabasePrincipalRepository, "read_principal", launcher
+    )
+    monkeypatch.setattr(plugin_runs, "saved_picks", saved)
+    monkeypatch.setattr(plugin_runs, "analysis_picks", _frozen("c1"))
+
+    assert await queued_run_refusal(session, _analysis(), "review") == (
+        "an admin withdrew the credential this run was queued with"
+    )
+
+
+async def test_a_queued_run_refuses_another_users_credential_or_a_private_override(
+    monkeypatch,
+):
+    """An own pick whose credential belongs to someone else, and an override the
+    credential's owner does not hold, both stop the run with their own words."""
+    monkeypatch.setattr(plugin_runs, "load", lambda name: _found())
+    session = AsyncMock()
+
+    async def owner(_session, _user_id):
+        """The launcher still resolves."""
+        return MEMBER
+
+    async def frozen(*_args, **_kwargs):
+        """The run's frozen own pick."""
+        return {"lead": plugin_runs.FrozenPick("claude", "m", None, None, "c1")}
+
+    monkeypatch.setattr(
+        plugin_runs.DatabasePrincipalRepository, "read_principal", owner
+    )
+    monkeypatch.setattr(plugin_runs, "analysis_picks", frozen)
+    session.get.side_effect = [
+        None,
+        SimpleNamespace(user_id="someone-else"),
+    ]
+    assert await queued_run_refusal(session, _analysis(), "review") == (
+        "this run was queued on someone else's credential; launch it again"
+    )
+
+    async def theirs(_session, _overlay, _credential):
+        """An overlay that belongs to another account."""
+        return "private plugin overrides must belong to the credential owner"
+
+    session.get.side_effect = [None, SimpleNamespace(user_id=MEMBER.user_id)]
+    monkeypatch.setattr(plugin_runs, "_override_credential_refusal", theirs)
+    assert await queued_run_refusal(session, _analysis(), "review") == (
+        "private plugin overrides must belong to the credential owner"
+    )
+
+    async def clean(*_args, **_kwargs):
+        """Nothing left to refuse."""
+        return None
+
+    monkeypatch.setattr(plugin_runs, "_override_credential_refusal", clean)
+    session.get.side_effect = [None, SimpleNamespace(user_id=MEMBER.user_id)]
+    assert await queued_run_refusal(session, _analysis(), "review") is None
+
+
+async def test_a_queued_round_needs_its_launchers_contributor_role(monkeypatch):
+    """A round's queued run stops when its launcher may no longer launch rounds."""
+    monkeypatch.setattr(plugin_runs, "load", lambda name: _found())
+    monkeypatch.setattr(plugin_runs, "analysis_picks", _frozen("c1"))
+    session = AsyncMock()
+    session.get.return_value = None
+
+    async def lab(_session, _user_id):
+        """The launcher is now only a lab member."""
+        return Principal(user_id=MEMBER.user_id, role=Role.LAB)
+
+    monkeypatch.setattr(plugin_runs.DatabasePrincipalRepository, "read_principal", lab)
+
+    assert (
+        await queued_run_refusal(
+            session, _analysis(target_kind=AnalysisTarget.ROUND), "review"
+        )
+        == "analyzing a round requires the contributor role"
+    )
+
+
+def _frozen(credential_id):
+    """A frozen-picks reader returning *credential_id* for the only role."""
+
+    async def picks(*_args, **_kwargs):
+        """The run's frozen pick."""
+        return {
+            "lead": plugin_runs.FrozenPick("claude", "m", None, None, credential_id)
+        }
+
+    return picks
+
+
+async def test_saving_an_own_pick_refuses_a_closed_card_before_any_check(
+    monkeypatch,
+) -> None:
+    """Off and admins-only cards refuse an own pick before the picks are even read; a
+    keyless pick is refused; a complete one is written."""
+    session = AsyncMock()
+    session.get.return_value = SimpleNamespace(launch=PluginLaunch.OFF)
+    monkeypatch.setattr(plugin_runs, "load", lambda name: _found())
+    checked = []
+
+    async def never(*_args, **_kwargs):
+        """The pick check must not run for a closed card."""
+        checked.append("checked")
+
+    monkeypatch.setattr(plugin_runs, "_checked_picks", never)
+    with pytest.raises(PluginRunRefused) as refused:
+        await save_own_pick(
+            session, MEMBER, "review", pick=PluginPick(None, None, None)
+        )
+    assert refused.value.code == "off"
+    assert checked == []
+
+    written = []
+
+    async def picks(*_args, **_kwargs):
+        """The caller's picks, complete or keyless."""
+        return {"lead": PluginPick("claude", "m", None)}
+
+    async def write(*_args, **_kwargs):
+        """Record the write."""
+        written.append(_args)
+
+    monkeypatch.setattr(plugin_runs, "_checked_picks", picks)
+    session.get.return_value = SimpleNamespace(launch=PluginLaunch.EVERYONE)
+    with pytest.raises(PluginRunRefused) as keyless:
+        await save_own_pick(
+            session, MEMBER, "review", pick=PluginPick(None, None, None)
+        )
+    assert keyless.value.code == "own_credential_required"
+
+    async def complete(*_args, **_kwargs):
+        """A complete pick of the caller's own."""
+        return {"lead": PluginPick("claude", "m", "c1")}
+
+    monkeypatch.setattr(plugin_runs, "_checked_picks", complete)
+    monkeypatch.setattr(plugin_runs, "_write_own_picks", write)
+    await save_own_pick(session, MEMBER, "review", pick=PluginPick(None, None, None))
+    assert len(written) == 1
+
+
+async def test_a_card_that_cannot_take_the_switch_is_refused(monkeypatch) -> None:
+    """An external plugin offers admins-only and off, so an everyone save is refused
+    before any pick is read."""
+    monkeypatch.setattr(plugin_runs, "load", lambda name: _found(external=True))
+    with pytest.raises(PluginRunRefused, match="cannot be set to everyone") as refused:
+        await save_settings(
+            AsyncMock(),
+            ADMIN,
+            "review",
+            launch=PluginLaunch.EVERYONE,
+            pick=PluginPick(None, None, None),
+        )
+    assert refused.value.code == "launch_not_offered"
+
+
+async def test_off_on_an_everyone_card_saves_the_pick_as_the_admins_own(
+    monkeypatch,
+) -> None:
+    """Turning an everyone card off keeps the picker's own pick and leaves the shared
+    one alone; admins-only with a pick replaces the shared pick instead."""
+    from ge_api.db.tables import PluginSettings
+
+    async def picks(*_args, **_kwargs):
+        """A complete pick."""
+        return {"lead": PluginPick("claude", "m", "c1")}
+
+    async def marks(*_args, **_kwargs):
+        """The access look is written by its own path."""
+
+    own, shared = [], []
+
+    async def writes(*args, **kwargs):
+        """Record the caller's own pick write."""
+        own.append(args)
+
+    monkeypatch.setattr(plugin_runs, "load", lambda name: _found())
+    monkeypatch.setattr(plugin_runs, "_checked_picks", picks)
+    monkeypatch.setattr(plugin_runs, "_write_own_picks", writes)
+    monkeypatch.setattr(
+        plugin_runs, "_write_pick", lambda row, pick: shared.append(pick)
+    )
+    monkeypatch.setattr(plugin_runs, "mark_access_looks", marks)
+    session = AsyncMock()
+    row = PluginSettings(plugin="review", launch=PluginLaunch.EVERYONE)
+    session.get.return_value = row
+
+    await save_settings(
+        session,
+        ADMIN,
+        "review",
+        launch=PluginLaunch.OFF,
+        pick=PluginPick("claude", "m", "c1"),
+    )
+    assert len(own) == 1 and shared == []
+    assert row.launch == PluginLaunch.OFF
+
+    row = PluginSettings(plugin="review", launch=PluginLaunch.EVERYONE)
+    session.get.return_value = row
+    await save_settings(
+        session,
+        ADMIN,
+        "review",
+        launch=PluginLaunch.ADMINS,
+        pick=PluginPick("codex", "m2", "c2"),
+    )
+    assert len(own) == 1 and shared == [PluginPick("codex", "m2", "c2")]
+    assert row.launch == PluginLaunch.ADMINS
+
+
+async def test_an_external_order_refuses_a_card_that_cannot_place_one(
+    monkeypatch,
+) -> None:
+    """An in-app plugin has no order; an off card and an unfinished pick are refused
+    in their own words, and another admin's credential is not yours."""
+    monkeypatch.setattr(plugin_runs, "load", lambda name: _found())
+    with pytest.raises(PluginRunRefused) as inside:
+        await external_order(AsyncMock(), None, ADMIN, "review", gateway_base_url=None)
+    assert inside.value.code == "not_external"
+
+    found = _found(external=True)
+    monkeypatch.setattr(plugin_runs, "load", lambda name: found)
+    session = AsyncMock()
+    session.get.return_value = SimpleNamespace(launch=PluginLaunch.OFF)
+    with pytest.raises(PluginRunRefused) as off:
+        await external_order(session, None, ADMIN, "review", gateway_base_url=None)
+    assert off.value.code == "off"
+
+    async def picks(*_args, **_kwargs):
+        """A pick with no credential yet."""
+        return {"lead": PluginPick("claude", "m", None)}
+
+    monkeypatch.setattr(plugin_runs, "saved_picks", picks)
+    session.get.return_value = SimpleNamespace(launch=PluginLaunch.EVERYONE)
+    with pytest.raises(PluginRunRefused) as unset:
+        await external_order(session, None, ADMIN, "review", gateway_base_url=None)
+    assert unset.value.code == "not_set_up"
+
+    async def theirs(*_args, **_kwargs):
+        """A pick on another admin's credential."""
+        return {"lead": PluginPick("claude", "m", "c1")}
+
+    monkeypatch.setattr(plugin_runs, "saved_picks", theirs)
+    monkeypatch.setattr(
+        plugin_runs,
+        "pinned_cli",
+        lambda agent: SimpleNamespace(name=agent, run=SimpleNamespace()),
+    )
+    session.get.side_effect = [
+        SimpleNamespace(launch=PluginLaunch.EVERYONE),
+        SimpleNamespace(
+            user_id="other",
+            provider="anthropic",
+            kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        ),
+    ]
+    with pytest.raises(PluginRunRefused) as not_yours:
+        await external_order(session, None, ADMIN, "review", gateway_base_url=None)
+    assert not_yours.value.code == "not_yours"
+
+
+async def test_an_external_api_key_order_pins_its_model_on_the_gateway(
+    monkeypatch,
+) -> None:
+    """An API key without a gateway is refused; with one, the runner gets an address
+    that names the key and the picked model, and its key variable is the model's."""
+    found = _found(external=True)
+    monkeypatch.setattr(plugin_runs, "load", lambda name: found)
+    run = SimpleNamespace(
+        harbor_agent=None,
+        api_key_env="PROVIDER_KEY",
+        signin_env=None,
+        signin_file=None,
+    )
+    monkeypatch.setattr(
+        plugin_runs, "pinned_cli", lambda agent: SimpleNamespace(name=agent, run=run)
+    )
+    monkeypatch.setattr(
+        plugin_runs,
+        "saved_picks",
+        _async_value({"lead": PluginPick("claude", "m", "c1")}),
+    )
+    monkeypatch.setattr(plugin_runs, "credential_health", lambda item: "healthy")
+    monkeypatch.setattr(plugin_runs, "RUNNABLE_HEALTH", ("healthy",))
+    monkeypatch.setattr(
+        plugin_runs,
+        "picked_model",
+        lambda model, picked, cred: plugin_runs.PickedModel(model, model, picked),
+    )
+    monkeypatch.setattr(
+        plugin_runs, "gateway_env", lambda row, base_url, model: {"BASE": base_url}
+    )
+    monkeypatch.setattr(plugin_runs, "gateway_file_texts", lambda row, base_url: {})
+    credential = SimpleNamespace(
+        user_id=ADMIN.user_id,
+        provider="openrouter",
+        kind=CredentialKind.API_KEY,
+        label="work",
+    )
+    session = AsyncMock()
+    session.get.side_effect = [
+        SimpleNamespace(launch=PluginLaunch.EVERYONE),
+        credential,
+    ]
+
+    with pytest.raises(PluginRunRefused) as refused:
+        await external_order(session, None, ADMIN, "review", gateway_base_url=None)
+    assert refused.value.code == "gateway_required"
+
+    session.get.side_effect = [
+        SimpleNamespace(launch=PluginLaunch.EVERYONE),
+        credential,
+    ]
+    order = await external_order(
+        session, None, ADMIN, "review", gateway_base_url="https://gateway.test/"
+    )
+    assert order.harness == "claude"
+    assert order.model == "m"
+    assert dict(order.env) == {"BASE": "https://gateway.test/k/work/m"}
+    assert order.key_env == "PROVIDER_KEY"
+
+
+def _async_value(value):
+    """A seam that returns *value*."""
+
+    async def returns(*_args, **_kwargs):
+        """The seam's value."""
+        return value
+
+    return returns
+
+
+async def test_the_shipped_plugins_read_with_their_saved_settings(monkeypatch) -> None:
+    """No plugin root reads none; otherwise each shipped plugin pairs with its row, or
+    None when it was never saved."""
+    monkeypatch.setattr(plugin_runs, "plugins_root", lambda: None)
+    assert await plugin_settings(AsyncMock()) == []
+
+    a, b = _found(), _found(name="other")
+    monkeypatch.setattr(plugin_runs, "plugins_root", lambda: "/plugins")
+    monkeypatch.setattr(plugin_runs, "load_plugins", lambda root: [a, b])
+    session = AsyncMock()
+    session.scalars.return_value = [
+        SimpleNamespace(plugin="review", launch=PluginLaunch.OFF)
+    ]
+
+    assert await plugin_settings(session) == [
+        (a, session.scalars.return_value[0]),
+        (b, None),
+    ]
+
+
+async def test_role_settings_group_by_plugin_and_role() -> None:
+    """Saved role picks are keyed by plugin and then role; an unsaved plugin is an
+    empty mapping."""
+    session = AsyncMock()
+    session.scalars.return_value = [
+        SimpleNamespace(plugin="a", role="lead"),
+        SimpleNamespace(plugin="a", role="judge"),
+    ]
+
+    grouped = await plugin_role_settings(session, ["a", "b"])
+
+    assert {name: sorted(roles) for name, roles in grouped.items()} == {
+        "a": ["judge", "lead"],
+        "b": [],
+    }
+
+
+async def test_cancelling_a_run_needs_its_launcher_and_a_queued_row() -> None:
+    """The real ownership rule refuses a stranger, and its launcher or an admin may
+    cancel a queued row, which then carries when it ended."""
+    analysis = SimpleNamespace(
+        analysis_id="a", status=AnalysisStatus.QUEUED, submitted_by=MEMBER.user_id
+    )
+    stranger = Principal(user_id="stranger", role=Role.CONTRIBUTOR)
+    with pytest.raises(PluginRunRefused) as refused:
+        await cancel_plugin_run(AsyncMock(), analysis, stranger)
+    assert refused.value.code == "forbidden"
+
+    session = AsyncMock()
+    session.scalar.return_value = None
+    with pytest.raises(PluginRunRefused) as gone:
+        await cancel_plugin_run(session, analysis, MEMBER)
+    assert gone.value.code == "not_running"
+
+    queued = SimpleNamespace(
+        analysis_id="a", status=AnalysisStatus.QUEUED, ended_at=None
+    )
+    session.scalar.return_value = queued
+    cancelled = await cancel_plugin_run(session, analysis, MEMBER)
+    assert cancelled.status is AnalysisStatus.CANCELLED
+    assert isinstance(cancelled.ended_at, datetime)
+    assert session.flush.await_count == 1
+
+    admin_session = AsyncMock()
+    admin_queued = SimpleNamespace(
+        analysis_id="a", status=AnalysisStatus.QUEUED, ended_at=None
+    )
+    admin_session.scalar.return_value = admin_queued
+    assert (await cancel_plugin_run(admin_session, analysis, ADMIN)).status is (
+        AnalysisStatus.CANCELLED
+    )
+
+
+async def test_a_launch_refuses_the_plugins_own_kinds_and_targets(monkeypatch) -> None:
+    """A chat plugin and an external plugin say how to start them; a target the plugin
+    does not read is refused by name."""
+    spec = AnalysisTargetSpec(
+        kind=AnalysisTarget.EVENT, event_key="k", event_verdict={}
+    )
+
+    monkeypatch.setattr(plugin_runs, "load", lambda name: _found(conversational=True))
+    with pytest.raises(
+        PluginRunRefused, match="Open Review to start a conversation"
+    ) as chat:
+        await launch_plugin_run(
+            AsyncMock(), None, None, spec, MEMBER, "review", catalogs=None
+        )
+    assert chat.value.code == "unsupported_target"
+
+    monkeypatch.setattr(plugin_runs, "load", lambda name: _found(external=True))
+    with pytest.raises(PluginRunRefused) as external:
+        await launch_plugin_run(
+            AsyncMock(), None, None, spec, MEMBER, "review", catalogs=None
+        )
+    assert external.value.code == "external"
+
+    monkeypatch.setattr(plugin_runs, "load", lambda name: _found(targets=("round",)))
+    with pytest.raises(PluginRunRefused, match="does not read a event"):
+        await launch_plugin_run(
+            AsyncMock(), None, None, spec, MEMBER, "review", catalogs=None
+        )
+
+
+async def test_a_launch_refuses_a_closed_card_a_round_and_a_missing_target(
+    monkeypatch,
+) -> None:
+    """The card's own refusal, a round from a non-contributor, a missing target and a
+    pick whose credential is gone each raise with their code."""
+    spec = AnalysisTargetSpec(kind=AnalysisTarget.JOBS, job_ids=(uuid4(),))
+    monkeypatch.setattr(
+        plugin_runs, "load", lambda name: _found(targets=("jobs", "round"))
+    )
+    session = AsyncMock()
+    session.get.return_value = SimpleNamespace(launch=PluginLaunch.EVERYONE)
+
+    async def incomplete(*_args, **_kwargs):
+        """A pick the caller has not finished."""
+        return {"lead": PluginPick(None, None, None)}
+
+    monkeypatch.setattr(plugin_runs, "launch_picks", incomplete)
+    with pytest.raises(PluginRunRefused) as unpicked:
+        await launch_plugin_run(
+            session, None, None, spec, MEMBER, "review", catalogs=None
+        )
+    assert unpicked.value.code == "not_picked"
+
+    async def complete(*_args, **_kwargs):
+        """A complete pick."""
+        return {"lead": PluginPick("claude", "m", "c1")}
+
+    monkeypatch.setattr(plugin_runs, "launch_picks", complete)
+    monkeypatch.setattr(plugin_runs, "published_skill_files", lambda found: ())
+    monkeypatch.setattr(plugin_runs, "_check_route", lambda *args, **kwargs: None)
+    monkeypatch.setattr(plugin_runs, "_check_role", lambda *args: None)
+    round_spec = AnalysisTargetSpec(kind=AnalysisTarget.ROUND, round_id=uuid4())
+    with pytest.raises(PluginRunRefused) as forbidden:
+        await launch_plugin_run(
+            session,
+            None,
+            None,
+            round_spec,
+            Principal(user_id="lab", role=Role.LAB),
+            "review",
+            catalogs=None,
+        )
+    assert forbidden.value.code == "forbidden"
+
+    async def missing(*_args, **_kwargs):
+        """The target no longer exists."""
+        raise AnalysisTargetMissing("that round is gone")
+
+    monkeypatch.setattr(plugin_runs, "resolve_target", missing)
+    with pytest.raises(PluginRunRefused) as gone:
+        await launch_plugin_run(
+            session, None, None, spec, MEMBER, "review", catalogs=None
+        )
+    assert gone.value.code == "target_missing"
+
+    async def present(*_args, **_kwargs):
+        """A resolvable target."""
+        return object()
+
+    monkeypatch.setattr(plugin_runs, "resolve_target", present)
+    session.get.side_effect = [
+        SimpleNamespace(launch=PluginLaunch.EVERYONE),
+        None,
+    ]
+    with pytest.raises(PluginRunRefused) as no_credential:
+        await launch_plugin_run(
+            session, None, None, spec, MEMBER, "review", catalogs=None
+        )
+    assert no_credential.value.code == "not_picked"
+
+
+async def test_a_judge_route_needs_the_gateway_and_its_own_provider_key(
+    monkeypatch,
+) -> None:
+    """No gateway setup is refused first; a selector with no own-key row, or a key of
+    another provider, is refused as a route this judge cannot use."""
+    credential = SimpleNamespace(
+        kind=CredentialKind.API_KEY, provider="openrouter", credential_id="c"
+    )
+    off = SimpleNamespace(
+        gateway_route_lifecycle=None,
+        settings=SimpleNamespace(cheaperinference_byok_enabled=True),
+    )
+    with pytest.raises(PluginRunRefused) as gateway:
+        await freeze_judge_route(
+            AsyncMock(),
+            off,
+            object(),
+            credential,
+            job_id=uuid4(),
+            selector="openai/gpt",
+        )
+    assert gateway.value.code == "gateway_required"
+
+    on = SimpleNamespace(
+        gateway_route_lifecycle=object(),
+        settings=SimpleNamespace(cheaperinference_byok_enabled=True),
+    )
+    monkeypatch.setattr(plugin_runs, "own_key_judge_row", lambda selector: None)
+    with pytest.raises(PluginRunRefused) as no_row:
+        await freeze_judge_route(
+            AsyncMock(), on, object(), credential, job_id=uuid4(), selector="openai/gpt"
+        )
+    assert no_row.value.code == "route_not_offered"
+
+    row = SimpleNamespace(upstream=object(), credential_provider="anthropic")
+    monkeypatch.setattr(plugin_runs, "own_key_judge_row", lambda selector: row)
+    with pytest.raises(PluginRunRefused) as wrong_provider:
+        await freeze_judge_route(
+            AsyncMock(), on, object(), credential, job_id=uuid4(), selector="openai/gpt"
+        )
+    assert wrong_provider.value.code == "route_not_offered"
+
+    priced = object()
+    route = object()
+    priced_for = {}
+
+    async def admit(_session, _catalogs, _row, _credential, *, model_id):
+        """The price admitted for the judge's model."""
+        priced_for["model_id"] = model_id
+        return priced
+
+    def builds(_lifecycle, _row, _credential, price, **kwargs):
+        """The route row frozen for the judge."""
+        priced_for["price"], priced_for["route"] = price, kwargs
+        return route
+
+    row = SimpleNamespace(upstream=object(), credential_provider="openrouter")
+    monkeypatch.setattr(plugin_runs, "own_key_judge_row", lambda selector: row)
+    monkeypatch.setattr(plugin_runs, "own_key_judge_model", lambda selector: "gpt-5")
+    monkeypatch.setattr(plugin_runs, "admit_own_key_price", admit)
+    monkeypatch.setattr(plugin_runs, "_own_key_route", builds)
+
+    frozen = await freeze_judge_route(
+        AsyncMock(), on, object(), credential, job_id="job", selector="openai/gpt-5"
+    )
+
+    assert frozen is route
+    assert priced_for["model_id"] == "gpt-5"
+    assert priced_for["price"] is priced
+    assert priced_for["route"]["role"] == "judge"
+    assert priced_for["route"]["served_model"] == "gpt-5"
+    assert priced_for["route"]["protocol"] is GatewayProtocol.OPENAI_COMPATIBLE
+
+
+async def test_a_role_is_admitted_through_its_model_check_and_route(
+    monkeypatch,
+) -> None:
+    """One role's pick is the catalog's model, validated for its credential, and its
+    gateway route is frozen for that role."""
+    validated = {}
+    route = object()
+
+    async def validate(_session, **kwargs):
+        """Record what the catalog check was asked about."""
+        validated.update(kwargs)
+
+    async def freeze(_session, _services, _catalogs, _credential, **kwargs):
+        """The route frozen for this role."""
+        validated["route"] = kwargs
+        return route
+
+    monkeypatch.setattr(
+        plugin_runs, "validate_models_for_selected_credential", validate
+    )
+    monkeypatch.setattr(plugin_runs, "freeze_gateway_route", freeze)
+    credential = SimpleNamespace(
+        kind=CredentialKind.OAUTH_SUBSCRIPTION, provider="anthropic", credential_id="c"
+    )
+    session = AsyncMock()
+
+    pick, frozen = await _admit_role(
+        session,
+        None,
+        SimpleNamespace(credential_model_catalogs=object()),
+        None,
+        role="lead",
+        saved=PluginPick("claude", "m", "c"),
+        credential=credential,
+        run_id="run",
+    )
+
+    assert (pick.name, pick.cli_model) == ("m", "m")
+    assert frozen is route
+    assert validated["models"] == ["m"]
+    assert validated["agents"] == ["claude"]
+    assert validated["route"]["role"] == "lead"
+    assert validated["route"]["cli_model"] == "m"
+
+
+async def test_cancelling_a_finished_run_does_not_rewrite_it() -> None:
+    """A present row that already ended is not running: cancellation refuses it and
+    leaves its status and end time as they were."""
+    session = AsyncMock()
+    finished = SimpleNamespace(
+        analysis_id="a", status=AnalysisStatus.READY, ended_at="when-it-ended"
+    )
+    session.scalar.return_value = finished
+
+    with pytest.raises(PluginRunRefused) as refused:
+        await cancel_plugin_run(
+            session,
+            SimpleNamespace(
+                analysis_id="a",
+                status=AnalysisStatus.QUEUED,
+                submitted_by=MEMBER.user_id,
+            ),
+            MEMBER,
+        )
+
+    assert refused.value.code == "not_running"
+    assert (finished.status, finished.ended_at) == (
+        AnalysisStatus.READY,
+        "when-it-ended",
+    )
+    assert session.flush.await_count == 0

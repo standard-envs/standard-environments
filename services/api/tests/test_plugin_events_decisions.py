@@ -1,0 +1,185 @@
+"""Plugin event decisions: who may start a run with no click, what the intake stores,
+and how stored state and issues read back."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from sqlalchemy.dialects import postgresql
+
+from ge_api.analysis_targets import AnalysisStatus, PluginLaunch
+from ge_api.services import plugin_events
+from ge_api.services.plugin_events import (
+    event_launcher,
+    launch_event,
+    load_issue_records,
+    load_trigger_state,
+    store_trigger_state,
+)
+from ge_api.services.plugin_runs import PluginRunRefused
+from ge_core.plugin_trigger import IssueRecord, StateEntry, TriggerEvent
+from ge_core.ports.identity import Principal, Role
+
+ADMIN = Principal(user_id="admin", role=Role.ADMIN)
+SAVED_AT = datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
+
+
+async def test_an_event_starts_as_the_admin_who_saved_the_card(monkeypatch):
+    """No card or no saver is not set up; off says off; an inactive saver is unusable;
+    a card that refuses its launch answers with that code; otherwise the saver acts."""
+    row = SimpleNamespace(launch=PluginLaunch.EVERYONE, updated_by="admin")
+    session = AsyncMock()
+
+    session.get.return_value = None
+    assert await event_launcher(session, "review") == (None, "not_set_up")
+    session.get.return_value = SimpleNamespace(
+        launch=PluginLaunch.EVERYONE, updated_by=None
+    )
+    assert await event_launcher(session, "review") == (None, "not_set_up")
+    session.get.return_value = SimpleNamespace(launch=PluginLaunch.OFF, updated_by="a")
+    assert await event_launcher(session, "review") == (None, "off")
+
+    async def inactive(*_user_ids):
+        """The saver's account no longer resolves."""
+        return False
+
+    async def active(*_user_ids):
+        """The saver's account still resolves."""
+        return True
+
+    monkeypatch.setattr(plugin_events, "parties_active", inactive)
+    session.get.return_value = row
+    assert await event_launcher(session, "review") == (None, "launcher_unusable")
+
+    monkeypatch.setattr(plugin_events, "parties_active", active)
+
+    async def owner(_session, _user_id):
+        """The saver acting as themselves."""
+        return ADMIN
+
+    async def refuses(*_args, **_kwargs):
+        """The launch form's own refusal code."""
+        return SimpleNamespace(refusal="not_picked")
+
+    async def allows(*_args, **_kwargs):
+        """A launch the card allows."""
+        return SimpleNamespace(refusal=None)
+
+    monkeypatch.setattr(plugin_events, "owner_principal", owner)
+    monkeypatch.setattr(plugin_events, "launch_options", refuses)
+    assert await event_launcher(session, "review") == (None, "not_picked")
+
+    monkeypatch.setattr(plugin_events, "launch_options", allows)
+    assert await event_launcher(session, "review") == (ADMIN, None)
+
+
+async def test_stored_state_is_one_write_per_value() -> None:
+    """Each value the intake returns is written as its own row under the plugin and
+    key, with the value it carries."""
+    session = AsyncMock()
+
+    await store_trigger_state(session, "review", {"last_seen": "1", "cursor": "2"})
+
+    assert session.execute.await_count == 2
+    params = [
+        call.args[0].compile(dialect=postgresql.dialect()).params
+        for call in session.execute.await_args_list
+    ]
+    assert [(item["plugin"], item["key"], item["value"]) for item in params] == [
+        ("review", "last_seen", "1"),
+        ("review", "cursor", "2"),
+    ]
+
+
+async def test_loaded_state_is_each_value_with_when_it_was_written() -> None:
+    """The intake reads every stored value back with its timestamp."""
+    session = AsyncMock()
+    session.execute.return_value = SimpleNamespace(
+        all=lambda: [("last_seen", "1", SAVED_AT)]
+    )
+
+    assert await load_trigger_state(session, "review") == {
+        "last_seen": StateEntry("1", SAVED_AT)
+    }
+
+
+async def test_issue_records_map_each_rows_status_and_outcome() -> None:
+    """A queued row reads as running and every ended row as not, each with its ended
+    time, outcome and the key that started it."""
+    session = AsyncMock()
+    session.execute.return_value = SimpleNamespace(
+        all=lambda: [
+            ("issue-1", AnalysisStatus.QUEUED, None, None, "key-1"),
+            ("issue-2", AnalysisStatus.READY, SAVED_AT, {"label": "fixed"}, "key-2"),
+            ("issue-3", AnalysisStatus.CANCELLED, SAVED_AT, None, "key-3"),
+        ]
+    )
+
+    records = await load_issue_records(session, "review")
+
+    assert records == {
+        "issue-1": IssueRecord(
+            running=True, ended_at=None, outcome=None, event_key="key-1"
+        ),
+        "issue-2": IssueRecord(
+            running=False,
+            ended_at=SAVED_AT,
+            outcome={"label": "fixed"},
+            event_key="key-2",
+        ),
+        "issue-3": IssueRecord(
+            running=False, ended_at=SAVED_AT, outcome=None, event_key="key-3"
+        ),
+    }
+
+
+async def test_an_event_is_launched_or_refused_with_its_code(monkeypatch):
+    """A refused event raises with the launcher's code; an allowed one hands the event
+    spec to the launch as the saver's principal."""
+    event = TriggerEvent(key="key-1", verdict={"label": "broken"}, issue="issue-1")
+
+    async def refused(*_args, **_kwargs):
+        """An event the card may not start."""
+        return None, "not_set_up"
+
+    monkeypatch.setattr(plugin_events, "event_launcher", refused)
+    with pytest.raises(
+        PluginRunRefused, match="review may not start a run from an event"
+    ) as stopped:
+        await launch_event(AsyncMock(), None, None, None, "review", event)
+    assert stopped.value.code == "not_set_up"
+
+    async def allowed(*_args, **_kwargs):
+        """An event the card may start."""
+        return ADMIN, None
+
+    recorded: dict[str, object] = {}
+
+    async def launches(_session, _services, _api, spec, principal, name, *, catalogs):
+        """The run the event asks for."""
+        recorded.update(spec=spec, principal=principal, name=name, catalogs=catalogs)
+        return "analysis"
+
+    monkeypatch.setattr(plugin_events, "event_launcher", allowed)
+    monkeypatch.setattr(plugin_events, "launch_plugin_run", launches)
+    catalogs = object()
+
+    assert (
+        await launch_event(AsyncMock(), None, None, catalogs, "review", event)
+        == "analysis"
+    )
+    spec = recorded["spec"]
+    assert (spec.kind.value, spec.event_key, spec.event_verdict, spec.event_issue) == (
+        "event",
+        "key-1",
+        {"label": "broken"},
+        "issue-1",
+    )
+    assert (recorded["principal"], recorded["name"], recorded["catalogs"]) == (
+        ADMIN,
+        "review",
+        catalogs,
+    )

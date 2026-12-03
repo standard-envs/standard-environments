@@ -4,6 +4,8 @@ analysis, or the analysis records why there is none, with the CLI's token counts
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import UUID
 
 import pytest
@@ -327,3 +329,249 @@ def test_a_failed_outcome_shows_only_the_public_error() -> None:
     assert failed.status is plugin_results.AnalysisStatus.FAILED
     assert failed.error == "the plugin run failed; its error looked like a credential"
     assert plugin_results._failed("the CLI exited 1").error == "the CLI exited 1"
+
+
+def _a_report_token() -> str:
+    """A path that carries one of this deployment's platform-key shapes."""
+    from ge_core.config import get_settings
+
+    return f"reports/{get_settings().identity.api_key_prefix}a1b2c3d4e5f6.{'x' * 24}.md"
+
+
+async def test_an_outcome_reads_cancelled_failed_and_ready(monkeypatch) -> None:
+    """Cancelled is cancelled; no result, a failed CLI, a missing report and a
+    credential-shaped path each fail with their reason; a good report records ready."""
+    from ge_api.services import plugin_results
+    from ge_api.services.analyses import ENTRY_FILE
+    from ge_core.adapters.cloud_run_jobs import ExecutionState
+    from ge_core.layer_manifest import LayerEntry
+    from ge_core.plugin_exec import PluginResult
+
+    assert await plugin_results._outcome(
+        None, ExecutionState.CANCELLED, None, None
+    ) == plugin_results._Outcome(plugin_results.AnalysisStatus.CANCELLED)
+    assert (
+        await plugin_results._outcome(None, ExecutionState.FAILED, "boom", None)
+    ).error == "boom"
+    failed = await plugin_results._outcome(
+        None, ExecutionState.SUCCEEDED, None, PluginResult(exit_code=2, error="bad")
+    )
+    assert (failed.status, failed.error) == (
+        plugin_results.AnalysisStatus.FAILED,
+        "bad",
+    )
+    missing = await plugin_results._outcome(
+        None, ExecutionState.SUCCEEDED, None, PluginResult(exit_code=0)
+    )
+    assert missing.error == "report folder missing"
+
+    async def entries(_storage, _digest):
+        """A report whose only file's path carries a key."""
+        return [LayerEntry(_a_report_token())]
+
+    monkeypatch.setattr(plugin_results, "_report_entries", entries)
+    credential_path = await plugin_results._outcome(
+        object(), ExecutionState.SUCCEEDED, None, PluginResult(exit_code=0, report="r")
+    )
+    assert credential_path.status is plugin_results.AnalysisStatus.FAILED
+    assert credential_path.error == (
+        "a report file's path looks like it holds a credential"
+    )
+
+    ready = plugin_results._Outcome(
+        plugin_results.AnalysisStatus.READY, manifest_digest="sha256:d"
+    )
+
+    report = [LayerEntry(ENTRY_FILE)]
+    delegated: list[tuple[str, list[LayerEntry]]] = []
+
+    async def files(_storage, _digest):
+        """A report that holds the entry file."""
+        return report
+
+    async def readable(_storage, entries):
+        """The report's files can be read."""
+        delegated.append(("readable", entries))
+
+    async def record(_storage, entries):
+        """The report's manifest, stored."""
+        delegated.append(("record", entries))
+        return ready
+
+    monkeypatch.setattr(plugin_results, "_report_entries", files)
+    monkeypatch.setattr(plugin_results, "check_written_files", readable)
+    monkeypatch.setattr(plugin_results, "_record", record)
+    outcome = await plugin_results._outcome(
+        object(),
+        ExecutionState.SUCCEEDED,
+        None,
+        PluginResult(exit_code=0, report="r"),
+    )
+    assert delegated == [("readable", report), ("record", report)]
+    assert outcome.status is plugin_results.AnalysisStatus.READY
+
+
+async def test_a_recorded_report_needs_its_entry_file_and_counts_its_folders(
+    monkeypatch,
+) -> None:
+    """A report without its entry file is refused; an unreadable one is refused; a
+    good one stores a manifest that lists its files and their folders."""
+    from ge_api.services import plugin_results
+    from ge_api.services.analyses import ENTRY_FILE
+    from ge_api.services.task_tree import TaskFileUnsupported
+    from ge_core.layer_manifest import LayerEntry, decode_layer_manifest
+
+    with pytest.raises(plugin_results.ReportRefused, match=f"has no {ENTRY_FILE}"):
+        await plugin_results._record(object(), [LayerEntry("results.csv")])
+
+    async def unreadable(_storage, _files):
+        """A file a reader cannot open."""
+        raise TaskFileUnsupported("a file is too large to read")
+
+    monkeypatch.setattr(plugin_results, "check_report_readable", unreadable)
+    with pytest.raises(plugin_results.ReportRefused, match="too large"):
+        await plugin_results._record(
+            object(), [LayerEntry(ENTRY_FILE, "sha256:x", 4, mode=0o644)]
+        )
+
+    stored: dict[str, object] = {}
+
+    class Storage:
+        """The content store, keeping the manifest body."""
+
+        async def put_bytes(self, body: bytes, content_type: str | None = None):
+            """Keep the encoded manifest."""
+            stored["body"], stored["type"] = body, content_type
+            return SimpleNamespace(digest="sha256:" + "d" * 64)
+
+    async def readable(_storage, _files):
+        """Every file can be read."""
+
+    monkeypatch.setattr(plugin_results, "check_report_readable", readable)
+    files = [
+        LayerEntry(ENTRY_FILE, "sha256:" + "1" * 64, 4, mode=0o644),
+        LayerEntry("sub/report.md", "sha256:" + "2" * 64, 6, mode=0o644),
+    ]
+
+    outcome = await plugin_results._record(Storage(), files)
+
+    assert outcome.status is plugin_results.AnalysisStatus.READY
+    assert (outcome.file_count, outcome.unpacked_bytes) == (2, 10)
+    assert outcome.manifest_digest == "sha256:" + "d" * 64
+    entries = decode_layer_manifest(stored["body"])
+    assert {entry.path for entry in entries if entry.directory} == {"sub"}
+    assert {entry.path for entry in entries if not entry.directory} == {
+        ENTRY_FILE,
+        "sub/report.md",
+    }
+
+
+async def test_filing_a_result_sets_the_columns_or_leaves_a_filed_run_alone(
+    monkeypatch,
+) -> None:
+    """A queued run takes the outcome's status, error, manifest and token counts; an
+    already-filed run keeps its row and has its trees and usage retained."""
+    from ge_api.services import plugin_results
+    from ge_core.layer_manifest import LayerEntry
+    from ge_core.plugin_exec import PluginResult
+
+    report_files = (LayerEntry("SUMMARY.md", "sha256:" + "3" * 64, 4, mode=0o644),)
+    ready = plugin_results._Outcome(
+        plugin_results.AnalysisStatus.READY,
+        manifest_digest="sha256:d",
+        file_count=2,
+        files=report_files,
+    )
+
+    async def outcome(*_args, **_kwargs):
+        """The run's worked-out outcome."""
+        return ready
+
+    recorded, notified = [], []
+
+    async def records(_session, analysis_id, files):
+        """Record the report's files."""
+        recorded.append((analysis_id, files))
+
+    async def notifies(_session, *, analysis_ids):
+        """Wake the pages that show the run."""
+        notified.extend(analysis_ids)
+
+    monkeypatch.setattr(plugin_results, "_outcome", outcome)
+    monkeypatch.setattr(plugin_results, "record_analysis_files", records)
+    monkeypatch.setattr(plugin_results, "notify_benchmark_analyses", notifies)
+    session = AsyncMock()
+    analysis = SimpleNamespace(
+        analysis_id="a",
+        status=plugin_results.AnalysisStatus.QUEUED,
+        round_id=None,
+        ended_at=None,
+    )
+    session.scalar.return_value = analysis
+    result = PluginResult(
+        exit_code=0,
+        report="sha256:r",
+        usage={"input_tokens": 3, "cached_input_tokens": 1},
+        outcome={"label": "fixed"},
+    )
+
+    filed = await plugin_results.file_plugin_result(
+        session,
+        object(),
+        "a",
+        state=ExecutionState.SUCCEEDED,
+        message=None,
+        result=result,
+    )
+
+    assert filed is analysis
+    assert (analysis.status, analysis.error) == (
+        plugin_results.AnalysisStatus.READY,
+        None,
+    )
+    assert analysis.manifest_digest == "sha256:d"
+    assert (analysis.input_tokens, analysis.cached_input_tokens) == (3, 1)
+    assert analysis.output_tokens is None
+    assert recorded == [("a", report_files)]
+    assert notified == ["a"]
+    assert session.flush.await_count == 1
+    assert session.execute.await_count == 1
+
+    retained, discarded = [], []
+
+    async def remembered(_session, trees):
+        """Remember the trees a discarded filing owned."""
+        discarded.append(trees)
+
+    async def retained_usage(_session, analysis_id, usage):
+        """Retain the usage a finished run reported."""
+        retained.append((analysis_id, usage))
+
+    monkeypatch.setattr(plugin_results, "remember_deleted_analysis_trees", remembered)
+    monkeypatch.setattr(plugin_results, "retain_final_usage", retained_usage)
+    from datetime import UTC, datetime
+
+    ended = datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
+    session.reset_mock()
+    analysis.status = plugin_results.AnalysisStatus.READY
+    analysis.ended_at = ended
+    late = PluginResult(exit_code=1, error="late", report="sha256:late")
+
+    again = await plugin_results.file_plugin_result(
+        session,
+        object(),
+        "a",
+        state=ExecutionState.FAILED,
+        message="late",
+        result=late,
+    )
+
+    assert again is analysis
+    assert (analysis.status, analysis.ended_at, analysis.error) == (
+        plugin_results.AnalysisStatus.READY,
+        ended,
+        None,
+    )
+    assert retained == [("a", late.usage)]
+    assert discarded == [{"sha256:d", "sha256:late"}]
+    assert session.flush.await_count == 0
