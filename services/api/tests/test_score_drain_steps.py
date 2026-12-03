@@ -1,0 +1,416 @@
+"""The score drain's steps: the savepoint retry, a failed family's stamped rows, the
+mark decision and the skipped families' marks, with the session and readers mocked."""
+
+from __future__ import annotations
+
+import logging
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
+
+import pytest
+from score_drain_support import _queued, _session
+from sqlalchemy.exc import DBAPIError
+
+from ge_api.services import (
+    analyze_rebuild,
+    analyze_stats,
+    completed_rounds,
+    leaderboard_totals,
+    publication_ranking,
+    run_ends,
+)
+from ge_api.services import score_projection as sp
+from ge_api.services.lock_order import LockOrderError
+
+FAMILY = ("acme", "task")
+RUN = uuid4()
+
+
+class _Orig(Exception):
+    """A driver error carrying the SQLSTATE the drain classifies."""
+
+    def __init__(self, sqlstate: str | None) -> None:
+        """Carry *sqlstate*, None for a driver that reports none."""
+        super().__init__("driver error")
+        if sqlstate is not None:
+            self.sqlstate = sqlstate
+
+
+def _db_error(sqlstate: str | None) -> DBAPIError:
+    """The database error a statement raises with this SQLSTATE."""
+    return DBAPIError("SELECT 1", {}, _Orig(sqlstate))
+
+
+def _params(session: Any) -> list[Any]:
+    """The bound values of the last statement the session executed."""
+    return list(session.execute.await_args.args[0].compile().params.values())
+
+
+def _work(*outcomes: BaseException | None) -> AsyncMock:
+    """A unit of work that raises or returns each outcome in turn."""
+    return AsyncMock(side_effect=outcomes)
+
+
+async def test_work_that_finishes_runs_once_in_a_savepoint() -> None:
+    """Work that finishes returns no error after one savepoint."""
+    session, work = _session(), _work(None)
+
+    assert await sp._isolated(session, work) is None
+
+    assert len(session.savepoints) == 1
+    work.assert_awaited_once()
+
+
+@pytest.mark.parametrize("state", sorted(sp.TRANSIENT_STATES))
+async def test_a_transient_failure_is_retried_in_a_fresh_savepoint(state) -> None:
+    """A serialization failure, deadlock or lock timeout runs the work again, and the
+    second try's success is the answer."""
+    session, work = _session(), _work(_db_error(state), None)
+
+    assert await sp._isolated(session, work) is None
+
+    assert len(session.savepoints) == 2
+
+
+async def test_a_failure_that_stays_transient_stops_after_the_attempts() -> None:
+    """A transient failure on every try returns the last error after exactly
+    `TRANSIENT_ATTEMPTS` savepoints."""
+    errors = [_db_error("40001") for _ in range(sp.TRANSIENT_ATTEMPTS + 2)]
+    session, work = _session(), _work(*errors)
+
+    assert await sp._isolated(session, work) is errors[sp.TRANSIENT_ATTEMPTS - 1]
+
+    assert len(session.savepoints) == sp.TRANSIENT_ATTEMPTS
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(_db_error("23505"), id="other-sqlstate"),
+        pytest.param(_db_error(None), id="no-sqlstate"),
+        pytest.param(ValueError("bug"), id="not-a-database-error"),
+    ],
+)
+async def test_any_other_failure_is_returned_without_a_retry(error) -> None:
+    """A failure that is no transient state is the answer after the first savepoint."""
+    session, work = _session(), _work(error, None)
+
+    assert await sp._isolated(session, work) is error
+
+    assert len(session.savepoints) == 1
+
+
+async def test_a_lock_order_error_is_never_swallowed() -> None:
+    """A lock taken out of order escapes the savepoint to its caller."""
+    session, work = _session(), _work(LockOrderError("owners before families"))
+
+    with pytest.raises(LockOrderError):
+        await sp._isolated(session, work)
+
+    assert len(session.savepoints) == 1
+
+
+async def test_a_failed_family_keeps_its_rows_stamped_and_remembered(caplog) -> None:
+    """A failure is logged by family and stamps its queue rows with the error, and the
+    session remembers the rows so its commit leaves them for the next change."""
+    session = _session()
+    session.info[sp.FAILED_KEY] = {1}
+
+    with caplog.at_level(logging.WARNING, logger=sp.logger.name):
+        await sp._fail(session, [3, 4], "acme/task", ValueError("boom"))
+
+    assert caplog.records[0].getMessage() == (
+        "score projection failed family=acme/task type=ValueError error=boom"
+    )
+    assert [3, 4] in _params(session)
+    assert "ValueError: boom" in _params(session)
+    assert session.info[sp.FAILED_KEY] == {1, 3, 4}
+
+
+async def test_a_long_error_is_stamped_to_the_column_width() -> None:
+    """The stamped error text is its type, a colon and its message, cut to 2,000
+    characters."""
+    session = _session()
+
+    await sp._fail(session, [7], "acme/task", RuntimeError("x" * 3000))
+
+    stamped = next(v for v in _params(session) if isinstance(v, str))
+    assert stamped == ("RuntimeError: " + "x" * 3000)[:2000]
+    assert len(stamped) == 2000
+
+
+async def test_a_dequeue_deletes_the_rows_it_names() -> None:
+    """The delete binds exactly the queue ids it was given."""
+    session = _session()
+
+    await sp._dequeue(session, [5, 6])
+
+    session.execute.assert_awaited_once()
+    assert [5, 6] in _params(session)
+
+
+async def test_no_rows_are_checked_against_the_queue_when_none_are_left() -> None:
+    """With no rows to check, the queue is not read."""
+    session = _session()
+
+    assert await sp._still_queued(session, []) == []
+
+    session.scalars.assert_not_awaited()
+
+
+async def test_only_the_rows_still_in_the_queue_are_kept_in_order() -> None:
+    """A row a faster drain already projected and dequeued is dropped; the rest keep
+    their order."""
+    rows = [_queued(n) for n in (1, 2, 3)]
+    session = _session(scalars={"score_refresh_queue.queue_id": [3, 1]})
+
+    assert await sp._still_queued(session, rows) == [rows[0], rows[2]]
+
+
+def _ends(monkeypatch, *, closed=(), going=False, finished=(), ended=()) -> Any:
+    """Patch the run-end readers `_decide` imports: *closed* and *going* are what the
+    run read finds, *finished* and *ended* what the closed runs hold."""
+    ends = SimpleNamespace(
+        runs_ended=AsyncMock(return_value=(set(closed), going)),
+        run_jobs=AsyncMock(return_value=set(finished)),
+        run_families=AsyncMock(return_value=set(ended)),
+    )
+    for name, reader in vars(ends).items():
+        monkeypatch.setattr(run_ends, name, reader)
+    return ends
+
+
+async def _decided(rows, *, alive=(), holds=False, planned=()) -> Any:
+    """Decide *rows* as one family with *alive* the jobs still stored and unpurged and
+    *holds* whether any holds a trial; returns the session and the plan."""
+    session = _session(scalars={"job_submissions.job_id": alive})
+    session.scalar = AsyncMock(return_value=holds)
+    plan = sp._Plan(rows, {row.job_id for row in rows if row.job_id})
+    await sp._decide(session, plan, {}, planned)
+    return session, plan
+
+
+JOB = uuid4()
+OTHER = ("acme", "other")
+
+
+@pytest.mark.parametrize(
+    ("rows", "alive", "holds", "closed", "going", "removes", "marks", "marks_family"),
+    [
+        pytest.param(
+            [_queued(1)],
+            (),
+            False,
+            {RUN},
+            False,
+            True,
+            {FAMILY, OTHER},
+            True,
+            id="task-change",
+        ),
+        pytest.param(
+            [_queued(1, queued_by_insert=True)],
+            (),
+            False,
+            set(),
+            False,
+            False,
+            {FAMILY},
+            True,
+            id="family-wide-insert",
+        ),
+        pytest.param(
+            [_queued(1, JOB)],
+            (),
+            True,
+            {RUN},
+            False,
+            True,
+            {FAMILY, OTHER},
+            True,
+            id="job-gone",
+        ),
+        pytest.param(
+            [_queued(1, JOB)],
+            (JOB,),
+            True,
+            set(),
+            True,
+            False,
+            {FAMILY},
+            False,
+            id="mid-run",
+        ),
+        pytest.param(
+            [_queued(1, JOB)],
+            (JOB,),
+            False,
+            set(),
+            False,
+            False,
+            set(),
+            False,
+            id="launch",
+        ),
+        pytest.param(
+            [_queued(1, JOB)],
+            (JOB,),
+            False,
+            {RUN},
+            False,
+            False,
+            {FAMILY, OTHER},
+            False,
+            id="run-ended",
+        ),
+        pytest.param(
+            [_queued(1, JOB)],
+            (JOB,),
+            True,
+            set(),
+            False,
+            False,
+            {FAMILY},
+            False,
+            id="no-run",
+        ),
+        pytest.param(
+            [_queued(1, JOB)],
+            (JOB,),
+            True,
+            {RUN},
+            False,
+            False,
+            {FAMILY, OTHER},
+            False,
+            id="trial-and-run-ended",
+        ),
+    ],
+)
+async def test_a_family_marks_the_boards_its_rows_and_runs_ask_for(
+    monkeypatch, rows, alive, holds, closed, going, removes, marks, marks_family
+) -> None:
+    """A family's decision names the boards it marks: all after a task change or a
+    gone job, its own while a run goes, those of a run that ended, none for a launch."""
+    ended = {OTHER}
+    ends = _ends(monkeypatch, closed=closed, going=going, finished={JOB}, ended=ended)
+    ends.run_families.side_effect = lambda _s, runs: ended if runs else set()
+
+    _, plan = await _decided(rows, alive=alive, holds=holds, planned={RUN})
+
+    assert (plan.marks, plan.marks_family) == (marks, marks_family)
+    assert (plan.closed, plan.going) == (closed, going)
+    assert plan.removes is removes
+
+
+async def test_the_run_end_read_is_given_the_jobs_and_the_runs_in_the_plan(
+    monkeypatch,
+) -> None:
+    """The family's jobs and the runs the drain planned go to the run-end read."""
+    ends = _ends(monkeypatch)
+
+    _, plan = await _decided([_queued(1, JOB)], alive=(JOB,), planned={RUN})
+
+    ends.runs_ended.assert_awaited_once()
+    assert ends.runs_ended.await_args.args[1:] == ({JOB}, {RUN})
+    assert plan.jobs == {JOB}
+
+
+async def test_a_task_change_needs_no_trial_or_job_read(monkeypatch) -> None:
+    """A task change marks without reading jobs or trials: neither read is made."""
+    _ends(monkeypatch)
+
+    session, plan = await _decided([_queued(1)])
+
+    assert plan.holds is True
+    session.scalars.assert_not_awaited()
+    session.scalar.assert_not_awaited()
+
+
+async def test_a_going_run_reads_no_run_families(monkeypatch) -> None:
+    """A run still going marks its own board and reads no run's jobs or families."""
+    ends = _ends(monkeypatch, going=True)
+
+    await _decided([_queued(1, JOB)], alive=(JOB,), holds=True)
+
+    ends.run_jobs.assert_not_awaited()
+    ends.run_families.assert_not_awaited()
+
+
+def _boards(monkeypatch, owners=()) -> SimpleNamespace:
+    """Patch the board, total and rebuild readers `_mark_skipped` imports."""
+    patched = SimpleNamespace(
+        mark_family_boards=AsyncMock(return_value=list(owners)),
+        mark_round_registry=AsyncMock(),
+        store_task_totals=AsyncMock(),
+        refresh_publication_run_counts=AsyncMock(),
+        request_rebuilds=Mock(),
+    )
+    for module, name in (
+        (analyze_stats, "mark_family_boards"),
+        (completed_rounds, "mark_round_registry"),
+        (leaderboard_totals, "store_task_totals"),
+        (publication_ranking, "refresh_publication_run_counts"),
+        (analyze_rebuild, "request_rebuilds"),
+    ):
+        monkeypatch.setattr(module, name, getattr(patched, name))
+    return patched
+
+
+SKIPPED = {FAMILY: [1, 2], OTHER: [3]}
+
+
+async def test_skipped_families_are_dequeued_and_their_boards_marked_once(
+    monkeypatch,
+) -> None:
+    """The skipped families' rows leave the queue and their datasets, boards and totals
+    are marked once, the owners asked to rebuild."""
+    owners = [("acme", uuid4())]
+    patched = _boards(monkeypatch, owners)
+    session = _session()
+
+    assert await sp._mark_skipped(session, dict(SKIPPED)) == 0
+
+    families = set(SKIPPED)
+    patched.mark_round_registry.assert_awaited_once_with(session, families)
+    patched.mark_family_boards.assert_awaited_once_with(session, families)
+    patched.request_rebuilds.assert_called_once_with(
+        session, owners, cause="score_data"
+    )
+    patched.store_task_totals.assert_awaited_once_with(session, owners, families)
+    patched.refresh_publication_run_counts.assert_awaited_once_with(
+        session, families=families
+    )
+    assert [1, 2, 3] in _params(session)
+    assert sp.FAILED_KEY not in session.info
+
+
+async def test_no_rebuild_is_asked_when_no_board_holds_a_skipped_family(
+    monkeypatch,
+) -> None:
+    """A skipped family no board holds still clears its totals but asks no rebuild."""
+    patched = _boards(monkeypatch)
+    session = _session()
+
+    assert await sp._mark_skipped(session, dict(SKIPPED)) == 0
+
+    patched.request_rebuilds.assert_not_called()
+    patched.store_task_totals.assert_awaited_once_with(session, [], set(SKIPPED))
+
+
+async def test_a_failed_mark_keeps_the_skipped_rows_and_counts_their_families(
+    monkeypatch,
+) -> None:
+    """A mark that fails leaves every skipped row stamped in the queue, and the count
+    returned is the families that were not marked."""
+    patched = _boards(monkeypatch)
+    patched.mark_round_registry.side_effect = RuntimeError("registry down")
+    session = _session()
+
+    assert await sp._mark_skipped(session, dict(SKIPPED)) == len(SKIPPED)
+
+    assert session.info[sp.FAILED_KEY] == {1, 2, 3}
+    assert "RuntimeError: registry down" in _params(session)
+    patched.request_rebuilds.assert_not_called()
