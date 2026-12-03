@@ -600,6 +600,65 @@ function zeroServedEpochs(client: QueryClient): Map<string, number> {
   return epochs;
 }
 
+/** Run the REST fallback query for a Zero-backed dataset hook, refreshing once after live or incomplete Zero data. */
+function useDatasetRestFallback<T>(options: {
+  queryKey: readonly unknown[];
+  queryFn: (signal: AbortSignal) => Promise<T>;
+  restEnabled: boolean;
+  zeroAnswer: unknown;
+}) {
+  const { queryKey, queryFn, restEnabled, zeroAnswer } = options;
+  const keyHash = hashKey(queryKey);
+  const client = useQueryClient();
+  const served = zeroServedEpochs(client);
+  const restEnabledRef = useRef(restEnabled);
+  useEffect(() => {
+    restEnabledRef.current = restEnabled;
+  }, [restEnabled]);
+  useEffect(() => {
+    if (zeroAnswer === undefined) return;
+    served.set(keyHash, ++nextZeroServedEpoch);
+    if (!restEnabled) {
+      void client.cancelQueries({ predicate: /** Match this exact query key. */ (item) => item.queryHash === keyHash });
+    }
+  }, [client, served, keyHash, restEnabled, zeroAnswer]);
+  const refetchAfterZero = restEnabled && (served.has(keyHash) || zeroAnswer !== undefined);
+  const query = useBenchmarkQuery({
+    queryKey,
+    queryFn: /** Fetch REST and clear the Zero epoch only when no newer Zero answer arrived while in flight. */ async ({
+      signal,
+    }) => {
+      const epochAtStart = served.get(keyHash);
+      const result = await queryFn(signal);
+      if (signal.aborted) return result;
+      if (epochAtStart !== undefined && served.get(keyHash) === epochAtStart) {
+        served.delete(keyHash);
+      } else if (served.has(keyHash)) {
+        queueMicrotask(/** Trigger one fresh REST read if REST stays active after a superseded fetch settles. */ () => {
+          if (restEnabledRef.current) {
+            void client.refetchQueries(
+              { predicate: /** Match this exact query key. */ (item) => item.queryHash === keyHash },
+              { cancelRefetch: false },
+            );
+          }
+        });
+      }
+      return result;
+    },
+    enabled: restEnabled,
+    ...(refetchAfterZero ? { staleTime: 0 } : {}),
+  });
+  useEffect(() => {
+    if (restEnabled && zeroAnswer !== undefined) {
+      void client.refetchQueries(
+        { predicate: /** Match this exact query key. */ (item) => item.queryHash === keyHash },
+        { cancelRefetch: false },
+      );
+    }
+  }, [client, keyHash, restEnabled, zeroAnswer]);
+  return query;
+}
+
 /** Read Library cards from Zero when unfiltered and signed in, falling back to REST otherwise. */
 export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilters = {}) {
   const isFiltered = datasetApi.datasetFilterParams(filters).size > 0;
@@ -616,35 +675,13 @@ export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilter
   // `DERIVED_CORPUS_ID` only synthesizes when `/datasets` returns 404/405/501 on a
   // pre-datasets server, where `datasets.list` is also absent and Zero falls back.
   const restEnabled = !zeroWaiting && zeroData === undefined;
-  const queryKey = [...queryKeys.datasets(devUserId), filters] as const;
-  const keyHash = hashKey(queryKey);
-  const client = useQueryClient();
-  const served = zeroServedEpochs(client);
-  useEffect(() => {
-    if (zeroRows !== undefined) served.set(keyHash, ++nextZeroServedEpoch);
-  }, [served, keyHash, zeroRows]);
-  const refetchAfterZero = restEnabled && (served.has(keyHash) || zeroRows !== undefined);
-  const query = useBenchmarkQuery({
-    queryKey,
-    queryFn: async ({ signal }) => {
-      const epochAtStart = served.get(keyHash);
-      const result = await datasetApi.fetchDatasets(signal, filters);
-      if (epochAtStart !== undefined && served.get(keyHash) === epochAtStart) {
-        served.delete(keyHash);
-      }
-      return result;
-    },
-    enabled: restEnabled,
-    ...(refetchAfterZero ? { staleTime: 0 } : {}),
+  const query = useDatasetRestFallback({
+    queryKey: [...queryKeys.datasets(devUserId), filters] as const,
+    queryFn: /** Read the REST Library collection with active filters. */ (signal) =>
+      datasetApi.fetchDatasets(signal, filters),
+    restEnabled,
+    zeroAnswer: zeroRows,
   });
-  useEffect(() => {
-    if (restEnabled && zeroRows !== undefined) {
-      void client.refetchQueries(
-        { predicate: /** Match this exact query key. */ (item) => item.queryHash === keyHash },
-        { cancelRefetch: false },
-      );
-    }
-  }, [client, keyHash, restEnabled, zeroRows]);
   if (zeroData !== undefined) {
     return {
       ...query,
@@ -689,39 +726,17 @@ export function useDataset(datasetId: string, devUserId: string) {
   const zeroWaiting = zeroEnabled && zero === ZERO_PENDING;
   const restEnabled = !zeroWaiting && zeroData === undefined;
   // Review note: `useZeroDataset` keeps a shown row across transient reconnects;
-  // fallback to REST uses `served` to refetch once without clearing shared cache.
-  const queryKey = queryKeys.dataset(datasetId, devUserId);
-  const keyHash = hashKey(queryKey);
-  const client = useQueryClient();
-  const served = zeroServedEpochs(client);
-  useEffect(() => {
-    if (zeroRow !== undefined) served.set(keyHash, ++nextZeroServedEpoch);
-  }, [served, keyHash, zeroRow]);
-  const refetchAfterZero = restEnabled && (served.has(keyHash) || zeroRow !== undefined);
-  const query = useBenchmarkQuery({
-    queryKey,
+  // fallback to REST uses `useDatasetRestFallback` without clearing shared cache.
+  const query = useDatasetRestFallback({
+    queryKey: queryKeys.dataset(datasetId, devUserId),
     // `null` rather than `undefined`: TanStack Query treats an `undefined`
     // resolution as a bug and throws, and "the route is not deployed" is a
     // legitimate answer this surface has to render.
-    queryFn: async ({ signal }) => {
-      const epochAtStart = served.get(keyHash);
-      const result = (await datasetApi.fetchDataset(datasetId, signal)) ?? null;
-      if (epochAtStart !== undefined && served.get(keyHash) === epochAtStart) {
-        served.delete(keyHash);
-      }
-      return result;
-    },
-    enabled: restEnabled,
-    ...(refetchAfterZero ? { staleTime: 0 } : {}),
+    queryFn: /** Read one canonical benchmark header from REST, normalizing missing routes to null. */ async (signal) =>
+      (await datasetApi.fetchDataset(datasetId, signal)) ?? null,
+    restEnabled,
+    zeroAnswer: zeroRow,
   });
-  useEffect(() => {
-    if (restEnabled && zeroRow !== undefined) {
-      void client.refetchQueries(
-        { predicate: /** Match this exact query key. */ (item) => item.queryHash === keyHash },
-        { cancelRefetch: false },
-      );
-    }
-  }, [client, keyHash, restEnabled, zeroRow]);
   if (zeroData !== undefined) {
     return {
       ...query,

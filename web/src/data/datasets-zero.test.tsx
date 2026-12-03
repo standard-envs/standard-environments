@@ -335,12 +335,12 @@ describe("useDatasets over Zero", /** Cover Library card reads over Zero and RES
     await waitFor(/** Disconnect starts the third REST fetch. */ () => expect(fetch).toHaveBeenCalledTimes(3));
     replica.list = [zeroPublication({ signedInScoredRunCount: 15 })];
     second.rerender();
-    resolveLate({ items: [{ ...staleCollection.items[0]!, scoredRunCount: 12 }], total: 1 });
-    await waitFor(/** Wait for the late REST response to settle before disconnecting again. */ () => expect(client.isFetching()).toBe(0));
+    // Disconnect a second time before the older REST fallback settles.
     replica.list = undefined;
     second.rerender();
-    await waitFor(/** A second disconnect must still refetch REST instead of keeping the late 12-count response. */ () => expect(fetch).toHaveBeenCalledTimes(4));
-    await waitFor(/** Fresh REST response catches up to 15. */ () => expect(second.result.current.data?.items[0]?.scoredRunCount).toBe(15));
+    await waitFor(/** A second disconnect starts a fresh fourth REST fetch instead of reusing the pre-reconnect request. */ () => expect(fetch).toHaveBeenCalledTimes(4));
+    resolveLate({ items: [{ ...staleCollection.items[0]!, scoredRunCount: 12 }], total: 1 });
+    await waitFor(/** Fresh REST response catches up to 15 and is not overwritten by the late 12-count response. */ () => expect(second.result.current.data?.items[0]?.scoredRunCount).toBe(15));
     client.clear();
   });
 
@@ -546,12 +546,60 @@ describe("useDataset over Zero", /** Cover canonical benchmark detail header rea
     await waitFor(/** Disconnect starts the third detail REST fetch. */ () => expect(fetch).toHaveBeenCalledTimes(3));
     replica.detail = zeroPublication({ signedInScoredRunCount: 15 });
     second.rerender();
-    resolveLate({ ...staleDetail, scoredRunCount: 12 });
-    await waitFor(/** Wait for the late REST response to settle before disconnecting again. */ () => expect(client.isFetching()).toBe(0));
+    // Disconnect a second time before the older detail REST fallback settles.
     replica.detail = undefined;
     second.rerender();
-    await waitFor(/** A second disconnect must still refetch REST instead of keeping the late 12-count detail. */ () => expect(fetch).toHaveBeenCalledTimes(4));
-    await waitFor(/** Fresh REST detail catches up to 15. */ () => expect(second.result.current.data?.scoredRunCount).toBe(15));
+    await waitFor(/** A second disconnect starts a fresh fourth detail REST fetch instead of reusing the pre-reconnect request. */ () => expect(fetch).toHaveBeenCalledTimes(4));
+    resolveLate({ ...staleDetail, scoredRunCount: 12 });
+    await waitFor(/** Fresh REST detail catches up to 15 and is not overwritten by the late 12-count detail. */ () => expect(second.result.current.data?.scoredRunCount).toBe(15));
+    client.clear();
+  });
+
+  it("refreshes cached REST detail when Zero delivers an incomplete row", /** Incomplete Zero detail fallback must bypass the 30 s REST cache too. */ async () => {
+    const staleDetail: datasetApi.DatasetDetail = {
+      id: APEX_ID,
+      org: "mercor",
+      name: "mercor/apex-agents",
+      version: "1.0.0",
+      taskCount: 48,
+      scoredRunCount: 1,
+      matchingTaskCount: null,
+      licenseExpression: "Apache-2.0",
+      sourceRevision: "v1.0.0",
+      description: "Financial analysis tasks.",
+      sourcePublishedAt: "2026-06-18T00:00:00.000Z",
+      derived: false,
+      provenance: {
+        sourceUpstream: "https://example.com/apex-agents",
+        sourceRevisionKind: "release",
+        sourceRevisionValue: "v1.0.0",
+        sourceDigest: null,
+        converterName: "harbor-convert",
+        converterVersion: "0.4.0",
+        harborVersion: "0.2.1",
+        licenseExpression: "Apache-2.0",
+        licenseSource: null,
+        notices: [],
+        createdAt: "2026-07-01T12:00:00.000Z",
+      },
+    };
+    const fetch = vi.spyOn(datasetApi, "fetchDataset")
+      .mockResolvedValueOnce(staleDetail)
+      .mockResolvedValue({ ...staleDetail, scoredRunCount: 7 });
+    const client = createQueryClient();
+    /** Provide production 30 s staleTime defaults. */
+    function ProdWrapper({ children }: { children: ReactNode }) {
+      return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    }
+
+    replica.detail = undefined;
+    const hook = renderHook(/** Seed cached REST detail first. */ () => useDataset(APEX_ID, "dev-contributor"), { wrapper: ProdWrapper });
+    await waitFor(/** Wait for initial cached REST detail. */ () => expect(hook.result.current.data?.scoredRunCount).toBe(1));
+
+    replica.detail = zeroPublication({ dataset: null });
+    hook.rerender();
+    await waitFor(/** Incomplete Zero detail falls back to a fresh REST read. */ () => expect(fetch).toHaveBeenCalledTimes(2));
+    await waitFor(/** Rendered detail updates from fresh REST. */ () => expect(hook.result.current.data?.scoredRunCount).toBe(7));
     client.clear();
   });
 });
