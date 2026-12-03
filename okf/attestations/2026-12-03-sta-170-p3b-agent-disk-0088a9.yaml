@@ -68,3 +68,10 @@
   status: pass
   method: "Re-read the grader_peak/agent_disk_peak_gib stamping sentence against the launch call site and _keep_launch_need, which now pass the job's submitted_by; other sections not re-read."
   details: "Both stamps read only the job's own account's runs."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T02:43:19.246179Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto #3282, re-read the Phase 1 VM Provisioning paragraph and the agent-disk and metering sentences P3b adds, against layer_manifest.manifest_logical_bytes/_manifest_items/_file_size, decode_layer_manifest, GcpBatchRunner._tree_bytes and phase_tree, shape.grader_boot_disk_gb and shape.measured_boot_disk_gb."
+  details: "Narrowed the grader tree-size sentence: the sum refuses a manifest that does not parse or records an invalid size, skips the decoder's per-entry and canonical-form checks, which never change a size, and ingest's decode still refuses such a manifest. The fallback list now names a manifest that is missing, does not parse or records an invalid size, in place of 'missing or corrupt' (#3282 round-5 findings)."

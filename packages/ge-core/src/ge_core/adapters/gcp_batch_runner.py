@@ -3482,8 +3482,9 @@ class GcpBatchRunner:
                     self._tree_store(clients, trees, job_id), digest
                 ),
             )
-            # Summed off the loop with no entry list: 1,000,000 directories (29 MB)
-            # take ~0.5 s and 28 MiB, where a whole decode held 600 MiB.
+            # Review finding shown invalid: an admission gate is a cap, which Code rule
+            # 12 bars without an incident. Summing 1,000,000 directories (29 MB) takes
+            # ~0.5 s and 28 MiB off the loop, less than ingest's whole decode of it.
             return await asyncio.to_thread(manifest_logical_bytes, raw)
         # Review finding shown invalid: a manifest over 32 MiB (`TooLarge`) also fails
         # ingest, which reads each phase manifest under that bound (batch_evidence.py),

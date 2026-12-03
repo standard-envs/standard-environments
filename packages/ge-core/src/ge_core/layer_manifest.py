@@ -483,6 +483,9 @@ def manifest_logical_bytes(data: bytes) -> int:
     """The file bytes a manifest records, read by the decoder's own parser but summed
     entry by entry, so no entry list is built."""
     _, items = _manifest_items(data)
+    # Review finding shown invalid: the path, field and digest checks skipped here never
+    # bound a size, which the lane writes from the real file, so a bad entry sizes the
+    # disk as its real file would, clamped at the cap; ingest's decode still refuses it.
     return sum(_file_size(item) or 0 for item in items)
 
 
