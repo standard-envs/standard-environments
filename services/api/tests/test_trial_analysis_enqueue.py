@@ -1,6 +1,5 @@
-"""Queueing a trial analysis: the duplicate-analysis check, the funding route (a
-retained gateway route or a stored key) and the rows it adds, with the session, the
-credential service and the job-admission helpers mocked."""
+"""Queueing a trial analysis: the duplicate check, its funding route and the rows it
+adds, with the session, credential service and job admission mocked."""
 
 from __future__ import annotations
 
@@ -76,9 +75,8 @@ def _scene(
     jobs: tuple[JobSubmission, ...] = (),
     **trial_fields: Any,
 ) -> SimpleNamespace:
-    """A finished trial of a retained source job, as the session reads it: *active* is
-    the running analysis, *previous* the caller's last one, *jobs* more stored jobs, and
-    `events` records each row added and each flush in order."""
+    """A finished trial of a retained job as the session reads it, with *active* and
+    *previous* analyses; `events` records each add and flush in order."""
     source = _source(**(source_fields or {}))
     trial = _trial_of(source, **trial_fields)
     events: list[Any] = []
@@ -552,9 +550,8 @@ async def test_a_byok_credential_that_cannot_serve_the_model_is_refused(
 async def test_a_byok_analysis_is_admitted_on_the_named_or_stored_key(
     monkeypatch, asked_key
 ) -> None:
-    """A BYOK source is admitted on the key the launch names, else the route's own;
-    the intent's route, channel and Harbor model become the job's, and no key is bound
-    beside the route."""
+    """A BYOK source is admitted on the named key, else the route's own; the intent's
+    route, channel and model become the job's, with no key bound beside the route."""
     admission = _admission(monkeypatch)
     stored, named = uuid4(), uuid4()
     route = _route(credential_id=stored, provider=CredentialProvider.ANTHROPIC)
@@ -639,9 +636,8 @@ async def test_a_route_admission_failure_is_an_unsupported_route(
 async def test_a_platform_route_is_retried_and_proved_by_its_model_kind(
     monkeypatch, model, plan, asked_key
 ) -> None:
-    """A platform route is re-admitted for the new job, owner-key spend allowed or not,
-    and delivery is proved by the self-hosted plan for a self-hosted model and the
-    platform plan otherwise."""
+    """A platform route is re-admitted, owner-key spend allowed or not, and proved by
+    the self-hosted plan for a self-hosted model, else the platform plan."""
     admission = _admission(monkeypatch)
     fresh = _route(protocol=PROTOCOL, model=model)
     admission.retry.return_value = fresh

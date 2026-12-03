@@ -1,12 +1,19 @@
-"""Stored jobs, analyses, credentials and routes for the trial-analysis tests."""
+"""Stored jobs, analyses, credentials and routes for the trial-analysis tests, and
+the mocks of the trial tree and bundle store that preparing an analysis reads."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import pytest
 from attempt_outcome_backfill_support import _trial
+from session_reads_support import _db
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     JobGatewayRoute,
@@ -15,12 +22,17 @@ from ge_api.db.tables import (
     TrialAnalysis,
     UserCredential,
 )
+from ge_api.services import trial_analysis
+from ge_api.services.trial_analysis import prepare_trial_analysis
+from ge_core.lanes import REMOTE_PHASE_LANES
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.runner import RunStatus
 
 USER = "dev-user"
 STARTED = datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
 FINISHED_AT = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+ROOT = Path("/bundles")
+REMOTE = sorted(REMOTE_PHASE_LANES)[0]
 
 
 def _job(**fields: Any) -> JobSubmission:
@@ -94,3 +106,89 @@ def _trial_of(source: JobSubmission, **fields: Any) -> Trial:
     for name, value in fields.items():
         setattr(trial, name, value)
     return trial
+
+
+def _rows(
+    *,
+    environment: str = "docker",
+    digest: str | None = None,
+    source_fields: dict[str, Any] | None = None,
+    **trial_fields: Any,
+) -> SimpleNamespace:
+    """The analysis job, its analysis (with *digest* saved if given), the source
+    trial and the source job."""
+    source = _source(**(source_fields or {}))
+    trial = _trial_of(source, **trial_fields)
+    job = _job(environment=environment)
+    analysis = _analysis(
+        job_id=job.job_id, source_trial_id=trial.trial_id, bundle_digest=digest
+    )
+    return SimpleNamespace(job=job, analysis=analysis, trial=trial, source=source)
+
+
+def _session(rows: SimpleNamespace, *, lost: str | None = None) -> Any:
+    """A session holding *rows*' stored rows, except the one named *lost*; its `held`
+    maps each model to the rows it finds."""
+    found = {
+        "analysis": (TrialAnalysis, rows.job.job_id, rows.analysis),
+        "trial": (Trial, rows.analysis.source_trial_id, rows.trial),
+        "source": (JobSubmission, rows.source.job_id, rows.source),
+    }
+    held = {
+        model: {} if name == lost else {key: row}
+        for name, (model, key, row) in found.items()
+    }
+    session = _db(get=held)
+    session.held = held
+    return session
+
+
+async def _prepare(
+    rows: SimpleNamespace,
+    *,
+    lost: str | None = None,
+    session: Any = None,
+    bundle_root: Path = ROOT,
+    **kwargs: Any,
+) -> Path | None:
+    """Prepare *rows*' analysis job, as if the stored row named *lost* is gone."""
+    return await prepare_trial_analysis(
+        cast(AsyncSession, session or _session(rows, lost=lost)),
+        rows.job,
+        bundle_root=bundle_root,
+        **kwargs,
+    )
+
+
+def _materialising(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    """Replace the bundle download with a mock that records each ask."""
+    materialise = AsyncMock()
+    monkeypatch.setattr(trial_analysis, "materialise_bundle", materialise)
+    return materialise
+
+
+def _resolving(monkeypatch: pytest.MonkeyPatch, resolved: Any) -> AsyncMock:
+    """Replace the source trial's tree resolve with one that returns *resolved*."""
+    resolve = AsyncMock(return_value=resolved)
+    monkeypatch.setattr(trial_analysis, "resolve_job_trial", resolve)
+    return resolve
+
+
+def _reading(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    present: bool = True,
+    found: dict[str, Any] | None = None,
+) -> list[str]:
+    """Report the trial as *present* in its tree, find the artifacts in *found* (the
+    rest read as missing), and record each artifact name read."""
+    asked: list[str] = []
+
+    def read(_tree: Any, name: str) -> Any:
+        """Record the artifact name and return what *found* holds under it."""
+        asked.append(name)
+        return (found or {}).get(name)
+
+    monkeypatch.setattr(trial_analysis, "trial_present", lambda _tree: present)
+    monkeypatch.setattr(trial_analysis, "read_artifact", read)
+    return asked
