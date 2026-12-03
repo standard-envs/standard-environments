@@ -176,6 +176,18 @@
             "title": "In Flight",
             "type": "array"
           },
+          "oldest_launch_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Launch At"
+          },
           "plugin_use": {
             "items": {
               "$ref": "#/components/schemas/ActivityPluginRead"

@@ -190,3 +190,48 @@ async def test_read_activity_merges_overlapping_in_flight_plugins() -> None:
     result = await read_activity(session, datetime(2026, 12, 1, tzinfo=UTC))
 
     assert result.in_flight == [InFlight("plugins", "shared-plugin", "queued", 5)]
+    assert result.oldest_launch_at is None
+
+
+@pytest.mark.asyncio
+async def test_read_activity_aggregates_grouped_jobs_and_tracks_oldest_launch() -> None:
+    """`read_activity` returns grouped jobs in flight and earliest launch timestamp."""
+    session = MagicMock()
+    older = datetime(2026, 11, 20, 8, 30, 0, 123000, tzinfo=UTC)
+    newer = datetime(2026, 12, 1, 14, 0, 0, tzinfo=UTC)
+    newest = datetime(2026, 12, 2, 9, 0, 0, tzinfo=UTC)
+    session.execute = AsyncMock(
+        side_effect=[
+            [("harbor_run", "running", 4), ("modal_run", "pending", 1)],
+            [],  # analyses in_flight
+            [("run-analysis", "user_amy", 2, older)],  # analyses launches (oldest)
+            [],  # task_qa_sessions in_flight
+            [("task-qa", "user_bob", 1, newer)],  # task_qa launches (newer)
+            [("skill-gen", "user_amy", 1, newest)],  # skill2env launches (newest)
+        ]
+    )
+
+    result = await read_activity(session, datetime(2026, 11, 1, tzinfo=UTC))
+
+    assert result.in_flight == [
+        InFlight("jobs", "harbor_run", "running", 4),
+        InFlight("jobs", "modal_run", "pending", 1),
+    ]
+    assert result.oldest_launch_at == older
+
+    sqls = [
+        str(call.args[0].compile(dialect=postgresql.dialect())).lower()
+        for call in session.execute.await_args_list
+    ]
+    job_sqls = [sql for sql in sqls if "from job_submissions" in sql]
+    assert len(job_sqls) == 1
+    assert "group by job_submissions.kind, job_submissions.status" in job_sqls[0]
+    launch_sqls = [sql for sql in sqls if "min(" in sql]
+    assert len(launch_sqls) == len(PLUGIN_USE_SOURCES)
+    for src in PLUGIN_USE_SOURCES:
+        table = src.created.class_.__tablename__  # type: ignore[union-attr]
+        matching = [sql for sql in launch_sqls if f"from {table}" in sql]
+        assert len(matching) == 1
+        assert "created_at)" in matching[0]
+        assert "created_at >=" in matching[0]
+        assert "group by" in matching[0]

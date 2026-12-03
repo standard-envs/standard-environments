@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
@@ -43,9 +43,9 @@ export const activityKeys = {
   window: (days: number) => ["activity", days] as const,
 };
 
-/** The start of a window `days` long that ends now, as the API reads `since`. */
-function sinceDaysAgo(days: number): string {
-  return new Date(Date.now() - days * DAY_MS).toISOString();
+/** The start of a window `days` long that ends at `asOfMs`, as the API reads `since`. */
+function sinceDaysAgo(days: number, asOfMs = Date.now()): string {
+  return new Date(asOfMs - days * DAY_MS).toISOString();
 }
 
 /** Inputs needed to fold Zero Activity projections into the REST `Activity` shape. */
@@ -123,38 +123,98 @@ export function useActivity(days: number) {
   const zeroPending = [inFlight, inFlightDeltas, launches].some(/** Check whether any Activity replica view is pending. */ (rows) => rows === ZERO_PENDING);
   const fallback = !fromZero && !zeroPending;
 
-  const [now, setNow] = useState(/** Initialize rolling window clock at mount. */ () => Date.now());
-
-  const windowMs = days * DAY_MS;
-  const nextExpiry = useMemo(/** Earliest future instant when a launch bucket leaves this window. */ () => {
-    if (!Array.isArray(launches)) return undefined;
-    let earliest: number | undefined;
-    for (const row of launches) {
-      if (row.launches <= 0) continue;
-      const expiry = row.bucketAt + windowMs + 1;
-      if (expiry > now && (earliest === undefined || expiry < earliest)) earliest = expiry;
-    }
-    return earliest;
-  }, [launches, windowMs, now]);
-
-  // One-shot expiry timer: re-arms only when a clamped MAX_TIMEOUT_MS step or new bucket remains.
-  useEffect(() => {
-    if (nextExpiry === undefined) return;
-    const delay = Math.max(0, nextExpiry - Date.now());
-    const timer = setTimeout(/** Advance clock to next clamped step or window exit boundary. */ () => {
-      setNow(delay <= MAX_TIMEOUT_MS ? Math.max(Date.now(), nextExpiry) : Date.now());
-    }, Math.min(delay, MAX_TIMEOUT_MS));
-    return /** Cancel pending boundary timeout cleanly. */ () => clearTimeout(timer);
-  }, [nextExpiry, now]);
+  const [{ now, tick }, setClock] = useState(/** Initialize rolling window clock and re-arm tick at mount. */ () => ({ now: Date.now(), tick: 0 }));
+  const boundaryFloorRef = useRef(0);
+  const errorsAtLastSuccessRef = useRef(new Map<number, number>());
+  const refetchedExpiredLaunchRef = useRef(new Map<number, string>());
 
   useLiveSubjects([fallback && liveSubject.activity], activityKeys.all);
   const rest = useQuery({
     queryKey: activityKeys.window(days),
-    queryFn: /** Fetch REST fallback snapshot for the current window. */ ({ signal }) => fetchActivity(sinceDaysAgo(days), signal),
+    queryFn: /** Fetch REST fallback snapshot from at least the latest crossed boundary. */ ({ signal }) =>
+      fetchActivity(sinceDaysAgo(days, Math.max(Date.now(), boundaryFloorRef.current)), signal),
     enabled: fallback,
     staleTime: 0,
     placeholderData: keepPreviousData,
   });
+
+  const windowMs = days * DAY_MS;
+  const restOldestMs = fallback && !rest.isPlaceholderData && rest.data?.oldestLaunchAt
+    ? Date.parse(rest.data.oldestLaunchAt)
+    : Number.NaN;
+  const nextExpiry = useMemo(/** Earliest future instant when a launch leaves the active Zero or fallback window. */ () => {
+    if (fromZero && Array.isArray(launches)) {
+      let earliest: number | undefined;
+      for (const row of launches) {
+        if (row.launches <= 0) continue;
+        const expiry = row.bucketAt + windowMs + 1;
+        if (expiry > now && (earliest === undefined || expiry < earliest)) earliest = expiry;
+      }
+      return earliest;
+    }
+    if (Number.isFinite(restOldestMs)) {
+      const expiry = restOldestMs + windowMs + 1;
+      return expiry > now ? expiry : undefined;
+    }
+    return undefined;
+  }, [fromZero, launches, restOldestMs, windowMs, now]);
+
+  const {
+    refetch: refetchRest,
+    data: restData,
+    isFetching: restIsFetching,
+    isPlaceholderData: restIsPlaceholderData,
+    isError: restIsError,
+    errorUpdateCount,
+    dataUpdatedAt,
+  } = rest;
+  const restOldestIso = restData?.oldestLaunchAt ?? null;
+
+  // One-shot expiry timer: re-arms only when a clamped MAX_TIMEOUT_MS step, early clock jump, or new bucket remains.
+  useEffect(/** Arm one one-shot boundary timer to advance the clock or refetch idle REST fallback. */ () => {
+    if (nextExpiry === undefined) return;
+    const delay = Math.max(0, nextExpiry - Date.now());
+    if (delay === 0 && restIsFetching) return;
+    const timer = setTimeout(/** Advance clock past boundary, refetching REST only once wall clock reaches `nextExpiry`. */ () => {
+      const firedAt = Date.now();
+      setClock(/** Advance clock timestamp and increment re-arm tick. */ (prev) => ({ now: firedAt, tick: prev.tick + 1 }));
+      if (firedAt >= nextExpiry) {
+        boundaryFloorRef.current = Math.max(boundaryFloorRef.current, firedAt);
+        if (fallback && restOldestIso) refetchedExpiredLaunchRef.current.set(days, restOldestIso);
+        if (fallback) void refetchRest();
+      }
+    }, Math.min(delay, MAX_TIMEOUT_MS));
+    return /** Cancel pending boundary timeout cleanly. */ () => clearTimeout(timer);
+  }, [nextExpiry, now, tick, fallback, days, restOldestIso, refetchRest, restIsFetching]);
+
+  // Late or reused expired snapshot: if a healthy REST snapshot arrives already past `now`, replace it once.
+  useEffect(/** Refetch once when a healthy REST fallback snapshot arrives already past `now`. */ () => {
+    if (!fallback || restIsError || restIsFetching || restIsPlaceholderData || !restOldestIso) return;
+    if (!Number.isFinite(restOldestMs) || restOldestMs + windowMs + 1 > now) return;
+    if (refetchedExpiredLaunchRef.current.get(days) === restOldestIso) return;
+    refetchedExpiredLaunchRef.current.set(days, restOldestIso);
+    boundaryFloorRef.current = Math.max(boundaryFloorRef.current, now, restOldestMs + windowMs + 1);
+    void refetchRest();
+  }, [fallback, restIsError, restIsFetching, restIsPlaceholderData, restOldestIso, restOldestMs, windowMs, now, days, refetchRest]);
+
+  // Reset consecutive-error baseline per window on every successful read so recovered outages start backoff at 30s.
+  useEffect(/** Snapshot cumulative error count per window whenever a REST read completes without error. */ () => {
+    if (dataUpdatedAt > 0 && !restIsError) {
+      errorsAtLastSuccessRef.current.set(days, errorUpdateCount);
+    }
+  }, [days, dataUpdatedAt, restIsError, errorUpdateCount]);
+
+  // Failure-only backoff: recover when a crossed-boundary fallback refetch fails with retained stale launches.
+  useEffect(/** Retry a failed post-boundary REST fallback read with failure-only exponential backoff. */ () => {
+    if (!fallback || !restIsError || restIsFetching || restIsPlaceholderData) return;
+    if (!Number.isFinite(restOldestMs) || restOldestMs + windowMs + 1 > now) return;
+    const consecutive = Math.max(1, errorUpdateCount - (errorsAtLastSuccessRef.current.get(days) ?? 0));
+    const backoffMs = Math.min(30_000 * 2 ** (consecutive - 1), MAX_TIMEOUT_MS);
+    const timer = setTimeout(/** Retry failed boundary refetch after backoff wait. */ () => {
+      void refetchRest();
+    }, backoffMs);
+    return /** Cancel pending failure-recovery timer cleanly. */ () => clearTimeout(timer);
+  }, [fallback, restIsError, restIsFetching, restIsPlaceholderData, restOldestMs, windowMs, now, days, errorUpdateCount, refetchRest]);
 
   const replicaData = useMemo(/** Derive `Activity` snapshot cleanly from Zero slices. */ () => (fromZero ? activityFromZero({ inFlight, inFlightDeltas, launches, days, now }) : undefined), [fromZero, inFlight, inFlightDeltas, launches, days, now]);
   const data = replicaData ?? rest.data;

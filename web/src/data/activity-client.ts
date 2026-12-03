@@ -19,6 +19,7 @@ const activityWireSchema = z.object({
   plugin_use_by_user: z.array(
     z.object({ plugin: z.string(), user_id: z.string().nullable(), launches: z.number().int() }),
   ),
+  oldest_launch_at: z.string().nullable().optional(),
 });
 
 export interface InFlight {
@@ -47,6 +48,8 @@ export interface Activity {
   readonly inFlight: readonly InFlight[];
   readonly pluginUse: readonly PluginUse[];
   readonly pluginUseByUser: readonly PluginUserUse[];
+  /** Earliest launch timestamp inside this snapshot's window, for fallback boundary expiry. */
+  readonly oldestLaunchAt?: string | null;
 }
 
 /** Work in flight now and plugin launches since `since` (owner only). */
@@ -67,5 +70,6 @@ export async function fetchActivity(since: string, signal?: AbortSignal): Promis
       userId: row.user_id,
       launches: row.launches,
     })),
+    oldestLaunchAt: wire.oldest_launch_at ?? null,
   };
 }
