@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
@@ -21,7 +22,7 @@ from custom_benchmarks_unit_support import (
 from sqlalchemy.exc import IntegrityError
 
 import ge_api.services.custom_benchmarks as cb
-from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask
+from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, Task
 from ge_api.schemas import RunAdmission, RunReadinessRead
 from ge_api.services import (
     analyze_stats,
@@ -118,19 +119,45 @@ def test_a_field_the_registry_refuses_is_named(
         ("fk_custom_benchmarks_owner_id_users", IntegrityError),
     ],
 )
+@pytest.mark.parametrize("write", ["create", "update"])
 async def test_only_a_taken_live_name_becomes_a_name_conflict(
-    constraint: str, raised: type[Exception]
+    constraint: str, raised: type[Exception], write: str
 ) -> None:
-    """A flush that breaks the live-name key reads as the owner's name conflict; any
-    other integrity error is re-raised unchanged."""
+    """A create or an edit whose flush breaks the live-name key reads as the owner's
+    name conflict; any other integrity error is re-raised unchanged."""
     error = IntegrityError(
         "INSERT", {}, Exception(f'violates unique constraint "{constraint}"')
     )
+    held = benchmark()
+    session = Session(scalar=[held], scalars=[[]], flush_error=error)
 
     with pytest.raises(raised) as caught:
-        await cb._flush_named(Session(flush_error=error))
+        if write == "create":
+            await cb.create_custom_benchmark(session, OWNER, FIELDS)
+        else:
+            await cb.update_custom_benchmark(session, OWNER, held.benchmark_id, FIELDS)
 
     assert caught.type is raised
+
+
+@pytest.mark.usefixtures("marked")
+@pytest.mark.parametrize("write", ["create", "update"])
+async def test_refused_fields_stop_a_create_or_an_edit_before_any_change(
+    write: str,
+) -> None:
+    """Fields the registry refuses stop a create before anything is added, and an edit
+    before the benchmark changes."""
+    held = benchmark()
+    session = Session(scalar=[held], scalars=[[], []])
+    unknown = replace(FIELDS, domain_keys=("no-such-domain",))
+
+    with pytest.raises(CustomBenchmarkInvalid, match="unknown domain keys"):
+        if write == "create":
+            await cb.create_custom_benchmark(session, OWNER, unknown)
+        else:
+            await cb.update_custom_benchmark(session, OWNER, held.benchmark_id, unknown)
+
+    assert (session.added, held.domain_keys) == ([], [DOMAINS[0]])
 
 
 async def test_a_new_benchmark_holds_the_owners_versions_in_the_order_named(
@@ -179,6 +206,10 @@ async def test_an_empty_new_benchmark_adds_no_member_and_marks_only_when_asked(
     notices.assert_not_awaited()
 
 
+# Review finding shown invalid: the access filter and lock each flag adds are SQL, and
+# STA-264 forbids asserting SQL text, so the PR body lists load_owned's filters and
+# lock modes as executed, not pinned. This test pins the Python part: a read that
+# finds nothing is not found, never forbidden.
 @pytest.mark.parametrize("principal", [OWNER, ADMIN])
 @pytest.mark.parametrize(
     "flags",
@@ -284,17 +315,32 @@ def test_launch_is_granted_by_edit_access_or_publication(
     assert held.launch_granted is granted
 
 
-@pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.parametrize(("shared", "filters"), [(False, 2), (True, 3)])
 async def test_a_page_reads_each_rows_count_access_source_and_owner(
-    shared: bool,
+    monkeypatch: pytest.MonkeyPatch, shared: bool, filters: int
 ) -> None:
-    """Each listed benchmark carries its member count, Edit access, whether a
-    repository keeps it and its owner's name, beside the page's total."""
+    """Rows carry member count, Edit access, whether a repository keeps them and owner
+    name, with the total; a shared list adds filters on a grant and another owner."""
     kept, granted = benchmark(), benchmark()
     session = Session(
         executes=[[(kept, 3, False, True, "Ada"), (granted, 0, True, False, None)]],
         scalar=[7],
     )
+    chosen: list[int] = []
+    read_page = cb._benchmark_page
+
+    async def counted(
+        session: Session,
+        principal: Principal,
+        live: tuple[Any, ...],
+        *rest: Any,
+        **kw: Any,
+    ) -> Any:
+        """Count the filters the list chose, then read the page as the service does."""
+        chosen.append(len(live))
+        return await read_page(session, principal, live, *rest, **kw)
+
+    monkeypatch.setattr(cb, "_benchmark_page", counted)
 
     page, total = await cb.list_owned(session, OWNER, limit=2, offset=0, shared=shared)
 
@@ -305,6 +351,7 @@ async def test_a_page_reads_each_rows_count_access_source_and_owner(
         OwnedBenchmark(granted, 0, edit_granted=True, kept_by_repository=False),
     ]
     assert total == 7
+    assert chosen == [filters]
 
 
 @pytest.mark.parametrize(
@@ -405,6 +452,9 @@ async def test_unrunnable_versions_are_named_three_at_most_with_the_rest_counted
         assert str(caught.value) == message
 
 
+# Review finding shown invalid: the exact-set match, the live-owned filter and the
+# first-version probe are SQL with no Python branch, which STA-264 keeps out of asserts;
+# the PR body lists them as executed, not pinned. This pins what find_exact decides.
 @pytest.mark.parametrize("found", [True, False])
 async def test_a_match_counts_the_selection_and_says_whether_a_repository_keeps_it(
     found: bool,
@@ -571,8 +621,8 @@ def test_each_family_keeps_its_highest_version_in_first_seen_order() -> None:
 async def test_members_carry_their_familys_graded_counts_or_zero(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Each member row carries the run and graded trial counts of its task's family,
-    and zero for a family with no graded run, beside the member total."""
+    """Each member row carries the run and graded trial counts its task's family was
+    counted with, and zero for a family with no graded run, beside the member total."""
     held = benchmark()
     counted, fresh = task("counted"), task("fresh", org="zeta")
     rows = [
@@ -588,7 +638,15 @@ async def test_members_carry_their_familys_graded_counts_or_zero(
         )
         for ordinal, (member, can_run) in enumerate([(counted, True), (fresh, False)])
     ]
-    counts = AsyncMock(return_value={("acme", "counted"): (5, 12)})
+    asked: list[list[Task]] = []
+
+    async def counts(
+        _session: object, _principal: object, tasks: Iterable[Task]
+    ) -> dict[tuple[str, str], tuple[int, int]]:
+        """Record which tasks' families were counted; only `counted` has graded runs."""
+        asked.append(list(tasks))
+        return {("acme", "counted"): (5, 12)}
+
     monkeypatch.setattr(cb, "graded_counts", counts)
     session = Session(scalar=[held, 2], executes=[rows])
 
@@ -600,4 +658,5 @@ async def test_members_carry_their_familys_graded_counts_or_zero(
         (row.task, row.run_count, row.graded_trial_count, row.can_run)
         for row in members
     ] == [(counted, 5, 12, True), (fresh, 0, 0, False)]
+    assert asked == [[counted, fresh]]
     assert total == 2

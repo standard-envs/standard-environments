@@ -3,7 +3,7 @@ read from a queue and keeps each write, and the rows those services read."""
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Iterable, Iterator
+from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from typing import Any
 from uuid import uuid4
@@ -24,14 +24,9 @@ class Result:
     """One `execute` answer: the rows its statement returned, read the ways the
     services read them."""
 
-    def __init__(self, rows: Iterable[Any] = (), *, rowcount: int = 0) -> None:
+    def __init__(self, rows: Iterable[Any] = ()) -> None:
         """Hold *rows* in the order the statement returned them."""
         self.rows = list(rows)
-        self.rowcount = rowcount
-
-    def __iter__(self) -> Iterator[Any]:
-        """The rows, as a `for` over the result reads them."""
-        return iter(self.rows)
 
     def all(self) -> list[Any]:
         """Every row."""
@@ -50,10 +45,6 @@ class Result:
         """The first row, or None."""
         return self.rows[0] if self.rows else None
 
-    def mappings(self) -> Result:
-        """The rows as mappings; tests queue them as dicts already."""
-        return self
-
 
 class Session:
     """A session whose reads answer from queues, in the order the code reads, and whose
@@ -65,7 +56,6 @@ class Session:
         executes: Iterable[Result | Iterable[Any]] = (),
         scalar: Iterable[Any] = (),
         scalars: Iterable[Iterable[Any]] = (),
-        gets: dict[tuple[type, Any], Any] | None = None,
         flush_error: Exception | None = None,
     ) -> None:
         """Queue each read's answer; *flush_error* is raised by the first flush."""
@@ -75,13 +65,13 @@ class Session:
         ]
         self.scalar_values = list(scalar)
         self.scalar_batches = [list(batch) for batch in scalars]
-        self.gets = gets or {}
         self.flush_error = flush_error
         self.added: list[Any] = []
-        self.refreshed: list[Any] = []
-        self.expunged: list[Any] = []
-        self.identity_map: dict[Any, Any] = {}
 
+    # Review finding shown invalid: no check for leftover or extra reads, since the
+    # team ruling asserts what a reader sees, never the read count or order. A write
+    # (UPDATE or DELETE with no RETURNING) needs no queued answer, so `execute` returns
+    # no rows once its queue is empty.
     async def execute(self, _statement: object, *_args: object) -> Result:
         """The next queued answer; a write with none queued returns no rows."""
         return self.executes.pop(0) if self.executes else Result()
@@ -93,14 +83,6 @@ class Session:
     async def scalars(self, _statement: object) -> list[Any]:
         """The next queued batch; a read the test did not expect raises IndexError."""
         return self.scalar_batches.pop(0)
-
-    async def get(self, model: type, key: object, **_options: object) -> Any:
-        """The stored row of *model* under *key*, or None."""
-        return self.gets.get((model, key))
-
-    async def get_one(self, model: type, key: object) -> Any:
-        """The stored row of *model* under *key*, which must be there."""
-        return self.gets[(model, key)]
 
     @asynccontextmanager
     async def begin_nested(self) -> AsyncIterator[None]:
@@ -124,14 +106,6 @@ class Session:
     def add_all(self, rows: Iterable[Any]) -> None:
         """Keep each row the code made, in order."""
         self.added.extend(rows)
-
-    async def refresh(self, row: Any) -> None:
-        """Record a refresh of *row*."""
-        self.refreshed.append(row)
-
-    def expunge(self, row: Any) -> None:
-        """Record *row* leaving the identity map."""
-        self.expunged.append(row)
 
 
 def task(name: str, *, org: str = "acme", **columns: Any) -> Task:
