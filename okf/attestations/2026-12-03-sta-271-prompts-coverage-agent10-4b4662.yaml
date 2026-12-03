@@ -1,0 +1,7 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "pi/sta-271-prompts-coverage"
+  at: "2026-12-03T09:54:20.988472Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because four prompt workspace test files changed with no source, route or behavior change. rg for tick_candidates, _refuse_links, _members_digest, _skill_members, _checked_picks, revalidate_repo_read, keep_import_tree, retained_instruction and instruction_text returns no mentions of those identifiers in the note (0 hits), so no sentence's claim is compared against; the note was not re-read in full."
+  details: "Tests only: the prompts API test files for STA-271 add decision tests; no documented behavior changed."
