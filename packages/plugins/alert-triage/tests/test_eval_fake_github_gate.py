@@ -35,12 +35,13 @@ class _StubGit:
     """`main` and one head branch a commit ahead of it, whose merge into `main` gives `clean`."""
 
     def __init__(self, clean: bool | None) -> None:
-        """Keep what the merge test answers: True clean, False a conflict, None git could not tell."""
+        """Keep what the merge test answers (True clean, False a conflict, None git could not tell) and each branch."""
         self.clean = clean
+        self.branches = {"main": BASE_TIP, HEAD: HEAD_TIP}
 
     def refs(self, repo: str) -> dict[str, str]:
-        """Both branches' tips."""
-        return {"refs/heads/main": BASE_TIP, f"refs/heads/{HEAD}": HEAD_TIP}
+        """Each branch's tip."""
+        return {f"refs/heads/{name}": tip for name, tip in self.branches.items()}
 
     def holds(self, repo: str) -> bool:
         """Only the target repository is served."""
@@ -66,7 +67,7 @@ class _StubGit:
         return self.clean
 
 
-def _world(tmp_path: Path, clean: bool | None = True) -> tuple[Any, Any]:
+def _world(tmp_path: Path, clean: bool | None = True, git: _StubGit | None = None) -> tuple[Any, Any]:
     """The GitHub fake behind the world's router, with pull request 1 open from the head branch."""
     log = Log(tmp_path / "calls.jsonl")
     fake = GithubRest(
@@ -76,7 +77,7 @@ def _world(tmp_path: Path, clean: bool | None = True) -> tuple[Any, Any]:
         installations={1: [REPO]},
         users={OWNER: {"login": "davidbzyk", "id": 7, "name": "Owner"}},
         clock=lambda: 1764720000.0,
-        git=_StubGit(clean),
+        git=git or _StubGit(clean),
     )
     fake.open_pull(REPO, 1, head=HEAD, title="Fix: undici", author="davidbzyk")
     return fake, Router(log, [fake])
@@ -120,6 +121,15 @@ def test_a_head_that_does_not_merge_cleanly_is_blocked_by_its_merge_state(tmp_pa
     """A conflict with the base reads DIRTY, and a merge test git could not run reads UNKNOWN; either blocks."""
     _, router = _world(tmp_path, clean)
     assert _gate(router, monkeypatch) == [f"the pull request's merge state is {status}"]
+
+
+def test_a_pull_request_whose_head_branch_is_deleted_reads_unknown_and_is_blocked(tmp_path, monkeypatch):
+    """The fake keeps the last head commit once the branch is gone, but the merge state then reads UNKNOWN."""
+    git = _StubGit(True)
+    _, router = _world(tmp_path, git=git)
+    assert _gate(router, monkeypatch) == []
+    del git.branches[HEAD]
+    assert _gate(router, monkeypatch) == ["the pull request's merge state is UNKNOWN"]
 
 
 def test_an_open_review_thread_blocks_and_a_resolved_one_does_not(tmp_path, monkeypatch):

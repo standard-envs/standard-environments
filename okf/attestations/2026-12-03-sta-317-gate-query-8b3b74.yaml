@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read the eval paragraph's STA-317 sentences after the prose pass (the split refusal sentence) against fake_github_gh.py's empty-name row, _merge_state and the null rollup; other sections not re-read."
   details: "STA-317 prose pass: the gate-read sentence now says the fake refused the unnamed read before, so no eval run could end ready; facts unchanged."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-317-gate-query"
+  at: "2026-12-03T03:57:10.972158Z"
+  kind: reread
+  status: pass
+  method: "Round 1 review: re-read the eval paragraph's mergeStateStatus sentence against fake_github_gh.py _merge_state (head now read from the live branch ref) and the closing paragraph's two gate sentences (finish report's ready check, the eval fake's answer) against finish.py _ready_blockers and the gate row; ran test_eval_fake_github_gate.py. Other sections not re-read."
+  details: "STA-317 round 1: a deleted base or head branch reads UNKNOWN, and the closing paragraph no longer says the eval fake refuses the gate read; since STA-317 it answers with a null check rollup, so a trial can be graded ready."
