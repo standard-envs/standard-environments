@@ -1,6 +1,6 @@
 """Store per-publication single-select facet task counts for Zero Library filters.
 
-Revision ID: a7c4e9b2d108. Revises: fd5f1ad19b45.
+Revision ID: a7c4e9b2d108. Revises: f3b0a41d8e92.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "a7c4e9b2d108"
-down_revision: str | None = "fd5f1ad19b45"
+down_revision: str | None = "f3b0a41d8e92"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
