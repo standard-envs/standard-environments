@@ -77,16 +77,30 @@ export default function SelfHostedServers({
   if (history && !currentHistory) setHistory(undefined);
   const showRevoked = !!currentHistory && !currentHistory.error;
   const historyLoading = currentHistory?.loading === true;
+  const [localRevocations, setLocalRevocations] = useState<{
+    load: typeof loadHistory;
+    ids: ReadonlySet<string>;
+  }>(/** Keep completed DELETEs until this owner's live list catches up. */ () => ({ load: loadHistory, ids: new Set() }));
+  const endpointIds = new Set(data.endpoints.map(/** Retire a local revoke once its row leaves the authorized list. */ (endpoint) => endpoint.id));
+  const localRevokedIds = new Set(localRevocations.load === loadHistory
+    ? [...localRevocations.ids].filter(/** Retain only rows still present in this owner's delayed feed. */ (id) => endpointIds.has(id))
+    : []);
+  // Review finding (move this reset out of render), left as is: it matches the
+  // history scope adjustment above, so a replacement owner does not paint the
+  // previous owner's hidden row.
+  if (localRevocations.load !== loadHistory || localRevokedIds.size !== localRevocations.ids.size) {
+    setLocalRevocations({ load: loadHistory, ids: localRevokedIds });
+  }
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useState<{ key: string; message: string } | null>(null);
 
   const revoked = currentHistory?.rows ?? [];
-  const revokedIds = new Set(revoked.map(/** Suppress the old live copy while Zero catches up. */ (row) => row.id));
+  const revokedIds = new Set([...localRevokedIds, ...revoked.map(/** History can also identify a delayed live copy. */ (row) => row.id)]);
   const live = data.endpoints.filter(/** A deleted display may still be in the previous Zero snapshot. */
     (endpoint) => !endpoint.revokedAt && !revokedIds.has(endpoint.id));
   const shown = showRevoked ? [...live, ...revoked].sort(/** Preserve the inventory's oldest-first order across both feeds. */
     (left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt) || left.id.localeCompare(right.id)) : live;
-  const displayedError = currentHistory?.error ?? error?.message;
+  const displayedErrors = [currentHistory?.error, error?.message];
 
   /** Request history only on an explicit show click and reject late results from an old scope. */
   async function toggleHistory() {
@@ -110,6 +124,10 @@ export default function SelfHostedServers({
   async function revokeEndpoint(endpointId: string) {
     const revokedEndpoint = await actions["endpoints.revoke"](endpointId);
     if (!revokedEndpoint) return;
+    setLocalRevocations(/** A late DELETE cannot suppress a replacement owner's row. */ (current) =>
+      current.load === loadHistory
+        ? { load: loadHistory, ids: new Set(current.ids).add(revokedEndpoint.id) }
+        : current);
     setHistory(/** A completed DELETE can update only this owner's open history. */ (current) =>
       current?.load === loadHistory && !current.error
         ? {
@@ -188,14 +206,15 @@ export default function SelfHostedServers({
         />
       ) : null}
 
-      {displayedError ? (
+      {displayedErrors.map(/** History and a live action can fail independently. */ (message, index) => message ? (
         <p
+          key={index}
           role="alert"
           className="mx-3 mt-2.5 whitespace-pre-wrap rounded-[var(--radius)] border border-err bg-err-dim px-3 py-2.5 text-[12.5px] font-medium leading-relaxed text-err"
         >
-          {displayedError}
+          {message}
         </p>
-      ) : null}
+      ) : null)}
 
       {shown.map((endpoint) => (
         <EndpointRow
@@ -246,7 +265,7 @@ export default function SelfHostedServers({
         />
       ))}
 
-      {shown.length === 0 && !adding ? (
+      {shown.length === 0 && !adding && !historyLoading ? (
         <div className="grid place-items-center gap-2 px-3 py-10 text-center">
           <div className="text-[24px] opacity-35">⌂</div>
           <p className="max-w-[360px] text-[12.5px] leading-relaxed text-faint">
