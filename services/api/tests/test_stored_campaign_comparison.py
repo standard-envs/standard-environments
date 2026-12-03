@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.base import uuid_array
-from ge_api.db.tables import Campaign, JobSubmission
+from ge_api.db.tables import Campaign, JobSubmission, Trial
 from ge_api.routers.campaigns import read_campaign_comparison_route
 from ge_api.schemas import (
     CampaignComparisonRead,
@@ -356,8 +356,10 @@ async def test_library_build_reads_its_dataset_pool_and_keeps_each_ordinal_mean(
     keeping each other setup's mean per task and counting its own outside trials."""
     community = Mock(wraps=campaign_comparison.community_scope)
     shared = Mock(wraps=campaign_comparison.shared_group_scope)
+    eligible = Mock(wraps=campaign_comparison.eligible_round_trials)
     monkeypatch.setattr(campaign_comparison, "community_scope", community)
     monkeypatch.setattr(campaign_comparison, "shared_group_scope", shared)
+    monkeypatch.setattr(campaign_comparison, "eligible_round_trials", eligible)
     session = AsyncMock()
     session.scalar.return_value = SimpleNamespace(
         campaign_id=CAMPAIGN_ID,
@@ -398,6 +400,9 @@ async def test_library_build_reads_its_dataset_pool_and_keeps_each_ordinal_mean(
     ]
     community.assert_called_once_with(UUID(int=2))
     shared.assert_not_called()
+    (scope,) = eligible.call_args.args
+    kept = scope.restrict_rounds(sa.select(Trial.trial_id), None)
+    assert UUID(int=2) in kept.compile(dialect=postgresql.dialect()).params.values()
 
 
 async def test_a_campaign_the_viewer_cannot_read_builds_no_comparison() -> None:

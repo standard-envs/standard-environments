@@ -21,6 +21,8 @@ from ge_api.services import campaigns
 from ge_api.services.campaign_source import CampaignSource
 from ge_api.services.run_groups import ExecutionSnapshot
 from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 MODEL = "openai/gpt-5.5"
@@ -290,6 +292,13 @@ def test_a_job_differs_from_the_lock_only_in_what_a_trial_records(
 
 #: The dataset count read: every member, then the public ones.
 COUNTS = ("count", "_no_label")
+#: The published read: the benchmark's own id while it is published and live.
+PUBLISHED = ("benchmark_id",)
+# Review finding shown invalid in part: a gate's operators and IS NULL tests stay
+# unpinned, as only the SQL text shows them (STA-264). The values each gate binds are
+# pinned, so a gate dropped from a read fails its test.
+#: What the public-task rule binds: the task states it lets into public reads.
+PUBLIC_TASK = {TaskVisibility.BENCHMARK, TaskVisibility.LISTED, ReviewState.ACCEPTED}
 #: The pin's copy of a benchmark's members onto its campaign.
 PIN = ("insert", "CampaignTask")
 
@@ -313,7 +322,7 @@ async def test_an_empty_or_partly_private_dataset_has_no_campaign(
     ):
         await campaigns._task_total(session, CampaignSource(dataset_id=dataset))
 
-    assert dataset in bound(session.asked[COUNTS][0])
+    assert set(bound(session.asked[COUNTS][0])) == {dataset, *PUBLIC_TASK}
 
 
 async def test_a_public_dataset_counts_every_member() -> None:
@@ -348,6 +357,8 @@ async def test_a_custom_benchmark_runs_only_when_published_with_members(
         with pytest.raises(outcome[0], match=outcome[1]):
             await campaigns._task_total(session, source)
     assert session.asked[COUNTS] == []
+    (published_read,) = session.asked[PUBLISHED]
+    assert set(bound(published_read)) == {source.custom_benchmark_id, "public"}
 
 
 async def test_pinning_copies_the_benchmark_members_and_counts_them() -> None:
@@ -363,6 +374,13 @@ async def test_pinning_copies_the_benchmark_members_and_counts_them() -> None:
 
 #: A campaign read with its benchmark's name and org.
 NAMED = ("Campaign", "coalesce", "org")
+#: The list's count of readable campaigns.
+TOTAL = ("count",)
+#: The task pages' check that the campaign is readable.
+FOUND = ("campaign_id",)
+#: What the readable rule binds: a started campaign on public members, or on a
+#: published benchmark.
+READABLE = {"starting", "public", *PUBLIC_TASK}
 VIEWER = Principal(user_id="viewer-2", role=Role.CONTRIBUTOR)
 
 
@@ -412,7 +430,8 @@ async def test_the_campaign_list_pages_its_rows_and_names_no_user() -> None:
         (None, second.custom_benchmark_id),
     ]
     assert (page.total, page.limit, page.offset) == (7, 2, 4)
-    assert {2, 4} <= set(bound(session.asked[NAMED][0]))
+    assert READABLE | {2, 4} <= set(bound(session.asked[NAMED][0]))
+    assert set(bound(session.asked[TOTAL][0])) == READABLE
     assert OWNER.user_id not in page.model_dump_json()
 
 
@@ -446,14 +465,20 @@ async def test_a_viewer_reads_its_own_groups_and_whether_it_may_end(
         campaign.campaign_id, viewer.user_id
     )
     assert bound(session.asked[NAMED][0])[0] == campaign.campaign_id
+    assert set(bound(session.asked[NAMED][0])) >= READABLE
 
 
 async def test_a_campaign_the_reader_cannot_see_reads_as_missing() -> None:
-    """A hidden or deleted campaign reads as missing, with no groups or tasks read."""
+    """A hidden or deleted campaign reads as missing, with no groups or tasks read; the
+    read that found nothing carried the readable rule."""
+    read, tasks = Reads({}), Reads({})
     with pytest.raises(campaigns.CampaignNotFound):
-        await campaigns.read_campaign(Reads({}), OWNER, uuid4())
+        await campaigns.read_campaign(read, OWNER, uuid4())
     with pytest.raises(campaigns.CampaignNotFound):
-        await campaigns.list_campaign_tasks(Reads({}), uuid4(), limit=10, offset=0)
+        await campaigns.list_campaign_tasks(tasks, uuid4(), limit=10, offset=0)
+
+    assert set(bound(read.asked[NAMED][0])) >= READABLE
+    assert set(bound(tasks.asked[FOUND][0])) >= READABLE
 
 
 async def test_a_campaign_lists_its_tasks_in_pages_with_no_holder_id() -> None:

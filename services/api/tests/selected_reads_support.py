@@ -7,6 +7,10 @@ from collections import defaultdict
 from typing import Any
 
 import sqlalchemy as sa
+
+# Review finding shown invalid: `Session` and `Result` are the API tests' one queued
+# session fake, with nothing benchmark-specific in them. Moved to another module they
+# would be shared just the same, so only the module's name would change.
 from custom_benchmarks_unit_support import Result, Session
 from sqlalchemy.dialects import postgresql
 
@@ -68,3 +72,10 @@ class Reads(Session):
                 if isinstance(column["type"], type):
                     assert isinstance(value, column["type"])
         return result
+
+    async def scalar(self, statement: Any) -> Any:
+        """The base queue's next value, keeping *statement* in `asked` so a test can
+        read what it binds."""
+        key, _ = asked(statement)
+        self.asked[key].append(statement)
+        return await super().scalar(statement)

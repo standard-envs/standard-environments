@@ -136,11 +136,17 @@ async def test_due_starts_and_claims_expire_one_campaign_per_commit(
         ("recount", {other}, settle, set()),
         "commit",
     ]
-    observed = {first, second, made_first, made_second}
+    # Review finding shown invalid in part: `Reads` answers ignore WHERE clauses, so a
+    # not-yet-due row would come back anyway. The cutoff each read binds is pinned
+    # instead; the direction of its comparison is SQL text only (STA-264).
+    assert set(bound(session.asked[STARTS][0])) == {"starting", DUE}
+    assert set(bound(session.asked[CLAIMS][0])) == {"open", DUE}
+    observed = {first, second, made_first, made_second, DUE}
     assert [observed & set(bound(drop)) for drop in session.asked[DROP]] == [
-        {first, made_first},
-        {second, made_second},
+        {first, made_first, DUE},
+        {second, made_second, DUE},
     ]
+    assert [DUE in bound(tiles) for tiles in session.asked[TILES]] == [True, True]
     assert reopened(session) == [{holder, a, b}, {other, c}]
 
 
