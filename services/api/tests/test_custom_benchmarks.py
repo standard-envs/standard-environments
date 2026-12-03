@@ -56,6 +56,30 @@ FIELDS = BenchmarkFields(
 )
 
 
+@pytest.mark.parametrize(
+    "row",
+    [task("ledger"), benchmark(), benchmark(visibility="public")],
+    ids=["task", "private benchmark", "public benchmark"],
+)
+def test_the_row_builders_fill_every_column_the_table_requires(
+    row: Task | CustomBenchmark,
+) -> None:
+    """Each built row sets every NOT NULL column that has no default, and a benchmark is
+    public exactly when it has a publication time, as its table's check requires."""
+    unset = [
+        column.name
+        for column in type(row).__table__.columns
+        if not column.nullable
+        and column.default is None
+        and column.server_default is None
+        and getattr(row, column.name) is None
+    ]
+
+    assert unset == []
+    if isinstance(row, CustomBenchmark):
+        assert (row.visibility == "public") == (row.published_at is not None)
+
+
 @pytest.fixture
 def marked(monkeypatch: pytest.MonkeyPatch) -> list[CustomBenchmark]:
     """The benchmarks whose boards a member write marked; the score queue and the

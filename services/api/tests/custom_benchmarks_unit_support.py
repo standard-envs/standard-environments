@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
@@ -18,6 +19,7 @@ DOMAINS = [
     term.key for term in BENCHMARK_TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.DOMAIN)
 ]
 CAPABILITY = BENCHMARK_TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.CAPABILITY)[0].key
+PUBLISHED_AT = datetime(2026, 10, 1, tzinfo=UTC)
 
 
 class Result:
@@ -118,23 +120,29 @@ def task(name: str, *, org: str = "acme", **columns: Any) -> Task:
         "digest": f"sha256:{uuid4().hex}",
         "contributor_id": OWNER.user_id,
         "forked_from_digest": None,
+        "title": name.title(),
     }
     return Task(**(values | columns))
 
 
 def benchmark(**columns: Any) -> CustomBenchmark:
-    """A live private benchmark the owner holds."""
+    """A live benchmark the owner holds, stamped with the current taxonomy; a public one
+    carries the publication time its table's `published_when_public` check needs."""
     values: dict[str, Any] = {
         "benchmark_id": uuid4(),
         "owner_id": OWNER.user_id,
         "name": "Ledger tasks",
         "description": "Reconciling books",
         "visibility": "private",
+        "published_at": None,
         "domain_keys": [DOMAINS[0]],
         "capability_keys": [CAPABILITY],
         "environment_keys": [],
         "tags": [],
+        "taxonomy_version": BENCHMARK_TAXONOMY_REGISTRY.version,
         "archived_at": None,
         "deletion_started_at": None,
-    }
-    return CustomBenchmark(**(values | columns))
+    } | columns
+    if values["visibility"] == "public" and values["published_at"] is None:
+        values["published_at"] = PUBLISHED_AT
+    return CustomBenchmark(**values)
