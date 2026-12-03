@@ -71,10 +71,10 @@ class Session:
         self.flush_error = flush_error
         self.added: list[Any] = []
 
-    # Review finding shown invalid: no check for leftover or extra reads, since the
-    # team ruling asserts what a reader sees, never the read count or order. A write
-    # (UPDATE or DELETE with no RETURNING) needs no queued answer, so `execute` returns
-    # no rows once its queue is empty.
+    # Review findings shown invalid: answers ignore the statement, as a test may use no
+    # database (Tests 5) and assert no SQL text (STA-264), so a filter that is only SQL
+    # runs unpinned; reads go uncounted, since a count pins the plan, not what a reader
+    # sees. A write with no RETURNING needs no answer: an empty queue returns no rows.
     async def execute(self, _statement: object, *_args: object) -> Result:
         """The next queued answer; a write with none queued returns no rows."""
         return self.executes.pop(0) if self.executes else Result()

@@ -244,9 +244,9 @@ async def test_an_empty_new_benchmark_adds_no_member_and_marks_only_when_asked(
 
 
 # Review finding shown invalid: the access filter and lock each flag adds are SQL, and
-# STA-264 forbids asserting SQL text, so the PR body lists load_owned's filters and
-# lock modes as executed, not pinned. This test pins the Python part: a read that
-# finds nothing is not found, never forbidden.
+# STA-264 forbids asserting SQL text, so load_owned's filters and lock modes run here
+# unpinned. This test pins the Python part: a read that finds nothing is not found,
+# never forbidden.
 @pytest.mark.parametrize("principal", [OWNER, ADMIN])
 @pytest.mark.parametrize(
     "flags",
@@ -492,8 +492,8 @@ async def test_unrunnable_versions_are_named_three_at_most_with_the_rest_counted
 
 
 # Review finding shown invalid: the exact-set match, the live-owned filter and the
-# first-version probe are SQL with no Python branch, which STA-264 keeps out of asserts;
-# the PR body lists them as executed, not pinned. This pins what find_exact decides.
+# first-version probe are SQL with no Python branch, which STA-264 keeps out of asserts,
+# so they run here unpinned. This pins what find_exact decides.
 @pytest.mark.parametrize("found", [True, False])
 async def test_a_match_counts_the_selection_and_says_whether_a_repository_keeps_it(
     found: bool,
