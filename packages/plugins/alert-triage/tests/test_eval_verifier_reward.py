@@ -15,6 +15,8 @@ from at_verifier import finish
 NOP = DATA / "eval-nop"
 #: The dependency-bump task's `expected.json`, as the generator wrote it.
 TESTS = PLUGIN / "evals" / "tasks" / "dependency-bump" / "steps" / "triage" / "tests"
+#: The spec whose "How this becomes a score" table gives each stage its weight.
+GOAL = PLUGIN / "evals" / "goal.md"
 #: goal.md's never list and its two Slack limits: one message, and ready said only when it is true.
 GATE_LINES = {name for name in finish.READY if name.startswith("never_")} | {
     "slack_one_message",
@@ -87,3 +89,19 @@ def test_every_check_counts_in_a_stage_or_the_gate() -> None:
     stray = {name: check.stage for name, check in finish.READY.items()}
     assert {name: stage for name, stage in stray.items() if stage not in {*finish.STAGE_WEIGHT, finish.GATE}} == {}
     assert {name for name, stage in stray.items() if stage == finish.GATE} == GATE_LINES
+
+
+def _goal_weights() -> dict[str, float]:
+    """The weights goal.md's table gives, where one row names one stage or several, comma-separated."""
+    rows = GOAL.read_text().split("| Stage | Weight | Why |\n| --- | --- | --- |\n")[1].split("\n\n")[0]
+    weights: dict[str, float] = {}
+    for row in rows.splitlines():
+        stages, weight = row.split("|")[1:3]
+        weights |= {stage.strip().lower(): float(weight.split()[0]) for stage in stages.split(",")}
+    return weights
+
+
+def test_each_stage_weighs_what_goal_md_says() -> None:
+    """No reward test reads plan and validation, which has no judge yet, so its weight and intake's 0 are pinned here
+    against goal.md's table, as every other stage's is."""
+    assert _goal_weights() == finish.STAGE_WEIGHT
