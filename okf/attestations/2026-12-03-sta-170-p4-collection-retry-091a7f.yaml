@@ -82,3 +82,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because docs_seed/retry-and-rerun.json changed (one clause added to the collection-failed paragraph). Searched the body for artifact_collection_failed, retry-and-rerun and cancelled trial; the one hit is the USER_PAID_REASONS payer row, unchanged. Not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-170-p4-collection-retry"
+  at: "2026-12-03T18:25:21.767435Z"
+  kind: reread
+  status: pass
+  method: "Read the two edited clauses against results._read_trial_results (cancelled = absent evidence or regrade_policy.harbor_cancelled on the trial's own payload, CANCELLED_ERROR_TYPE from harbor.job), batch_evidence._job_reason/_phases_reason and inspect_batch_runs (refuse before the receipts for a phase that did not succeed), and regrade_policy.collection_failed (non-string service or destination, or JSON past recursion, counts as unreadable, as Harbor's read_artifact_manifest refuses). The new tests fail before and pass after. The rest of the note was not re-read."
+  details: "STA-170 P4 review round 5 (2026-12-03): a cancelled trial is recognised by Harbor's CancelledError record too, and a manifest row Harbor's ArtifactManifestEntry refuses counts as unreadable instead of raising out of ingest."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-170-p4-collection-retry"
+  at: "2026-12-03T18:25:23.283505Z"
+  kind: reread
+  status: pass
+  method: "Read the STA-170 P4 import-status sentence against cli_run_import._status and cli_run_artifacts._completed_grade_attempt_failure; both still take evidence.collection_lost from results._read_trial_results, whose new cancellation and malformed-manifest rules the sentence inherits through its reference to run-outcome-classification.md. No edit needed. The rest of the note was not re-read."
+  details: "STA-170 P4 review round 5 (2026-12-03): reread; the import sentence defers to live ingest's rule and stays accurate."

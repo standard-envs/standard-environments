@@ -270,6 +270,7 @@ from ge_core.harbor.regrade_policy import (
     HARBOR_COMMIT_KEY,
     SOURCE_AGENT_OUTCOME_UNKNOWN,
     collection_lost,
+    harbor_cancelled,
     source_agent_refusal,
 )
 from ge_core.harbor.reward_details import (
@@ -736,12 +737,15 @@ def _read_trial_results(
             copy_source = None
         else:
             copy_source = (result_path.parent, payload)
+        # Cancellation owns its outcome, whether the inspector read the receipt or
+        # refused the cancelled phase first (`batch_phase_not_succeeded`).
+        cancelled = evidence.authority == "absent" or harbor_cancelled(payload)
         # Review findings shown invalid: neither `batch_grader_incomplete` nor a split
         # grader's exception outranks a lost copy. Harbor's regrade refuses a failed or
         # missing source copy before any verifier runs (_validate_artifact_coverage),
         # so that grader's only exception is the RegradeError (STA-170 P4 ruling).
         lost = (
-            evidence.authority != "absent"  # cancellation owns its outcome
+            not cancelled
             and copy_source is not None
             and not has_any_rewards(payload)
             and collection_lost(*copy_source)

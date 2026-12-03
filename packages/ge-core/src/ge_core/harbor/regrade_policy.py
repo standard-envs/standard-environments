@@ -8,6 +8,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from harbor.constants import MAIN_SERVICE_NAME
+from harbor.job import CANCELLED_ERROR_TYPE
 from harbor.models.task.config import TaskConfig
 
 from ge_core.harbor.attempt_outcome import (
@@ -249,9 +250,16 @@ def collection_failed(trial_dir: TaskPath) -> bool:
         # incident (CLAUDE.md Code rule 12), and none is recorded.
         try:
             rows = json.loads((unit / "artifacts" / "manifest.json").read_bytes())
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return True
-        if not isinstance(rows, list) or not all(isinstance(r, Mapping) for r in rows):
+        # Harbor's `ArtifactManifestEntry` refuses a non-string service or destination
+        # as unreadable, and either would be an unhashable key below.
+        if not isinstance(rows, list) or not all(
+            isinstance(r, Mapping)
+            and isinstance(r.get("service"), str | None)
+            and isinstance(r.get("destination"), str | None)
+            for r in rows
+        ):
             return True
         # Review finding shown invalid: Harbor's regrade groups rows by service and
         # source, then takes the latest row at each declared destination (regrade.py's
@@ -285,6 +293,16 @@ def collection_lost(trial_dir: TaskPath, recorded: Mapping[str, Any]) -> bool:
     # Harbor's regrade raises RegradeError for any source without a readable
     # artifacts/manifest.json (`read_artifact_manifest`), so only a rerun can score it.
     return collection_failed(trial_dir)
+
+
+def harbor_cancelled(recorded: Mapping[str, Any]) -> bool:
+    """True when Harbor recorded the trial as cancelled, the test its own Job uses
+    to count cancelled trials (`_is_cancelled_result`)."""
+    raised = recorded.get("exception_info")
+    return (
+        isinstance(raised, Mapping)
+        and raised.get("exception_type") == CANCELLED_ERROR_TYPE
+    )
 
 
 def recorded_state_paths(payload: Mapping[str, Any]) -> tuple[str, ...]:

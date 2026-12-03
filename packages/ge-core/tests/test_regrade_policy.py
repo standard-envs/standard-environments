@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from ge_core.harbor.regrade_policy import (
     agent_outputs_recorded,
     collection_failed,
@@ -46,6 +48,23 @@ def test_a_missing_or_unreadable_manifest_is_a_lost_collection(tmp_path) -> None
     assert collection_failed(missing)
     assert collection_failed(truncated)
     assert collection_failed(tmp_path / "multi")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        json.dumps([{**_copy_row("ok"), "destination": []}]),
+        json.dumps([{**_copy_row("ok"), "service": {"name": "main"}}]),
+        "[" * 100_000 + "]" * 100_000,
+    ],
+    ids=["list-destination", "mapping-service", "nested-past-recursion"],
+)
+def test_a_malformed_manifest_is_a_lost_collection_not_a_crash(
+    tmp_path, text: str
+) -> None:
+    """Harbor's `ArtifactManifestEntry` refuses these rows as unreadable, so they
+    count as lost instead of raising out of ingest (review on #3359)."""
+    assert collection_failed(_manifest(tmp_path / "trial", text))
 
 
 def test_a_failed_copy_counts_by_service_as_harbor_judges_it(tmp_path) -> None:
