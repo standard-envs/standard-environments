@@ -3,7 +3,7 @@ read from a queue and keeps each write, and the rows those services read."""
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Iterable, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -23,13 +23,26 @@ CAPABILITY = BENCHMARK_TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.CAPABILITY)[0].k
 PUBLISHED_AT = datetime(2026, 10, 1, tzinfo=UTC)
 
 
+class Scalars(list[Any]):
+    """One `scalars` answer, iterated or read whole with `.all()`."""
+
+    def all(self) -> list[Any]:
+        """Every value."""
+        return list(self)
+
+
 class Result:
     """One `execute` answer: the rows its statement returned, read the ways the
     services read them."""
 
-    def __init__(self, rows: Iterable[Any] = ()) -> None:
+    def __init__(self, rows: Iterable[Any] = (), *, rowcount: int = 0) -> None:
         """Hold *rows* in the order the statement returned them."""
         self.rows = list(rows)
+        self.rowcount = rowcount
+
+    def __iter__(self) -> Iterator[Any]:
+        """The rows, as a `for` over the result reads them."""
+        return iter(self.rows)
 
     def all(self) -> list[Any]:
         """Every row."""
@@ -59,6 +72,7 @@ class Session:
         executes: Iterable[Result | Iterable[Any]] = (),
         scalar: Iterable[Any] = (),
         scalars: Iterable[Iterable[Any]] = (),
+        gets: dict[tuple[type, Any], Any] | None = None,
         flush_error: Exception | None = None,
     ) -> None:
         """Queue each read's answer; *flush_error* is raised by the first flush."""
@@ -68,8 +82,12 @@ class Session:
         ]
         self.scalar_values = list(scalar)
         self.scalar_batches = [list(batch) for batch in scalars]
+        self.gets = gets or {}
         self.flush_error = flush_error
         self.added: list[Any] = []
+        self.refreshed: list[Any] = []
+        self.expunged: list[Any] = []
+        self.identity_map: dict[Any, Any] = {}
 
     # Review findings shown invalid: answers ignore the statement, as a test may use no
     # database (Tests 5) and assert no SQL text (STA-264), so a filter that is only SQL
@@ -83,9 +101,13 @@ class Session:
         """The next queued value, None once none is left."""
         return self.scalar_values.pop(0) if self.scalar_values else None
 
-    async def scalars(self, _statement: object) -> list[Any]:
+    async def scalars(self, _statement: object) -> Scalars:
         """The next queued batch; a read the test did not expect raises IndexError."""
-        return self.scalar_batches.pop(0)
+        return Scalars(self.scalar_batches.pop(0))
+
+    async def get_one(self, model: type, key: object) -> Any:
+        """The stored row of *model* under *key*, which must be there."""
+        return self.gets[(model, key)]
 
     @asynccontextmanager
     async def begin_nested(self) -> AsyncIterator[None]:
@@ -109,6 +131,14 @@ class Session:
     def add_all(self, rows: Iterable[Any]) -> None:
         """Keep each row the code made, in order."""
         self.added.extend(rows)
+
+    async def refresh(self, row: Any) -> None:
+        """Record a refresh of *row*."""
+        self.refreshed.append(row)
+
+    def expunge(self, row: Any) -> None:
+        """Record *row* leaving the identity map."""
+        self.expunged.append(row)
 
 
 def task(name: str, *, org: str = "acme", **columns: Any) -> Task:

@@ -6,9 +6,10 @@ import re
 from collections.abc import Iterable
 from dataclasses import replace
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from custom_benchmarks_unit_support import (
@@ -16,6 +17,7 @@ from custom_benchmarks_unit_support import (
     CAPABILITY,
     DOMAINS,
     OWNER,
+    Result,
     Session,
     benchmark,
     task,
@@ -23,14 +25,18 @@ from custom_benchmarks_unit_support import (
 from sqlalchemy.exc import IntegrityError
 
 import ge_api.services.custom_benchmarks as cb
+from ge_api.custom_benchmark_limits import CUSTOM_BENCHMARK_MEMBER_LIMIT
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, Task
 from ge_api.schemas import RunAdmission, RunReadinessRead
 from ge_api.services import (
     analyze_stats,
+    benchmark_sharing,
     campaign_cells,
     campaigns,
     comparison_verdicts,
     live_changes,
+    lock_order,
     score_projection,
 )
 from ge_api.services.analyze_rebuild import LISTING
@@ -40,6 +46,7 @@ from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkInvalid,
     CustomBenchmarkNotFound,
+    MembersChanged,
     OwnedBenchmark,
 )
 from ge_core.models.common import DIGEST_PATTERN
@@ -706,3 +713,510 @@ async def test_members_carry_their_familys_graded_counts_or_zero(
     ] == [(counted, 5, 12, True), (fresh, 0, 0, False)]
     assert asked == [[counted, fresh]]
     assert total == 2
+
+
+PROJECTED = uuid4()
+QUEUED = ("acme", "queued")
+
+
+def member(held: CustomBenchmark, ordinal: int, version: Task) -> CustomBenchmarkTask:
+    """The member row placing *version* at *ordinal* in *held*."""
+    return CustomBenchmarkTask(
+        benchmark_id=held.benchmark_id,
+        ordinal=ordinal,
+        task_id=version.task_id,
+        task_digest=version.digest,
+    )
+
+
+def family(version: Task) -> SimpleNamespace:
+    """The row a member-family read returns for *version*."""
+    return SimpleNamespace(task_id=version.task_id, org=version.org, name=version.name)
+
+
+def placed(session: Session) -> list[tuple[int, UUID, str]]:
+    """The ordinal, task and digest of each member row the write added."""
+    return [
+        (row.ordinal, row.task_id, row.task_digest)
+        for row in session.added
+        if isinstance(row, CustomBenchmarkTask)
+    ]
+
+
+@pytest.fixture
+def follows(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """Recorders for what a member write marks and follows; the score queue holds one
+    projected job and one queued family, and `asked` keeps each family read's ids."""
+    seen = SimpleNamespace(
+        marked=[],
+        batch_marked=[],
+        asked=[],
+        follow_queued_jobs=AsyncMock(return_value=True),
+        follow_added_members=AsyncMock(),
+        follow_new_versions=AsyncMock(),
+        follow_comparisons=AsyncMock(),
+        lock_owners=AsyncMock(),
+    )
+
+    async def project(
+        *_args: object, **_kwargs: object
+    ) -> tuple[set[UUID], set[tuple[str, str]]]:
+        """A fresh projection each call, since the caller grows its family set."""
+        return {PROJECTED}, {QUEUED}
+
+    async def mark(
+        _session: object, held: CustomBenchmark, members: dict[UUID, tuple[str, str]]
+    ) -> None:
+        """Record the benchmark marked and the member families it was given."""
+        seen.marked.append((held, dict(members)))
+
+    async def mark_batch(
+        _session: object, _ids: object, members: dict[UUID, tuple[str, str]]
+    ) -> None:
+        """Record the member families a batch mark was given."""
+        seen.batch_marked.append(dict(members))
+
+    def asked(ids: Iterable[UUID]) -> Any:
+        """Record the ids a family read asks for, then bind them as the real helper."""
+        wanted = list(ids)
+        seen.asked.append(set(wanted))
+        return uuid_array(wanted)
+
+    seen.project = AsyncMock(side_effect=project)
+    monkeypatch.setattr(score_projection, "project_before_locks", seen.project)
+    monkeypatch.setattr(analyze_stats, "mark_member_boards", mark)
+    monkeypatch.setattr(analyze_stats, "mark_member_boards_batch", mark_batch)
+    monkeypatch.setattr(campaign_cells, "follow_queued_jobs", seen.follow_queued_jobs)
+    monkeypatch.setattr(
+        campaign_cells, "follow_added_members", seen.follow_added_members
+    )
+    monkeypatch.setattr(campaign_cells, "follow_new_versions", seen.follow_new_versions)
+    monkeypatch.setattr(
+        comparison_verdicts, "follow_comparisons", seen.follow_comparisons
+    )
+    monkeypatch.setattr(lock_order, "lock_owners", seen.lock_owners)
+    monkeypatch.setattr(cb, "uuid_array", asked)
+    return seen
+
+
+@pytest.mark.parametrize(
+    ("dropped", "moved", "notified"), [(1, 0, True), (0, 2, True), (0, 0, False)]
+)
+async def test_a_rewrite_notifies_readers_only_when_a_member_left_or_moved(
+    notices: AsyncMock, dropped: int, moved: int, notified: bool
+) -> None:
+    """A rewrite returns the members it dropped, evicts this benchmark's loaded member
+    rows, and sends readers a notice only when a member left or changed place."""
+    held, kept, gone = benchmark(), task("kept"), task("gone")
+    stale, elsewhere = member(held, 0, kept), member(benchmark(), 0, kept)
+    session = Session(
+        scalars=[[gone.task_id][:dropped]],
+        executes=[Result(rowcount=moved)],
+        gets={(CustomBenchmark, held.benchmark_id): held},
+    )
+    session.identity_map = {"stale": stale, "elsewhere": elsewhere, "held": held}
+
+    result = await cb._rewrite_members(session, held.benchmark_id, [kept.task_id])
+
+    assert result == ({gone.task_id} if dropped else set())
+    assert session.expunged == [stale]
+    assert notices.await_count == int(notified)
+
+
+@pytest.mark.parametrize("change", [None, "extra", "missing", "another"])
+async def test_a_member_write_is_refused_unless_the_members_are_the_set_read(
+    change: str | None,
+) -> None:
+    """The live members come back with their digests when they are the set the caller
+    read, in any order; one more, one fewer or a different member is refused."""
+    held, first, second, third = benchmark(), task("first"), task("second"), task("t")
+    expected = {
+        None: [second.task_id, first.task_id],
+        "extra": [first.task_id, second.task_id, third.task_id],
+        "missing": [first.task_id],
+        "another": [first.task_id, third.task_id],
+    }[change]
+    session = Session(scalars=[[member(held, 0, first), member(held, 1, second)]])
+
+    if change is None:
+        assert await cb.require_members(session, held.benchmark_id, expected) == {
+            first.task_id: first.digest,
+            second.task_id: second.digest,
+        }
+    else:
+        with pytest.raises(MembersChanged, match="reload before saving"):
+            await cb.require_members(session, held.benchmark_id, expected)
+
+
+async def test_a_new_order_drops_the_members_left_out_and_follows_their_families(
+    follows: SimpleNamespace, notices: AsyncMock
+) -> None:
+    """Reordering drops the members left out and marks boards with their families; the
+    follow withdraws them with the queued ones, and no live campaign gains members."""
+    held = benchmark(updated_at=EARLIER)
+    first, second, third = task("first"), task("second"), task("third")
+    session = Session(
+        scalar=[held],
+        scalars=[
+            [member(held, 0, first), member(held, 1, second), member(held, 2, third)],
+            [second.task_id],
+            [uuid4()],
+        ],
+        executes=[Result(rowcount=2), [family(second)]],
+        gets={(CustomBenchmark, held.benchmark_id): held},
+    )
+
+    ordered = await cb.set_member_order(
+        session,
+        OWNER,
+        held.benchmark_id,
+        [third.task_id, first.task_id],
+        [first.task_id, second.task_id, third.task_id],
+    )
+
+    assert ordered.updated_at > EARLIER
+    assert follows.asked == [{second.task_id}]
+    assert follows.marked == [(held, {second.task_id: ("acme", "second")})]
+    (followed,) = follows.follow_queued_jobs.await_args_list
+    assert followed.args[2] == []
+    assert followed.kwargs == {
+        "families": {QUEUED, ("acme", "second")},
+        "withdrawing": True,
+        "adding": False,
+    }
+
+
+@pytest.mark.usefixtures("follows", "notices")
+@pytest.mark.parametrize(
+    ("order", "read", "error", "message"),
+    [
+        (["first", "first"], ["first"], CustomBenchmarkInvalid, "only once"),
+        (["first", "stranger"], ["first"], CustomBenchmarkConflict, "not members"),
+        (["first"], ["first", "second"], MembersChanged, "reload before saving"),
+    ],
+)
+async def test_an_order_naming_a_task_twice_a_stranger_or_stale_members_is_refused(
+    order: list[str], read: list[str], error: type[Exception], message: str
+) -> None:
+    """An order naming a task twice or a task that is not a member, or made from a
+    member list that has since changed, is refused and the benchmark keeps its order."""
+    held = benchmark(updated_at=EARLIER)
+    tasks = {name: task(name) for name in ("first", "second", "stranger")}
+    session = Session(scalar=[held], scalars=[[member(held, 0, tasks["first"])], []])
+
+    with pytest.raises(error, match=message):
+        await cb.set_member_order(
+            session,
+            OWNER,
+            held.benchmark_id,
+            [tasks[name].task_id for name in order],
+            [tasks[name].task_id for name in read],
+        )
+
+    assert held.updated_at == EARLIER
+
+
+async def test_closing_follows_the_carries_of_every_member_family(
+    follows: SimpleNamespace,
+) -> None:
+    """Closing a benchmark locks its owner and withdraws the carries of every member's
+    family along with the queued ones."""
+    held, first, second = benchmark(), task("first"), task("second")
+    session = Session(
+        scalars=[[first.task_id, second.task_id]],
+        executes=[[family(first), family(second)]],
+    )
+
+    await cb.follow_closed(session, held.benchmark_id)
+
+    assert follows.asked == [{first.task_id, second.task_id}]
+    follows.lock_owners.assert_awaited_once()
+    (followed,) = follows.follow_queued_jobs.await_args_list
+    assert followed.kwargs == {
+        "families": {QUEUED, ("acme", "first"), ("acme", "second")},
+        "withdrawing": True,
+    }
+
+
+@pytest.mark.parametrize(
+    "columns", [{"contributor_id": "someone-else"}, {"forked_from_digest": None}]
+)
+async def test_only_the_owners_own_forks_are_appended(
+    follows: SimpleNamespace, notices: AsyncMock, columns: dict[str, str | None]
+) -> None:
+    """A version another contributor made, or one that is not a fork, is refused by
+    name and no member is added."""
+    fork = task("ledger", **({"forked_from_digest": "sha256:parent"} | columns))
+    session = Session(executes=[[(0, 0)]], scalars=[[]])
+
+    with pytest.raises(CustomBenchmarkConflict, match="acme/ledger is not a fork"):
+        await cb.append_forks(session, benchmark(), [fork])
+
+    assert (placed(session), follows.marked) == ([], [])
+
+
+@pytest.mark.parametrize("count", [2, 0])
+async def test_forks_go_after_the_last_member_and_only_a_real_append_marks(
+    follows: SimpleNamespace, notices: AsyncMock, count: int
+) -> None:
+    """The owner's forks go after the last member in the order given and mark the
+    boards; an empty list adds, notifies and marks nothing."""
+    held = benchmark()
+    forks = [task(f"fork{i}", forked_from_digest="sha256:parent") for i in range(count)]
+    session = Session(executes=[[(5, 5)]], scalars=[[]])
+
+    await cb.append_forks(session, held, forks)
+
+    assert placed(session) == [
+        (5 + offset, fork.task_id, fork.digest) for offset, fork in enumerate(forks)
+    ]
+    assert follows.marked == ([(held, {})] if count else [])
+    assert notices.await_count == (1 if count else 0)
+
+
+@pytest.mark.parametrize(("adding", "refused"), [(1, False), (2, True)])
+async def test_an_append_past_the_member_limit_is_refused(
+    notices: AsyncMock, adding: int, refused: bool
+) -> None:
+    """A benchmark one short of the member limit takes one more version and refuses
+    two, adding none of them."""
+    versions = [task(f"t{i}") for i in range(adding)]
+    last = CUSTOM_BENCHMARK_MEMBER_LIMIT - 1
+    session = Session(executes=[[(last, last)]])
+
+    if refused:
+        with pytest.raises(CustomBenchmarkInvalid, match="member limit"):
+            await cb._append_members(session, benchmark(), versions)
+        assert placed(session) == []
+    else:
+        await cb._append_members(session, benchmark(), versions)
+        assert placed(session) == [(last, versions[0].task_id, versions[0].digest)]
+
+
+@pytest.mark.parametrize("visibility", ["public", "private"])
+async def test_an_append_to_a_published_benchmark_needs_approved_members(
+    monkeypatch: pytest.MonkeyPatch, notices: AsyncMock, visibility: str
+) -> None:
+    """Appending to a published benchmark first checks every added version is
+    approved; a private benchmark checks nothing."""
+    approved = AsyncMock()
+    monkeypatch.setattr(benchmark_sharing, "require_approved_members", approved)
+    first, second = task("first"), task("second")
+
+    await cb._append_members(
+        Session(executes=[[(0, 0)]]), benchmark(visibility=visibility), [first, second]
+    )
+
+    assert [checked.kwargs["adding"] for checked in approved.await_args_list] == (
+        [[first.task_id, second.task_id]] if visibility == "public" else []
+    )
+
+
+@pytest.mark.parametrize("joined", [True, False])
+async def test_live_campaigns_get_the_added_members_again_only_if_the_follow_did_not(
+    follows: SimpleNamespace, notices: AsyncMock, joined: bool
+) -> None:
+    """Live campaigns go to the score follow with the added members; if the follow did
+    not add them, the campaigns are locked and given the members again."""
+    pinned = [uuid4(), uuid4()]
+    follows.follow_queued_jobs.return_value = joined
+    session = Session(executes=[[(0, 0)]], scalars=[pinned, sorted(pinned)])
+
+    await cb.append_forks(
+        session, benchmark(), [task("fork", forked_from_digest="sha256:parent")]
+    )
+
+    (followed,) = follows.follow_queued_jobs.await_args_list
+    assert (followed.kwargs["adding"], followed.kwargs["withdrawing"]) == (True, False)
+    assert follows.follow_added_members.await_count == int(not joined)
+
+
+async def test_a_save_moves_its_holders_and_their_campaigns_off_the_old_version(
+    follows: SimpleNamespace, notices: AsyncMock
+) -> None:
+    """A save marks the moved benchmarks' boards with the old and new versions'
+    families, and asks each live campaign to move its open tiles off the old one."""
+    old, new = task("ledger"), task("ledger", version=2)
+    campaign = uuid4()
+    session = Session(
+        scalars=[[benchmark(), benchmark()], [campaign], [campaign]],
+        executes=[Result(), Result(), [family(old), family(new)]],
+    )
+
+    await cb.repoint_members(session, OWNER, old, new)
+
+    assert follows.asked == [{old.task_id, new.task_id}]
+    assert follows.batch_marked == [
+        {old.task_id: ("acme", "ledger"), new.task_id: ("acme", "ledger")}
+    ]
+    follows.follow_new_versions.assert_awaited_once_with(
+        session, [(campaign, old.task_id)]
+    )
+    notices.assert_awaited_once()
+
+
+async def test_a_save_that_no_editable_benchmark_holds_moves_nothing(
+    follows: SimpleNamespace, notices: AsyncMock
+) -> None:
+    """When no editable live benchmark holds the old version, a save moves no member,
+    projects no score, marks no board and sends no notice."""
+    old, new = task("ledger"), task("ledger", version=2)
+
+    await cb.repoint_members(Session(scalars=[[], [], []]), OWNER, old, new)
+
+    follows.project.assert_not_awaited()
+    assert follows.batch_marked == []
+    notices.assert_not_awaited()
+
+
+async def test_an_append_adds_only_new_versions_after_the_members_and_marks_them(
+    follows: SimpleNamespace, notices: AsyncMock
+) -> None:
+    """Appending the owner's versions skips ones already members, places the rest after
+    the last member, re-reads the benchmark under its lock and marks the added ones."""
+    held, kept, new = benchmark(), task("kept"), task("new")
+    session = Session(
+        scalar=[held, held],
+        scalars=[[kept, new], [member(held, 0, kept)], []],
+        executes=[[(1, 1)], [family(new)]],
+    )
+
+    appended = await cb.append_owned_tasks(
+        session,
+        OWNER,
+        held.benchmark_id,
+        [(kept.task_id, kept.digest), (new.task_id, new.digest)],
+    )
+
+    assert placed(session) == [(1, new.task_id, new.digest)]
+    assert session.refreshed == [appended]
+    assert follows.asked == [{new.task_id}]
+    assert follows.marked == [(held, {new.task_id: ("acme", "new")})]
+
+
+async def test_an_append_of_versions_already_members_adds_and_marks_nothing(
+    follows: SimpleNamespace, notices: AsyncMock
+) -> None:
+    """Appending only versions the benchmark already holds adds no row, sends no
+    notice and marks no board."""
+    held, kept = benchmark(), task("kept")
+    session = Session(
+        scalar=[held, held],
+        scalars=[[kept], [member(held, 0, kept)], []],
+        executes=[[(1, 1)]],
+    )
+
+    await cb.append_owned_tasks(
+        session, OWNER, held.benchmark_id, [(kept.task_id, kept.digest)]
+    )
+
+    assert (placed(session), follows.marked) == ([], [])
+    notices.assert_not_awaited()
+
+
+async def test_a_version_whose_task_is_a_member_at_another_digest_is_refused() -> None:
+    """Appending a version whose task is already a member at another digest is
+    refused, and nothing is added."""
+    held, kept = benchmark(), task("kept")
+    older = CustomBenchmarkTask(
+        benchmark_id=held.benchmark_id,
+        ordinal=0,
+        task_id=kept.task_id,
+        task_digest="sha256:older",
+    )
+    session = Session(
+        scalar=[held, held], scalars=[[kept], [older]], executes=[[(1, 1)]]
+    )
+
+    with pytest.raises(CustomBenchmarkConflict, match="another digest"):
+        await cb.append_owned_tasks(
+            session, OWNER, held.benchmark_id, [(kept.task_id, kept.digest)]
+        )
+
+    assert placed(session) == []
+
+
+@pytest.mark.usefixtures("follows", "notices")
+@pytest.mark.parametrize("pick", ["twice", "another owner's", "another digest"])
+async def test_an_append_of_versions_not_exactly_the_owners_is_refused(
+    pick: str,
+) -> None:
+    """Naming a version twice, one the owner did not make, or one whose digest moved
+    is refused before the benchmark is locked."""
+    held, ledger = benchmark(), task("ledger")
+    digest = "sha256:older" if pick == "another digest" else ledger.digest
+    references = [(ledger.task_id, digest)] * (2 if pick == "twice" else 1)
+    session = Session(
+        scalar=[held, held],
+        scalars=[[] if pick == "another owner's" else [ledger], [], []],
+        executes=[[(0, 0)], [family(ledger)]],
+    )
+
+    with pytest.raises(
+        CustomBenchmarkInvalid,
+        match="only once" if pick == "twice" else "exact task versions",
+    ):
+        await cb.append_owned_tasks(session, OWNER, held.benchmark_id, references)
+
+    assert session.refreshed == []
+
+
+@pytest.mark.parametrize("locked", [False, True])
+@pytest.mark.parametrize(
+    ("columns", "message"),
+    [({"archived_at": LATER}, "is archived"), ({"visibility": "public"}, "published")],
+)
+@pytest.mark.usefixtures("follows", "notices")
+async def test_an_append_checks_the_benchmark_before_and_again_under_its_lock(
+    monkeypatch: pytest.MonkeyPatch, locked: bool, columns: dict[str, Any], message: str
+) -> None:
+    """An archived or published benchmark refuses its owner's append before the lock if
+    the first read shows it, else under the lock; nothing is added."""
+    monkeypatch.setattr(benchmark_sharing, "require_approved_members", AsyncMock())
+    held, ledger = benchmark(), task("ledger")
+    changed = benchmark(benchmark_id=held.benchmark_id, **columns)
+    session = Session(
+        scalar=[held, changed] if locked else [changed, changed],
+        scalars=[[ledger], [], []],
+        executes=[[(0, 0)], [family(ledger)]],
+    )
+
+    with pytest.raises(CustomBenchmarkConflict, match=message):
+        await cb.append_owned_tasks(
+            session, OWNER, held.benchmark_id, [(ledger.task_id, ledger.digest)]
+        )
+
+    assert placed(session) == []
+    assert session.refreshed == ([changed] if locked else [])
+
+
+async def test_a_replace_appends_the_new_versions_drops_the_rest_and_marks_both(
+    follows: SimpleNamespace, notices: AsyncMock
+) -> None:
+    """Replacing appends the versions not yet members and drops the members not named,
+    then marks boards with the families of both the added and the dropped ones."""
+    held = benchmark()
+    old, kept, new = task("old"), task("kept"), task("new")
+    session = Session(
+        scalar=[held, held],
+        scalars=[
+            [kept, new],
+            [member(held, 0, old), member(held, 1, kept)],
+            [old.task_id],
+            [],
+        ],
+        executes=[[(2, 2)], Result(rowcount=1), [family(new), family(old)]],
+        gets={(CustomBenchmark, held.benchmark_id): held},
+    )
+
+    await cb.replace_owned_tasks(
+        session,
+        OWNER,
+        held.benchmark_id,
+        [(kept.task_id, kept.digest), (new.task_id, new.digest)],
+    )
+
+    assert placed(session) == [(2, new.task_id, new.digest)]
+    assert follows.asked == [{new.task_id, old.task_id}]
+    (followed,) = follows.follow_queued_jobs.await_args_list
+    assert followed.kwargs["withdrawing"] is False
