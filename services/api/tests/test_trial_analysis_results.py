@@ -862,6 +862,7 @@ async def test_an_unparseable_report_records_its_error_and_publishes_nothing(
         "analysis result invalid: malformed JSON: Expecting value"
     )
     assert (scene.analysis.report, scene.analysis.analysis_trial_id) == (None, None)
+    assert scene.analysis.result_recorded_at is not None
     storage.put_bytes.assert_not_awaited()
 
 
@@ -904,11 +905,12 @@ async def test_a_failed_publication_keeps_the_report_and_logs_it(
     scene = _scene()
 
     with caplog.at_level(logging.ERROR, logger="ge_api.services.trial_analysis"):
-        await _record(scene, storage=_storage(fails=OSError("bucket down")))
+        await _record(scene, storage=_storage(fails=RuntimeError("bucket down")))
 
     assert scene.analysis.report == {"summary": "ok"}
     assert scene.analysis.report_digest is None
     assert scene.analysis.result_recorded_at is not None
+    scene.session.flush.assert_awaited_once()
     assert f"Markdown publication deferred for analysis {scene.analysis.job_id}" in (
         caplog.text
     )
