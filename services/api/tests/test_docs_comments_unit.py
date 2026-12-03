@@ -498,3 +498,47 @@ async def test_resolve_root_updates_the_whole_thread_and_commits(resolved):
     assert result["id"] == thread_id
     assert result["resolved"] is resolved
     session.commit.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("text", "status"), [("One two", "current"), ("Changed", "earlier")]
+)
+async def test_comment_listing_projects_returned_anchor(text, status):
+    """A returned thread reports whether its current block still matches."""
+    import json
+
+    page_id, revision_id, comment_id = uuid4(), uuid4(), uuid4()
+    page = namespace(id=page_id, published_revision_id=revision_id)
+    revision = namespace(
+        id=revision_id,
+        page_id=page_id,
+        blocks=json.dumps(
+            [
+                {
+                    "id": "intro",
+                    "type": "paragraph",
+                    "content": [{"type": "text", "text": text, "styles": {}}],
+                }
+            ]
+        ),
+    )
+    row = comment(id=comment_id, page_id=page_id, revision_id=revision_id)
+    session = namespace(
+        scalar=AsyncMock(return_value=1),
+        execute=AsyncMock(
+            side_effect=[
+                Mock(first=Mock(return_value=(page, revision))),
+                Mock(tuples=Mock(return_value=[(comment_id, 1)])),
+                Mock(all=Mock(return_value=[(row, revision_id)])),
+            ]
+        ),
+        scalars=AsyncMock(return_value=[revision]),
+    )
+    result = await docs_comments.comments(
+        session, namespace(is_admin=False), page_id, None, 10, 0
+    )
+    assert result["total"] == 1
+    assert [(item["id"], item["anchor_status"]) for item in result["items"]] == [
+        (comment_id, status)
+    ]
+    session.scalars.assert_awaited_once()

@@ -479,3 +479,121 @@ async def test_accept_new_page_creates_a_private_draft_and_records_decision(
     assert result["decided_at"] is not None
     assert session.add.call_count == 2
     session.commit.assert_awaited_once()
+
+
+async def test_published_media_lookup_joins_the_current_published_revision(monkeypatch):
+    """The media lookup selects only each page's current published revision."""
+    from sqlalchemy.sql.selectable import Join, Select
+
+    from ge_api.db.tables.docs import DocPage, DocRevision
+    from ge_api.services import docs_pages
+
+    compile_select = Select.compile
+    statements = []
+
+    def capture_compile(statement, *args, **kwargs):
+        """Capture the completed select as it is compiled into a cursor."""
+        statements.append(statement)
+        return compile_select(statement, *args, **kwargs)
+
+    monkeypatch.setattr(Select, "compile", capture_compile)
+    session = namespace(
+        execute=AsyncMock(
+            side_effect=[
+                None,
+                Mock(scalars=Mock(return_value=Mock(all=Mock(return_value=[])))),
+                None,
+            ]
+        )
+    )
+    assert await docs_pages.published_media_digests(session, {"a" * 64}) == set()
+    join = statements[0].get_final_froms()[0]
+    assert isinstance(join, Join)
+    assert join.onclause.compare(DocPage.published_revision_id == DocRevision.id)
+
+
+@pytest.mark.parametrize("stale", [False, True])
+async def test_submit_existing_page_proposal_checks_base_and_saves_snapshot(
+    monkeypatch, stale
+):
+    """A reader can suggest against the live base, but not a stale revision."""
+    import json
+    from datetime import UTC, datetime
+
+    from ge_api.services.docs_content import ProposalIn
+
+    page_id, live_id, old_id = uuid4(), uuid4(), uuid4()
+    blocks = [
+        {
+            "id": "intro",
+            "type": "paragraph",
+            "content": [{"type": "text", "text": "Old", "styles": {}}],
+        }
+    ]
+    replacement = [
+        {
+            "id": "new",
+            "type": "paragraph",
+            "content": [{"type": "text", "text": "New", "styles": {}}],
+        }
+    ]
+    page = namespace(id=page_id, published_revision_id=live_id)
+    revision = namespace(
+        id=live_id,
+        page_id=page_id,
+        slug="guide",
+        title="Guide",
+        parent_id=None,
+        position=0,
+        blocks=json.dumps(blocks),
+        targets="[]",
+        source_refs="[]",
+    )
+    body = ProposalIn(
+        kind="replace",
+        page_id=page_id,
+        base_revision_id=old_id if stale else live_id,
+        target_block_id="intro",
+        blocks=replacement,
+    )
+    model = docs_proposals.DocProposal
+
+    class ProposalTable:
+        """Keep query columns while replacing only ORM row construction."""
+
+        def __getattr__(self, name):
+            """Expose the actual model's SQL expressions."""
+            return getattr(model, name)
+
+        def __call__(self, **values):
+            """Provide generated fields on a lightweight persisted record."""
+            return proposal(
+                id=uuid4(), created_at=datetime(2026, 12, 3, tzinfo=UTC), **values
+            )
+
+    monkeypatch.setattr(docs_proposals, "DocProposal", ProposalTable())
+    session = namespace(
+        execute=AsyncMock(
+            side_effect=[None, Mock(first=Mock(return_value=(page, revision)))]
+        ),
+        scalar=AsyncMock(return_value=0),
+        get=AsyncMock(return_value=revision),
+        add=Mock(),
+        commit=AsyncMock(),
+    )
+    principal = namespace(is_admin=False, user_id="reader", display_name="Reader")
+    if stale:
+        with pytest.raises(HTTPException) as caught:
+            await docs_proposals.add_proposal(session, principal, body, "published")
+        assert caught.value.status_code == 409
+        session.get.assert_not_awaited()
+        session.add.assert_not_called()
+        session.commit.assert_not_awaited()
+    else:
+        result = await docs_proposals.add_proposal(
+            session, principal, body, "published"
+        )
+        assert result["page_id"] == page_id and result["base_revision_id"] == live_id
+        assert result["target_block_id"] == "intro" and result["blocks"] == replacement
+        assert session.add.call_args.args[0].public is True
+        session.commit.assert_awaited_once()
