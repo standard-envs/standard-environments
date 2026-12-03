@@ -293,6 +293,7 @@ async def test_prompt_content_workspace_prompt_and_collection_fallback(
             yield part
 
     assert await _prompt_content(_gen(b"ab", b"cd")) == b"abcd"
+    assert len(await _prompt_content(_gen(b"a" * MAX_FILE_BYTES))) == MAX_FILE_BYTES
 
     with pytest.raises(HTTPException) as big_exc:
         await _prompt_content(_gen(b"a" * MAX_FILE_BYTES, b"b"))
@@ -373,6 +374,7 @@ async def test_prompt_bytes_and_prepared_prompt_bytes_route_repo_vs_collection(
         == b"repo-bytes"
     )
     inputs = PromptInputs(PromptDiscovery([]), None, committed_blobs={})
+    repo_handle = cast(Any, object())
     assert (
         await _prepared_prompt_bytes(
             db,
@@ -382,10 +384,15 @@ async def test_prompt_bytes_and_prepared_prompt_bytes_route_repo_vs_collection(
             _session_row(bench_id),
             {"path": "a.md"},
             inputs,
-            cast(Any, object()),
+            repo_handle,
         )
         == b"repo-bytes"
     )
+    assert read_mock.call_args_list[0].kwargs == {}
+    assert read_mock.call_args_list[1].kwargs == {
+        "prepared": repo_handle,
+        "committed_blobs": inputs.committed_blobs,
+    }
 
     monkeypatch.setattr(
         task_qa_proposals, "repository_benchmark", AsyncMock(return_value=None)

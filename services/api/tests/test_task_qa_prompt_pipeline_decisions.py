@@ -84,10 +84,11 @@ def test_parse_prompt_call_parses_all_tools_and_paths() -> None:
     assert r.path == "skills/a.md" and r.paths == {"skills/a.md"}
 
     digest_a = "sha256:" + "a" * 64
+    req_id = uuid4()
     prop = parse_prompt_call(
         "prepare_proposal",
         {
-            "request_id": str(uuid4()),
+            "request_id": str(req_id),
             "rationale": "tighten",
             "changes": [
                 {"path": "a.md", "base_digest": digest_a, "content": "x"},
@@ -96,7 +97,10 @@ def test_parse_prompt_call_parses_all_tools_and_paths() -> None:
             ],
         },
     )
-    assert prop.proposal is not None and prop.paths == {"a.md", "b.md"}
+    assert prop.proposal is not None
+    assert prop.proposal.request_id == req_id
+    assert prop.proposal.rationale == "tighten"
+    assert len(prop.proposal.changes) == 3 and prop.paths == {"a.md", "b.md"}
 
 
 @pytest.mark.parametrize(
@@ -369,12 +373,15 @@ async def test_prepare_prompt_inputs_collection_skips_remote_fetches(
     keep_tree = _stub_prompt_reads(
         monkeypatch, source=None, prepared=None, discovery=disc
     )
+    kept_blobs = AsyncMock()
+    monkeypatch.setattr(task_qa_prompt_reads.repo_blobs, "kept_blobs", kept_blobs)
 
     res = await prepare_prompt_inputs(
         db, cast(ObjectStorage, Mock()), _principal(), None, _session_row(), {}, set()
     )
     assert res.discovery is disc and res.prepared is None and res.committed_blobs == {}
     keep_tree.assert_not_awaited()
+    kept_blobs.assert_not_awaited()
     rollback.assert_awaited_once()
 
 
