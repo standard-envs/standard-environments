@@ -68,3 +68,17 @@
   status: pass
   method: "reread"
   details: "Reread Registries paragraph against ra_common.KEY_LINE_SHAPE, method_section and ra_plan.demoted after widening them to indented lines, empty keys and level-6 refusal."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T21:21:49.099983Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the owners clause against ra_common.diagnosis's issue-owner check and ra_report's owners.index; test_an_issue_owner_missing_from_the_owner_list_is_refused red then green."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T21:21:51.132893Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the hosted-image sentence against build_hosted_image._plugin_paths (running manifests' [skill] shared only); test_the_image_ships_only_the_shared_components_a_plugin_bakes red then green. Only that sentence was re-read."

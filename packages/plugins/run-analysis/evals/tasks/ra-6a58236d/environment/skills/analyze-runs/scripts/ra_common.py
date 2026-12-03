@@ -144,6 +144,9 @@ def diagnosis() -> dict[str, Any]:
     for kind, names in (keys | {"owners": found["owners"]}).items():
         if repeated := sorted({name for name in names if names.count(name) > 1}):
             raise Fatal(f"METHOD.md repeats {kind} {repeated}; ra_check would hold only the last")
+    named = {owner for *_, owners in found["issues"] for owner in owners.split(" or ")}
+    if stray := sorted(named - set(found["owners"])):
+        raise Fatal(f"METHOD.md's issues name owners {stray} that `The owners:` lacks, so no report could file them")
     if len(found["pass_line"]) > 1:
         raise Fatal(f"METHOD.md repeats pass_line {found['pass_line']}; ra_check would hold only the first")
     ratings = {

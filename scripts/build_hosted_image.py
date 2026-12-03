@@ -133,21 +133,21 @@ def _stage_clis(context: Path) -> None:
     (context / "clis" / "baked_clis.toml").write_text(_baked_clis_toml())
 
 
-def _is_external(manifest: PurePosixPath) -> bool:
-    """Whether the manifest at HEAD is an external plugin's: the app only shows its
-    card, so the image needs none of its `src/` (and it may have none)."""
+def _manifest_at_head(manifest: PurePosixPath) -> dict:
+    """The plugin manifest *manifest* as committed at HEAD."""
     text = subprocess.run(
         ["git", "-C", str(REPO_ROOT), "show", f"HEAD:{manifest}"],
         check=True,
         capture_output=True,
         text=True,
     ).stdout
-    return bool(tomllib.loads(text).get("external"))
+    return tomllib.loads(text)
 
 
 def _plugin_paths() -> list[str]:
-    """Each plugin's manifest at HEAD, with `src/` for one the app runs, and the
-    shared components skills bake in; tests, evals and other folders stay out."""
+    """Each plugin's manifest at HEAD, with `src/` for one the app runs (an external
+    plugin is only a card, and may have no `src/`), and the shared components a running
+    plugin's `[skill] shared` names; tests, evals and other folders stay out."""
     listed = subprocess.run(
         ["git", "-C", str(REPO_ROOT), "ls-tree", "-r", "--name-only", "HEAD"]
         + ["packages/plugins"],
@@ -161,13 +161,20 @@ def _plugin_paths() -> list[str]:
         if PurePosixPath(path).name == MANIFEST_NAME
         and len(PurePosixPath(path).parts) == 4
     ]
+    read = {item: _manifest_at_head(item) for item in manifests}
+    running = [item for item in manifests if not read[item].get("external")]
+    baked = sorted(
+        {
+            name
+            for item in running
+            for name in read[item].get("skill", {}).get("shared", [])
+        }
+    )
     shared = PurePosixPath("packages/plugins", SHARED_FOLDER)
-    return [
-        str(path)
-        for item in manifests
-        for path in ((item,) if _is_external(item) else (item, item.parent / "src"))
-    ] + (
-        [str(shared)] if any(shared in PurePosixPath(p).parents for p in listed) else []
+    return (
+        [str(item) for item in manifests if item not in running]
+        + [str(path) for item in running for path in (item, item.parent / "src")]
+        + [str(shared / name) for name in baked]
     )
 
 

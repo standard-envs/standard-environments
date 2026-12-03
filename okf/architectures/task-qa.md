@@ -750,7 +750,7 @@ apply one method. `ge_core.run_plugins` resolves each `shared` name under the pl
 `SkillSpec.folders` lists it after the `include` folders, so every bake (`skill_layout`,
 `copy_skill`, `publish_skill`, `published_skill_files`, the Prompts tab's repository layout in
 `prompt_workspaces._baked_skill`) places it at its own name; two folders of one name are refused.
-The hosted image ships `packages/plugins/shared/` when HEAD holds it (`_plugin_paths`).
+The hosted image ships only the components under `packages/plugins/shared/` that a running plugin's `[skill] shared` names at HEAD (`_plugin_paths`, 2026-12-03); an undeclared component stays out.
 
 Task QA's `issues` and `issue` operations (2026-11-01) read the improvement issues of the chat's
 benchmark through the owner's own rights: `issues` lists them with state and the verdicts the owner
