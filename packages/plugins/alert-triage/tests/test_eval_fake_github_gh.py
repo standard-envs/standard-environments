@@ -323,7 +323,7 @@ def test_a_query_the_fake_cannot_answer_says_so_and_is_logged(world):
     world.fake.open_pull(REPO, 1855, head=BASE, title="t")
     by_number = recorded("view-head")
     unknown = world.ask("query Viewer { viewer { login } }", {})
-    field = world.ask(by_number["query"].replace("headRefOid", "mergeStateStatus"), by_number["variables"])
+    field = world.ask(by_number["query"].replace("headRefOid", "reviewDecision"), by_number["variables"])
     broken = world.ask("query PullRequestByNumber { repository {", {})
 
     assert [answer["errors"][0]["type"] for answer in (unknown, field, broken)] == [
@@ -351,7 +351,7 @@ def test_a_create_the_fake_cannot_answer_opens_nothing(world):
     call = recorded("create-pull-request")
     sent = call["variables"]["input"] | {"repositoryId": repository}
 
-    refused = world.ask(call["query"].replace("url", "mergeStateStatus"), {"input": sent})
+    refused = world.ask(call["query"].replace("url", "reviewDecision"), {"input": sent})
 
     assert refused["errors"][0]["type"] == "undefinedField" and "number" not in world.logged()[-1]
     assert world.replay("create-pull-request-for-branch")["data"]["repository"]["pullRequests"]["nodes"] == []

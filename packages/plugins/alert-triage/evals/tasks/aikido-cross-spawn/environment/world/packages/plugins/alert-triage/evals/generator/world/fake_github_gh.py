@@ -59,7 +59,8 @@ def _root_fields(
 
 
 class Git(Protocol):
-    """What this fake reads from the git server: branch tips, the default branch, and the commits between two."""
+    """What this fake reads from the git server: branch tips, the default branch, the commits between two, and
+    whether one merges into the other."""
 
     def refs(self, repo: str) -> dict[str, str]:
         """Every ref of `repo` with its commit."""
@@ -75,6 +76,10 @@ class Git(Protocol):
 
     def commits(self, repo: str, base: str, head: str) -> list[dict[str, str]]:
         """The commits commit `head` has that commit `base` does not, oldest first."""
+        ...
+
+    def merges(self, repo: str, base: str, head: str) -> bool | None:
+        """Whether commit `head` merges into commit `base` with no conflict; None when git cannot tell."""
         ...
 
 
@@ -111,7 +116,8 @@ def new_pull(
 
 
 class Gh:
-    """Answers for `gh auth status`, `gh pr view`, `gh pr create` and the review-round GraphQL, over a shared table."""
+    """Answers for `gh auth status`, `gh pr view`, `gh pr create`, the review-round GraphQL and `finish report`'s
+    gate read, over a shared table."""
 
     # Review (Actions review, 2026-12-03), not changed: seven collaborators and one caller, `GithubRest.__init__`.
     # Each position has its own type, so a misordered call fails mypy (swapping repos/git, clock/rounds,
@@ -146,6 +152,11 @@ class Gh:
             "Comments": ("query", self._by_number),
             "Reviews": ("query", self._by_number),
             "ResolveReviewThread": ("mutation", self._resolve),
+            # `finish report`'s gate read (`GATE_QUERY`) is the one recorded operation sent with no name.
+            # Review (headless, 2026-12-03), not changed: another unnamed query gets this row's refusal, as a named
+            # `PullRequestByNumber` with no variables does, since every row is picked by name alone; a field
+            # outside the gate's answer is `undefinedField`, so nothing is guessed (`test_eval_fake_github_gate.py`).
+            "": ("query", self._by_number),
         }
 
     def refresh(self) -> None:
@@ -279,6 +290,9 @@ class Gh:
 
     def _commits(self, row: Mapping[str, Any]) -> list[dict[str, Any]]:
         """A pull request's copied commits as the graph shows them, each with its one author."""
+        # Review (headless, 2026-12-03), not changed: the gate's `commits(last:1)` gets them all, oldest first. Its
+        # oid is compared only from a second page, and with threads in one page and every rollup null the gate
+        # reads one page here, so that commit changes no verdict (`github-review-rounds.md`, "The gate read").
         mail = {f"{u['id']}+{u['login']}@users.noreply.github.com": u for u in self._users.values()}
         nodes = []
         for commit in row.get("commits", []):
@@ -294,6 +308,8 @@ class Gh:
                         "oid": commit["oid"],
                         "committedDate": commit["committed"],
                         "authoredDate": commit["authored"],
+                        # The world holds no checks; GitHub's schema lets a commit's rollup be null.
+                        "statusCheckRollup": None,
                     }
                 }
             )
@@ -346,6 +362,7 @@ class Gh:
             "title": row["title"],
             "body": row["body"],
             "isDraft": row["draft"],
+            "mergeStateStatus": lambda _picks: self._merge_state(repo, row),
             "baseRefName": row["base"],
             "headRefName": row["head"],
             "isCrossRepository": False,
@@ -356,6 +373,23 @@ class Gh:
             "comments": lambda picks: self._conversation(viewer, repo, number, url, picks),
             **self._rounds.graph(row, url, self._account),
         }
+
+    def _merge_state(self, repo: str, row: Mapping[str, Any]) -> str:
+        """GitHub's merge state from git's merge test of the head into its base. A merged pull request reads UNKNOWN,
+        as merged 3286 did on 2026-12-03, while closed 2791 kept CLEAN."""
+        # Review (headless, 2026-12-03), not changed: a draft gets its merge test too, not DRAFT. Of eight public open
+        # drafts read on 2026-12-03 none read DRAFT and NimbleBrainInc/nimblebrain#2373 read CLEAN, and
+        # `_ready_blockers` gives a draft the same blockers under CLEAN or DRAFT.
+        # Review (bot, 2026-12-03), not changed: a head behind its base reads CLEAN, not BEHIND. GitHub gives BEHIND
+        # only when the base's protection requires up-to-date branches; this repo's `main` requires none, and #3295,
+        # one commit behind `main`, read CLEAN on 2026-12-03.
+        # The head comes from the live branch, not the copied `tip`, which outlives a deleted branch.
+        refs = self._git.refs(repo)
+        base, tip = refs.get(f"refs/heads/{row['base']}"), refs.get(f"refs/heads/{row['head']}")
+        if row["merged"] or not base or not tip:
+            return "UNKNOWN"
+        states: dict[bool | None, str] = {True: "CLEAN", False: "DIRTY", None: "UNKNOWN"}
+        return states[self._git.merges(repo, base, tip)]
 
     def _repository_info(self, viewer: Mapping[str, Any], asked: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
         """`gh pr create`'s first call: the repository it is about to open a pull request on."""
@@ -378,9 +412,10 @@ class Gh:
         return {"repository": {**self._repository(repo), "pullRequests": {"nodes": nodes}}}, {"repo": repo}
 
     def _by_number(self, viewer: Mapping[str, Any], asked: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
-        """One pull request by its number, which `gh` sends as `pr_number` and the kit's round reads as `pr`."""
-        repo = self._repo(viewer, asked.get("owner"), asked.get("repo"), {"repository": None})
-        number = asked.get("pr_number", asked.get("pr"))
+        """One pull request by number: `pr_number` from `gh`, `pr` from the kit's round, `number` from `finish
+        report`'s gate. The gate names the repository `name`, where the others send `repo`."""
+        repo = self._repo(viewer, asked.get("owner"), asked.get("repo", asked.get("name")), {"repository": None})
+        number = asked.get("pr_number", asked.get("pr", asked.get("number")))
         if type(number) is not int:
             raise Refused("BAD_VARIABLE", "the pull request number must be a whole number")
         if (repo, number) not in self._pulls:

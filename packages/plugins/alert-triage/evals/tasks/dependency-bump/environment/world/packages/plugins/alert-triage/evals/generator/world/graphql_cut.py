@@ -14,10 +14,10 @@ OBJECTS = ("Repository", "PullRequest", "User", "Bot", "Organization", "Mannequi
 #: Fields of an object type, or a list of one, that the fake serves; GraphQL refuses one picked with no selection
 #: by its type, so it is refused here whatever it holds, a null `parent` or an empty `nodes` included.
 OBJECT_FIELDS = frozenset(
-    {"author", "authors", "comments", "commit", "commits", "createPullRequest", "defaultBranchRef"}
+    {"author", "authors", "comments", "commit", "commits", "contexts", "createPullRequest", "defaultBranchRef"}
     | {"headRepositoryOwner", "nodes", "owner", "pageInfo", "parent", "pullRequest", "pullRequests"}
-    | {"reactionGroups", "repository", "resolveReviewThread", "reviewThreads", "reviews", "thread", "user"}
-    | {"users", "viewer"}
+    | {"reactionGroups", "repository", "resolveReviewThread", "reviewThreads", "reviews", "statusCheckRollup"}
+    | {"thread", "user", "users", "viewer"}
 )
 #: One selected field or fragment: ("field", name, selection), ("on", type, selection) or ("spread", name, None).
 Pick = tuple[str, str, Any]
