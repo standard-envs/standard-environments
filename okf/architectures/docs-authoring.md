@@ -192,7 +192,10 @@ checks such as `rk.file_exists` enforce the same four refusals on the agent path
 file lets the rubric's SQL read only that file and write no file, and a query that reads another file or writes one errors with a permission error. The
 Admin guide's Compute usage section lists the page's parts, which months the list holds, each line of the month's books, what a closed month
 shows (Invoice, Difference, Credits difference), the three amounts and the five states a missing amount names
-(`compute-usage-metering.md`). The Plugins guide's Skill refinement section says Refine skills
+(`compute-usage-metering.md`). Since STA-221 it also says the month list, Lines, People, Estimate accuracy and Cloud Run by day
+follow the books with no reload, a month keeps its last figures while new ones are worked out and shows Loading… until its
+first are stored, a month ends at midnight Pacific and a markup starts at midnight UTC, and features and attempts are read on
+selection. The Plugins guide's Skill refinement section says Refine skills
 launches only inside a Task QA chat, so Task QA's switch (Admins only until saved) comes before Skill refinement's
 own (Everyone until saved). The Plugins guide's outside-the-app list names the Open Code Review traces artifact, its 14 days and the credential words `keep_traces.py` matches (2026-11-19), and says a file is left out when a credential still shows once marks are removed, JSON escapes read first, and `test_docs_seed_content.py` holds the name, days and words equal to the workflow's upload and the script's. The Plugins guide's Alert triage paragraph says a ready report is kept only when the pull request is open, not a draft, its merge state is CLEAN, no review thread is unresolved, and no check is pending or failed. The Credentials guide's lead links Who pays instead of saying compute is metered,
 and its model-list section explains that a key awaiting its first check stays pending

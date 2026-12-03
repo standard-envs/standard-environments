@@ -1,0 +1,33 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T09:11:42.117091Z"
+  kind: reread
+  status: pass
+  method: "Reread both notes' page, view and Compute usage sections against compute-usage-hooks.ts, compute-usage-stored.ts, zero-reads.tsx, services/zero/src/queries.ts and schema.ts on this branch; the worker passes were not reread (unchanged)."
+  details: "The Settings page reads its five figures from the stored views over Zero, with REST only when Zero is disabled or unavailable; new Compute usage section in zero-display-sync."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T09:11:42.117091Z"
+  kind: reread
+  status: pass
+  method: "Reread both notes' page, view and Compute usage sections against compute-usage-hooks.ts, compute-usage-stored.ts, zero-reads.tsx, services/zero/src/queries.ts and schema.ts on this branch; the worker passes were not reread (unchanged)."
+  details: "The Settings page reads its five figures from the stored views over Zero, with REST only when Zero is disabled or unavailable; new Compute usage section in zero-display-sync."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T09:11:43.490691Z"
+  kind: reread
+  status: pass
+  method: "Reread the Admin guide Compute usage passage and the test_docs_seed_content checks list against settings-admin.json; the rest of the note was not reread."
+  details: "Records the guide's new refresh, Loading\u2026 and boundary sentences."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T09:11:45.256110Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they cite zero-display-sync.md; searched both for compute usage, owner keys and KEYED_QUERIES with no hit. The added Compute usage section changes no Campaign boards or comparison text they cite; neither note was reread in full."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T09:11:45.256110Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they cite zero-display-sync.md; searched both for compute usage, owner keys and KEYED_QUERIES with no hit. The added Compute usage section changes no Campaign boards or comparison text they cite; neither note was reread in full."
