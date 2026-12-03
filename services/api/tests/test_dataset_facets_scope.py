@@ -248,6 +248,14 @@ async def test_rebuild_benchmark_facets_skips_when_both_stamps_match_and_no_mark
 
     sqls = [str(stmt) for stmt in session.executed]
     assert not any(
+        stmt.startswith(f"DELETE FROM {BenchmarkFacetCount.__tablename__}")
+        for stmt in sqls
+    )
+    assert not any(
+        stmt.startswith(f"DELETE FROM {BenchmarkFacetPair.__tablename__}")
+        for stmt in sqls
+    )
+    assert not any(
         f"INSERT INTO {BenchmarkFacetCount.__tablename__}" in stmt for stmt in sqls
     )
     assert not any(
@@ -260,6 +268,23 @@ async def test_rebuild_benchmark_facets_bails_when_newer_taxonomy_stamped() -> N
     """An older process never overwrites pairs or counts from a newer taxonomy."""
     session = _FakeRebuildSession(
         stamps=("v99", "v99"),
+        marked_pairs=[uuid4()],
+        marked_counts=[uuid4()],
+        newer_registered=True,
+    )
+    await rebuild_benchmark_facets(session)  # type: ignore[arg-type]
+
+    sqls = [str(stmt) for stmt in session.executed]
+    assert not any(BenchmarkFacetCount.__tablename__ in stmt for stmt in sqls)
+    assert not any(BenchmarkFacetPair.__tablename__ in stmt for stmt in sqls)
+    assert not any(f"UPDATE {SiteCounts.__tablename__}" in stmt for stmt in sqls)
+
+
+@pytest.mark.asyncio
+async def test_rebuild_benchmark_facets_bails_when_only_count_stamp_is_newer() -> None:
+    """A newer count stamp stops an older process even if the pair stamp matches."""
+    session = _FakeRebuildSession(
+        stamps=(TAXONOMY_REGISTRY.version, "v99"),
         marked_pairs=[uuid4()],
         marked_counts=[uuid4()],
         newer_registered=True,
