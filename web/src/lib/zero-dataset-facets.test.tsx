@@ -156,3 +156,67 @@ it("shares one set of Library facet views across concurrent consumers and releas
   expect(sync.unsubscribe).toHaveBeenCalledTimes(3);
   expect(sync.destroy).toHaveBeenCalledTimes(3);
 });
+
+it("clears cached facet state on an unknown transition so late joiners and peer updates cannot see a torn snapshot", /** Verify dropping facetsView to unknown clears publications/counts/stale marks until facetsView completes again. */ async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(/** Return a sync token. */ async () => Response.json({ token: "sync-jwt" })));
+  /** Render one consumer's snapshot readout. */
+  function Consumer({ label, enabled }: { label: string; enabled: boolean }) {
+    const snapshot = useZeroDatasetFacets(enabled);
+    return <span data-testid={label}>{snapshot === ZERO_PENDING ? "pending" : JSON.stringify(snapshot)}</span>;
+  }
+  const view = render(
+    <ZeroReadProvider>
+      <Consumer label="first" enabled />
+      <Consumer label="late" enabled={false} />
+    </ZeroReadProvider>,
+  );
+  try {
+    await waitFor(/** Wait for all three backing views to subscribe. */ () => expect(sync.listeners).toHaveLength(3));
+    await act(/** Hydrate all three backing views at v1. */ async () => {
+      sync.listeners[0]([BASE_PUBLICATION], "complete");
+      sync.listeners[1]({ id: true, facetsTaxonomyVersion: "v1", facetCountsTaxonomyVersion: "v1" }, "complete");
+      sync.listeners[2](0, "complete");
+    });
+    await waitFor(/** First consumer receives the v1 snapshot. */ () =>
+      expect(screen.getByTestId("first")).toHaveTextContent('"taskCount":5'),
+    );
+
+    // Transition facetsView back to unknown and mount a late consumer: cached state must be cleared.
+    await act(/** Drop facetsView to unknown while peer views remain complete. */ async () => {
+      sync.listeners[0]([BASE_PUBLICATION], "unknown");
+    });
+    view.rerender(
+      <ZeroReadProvider>
+        <Consumer label="first" enabled />
+        <Consumer label="late" enabled />
+      </ZeroReadProvider>,
+    );
+    expect(screen.getByTestId("late")).toHaveTextContent("pending");
+
+    // A peer view advancing to v2 while facetsView is still unknown must not emit a torn v2/v1 snapshot.
+    await act(/** Advance stateView to v2 before facetsView completes again. */ async () => {
+      sync.listeners[1]({ id: true, facetsTaxonomyVersion: "v2", facetCountsTaxonomyVersion: "v2" }, "complete");
+    });
+    expect(screen.getByTestId("late")).toHaveTextContent("pending");
+    expect(screen.getByTestId("first")).not.toHaveTextContent('"countsTaxonomyVersion":"v2"');
+
+    // Once facetsView completes with v2 counts, both consumers receive the coherent v2 snapshot.
+    await act(/** Re-complete facetsView with refreshed counts. */ async () => {
+      sync.listeners[0](
+        [{ ...BASE_PUBLICATION, facetCounts: [{ ...BASE_PUBLICATION.facetCounts[0], taskCount: 12 }] }],
+        "complete",
+      );
+    });
+    await waitFor(/** Both consumers observe the coherent v2 snapshot with taskCount 12. */ () => {
+      expect(screen.getByTestId("first")).toHaveTextContent('"taskCount":12');
+      expect(screen.getByTestId("first")).toHaveTextContent('"countsTaxonomyVersion":"v2"');
+      expect(screen.getByTestId("late")).toHaveTextContent('"taskCount":12');
+      expect(screen.getByTestId("late")).toHaveTextContent('"countsTaxonomyVersion":"v2"');
+    });
+  } finally {
+    view.unmount();
+  }
+  expect(sync.unsubscribe).toHaveBeenCalledTimes(3);
+  expect(sync.destroy).toHaveBeenCalledTimes(3);
+});
