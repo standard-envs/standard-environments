@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-313-graded-runs-refresh"
+  at: "2026-12-03T02:19:36.988547Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed. Searched both for zeroWillAnswer, useZeroConnection, useZeroWait, zero-connection, connecting and first attempt: no matches. Neither note was re-read in full."
+  details: "STA-313 changed only the fallback-table row for a client that cannot connect in zero-display-sync.md; nothing these notes state."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-313-graded-runs-refresh"
+  at: "2026-12-03T02:19:36.988547Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed. Searched both for zeroWillAnswer, useZeroConnection, useZeroWait, zero-connection, connecting and first attempt: no matches. Neither note was re-read in full."
+  details: "STA-313 changed only the fallback-table row for a client that cannot connect in zero-display-sync.md; nothing these notes state."

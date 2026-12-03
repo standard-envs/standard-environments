@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS, useZeroPendingDeadline, useZeroSlow } from "./zero-connection";
+import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS, useZeroConnection, useZeroPendingDeadline, useZeroSlow, type ZeroConnectionState } from "./zero-connection";
 
 // Review finding (inline `it`, `beforeEach` and `renderHook` callbacks carry no docstring), shown invalid: each is an argument read in place,
 // as in `zero-leaderboard-page.test.tsx`; the named helper below has one (Code rule 1).
@@ -74,4 +74,59 @@ it("turns a pending answer into REST's undefined past the deadline and passes ev
   expect(result.current).toBeUndefined();
   rerender({ answer: "rows" });
   expect(result.current).toBe("rows");
+});
+
+/** A client whose published connection state the test sets, as Zero's `connection.state` publishes it. */
+function fakeClient(initial: ZeroConnectionState = { name: "connecting" }) {
+  const listeners = new Set<(state: ZeroConnectionState) => void>();
+  const state = {
+    current: initial,
+    /** Add *listener* for each published state, returning its removal. */
+    subscribe(listener: (state: ZeroConnectionState) => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+  };
+  return {
+    connection: { state },
+    /** Set *next* as the current state and hand it to every listener. */
+    publish(next: ZeroConnectionState) { act(() => { state.current = next; for (const listener of listeners) listener(next); }); },
+  };
+}
+
+it("keeps REST through a retry once an attempt has failed (STA-313: each 5 s retry blanked the page)", () => {
+  const client = fakeClient();
+  const { result } = renderHook(() => useZeroConnection(client));
+  expect(result.current.answering).toBe(true);
+  client.publish({ name: "connecting", reason: "AbruptClose" });
+  expect(result.current.answering).toBe(false);
+  // Zero 1.12 publishes each retry as `connecting` with the failed attempt's reason cleared.
+  client.publish({ name: "connecting" });
+  expect(result.current.answering).toBe(false);
+});
+
+it("answers again once a client that failed connects", () => {
+  const client = fakeClient();
+  const { result } = renderHook(() => useZeroConnection(client));
+  client.publish({ name: "connecting", reason: "ConnectTimeout" });
+  client.publish({ name: "connecting" });
+  client.publish({ name: "connected" });
+  expect(result.current).toMatchObject({ connected: true, answering: true });
+});
+
+it("starts a fresh client unlatched, so the next client's first attempt is awaited", () => {
+  const failed = fakeClient();
+  const { result, rerender } = renderHook(({ client }) => useZeroConnection(client), { initialProps: { client: failed } });
+  failed.publish({ name: "connecting", reason: "AbruptClose" });
+  expect(result.current.answering).toBe(false);
+  rerender({ client: fakeClient() });
+  expect(result.current.answering).toBe(true);
+});
+
+it("keeps REST for a read that mounts during a failed client's retry", () => {
+  const client = fakeClient();
+  renderHook(() => useZeroConnection(client));
+  client.publish({ name: "connecting", reason: "AbruptClose" });
+  client.publish({ name: "connecting" });
+  const answers: boolean[] = [];
+  renderHook(() => { const connection = useZeroConnection(client); answers.push(connection.answering); return connection; });
+  expect(answers.length).toBeGreaterThan(0);
+  expect(answers.every((answering) => !answering)).toBe(true);
 });
