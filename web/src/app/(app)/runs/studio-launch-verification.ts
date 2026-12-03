@@ -104,20 +104,16 @@ function hasVerifiedAliasForPrefix(
   return false;
 }
 
-const UNRESOLVED_ALIAS_MODEL = "unresolved-alias";
-
 /** Keep a prefix whose renamed alias is still missing so the next launch reads it again. */
 function rememberUnresolvedPrefix(
-  target: Map<string, SupersededStudioRefresh>,
+  target: Set<string>,
   prefix: string,
   lists: readonly (readonly ModelEndpoint[] | undefined)[],
 ) {
   for (const list of lists) {
     for (const endpoint of list ?? []) {
       if (endpointPrefix(endpoint.id) !== prefix) continue;
-      const key = `${endpoint.id}:${UNRESOLVED_ALIAS_MODEL}`;
-      if (target.has(key)) continue;
-      target.set(key, { endpointId: endpoint.id, modelId: UNRESOLVED_ALIAS_MODEL, previousAliases: new Set() });
+      target.add(endpoint.id);
     }
   }
 }
@@ -175,6 +171,7 @@ export async function verifyLaunchStudioRefreshes(options: {
   readonly saveModelSettings: (aliasGroups: readonly (readonly string[])[]) => Promise<void>;
   readonly pendingStudioRefreshes: ReadonlySet<PendingStudioRefresh>;
   readonly unverifiedStudioModels: Map<string, SupersededStudioRefresh>;
+  readonly unresolvedPrefixEndpoints: Set<string>;
   readonly save: StudioSave;
   readonly stale: () => boolean;
   readonly fetchEndpoint: (endpointId: string) => Promise<ModelEndpoint>;
@@ -193,6 +190,7 @@ export async function verifyLaunchStudioRefreshes(options: {
     saveModelSettings,
     pendingStudioRefreshes,
     unverifiedStudioModels,
+    unresolvedPrefixEndpoints,
     save,
     stale,
     fetchEndpoint,
@@ -208,9 +206,8 @@ export async function verifyLaunchStudioRefreshes(options: {
     launchAliases,
     currentRestEndpoints ? [endpoints, currentRestEndpoints] : [endpoints],
   );
-  for (const [key, entry] of unverifiedStudioModels) {
-    if (entry.modelId !== UNRESOLVED_ALIAS_MODEL) continue;
-    if (!unresolvedAliasesByPrefix.has(endpointPrefix(entry.endpointId))) unverifiedStudioModels.delete(key);
+  for (const endpointId of unresolvedPrefixEndpoints) {
+    if (!unresolvedAliasesByPrefix.has(endpointPrefix(endpointId))) unresolvedPrefixEndpoints.delete(endpointId);
   }
   await saveModelSettings(launchAliasGroups);
   const unresolvedEndpointsToVerify = new Set<string>();
@@ -256,6 +253,9 @@ export async function verifyLaunchStudioRefreshes(options: {
         unresolvedEndpointsToVerify.add(entry.endpointId);
       }
     }
+  }
+  for (const endpointId of unresolvedPrefixEndpoints) {
+    if (unresolvedAliasesForEndpoint(endpointId)) unresolvedEndpointsToVerify.add(endpointId);
   }
   const pendingByEndpoint = new Map<string, SupersededStudioRefresh[]>();
   for (const entry of mergedPending.values()) {
@@ -348,7 +348,7 @@ export async function verifyLaunchStudioRefreshes(options: {
     if (!unresolvedAliases) continue;
     for (const alias of unresolvedAliases) {
       if (!hasVerifiedAliasForPrefix(save.endpoints.values(), prefix, alias)) {
-        rememberUnresolvedPrefix(unverifiedStudioModels, prefix, [endpoints, currentRestEndpoints]);
+        rememberUnresolvedPrefix(unresolvedPrefixEndpoints, prefix, [endpoints, currentRestEndpoints]);
         if (revokedUnresolvedPrefixes.has(prefix)) {
           throw new Error("The Studio endpoint was revoked.");
         }

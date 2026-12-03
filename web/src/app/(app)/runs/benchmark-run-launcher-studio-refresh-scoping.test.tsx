@@ -764,6 +764,7 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
       saveModelSettings: async () => undefined,
       pendingStudioRefreshes: new Set(),
       unverifiedStudioModels: unverified,
+      unresolvedPrefixEndpoints: new Set(),
       save,
       stale: () => false,
       fetchEndpoint,
@@ -816,6 +817,7 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
       saveModelSettings: async () => undefined,
       pendingStudioRefreshes: new Set(),
       unverifiedStudioModels: unverified,
+      unresolvedPrefixEndpoints: new Set(),
       save,
       stale: () => false,
       fetchEndpoint,
@@ -825,6 +827,66 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
       },
     });
     expect(verified).toBe(true);
+    h.cleanup();
+  });
+
+  it("keeps a real model named unresolved-alias when its alias is already in the snapshot", /** Prefix retry bookkeeping must not delete a server model that happens to use that id. */ async () => {
+    const h = setupStudioHarness({ detailMode: "immediate", pick: "judge", taskCount: 1 });
+    const page = api.endpointFromWire(api.endpointWireSchema.parse({
+      ...h.oldDisplay, models: [{ ...h.oldModel, model_id: "unresolved-alias", gateway_alias: CURRENT_ALIAS }],
+      endpoint_id: ENDPOINT_ID, created_at: CREATED_AT, last_seen_at: null,
+      revoked_at: null, status: "connected",
+    }));
+    const unverified = new Map<string, { endpointId: string; modelId: string; previousAliases: Set<string> }>();
+    recordUnverifiedStudioModel(unverified, ENDPOINT_ID, page.models[0]!);
+    const save = createStudioSave();
+    await verifyLaunchStudioRefreshes({
+      groups: [[{ harness: "grok-build" }]],
+      judgeBackend: "self-hosted",
+      judgeModel: CURRENT_ALIAS,
+      endpoints: [page],
+      freshRestEndpoints: () => undefined,
+      saveModelSettings: async () => undefined,
+      pendingStudioRefreshes: new Set(),
+      unverifiedStudioModels: unverified,
+      unresolvedPrefixEndpoints: new Set(),
+      save,
+      stale: () => false,
+      fetchEndpoint: async () => page,
+      applyEndpointDetail: /** Keep the fetched server so a direct model check can finish. */ (current, launchSave) => {
+        launchSave?.endpoints.set(current.id, current);
+      },
+    });
+    expect(unverified.has(`${ENDPOINT_ID}:unresolved-alias`)).toBe(true);
+    h.cleanup();
+  });
+
+  it("refuses with the prefix-only read error when no server confirms the alias", /** A failed sibling read stays the refusal when every read lacks the renamed alias. */ async () => {
+    const nemotronB = "sh-1a2b3c4d-nemotron-q8";
+    const h = setupStudioHarness({ detailMode: "immediate", pick: "judge", taskCount: 1 });
+    const page = api.endpointFromWire(api.endpointWireSchema.parse({
+      ...h.oldDisplay, endpoint_id: ENDPOINT_ID, created_at: CREATED_AT,
+      last_seen_at: null, revoked_at: null, status: "connected",
+    }));
+    const unverified = new Map<string, { endpointId: string; modelId: string; previousAliases: Set<string> }>();
+    recordUnverifiedStudioModel(unverified, ENDPOINT_ID, page.models[0]!);
+    const readError = new Error("Could not read the Studio endpoint.");
+    const checked = verifyLaunchStudioRefreshes({
+      groups: [[{ harness: "grok-build" }]],
+      judgeBackend: "self-hosted",
+      judgeModel: nemotronB,
+      endpoints: [page],
+      freshRestEndpoints: () => undefined,
+      saveModelSettings: async () => undefined,
+      pendingStudioRefreshes: new Set(),
+      unverifiedStudioModels: unverified,
+      unresolvedPrefixEndpoints: new Set(),
+      save: createStudioSave(),
+      stale: () => false,
+      fetchEndpoint: async () => { throw readError; },
+      applyEndpointDetail: () => undefined,
+    });
+    await expect(checked).rejects.toThrow("Could not read the Studio endpoint.");
     h.cleanup();
   });
 });
