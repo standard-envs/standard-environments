@@ -302,6 +302,11 @@ behaviour changed adds:
    direct importers even without changed names. A dotted name shared by two files resolves to only one;
    a file 100 or more tests link to, or a partial change that names nothing, adds none.
 
+A computed dynamic import in a test or its support files is an unknown edge: that test
+is selected for any behaviour source change. The map carries this edge through imported
+test helpers and applicable `conftest.py` files instead of dropping it when no source name
+can be resolved.
+
 Since 2026-11-21 the hook also runs the web tests, under `web/src` and `web/scripts`, whose text
 names a changed file outside `web/`. A test names a file by its path (`services/api/openapi.json`)
 or by the path an import uses, which leaves off a script's extension and an index file's name
