@@ -26,6 +26,7 @@ covers:
   - "web/src/lib/router-transitions.ts"
   - "web/src/instrumentation-client.ts"
   - "web/src/components/account-scoped-shell.tsx"
+  - "web/src/lib/viewer-cache.tsx"
 ---
 
 # Documentation rendering
@@ -84,6 +85,7 @@ Initial benchmark-cache setup keeps the shell and documentation mounted while
 routed app content waits. A cross-tab account change removes the private reader,
 editor, recovery state and command palette, leaving role-neutral navigation and Reload.
 It also unmounts Zero and live-event providers so their old-account connections close.
+An in-tab identity change, dev switch or verified sign-in alike, unmounts account-scoped content, replaces the tab's query cache with an empty one and remounts before the new identity renders; a same-identity rerender or token refresh keeps it.
 Narrow screens use a modal reader, make the app header and workspace inert,
 and suspend the command palette. Focus wraps among visible modal controls,
 including disclosure summaries.
