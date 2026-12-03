@@ -189,7 +189,7 @@ async def test_a_blocked_trial_names_its_model_and_key_need(
     [("goose", True), ("nop", False), ("oracle", False)],
 )
 async def test_a_trial_with_no_recorded_model_is_blocked(agent, needs_key) -> None:
-    """With no resolved or requested model analysis cannot name one to launch."""
+    """With no resolved or requested model, analysis cannot name one to launch."""
     source = _source()
     trial = _trial_of(source, agent_name=agent, model_name=None)
 
@@ -259,14 +259,14 @@ async def test_an_unavailable_gateway_blocks_either_funding(own_key) -> None:
     ("alias", "may_spend", "refused"),
     [
         pytest.param(None, False, True, id="owner-keys-refused"),
-        pytest.param(None, True, False, id="owner-keys-authorised"),
+        pytest.param(None, True, False, id="owner-keys-authorized"),
         pytest.param("sh-0123abcd-qwen-7b", False, False, id="self-hosted"),
     ],
 )
 async def test_a_platform_route_spends_owner_keys_only_when_allowed(
     alias, may_spend, refused
 ) -> None:
-    """A route on the owner's keys needs the caller's authorisation, and a
+    """A route on the owner's keys needs the caller's authorization, and a
     self-hosted entry spends no owner key."""
     source = _source(gateway_route=_route(deployment_alias=alias))
 
@@ -334,7 +334,7 @@ async def test_a_byok_route_preselects_its_only_runnable_key(monkeypatch) -> Non
 
 
 async def test_a_byok_route_with_several_keys_preselects_none(monkeypatch) -> None:
-    """Several runnable keys and none of them the kept one leaves the choice open."""
+    """Several runnable keys, none of them the kept one, leave the choice open."""
     keys = [_credential(label="a"), _credential(label="b")]
     _listing(monkeypatch, keys)
     route = _route(provider=CredentialProvider.ANTHROPIC, credential_id=uuid4())
@@ -580,7 +580,7 @@ def _reading(monkeypatch: pytest.MonkeyPatch, *, present: bool = True) -> list[s
     asked: list[str] = []
 
     def read(_tree: Any, name: str) -> None:
-        """Record the name and find no file."""
+        """Record the artifact name and find no file."""
         asked.append(name)
 
     monkeypatch.setattr(trial_analysis, "trial_present", lambda _tree: present)
