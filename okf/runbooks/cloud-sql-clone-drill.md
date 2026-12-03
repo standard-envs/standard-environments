@@ -119,11 +119,16 @@ rows and `LiteLLM_VerificationToken`. It compares the newest of
 `LiteLLM_SpendLogs."startTime"` and the credentials and verification-token tables'
 `updated_at` against the restore point.
 
-**App.** The check confirms `alembic_version` equals `alembic heads` on main and that
-the databases `ge`, `temporal`, `temporal_visibility` and `alert_triage` exist. It counts
+**App.** The check prints `alembic_version` and the database list. The operator compares
+the version with `uv run alembic heads` on main, which matches only when no migration
+merged after the restore point, and checks that the databases `ge`, `temporal`,
+`temporal_visibility` and `alert_triage` exist. The check counts
 the tables in `public` and lists the ten largest by `pg_class.reltuples`, because the
 statistics views read zero on a fresh clone. It finds the newest `max(created_at)` over every
-table that has the column, with a 30 s statement timeout per table.
+table that has the column, with a 30 s statement timeout per table. A table without a
+timestamp, such as `session_revocations` (only `provider` and `session_id`), cannot show
+whether rows written after the point are missing, so the newest-row result covers only the
+tables it read.
 
 ## 5. Delete
 
@@ -152,9 +157,7 @@ uv run --with pynacl==1.6.2 python -I "$CHECK" app $P $A ge-dev-pg-drill-<mmdd> 
 
 ```python
 """Cloud SQL clone drill check: logs in to one -drill-<mmdd> clone and prints counts only.
-
-Usage: drill_check.py gateway|app PROJECT ACCOUNT CLONE RESTORE_POINT_ISO
-"""
+Usage: drill_check.py gateway|app PROJECT ACCOUNT CLONE RESTORE_POINT_ISO"""
 
 import asyncio
 import json
@@ -374,14 +377,16 @@ used to print partial JSON with exit code 0; the program now exits non-zero afte
 | Checks | 8 s | 14 s |
 | RTO (clone call to checks passed) | **32 min 51 s** | **18 min 8 s**, about a minute of it a script fix |
 | Log lag at the 20:54:34Z read (RPO) | 2 min 41 s | 54 s |
-| Newest restored row | 20:42:25.9Z, nothing after the point | 20:42:23.6Z, nothing after the point |
+| Newest restored row | 20:42:25.9Z, none after the point in spend logs, credentials or tokens | 20:42:23.6Z, none after the point in the 96 tables with `created_at` |
 
 - Gateway: 225 `_prisma_migrations` rows. 11 credentials rows, 8 of them saved keys.
   **18 of 18 credential values decrypt** (saved keys 15 of 15), and **1,098 of 1,098
   model parameter values decrypt** across 366 model rows, all under master key
   version 1 (created 2026-09-03, the only version). 12 verification tokens.
-- App: Alembic head `a4c8f1d27b93`, the same as main. Six databases, 325 tables in
-  `public`. 96 tables have `created_at`, and all were read within the timeout.
+- App: Alembic head `a4c8f1d27b93`, the same as main's `alembic heads` when compared
+  by hand. Six databases, 325 tables in `public`. 96 tables have `created_at`, and all
+  were read within the timeout. Tables without a timestamp, `session_revocations` among
+  them, were not checked for rows lost after the point.
 - The gateway clone took twice as long as the app clone, although the gateway database
   is far smaller and its newest backup was about 8 hours before the restore point
   against the app's 14. The drill did not find why. The gateway's db-f1-micro tier and

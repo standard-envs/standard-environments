@@ -140,7 +140,8 @@ Development is zonal with daily backups and seven-day PITR (plus the
 `ge-dev-db-dump` account, which outlive the instance and the project); the reviewed plan
 was applied on 2026-09-05 with no drift in the follow-up plan. The first Cloud SQL restore drill ran on
 2026-12-03. A point-in-time clone restored the instance to a chosen minute in 16 min 24 s. The copy was at
-main's Alembic head and held no row newer than that minute ([clone drill](../runbooks/cloud-sql-clone-drill.md)).
+main's Alembic head, and none of its 96 tables with `created_at` held a row newer than that minute
+([clone drill](../runbooks/cloud-sql-clone-drill.md)).
 Production is a new regional instance with its own recovery
 objectives, identity, state root, and migration rehearsal.
 
