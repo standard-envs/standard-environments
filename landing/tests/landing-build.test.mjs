@@ -932,6 +932,8 @@ test("no built style gives a footer link the button styling", () => {
   // A theme is a root `data-theme` value the built styles name, which the theme script sets after load.
   const themes = [null, ...new Set([...css.matchAll(/\[data-theme="?([\w-]+)"?\]/g)].map(/** Reads one theme's name. */ ([, theme]) => theme))];
   const buttonBox = /var\(--button|\b(background(-color)?|padding|border-radius)\s*:/;
+  // `a { color: inherit }` hands a link its ancestors' color, so a rule giving any of them a button color counts too.
+  const buttonColor = /(^|[;\s])color\s*:[^;]*var\(--button/;
   // Keyframe stops and the pseudo-elements left after `inSomeState` (::selection, ::backdrop) draw no link box and are skipped.
   const noBox = /^(from|to|[\d.]+%)$|::|:(first-line|first-letter)\b/;
   const found = new Set();
@@ -942,16 +944,22 @@ test("no built style gives a footer link the button styling", () => {
     const { document } = parseHTML(readBuilt(site.out, file));
     const inline = styleRules([...document.querySelectorAll("style")].map(/** Reads one inline style block. */ (style) => style.textContent).join("\n"));
     const anchors = [...document.querySelectorAll("footer a")];
+    const lineage = [...new Set(anchors.flatMap(/** Lists a footer link and each element above it. */ (anchor) => {
+      const up = [];
+      for (let element = anchor; element; element = element.parentElement) up.push(element);
+      return up;
+    }))];
     checked += anchors.length;
     for (const theme of themes) {
       if (theme) document.documentElement.setAttribute("data-theme", theme);
       else document.documentElement.removeAttribute("data-theme");
-      for (const { selectors } of [...sheets, ...inline].filter(/** Keeps rules that draw a button's box or colors. */ ({ body }) => buttonBox.test(body))) {
+      for (const { selectors, body } of [...sheets, ...inline].filter(/** Keeps rules that draw a button's box or colors. */ ({ body }) => buttonBox.test(body))) {
+        const reached = buttonColor.test(body) ? lineage : anchors;
         for (const selector of selectors) {
           const rest = inSomeState(selector);
           if (noBox.test(rest)) continue;
           try {
-            if (anchors.some(/** Tells whether the selector reaches this footer link. */ (anchor) => anchor.matches(rest))) found.add(`${file}: ${selector}`);
+            if (reached.some(/** Tells whether the selector reaches this footer link or an element it inherits from. */ (element) => element.matches(rest))) found.add(`${file}: ${selector}`);
           } catch {
             unread.add(selector);
           }
