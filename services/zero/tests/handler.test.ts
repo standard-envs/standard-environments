@@ -323,6 +323,24 @@ test('canonical member pages are keyset, filtered and task-keyed', /** The query
   assert.equal(conjuncts(countAst.where).some(condition => condition.left?.name === 'ordinal'), false);
 });
 
+/** A page past REST's list maximum is not a page of the benchmark task view. */
+test('a canonical member page past the list maximum is refused before the stored list is read', async () => {
+  const datasetId = '00000000-0000-4000-8000-0000000000cc';
+  let reads = 0;
+  const held = /** Count a permission read and answer it, so a missed refusal returns 200. */ async () => {
+    reads += 1;
+    return {keys: KEYS, role: 'contributor'};
+  };
+  const over = await handleRequest(request('canonicalBenchmarks.tasks', {datasetId, limit: 501}), {secret: SECRET, held});
+  assert.equal(over.status, 400);
+  assert.equal(reads, 0);
+  const counted = await handleRequest(request('canonicalBenchmarks.taskCount', {datasetId, limit: 501}), {secret: SECRET, held});
+  assert.equal(counted.status, 400);
+  assert.equal(reads, 0);
+  const page = await handleRequest(request('canonicalBenchmarks.tasks', {datasetId, limit: 500}));
+  assert.equal(page.status, 200);
+});
+
 /** A board's parts are matched to the viewer's stored keys through `analyze_board_keys`, and by nothing else. */
 test('board parts open by the board\'s stored keys and nothing else, never its evidence parts', async () => {
   const response = await handleRequest(request('analyzeBoards.parts', {boardId: taskId}));

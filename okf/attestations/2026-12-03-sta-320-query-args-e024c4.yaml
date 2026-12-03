@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent8/sta-320-query-args"
+  at: "2026-12-03T19:33:44.322013Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the canonical member limit in services/zero/src/queries.ts and the sentence added to okf/architectures/zero-display-sync.md; these notes were not read."
+  details: "STA-320 refuses a canonical member page past the list maximum of 500 set 2026-08-26."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent8/sta-320-query-args"
+  at: "2026-12-03T19:33:44.322013Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the canonical member limit in services/zero/src/queries.ts and the sentence added to okf/architectures/zero-display-sync.md; these notes were not read."
+  details: "STA-320 refuses a canonical member page past the list maximum of 500 set 2026-08-26."

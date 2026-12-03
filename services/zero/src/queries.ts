@@ -141,7 +141,9 @@ export const pipelineRunsArgs = z.strictObject({limit: z.int().positive(), start
 const canonicalTaskArgs = z.object({
   datasetId: lowerUuid,
   after: z.number().int().nonnegative().optional(),
-  limit: z.number().int().min(1).default(50),
+  // 500 is `max_page_size` in settings.py, set 2026-08-26: an unbounded list
+  // is a denial of service, and the benchmark task view offers up to 500.
+  limit: z.number().int().min(1).max(500).default(50),
   q: z.string().trim().min(1).optional(),
   domain: z.string().trim().min(1).optional(),
   category: z.string().trim().min(1).optional(),
