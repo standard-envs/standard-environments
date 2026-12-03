@@ -226,6 +226,9 @@ class UsageSampler:
         # the event loop instead of a thread hop every 5 s.
         with contextlib.suppress(OSError):
             used = -(-shutil.disk_usage(self._disk).used // 1024**3)
+            # Review finding shown invalid: ext4 keeps no high-water mark, and what can
+            # come and go between two 5 s reads is a few GB at pd-balanced write rates,
+            # under the 20 GB headroom; a run that still fills its disk raises the next.
             self._usage.disk_peak_gib = max(self._usage.disk_peak_gib or 0, used)
 
     async def sample(self) -> None:
