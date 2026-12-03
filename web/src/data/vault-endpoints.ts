@@ -16,6 +16,22 @@ export const endpointQueryKey = (userId: string) => ["endpoints", userId] as con
 
 type EndpointReplica = ReturnType<typeof useVaultReplica>["endpoints"];
 
+/** Orders REST endpoint reads against the complete Zero answers each observer committed. */
+let endpointReadOrder = 0;
+/** When each refused list read began; the shared query error carries it to every observer. */
+const refusedListReads = new WeakMap<Error, number>();
+
+/** Read the live endpoint list, stamping a refusal with the order its read began in. */
+async function readEndpointList({ signal }: { signal: AbortSignal }) {
+  const began = ++endpointReadOrder;
+  try {
+    return await api.fetchEndpoints(signal);
+  } catch (error) {
+    if (error instanceof api.ApiRequestError && refusedAccess(error)) refusedListReads.set(error, began);
+    throw error;
+  }
+}
+
 interface EndpointAnswer {
   readonly key: ReturnType<typeof endpointQueryKey>;
   readonly rows: readonly ModelEndpoint[];
@@ -29,12 +45,13 @@ export function useVaultEndpoints(userId: string, replica: EndpointReplica) {
   const endpointRevokedAt = replica && typeof replica === "object" && "zeroReadRevokedAt" in replica
     ? replica.zeroReadRevokedAt : undefined;
   const restEndpoints = replica === undefined || endpointRevokedAt !== undefined;
-  const committedSource = useRef({ key: endpointKey, zeroAnswers: 0 });
-  useLayoutEffect(/** Count committed complete Zero answers, which outrank REST reads begun before them. */ () => {
-    const zeroAnswers = committedSource.current.zeroAnswers + (Array.isArray(replica) ? 1 : 0);
-    committedSource.current = { key: endpointKey, zeroAnswers };
+  const committedSource = useRef({ key: endpointKey, zeroAnswered: 0, zeroLive: false });
+  useLayoutEffect(/** Order committed complete Zero answers, which outrank REST reads begun before them. */ () => {
+    const zeroLive = Array.isArray(replica);
+    const prior = committedSource.current.key === endpointKey ? committedSource.current.zeroAnswered : 0;
+    committedSource.current = { key: endpointKey, zeroAnswered: zeroLive ? ++endpointReadOrder : prior, zeroLive };
   }, [endpointKey, replica]);
-  const [refusals, setRefusals] = useState(0);
+  const [refusal, setRefusal] = useState<Error>();
 
   const [endpointAnswer, setEndpointAnswer] = useState<EndpointAnswer>();
   const sameOwnerAnswer = endpointAnswer?.key === endpointKey ? endpointAnswer : undefined;
@@ -45,23 +62,13 @@ export function useVaultEndpoints(userId: string, replica: EndpointReplica) {
     && (clearedEndpointCache?.key !== endpointKey || clearedEndpointCache.boundary !== endpointBoundary);
   // REST listens to endpoint changes only while Zero cannot answer this owner.
   useLiveSubjects([restEndpoints && liveSubject.endpoints(userId)], endpointKey);
-  const endpoints = useQuery({
-    queryKey: endpointKey,
-    queryFn: /** An authorization refusal discards the held answer alongside the shared REST cache. */ async ({ signal }) => {
-      const { zeroAnswers } = committedSource.current;
-      try {
-        return await api.fetchEndpoints(signal);
-      } catch (error) {
-        if (!signal.aborted && committedSource.current.key === endpointKey && committedSource.current.zeroAnswers === zeroAnswers
-          && error instanceof api.ApiRequestError && refusedAccess(error)) {
-          setEndpointAnswer(/** A refused owner answer cannot return during a retry. */ (current) => current?.key === endpointKey ? undefined : current);
-          setRefusals(/** End this owner's history reads, also while Zero is pending. */ (count) => count + 1);
-        }
-        throw error;
-      }
-    },
-    enabled: restEndpoints && !endpointResetting,
-  });
+  const endpoints = useQuery({ queryKey: endpointKey, queryFn: readEndpointList, enabled: restEndpoints && !endpointResetting });
+  useLayoutEffect(/** Every observer withdraws on a refused read its own Zero answers have not outrun. */ () => {
+    const began = endpoints.error ? refusedListReads.get(endpoints.error) : undefined;
+    if (began === undefined || began < committedSource.current.zeroAnswered) return;
+    setEndpointAnswer(/** A refused owner answer cannot return during a retry. */ (current) => current?.key === endpointKey ? undefined : current);
+    setRefusal(endpoints.error!);
+  }, [endpointKey, endpoints.error]);
   const endpointRefusal = restEndpoints && !endpointResetting && endpoints.error instanceof api.ApiRequestError && refusedAccess(endpoints.error)
     ? endpoints.error : undefined;
   if (endpointAnswer && (!sameOwnerAnswer || (endpointRevokedAt !== undefined && endpointResetting)
@@ -86,7 +93,7 @@ export function useVaultEndpoints(userId: string, replica: EndpointReplica) {
   const historyScope = useMemo(
     /** A new viewer or authority gets an independent group of optional history requests. */ () => ({ requests: new Set<AbortController>() }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- These authorization boundaries replace the request group.
-    [userId, endpointRevokedAt, endpointRefusal, refusals],
+    [userId, endpointRevokedAt, endpointRefusal, refusal],
   );
   useEffect(/** Cancel only in-flight history requests; StrictMode cleanup leaves later clicks usable. */ () => () => {
     for (const controller of historyScope.requests) controller.abort();
@@ -97,14 +104,24 @@ export function useVaultEndpoints(userId: string, replica: EndpointReplica) {
   const listRevoked = useCallback(async () => {
     const controller = new AbortController();
     historyScope.requests.add(controller);
+    const began = ++endpointReadOrder;
     try {
       const rows = await api.fetchEndpoints(controller.signal, true);
       controller.signal.throwIfAborted();
       return rows.filter(/** REST authenticates the owner; history contains only revoked rows. */ (row) => !!row.revokedAt);
+    } catch (error) {
+      // History is the list route: while Zero has not answered, its 403 has the list read decide for every observer.
+      // Review: a 401 withdraws nothing on purpose. `refusedAccess` is 403 only; a 401 keeps rows until the next read.
+      const { zeroAnswered, zeroLive } = committedSource.current;
+      if (!controller.signal.aborted && refusedAccess(error) && !zeroLive && began > zeroAnswered) {
+        void queryClient.fetchQuery({ queryKey: endpointKey, queryFn: readEndpointList, staleTime: 0 })
+          .catch(/** The shared query error reports the list read's own answer. */ () => undefined);
+      }
+      throw error;
     } finally {
       historyScope.requests.delete(controller);
     }
-  }, [historyScope]);
+  }, [historyScope, endpointKey, queryClient]);
 
   const heldEndpointData = !endpointRefusal && (endpointRevokedAt === undefined || !endpointResetting)
     ? sameOwnerAnswer?.rows : undefined;

@@ -153,8 +153,11 @@ form mounted. The last authorized answer for the owner stays visible while
 REST reads run, while Zero reconnects, and after transient REST failures.
 An owner change, Zero authorization withdrawal or REST access refusal clears
 prior rows and aborts in-flight history reads, including a refusal that lands
-while Zero is pending; a refused list read that began before a newer complete
-Zero answer leaves that answer in place. After withdrawal, a successful
+while Zero is pending. The refusal travels on the shared query error, so every
+Vault observer on a page withdraws. A 403 on the revoked-history read while Zero
+has not answered runs the list read, whose answer decides. A refused read that
+began before a newer complete Zero answer leaves that answer in place. After
+withdrawal, a successful
 owner REST read authorizes the new answer, which can stay visible through
 subsequent transient failures. A stored Studio
 request that no longer matches the schema is omitted from the display's prefill.

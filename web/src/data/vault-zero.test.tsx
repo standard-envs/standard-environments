@@ -686,7 +686,7 @@ it("keeps newer Zero endpoints when an older live REST request is refused", /** 
   }
 });
 
-it.each([false, true])("applies a late REST refusal during Zero pending unless Zero answered after the request began; answered=%s", /** Only a newer complete Zero answer outranks the refused request. */ async (answered) => {
+it.each([false, true])("applies a late REST refusal to every observer unless Zero answered after the request began; answered=%s", /** Only a newer complete Zero answer outranks the refused request. */ async (answered) => {
   installFakeEventSource();
   zero.credentials.mockReturnValue([]);
   zero.options.mockReturnValue(undefined);
@@ -696,11 +696,11 @@ it.each([false, true])("applies a late REST refusal during Zero pending unless Z
   };
   const request = Promise.withResolvers<readonly ModelEndpoint[]>();
   let requestSignal: AbortSignal | undefined;
-  let historySignal: AbortSignal | undefined;
+  const historySignals: AbortSignal[] = [];
   const read = vi.spyOn(api, "fetchEndpoints").mockResolvedValueOnce([saved])
-    .mockImplementation(/** Keep the second owner check and an explicit history read in flight. */ (signal, includeRevoked) => {
+    .mockImplementation(/** Keep the second owner check and the explicit history reads in flight. */ (signal, includeRevoked) => {
       if (includeRevoked) {
-        historySignal = signal;
+        historySignals.push(signal!);
         return new Promise(/** The history transport never answers. */ () => {});
       }
       requestSignal = signal;
@@ -710,32 +710,82 @@ it.each([false, true])("applies a late REST refusal during Zero pending unless Z
   client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retry: false, gcTime: Infinity } });
   const key = queryKeys.endpoints("dev-contributor");
   const { Wrapper } = liveWrapper(client);
-  const vault = renderHook(/** Hold the first authorized REST answer through a later owner check. */ () => useVault("dev-contributor"), { wrapper: Wrapper });
+  // The benchmark launcher holds two Vault observers of one shared endpoint query.
+  const vault = renderHook(/** Hold the first authorized REST answer through a later owner check. */ () => [useVault("dev-contributor"), useVault("dev-contributor")], { wrapper: Wrapper });
+  /** Each observer's visible endpoint rows. */
+  const rows = () => vault.result.current.map(/** Read one observer. */ (observer) => observer.resources.endpoints);
   try {
-    await waitFor(/** Wait for the initial authorized REST rows. */ () => expect(vault.result.current.resources.endpoints).toEqual([saved]));
-    act(/** Open revoked history under the same authority. */ () => { void vault.result.current.actions["endpoints.listRevoked"]?.(); });
+    await waitFor(/** Wait for the initial authorized REST rows. */ () => expect(rows()).toEqual([[saved], [saved]]));
+    act(/** Open revoked history under the same authority. */ () => { vault.result.current.forEach(/** Start one history read per observer. */ (observer) => void observer.actions["endpoints.listRevoked"]?.()); });
     act(/** Start the next owner check before Zero becomes pending. */ () => { void client.refetchQueries({queryKey: key, exact: true}); });
     await waitFor(/** Observe the second request's live cancellation signal. */ () => expect(requestSignal).toBeDefined());
     if (answered) {
       zero.endpoints.mockReturnValue([ownerEndpoint]);
       vault.rerender();
     }
-    const held = vault.result.current.resources.endpoints;
-    expect(held).toMatchObject([{ label: answered ? "workstation" : "REST-owned relay" }]);
+    const held = rows();
+    expect(held[1]).toMatchObject([{ label: answered ? "workstation" : "REST-owned relay" }]);
     zero.endpoints.mockReturnValue(ZERO_PENDING);
     vault.rerender();
     expect(requestSignal?.aborted).toBe(false);
-    expect(vault.result.current.resources.endpoints).toEqual(held);
-    expect(historySignal?.aborted).toBe(false);
+    expect(rows()).toEqual(held);
+    expect(historySignals.map(/** Read cancellation. */ (signal) => signal.aborted)).toEqual([false, false]);
     const forbidden = new api.ApiRequestError("Endpoint access forbidden", 403);
     await act(/** Refuse the same authority without a newer Zero answer. */ async () => request.reject(forbidden));
     await waitFor(/** Confirm the refused request cleared its shared cache. */ () => expect(client.getQueryState(key)?.error).toBe(forbidden));
 
     expect(requestSignal?.aborted).toBe(false);
     expect(client.getQueryData(key)).toBeUndefined();
-    expect(vault.result.current.resources.endpoints).toEqual(answered ? held : undefined);
-    expect(historySignal?.aborted).toBe(!answered);
-    expect(read).toHaveBeenCalledTimes(3);
+    expect(rows()).toEqual(answered ? held : [undefined, undefined]);
+    expect(historySignals.map(/** Read cancellation. */ (signal) => signal.aborted)).toEqual([!answered, !answered]);
+    expect(read).toHaveBeenCalledTimes(4);
+  } finally {
+    vault.unmount();
+    client.clear();
+  }
+});
+
+it.each(["rest", "pending", "answered", "live"] as const)("withdraws held rows on a refused history read only while Zero has not answered; replica=%s", /** The history read is the list route, so its 403 has the list read decide. */ async (replica) => {
+  installFakeEventSource();
+  zero.credentials.mockReturnValue([]);
+  zero.options.mockReturnValue(undefined);
+  if (replica === "live") zero.endpoints.mockReturnValue([ownerEndpoint]);
+  const saved: ModelEndpoint = {
+    id: ownerEndpoint.endpointId, label: "REST-owned relay", access: "relay", hasUpstreamKey: false,
+    anthropicDialect: false, status: "connected", createdAt: "2026-12-02T00:00:00Z", models: [],
+  };
+  const forbidden = new api.ApiRequestError("Endpoint access forbidden", 403);
+  const history = Promise.withResolvers<readonly ModelEndpoint[]>();
+  let granted = true;
+  const read = vi.spyOn(api, "fetchEndpoints").mockImplementation(/** The server grants list reads until access is withdrawn. */ (_signal, includeRevoked) => {
+    if (includeRevoked) return history.promise;
+    return granted ? Promise.resolve([saved]) : Promise.reject(forbidden);
+  });
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retry: false, gcTime: Infinity } });
+  const { Wrapper } = liveWrapper(client);
+  const vault = renderHook(/** One viewer's Vault. */ () => useVault("dev-contributor"), { wrapper: Wrapper });
+  try {
+    await waitFor(/** Wait for the initial authorized rows. */ () => expect(vault.result.current.resources.endpoints).toHaveLength(1));
+    if (replica === "pending") {
+      zero.endpoints.mockReturnValue(ZERO_PENDING);
+      vault.rerender();
+    }
+    let failure: Promise<unknown> | undefined;
+    act(/** Open revoked history. */ () => { failure = vault.result.current.actions["endpoints.listRevoked"]!().catch(/** Keep the refusal. */ (error: unknown) => error); });
+    if (replica === "answered") {
+      zero.endpoints.mockReturnValue([ownerEndpoint]);
+      vault.rerender();
+      zero.endpoints.mockReturnValue(ZERO_PENDING);
+      vault.rerender();
+    }
+    const held = vault.result.current.resources.endpoints;
+    granted = false;
+    await act(/** Refuse the history read. */ async () => { history.reject(forbidden); expect(await failure).toBe(forbidden); });
+
+    const withdrawn = replica === "rest" || replica === "pending";
+    await waitFor(/** Let the list read answer. */ () => expect(vault.result.current.resources.endpoints).toEqual(withdrawn ? undefined : held));
+    expect(read.mock.calls.filter(/** List reads only. */ ([, includeRevoked]) => !includeRevoked)).toHaveLength({ rest: 2, pending: 2, answered: 1, live: 0 }[replica]);
   } finally {
     vault.unmount();
     client.clear();
