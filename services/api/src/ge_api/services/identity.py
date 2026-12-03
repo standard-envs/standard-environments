@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
@@ -15,6 +16,8 @@ from ge_api.db.tables.identity import (
     Contributor,
     Identity,
     IdentityDeletion,
+    Organization,
+    OrganizationMember,
     SessionRevocation,
     User,
     UserCapability,
@@ -27,7 +30,14 @@ from ge_api.services.account_profile import (
 from ge_api.services.identity_lifecycle import identity_lock, lock_user_identities
 from ge_api.services.workos_users import WorkOSUser, WorkOSUsers
 from ge_core.models.user import ContributorStatus
-from ge_core.ports.identity import Capability, Principal, Role
+from ge_core.ports.identity import (
+    PERSONAL_ORGANIZATION_NAME,
+    Capability,
+    OrganizationKind,
+    OrganizationRole,
+    Principal,
+    Role,
+)
 
 
 def tombstoned(user_id: sa.ColumnExpressionArgument[str]) -> sa.Exists:
@@ -70,6 +80,49 @@ def _session_revoked(provider: str, session_id: str) -> sa.Exists:
     )
 
 
+async def ensure_personal_organization(session: AsyncSession, user_id: str) -> None:
+    """Idempotently ensure *user_id* has their personal organization and owner row."""
+    await session.execute(
+        pg_insert(Organization)
+        .values(
+            organization_id=uuid4(),
+            name=PERSONAL_ORGANIZATION_NAME,
+            kind=OrganizationKind.PERSONAL,
+            created_by=user_id,
+        )
+        .on_conflict_do_nothing(
+            index_elements=[Organization.created_by],
+            index_where=sa.text("kind = 'personal'"),
+        )
+    )
+    await session.execute(
+        pg_insert(OrganizationMember)
+        .from_select(
+            ["organization_id", "user_id", "role"],
+            sa.select(
+                Organization.organization_id,
+                sa.literal(user_id, sa.Text()),
+                sa.cast(
+                    sa.literal(
+                        OrganizationRole.OWNER.value,
+                        OrganizationMember.role.type,
+                    ),
+                    OrganizationMember.role.type,
+                ),
+            ).where(
+                Organization.kind == OrganizationKind.PERSONAL,
+                Organization.created_by == user_id,
+            ),
+        )
+        .on_conflict_do_nothing(
+            index_elements=[
+                OrganizationMember.organization_id,
+                OrganizationMember.user_id,
+            ]
+        )
+    )
+
+
 async def _create_identity(
     session: AsyncSession,
     provider: str,
@@ -107,6 +160,7 @@ async def _create_identity(
         ]
     )
     await session.flush()
+    await ensure_personal_organization(session, user.user_id)
     await ensure_account_profile(session, user.user_id)
     return user
 
