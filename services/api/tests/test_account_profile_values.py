@@ -98,13 +98,14 @@ async def test_write_account_profile_upserts_only_named_columns() -> None:
     sql = " ".join(str(compiled).split())
     assert "INSERT INTO account_profile_rows" in sql
     assert "ON CONFLICT (user_id) DO UPDATE SET" in sql
-    update_clause = sql.split("DO UPDATE SET", 1)[1]
-    assert "first_name = excluded.first_name" in update_clause
-    assert "last_name = excluded.last_name" in update_clause
-    assert "linkedin_url = excluded.linkedin_url" in update_clause
-    assert "record_gateway_calls = excluded.record_gateway_calls" in update_clause
-    assert "profile_complete = excluded.profile_complete" in update_clause
-    assert "website_url =" not in update_clause
+    update_clause = sql.split("DO UPDATE SET ", 1)[1]
+    assert {part.strip() for part in update_clause.split(",")} == {
+        "first_name = excluded.first_name",
+        "last_name = excluded.last_name",
+        "linkedin_url = excluded.linkedin_url",
+        "profile_complete = excluded.profile_complete",
+        "record_gateway_calls = excluded.record_gateway_calls",
+    }
     assert compiled.params["user_id"] == "u-1"
     assert compiled.params["first_name"] == "Ada"
     assert compiled.params["last_name"] == "Lovelace"
