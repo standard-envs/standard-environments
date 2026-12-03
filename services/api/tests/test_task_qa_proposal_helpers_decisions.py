@@ -32,7 +32,6 @@ from ge_api.services.task_qa_proposals import (
     _require_prompt_paths,
     _validate_prompt_source,
     _workspace_prompt,
-    apply_refusal,
     experiment_origin,
     prepare_prompt_discovery,
     prompt_bytes,
@@ -73,18 +72,12 @@ def _source(
     )
 
 
-def test_require_prompt_paths_apply_refusal_and_with_prompt_paths() -> None:
-    """Path subset check, refusal message precedence, and baseline stripping."""
+def test_require_prompt_paths_and_with_prompt_paths() -> None:
+    """Path subset check rejects unknown paths; baseline selection is stripped."""
     _require_prompt_paths(["a.md"], {"a.md", "b.md"})
     with pytest.raises(HTTPException) as exc:
         _require_prompt_paths(["a.md", "bad.py"], {"a.md"})
     assert exc.value.status_code == 422
-
-    ctx = {"unavailable_prompts": [{"path": "x.py", "reason": "binary"}]}
-    assert apply_refusal("x.py", ctx) == "x.py cannot be edited in Task QA: binary"
-    assert (
-        apply_refusal("y.md", ctx) == "y.md is not ticked in Prompts; tick it to apply"
-    )
 
     merged = with_prompt_paths(
         {"task_ids": ["t1"], "prompt_selection": {"old": True}},
@@ -96,61 +89,104 @@ def test_require_prompt_paths_apply_refusal_and_with_prompt_paths() -> None:
 async def test_prompt_context_files_and_prepare_prompt_discovery(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Collection with no editable paths skips discovery; repo/editable runs it."""
-    discover_mock = AsyncMock(return_value=PromptDiscovery([{"path": "a.md"}]))
+    """Empty collections skip discovery; prepare commits before remote fetch."""
+    discovered = PromptDiscovery([{"path": "discovered.md"}])
+    discover_mock = AsyncMock(return_value=discovered)
     monkeypatch.setattr(task_qa_proposals, "discover_prompt_files", discover_mock)
     db = cast(AsyncSession, Mock(get=AsyncMock(return_value=None)))
+    storage = cast(ObjectStorage, Mock())
+    principal = _principal()
+    row = _session_row()
 
-    empty = await prompt_context_files(
-        db, cast(ObjectStorage, Mock()), _principal(), None, _session_row(), {}
-    )
+    empty = await prompt_context_files(db, storage, principal, None, row, {})
     assert empty.files == []
     discover_mock.assert_not_awaited()
 
-    found = await prompt_context_files(
-        db,
-        cast(ObjectStorage, Mock()),
-        _principal(),
-        None,
-        _session_row(),
-        {"editable_paths": ["a.md"]},
+    editable_ctx = {"editable_paths": ["a.md"]}
+    found = await prompt_context_files(db, storage, principal, None, row, editable_ctx)
+    assert found is discovered
+    discover_mock.assert_awaited_once_with(
+        db, storage, principal, None, row, editable_ctx, prepared=None
     )
-    assert found.files == [{"path": "a.md"}]
+
+    events: list[str] = []
+    prepared_source = object()
+    fetched_sources = object()
+    github = cast(GithubApp, Mock())
+    repo_row = _session_row(uuid4())
 
     class _Nested:
-        """No-op async context manager representing db.begin_nested."""
+        """Async context manager recording savepoint entry/exit order."""
 
         async def __aenter__(self) -> None:
-            """Enter savepoint."""
+            """Record savepoint entry."""
+            events.append("nested_enter")
 
         async def __aexit__(self, *_a: Any) -> None:
-            """Exit savepoint."""
+            """Record savepoint exit."""
+            events.append("nested_exit")
 
-    commit_mock = AsyncMock()
+    async def fake_commit() -> None:
+        events.append("commit")
+
+    async def fake_prepare(
+        in_db: AsyncSession, in_principal: Principal, in_row: TaskQaSession
+    ) -> object:
+        assert (in_db, in_principal, in_row) == (tx_db, principal, repo_row)
+        events.append("prepare")
+        return prepared_source
+
+    async def fake_fetch(source: object, in_github: GithubApp | None) -> object:
+        assert (source, in_github) == (prepared_source, github)
+        events.append("fetch")
+        return fetched_sources
+
+    async def fake_discover(
+        in_db: AsyncSession,
+        in_storage: ObjectStorage,
+        in_principal: Principal,
+        in_github: GithubApp | None,
+        in_row: TaskQaSession,
+        in_ctx: dict[str, Any],
+        *,
+        prepared: object = None,
+    ) -> PromptDiscovery:
+        assert (in_db, in_storage, in_principal, in_github, in_row, in_ctx) == (
+            tx_db,
+            storage,
+            principal,
+            github,
+            repo_row,
+            editable_ctx,
+        )
+        assert prepared is fetched_sources
+        events.append("discover")
+        return discovered
+
     tx_db = cast(
         AsyncSession,
         Mock(
-            get=AsyncMock(return_value=None),
-            commit=commit_mock,
+            get=AsyncMock(return_value=object()),
+            commit=AsyncMock(side_effect=fake_commit),
             begin_nested=Mock(return_value=_Nested()),
         ),
     )
-    monkeypatch.setattr(
-        task_qa_proposals, "prepare_prompt_sources", AsyncMock(return_value=None)
-    )
-    monkeypatch.setattr(
-        task_qa_proposals, "fetch_prompt_sources", AsyncMock(return_value=None)
-    )
+    monkeypatch.setattr(task_qa_proposals, "prepare_prompt_sources", fake_prepare)
+    monkeypatch.setattr(task_qa_proposals, "fetch_prompt_sources", fake_fetch)
+    monkeypatch.setattr(task_qa_proposals, "discover_prompt_files", fake_discover)
     prepared = await prepare_prompt_discovery(
-        tx_db,
-        cast(ObjectStorage, Mock()),
-        _principal(),
-        None,
-        _session_row(),
-        {"editable_paths": ["a.md"]},
+        tx_db, storage, principal, github, repo_row, editable_ctx
     )
-    assert prepared.files == [{"path": "a.md"}]
-    assert commit_mock.await_count == 2
+    assert prepared is discovered
+    assert events == [
+        "prepare",
+        "commit",
+        "fetch",
+        "nested_enter",
+        "discover",
+        "nested_exit",
+        "commit",
+    ]
 
 
 async def test_validate_prompt_source_distinguishes_import_vs_picked_drift(
