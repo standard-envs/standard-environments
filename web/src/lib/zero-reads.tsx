@@ -7,11 +7,10 @@ import { schema, type Schema } from "../../../services/zero/src/schema";
 import type { ZeroRunActiveArgs, ZeroRunListArgs, ZeroRunRow } from "./zero-run-types";
 import { ZERO_PENDING, ZeroNoClientContext, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroNoClientReason, useZeroPendingDeadline, useZeroWait, useRestHold } from "./zero-connection";
 import { markFirstRows, markToken, useReportFallback, type FallbackReason } from "./page-reads";
-import { queries } from "../../../services/zero/src/queries";
+import { queries, type UsageAttemptsArgs } from "../../../services/zero/src/queries";
 import type { BoardPart } from "@/data/analyze-board";
 import type { ZeroOwnPick, ZeroPluginCard, ZeroRolePick, ZeroSharedPick } from "@/data/plugin-cards-zero";
 import type { CampaignTask } from "@/data/campaigns-client";
-import type { AttemptSort } from "@/data/compute-usage-client";
 import type { StoredAttemptDocument, StoredMarkup, StoredMonthIndexEntry, StoredUsageMonth } from "@/data/compute-usage-stored";
 import type { DatasetPipelineDefinition, DatasetPipelineRun, DatasetPipelinePage, PipelinePageRequest } from "@/data/dataset-pipeline-client";
 import type { Role } from "@/contracts";
@@ -592,13 +591,7 @@ export function useZeroComputeUsagePendingViews(month: string | null, enabled: b
   return useZeroRows(usageId("computeUsage.pendingViews", month), openUsagePendingViews, pickUsageAsk, enabled, { emptyIsAnswer: true, read: "computeUsage.pendingViews" });
 }
 /** Arguments for one bounded window of a person's stored compute usage attempts. */
-export type ZeroComputeUsageAttemptsArgs = {
-  readonly month: string;
-  readonly userId: string;
-  readonly feature?: string;
-  readonly sort: AttemptSort;
-  readonly limit: number;
-};
+export type ZeroComputeUsageAttemptsArgs = UsageAttemptsArgs;
 /** One stored compute usage attempt row from `compute_usage_attempt_views`. */
 export type ZeroComputeUsageAttempt = { attemptId: string; document: StoredAttemptDocument; ownerKey: string };
 /** Open one sorted window of a person's stored attempts, keyed by its serialised args. */

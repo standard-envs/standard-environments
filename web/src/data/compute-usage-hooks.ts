@@ -129,10 +129,16 @@ function useBooksQuery<T>(
   source: Source,
   stored: T | undefined,
   resetPrefix?: QueryKey,
+  refetchOnMount?: "always" | boolean,
 ) {
   const answered = source === "zero";
   const fromZero = answered && stored !== undefined;
-  const rest = useQuery({ queryKey, queryFn: ({ signal }) => fetch(signal), enabled: enabled && source === "rest" });
+  const rest = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => fetch(signal),
+    enabled: enabled && source === "rest",
+    ...(refetchOnMount !== undefined ? { refetchOnMount } : {}),
+  });
   const client = useQueryClient();
   const reset = JSON.stringify(resetPrefix ?? queryKey);
   const exact = resetPrefix === undefined;
@@ -301,12 +307,12 @@ export function useUsageAttempts(query: {
     resetPrefix,
     queryKey,
   );
-  const read = useBooksQuery(queryKey, (signal) => fetchUsageAttempts(query, signal), true, source, stored, resetPrefix);
+  const read = useBooksQuery(queryKey, (signal) => fetchUsageAttempts(query, signal), true, source, stored, resetPrefix, "always");
   const scope = JSON.stringify([month, userId, feature]);
   // Primitive stamp avoids re-render loops when a caller/mock returns a fresh array reference.
   const stamp = read.data === undefined
     ? undefined
-    : JSON.stringify([scope, source, page, sort, read.data.total, read.dataUpdatedAt, read.data.attempts.map((a) => [a.attemptId, a.outcome, a.estimate.atMarkupCents, a.billed.atMarkupCents, a.allocated.atMarkupCents])]);
+    : JSON.stringify([scope, source, page, sort, read.data.total, read.dataUpdatedAt, read.data.attempts]);
   const [held, setHeld] = useState<{ stamp: string; scope: string; source: "zero" | "rest"; data: UsageAttempts }>();
   if (source === "refused" && held !== undefined) setHeld(undefined);
   else if ((source === "zero" || source === "rest") && read.data !== undefined && stamp !== undefined && held?.stamp !== stamp) {

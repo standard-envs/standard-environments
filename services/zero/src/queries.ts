@@ -128,6 +128,8 @@ export const usageAttemptsArgs = z.strictObject({
   sort: z.enum(['started', 'estimate', 'billed', 'outcome']),
   limit: z.int().positive(),
 });
+/** Inferred argument type for `computeUsage.attempts`. */
+export type UsageAttemptsArgs = z.input<typeof usageAttemptsArgs>;
 // Review (REST's page-size cap): a client can request more windows even with a cap, and no measured incident calls for one here (Code rule 12).
 /** A bounded definitions window, starting after the previous window's last row. */
 export const pipelineDefinitionsArgs = z.strictObject({limit: z.int().positive(), start: z.strictObject({

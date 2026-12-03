@@ -7,18 +7,18 @@ import { ZERO_PENDING } from "@/lib/zero-connection";
 import * as api from "./compute-usage-client";
 import { useCloudRunDays, useUsageAccuracy, useUsageAttempts, useUsageFeatures, useUsageMonth, useUsageMonths, useUsageUsers } from "./compute-usage-hooks";
 
-const replica = vi.hoisted(() => ({ answer: undefined as unknown, view: [] as unknown[], attempts: [] as unknown[] }));
+const replica = vi.hoisted(() => ({ answer: undefined as unknown, view: [] as unknown[], attempts: [] as unknown[], markups: [] as unknown[] }));
 vi.mock("@/lib/zero-reads", () => ({
   useZeroComputeUsageIndex: () => replica.answer,
-  // One answer for every read, unless a test gives the month view or attempts read its own.
+  // One answer for every read, unless a test gives the month view, markups or attempts read its own.
   useZeroComputeUsageMonth: () => replica.view.length > 0 ? replica.view[0] : replica.answer,
-  useZeroComputeUsageMarkups: () => Array.isArray(replica.answer) ? [] : replica.answer,
+  useZeroComputeUsageMarkups: () => replica.markups.length > 0 ? replica.markups[0] : (Array.isArray(replica.answer) ? [] : replica.answer),
   useZeroComputeUsagePendingMonths: () => Array.isArray(replica.answer) ? [] : replica.answer,
   useZeroComputeUsagePendingViews: () => Array.isArray(replica.answer) ? [] : replica.answer,
   useZeroComputeUsageAttempts: () => replica.attempts.length > 0 ? replica.attempts[0] : (Array.isArray(replica.answer) ? [] : replica.answer),
   isZeroRevoked: (value: unknown) => typeof value === "object" && value !== null && "zeroReadRevokedAt" in value,
 }));
-afterEach(() => { cleanup(); vi.restoreAllMocks(); replica.view = []; replica.attempts = []; });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); replica.view = []; replica.attempts = []; replica.markups = []; });
 
 // Review finding (#3311, test callbacks need docstrings) does not hold: a test's name describes its case, as in most of the repo's tests.
 it("uses REST when Zero is unavailable", async () => {
@@ -340,10 +340,13 @@ it("refetches an out-of-step REST attempts fallback when the live month document
   }];
   replica.answer = [{ id: "months", ready: true, ownerKey: "audience:owner", monthIndex: [{ month: "2026-11", closed: false, latest_usage_date: null }] }];
   replica.view = [makeDoc(10)];
+  replica.markups = [[{ markupId: "m1", multiplier: "1.5", effectiveFrom: "2026-08-01", ownerKey: "audience:owner" }]];
   replica.attempts = [undefined];
   const attempts = vi.spyOn(api, "fetchUsageAttempts")
     .mockResolvedValueOnce({ attempts: [], page: 1, pageSize: 50, total: 1 })
-    .mockResolvedValueOnce({ attempts: [], page: 1, pageSize: 50, total: 2 });
+    .mockResolvedValueOnce({ attempts: [], page: 1, pageSize: 50, total: 2 })
+    .mockResolvedValueOnce({ attempts: [], page: 1, pageSize: 50, total: 3 })
+    .mockResolvedValueOnce({ attempts: [], page: 1, pageSize: 50, total: 4 });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   /** The test's query client around the hook. */
   function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
@@ -359,6 +362,24 @@ it("refetches an out-of-step REST attempts fallback when the live month document
   hook.rerender();
   await waitFor(() => expect(attempts).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(hook.result.current.data?.total).toBe(2));
+
+  // Markup-only change (new active markup) also refetches the out-of-step REST attempts page.
+  replica.markups = [[
+    { markupId: "m1", multiplier: "1.5", effectiveFrom: "2026-08-01", ownerKey: "audience:owner" },
+    { markupId: "m2", multiplier: "2.0", effectiveFrom: "2026-11-01", ownerKey: "audience:owner" },
+  ]];
+  hook.rerender();
+  await waitFor(() => expect(attempts).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(hook.result.current.data?.total).toBe(3));
+
+  // Reopening the REST-backed attempts page within staleTime always refetches on mount.
   hook.unmount();
+  const reopened = renderHook(
+    () => useUsageAttempts({ month: "2026-11", userId: "alice", feature: null, sort: "started", page: 1 }),
+    { wrapper: Wrapper },
+  );
+  await waitFor(() => expect(attempts).toHaveBeenCalledTimes(4));
+  await waitFor(() => expect(reopened.result.current.data?.total).toBe(4));
+  reopened.unmount();
   client.clear();
 });
