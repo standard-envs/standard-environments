@@ -746,7 +746,9 @@ head being undone, then run `gh workflow run deploy.yml -f release=<sha of an ea
 production release>`; a rollback dispatch runs while paused. It reuses that release's
 recorded digests. Every release, a merge's as well as a rollback, is refused when its
 Alembic head differs from the database's: the head that the newest migration run's commit's
-scripts name (`last-release.sh schema-sha`, then `python -m ge_api.db.schema_revision`, which
+scripts name (`last-release.sh schema-sha`, which reads the newest `task=database-migration`
+Deployment in `production` with no legacy fallback and reports the head unknown if none exists,
+then `python -m ge_api.db.schema_revision`, which
 reads those scripts without running them, with beast's own git login), and that run
 must have succeeded, since a failed run may have committed its upgrade first
 ([approved migrations](approved-database-migrations.md)). The check also stops a
@@ -801,8 +803,10 @@ Start from the merge commit (`gh pr view <n> --json mergeCommit,mergedAt`) and l
 workflow's runs (`gh run list --workflow <file> --limit 20 --json
 databaseId,displayTitle,headSha,status,conclusion,url`). Build images and Migrate database
 name the commit in their run titles, and a Deploy run's title names the Migrate run it
-followed (or a rollback's release); a Deploy run's `headSha` can be a newer `main` tip, so
-read the commit it released from its log (`gh run view <id> --log`, the
+followed (or a rollback's release); a Migrate or Deploy run's `headSha` (and Actions' own
+`task=deploy` Deployment on `database-migration-dev`) can be a newer `main` tip, so read
+the migrated commit from Migrate's explicit `task=database-migration` Deployment in `production`
+(or its log) and the released commit from Deploy's log (`gh run view <id> --log`, the
 `"commit":"<sha>"` fields). A badge is not evidence: Migrate is proven by its log's
 repository head and `0 pending` or by its pending job deciding nothing changed, and Deploy
 by the released commit or by its `pending` job deciding `deploy=false` (its `apply` job
@@ -811,7 +815,8 @@ the last successful release and retries a failed one. Report build, migrate, dep
 following a run that is still going.
 
 A network blip no longer fails a release stage by itself. `scripts/retry_network.sh` runs
-a `gh` read or Deployment status POST (in Deploy, Migrate's guard and deployment scan, and
+a `gh` read or Deployment status POST (in Deploy, Migrate's guard, deployment scan and
+deployment status POSTs, and
 Build images' admission step, whose cancel POST already treats a repeat's 409 as
 "conflicted"), a `terraform init`, plan (a root's and its re-plan, and the gateway's) or
 state read, or the `docker buildx build` again, after pauses of 2, 4 and 8 seconds (three
@@ -824,7 +829,8 @@ or a blip that outlasts the last retry, fails the step as it did before. A termi
 skips the helper, to keep buildx's own progress.
 
 The helper never wraps `terraform apply` (a drop mid-apply can leave a partial apply that a
-second run would hide), the three Deployment-create POSTs (a repeat would open a second
+second run would hide), the four Deployment-create POSTs (Deploy's three release tasks and
+Migrate's `database-migration`; a repeat would open a second
 Deployment), the `terraform` job's two status POSTs (that job checks out the deployed
 commit, which can predate the helper), `gcloud`, `uv`, or the other calls in
 `build_hosted_image.py`. A plan takes the state lock too, and a lock a dropped try leaves

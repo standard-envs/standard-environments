@@ -1,0 +1,7 @@
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "codex/agent4"
+  at: "2026-12-03T01:54:25.884762Z"
+  kind: reread
+  status: pass
+  method: "Read the three workflow guards and the upgrade and report step against the migration runbook and token-scope regression."
+  details: "The final guard still precedes the upgrade. Its GitHub token is scoped to the guard step and neither checkout retains it."

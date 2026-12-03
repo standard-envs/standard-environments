@@ -3,6 +3,7 @@ import os
 import shlex
 import shutil
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -47,7 +48,7 @@ def test_migration_runs_on_owner_dispatch_or_after_build_images() -> None:
     # Codex r2: scan deployment records, never one jobs request per no-op run.
     assert (
         'gh api --paginate "repos/${GITHUB_REPOSITORY}/deployments?environment='
-        "database-migration-dev" in check
+        "production&task=database-migration" in check
     )
     assert '"$state" = success' in check
     assert "actions/runs/" not in check
@@ -77,12 +78,18 @@ def test_migration_uses_keyless_migrator_identity_and_exact_tested_sha() -> None
         "actions": "read",
         "contents": "read",
         "deployments": "read",
-        "id-token": "write",
     }
     job = config["jobs"]["migrate"]
+    assert job["permissions"] == {
+        "actions": "read",
+        "contents": "read",
+        "deployments": "write",
+        "id-token": "write",
+    }
     steps = {step.get("name", step.get("uses")): step for step in job["steps"]}
     checkout = steps["actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"]
     assert checkout["with"]["ref"] == "${{ env.MIGRATION_SHA }}"
+    assert checkout["with"]["persist-credentials"] == "false"
     # test_migration_head_guard.py runs the guard itself against a fake GitHub.
     guard = (
         '"$GITHUB_WORKSPACE/.migration-guard/infra/main-vm/require-migration-head.sh"'
@@ -90,17 +97,23 @@ def test_migration_uses_keyless_migrator_identity_and_exact_tested_sha() -> None
     for name in (
         "Require main's migrations and successful CI before setup",
         "Require main's migrations and successful CI before authentication",
+        "Require main's migrations and successful CI before upgrading",
     ):
         assert steps[name]["run"].strip() == guard
+        assert steps[name]["env"]["GH_TOKEN"] == "${{ github.token }}"
     auth = steps["google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093"]
     assert auth["with"] == {
         "workload_identity_provider": "${{ env.GCP_WORKLOAD_IDENTITY_PROVIDER }}",
         "service_account": "${{ env.GCP_MIGRATOR_SERVICE_ACCOUNT }}",
     }
     assert "GE_MIGRATE_DATABASE_URL" in steps["Build the migrator database URL"]["run"]
-    migrate = steps["Upgrade and verify the database"]["run"]
-    assert migrate.index(guard) < migrate.index("scripts/migrate.py")
+    migrate = steps["Upgrade and verify the database"]
+    for scope in (config, job, migrate):
+        assert {"GH_TOKEN", "GITHUB_TOKEN"}.isdisjoint(scope.get("env", {}))
     names = [step.get("name", step.get("uses")) for step in job["steps"]]
+    assert names[names.index("Upgrade and verify the database") - 1] == (
+        "Require main's migrations and successful CI before upgrading"
+    )
     assert names.index(
         "Require main's migrations and successful CI before setup"
     ) < names.index("Authenticate to the private Harbor fork")
@@ -118,6 +131,7 @@ def test_the_guard_runs_from_the_workflows_commit_not_the_one_it_judges() -> Non
     (step,) = [s for s in steps if s.get("name") == trusted]
     assert step["with"]["ref"] == "${{ github.workflow_sha }}"
     assert step["with"]["path"] == ".migration-guard"
+    assert step["with"]["persist-credentials"] == "false"
     # The guard calls the retry helper, which a one-file checkout would leave behind.
     assert step["with"]["sparse-checkout"].split() == [
         "infra/main-vm/require-migration-head.sh",
@@ -217,10 +231,14 @@ def _sha(repo: Path, tag: str) -> str:
 
 
 def _decide(
-    tmp_path: Path, repo: Path, event: str, head: str, runs: list[tuple[str, str]]
+    tmp_path: Path,
+    repo: Path,
+    event: str,
+    head: str,
+    runs: Sequence[tuple[str, str] | tuple[str, str, str, str]],
 ) -> str:
-    """Run `pending`'s script as Actions would, over `database-migration-dev`
-    Deployments newest first as (commit, newest status) pairs."""
+    """Run `pending`'s script as Actions would, over Deployments newest first as
+    (commit, state) or (commit, state, environment, task) tuples."""
     api = tmp_path / "api"
     api.mkdir(exist_ok=True)
     bin_dir = tmp_path / "bin"
@@ -233,11 +251,19 @@ def _decide(
     helper = repo / "scripts" / "retry_network.sh"
     helper.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(ROOT / "scripts" / "retry_network.sh", helper)
-    listed = [{"id": len(runs) - i, "sha": sha} for i, (sha, _) in enumerate(runs)]
+    listed = [
+        {
+            "id": len(runs) - i,
+            "sha": entry[0],
+            "environment": entry[2] if len(entry) == 4 else "production",
+            "task": entry[3] if len(entry) == 4 else "database-migration",
+        }
+        for i, entry in enumerate(runs)
+    ]
     (api / f"{REPO.replace('/', '_')}_deployments.json").write_text(json.dumps(listed))
-    for deployment, (_, state) in zip(listed, runs, strict=True):
+    for deployment, entry in zip(listed, runs, strict=True):
         name = f"{REPO}/deployments/{deployment['id']}/statuses".replace("/", "_")
-        (api / f"{name}.json").write_text(json.dumps([{"state": state}]))
+        (api / f"{name}.json").write_text(json.dumps([{"state": entry[1]}]))
     output = tmp_path / "output"
     output.write_text("")
     (check,) = [
@@ -287,9 +313,11 @@ def test_a_failed_run_never_counts_as_applied(
 def test_pending_reads_each_status_through_last_release() -> None:
     """Pre-push review: which statuses count as applied is stated once, in
     last-release.sh's `state_of`, so the scan cannot drift from Deploy's reading."""
-    text = WORKFLOW.read_text()
-    assert "infra/main-vm/last-release.sh state " in text
-    assert "/statuses" not in text
+    pending_runs = "\n".join(
+        step.get("run", "") for step in workflow()["jobs"]["pending"]["steps"]
+    )
+    assert "infra/main-vm/last-release.sh state " in pending_runs
+    assert "/statuses" not in pending_runs
 
 
 @pytest.mark.parametrize("event", ["workflow_dispatch", "workflow_run"])
@@ -314,3 +342,135 @@ def test_a_failed_newest_run_migrates_even_with_nothing_pending(
     runs = [(_sha(main, "applied"), "failure"), (_sha(main, "applied"), "success")]
 
     assert _decide(tmp_path, main, event, "docs", runs) == "migrate=true"
+
+
+def test_pending_ignores_actions_deploy_and_release_records_on_mains_tip(
+    tmp_path: Path, main: Path
+) -> None:
+    """STA-245: Actions' task=deploy on main's tip and Deploy's release tasks must not
+    mask the last task=database-migration record, so a later migration still runs."""
+    runs = [
+        (_sha(main, "migration"), "success", "database-migration-dev", "deploy"),
+        (_sha(main, "migration"), "success", "production", "main-vm-release"),
+        (_sha(main, "applied"), "success", "production", "database-migration"),
+    ]
+
+    assert _decide(tmp_path, main, "workflow_run", "migration", runs) == "migrate=true"
+
+
+def test_first_run_after_merge_migrates_without_legacy_fallback(
+    tmp_path: Path, main: Path
+) -> None:
+    """STA-245 cutover: with only legacy task=deploy and release records (no explicit
+    database-migration yet), pending runs Alembic idempotently and seeds the record."""
+    runs = [
+        (_sha(main, "docs"), "success", "database-migration-dev", "deploy"),
+        (_sha(main, "docs"), "success", "production", "main-vm-release"),
+    ]
+
+    assert _decide(tmp_path, main, "workflow_run", "docs", runs) == "migrate=true"
+
+
+def test_migrate_opens_and_closes_explicit_production_deployment_on_migration_sha(
+    tmp_path: Path,
+) -> None:
+    """STA-245: migrate opens a production task=database-migration Deployment against
+    MIGRATION_SHA (not GITHUB_SHA) before the guard, and posts its always() outcome."""
+    steps = workflow()["jobs"]["migrate"]["steps"]
+    names = [step.get("name", step.get("uses")) for step in steps]
+    open_step = next(s for s in steps if s.get("name") == "Open the Deployment")
+    record_step = next(s for s in steps if s.get("name") == "Record the outcome")
+
+    assert (
+        names.index("Check out the migration guard from the workflow's commit")
+        < names.index("Open the Deployment")
+        < names.index("Require main's migrations and successful CI before setup")
+    )
+    assert names.index("Stop the migrator proxy") < names.index("Record the outcome")
+    assert record_step["if"] == "always() && env.DEPLOYMENT_ID != ''"
+    assert (
+        record_step["env"]["OUTCOME"]
+        == "${{ job.status == 'success' && 'success' || 'failure' }}"
+    )
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "gh.log"
+    payload_file = tmp_path / "payload.json"
+    (bin_dir / "gh").write_text(
+        f"""#!/usr/bin/env bash
+set -euo pipefail
+echo "$*" >> {shlex.quote(str(log))}
+if [[ " $* " == *" --input - "* ]]; then
+  cat > {shlex.quote(str(payload_file))}
+  echo "99"
+fi
+"""
+    )
+    (bin_dir / "gh").chmod(0o755)
+    workspace = tmp_path / "workspace"
+    helper = workspace / ".migration-guard" / "scripts" / "retry_network.sh"
+    helper.parent.mkdir(parents=True)
+    shutil.copy2(ROOT / "scripts" / "retry_network.sh", helper)
+    github_env = tmp_path / "github_env"
+    github_env.write_text("")
+    migration_sha = "a" * 40
+    tip_sha = "b" * 40
+    base_env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "GITHUB_WORKSPACE": str(workspace),
+        "GITHUB_REPOSITORY": "davidbzyk/general-environments",
+        "GITHUB_SERVER_URL": "https://github.com",
+        "GITHUB_RUN_ID": "12345",
+        "GITHUB_ENV": str(github_env),
+        "GITHUB_SHA": tip_sha,
+        "MIGRATION_SHA": migration_sha,
+    }
+
+    opened = subprocess.run(
+        ["bash", "-c", open_step["run"]],
+        env=base_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert opened.returncode == 0, opened.stderr
+    assert json.loads(payload_file.read_text()) == {
+        "ref": migration_sha,
+        "environment": "production",
+        "task": "database-migration",
+        "auto_merge": False,
+        "required_contexts": [],
+        "description": "Database migration",
+    }
+    assert github_env.read_text().strip() == "DEPLOYMENT_ID=99"
+
+    for outcome in ("success", "failure"):
+        recorded = subprocess.run(
+            ["bash", "-c", record_step["run"]],
+            env={**base_env, "DEPLOYMENT_ID": "99", "OUTCOME": outcome},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert recorded.returncode == 0, recorded.stderr
+
+    calls = log.read_text().splitlines()
+    assert calls == [
+        "api repos/davidbzyk/general-environments/deployments --input - --jq .id",
+        (
+            "api repos/davidbzyk/general-environments/deployments/99/statuses "
+            "-f state=in_progress"
+        ),
+        (
+            "api repos/davidbzyk/general-environments/deployments/99/statuses "
+            "-f state=success "
+            "-f log_url=https://github.com/davidbzyk/general-environments/actions/runs/12345"
+        ),
+        (
+            "api repos/davidbzyk/general-environments/deployments/99/statuses "
+            "-f state=failure "
+            "-f log_url=https://github.com/davidbzyk/general-environments/actions/runs/12345"
+        ),
+    ]
