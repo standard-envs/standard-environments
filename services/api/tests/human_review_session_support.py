@@ -2,6 +2,7 @@
 Each test file keeps its own fixture, since each patches names in its own module.
 """
 
+import hashlib
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
@@ -27,6 +28,13 @@ SCOPE = _Scope(
 FIXED_NOW = datetime(2026, 12, 1, 12, tzinfo=UTC)
 # Every session a test opens, so the test's teardown can find answers left unread.
 OPENED: list[Any] = []
+# Marks a get= answer the test never scripted, so a bare None is not one.
+_UNSCRIPTED = object()
+
+
+def _digest_of(label):
+    """Return a `sha256:<hex>` digest of *label*, the shape production stores."""
+    return "sha256:" + hashlib.sha256(label.encode()).hexdigest()
 
 
 class _Result:
@@ -52,7 +60,7 @@ class _Result:
 class _Session:
     """Answer each call in the order the function makes it, and keep what it writes."""
 
-    def __init__(self, *, executes=(), scalar=(), scalars=(), get=None):
+    def __init__(self, *, executes=(), scalar=(), scalars=(), get=_UNSCRIPTED):
         """Script the answers each kind of query returns, in call order."""
         self._executes = list(executes)
         self._scalar = list(scalar)
@@ -77,7 +85,7 @@ class _Session:
     async def get(self, _model, _key):
         """Answer a primary-key lookup with the one row the test gave."""
         self._get_read = True
-        return self._get
+        return None if self._get is _UNSCRIPTED else self._get
 
     def add(self, row):
         """Keep one row the function writes."""
@@ -92,7 +100,7 @@ class _Session:
 
     def unread(self):
         """Return the scripted answers no query asked for, including the key lookup."""
-        unread_get = [] if self._get is None or self._get_read else [self._get]
+        unread_get = [] if self._get is _UNSCRIPTED or self._get_read else [self._get]
         return [*self._executes, *self._scalar, *self._scalars, *unread_get]
 
 
@@ -129,10 +137,14 @@ def _collection(state="ready", coverage=(), round_number=1):
         task_org="org",
         task_name="task",
         renderer_policy_version="ge-blind-html-v1",
-        task_digest="task-digest",
+        owner_id=REVIEWER.user_id,
+        scope_key=SCOPE.key,
+        task_id=TASK_ID,
+        task_digest=_digest_of("task"),
+        inventory_digest=_digest_of("inventory"),
         contract_snapshot={},
-        contract_digest="contract-digest",
-        membership_digest="membership-digest",
+        contract_digest=_digest_of("contract"),
+        membership_digest=_digest_of("membership"),
     )
 
 
@@ -146,7 +158,15 @@ def _sample(**overrides):
         job_id=uuid4(),
         attempt_number=1,
         configuration={"model": "m"},
-        configuration_digest="config-digest",
+        configuration_digest=_digest_of("config"),
+        prepared_digest=_digest_of("prepared"),
+        prepared_size=1,
+        original_digest=_digest_of("original"),
+        original_size=1,
+        revised_digest=_digest_of("revised"),
+        revised_size=1,
+        redline_digest=_digest_of("redline"),
+        redline_size=1,
         evidence={},
     )
     fields.update(overrides)

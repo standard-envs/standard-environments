@@ -26,6 +26,7 @@ from human_review_session_support import (
     unread_answers,
 )
 
+from ge_api.db.tables import RunGroup
 from ge_api.db.tables.human_reviews import (
     HumanReviewCandidate,
     HumanReviewDecision,
@@ -37,6 +38,7 @@ from ge_api.services.human_review_access import (
     PRESENTATION_POLICY,
     HumanReviewConflict,
     HumanReviewNotFound,
+    _authorize,
 )
 
 OLDER_COLLECTION_ID = uuid4()
@@ -145,6 +147,19 @@ async def test_open_refuses_while_the_round_is_still_preparing(
         await decisions.open_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
     assert session.added == []
     assert world.calls == ["lock"]
+
+
+async def test_a_caller_the_benchmark_does_not_admit_is_refused():
+    """The real access check refuses a caller the benchmark does not admit."""
+    group = RunGroup(
+        group_id=GROUP_ID,
+        target_count=2,
+        custom_benchmark_id=uuid4(),
+        submitted_by="someone-else",
+    )
+    session = _session(get=group, executes=[[]])
+    with pytest.raises(HumanReviewNotFound, match="no human review benchmark"):
+        await _authorize(session, REVIEWER, GROUP_ID, TASK_ID, write=True)
 
 
 async def test_open_refuses_when_no_round_exists_yet(monkeypatch, world):

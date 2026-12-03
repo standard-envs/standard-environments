@@ -18,6 +18,7 @@ from human_review_session_support import (
     VERSION_TWO,
     _candidate,
     _collection,
+    _digest_of,
     _presentation,
     _returning,
     _sample,
@@ -49,7 +50,7 @@ def _decision(revision=1, outcome="favorite"):
         notes="",
         shown_task_ids=[VERSION_ONE],
         idempotency_key="key-1",
-        request_digest="digest",
+        request_digest=_digest_of("request"),
         created_at=FIXED_NOW,
     )
 
@@ -252,7 +253,7 @@ async def test_decision_is_read_only_once_a_revision_is_saved(world, revision, o
     session = _session(
         scalars=[_visible(world), []],
         scalar=[_presentation(revision=revision)],
-        get=_decision() if revision else None,
+        **({"get": _decision()} if revision else {}),
     )
     result = await reads.read_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
     assert (result.decision.outcome if result.decision else None) == outcome
@@ -321,7 +322,7 @@ async def test_a_regrade_looks_up_the_run_job_it_grades(monkeypatch, world):
 async def test_evidence_before_a_decision_is_refused(world):
     """Explanations stay hidden until the reviewer has recorded a decision."""
     sample = world.samples[0]
-    sample.prepared_digest, sample.prepared_size = "sha-prepared", 10
+    sample.prepared_digest, sample.prepared_size = _digest_of("prepared"), 10
     session = _session(
         scalars=[_visible(world)],
         executes=[[(sample, _collection(), _presentation(revealed_at=None))]],
@@ -335,7 +336,7 @@ async def test_evidence_before_a_decision_is_refused(world):
 async def test_evidence_after_a_decision_returns_the_prepared_copy(world):
     """Once revealed, the evidence document is the prepared copy and its size."""
     sample = world.samples[0]
-    sample.prepared_digest, sample.prepared_size = "sha-prepared", 10
+    sample.prepared_digest, sample.prepared_size = _digest_of("prepared"), 10
     session = _session(
         scalars=[_visible(world)],
         executes=[[(sample, _collection(), _presentation(revealed_at=FIXED_NOW))]],
@@ -343,23 +344,23 @@ async def test_evidence_after_a_decision_returns_the_prepared_copy(world):
     digest, size = await reads.review_object(
         session, REVIEWER, GROUP_ID, TASK_ID, uuid4(), "evidence"
     )
-    assert (digest, size) == ("sha-prepared", 10)
+    assert (digest, size) == (_digest_of("prepared"), 10)
 
 
 @pytest.mark.parametrize(
     ("document", "digest", "size"),
     [
-        ("original", "sha-original", 11),
-        ("revised", "sha-revised", 22),
-        ("redline", "sha-redline", 33),
+        ("original", _digest_of("original"), 11),
+        ("revised", _digest_of("revised"), 22),
+        ("redline", _digest_of("redline"), 33),
     ],
 )
 async def test_other_documents_open_before_any_decision(world, document, digest, size):
     """Original, revised and redline documents open at once, with their own digest."""
     sample = world.samples[0]
-    sample.original_digest, sample.original_size = "sha-original", 11
-    sample.revised_digest, sample.revised_size = "sha-revised", 22
-    sample.redline_digest, sample.redline_size = "sha-redline", 33
+    sample.original_digest, sample.original_size = _digest_of("original"), 11
+    sample.revised_digest, sample.revised_size = _digest_of("revised"), 22
+    sample.redline_digest, sample.redline_size = _digest_of("redline"), 33
     session = _session(
         scalars=[_visible(world)],
         executes=[[(sample, _collection(), _presentation(revealed_at=None))]],
