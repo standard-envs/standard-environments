@@ -9,7 +9,9 @@ from typing import Any
 
 from harbor.constants import MAIN_SERVICE_NAME
 from harbor.job import CANCELLED_ERROR_TYPE
-from harbor.models.task.config import TaskConfig
+from harbor.models.task.config import TaskConfig, TaskOS
+from harbor.models.trial.artifact_manifest import ArtifactManifestEntry
+from harbor.models.trial.paths import EnvironmentPaths
 
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
@@ -238,9 +240,19 @@ def artifact_manifests[P: TaskPath](trial_dir: P) -> dict[str, P]:
     return found
 
 
+# Harbor's regrade refuses a record with no row for the task OS's convention dir.
+# Review finding shown invalid: the trial dir records no OS, so either dir counts.
+# Harbor writes the row at the task OS's dir, and a record with only the other OS's
+# row still fails at regrade as `batch_grader_incomplete`.
+_CONVENTION_ROWS = frozenset(
+    (MAIN_SERVICE_NAME, EnvironmentPaths.for_os(task_os).artifacts_dir.as_posix())
+    for task_os in TaskOS
+)
+
+
 def collection_failed(trial_dir: TaskPath) -> bool:
     """True when Harbor's regrade would refuse a unit's artifacts: its manifest is
-    missing or unreadable, or a copy's latest row (by service and source) failed."""
+    missing or unreadable, has no convention-dir row, or a copy's latest row failed."""
     # Rows without `provenance` still count: Harbor's regrade reads every row whatever
     # its provenance, so dropping them would no longer predict the refusal.
     for unit in recorded_units(trial_dir).values():
@@ -249,17 +261,23 @@ def collection_failed(trial_dir: TaskPath) -> bool:
         # trajectory.json (_MAX_TRAJECTORY_BYTES); a tighter manifest cap needs a dated
         # incident (CLAUDE.md Code rule 12), and none is recorded.
         try:
-            rows = json.loads((unit / "artifacts" / "manifest.json").read_bytes())
+            # Decoded to text first, as Harbor's `read_text` reads it, so a byte-order
+            # mark is unreadable here too (a UnicodeDecodeError is a ValueError).
+            text = (unit / "artifacts" / "manifest.json").read_bytes().decode()
+            rows = json.loads(text)
+            # Review finding shown invalid: Harbor reads `{}` or `""` as no rows, and
+            # its coverage check refuses a record with no convention-dir row, as below.
+            if not isinstance(rows, list):
+                return True
+            # Harbor's regrade reads each row through this model and refuses the whole
+            # manifest as unreadable when one fails (pydantic's error is a ValueError).
+            entries = [ArtifactManifestEntry.model_validate(row) for row in rows]
         except (OSError, ValueError, RecursionError):
             return True
-        # Harbor's `ArtifactManifestEntry` refuses a non-string service or destination
-        # as unreadable, and either would be an unhashable key below.
-        if not isinstance(rows, list) or not all(
-            isinstance(r, Mapping)
-            and isinstance(r.get("service"), str | None)
-            and isinstance(r.get("destination"), str | None)
-            for r in rows
-        ):
+        collected = {
+            (e.service or MAIN_SERVICE_NAME, e.source.rstrip("/")) for e in entries
+        }
+        if not collected & _CONVENTION_ROWS:
             return True
         # Review finding shown invalid: Harbor's regrade groups rows by service and
         # source, then takes the latest row at each declared destination (regrade.py's
@@ -267,11 +285,11 @@ def collection_failed(trial_dir: TaskPath) -> bool:
         # clears a `failed` one at another destination the task also declares.
         latest = {
             (
-                row.get("service") or MAIN_SERVICE_NAME,
-                str(row.get("source", "")).rstrip("/"),
-                row.get("destination"),
-            ): row.get("status")
-            for row in rows
+                entry.service or MAIN_SERVICE_NAME,
+                entry.source.rstrip("/"),
+                entry.destination,
+            ): entry.status
+            for entry in entries
         }
         if "failed" in latest.values():
             return True

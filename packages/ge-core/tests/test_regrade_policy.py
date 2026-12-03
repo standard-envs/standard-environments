@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 
 import pytest
+from harbor.models.task.config import TaskOS
+from manifest_rows import convention_row, copy_row
 
 from ge_core.harbor.regrade_policy import (
     agent_outputs_recorded,
@@ -23,19 +25,6 @@ def _manifest(unit: Path, text: str) -> Path:
     return unit
 
 
-def _copy_row(status: str, service: str | None = None) -> dict[str, object]:
-    """One `/app` row in the shape Harbor's `ArtifactManifestEntry` writes."""
-    return {
-        "source": "/app",
-        "destination": "artifacts/app",
-        "type": "directory",
-        "status": status,
-        "service": service,
-        "exclude": ["node_modules", "__pycache__"],
-        "provenance": 1,
-    }
-
-
 def test_a_missing_or_unreadable_manifest_is_a_lost_collection(tmp_path) -> None:
     """Harbor's regrade refuses both (`read_artifact_manifest`); a full disk can
     truncate the manifest write Harbor swallows."""
@@ -50,28 +39,106 @@ def test_a_missing_or_unreadable_manifest_is_a_lost_collection(tmp_path) -> None
     assert collection_failed(tmp_path / "multi")
 
 
+def _without(field: str) -> dict[str, object]:
+    """An `ok` copy row missing *field*."""
+    return {k: v for k, v in copy_row("ok").items() if k != field}
+
+
 @pytest.mark.parametrize(
     "text",
     [
-        json.dumps([{**_copy_row("ok"), "destination": []}]),
-        json.dumps([{**_copy_row("ok"), "service": {"name": "main"}}]),
+        json.dumps([convention_row(), {**copy_row("ok"), "destination": []}]),
+        json.dumps([convention_row(), {**copy_row("ok"), "service": {"name": "main"}}]),
         "[" * 100_000 + "]" * 100_000,
+        json.dumps([convention_row(), {**copy_row("ok"), "destination": None}]),
+        json.dumps([convention_row(), _without("destination")]),
+        json.dumps([convention_row(), _without("status")]),
+        json.dumps([convention_row(), {**copy_row("ok"), "status": "lost"}]),
+        json.dumps([convention_row(), _without("type")]),
+        "null",
+        "\ufeff" + json.dumps([convention_row(), copy_row("ok")]),
     ],
-    ids=["list-destination", "mapping-service", "nested-past-recursion"],
+    ids=[
+        "list-destination",
+        "mapping-service",
+        "nested-past-recursion",
+        "null-destination",
+        "missing-destination",
+        "missing-status",
+        "unknown-status",
+        "missing-type",
+        "null-manifest",
+        "byte-order-mark",
+    ],
 )
 def test_a_malformed_manifest_is_a_lost_collection_not_a_crash(
     tmp_path, text: str
 ) -> None:
-    """Harbor's `ArtifactManifestEntry` refuses these rows as unreadable, so they
-    count as lost instead of raising out of ingest (review on #3359)."""
-    assert collection_failed(_manifest(tmp_path / "trial", text))
+    """Harbor's own reader refuses each manifest as unreadable, so it counts as lost
+    instead of raising out of ingest or passing as a good copy (reviews on #3359)."""
+    from harbor.trial.regrade import RegradeError, read_artifact_manifest
+
+    unit = _manifest(tmp_path / "trial", text)
+
+    with pytest.raises(RegradeError, match="unreadable"):
+        read_artifact_manifest(unit)
+    assert collection_failed(unit)
+
+
+@pytest.mark.parametrize(
+    ("rows", "task_os", "lost"),
+    [
+        ([], TaskOS.LINUX, True),
+        ([copy_row("ok")], TaskOS.LINUX, True),
+        ([convention_row(), copy_row("ok")], TaskOS.LINUX, False),
+        ([convention_row("empty")], TaskOS.LINUX, False),
+        (
+            [convention_row(task_os=TaskOS.WINDOWS), copy_row("ok")],
+            TaskOS.WINDOWS,
+            False,
+        ),
+    ],
+    ids=[
+        "no-rows",
+        "app-only",
+        "convention-and-app",
+        "empty-convention-dir",
+        "windows-convention-and-app",
+    ],
+)
+def test_a_manifest_is_lost_exactly_when_harbor_never_collected_its_convention_dir(
+    tmp_path, rows: list[dict[str, object]], task_os: TaskOS, lost: bool
+) -> None:
+    """Harbor's regrade declares the task OS's convention artifacts dir for every task
+    and refuses a record with no row for it (`_artifact_coverage_problems`)."""
+    from harbor.models.trial.paths import EnvironmentPaths
+    from harbor.trial.regrade import RegradeTrial, read_artifact_manifest
+
+    unit = _manifest(tmp_path / "trial", json.dumps(rows))
+    (unit / str(convention_row(task_os=task_os)["destination"])).mkdir(parents=True)
+    harbor = object.__new__(RegradeTrial)
+    harbor.agent_env_paths = EnvironmentPaths.for_os(task_os)
+
+    problems = harbor._artifact_coverage_problems(
+        source_artifacts_dir=unit / "artifacts",
+        source_record_dir=unit,
+        entries=read_artifact_manifest(unit),
+        declared_artifacts=[],
+    )
+
+    assert bool(problems) is lost
+    assert collection_failed(unit) is lost
 
 
 def test_a_failed_copy_counts_by_service_as_harbor_judges_it(tmp_path) -> None:
     """A sidecar's colliding `/app` is `skipped` at main's destination (Harbor's
     collision rule); main's own `failed` row still refuses, a later `ok` clears it."""
-    collided = [_copy_row("failed"), _copy_row("skipped", service="sidecar")]
-    retried = [_copy_row("failed"), _copy_row("ok")]
+    collided = [
+        convention_row(),
+        copy_row("failed"),
+        copy_row("skipped", service="sidecar"),
+    ]
+    retried = [convention_row(), copy_row("failed"), copy_row("ok")]
 
     assert collection_failed(_manifest(tmp_path / "collided", json.dumps(collided)))
     assert not collection_failed(_manifest(tmp_path / "retried", json.dumps(retried)))
@@ -80,8 +147,10 @@ def test_a_failed_copy_counts_by_service_as_harbor_judges_it(tmp_path) -> None:
 def test_a_later_ok_at_another_destination_keeps_a_failed_copy(tmp_path) -> None:
     """Harbor judges each declared destination by its own latest row, so an `ok` copy
     of `/app` to a second destination does not clear a failed one at the first."""
-    other = {**_copy_row("ok"), "destination": "artifacts/app-copy"}
-    _manifest(tmp_path / "trial", json.dumps([_copy_row("failed"), other]))
+    other = {**copy_row("ok"), "destination": "artifacts/app-copy"}
+    _manifest(
+        tmp_path / "trial", json.dumps([convention_row(), copy_row("failed"), other])
+    )
     assert collection_failed(tmp_path / "trial")
 
 
@@ -89,11 +158,13 @@ def test_a_failed_copy_in_any_step_manifest_is_a_lost_collection(tmp_path) -> No
     """Harbor writes one manifest per step of a multi-step trial, and a `failed` row
     in any one of them refuses the trial, as one in a single-step trial does."""
     trial = tmp_path / "multi"
-    _manifest(trial / "steps" / "solve", json.dumps([_copy_row("ok")]))
-    _manifest(trial / "steps" / "grade", json.dumps([_copy_row("ok")]))
+    _manifest(trial / "steps" / "solve", json.dumps([convention_row(), copy_row("ok")]))
+    _manifest(trial / "steps" / "grade", json.dumps([convention_row(), copy_row("ok")]))
     assert not collection_failed(trial)
 
-    _manifest(trial / "steps" / "grade", json.dumps([_copy_row("failed")]))
+    _manifest(
+        trial / "steps" / "grade", json.dumps([convention_row(), copy_row("failed")])
+    )
     assert collection_failed(trial)
 
 
@@ -813,8 +884,10 @@ def test_a_lost_collection_needs_recorded_agent_output_and_no_exception(
     agent recorded output and where no unit, top or step, recorded an exception."""
     ran = {"agent_result": {"n_input_tokens": 10}, "exception_info": None}
     raised = {"exception_type": "VerifierTimeoutError"}
-    failed = _manifest(tmp_path / "failed", json.dumps([_copy_row("failed")]))
-    ok = _manifest(tmp_path / "ok", json.dumps([_copy_row("ok")]))
+    failed = _manifest(
+        tmp_path / "failed", json.dumps([convention_row(), copy_row("failed")])
+    )
+    ok = _manifest(tmp_path / "ok", json.dumps([convention_row(), copy_row("ok")]))
     missing = tmp_path / "missing"
     missing.mkdir()
 

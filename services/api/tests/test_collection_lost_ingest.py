@@ -19,6 +19,15 @@ from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_
 from ge_core.harbor.evidence import EvidenceReason, FilesystemEvidence
 from ge_core.ports.runner import RunStatus
 
+_CONVENTION = {
+    "source": "/logs/artifacts",
+    "destination": "artifacts/logs/artifacts",
+    "type": "directory",
+    "status": "ok",
+    "service": None,
+    "exclude": [],
+    "provenance": 1,
+}
 _FAILED_APP = {
     "source": "/app",
     "destination": "artifacts/app",
@@ -35,7 +44,9 @@ def _graded_in_place_trial(root: Path, payload: dict[str, Any]) -> None:
     trial = root / "widget__lost"
     (trial / "artifacts").mkdir(parents=True)
     (trial / "result.json").write_text(json.dumps(payload))
-    (trial / "artifacts" / "manifest.json").write_text(json.dumps([_FAILED_APP]))
+    (trial / "artifacts" / "manifest.json").write_text(
+        json.dumps([_CONVENTION, _FAILED_APP])
+    )
 
 
 def _payload(**fields: Any) -> dict[str, Any]:
@@ -188,6 +199,23 @@ async def test_a_not_scored_verifier_beside_a_lost_copy_keeps_its_own_cause(
     assert failure is not None and failure["code"] == "verifier_not_scored"
 
 
+async def test_a_grader_refusal_beside_a_lost_copy_keeps_its_own_cause(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A grader whose details say it did not score recorded a reason first, so that
+    cause is kept (`classify_grader_refusal` runs before the lost copy, #3359)."""
+    evidence = results._TrialEvidence(
+        collection_lost=True,
+        reward_details={"quality/score": {"unscored": "1 of 1 checks errored"}},
+    )
+
+    failure = await _stored_failure(monkeypatch, evidence)
+
+    assert failure is not None
+    assert (failure["phase"], failure["code"]) == ("verifier", "verifier_not_scored")
+    assert failure["message"] == "1 of 1 checks errored"
+
+
 def test_an_imported_run_whose_copy_was_lost_imports_failed() -> None:
     """CLI import status fails a lost copy with no agent error, as live ingest does."""
     payload = _payload(finished_at="2026-12-03T12:00:00Z")
@@ -249,7 +277,9 @@ def test_a_batch_grader_judges_the_copy_by_its_resolved_agent_phase(
     (grader / "result.json").write_text(json.dumps(payload))
     agent_trial = job / "agent" / "jobs" / "j0" / "widget__lost"
     (agent_trial / "artifacts").mkdir(parents=True)
-    (agent_trial / "artifacts" / "manifest.json").write_text(json.dumps([_FAILED_APP]))
+    (agent_trial / "artifacts" / "manifest.json").write_text(
+        json.dumps([_CONVENTION, _FAILED_APP])
+    )
     monkeypatch.setattr(results, "batch_job_dir", lambda _: job)
     monkeypatch.setattr(results, "agent_phase_window", lambda _: None)
     monkeypatch.setattr(results, "agent_phase_result", lambda _: _payload())
@@ -284,7 +314,9 @@ def test_a_cancelled_batch_grader_is_not_judged_by_its_agent_phase_copy(
     (grader / "result.json").write_text(json.dumps(payload))
     agent_trial = job / "agent" / "jobs" / "j0" / "widget__lost"
     (agent_trial / "artifacts").mkdir(parents=True)
-    (agent_trial / "artifacts" / "manifest.json").write_text(json.dumps([_FAILED_APP]))
+    (agent_trial / "artifacts" / "manifest.json").write_text(
+        json.dumps([_CONVENTION, _FAILED_APP])
+    )
     monkeypatch.setattr(results, "batch_job_dir", lambda _: job)
     monkeypatch.setattr(results, "agent_phase_window", lambda _: None)
     monkeypatch.setattr(results, "agent_phase_result", lambda _: _payload())

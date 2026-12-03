@@ -460,7 +460,9 @@ unreadable manifest too. The agent phase's `usage.json` now counts
 records 0 and reads no manifests, since nothing reads its count) the trials whose
 agent recorded output with no exception at the top or in any step, but whose record the
 regrade would refuse (`regrade_policy.collection_failed`). A unit's manifest (the trial's,
-or each step's) is missing or unreadable, or a copy's latest row, keyed by service,
+or each step's) is missing or unreadable (a byte-order mark, or a row Harbor's
+`ArtifactManifestEntry` refuses, makes it unreadable), has no row for the convention
+artifacts dir Harbor collects in every trial (`/logs/artifacts`), or a copy's latest row, keyed by service,
 source and destination as Harbor keys it, is `failed`. A trial whose own run raised is
 left out, since Harbor also collects from its dead container and its exception is the
 cause. When every trial of a split job's agent phase either lost its copy this way or
