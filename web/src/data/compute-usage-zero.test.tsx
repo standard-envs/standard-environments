@@ -252,6 +252,26 @@ it("reads no person's features or attempts once refused", async () => {
   expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([0, 0]);
 });
 
+it("refetches a person's cached features and attempts when they mount again, as the month may have moved meanwhile", async () => {
+  const features = vi.spyOn(api, "fetchUsageFeatures").mockResolvedValue([]);
+  const attempts = vi.spyOn(api, "fetchUsageAttempts").mockResolvedValue({ attempts: [], page: 1, pageSize: 50, total: 0 });
+  const query = { month: "2026-11", userId: "alice", feature: null, sort: "started" as const, page: 1 };
+  // The app's 30 s staleTime, so the first reads are still fresh when the drill-down comes back.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  /** The test's query client around the hooks. */
+  function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
+  /** Mount the person's drill-down reads. */
+  const drill = () => renderHook(() => [useUsageFeatures("2026-11", "alice"), useUsageAttempts(query)], { wrapper: Wrapper });
+  const first = drill();
+  await waitFor(() => expect(first.result.current.every((read) => read.isSuccess)).toBe(true));
+  first.unmount();
+
+  replica.month = [{ ...stored.month[0], version: 2, document: { ...stored.month[0].document } }];
+  drill();
+  await waitFor(() => expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([2, 2]));
+  client.clear();
+});
+
 it.each([["the owner refusal", "state", []], ["a revoked month read", "month", { zeroReadRevokedAt: 1 }]] as const)(
   "drops a person's features and attempts it already read on %s",
   async (_how, read, refused) => {

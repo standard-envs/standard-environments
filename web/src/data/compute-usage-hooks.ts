@@ -206,6 +206,8 @@ export function useUsageFeatures(month: string, userId: string) {
     queryKey,
     queryFn: ({ signal }) => fetchUsageFeatures(month, userId, signal),
     enabled: ready,
+    // `seen` starts at the stored month a mount finds, so a cached read from an earlier one refetches.
+    refetchOnMount: "always",
   });
   // A refusal hides what was read before it, as it hides the month's books.
   return { ...read, data: refused ? undefined : read.data };
@@ -229,6 +231,7 @@ export function useUsageAttempts(query: {
     queryKey,
     queryFn: ({ signal }) => fetchUsageAttempts(query, signal),
     enabled: ready,
+    refetchOnMount: "always",
     placeholderData: keepPreviousData,
   });
   return { ...read, data: refused ? undefined : read.data };
@@ -249,6 +252,8 @@ export function useCloseUsageMonth() {
   });
 }
 
+// Review finding (#3311, a collected close is offered again) does not hold: `useCloseUsageMonth`
+// keeps its mutation with `gcTime: Infinity`, so a sent close outlives every unmount.
 /** Whether a close of *month* is on its way or has succeeded, read from the mutation cache
  *  so leaving the month and coming back does not offer it again. */
 export function useMonthCloseSent(month: string): boolean {
