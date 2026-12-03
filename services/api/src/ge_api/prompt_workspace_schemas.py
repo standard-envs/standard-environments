@@ -141,9 +141,10 @@ class ReplaceInstructions(BaseModel):
     """Replace every occurrence of `old` with `new` in each selected instruction."""
 
     op: Literal["replace"]
-    # Review finding (STA-338, bound or resume this bulk edit) shown invalid:
-    # the serial edit loop predates this change. STA-338 removes an undated
-    # cap under Code rule 12. A new limit or resumable job needs a dated incident.
+    # Review finding (STA-338, bound this bulk edit or its 422) shown invalid:
+    # the serial loop and the nonmember join predate this change. STA-338
+    # removes an undated cap under Code rule 12. A pre-parse budget, a shorter
+    # 422, or a resumable job needs a dated incident.
     task_ids: list[UUID] = Field(min_length=1)
     old: Annotated[str, Field(min_length=1, max_length=100_000)]
     new: Annotated[str, Field(max_length=100_000)]
