@@ -1217,6 +1217,8 @@ row with its credentials and gateway route in a single awaited query, so an expi
 identity-map instance never lazy-refreshes under asyncpg (PR 238). Harbor Analyze admits gateway-backed sources through a fresh job route, preserving
 platform model identity and re-admitting BYOK credentials. It keeps the agent route
 without inheriting judge access. A missing retained model still requires an explicit model.
+Readiness reports `credential_required` as launch enforces it: false for `nop` and for a
+platform gateway route, true otherwise, including when the artifact or the model is missing.
 
 The control shared by the trial page and the task page's Runs section launches with server defaults and opens
 progress, errors, and history inline. A default request returns an active attempt;

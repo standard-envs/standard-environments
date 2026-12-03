@@ -135,6 +135,13 @@ def _artifact_available(trial: Trial, source_job: JobSubmission | None) -> bool:
     )
 
 
+def _is_zero_cost(agent: str) -> bool:
+    """Whether *agent* makes no model call (`nop`), so it needs no stored credential."""
+    from ge_api.services.jobs import ZERO_COST_NATIVE_AGENTS
+
+    return agent in ZERO_COST_NATIVE_AGENTS
+
+
 async def _resolve_analysis_credential(
     session: AsyncSession,
     *,
@@ -147,7 +154,7 @@ async def _resolve_analysis_credential(
 ) -> UUID | None:
     """The one credential id this analysis will use (None for `nop`), resolved
     once before the duplicate check so launch and comparison cannot disagree."""
-    if agent == "nop":
+    if _is_zero_cost(agent):
         return None
     if credential_id is None and agent == (source_agent or trial.agent_name):
         credential_id = source_job.credential_for(CredentialRole.AGENT)
@@ -497,6 +504,13 @@ class AnalysisReadiness:
     preselected_credential_id: UUID | None = None
 
 
+def _credential_required(agent: str, source_job: JobSubmission | None) -> bool:
+    """Whether `enqueue_trial_analysis` funds *agent* from a stored credential: not
+    `nop`, and not a platform gateway route."""
+    route = source_job.gateway_route if source_job is not None else None
+    return not _is_zero_cost(agent) and (route is None or route.is_byok)
+
+
 async def trial_analysis_readiness(
     session: AsyncSession,
     trial: Trial,
@@ -515,11 +529,13 @@ async def trial_analysis_readiness(
     model = trial.resolved_model_name or trial.model_name or ""
     source_job = await _source_job(session, trial)
     if not _artifact_available(trial, source_job):
+        # Reports the trial's own agent and source job, not the retained target: this
+        # check runs first, and enqueue refuses here before it chooses a credential.
         return AnalysisReadiness(
             artifact_available=False,
             agent=agent,
             model=model,
-            credential_required=agent not in SPENDLESS_AGENTS and agent != "nop",
+            credential_required=_credential_required(agent, source_job),
             runnable=False,
             blocked_code=BLOCKED_ARTIFACT_UNAVAILABLE,
             blocked_reason="the retained trial trajectory is unavailable",
@@ -534,7 +550,7 @@ async def trial_analysis_readiness(
             artifact_available=True,
             agent=agent,
             model=model,
-            credential_required=agent not in SPENDLESS_AGENTS and agent != "nop",
+            credential_required=_credential_required(agent, source_job),
             runnable=False,
             blocked_code=BLOCKED_MODEL_UNKNOWN,
             blocked_reason=(
@@ -542,12 +558,12 @@ async def trial_analysis_readiness(
                 "name an exact model to launch"
             ),
         )
-    if agent == "nop":
+    if _is_zero_cost(agent):
         return AnalysisReadiness(
             artifact_available=True,
             agent=agent,
             model=model,
-            credential_required=False,
+            credential_required=_credential_required(agent, source_job),
             runnable=True,
             blocked_code=None,
             blocked_reason=None,
@@ -559,7 +575,7 @@ async def trial_analysis_readiness(
                 artifact_available=True,
                 agent=agent,
                 model=model,
-                credential_required=route.is_byok,
+                credential_required=_credential_required(agent, source_job),
                 runnable=False,
                 blocked_code=BLOCKED_UNSUPPORTED_ROUTE,
                 blocked_reason="The model gateway is unavailable.",
@@ -577,7 +593,7 @@ async def trial_analysis_readiness(
                     artifact_available=True,
                     agent=agent,
                     model=model,
-                    credential_required=False,
+                    credential_required=_credential_required(agent, source_job),
                     runnable=False,
                     blocked_code=BLOCKED_UNSUPPORTED_ROUTE,
                     blocked_reason=OWNER_KEYS_SPEND_REFUSAL,
@@ -586,7 +602,7 @@ async def trial_analysis_readiness(
                 artifact_available=True,
                 agent=agent,
                 model=model,
-                credential_required=False,
+                credential_required=_credential_required(agent, source_job),
                 runnable=True,
                 blocked_code=None,
                 blocked_reason=None,
@@ -613,7 +629,7 @@ async def trial_analysis_readiness(
             artifact_available=True,
             agent=agent,
             model=model,
-            credential_required=True,
+            credential_required=_credential_required(agent, source_job),
             runnable=bool(runnable_candidates),
             blocked_code=None if runnable_candidates else BLOCKED_NO_CREDENTIAL,
             blocked_reason=None
@@ -633,7 +649,7 @@ async def trial_analysis_readiness(
             artifact_available=True,
             agent=agent,
             model=model,
-            credential_required=True,
+            credential_required=_credential_required(agent, source_job),
             runnable=False,
             blocked_code=BLOCKED_UNSUPPORTED_ROUTE,
             blocked_reason=str(exc),
@@ -643,7 +659,7 @@ async def trial_analysis_readiness(
             artifact_available=True,
             agent=agent,
             model=model,
-            credential_required=True,
+            credential_required=_credential_required(agent, source_job),
             runnable=False,
             blocked_code=BLOCKED_UNSUPPORTED_ROUTE,
             blocked_reason=f"no credential can run agent {agent}",
@@ -676,7 +692,7 @@ async def trial_analysis_readiness(
             artifact_available=True,
             agent=agent,
             model=model,
-            credential_required=True,
+            credential_required=_credential_required(agent, source_job),
             runnable=False,
             blocked_code=code,
             blocked_reason=reason,
@@ -693,7 +709,7 @@ async def trial_analysis_readiness(
         artifact_available=True,
         agent=agent,
         model=model,
-        credential_required=True,
+        credential_required=_credential_required(agent, source_job),
         runnable=True,
         blocked_code=None,
         blocked_reason=None,

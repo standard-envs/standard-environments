@@ -25,7 +25,7 @@ from trial_analysis_support import (
 )
 
 from ge_api.db.tables import JobCredential, JobSubmission, Trial, TrialAnalysis
-from ge_api.services import trial_analysis
+from ge_api.services import jobs, trial_analysis
 from ge_api.services.credentials import CredentialUnusable
 from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL
 from ge_api.services.trial_analysis import (
@@ -156,6 +156,7 @@ async def test_unretained_outputs_block_analysis(trial_fields, job_fields) -> No
         pytest.param("goose", None, MODEL, MODEL, True, id="requested"),
         pytest.param("goose", None, None, "", True, id="unnamed"),
         pytest.param("nop", None, MODEL, MODEL, False, id="nop"),
+        pytest.param("oracle", None, MODEL, MODEL, True, id="oracle"),
     ],
 )
 async def test_a_blocked_trial_names_its_model_and_key_need(
@@ -186,7 +187,7 @@ async def test_a_blocked_trial_names_its_model_and_key_need(
 
 @pytest.mark.parametrize(
     ("agent", "needs_key"),
-    [("goose", True), ("nop", False)],
+    [("goose", True), ("nop", False), ("oracle", True)],
 )
 async def test_a_trial_with_no_recorded_model_is_blocked(agent, needs_key) -> None:
     """With no resolved or requested model, analysis cannot name one to launch."""
@@ -207,6 +208,57 @@ async def test_a_trial_with_no_recorded_model_is_blocked(agent, needs_key) -> No
     )
 
 
+@pytest.mark.parametrize(
+    ("trial_fields", "blocked"),
+    [
+        pytest.param(
+            {"finished_at": None},
+            {
+                "artifact_available": False,
+                "blocked_code": BLOCKED_ARTIFACT_UNAVAILABLE,
+                "blocked_reason": "the retained trial trajectory is unavailable",
+            },
+            id="unfinished",
+        ),
+        pytest.param(
+            {"model_name": None},
+            {
+                "model": "",
+                "blocked_code": BLOCKED_MODEL_UNKNOWN,
+                "blocked_reason": (
+                    "the retained trial has no recorded model; analysis cannot "
+                    "name an exact model to launch"
+                ),
+            },
+            id="no-model",
+        ),
+    ],
+)
+# Review (nop with a BYOK route): no such trial exists. Route planning refuses nop
+# (credentialless, gateway_protocol unproven), so no nop job holds a route, and
+# readiness takes no agent override; the nop test below covers the no-route case.
+@pytest.mark.parametrize(
+    ("route_fields", "needs_key"),
+    [
+        pytest.param(None, True, id="no-route"),
+        pytest.param({}, False, id="platform-route"),
+        pytest.param({"credential_id": uuid4()}, True, id="byok-route"),
+    ],
+)
+async def test_a_blocked_trial_needs_a_key_only_where_enqueue_would(
+    trial_fields, blocked, route_fields, needs_key
+) -> None:
+    """A blocked trial reports the key need `enqueue_trial_analysis` enforces: none
+    on a platform route, one on a BYOK or no route."""
+    route = None if route_fields is None else _route(**route_fields)
+    source = _source(gateway_route=route)
+    trial = _trial_of(source, **trial_fields)
+
+    readiness = await _readiness(_reads(source), trial)
+
+    assert readiness == _expected(credential_required=needs_key, **blocked)
+
+
 async def test_the_nop_agent_is_runnable_without_a_credential() -> None:
     """A `nop` trial needs no credential and no route, so it can always be run."""
     source = _source()
@@ -215,6 +267,29 @@ async def test_the_nop_agent_is_runnable_without_a_credential() -> None:
     readiness = await _readiness(_reads(source), trial)
 
     assert readiness == _expected(agent="nop", credential_required=False, runnable=True)
+
+
+async def test_readiness_and_launch_share_one_zero_cost_agent_policy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Moving an agent into the zero-cost registry frees both readiness and launch
+    of a stored credential, so neither keeps its own copy of the `nop` rule."""
+    monkeypatch.setattr(jobs, "ZERO_COST_NATIVE_AGENTS", frozenset({"goose"}))
+    source = _source()
+    trial = _trial_of(source)
+
+    readiness = await _readiness(_reads(source), trial)
+    resolved = await trial_analysis._resolve_analysis_credential(
+        cast(AsyncSession, _reads(source)),
+        agent="goose",
+        trial=trial,
+        source_job=source,
+        credential_id=None,
+        submitted_by=USER,
+    )
+
+    assert readiness == _expected(credential_required=False, runnable=True)
+    assert resolved is None
 
 
 async def test_readiness_follows_the_previous_analysis_to_its_route() -> None:
@@ -393,8 +468,7 @@ async def test_an_agent_no_credential_can_run_is_blocked(monkeypatch) -> None:
 
 async def test_a_spendless_agent_without_a_credential_asks_for_one(monkeypatch) -> None:
     """A spendless agent has no requirement to name, so the request is general."""
-    # True matches enqueue, which needs a credential for every agent but `nop`; the
-    # earlier blocks still say False for this agent (STA-350), so they are not pinned.
+    # True matches enqueue, which needs a credential for every agent but `nop`.
     _candidates(monkeypatch, None)
     source = _source()
 
