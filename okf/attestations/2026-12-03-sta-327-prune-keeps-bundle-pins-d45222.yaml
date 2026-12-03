@@ -16,6 +16,13 @@
   by: "claude/sta-327-prune-keeps-bundle-pins"
   at: "2026-12-03T14:37:46.736256Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Re-read the generator paragraph's pin sentence (line 194: pinned by digest, Deploy's prune keeps it while bundle.toml names it) against bundle.toml's [images] plugin_run (now sha-087960c98f @ 803d6fbe; gcloud describe answered 2026-12-03 14:37Z). Ran the alert-triage eval tests plus the prune and deploy script tests (276 passed, 2 xfailed). Not re-read this pass: scripts/prune_hosted_images.py and the rest of the note; main changed neither since the first stamp (git log e37cf7613e..origin/main on both is empty)."
-  details: "STA-327: the pin moved to the build of 087960c98f, because Deploy's prune deleted the first re-pin (139436fb) before this PR merged."
+  details: "STA-327: the pin moved to the build of 087960c98f, because Deploy's prune deleted the first re-pin (139436fb) before this PR merged.\nRetraction: Retraction only: the 14:37Z stamp named the second pin (087960c98f @ 803d6fbe), which a Deploy's prune deleted (not in the registry at 17:13Z); a new stamp below covers the live pin.\nRetracted: the stamp named 803d6fbe, now gone; re-attested against the post-STA-340 pin."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-327-prune-keeps-bundle-pins"
+  at: "2026-12-03T18:44:12.228589Z"
+  kind: reread
+  status: pass
+  method: "Re-read the generator paragraph's pin sentence (line 194: pinned by digest, Deploy's prune keeps it while bundle.toml names it) against bundle.toml's [images] plugin_run (now sha-cdf020c16d @ cd718512, which holds STA-340's COREPACK_HOME=/opt/corepack in its image config; gcloud describe answered 2026-12-03 18:44Z). Ran the alert-triage eval tests plus the prune and deploy script tests (277 passed, 2 xfailed). Not re-read this pass: the rest of the note, whose other changes on main (STA-340, STA-341) came in through the rebase, and scripts/prune_hosted_images.py, unchanged by main since the first stamp."
+  details: "STA-327: the pin moved to the build of cdf020c16d (after STA-340), because Deploy's prune deleted the second pin (087960c98f @ 803d6fbe) before this PR merged."
