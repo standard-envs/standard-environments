@@ -142,8 +142,8 @@ def test_declared_storage_counts_twice():
 
 
 def test_storage_past_240_gib_launches_at_the_cap():
-    """Tasks sized to fit about 240 GB (2026-12-03): 250 GiB of storage counted once
-    fits, so it launches with its doubled 520 GB held to the 500 GB cap."""
+    """Tasks are sized to fit about 240 GB: 250 GiB of storage counted once fits, so
+    it launches with its doubled 520 GB held to the 500 GB cap."""
     task = declared_task(
         PAYMENTS.replace(b"storage_mb = 10240", b"storage_mb = 256000")
     )
@@ -706,8 +706,8 @@ async def test_declared_storage_alone_sizes_the_boot_disk(tmp_path, monkeypatch)
 async def test_240_gib_of_storage_and_an_image_launches_at_the_cap(
     tmp_path, monkeypatch
 ):
-    """Tasks sized to fit about 240 GB (2026-12-03): 2 x 10 + 240 + 20 GB counted once
-    fits the 500 GB cap, so the launch gets the cap, not a refusal."""
+    """Tasks are sized to fit about 240 GB: 2 x 10 + 240 + 20 GB counted once fits the
+    500 GB cap, so the launch gets the cap, not a refusal."""
     big = PAYMENTS.replace(b"storage_mb = 10240", b"storage_mb = 245760")
     assert await _derived_disk(tmp_path, monkeypatch, big, 10) == 500
 

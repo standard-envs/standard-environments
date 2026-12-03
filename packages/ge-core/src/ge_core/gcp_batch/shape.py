@@ -401,8 +401,8 @@ def run_seconds(
 def boot_disk_gb(
     task: DeclaredTask, image_bytes: int, *, default: int, cap: int
 ) -> int:
-    """Twice the image bytes (4x for a verifier built on the VM), twice the storage and
-    the OS reserve, from *default* to *cap*; ValueError if storage once passes *cap*."""
+    """Twice the images (4x if the VM builds the verifier) + twice storage + 20 GB, from
+    *default* to *cap*; ValueError when images + storage once + 20 GB passes *cap*."""
     factor = (
         BOOT_DISK_BUILT_VERIFIER_FACTOR
         if task.builds_verifier
