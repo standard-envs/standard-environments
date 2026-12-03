@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 from ge_api.cli import build_parser
-from ge_api.db.tables import Trial
+from ge_api.db.tables import CostAttribution, Trial
 from ge_api.services import harbor_pricing_backfill as backfill
 from ge_core.harbor.trajectory_metrics import (
     RETAINED_METRICS_KEY,
@@ -33,6 +33,8 @@ PUBLISHED_RATES = {
         "cache_read_input_token_cost": 0.0000002,
     }
 }
+# Published rates yield $1.158310 uncached, $3.4436922 cached, and $0.088032 output.
+EXPECTED_PUBLISHED_COST = 4.6900342
 
 # Trial 046fe6f2 (gemini-4-argon, agy 1.4.0, 2026-10-17) as ingestion stored it.
 ARGON_TOKENS = (18_376_771, 17_218_461, 44_016)
@@ -254,24 +256,57 @@ async def test_published_rates_stamp_trial_summary_and_attribution(
         price_map=PUBLISHED_RATES,
     )
     assert backfill.litellm.model_cost is bundled
-    # Published rates yield $1.158310 uncached, $3.4436922 cached, and $0.088032 output.
-    expected_cost = 4.6900342
     summary = trial.harbor_payload[RETAINED_METRICS_KEY]
     assert report.updated == 1
-    assert trial.cost_usd == pytest.approx(expected_cost)
+    assert trial.cost_usd == pytest.approx(EXPECTED_PUBLISHED_COST)
     assert trial.cost_measurement_source is CostMeasurementSource.HARBOR_CONTEXT
-    assert summary["known_cost_usd"] == pytest.approx(expected_cost)
+    assert summary["known_cost_usd"] == pytest.approx(EXPECTED_PUBLISHED_COST)
     assert summary["cost_usd_covered_trajectories"] == summary["total_trajectories"]
     assert session.add.call_count == 1
     attribution = session.add.call_args.args[0]
     assert attribution.job_id == JOB_ID
     assert attribution.user_id == USER_ID
     assert attribution.model_name == MODEL
-    assert attribution.cost_usd == pytest.approx(expected_cost)
+    assert attribution.cost_usd == pytest.approx(EXPECTED_PUBLISHED_COST)
     assert attribution.n_input_tokens == ARGON_TOKENS[0]
     assert attribution.n_cache_tokens == ARGON_TOKENS[1]
     assert attribution.n_output_tokens == ARGON_TOKENS[2]
     assert attribution.cost_measurement_source is CostMeasurementSource.HARBOR_CONTEXT
+
+
+async def test_published_rates_update_existing_attribution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An existing unpriced attribution receives Harbor's measured cost."""
+    monkeypatch.setattr(backfill.litellm, "model_cost", {})
+    trial = _trial(COSTED_ID, MODEL)
+    attribution = CostAttribution(
+        trial_id=trial.trial_id,
+        job_id=JOB_ID,
+        user_id=USER_ID,
+        model_name=MODEL,
+        n_input_tokens=ARGON_TOKENS[0],
+        n_cache_tokens=ARGON_TOKENS[1],
+        n_output_tokens=ARGON_TOKENS[2],
+        cost_usd=None,
+        cost_measurement_source=None,
+        credential_source=trial.credential_source,
+    )
+    session = _session([trial])
+    session.get.return_value = attribution
+    monkeypatch.setattr(backfill, "patch_payload", _persist_payload)
+
+    report = await backfill.backfill_harbor_pricing(
+        session,
+        agent_name="antigravity-cli",
+        price_map=PUBLISHED_RATES,
+    )
+
+    assert report.updated == 1
+    assert attribution.cost_usd == pytest.approx(EXPECTED_PUBLISHED_COST)
+    assert attribution.cost_measurement_source is CostMeasurementSource.HARBOR_CONTEXT
+    session.get.assert_awaited_once_with(CostAttribution, trial.trial_id)
+    session.add.assert_not_called()
 
 
 async def test_pricing_failure_restores_the_original_map(
