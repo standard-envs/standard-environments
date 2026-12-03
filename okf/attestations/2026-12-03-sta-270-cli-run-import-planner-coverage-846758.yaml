@@ -1,0 +1,7 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/sta-270-cli-run-import-planner-coverage"
+  at: "2026-12-03T13:54:52.353637Z"
+  kind: reread
+  status: pass
+  method: "Read the Retained CLI Evidence Projection section against _plan, resolve_canonical_target and _resolve_canonical_publication. Verified the shared publication pin and exact lookup against the focused planner tests. Scope was the CLI evidence projection section."
+  details: "Added a source note at the defensive cross-publication guard and planner tests. The importer AST matches B1."

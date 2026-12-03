@@ -739,6 +739,7 @@ async def _plan(
             continue
         trials.append(artifact)
         targets.append(target)
+    # Each target resolves the same pinned dataset ID or raises before this check.
     if any(
         target.publication.dataset_id != publication_dataset_id for target in targets
     ):
