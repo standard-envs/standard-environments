@@ -25,16 +25,22 @@ UNKNOWN_ROUTER_IMPORT = "<unresolved ge_api router import>"
 
 
 @cache
+def _module_sources() -> dict[str, Path]:
+    """Index API source files by importable module name."""
+    sources: dict[str, Path] = {}
+    for source in SOURCE.rglob("*.py"):
+        relative = source.relative_to(SOURCE).with_suffix("")
+        parts = relative.parts[:-1] if relative.name == "__init__" else relative.parts
+        module = "ge_api" if not parts else f"ge_api.{'.'.join(parts)}"
+        if relative.name != "__init__" or module not in sources:
+            sources[module] = source
+    return sources
+
+
+@cache
 def _module_source(module: str) -> Path | None:
     """Find an API module's source file in this package."""
-    if module == "ge_api":
-        return SOURCE / "__init__.py"
-    relative = Path(*module.removeprefix("ge_api.").split("."))
-    source = SOURCE / relative.with_suffix(".py")
-    if source.is_file():
-        return source
-    initializer = SOURCE / relative / "__init__.py"
-    return initializer if initializer.is_file() else None
+    return _module_sources().get(module)
 
 
 @cache
