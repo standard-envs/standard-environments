@@ -11,7 +11,8 @@ const TRIALS = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222
 /** A stored run row whose public json parses, with the outcome parts a family's totals fold. */
 function row(n: number, options: {
   graded?: boolean; version?: number; digest?: string;
-  outcomes?: Record<string, object>;
+  outcomes?: Record<string, object>; publicOutcomes?: Record<string, object>;
+  parts?: readonly { outcomes?: Record<string, object> | null }[];
 } = {}): ZeroRunRow {
   return {
     jobId: `3990fc52-2a51-4a02-9a8a-0b4f4f3e2c0${n}`,
@@ -32,13 +33,14 @@ function row(n: number, options: {
       submitted_at: "2026-08-27T02:15:00Z",
       submitted_by: "dev-contributor",
       trial_ids: Object.keys(options.outcomes ?? {}).filter((id) => /^[0-9a-f]{8}-/.test(id)),
+      trial_outcomes: options.publicOutcomes ?? {},
       evaluation_configurations: [{
         digest: options.digest ?? DIGEST, model_provider: "openai", model_name: "gpt-5.4",
         harness: "codex", harness_version: "1", reasoning_effort: "high", agent_options: {},
         judge: { backend: "openai", model: "gpt-5.4", effort: "high" },
       }],
     },
-    outcomeParts: [{ outcomes: options.outcomes ?? {} }],
+    outcomeParts: options.parts ?? [{ outcomes: options.outcomes ?? {} }],
   };
 }
 
@@ -74,6 +76,26 @@ describe("familyTotals", () => {
     const first = row(1, { outcomes: { [TRIALS[1]]: outcome(true) } });
     const second = row(2, { outcomes: { [TRIALS[0]]: outcome(true) } });
     expect(familyTotals([first, second]).totals.get(`${TASK} ${DIGEST}`)?.bestTrialId).toBe(TRIALS[0]);
+  });
+
+  it("folds the outcomes every reader sees from the run row itself", () => {
+    const { totals, gradeCounts } = familyTotals([row(1, {
+      outcomes: {}, publicOutcomes: { [TRIALS[0]]: outcome(true), [TRIALS[1]]: outcome(false) },
+    })]);
+    expect(totals.get(`${TASK} ${DIGEST}`)).toMatchObject({ trialCount: 2, gradedCount: 2, successCount: 1 });
+    expect(gradeCounts).toEqual({});
+  });
+
+  it("counts a trial seen through two keys once and unions its grades", () => {
+    const { totals, gradeCounts } = familyTotals([row(1, {
+      publicOutcomes: { [TRIALS[0]]: outcome(true) },
+      parts: [
+        { outcomes: { [TRIALS[0]]: outcome(true, ["grade-a"]) } },
+        { outcomes: { [TRIALS[0]]: { grades: ["grade-b"] } } },
+      ],
+    })]);
+    expect(totals.get(`${TASK} ${DIGEST}`)).toMatchObject({ trialCount: 1, gradedCount: 1, successCount: 1 });
+    expect(gradeCounts).toEqual({ [TRIALS[0]]: 2 });
   });
 
   it("skips an ineligible outcome in the totals but keeps its grade count", () => {

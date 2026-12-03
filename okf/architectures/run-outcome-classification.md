@@ -1586,9 +1586,9 @@ every row's eligible outcome parts into the per-configuration totals and grade
 counts the batch route computed, pass@k from Harbor's ladder included
 (`web/src/data/run-family-totals.ts`). An expanded visible task stays open if
 its graded count drops to zero: the read no longer depends on that count. Where
-no replica will answer (signed out, absent or silent past its deadline, a
-revoked grant), the expansion falls back to `POST /runs/by-tasks` for that task
-and keeps the route's shape there: the same visibility and completed-grade
+no replica will answer (signed out, or absent or silent past its deadline), the
+expansion falls back to `POST /runs/by-tasks` for that task and keeps the
+route's shape there: the same visibility and completed-grade
 predicate over every version sharing its `org/name` (2026-10-12), one look-ahead
 `has_more` row, up to 20 rows per task reduced to keep a shared read within
 2,500 rows, completion eligibility materialized once across the requested tasks
@@ -1598,7 +1598,9 @@ per-principal or process-wide slot and no deadline: they carried no dated
 incident (Code rule 12), and the ten-second deadline returned `503` for reads
 that complete. Each expanded task has its own keyboard-accessible scroll
 region, sized to its header and first four measured rows, with sticky column
-headers. A fallback continuation shares requests of at most 125 tasks at
+headers. A revoked grant shows `Graded runs unavailable.` and reads no REST, as
+the Runs list's revoked window does. A fallback continuation shares requests of
+at most 125 tasks at
 matching offsets, drained serially within the expanded view; loaded rows remain
 available when scrolling upward, and a failed continuation keeps those rows
 visible with a retry action. Refreshes retain the scroll viewport, and a

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 
 import { FourRowScroll } from "@/components/four-row-scroll";
@@ -124,7 +124,7 @@ export function TaskRunExpansion({
   const sentinel = useRef<HTMLDivElement>(null);
   const scrollKey = ["runs", "task-scroll", devUserId, taskId];
   const replica = useZeroRunsByFamily(family, active);
-  const folded = Array.isArray(replica) ? familyTotals(replica) : undefined;
+  const folded = useMemo(() => (Array.isArray(replica) ? familyTotals(replica) : undefined), [replica]);
   const reading = replica === undefined;
   const runs = useInfiniteQuery({
     queryKey: scrollKey,
@@ -176,6 +176,7 @@ export function TaskRunExpansion({
   }, [active, loadAllRounds, hasNextPage, isFetching, isError, fetchNextPage]);
 
   if (replica === ZERO_PENDING && !folded) return <p className="text-faint">loading…</p>;
+  // A revoked grant is final for the page: sibling reads show unavailable rather than read REST for it.
   if (replica && !Array.isArray(replica) && replica !== ZERO_PENDING) {
     return <p className="text-faint">Graded runs unavailable.</p>;
   }

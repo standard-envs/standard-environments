@@ -43,10 +43,33 @@ function binaryPassAtK(successes: number, graded: number): Record<string, number
   return Object.fromEntries(ks.map((k) => [String(k), passAtK(graded, successes, k)]));
 }
 
-/** A run's outcome entries, each under the trial id the page keys its grades by. */
-function outcomesOf(row: ZeroRunRow): [string, Outcome][] {
-  return (row.outcomeParts ?? []).flatMap((part) => Object.entries(part.outcomes ?? {})
-    .map(([trialId, body]): [string, Outcome] => [trialId, outcomeSchema.parse(body)]));
+/** One trial's outcome as the reader sees it, with every grade the held keys open. */
+type Collected = { body: Outcome; full: boolean; grades: Set<string> };
+
+/** *row*'s public outcome json, which the API publishes for every reader of the run. */
+function publicOutcomes(row: ZeroRunRow): Record<string, unknown> {
+  const read = row.row as { trial_outcomes?: Record<string, unknown> } | null;
+  return read?.trial_outcomes ?? {};
+}
+
+/** A run's outcomes, keyed by trial id: the row's public json plus every held part, one entry per trial. */
+function outcomesOf(row: ZeroRunRow): Map<string, Collected> {
+  const merged = new Map<string, Collected>();
+  const add = (trialId: string, raw: unknown) => {
+    const parsed = outcomeSchema.safeParse(raw);
+    const seen = merged.get(trialId);
+    if (!parsed.success) return;
+    const full = typeof raw === "object" && raw !== null && ("eligible" in raw || "configuration" in raw);
+    const grades = new Set([...(seen?.grades ?? []), ...parsed.data.grades]);
+    // A part a key opens for its grades alone carries no outcome; a body that arrives later is the trial's.
+    const body = full || !seen?.full ? parsed.data : seen.body;
+    merged.set(trialId, { body, full: full || seen?.full === true, grades });
+  };
+  for (const [trialId, body] of Object.entries(publicOutcomes(row))) add(trialId, body);
+  for (const part of row.outcomeParts ?? []) {
+    for (const [trialId, body] of Object.entries(part.outcomes ?? {})) add(trialId, body);
+  }
+  return merged;
 }
 
 /** A family's graded rows as runs, with the totals and grade counts its whole history folds to.
@@ -59,8 +82,8 @@ export function familyTotals(rows: readonly ZeroRunRow[]): FamilyRuns {
     const run = runFromZeroRow(stored);
     if (stored.graded) runs.push(run);
     const taskId = run.taskId;
-    for (const [trialId, outcome] of outcomesOf(stored)) {
-      if (outcome.grades.length > 1) gradeCounts[trialId] = outcome.grades.length;
+    for (const [trialId, { body: outcome, grades }] of outcomesOf(stored)) {
+      if (grades.size > 1) gradeCounts[trialId] = grades.size;
       if (!outcome.eligible || !outcome.configuration || !taskId) continue;
       const key = configurationTotalKey(taskId, outcome.configuration);
       const tally = tallies.get(key) ?? { taskId, digest: outcome.configuration, trials: 0, graded: 0, successes: 0, bestReward: null, bestTrialId: null };

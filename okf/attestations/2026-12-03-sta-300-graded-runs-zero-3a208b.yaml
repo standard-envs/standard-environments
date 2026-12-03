@@ -64,3 +64,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Dependency only: named through the edited notes' dependencies, not re-read. Searched each for runs.byFamily, POST /runs/by-tasks, graded-run expansions and pass@k totals; the change moves the Tasks-tab graded-runs read from the batch route to Zero and none of these notes describes that read. The notes were not otherwise read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent10/sta-300-graded-runs-zero"
+  at: "2026-12-03T20:16:25.572437Z"
+  kind: reread
+  status: pass
+  method: "Reread the Tasks-view paragraph after the review: the revoked-grant sentence was corrected to say the expansion shows unavailable and reads no REST there, matching the component branch and the Runs list's revoked window; read that branch in task-graded-runs.tsx and the fallback list again. The rest of the note was not re-read."
