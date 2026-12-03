@@ -1,11 +1,10 @@
-"""The owner's activity view: work in flight and plugin launches, read from rows the
-platform already writes; it adds no table and writes nothing."""
+"""The owner's activity view and maintenance for its Zero projection tables."""
 
 from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import sqlalchemy as sa
@@ -14,8 +13,44 @@ from sqlalchemy.orm import QueryableAttribute
 from sqlalchemy.sql.elements import ColumnElement
 
 from ge_api.analysis_targets import AnalysisStatus
-from ge_api.db.tables import Analysis, JobSubmission, Skill2EnvGeneration, TaskQaSession
+from ge_api.db.tables import (
+    ActivityInFlightCount,
+    ActivityInFlightDelta,
+    ActivityLaunchBucket,
+    Analysis,
+    JobSubmission,
+    Skill2EnvGeneration,
+    TaskQaSession,
+)
+from ge_api.db.tables.activity import OWNER_AUDIENCE_KEY
 from ge_core.ports.runner import RunStatus
+
+# Review note (2026-12-02, STA-220): `ACTIVITY_WINDOW_DAYS = 30` is the widest UI
+# window (`WINDOWS = [7, 30]`), not an incident-driven Code rule 12 rate/size cap;
+# pruning past 30 days keeps 1-ms launch buckets bounded to supported windows.
+ACTIVITY_WINDOW_DAYS = 30
+_FOLD_DELTAS_SQL = sa.text("""
+WITH taken AS (
+    DELETE FROM activity_in_flight_deltas
+    RETURNING source_table, source, name, status, delta
+),
+summed AS (
+    SELECT source_table, source, name, status, sum(delta)::integer AS delta
+    FROM taken
+    GROUP BY source_table, source, name, status
+),
+upserted AS (
+    INSERT INTO activity_in_flight_counts (
+        source_table, source, name, status, count, owner_key
+    )
+    SELECT source_table, source, name, status, delta, :owner_key
+    FROM summed
+    WHERE delta <> 0
+    ON CONFLICT (source_table, source, name, status)
+    DO UPDATE SET count = activity_in_flight_counts.count + EXCLUDED.count
+)
+SELECT COALESCE((SELECT count(*) FROM taken), 0)::integer
+""").bindparams(owner_key=OWNER_AUDIENCE_KEY)
 
 _ACTIVE_JOBS = (RunStatus.PENDING, RunStatus.RUNNING)
 #: A mapped column or a SQL expression; a source row may name either.
@@ -107,14 +142,13 @@ async def read_activity(session: AsyncSession, since: datetime) -> Activity:
     """Count work in flight now and plugin launches since `since`: one grouped query for
     jobs, and per source one for launches plus one for its in-flight status, if any."""
     count = sa.func.count().label("count")
-    in_flight = [
-        InFlight("jobs", kind, str(status), n)
-        for kind, status, n in await session.execute(
-            sa.select(JobSubmission.kind, JobSubmission.status, count)
-            .where(JobSubmission.status.in_(_ACTIVE_JOBS))
-            .group_by(JobSubmission.kind, JobSubmission.status)
-        )
-    ]
+    by_in_flight: defaultdict[tuple[str, str, str], int] = defaultdict(int)
+    for kind, status, n in await session.execute(
+        sa.select(JobSubmission.kind, JobSubmission.status, count)
+        .where(JobSubmission.status.in_(_ACTIVE_JOBS))
+        .group_by(JobSubmission.kind, JobSubmission.status)
+    ):
+        by_in_flight[("jobs", kind, str(status))] += n
     by_user: defaultdict[tuple[str, str | None], int] = defaultdict(int)
     for source in PLUGIN_USE_SOURCES:
         plugin = source.plugin.label("plugin")
@@ -125,7 +159,8 @@ async def read_activity(session: AsyncSession, since: datetime) -> Activity:
                 .where(source.launched, source.in_flight)
                 .group_by(plugin, status)
             )
-            in_flight += [InFlight("plugins", p, str(s), n) for p, s, n in rows]
+            for p, s, n in rows:
+                by_in_flight[("plugins", p, str(s))] += n
         user = source.user.label("user")
         for name, user_id, n in await session.execute(
             sa.select(plugin, user, count)
@@ -138,6 +173,9 @@ async def read_activity(session: AsyncSession, since: datetime) -> Activity:
     for (name, user_id), n in by_user.items():
         launches[name] += n
         users[name] += user_id is not None
+    in_flight = [
+        InFlight(src, name, st, n) for (src, name, st), n in by_in_flight.items()
+    ]
     return Activity(
         in_flight=sorted(
             in_flight, key=lambda row: (row.source, -row.count, row.name, row.status)
@@ -151,3 +189,33 @@ async def read_activity(session: AsyncSession, since: datetime) -> Activity:
             key=lambda row: (row.plugin, -row.launches, row.user_id or ""),
         ),
     )
+
+
+async def maintain_activity_counts(
+    session: AsyncSession, *, now: datetime | None = None
+) -> int:
+    """Fold pending in-flight deltas and prune 1ms launch buckets past 30 days."""
+    cutoff = (now or datetime.now(UTC)) - timedelta(days=ACTIVITY_WINDOW_DAYS)
+    has_work = await session.scalar(
+        sa.select(sa.literal(1)).where(
+            sa.or_(
+                sa.exists(sa.select(ActivityInFlightDelta.delta_id)),
+                sa.exists(
+                    sa.select(ActivityLaunchBucket.bucket_at).where(
+                        ActivityLaunchBucket.bucket_at < cutoff
+                    )
+                ),
+            )
+        )
+    )
+    if not has_work:
+        return 0
+    folded = int((await session.scalar(_FOLD_DELTAS_SQL)) or 0)
+    if folded:
+        await session.execute(
+            sa.delete(ActivityInFlightCount).where(ActivityInFlightCount.count <= 0)
+        )
+    pruned = await session.execute(
+        sa.delete(ActivityLaunchBucket).where(ActivityLaunchBucket.bucket_at < cutoff)
+    )
+    return folded + int(getattr(pruned, "rowcount", 0) or 0)

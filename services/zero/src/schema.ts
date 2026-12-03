@@ -35,6 +35,20 @@ const peopleDirectoryState = table('peopleDirectoryState').from('people_director
   intervalSeconds: number().from('interval_seconds'), configured: boolean(),
   invitationsAt: number().from('invitations_at').optional(), ownerKey: string().from('owner_key'),
 }).primaryKey('stateId');
+// Owner-only Activity counts and uncontended deltas; per-row launch sources stay out of Zero.
+const activityInFlightCounts = table('activityInFlightCounts').from('activity_in_flight_counts').columns({
+  sourceTable: string().from('source_table'), source: string(), name: string(), status: string(),
+  count: number(), ownerKey: string().from('owner_key'),
+}).primaryKey('sourceTable', 'source', 'name', 'status');
+const activityInFlightDeltas = table('activityInFlightDeltas').from('activity_in_flight_deltas').columns({
+  deltaId: number().from('delta_id'), sourceTable: string().from('source_table'), source: string(),
+  name: string(), status: string(), delta: number(), ownerKey: string().from('owner_key'),
+}).primaryKey('deltaId');
+const activityLaunchBuckets = table('activityLaunchBuckets').from('activity_launch_buckets').columns({
+  sourceTable: string().from('source_table'), plugin: string(), userKey: string().from('user_key'),
+  bucketAt: number().from('bucket_at'), userId: string().from('user_id').optional(),
+  launches: number(), ownerKey: string().from('owner_key'),
+}).primaryKey('sourceTable', 'plugin', 'userKey', 'bucketAt');
 // Named columns only: the salt, hash and secret stay behind REST.
 const apiKeys = table('apiKeys').from('api_keys').columns({
   prefix: string(), userId: string().from('user_id'), label: string().optional(),
@@ -365,7 +379,7 @@ const customBenchmarkRelations = relationships(customBenchmarks, /** A custom be
   behindForks: one({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarkBehindForks}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, peopleDirectory, peopleInvitations, peopleDirectoryState, apiKeys, userCredentials, credentialVaultOptions, vaultEndpoints, repoSources, orgs, orgMembers, githubInstallationGrants, datasets, canonicalDatasetPublications, repoBenchmarks, customBenchmarks, campaignViewers, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, peopleDirectory, peopleInvitations, peopleDirectoryState, activityInFlightCounts, activityInFlightDeltas, activityLaunchBuckets, apiKeys, userCredentials, credentialVaultOptions, vaultEndpoints, repoSources, orgs, orgMembers, githubInstallationGrants, datasets, canonicalDatasetPublications, repoBenchmarks, customBenchmarks, campaignViewers, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, taskDisplay, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
   relationships: [taskDisplayRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, repoBenchmarkRelations, canonicalDatasetPublicationRelations, customBenchmarkRelations]});
 export type Schema = typeof schema;
 /** `keys` is the viewer's stored permission list (`users.permissions`); a client evaluating a query has none. */

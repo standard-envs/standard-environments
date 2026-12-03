@@ -168,3 +168,12 @@ test('Vault endpoints publish only prepared display and liveness columns', /** G
   assert.deepEqual(columns('vault_endpoint_rows'), ['created_at', 'display', 'endpoint_id', 'last_seen_at', 'revoked_at', 'status', 'user_id']);
   for (const source of ['model_endpoints', 'endpoint_models', 'relay_slots']) assert.equal(columns(source), undefined);
 });
+
+test('activity tables publish only owner-scoped aggregate counts, never per-row launch sources', /** Pin the three Activity count tables and keep analyses, chats, and generations unpublished. */ () => {
+  assert.deepEqual(columnsOf('activity_in_flight_counts'), ['count', 'name', 'owner_key', 'source', 'source_table', 'status']);
+  assert.deepEqual(columnsOf('activity_in_flight_deltas'), ['delta', 'delta_id', 'name', 'owner_key', 'source', 'source_table', 'status']);
+  assert.deepEqual(columnsOf('activity_launch_buckets'), ['bucket_at', 'launches', 'owner_key', 'plugin', 'source_table', 'user_id', 'user_key']);
+  for (const sourceTable of ['analyses', 'task_qa_sessions', 'skill2env_generations']) {
+    assert.equal(columnsOf(sourceTable), undefined);
+  }
+});

@@ -394,6 +394,7 @@ async def test_reconcile_steps_order_and_failure_isolation(
     service.reconcile_remote_lanes.side_effect = _step("remote_lanes", 7)
     service.relaunch_review_runners.side_effect = _step("review_runners", 11)
     service.prepare_human_reviews.side_effect = _step("human_reviews", 13)
+    service.maintain_activity_counts.side_effect = _step("activity_counts", 0)
 
     client = AsyncMock()
     client.list_workflows = lambda _query: _empty_iter()
@@ -409,6 +410,7 @@ async def test_reconcile_steps_order_and_failure_isolation(
         "campaigns",
         "orphans",
         "usage_close",
+        "activity_counts",
         "remote_lanes",
         "review_runners",
         "human_reviews",

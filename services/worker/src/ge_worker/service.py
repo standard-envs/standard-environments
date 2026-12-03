@@ -90,6 +90,9 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.access_looks import runs_spending
+from ge_api.services.activity import (
+    maintain_activity_counts as fold_and_prune_activity_counts,
+)
 from ge_api.services.campaign_reconcile import (
     has_pending_campaign_work,
     reconcile_campaigns,
@@ -8756,6 +8759,14 @@ class JobService:
             if closed:
                 await session.commit()
         return closed
+
+    async def maintain_activity_counts(self) -> int:
+        """Fold pending Activity deltas and prune 1ms launch buckets past 30 days."""
+        async with self._sessionmaker() as session:
+            changed = await fold_and_prune_activity_counts(session)
+            if changed:
+                await session.commit()
+        return changed
 
     async def renew_plugin_triggers(self) -> int:
         """One `plugin-trigger-renew` pass, as the worker; the plugins renewed."""

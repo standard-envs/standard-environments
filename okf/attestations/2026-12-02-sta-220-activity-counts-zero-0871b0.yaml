@@ -1,0 +1,143 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-220-activity-counts-zero"
+  at: "2026-12-02T21:37:54.130649Z"
+  kind: reread
+  status: pass
+  method: "Reread the 'People directory' and added 'Activity counts' section (plus covers frontmatter) against services/api/src/ge_api/db/tables/activity.py, services/api/migrations/versions/20261202_activity_counts.py, services/api/src/ge_api/services/activity.py, services/zero/{schema.ts,queries.ts,publication.json}, web/src/lib/zero-reads.tsx, and web/src/data/activity-hooks.ts. The rest of the note was not reread."
+  details: "Added the 'Activity counts' section covering activity.{inFlight,inFlightDeltas,launches}, append-only deltas + 1ms launch buckets gated on audience:owner, maintain_activity_counts fold/prune in remote-lane-reconcile, one-shot boundary expiry, and REST fallback; added STA-220 files to covers."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-220-activity-counts-zero"
+  at: "2026-12-02T21:37:57.742686Z"
+  kind: reread
+  status: pass
+  method: "Reread lines 525-549 (Activity and Zero section) against services/api/src/ge_api/services/activity.py, web/src/data/activity-hooks.ts, and services/api/tests/test_activity_counts.py. Earlier control-plane sections were not reread."
+  details: "Updated Settings > Activity paragraph to describe Zero-first owner reads, maintain_activity_counts 1ms bucket/delta maintenance, one-shot boundary expiry, and REST fallback."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-220-activity-counts-zero"
+  at: "2026-12-02T21:38:00.987804Z"
+  kind: reread
+  status: pass
+  method: "Reread lines 710-735 (remote-lane-reconcile step sequence) against services/worker/src/ge_worker/{activities.py,service.py} and services/worker/tests/test_{batch_sweep,sta207_fold_reconcile_steps,activity_counts}.py. Other sections were not reread."
+  details: "Added maintain_activity_counts (one read when idle; otherwise folds activity_in_flight_deltas and prunes 1ms activity_launch_buckets past 30 days) to the remote-lane-reconcile step list."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-220-activity-counts-zero"
+  at: "2026-12-02T21:38:04.193291Z"
+  kind: reread
+  status: pass
+  method: "Reread lines 745-775 (live_activity notify section) against web/src/data/activity-hooks.ts and services/api/migrations/versions/20261105_live_activity_notify.py context. Other sections were not reread."
+  details: "Clarified that bare SSE subject 'activity' now wakes Settings > Activity's REST fallback (!fromZero && !zeroPending) while normal owner reads go over Zero."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-220-activity-counts-zero"
+  at: "2026-12-02T21:38:08.045439Z"
+  kind: reread
+  status: pass
+  method: "Reread lines 1605-1665 (remote-lane-reconcile steps) against services/worker/src/ge_worker/service.py and activities.py. Earlier runbook sections were not reread."
+  details: "Added remote-lane-reconcile's activity_counts step (maintain_activity_counts: one read and zero commits when idle; folds deltas and prunes 1ms buckets past 30 days)."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude/sta-220-activity-counts-zero"
+  at: "2026-12-02T21:38:11.905904Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py, zero-reads.tsx, services/zero/{schema.ts,queries.ts,publication.json}, or worker/{activities,service}.py changed. Searched all 12 files for activity_in_flight, activity_launch, maintain_activity, reconcile_steps, useZeroActivity, GET /admin/activity, and audience:owner: zero matches. Not otherwise reread."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/sta-220-activity-counts-zero"
+  at: "2026-12-02T21:38:11.905904Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py, zero-reads.tsx, services/zero/{schema.ts,queries.ts,publication.json}, or worker/{activities,service}.py changed. Searched all 12 files for activity_in_flight, activity_launch, maintain_activity, reconcile_steps, useZeroActivity, GET /admin/activity, and audience:owner: zero matches. Not otherwise reread."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/sta-220-activity-counts-zero"
+  at: "2026-12-02T21:38:11.905904Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py, zero-reads.tsx, services/zero/{schema.ts,queries.ts,publication.json}, or worker/{activities,service}.py changed. Searched all 12 files for activity_in_flight, activity_launch, maintain_activity, reconcile_steps, useZeroActivity, GET /admin/activity, and audience:owner: zero matches. Not otherwise reread."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/sta-220-activity-counts-zero"
+  at: "2026-12-02T21:38:11.905904Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py, zero-reads.tsx, services/zero/{schema.ts,queries.ts,publication.json}, or worker/{activities,service}.py changed. Searched all 12 files for activity_in_flight, activity_launch, maintain_activity, reconcile_steps, useZeroActivity, GET /admin/activity, and audience:owner: zero matches. Not otherwise reread."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-220-activity-counts-zero"
+  at: "2026-12-02T21:38:11.905904Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py, zero-reads.tsx, services/zero/{schema.ts,queries.ts,publication.json}, or worker/{activities,service}.py changed. Searched all 12 files for activity_in_flight, activity_launch, maintain_activity, reconcile_steps, useZeroActivity, GET /admin/activity, and audience:owner: zero matches. Not otherwise reread."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-220-activity-counts-zero"
+  at: "2026-12-02T21:38:11.905904Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py, zero-reads.tsx, services/zero/{schema.ts,queries.ts,publication.json}, or worker/{activities,service}.py changed. Searched all 12 files for activity_in_flight, activity_launch, maintain_activity, reconcile_steps, useZeroActivity, GET /admin/activity, and audience:owner: zero matches. Not otherwise reread."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-220-activity-counts-zero"
+  at: "2026-12-02T21:38:11.905904Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py, zero-reads.tsx, services/zero/{schema.ts,queries.ts,publication.json}, or worker/{activities,service}.py changed. Searched all 12 files for activity_in_flight, activity_launch, maintain_activity, reconcile_steps, useZeroActivity, GET /admin/activity, and audience:owner: zero matches. Not otherwise reread."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-220-activity-counts-zero"
+  at: "2026-12-02T21:38:11.905904Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py, zero-reads.tsx, services/zero/{schema.ts,queries.ts,publication.json}, or worker/{activities,service}.py changed. Searched all 12 files for activity_in_flight, activity_launch, maintain_activity, reconcile_steps, useZeroActivity, GET /admin/activity, and audience:owner: zero matches. Not otherwise reread."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-220-activity-counts-zero"
+  at: "2026-12-02T21:38:11.905904Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py, zero-reads.tsx, services/zero/{schema.ts,queries.ts,publication.json}, or worker/{activities,service}.py changed. Searched all 12 files for activity_in_flight, activity_launch, maintain_activity, reconcile_steps, useZeroActivity, GET /admin/activity, and audience:owner: zero matches. Not otherwise reread."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-220-activity-counts-zero"
+  at: "2026-12-02T21:38:11.905904Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py, zero-reads.tsx, services/zero/{schema.ts,queries.ts,publication.json}, or worker/{activities,service}.py changed. Searched all 12 files for activity_in_flight, activity_launch, maintain_activity, reconcile_steps, useZeroActivity, GET /admin/activity, and audience:owner: zero matches. Not otherwise reread."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-220-activity-counts-zero"
+  at: "2026-12-02T21:38:11.905904Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py, zero-reads.tsx, services/zero/{schema.ts,queries.ts,publication.json}, or worker/{activities,service}.py changed. Searched all 12 files for activity_in_flight, activity_launch, maintain_activity, reconcile_steps, useZeroActivity, GET /admin/activity, and audience:owner: zero matches. Not otherwise reread."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-220-activity-counts-zero"
+  at: "2026-12-02T21:38:11.905904Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py, zero-reads.tsx, services/zero/{schema.ts,queries.ts,publication.json}, or worker/{activities,service}.py changed. Searched all 12 files for activity_in_flight, activity_launch, maintain_activity, reconcile_steps, useZeroActivity, GET /admin/activity, and audience:owner: zero matches. Not otherwise reread."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-220-activity-counts-zero"
+  at: "2026-12-02T21:40:08.920929Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane.md, temporal-orchestration.md, or zero-display-sync.md changed. Searched all 4 files for activity_in_flight, activity_launch, maintain_activity, reconcile_steps, useZeroActivity, GET /admin/activity, and audience:owner: zero matches. Not otherwise reread."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-220-activity-counts-zero"
+  at: "2026-12-02T21:40:08.920929Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane.md, temporal-orchestration.md, or zero-display-sync.md changed. Searched all 4 files for activity_in_flight, activity_launch, maintain_activity, reconcile_steps, useZeroActivity, GET /admin/activity, and audience:owner: zero matches. Not otherwise reread."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-220-activity-counts-zero"
+  at: "2026-12-02T21:40:08.920929Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane.md, temporal-orchestration.md, or zero-display-sync.md changed. Searched all 4 files for activity_in_flight, activity_launch, maintain_activity, reconcile_steps, useZeroActivity, GET /admin/activity, and audience:owner: zero matches. Not otherwise reread."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-220-activity-counts-zero"
+  at: "2026-12-02T21:40:08.920929Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane.md, temporal-orchestration.md, or zero-display-sync.md changed. Searched all 4 files for activity_in_flight, activity_launch, maintain_activity, reconcile_steps, useZeroActivity, GET /admin/activity, and audience:owner: zero matches. Not otherwise reread."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-220-activity-counts-zero"
+  at: "2026-12-02T23:01:23.983271Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because user_permissions.py now imports OWNER_AUDIENCE_KEY from ge_api.db.tables.activity (identical runtime value 'audience:owner'). Searched custom-benchmarks.md for OWNER_AUDIENCE_KEY, audience:owner, activity_in_flight, activity_launch: zero matches. Not otherwise reread."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-220-activity-counts-zero"
+  at: "2026-12-03T00:06:22.651508Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because docs_seed/settings-admin.json's Activity paragraph was updated for STA-220. Searched docs-authoring.md for settings-admin, settings-activity, Activity: matches checked and no authoring schema or guide workflow changed. Not otherwise reread."

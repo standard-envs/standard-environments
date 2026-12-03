@@ -529,8 +529,11 @@ line tags, the page and view shapes, and every fallback reason.
 - Raw paths are logged, ids included. No chart or script reads the two new tags in this change.
 
 Work in flight and plugin launches are not log facts. Settings > Activity (owner only) reads
-them from the rows that already exist; `okf/architectures/live-events.md` describes its
-`activity` subject.
+them from owner-only Zero projection tables (`activity_in_flight_counts`,
+`activity_in_flight_deltas` and 1 ms `activity_launch_buckets`, maintained by database triggers
+and `maintain_activity_counts` in `remote-lane-reconcile`, which prunes buckets past 30 days),
+falling back to `GET /admin/activity` and `okf/architectures/live-events.md`'s `activity` subject
+only when Zero cannot answer (`!fromZero && !zeroPending`).
 - `GET /admin/activity` (`routers/activity.py`, `services/activity.py`) counts pending and
   running jobs by kind.
 - It also counts each `PLUGIN_USE_SOURCES` row's launches and in-flight work. The sources are
@@ -540,7 +543,8 @@ them from the rows that already exist; `okf/architectures/live-events.md` descri
   readable from Migrate through Deploy. The lineage writer keeps both records in step.
 - It returns counts only, never task names, run rows or trajectories. For every other viewer
   the `/runs/active` "no global activity projection" ruling stands.
-- The page counts launches over the last 7 or 30 days. While a new window's read is in flight,
+- The page counts launches over the last 7 or 30 days (folded locally from the 30-day buckets
+  when Zero answers, with a one-shot boundary expiry timer); while a REST fallback window read is in flight,
   the previous counts stay dimmed and `aria-busy`; a person whose name lookup failed reads as a dash.
 
 ## Optional Zero display replica

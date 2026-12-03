@@ -308,6 +308,9 @@ async def test_folded_local_recovery_runs_even_when_remote_lane_scan_fails(
         order.append("campaigns") or 0
     )
     service.close_usage_attempts.side_effect = lambda: order.append("usage_close") or 0
+    service.maintain_activity_counts.side_effect = lambda: (
+        order.append("activity_counts") or 0
+    )
     service.relaunch_review_runners.side_effect = lambda: (
         order.append("review_runners") or 0
     )
@@ -334,6 +337,7 @@ async def test_folded_local_recovery_runs_even_when_remote_lane_scan_fails(
         "campaigns",
         "orphans",
         "usage_close",
+        "activity_counts",
         "remote",
         "review_runners",
         "human_reviews",
@@ -343,6 +347,7 @@ async def test_folded_local_recovery_runs_even_when_remote_lane_scan_fails(
     service.wake_gateway_sync_asks.assert_awaited_once_with()
     service.reconcile_campaigns_residual.assert_awaited_once_with()
     service.close_usage_attempts.assert_awaited_once_with()
+    service.maintain_activity_counts.assert_awaited_once_with()
     service.relaunch_review_runners.assert_awaited_once_with()
     service.reconcile_remote_lanes.assert_awaited_once_with()
 

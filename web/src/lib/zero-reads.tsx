@@ -472,6 +472,62 @@ export function useZeroPeopleState(enabled: boolean): ZeroPeopleState[] | { zero
   return useZeroRows("people.state", openPeopleState, pickPeopleState, enabled, { emptyIsAnswer: true, read: "people.state" });
 }
 
+/** One folded in-flight Activity work count (`jobs` or `plugins`). */
+export type ZeroActivityInFlightCount = {
+  sourceTable: string;
+  source: string;
+  name: string;
+  status: string;
+  count: number;
+  ownerKey: string;
+};
+/** One unfolded Activity in-flight delta emitted on write before reconcile folds it. */
+export type ZeroActivityInFlightDelta = {
+  deltaId: number;
+  sourceTable: string;
+  source: string;
+  name: string;
+  status: string;
+  delta: number;
+  ownerKey: string;
+};
+/** One 1ms plugin-launch bucket for owner-only rolling counts (`<= 30` days). */
+export type ZeroActivityLaunchBucket = {
+  sourceTable: string;
+  plugin: string;
+  userKey: string;
+  bucketAt: number;
+  userId?: string | null;
+  launches: number;
+  ownerKey: string;
+};
+
+/** Open the owner's folded Activity in-flight counts view. */
+const openActivityInFlight = (zero: Zero<Schema>) => zero.materialize(queries.activity.inFlight({}), { ttl: 60 }) as FileView;
+/** Open the owner's unfolded Activity in-flight deltas view. */
+const openActivityInFlightDeltas = (zero: Zero<Schema>) => zero.materialize(queries.activity.inFlightDeltas({}), { ttl: 60 }) as FileView;
+/** Open the owner's 30-day plugin-launch bucket view. */
+const openActivityLaunches = (zero: Zero<Schema>) => zero.materialize(queries.activity.launches({}), { ttl: 60 }) as FileView;
+/** Activity in-flight count row unchanged. */
+const pickActivityInFlight = (row: ZeroActivityInFlightCount): ZeroActivityInFlightCount => row;
+/** Activity in-flight delta row unchanged. */
+const pickActivityInFlightDelta = (row: ZeroActivityInFlightDelta): ZeroActivityInFlightDelta => row;
+/** Activity launch bucket row unchanged. */
+const pickActivityLaunch = (row: ZeroActivityLaunchBucket): ZeroActivityLaunchBucket => row;
+
+/** Owner-only folded in-flight counts; empty list is a valid answer. */
+export function useZeroActivityInFlight(enabled: boolean): ZeroActivityInFlightCount[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRows("activity.inFlight", openActivityInFlight, pickActivityInFlight, enabled, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "activity.inFlight" });
+}
+/** Owner-only unfolded in-flight deltas; empty list is a valid answer. */
+export function useZeroActivityInFlightDeltas(enabled: boolean): ZeroActivityInFlightDelta[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRows("activity.inFlightDeltas", openActivityInFlightDeltas, pickActivityInFlightDelta, enabled, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "activity.inFlightDeltas" });
+}
+/** Owner-only 1ms plugin-launch buckets over the 30-day window; empty list is a valid answer. */
+export function useZeroActivityLaunches(enabled: boolean): ZeroActivityLaunchBucket[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRows("activity.launches", openActivityLaunches, pickActivityLaunch, enabled, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "activity.launches" });
+}
+
 /** One eval set a connected repository keeps as a benchmark. */
 export type ZeroRepoBenchmark = { benchmarkId: string; sourceId: string; manifestPath: string | null; importId: string | null };
 /** One repository the viewer connected, with its eval-set links. */

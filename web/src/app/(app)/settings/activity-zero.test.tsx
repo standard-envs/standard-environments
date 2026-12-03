@@ -1,0 +1,336 @@
+import { QueryClient } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { activityFromZero } from "@/data/activity-hooks";
+import { apiUrl } from "@/data/test-support";
+import { liveSubject } from "@/lib/live-events";
+import { emitChange, installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
+import { MAX_TIMEOUT_MS } from "@/lib/timers";
+import { ZERO_PENDING } from "@/lib/zero-connection";
+import type {
+  ZeroActivityInFlightCount,
+  ZeroActivityInFlightDelta,
+  ZeroActivityLaunchBucket,
+  ZeroPersonRow,
+} from "@/lib/zero-reads";
+
+import { Activity } from "./activity";
+
+/** The replica's Activity slices held by each test case. */
+const replica = vi.hoisted(/** Test state for mocked Zero Activity slices. */ () => ({
+  inFlight: [] as ZeroActivityInFlightCount[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined,
+  inFlightDeltas: [] as ZeroActivityInFlightDelta[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined,
+  launches: [] as ZeroActivityLaunchBucket[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined,
+  names: [] as ZeroPersonRow[] | typeof ZERO_PENDING | undefined,
+}));
+
+vi.mock("@/lib/zero-reads", /** Replace Activity and name reads beside the real module. */ async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
+  useZeroActivityInFlight: /** Test replica view for folded in-flight counts. */ () => replica.inFlight,
+  useZeroActivityInFlightDeltas: /** Test replica view for unfolded deltas. */ () => replica.inFlightDeltas,
+  useZeroActivityLaunches: /** Test replica view for 1ms launch buckets. */ () => replica.launches,
+  useZeroPersonNames: /** Test replica view for person display names. */ () => ({ rows: replica.names, held: false }),
+}));
+
+/** A fetch stub used to prove Zero reads make zero REST requests. */
+function noFetch() {
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+/** Build a replicated folded in-flight row owned by `audience:owner`. */
+const countRow = (row: Omit<ZeroActivityInFlightCount, "ownerKey">): ZeroActivityInFlightCount => ({
+  ...row,
+  ownerKey: "audience:owner",
+});
+
+/** Build a replicated unfolded delta row owned by `audience:owner`. */
+const deltaRow = (row: Omit<ZeroActivityInFlightDelta, "ownerKey">): ZeroActivityInFlightDelta => ({
+  ...row,
+  ownerKey: "audience:owner",
+});
+
+/** Build a replicated 1ms launch bucket owned by `audience:owner`. */
+const bucketRow = (row: Omit<ZeroActivityLaunchBucket, "ownerKey">): ZeroActivityLaunchBucket => ({
+  ...row,
+  ownerKey: "audience:owner",
+});
+
+/** Render `<Activity />` inside its query + live-events providers. */
+function open() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const renderResult = render(
+    <LiveQueryProvider client={client}>
+      <Activity />
+    </LiveQueryProvider>,
+  );
+  return { ...renderResult, client };
+}
+
+beforeEach(/** Reset fake EventSource and mocked Zero slices before each test. */ () => {
+  installFakeEventSource();
+  replica.inFlight = [];
+  replica.inFlightDeltas = [];
+  replica.launches = [];
+  replica.names = [];
+});
+
+afterEach(/** Restore mocks, real timers, and fetch globals after each test. */ () => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("activityFromZero", /** Unit tests for pure Zero Activity projection folding. */ () => {
+  it("folds deltas over base counts, drops zeroed groups, and aggregates multi-source 1ms buckets", /** Verify in-flight deltas, distinct users, and 7d/30d cutoffs. */ () => {
+    const now = new Date("2026-12-02T12:00:00.000Z").getTime();
+    const day = 24 * 60 * 60 * 1000;
+    const result = activityFromZero({
+      now,
+      days: 7,
+      inFlight: [
+        countRow({ sourceTable: "job_submissions", source: "jobs", name: "harbor_run", status: "running", count: 2 }),
+        countRow({ sourceTable: "analyses", source: "plugins", name: "run-analysis", status: "running", count: 1 }),
+      ],
+      inFlightDeltas: [
+        deltaRow({ deltaId: 1, sourceTable: "job_submissions", source: "jobs", name: "harbor_run", status: "running", delta: 3 }),
+        deltaRow({ deltaId: 2, sourceTable: "analyses", source: "plugins", name: "run-analysis", status: "running", delta: -1 }),
+        deltaRow({ deltaId: 3, sourceTable: "task_qa_sessions", source: "plugins", name: "qa-task", status: "queued", delta: 2 }),
+      ],
+      launches: [
+        // Just inside the 7d boundary; combines analyses + task_qa_sessions for user_amy.
+        bucketRow({ sourceTable: "analyses", plugin: "qa-or-analysis", userKey: "user_amy", bucketAt: now - 7 * day, userId: "user_amy", launches: 2 }),
+        bucketRow({ sourceTable: "task_qa_sessions", plugin: "qa-or-analysis", userKey: "user_amy", bucketAt: now - 2 * day, userId: "user_amy", launches: 1 }),
+        // Deleted account (`userId: null`) contributes launches but must NOT add to distinct users.
+        bucketRow({ sourceTable: "analyses", plugin: "qa-or-analysis", userKey: "", bucketAt: now - 1000, userId: null, launches: 4 }),
+        // Excluded from 7d window (1 ms older than cutoff), included in 30d window.
+        bucketRow({ sourceTable: "skill2env_generations", plugin: "skill2env", userKey: "user_bob", bucketAt: now - 7 * day - 1, userId: "user_bob", launches: 5 }),
+      ],
+    });
+
+    expect(result.since).toBe(new Date(now - 7 * day).toISOString());
+    expect(result.inFlight).toEqual([
+      { source: "jobs", name: "harbor_run", status: "running", count: 5 },
+      { source: "plugins", name: "qa-task", status: "queued", count: 2 },
+    ]);
+    expect(result.pluginUse).toEqual([{ plugin: "qa-or-analysis", launches: 7, users: 1 }]);
+    expect(result.pluginUseByUser).toEqual([
+      { plugin: "qa-or-analysis", userId: null, launches: 4 },
+      { plugin: "qa-or-analysis", userId: "user_amy", launches: 3 },
+    ]);
+
+    const thirtyDay = activityFromZero({
+      now,
+      days: 30,
+      inFlight: [],
+      inFlightDeltas: [],
+      launches: [
+        bucketRow({ sourceTable: "analyses", plugin: "qa-or-analysis", userKey: "user_amy", bucketAt: now - 7 * day, userId: "user_amy", launches: 2 }),
+        bucketRow({ sourceTable: "skill2env_generations", plugin: "skill2env", userKey: "user_bob", bucketAt: now - 7 * day - 1, userId: "user_bob", launches: 5 }),
+      ],
+    });
+    expect(thirtyDay.pluginUse).toEqual([
+      { plugin: "skill2env", launches: 5, users: 1 },
+      { plugin: "qa-or-analysis", launches: 2, users: 1 },
+    ]);
+
+    const unicodeOrder = activityFromZero({
+      now,
+      days: 7,
+      inFlight: [],
+      inFlightDeltas: [],
+      launches: [
+        // U+1F600 (supplementary) sits after U+E001 (BMP) in Python code-point order,
+        // whereas UTF-16 code-unit order reverses them (0xD83D < 0xE001).
+        bucketRow({ sourceTable: "analyses", plugin: "p", userKey: "u1", bucketAt: now, userId: "\u{1F600}", launches: 1 }),
+        bucketRow({ sourceTable: "analyses", plugin: "p", userKey: "u2", bucketAt: now, userId: "\uE001", launches: 1 }),
+      ],
+    });
+    expect(unicodeOrder.pluginUseByUser.map(/** Ordered user ids. */ (row) => row.userId)).toEqual(["\uE001", "\u{1F600}"]);
+  });
+});
+
+describe("Activity over Zero", /** UI integration tests for `<Activity />` with Zero-first reads and timers. */ () => {
+  it("mounts from Zero, folds live deltas, and switches 30d/7d with zero REST fetches", /** Render `<Activity />` from Zero, fold live updates, and toggle windows. */ async () => {
+    const now = new Date("2026-12-02T12:00:00.000Z").getTime();
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const day = 24 * 60 * 60 * 1000;
+    const fetchMock = noFetch();
+
+    replica.inFlight = [
+      countRow({ sourceTable: "job_submissions", source: "jobs", name: "harbor_run", status: "running", count: 2 }),
+    ];
+    replica.inFlightDeltas = [
+      deltaRow({ deltaId: 10, sourceTable: "job_submissions", source: "jobs", name: "harbor_run", status: "running", delta: 1 }),
+    ];
+    replica.launches = [
+      bucketRow({ sourceTable: "analyses", plugin: "run-analysis", userKey: "user_amy", bucketAt: now - 2 * day, userId: "user_amy", launches: 3 }),
+      bucketRow({ sourceTable: "skill2env_generations", plugin: "skill2env", userKey: "user_bob", bucketAt: now - 15 * day, userId: "user_bob", launches: 2 }),
+    ];
+    replica.names = [
+      { userId: "user_amy", displayName: "Amy", role: "contributor" },
+      { userId: "user_bob", displayName: "Bob", role: "contributor" },
+    ];
+
+    const { rerender, client } = open();
+
+    const inFlight = await screen.findByRole("table", { name: "In flight" });
+    expect(within(inFlight).getByText("harbor_run").closest("tr")).toHaveTextContent("jobharbor_runrunning3");
+    const plugins = screen.getByRole("table", { name: "Plugins" });
+    expect(within(plugins).getByText("run-analysis").closest("tr")).toHaveTextContent("run-analysis31");
+    expect(within(plugins).getByText("skill2env").closest("tr")).toHaveTextContent("skill2env21");
+
+    // Live delta arrives + base folds without REST fetches.
+    replica.inFlight = [
+      countRow({ sourceTable: "job_submissions", source: "jobs", name: "harbor_run", status: "running", count: 5 }),
+    ];
+    replica.inFlightDeltas = [];
+    rerender(
+      <LiveQueryProvider client={client}>
+        <Activity />
+      </LiveQueryProvider>,
+    );
+    expect(within(inFlight).getByText("harbor_run").closest("tr")).toHaveTextContent("running5");
+
+    // Switching 30d -> 7d recomputes pure client fold with 0 fetches.
+    const user = userEvent.setup();
+    await user.selectOptions(screen.getByLabelText("Plugin launches over"), "7");
+    expect(within(plugins).queryByText("skill2env")).not.toBeInTheDocument();
+    expect(within(plugins).getByText("run-analysis").closest("tr")).toHaveTextContent("run-analysis31");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("fires a single one-shot expiry at the nearest bucket boundary without looping", /** Verify boundary exit fires one timeout and schedules none afterward. */ () => {
+    const start = new Date("2026-12-02T12:00:00.000Z").getTime();
+    const day = 24 * 60 * 60 * 1000;
+    vi.useFakeTimers();
+    vi.setSystemTime(start);
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    noFetch();
+
+    // Expires from the 30-day window in 500 ms.
+    replica.launches = [
+      bucketRow({
+        sourceTable: "analyses",
+        plugin: "run-analysis",
+        userKey: "user_amy",
+        bucketAt: start - 30 * day + 500,
+        userId: "user_amy",
+        launches: 2,
+      }),
+    ];
+    replica.names = [{ userId: "user_amy", displayName: "Amy", role: "contributor" }];
+
+    open();
+    const plugins = screen.getByRole("table", { name: "Plugins" });
+    expect(within(plugins).getByText("run-analysis")).toBeInTheDocument();
+    expect(setTimeoutSpy.mock.calls.filter(/** Match boundary timer. */ ([, delay]) => delay === 501)).toHaveLength(1);
+
+    act(/** Advance to exact last inclusive ms. */ () => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(within(plugins).getByText("run-analysis")).toBeInTheDocument();
+
+    act(/** Advance 1ms past window boundary. */ () => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(within(plugins).queryByText("run-analysis")).not.toBeInTheDocument();
+    expect(within(plugins).getByText("No plugin was launched in this window.")).toBeInTheDocument();
+
+    // Advancing further with no remaining buckets schedules zero additional timers.
+    const callsAfterExpiry = setTimeoutSpy.mock.calls.length;
+    act(/** Confirm no recurring timer fires while idle. */ () => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(setTimeoutSpy.mock.calls.length).toBe(callsAfterExpiry);
+
+    // Changing window resets clock cleanly without relying on REST.
+    fireEvent.change(screen.getByLabelText("Plugin launches over"), { target: { value: "7" } });
+    expect(within(plugins).getByText("No plugin was launched in this window.")).toBeInTheDocument();
+  });
+
+  it("waits on ZERO_PENDING and falls back to REST only when Zero cannot answer", /** Verify pending replica holds off REST until disconnected. */ async () => {
+    const fetchMock = vi.fn(/** Serve REST Activity fallback payload. */ async (input: string) => {
+      if (input.startsWith(apiUrl("/admin/activity"))) {
+        return Response.json({
+          since: "2026-11-02T12:00:00Z",
+          in_flight: [{ source: "jobs", name: "harbor_run", status: "running", count: 9 }],
+          plugin_use: [],
+          plugin_use_by_user: [],
+        });
+      }
+      throw new Error(`unexpected ${input}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    replica.inFlight = ZERO_PENDING;
+    replica.inFlightDeltas = [];
+    replica.launches = [];
+
+    const { rerender, client } = open();
+    expect(screen.getByRole("status")).toHaveTextContent("Loading…");
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Disconnect (`undefined`) triggers REST fallback + liveSubject subscription.
+    replica.inFlight = undefined;
+    rerender(
+      <LiveQueryProvider client={client}>
+        <Activity />
+      </LiveQueryProvider>,
+    );
+
+    const inFlight = await screen.findByRole("table", { name: "In flight" });
+    expect(within(inFlight).getByText("harbor_run").closest("tr")).toHaveTextContent("running9");
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+
+    await act(async () => emitChange([liveSubject.activity]));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  });
+
+  it("re-arms past MAX_TIMEOUT_MS until the full 30-day bucket boundary", /** Verify long waits split cleanly at MAX_TIMEOUT_MS without looping. */ () => {
+    const start = new Date("2026-12-02T12:00:00.000Z").getTime();
+    const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
+    const remainingMs = thirtyDaysMs + 1 - MAX_TIMEOUT_MS;
+    vi.useFakeTimers();
+    vi.setSystemTime(start);
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    noFetch();
+
+    replica.launches = [
+      bucketRow({
+        sourceTable: "analyses",
+        plugin: "fresh-plugin",
+        userKey: "user_amy",
+        bucketAt: start,
+        userId: "user_amy",
+        launches: 1,
+      }),
+    ];
+    replica.names = [{ userId: "user_amy", displayName: "Amy", role: "contributor" }];
+
+    open();
+    const plugins = screen.getByRole("table", { name: "Plugins" });
+    expect(within(plugins).getByText("fresh-plugin")).toBeInTheDocument();
+    expect(setTimeoutSpy.mock.calls.filter(/** Match clamped MAX_TIMEOUT_MS timer. */ ([, delay]) => delay === MAX_TIMEOUT_MS)).toHaveLength(1);
+
+    act(/** Advance through clamped timeout step. */ () => {
+      vi.advanceTimersByTime(MAX_TIMEOUT_MS);
+    });
+    // Still inside 30d window; re-arms for the remainder.
+    expect(within(plugins).getByText("fresh-plugin")).toBeInTheDocument();
+    expect(setTimeoutSpy.mock.calls.filter(/** Match remainder boundary timer. */ ([, delay]) => delay === remainingMs)).toHaveLength(1);
+
+    act(/** Advance through remainder to expire bucket. */ () => {
+      vi.advanceTimersByTime(remainingMs);
+    });
+    expect(within(plugins).queryByText("fresh-plugin")).not.toBeInTheDocument();
+    const callsAfterExpiry = setTimeoutSpy.mock.calls.length;
+    act(/** Confirm no further timers fire once empty. */ () => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(setTimeoutSpy.mock.calls.length).toBe(callsAfterExpiry);
+  });
+});

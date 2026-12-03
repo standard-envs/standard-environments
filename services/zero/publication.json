@@ -26,6 +26,41 @@
       ]
     },
     {
+      "table": "activity_in_flight_counts",
+      "columns": [
+        "count",
+        "name",
+        "owner_key",
+        "source",
+        "source_table",
+        "status"
+      ]
+    },
+    {
+      "table": "activity_in_flight_deltas",
+      "columns": [
+        "delta",
+        "delta_id",
+        "name",
+        "owner_key",
+        "source",
+        "source_table",
+        "status"
+      ]
+    },
+    {
+      "table": "activity_launch_buckets",
+      "columns": [
+        "bucket_at",
+        "launches",
+        "owner_key",
+        "plugin",
+        "source_table",
+        "user_id",
+        "user_key"
+      ]
+    },
+    {
       "table": "analyze_board_keys",
       "columns": [
         "board_id",

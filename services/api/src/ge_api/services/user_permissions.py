@@ -3,12 +3,10 @@ account's list and the triggers that rewrite it in the writer's own transaction.
 
 from __future__ import annotations
 
+from ge_api.db.tables.activity import OWNER_AUDIENCE_KEY as OWNER_AUDIENCE_KEY
 from ge_api.services.key_triggers import trigger_sql
 from ge_api.services.run_visibility import OPEN_BENCHMARK_KEY, audience_keys
 from ge_core.ports.identity import ADMIN_ROLES, Principal, Role, people_owner
-
-#: The People directory's replica key. Granted only where `people_owner` is true.
-OWNER_AUDIENCE_KEY = "audience:owner"
 
 #: Each table whose write changes an account's keys: the accounts a row `r` names, and
 #: the columns an update must change before it names any account.

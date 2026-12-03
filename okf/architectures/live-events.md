@@ -754,7 +754,8 @@ The guard's group holds one row of each `RETRY_LOADED` table on its slots' jobs,
 that pass has rows to defer. `RETRY_PLACES` merges those lists for it.
 
 Migration `20261105_live_activity_notify` adds one function, `live_activity()`, which sends the
-bare subject `activity`. Its own registry, `ACTIVITY_TABLES`, triggers it on insert and delete
+bare subject `activity` used by Settings > Activity's REST fallback (`!fromZero && !zeroPending`;
+normal owner reads come from Zero's `activity.*` projections, `zero-display-sync.md`). Its own registry, `ACTIVITY_TABLES`, triggers it on insert and delete
 in `job_submissions`, `analyses`, `task_qa_sessions` and `skill2env_generations`, and on an
 update of `status` in the first three, the column Activity reads for work in flight. A
 skill2env generation's in-flight work is its job's row, so its `stage` wakes nothing.
