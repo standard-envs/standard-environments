@@ -62,7 +62,7 @@ class LeaderboardTaskTotals(Base):
     job_ids: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid), nullable=False)
     judges: Mapped[list[Any]] = mapped_column(JSONB, nullable=False)
     #: The code version that wrote the row; `stored_owners` reads an owner with a row
-    #: below `WRITER_VERSION` as unstored, and older code leaves the default.
+    #: below `WRITER_VERSION` as unstored; pre-column code leaves the default.
     writer_version: Mapped[int] = mapped_column(
         sa.SmallInteger, nullable=False, server_default="1"
     )

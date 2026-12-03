@@ -244,6 +244,14 @@ async def test_an_owner_holding_an_older_writers_row_reads_live():
     assert least > int(default)
 
 
+async def test_an_owner_holding_a_row_from_the_rollout_overlap_reads_live():
+    """A version-2 row may date from STA-155's rollout, when an older worker still
+    skipped unmarked holders, so its owner stays unstored until stored whole again."""
+    _, least = await _stored_check()
+
+    assert least > 2
+
+
 async def test_a_rewritten_owner_folds():
     """A rewrite fills each column `TOTALS_COLUMNS` names, its writer version among
     them, at a version `stored_owners` takes, so the owner's builds fold its rows."""
