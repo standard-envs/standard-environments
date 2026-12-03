@@ -13,6 +13,8 @@ from ge_api.db.tables import User, UserCliModels
 from ge_api.services.user_cli_models import (
     ListingClaim,
     ListingGroup,
+    _checked,
+    _entry,
     asks_for,
     bound_catalog_fields,
     group_entries,
@@ -137,16 +139,20 @@ def _stored(
     checked_at: str | None = None,
     listed_with: str | None = None,
 ) -> dict[str, object]:
-    """One stored listing, empty of models when the try failed."""
-    entry: dict[str, object] = {
-        "models": [] if models is None else models,
-        "listed_at": listed_at,
-        "unusable": [] if unusable is None else unusable,
-        "listed_with": listed_with,
-    }
-    if checked_at is not None:
-        entry["checked_at"] = checked_at
-    return entry
+    """One listing as `_entry` stores it, stamped by `_checked` when tried again."""
+    held = [] if models is None else models
+    refused = () if unusable is None else tuple(unusable)
+    entry = _entry(
+        models=held,
+        reason=None if held else "credential_unusable",
+        reported_version=None,
+        listed_at=datetime.fromisoformat(listed_at),
+        listed_with=listed_with,
+        unusable=refused,
+    )
+    if checked_at is None:
+        return entry
+    return _checked(entry, datetime.fromisoformat(checked_at), "0.1", refused)
 
 
 _GOOD = [{"id": "made-up"}]
@@ -203,7 +209,12 @@ def test_the_newest_try_names_the_unusable_sign_ins() -> None:
     """A later check beats a list that was stored more recently."""
     versions = {
         "0.1": {
-            SUB.value: _stored(listed_at=_EARLY, unusable=[str(A)], checked_at=_NEWEST)
+            SUB.value: _stored(
+                listed_at=_EARLY,
+                models=_GOOD,
+                unusable=[str(A)],
+                checked_at=_NEWEST,
+            )
         },
         "0.2": {SUB.value: _stored(listed_at=_LATER, unusable=[str(B)])},
     }
@@ -219,9 +230,7 @@ def test_the_newest_good_list_names_who_listed_it() -> None:
     """A later failed try does not replace the newest list that has models."""
     versions = {
         "0.1": {SUB.value: _stored(listed_at=_EARLY, models=_GOOD, listed_with=str(A))},
-        "0.2": {
-            SUB.value: _stored(listed_at=_LATER, listed_with=str(B), checked_at=_NEWEST)
-        },
+        "0.2": {SUB.value: _stored(listed_at=_LATER, listed_with=str(B))},
     }
     assert last_listed_with(versions, SUB.value) == str(A)
 
@@ -240,7 +249,7 @@ def test_an_entry_was_tried_at_its_latest_stamp(
     checked_at: str | None, tried: str
 ) -> None:
     """A kept list was last tried when it was checked, else when it was stored."""
-    entry = _stored(listed_at=_EARLY, checked_at=checked_at)
+    entry = _stored(listed_at=_EARLY, models=_GOOD, checked_at=checked_at)
     assert last_attempt(entry) == datetime.fromisoformat(tried)
 
 
@@ -248,6 +257,14 @@ def test_a_request_asks_only_for_its_kind_and_key() -> None:
     """The request names this group's kind and, for a per-key row, its key."""
     request = {"kind": KEY.value, "sign_in": str(A)}
     assert asks_for(request, _group(KEY, A, "muse-code")) is True
+
+
+def test_a_shared_request_asks_for_the_shared_group() -> None:
+    """A kind request with no sign-in asks for that kind's one shared group."""
+    request = {"kind": SUB.value}
+    group = _group(SUB)
+    assert asks_for(request, group) is True
+    assert request_covers(request, group) is True
 
 
 def test_a_request_for_another_key_does_not_ask_for_this_group() -> None:
