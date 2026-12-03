@@ -691,9 +691,13 @@ async def test_a_claim_selects_its_range_or_only_the_named_tasks(named: bool) ->
 
     await campaigns._claim(session, here, OWNER)
 
-    params = bound(session.asked[CLAIM][0].select)
+    select = session.asked[CLAIM][0].select
+    params = bound(select)
     assert ([a] in params) is named
     assert (2 in params and 7 in params) is not named
+    # Only this campaign's held claims take a task; another campaign's leave it open.
+    (taken,) = (c for c in select.whereclause.clauses if "open" in bound(c))
+    assert here.campaign_id in bound(taken)
 
 
 @pytest.mark.parametrize("check_returned", [False, True])
