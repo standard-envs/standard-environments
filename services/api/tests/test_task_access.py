@@ -76,8 +76,16 @@ def test_unapproved_origin_returned_fork_and_public_member_predicates() -> None:
     assert "custom_benchmarks.benchmark_id = custom_benchmark_tasks.benchmark_id" in (
         member_sql
     )
-    assert "custom_benchmarks.visibility = 'public'" in member_sql
-    assert "NOT (EXISTS" in member_sql
+    assert (
+        "custom_benchmarks.visibility = 'public' "
+        "AND custom_benchmarks.archived_at IS NULL "
+        "AND custom_benchmarks.deletion_started_at IS NULL"
+    ) in member_sql
+    assert (
+        "AND NOT (EXISTS (SELECT 1 FROM tasks AS tasks_1 "
+        "WHERE tasks_1.task_id = custom_benchmark_tasks.task_id "
+        "AND tasks_1.generated_origin = 'unapproved'))"
+    ) in member_sql
 
 
 def test_shared_task_enforces_contributor_or_admin_authority_for_edits() -> None:

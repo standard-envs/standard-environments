@@ -125,8 +125,10 @@ async def test_write_account_profile_updates_gateway_recording_flag() -> None:
     toggle_compiled = toggle_session.execute.await_args.args[0].compile(
         dialect=postgresql.dialect()
     )
-    assert "record_gateway_calls = excluded.record_gateway_calls" in str(
-        toggle_compiled
+    toggle_sql = " ".join(str(toggle_compiled).split())
+    assert (
+        toggle_sql.split("DO UPDATE SET ", 1)[1]
+        == "record_gateway_calls = excluded.record_gateway_calls"
     )
     assert toggle_compiled.params["profile_complete"] is False
     assert toggle_compiled.params["record_gateway_calls"] is True
@@ -145,7 +147,10 @@ async def test_write_account_profile_defaults_gateway_recording_to_true() -> Non
         dialect=postgresql.dialect()
     )
     default_sql = " ".join(str(default_compiled).split())
-    assert "record_gateway_calls =" not in default_sql.split("DO UPDATE SET", 1)[1]
+    assert (
+        default_sql.split("DO UPDATE SET ", 1)[1]
+        == "github_username = excluded.github_username"
+    )
     assert default_compiled.params["record_gateway_calls"] is True
 
 
