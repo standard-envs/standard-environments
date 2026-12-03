@@ -134,11 +134,13 @@ def selects(picks: list[Pick] | None, *path: str) -> bool:
 
 def cut(data: Any, picks: list[Pick] | None, fragments: dict[str, tuple[str, list[Pick]]]) -> Any:
     """`data` with only the selected fields; a fragment applies where `__typename` is its type. A callable value
-    is called with the picks under its field, only when the query selects it, as a pull request's conversation is."""
+    is called with the picks under its field, or none on a level picked whole, only when the answer holds it."""
     if isinstance(data, list):
         return [cut(item, picks, fragments) for item in data]
-    if not isinstance(data, dict) or picks is None:
+    if not isinstance(data, dict):
         return data
+    if picks is None:
+        return {key: cut(value(None) if callable(value) else value, None, fragments) for key, value in data.items()}
     out: dict[str, Any] = {}
     for kind, name, inner in picks:
         if kind == "spread":
