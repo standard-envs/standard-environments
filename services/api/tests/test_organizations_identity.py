@@ -430,11 +430,7 @@ def test_organizations_backfill_sql_is_idempotent_and_maps_roles() -> None:
     )
     assert (
         "WHERE NOT EXISTS ( SELECT 1 FROM organizations "
-        "WHERE kind = 'internal'::organization_kind )"
-        in internal_sql
-        or "WHERE NOT EXISTS (SELECT 1 FROM organizations "
-        "WHERE kind = 'internal'::organization_kind)"
-        in internal_sql
+        "WHERE kind = 'internal'::organization_kind )" in internal_sql
     )
 
     personal_sql = _normalize_sql(migration.BACKFILL_PERSONAL_ORGANIZATIONS_SQL)

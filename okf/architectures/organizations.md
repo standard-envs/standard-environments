@@ -60,12 +60,17 @@ There is no separate `billing` role (principal decision, 2026-12-03).
   and one `OrganizationMember(role=OWNER, user_id=user.user_id)` in the same
   `resolve()` transaction as the new `User`, `Identity`, and `Contributor` rows.
   A revoked session aborts before `User` insertion and creates no organization.
+  (Local dev fixture helpers such as `testing.py` and `cli._ensure_user` are
+  outside WorkOS sign-in and are not wired here.)
 - **Migration backfill (`20261203_organizations.py`):** runs at deploy, seeding
   the singleton `Standard Environments` (`internal`) organization, one
   `Personal` (`personal`) organization and `owner` membership per existing user,
   and `Standard Environments` memberships for every `admin` (`owner`) and `dev`
-  (`member`). All four backfill statements are idempotent (`WHERE NOT EXISTS` /
-  `ON CONFLICT DO NOTHING`).
+  (`member`) as of migration time. Later role changes do not sync
+  `organization_members` in PR A; step 2's `launch_organization(user_id)` routes
+  `admin`/`dev` launches directly by current `users.role`, and step 3 adds
+  membership management. All four backfill statements are idempotent
+  (`WHERE NOT EXISTS` / `ON CONFLICT DO NOTHING`).
 
 ## Rollout boundary (steps 2–3)
 
