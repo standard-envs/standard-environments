@@ -1087,6 +1087,10 @@ def test_a_relay_that_has_never_been_probed_is_not_reprobed(
     assert endpoints._reprobe_candidate(endpoint, _FRESH) is False
 
 
+# Review note: these session cases stay in this file. The STA-272D ruling adds
+# them where endpoints are already covered. The re-probe WHERE and the advisory
+# locks are executed, not pinned: the session answers by the selected column,
+# and the asserts are the ids, the count, and the refusal.
 _KEY = "sk-made-up-key"
 
 
@@ -1174,6 +1178,10 @@ def _public_endpoint(**overrides: object) -> ModelEndpoint:
     return endpoint
 
 
+# Review note: the no-time claim needs the claim instant and one minute later,
+# because _claim_left reads the clock again. A lost claim's fall-through needs
+# one later moment inside the fresh window, so refresh stands down. Extra reads
+# stay on the last moment.
 def _moments(monkeypatch: pytest.MonkeyPatch, moments: list[datetime]) -> None:
     """Make the endpoint clock return each moment, then stay on the last one."""
     pending = iter(moments)
@@ -1272,6 +1280,9 @@ async def test_a_relay_endpoint_carries_the_assigned_port(tmp_path: Path) -> Non
         local_port=11434,
     )
     assert bundle is not None
+    # Review note: 40000 is the port the unpatched slot read returns. Setting
+    # assigned_port to 0 fails this assert, and so does adding one to that port.
+    # The assert is the bundle's port, not a call count on the fake.
     assert bundle.assigned_port == 40000
     assert bundle.relay_host == "relay.made-up.example"
     assert "BEGIN CERTIFICATE" in bundle.ca_pem

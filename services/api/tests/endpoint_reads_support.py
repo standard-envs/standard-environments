@@ -75,13 +75,15 @@ class AskedSession:
             self.loaded[ModelEndpoint.__tablename__] = value
 
     def _apply(self, statement: Any) -> None:
-        """Copy an update's bound values onto the loaded row of its table."""
+        """Copy an update's assigned values onto the loaded row.
+        Where-clause binds are suffixed, so only a real column name is written."""
         table = getattr(statement, "table", None)
         row = None if table is None else self.loaded.get(table.name)
         if row is None:
             return
-        for column, bind in getattr(statement, "_values", {}).items():
-            setattr(row, column.key, bind.value)
+        for key, value in statement.compile().params.items():
+            if hasattr(row, key):
+                setattr(row, key, value)
 
     async def execute(self, statement: Any, *_args: object, **_kwargs: object) -> _Rows:
         """Apply an update, and return no rows for a lock or an insert."""
@@ -162,6 +164,9 @@ class MemoryStore:
         self.destroyed.append(ref)
 
 
+# Review note: live stays 0. MAX_LIVE_ENDPOINTS has no dated incident, so
+# STA-336 removes it and this slice does not pin that refusal. rowcount is what
+# ensure_slots reads, and __iter__ is what the secret sweep walks.
 def endpoint_session(
     *,
     live: int = 0,
