@@ -27,6 +27,7 @@ from ge_api.schemas import (
 from ge_api.services import (
     campaign_comparison,
     campaigns,
+    score_projection,
 )
 from ge_api.services.campaign_cells import LIVE_STATUSES
 from ge_api.services.campaign_source import CampaignSource
@@ -373,6 +374,47 @@ async def test_the_price_check_refuses_a_range_with_nothing_to_claim(
             await can_price()
     params = bound(session.asked[EXISTS][0])
     assert all(value in params for value in (here.campaign_id, OWNER.user_id, "join-2"))
+
+
+async def test_a_join_naming_no_level_claims_at_the_default_its_campaign_ran_at(
+    joining: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A join naming no level on a campaign locked at the CLI's default reaches its
+    claim with that default kept, so its group runs at the campaign's level."""
+    here = joined()
+    here.reasoning_effort = None
+    claims: list[campaigns._Join] = []
+
+    async def claim(session: Reads, join: campaigns._Join, *_: Any) -> Any:
+        """Record the join claimed."""
+        claims.append(join)
+        return "joined", None
+
+    async def passed(*_: Any, **__: Any) -> None:
+        """Skip a projection, hold, restore or store the join makes around its claim."""
+
+    for name, seam in {
+        "hold_campaigns": passed,
+        "readopt_open_returned": passed,
+        "adopt_scored": passed,
+        "_claim_launch_bind": claim,
+        "store_starter_may_end": passed,
+        "store_campaign_viewer": passed,
+    }.items():
+        monkeypatch.setattr(campaigns, name, seam)
+    monkeypatch.setattr(score_projection, "project_before_locks", passed)
+    body = CampaignJoinRequest(
+        from_ordinal=0, to_ordinal=4, idempotency_key="join-2", run=launch()
+    )
+
+    joined_as = await campaigns.join_campaign(
+        Reads({LIVE: [here]}), OWNER, here.campaign_id, body, launch=unlaunched
+    )
+
+    assert joined_as == "joined"
+    (claimed,) = claims
+    assert claimed.run.keeps_default_effort is True
+    assert body.run.keeps_default_effort is False
 
 
 class Gap:
