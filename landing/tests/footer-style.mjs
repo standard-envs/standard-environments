@@ -2,28 +2,58 @@
 import assert from "node:assert/strict";
 import { parseHTML } from "linkedom";
 
-/** Splits a stylesheet into its innermost rules, each with its selector list and its declarations. A brace or `@` counts only
- * outside strings and comments, and a selector drops its comments, so `content: "Harbor {}"` stays one rule. */
+/** Splits a stylesheet into rules, each with its selector list and only its own declarations, a nested rule's selector read inside
+ * its parent's. A brace or `;` counts only outside strings, comments and escapes, so `content: "Harbor {}"` stays one rule. */
 export function styleRules(css) {
   const rules = [];
+  // Each open block keeps where its head starts and its `{` is, the nested blocks cut from its body, the rule it fills, if any,
+  // and the rule its children nest in.
+  const open = [];
   let list = "";
-  let head = "";
-  let open = -1;
+  let from = 0;
   for (let i = 0; i < css.length; i++) {
+    const quoted = quotedEnd(css, i);
     if (css.startsWith("/*", i)) {
       const end = css.indexOf("*/", i + 2);
       i = end < 0 ? css.length : end + 1;
-    } else if (css[i] === '"' || css[i] === "'") {
-      const end = stringEnd(css, i);
-      list += css.slice(i, end + 1);
-      i = end;
-    } else if (css[i] === "{") [head, list, open] = [list, "", i];
-    else if (css[i] === "}") {
-      if (open >= 0 && head.trim()) rules.push({ selectors: selectorList(head), body: css.slice(open + 1, i) });
-      [list, open] = ["", -1];
-    } else list = css[i] === "@" ? "" : list + css[i];
+    } else if (quoted >= 0) {
+      list += css.slice(i, quoted + 1);
+      i = quoted;
+    } else if (css[i] === "{") {
+      const head = list.trim();
+      const scope = open.at(-1)?.scope;
+      // An at-rule such as `@media` inside a rule applies its declarations to that rule's selectors; one outside any rule has none.
+      const selectors = head.startsWith("@") ? scope?.selectors : head && selectorList(head).map(/** Reads one selector inside its parent's. */ (selector) => (scope ? nestedIn(selector, scope.selectors) : selector));
+      const rule = selectors ? { selectors, body: "" } : null;
+      if (rule) rules.push(rule);
+      open.push({ from, at: i, cuts: [], rule, scope: head.startsWith("@") ? scope : (rule ?? scope) });
+      [list, from] = ["", i + 1];
+    } else if (css[i] === "}") {
+      const block = open.pop();
+      if (block) {
+        let [body, at] = ["", block.at + 1];
+        for (const [start, end] of block.cuts) [body, at] = [body + css.slice(at, start), end];
+        if (block.rule) block.rule.body = body + css.slice(at, i);
+        open.at(-1)?.cuts.push([block.from, i + 1]);
+      }
+      [list, from] = ["", i + 1];
+    } else if (css[i] === ";") [list, from] = ["", i + 1];
+    else list += css[i];
   }
   return rules;
+}
+
+/** Reads a nested selector inside its parent's list: each `&` outside strings and escapes becomes the list in `:is()`, and a selector
+ * with no `&` gets that `:is()` and a space in front, as CSS nesting reads it. */
+function nestedIn(selector, parents) {
+  const is = `:is(${parents.join(", ")})`;
+  let out = "";
+  for (let i = 0; i < selector.length; i++) {
+    const quoted = quotedEnd(selector, i);
+    if (quoted >= 0) [out, i] = [out + selector.slice(i, quoted + 1), quoted];
+    else out += selector[i] === "&" ? is : selector[i];
+  }
+  return out === selector ? `${is} ${selector}` : out;
 }
 
 /** Cuts a selector list at commas outside parentheses and trims each selector. */
@@ -41,17 +71,23 @@ function selectorList(list) {
 /** Rewrites a selector's link states as `:is(*)`, or as `:not(*)` under an odd number of `:not(`, so it matches a link whenever
  * some state would, as `.footer a:not(:hover)` does a resting link; ::before, ::after and ::marker, which add content, become `:is(*)`. */
 function inSomeState(selector) {
-  const state = /^(::?(before|after)\b|::marker\b|:(hover|focus-visible|focus-within|focus|active|visited)\b)/;
+  const state = /^(::?(before|after)\b|::marker\b|:(hover|focus-visible|focus-within|focus|active|visited)\b)/i;
   const negated = [];
   let out = "";
   for (let i = 0; i < selector.length; ) {
     const found = state.exec(selector.slice(i));
+    const quoted = quotedEnd(selector, i);
     if (found) {
       out += found[3] && negated.filter(Boolean).length % 2 ? ":not(*)" : ":is(*)";
       i += found[0].length;
       continue;
     }
-    if (selector[i] === "(") negated.push(out.endsWith(":not"));
+    if (quoted >= 0) {
+      out += selector.slice(i, quoted + 1);
+      i = quoted + 1;
+      continue;
+    }
+    if (selector[i] === "(") negated.push(/:not$/i.test(out));
     if (selector[i] === ")") negated.pop();
     out += selector[i++];
   }
@@ -107,7 +143,7 @@ export function declarations(body) {
   }
   return texts.flatMap(/** Cuts one declaration at its first colon. */ (text) => {
     const colon = text.indexOf(":");
-    return colon < 0 ? [] : [[text.slice(0, colon).trim().toLowerCase(), text.slice(colon + 1).replace(/!important\s*$/i, "").trim().toLowerCase()]];
+    return colon < 0 ? [] : [[text.slice(0, colon).trim().toLowerCase(), text.slice(colon + 1).replace(/!\s*important\s*$/i, "").trim().toLowerCase()]];
   });
 }
 
@@ -137,6 +173,23 @@ function stringEnd(value, at) {
   let i = at + 1;
   while (i < value.length && value[i] !== value[at]) i += value[i] === "\\" ? 2 : 1;
   return Math.min(i, value.length);
+}
+
+/** Finds the last character of the string or escaped character that starts at `at`, or -1 when neither starts there. */
+function quotedEnd(text, at) {
+  if (text[at] === "\\") return at + 1;
+  return text[at] === '"' || text[at] === "'" ? stringEnd(text, at) : -1;
+}
+
+/** Drops each string and escaped character from a selector or value, leaving the names and calls CSS reads in it. */
+function unquoted(text) {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const quoted = quotedEnd(text, i);
+    if (quoted >= 0) i = quoted;
+    else out += text[i];
+  }
+  return out;
 }
 
 /** Reads a value as the text it shows: each string decoded alone, escapes read and line continuations dropped, as `"\48" "arbor"`
@@ -244,8 +297,9 @@ export function footerReach(aimFor, css, pages) {
   const sheets = styleRules(css);
   // A theme is a root `data-theme` value the built styles name, which the theme script sets after load.
   const themes = [null, ...new Set([...css.matchAll(/\[data-theme="?([\w-]+)"?\]/g)].map(/** Reads one theme's name. */ ([, theme]) => theme))];
-  // Keyframe stops and the pseudo-elements left after `inSomeState` (::selection, ::backdrop) draw no box, add no text and are skipped.
-  const skipped = /^(from|to|[\d.]+%)$|::|:(first-line|first-letter)\b/;
+  // Keyframe stops and the pseudo-elements left after `inSomeState` (::selection, ::backdrop) draw no box, add no text and are skipped;
+  // a `::` inside a selector's string is text, not a pseudo-element.
+  const skipped = /^(from|to|[\d.]+%)$|::|:(first-line|first-letter)\b/i;
   const found = new Set();
   const unread = new Set();
   for (const [file, html] of pages) {
@@ -271,7 +325,7 @@ export function footerReach(aimFor, css, pages) {
       for (const { selectors, at } of aims) {
         for (const selector of selectors) {
           const rest = inSomeState(selector);
-          if (skipped.test(rest)) continue;
+          if (skipped.test(unquoted(rest))) continue;
           try {
             if (at.some(/** Tells whether the selector reaches this footer element. */ (element) => element.matches(rest))) found.add(`${file}: ${selector}`);
           } catch {

@@ -33,6 +33,7 @@ test("a footer-link declaration counts as a button's box only when it draws one"
     ["background: rgba(0, 0, 0, 0)", false],
     ["background-color: rgb(0 0 0 / 0%)", false],
     ["background: transparent !important", false],
+    ["background: transparent ! important", false],
     ["background: transparent /* was var(--button) */", false],
     ["background: #0000", false],
     ["padding: 0 0", false],
@@ -72,6 +73,22 @@ test("a brace inside a string or comment leaves its rule whole", () => {
   ]);
   const page = ["x.html", '<html><body><footer><a href="/x">x</a></footer></body></html>'];
   assert.deepEqual(footerReach(harborAim, css, [page]), ["x.html: footer::after"]);
+});
+
+/** Checks a nested rule keeps its declarations out of its parent's and reads its selector inside the parent's, as an at-rule nested
+ * in a rule does with the parent's selector, and a statement at-rule such as `@charset` ends at its `;`. */
+test("a nested rule and a statement at-rule leave each rule's selector and declarations whole", () => {
+  const css = '@charset "utf-8"; @import url(x.css); footer a { padding: 4px; &:hover { color: red } .x { margin: 0 } } @media (width > 1px) { nav a { @media (width > 2px) { padding: 1px } } }';
+  assert.deepEqual(styleRules(css).map(/** Reads one rule's selectors and declarations. */ ({ selectors, body }) => [selectors, declarations(body)]), [
+    [["footer a"], [["padding", "4px"]]],
+    [[":is(footer a):hover"], [["color", "red"]]],
+    [[":is(footer a) .x"], [["margin", "0"]]],
+    [["nav a"], []],
+    [["nav a"], [["padding", "1px"]]],
+  ]);
+  const page = ["x.html", '<html><body><footer><nav><a href="/x">x</a></nav></footer></body></html>'];
+  const nested = "footer a { padding: 4px; &:hover { color: red } } footer nav { color: red; a:hover { background: var(--button) } }";
+  assert.deepEqual(footerReach(buttonAim, nested, [page]), ["x.html: footer a", "x.html: :is(footer nav) a:hover"]);
 });
 
 /** Checks harborValue on values the built styles may not contain: each way a value can show Harbor and each it does not. */
@@ -146,6 +163,15 @@ test("a footer button rule limited to resting links or to one theme is reported"
   const css = 'footer a:not(:hover) { background: var(--button) } :root[data-theme="dark"] footer nav a { padding: 4px } :root[data-theme="dark"] .x { padding: 4px }';
   const page = ["x.html", '<html><body><footer><nav><a href="/x">x</a></nav></footer></body></html>'];
   assert.deepEqual(footerReach(buttonAim, css, [page]), ["x.html: footer a:not(:hover)", 'x.html: :root[data-theme="dark"] footer nav a']);
+});
+
+/** Checks footerReach reads a link state, `:not(` or pseudo-element written in any case, and leaves a `::` or state name inside
+ * a selector's string, or an escaped `:` in a class name, as written. */
+test("a footer rule's state names are read in any case, and its strings and escapes as written", () => {
+  const css = 'footer a:HOVER { padding: 4px } footer a:NOT(:Hover) { padding: 4px } footer a[title*="::"] { padding: 4px } footer a[title^=":hover"] { padding: 4px } .x\\:hover { padding: 4px }';
+  const page = ["x.html", '<html><body><footer><a href="/x" title=":hover::b" class="x:hover">x</a></footer></body></html>'];
+  assert.deepEqual(footerReach(buttonAim, css, [page]), ["x.html: footer a:HOVER", "x.html: footer a:NOT(:Hover)", 'x.html: footer a[title*="::"]', 'x.html: footer a[title^=":hover"]', "x.html: .x\\:hover"]);
+  assert.deepEqual(footerReach(harborAim, 'footer a::BEFORE { content: "Harbor" }', [page]), ["x.html: footer a::BEFORE"]);
 });
 
 /** Checks footerReach reads each `attr()` from the footer element a rule reaches, or its fallback where that element has no such
