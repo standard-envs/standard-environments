@@ -39,24 +39,56 @@ def proposal(**changes):
 
 def test_replace_preserves_target_id_and_nested_neighbors():
     """A replacement keeps the existing anchor and leaves siblings in order."""
-    source = [{"id": "parent", "children": [{"id": "intro"}, {"id": "next"}]}]
-    replacements = [{"id": "new", "content": "new text"}, {"id": "extra"}]
+    from ge_api.services.docs_content import validate_blocks
+
+    source: list[dict[str, Any]] = [
+        {
+            "id": "parent",
+            "type": "paragraph",
+            "content": [],
+            "children": [
+                {"id": "intro", "type": "paragraph", "content": []},
+                {"id": "next", "type": "paragraph", "content": []},
+            ],
+        }
+    ]
+    replacements: list[dict[str, Any]] = [
+        {
+            "id": "new",
+            "type": "paragraph",
+            "content": [{"type": "text", "text": "new text", "styles": {}}],
+        },
+        {"id": "extra", "type": "paragraph", "content": []},
+    ]
+    validate_blocks(source)
+    validate_blocks(replacements)
     result = docs_proposals.apply_blocks(source, "intro", replacements, "replace")
     assert result == [
         {
             "id": "parent",
+            "type": "paragraph",
+            "content": [],
             "children": [
-                {"id": "intro", "content": "new text"},
-                {"id": "extra"},
-                {"id": "next", "children": []},
+                {
+                    "id": "intro",
+                    "type": "paragraph",
+                    "content": [{"type": "text", "text": "new text", "styles": {}}],
+                },
+                {"id": "extra", "type": "paragraph", "content": []},
+                {"id": "next", "type": "paragraph", "content": [], "children": []},
             ],
         }
     ]
-    assert source == [{"id": "parent", "children": [{"id": "intro"}, {"id": "next"}]}]
+    assert source[0]["children"] == [
+        {"id": "intro", "type": "paragraph", "content": []},
+        {"id": "next", "type": "paragraph", "content": []},
+    ]
 
 
 def test_insert_keeps_the_target_and_adds_new_blocks_after_it():
     """Insertion preserves the original target before the proposed blocks."""
+    from ge_api.services.docs_content import validate_blocks
+
     source: list[dict[str, Any]] = [
         {
             "id": "intro",
@@ -64,9 +96,14 @@ def test_insert_keeps_the_target_and_adds_new_blocks_after_it():
             "props": {"textAlignment": "center"},
             "content": [{"type": "text", "text": "Original", "styles": {}}],
         },
-        {"id": "next"},
+        {"id": "next", "type": "paragraph", "content": []},
     ]
-    result = docs_proposals.apply_blocks(source, "intro", [{"id": "added"}], "insert")
+    additions: list[dict[str, Any]] = [
+        {"id": "added", "type": "paragraph", "content": []}
+    ]
+    validate_blocks(source)
+    validate_blocks(additions)
+    result = docs_proposals.apply_blocks(source, "intro", additions, "insert")
     assert [block["id"] for block in result] == ["intro", "added", "next"]
     assert result[0] == {
         "id": "intro",

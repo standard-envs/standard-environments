@@ -448,3 +448,53 @@ async def test_create_reply_inherits_its_public_thread_anchor(monkeypatch):
     )
     assert result["anchor_status"] == "current"
     session.commit.assert_awaited_once()
+
+
+@pytest.mark.parametrize("resolved", [False, True])
+async def test_resolve_root_updates_the_whole_thread_and_commits(resolved):
+    """An operator sets the requested state on the root and its replies."""
+    import sqlalchemy as sa
+    from sqlalchemy.sql.dml import Update
+    from sqlalchemy.sql.selectable import Select
+
+    from ge_api.db.tables.docs import DocComment
+    from ge_api.services.docs_content import ResolveIn
+
+    page_id, revision_id, thread_id = uuid4(), uuid4(), uuid4()
+    root = comment(
+        id=thread_id,
+        page_id=page_id,
+        revision_id=revision_id,
+        parent_id=None,
+        block_id=None,
+        public=True,
+        resolved=not resolved,
+    )
+    page = namespace(
+        id=page_id, revision_id=revision_id, published_revision_id=revision_id
+    )
+    revision = namespace(id=revision_id, page_id=page_id)
+
+    async def execute(statement):
+        """Simulate session synchronization using the actual update value."""
+        if isinstance(statement, Update):
+            root.resolved = statement.compile().params["resolved"]
+        elif isinstance(statement, Select):
+            return Mock(first=Mock(return_value=(page, revision)))
+        return None
+
+    session = namespace(
+        execute=AsyncMock(side_effect=execute),
+        get=AsyncMock(return_value=root),
+        commit=AsyncMock(),
+    )
+    result = await docs_comments.resolve_comment(
+        session, namespace(is_admin=True), thread_id, ResolveIn(resolved=resolved)
+    )
+    update = session.execute.await_args_list[1].args[0]
+    expected = sa.or_(DocComment.id == thread_id, DocComment.parent_id == thread_id)
+    assert update.whereclause.compare(expected)
+    assert update.compile().params["resolved"] is resolved
+    assert result["id"] == thread_id
+    assert result["resolved"] is resolved
+    session.commit.assert_awaited_once()

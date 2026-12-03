@@ -27,7 +27,7 @@ def has_predicate(statement: Any, predicate: Any) -> bool:
             and any(conjunct_has(child) for child in clause.clauses)
         )
 
-    if any(conjunct_has(clause) for clause in statement._where_criteria):
+    if statement.whereclause is not None and conjunct_has(statement.whereclause):
         return True
     sources = statement.get_final_froms()
     return (

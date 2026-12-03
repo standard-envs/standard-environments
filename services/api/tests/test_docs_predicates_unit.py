@@ -37,3 +37,23 @@ def test_unrelated_exists_does_not_guard_outer_rows():
     inner: Any = sa.select(sa.column("id")).where(guard)
     statement: Any = sa.select(sa.column("id")).where(inner.exists())
     assert not has_predicate(statement, guard)
+
+
+def test_predicate_helper_uses_the_public_where_interface():
+    """A select facade exposing only public accessors supports guard checks."""
+    guard = sa.column("public").is_(True)
+    real: Any = sa.select(sa.column("id")).where(guard)
+
+    class PublicSelect:
+        """Expose only the select accessors needed to inspect its predicates."""
+
+        @property
+        def whereclause(self):
+            """Return the select's public WHERE expression."""
+            return real.whereclause
+
+        def get_final_froms(self):
+            """Return the select's public FROM collection."""
+            return real.get_final_froms()
+
+    assert has_predicate(PublicSelect(), guard)

@@ -50,22 +50,30 @@ def test_expected_revision_accepts_the_current_draft() -> None:
 
 def test_page_output_hides_source_refs_in_published_view() -> None:
     """Published snapshots expose blocks but never the private source refs."""
-    page = namespace(id="page", published_revision_id="pub")
+    import json
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    from ge_api.services.docs_content import validate_blocks
+
+    revision_id = uuid4()
+    page = namespace(id=uuid4(), published_revision_id=revision_id)
     revision = namespace(
-        id="pub",
+        id=revision_id,
         slug="guide",
         title="Guide",
         parent_id=None,
         position=0,
-        targets='[{"key":"help"}]',
-        created_at="now",
-        blocks='[{"id":"p"}]',
+        targets='[{"key":"help","block_id":null}]',
+        created_at=datetime(2026, 12, 3, tzinfo=UTC),
+        blocks='[{"id":"p","type":"paragraph","content":[]}]',
         source_refs='["private"]',
     )
+    validate_blocks(json.loads(revision.blocks))
     public = docs_pages.page_out(page, revision, "published")
     draft = docs_pages.page_out(page, revision, "draft")
     summary = docs_pages.page_out(page, revision, "draft", include_content=False)
-    assert public["blocks"] == [{"id": "p"}]
+    assert public["blocks"] == [{"id": "p", "type": "paragraph", "content": []}]
     assert "source_refs" not in public
     assert draft["source_refs"] == ["private"]
     assert "blocks" not in summary and "source_refs" not in summary
@@ -87,17 +95,24 @@ async def test_page_revision_reports_missing_selected_revision() -> None:
 
 async def test_published_slug_falls_back_to_publication_history() -> None:
     """A previous published slug resolves to the selected current public revision."""
+    from datetime import UTC, datetime
     from unittest.mock import AsyncMock, Mock
+    from uuid import uuid4
 
-    page = namespace(id="page", published_revision_id="pub")
+    from sqlalchemy.sql.selectable import Join
+
+    from ge_api.db.tables.docs import DocPage, DocPublication, DocRevision
+
+    live_id = uuid4()
+    page = namespace(id=uuid4(), published_revision_id=live_id)
     revision = namespace(
-        id="pub",
+        id=live_id,
         slug="new-name",
         title="Guide",
         parent_id=None,
         position=0,
         targets="[]",
-        created_at="now",
+        created_at=datetime(2026, 12, 3, tzinfo=UTC),
         blocks="[]",
         source_refs='["secret"]',
     )
@@ -115,6 +130,18 @@ async def test_published_slug_falls_back_to_publication_history() -> None:
     assert result["slug"] == "new-name"
     assert "source_refs" not in result
     assert session.execute.await_count == 2
+    for call in session.execute.await_args_list:
+        current = call.args[0].get_final_froms()[0]
+        joins = []
+        while isinstance(current, Join):
+            joins.append(current)
+            current = current.left
+        assert any(
+            join.onclause is not None
+            and join.onclause.compare(DocRevision.id == DocPage.published_revision_id)
+            for join in joins
+        )
+    assert any(join.right.compare(DocPublication.__table__) for join in joins)
 
 
 async def test_missing_draft_slug_does_not_read_publication_history() -> None:
