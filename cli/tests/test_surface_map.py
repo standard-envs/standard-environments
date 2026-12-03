@@ -115,6 +115,40 @@ def test_unresolved_dynamic_import_is_marked_as_unknown() -> None:
     assert "<unresolved dynamic import>" in sm.imported(module, "ge_api.routers.jobs")
 
 
+@pytest.mark.parametrize(
+    ("test_source", "support"),
+    [
+        (
+            "import importlib\nimportlib.import_module(resolve_target())\n",
+            {},
+        ),
+        (
+            "from loader_support import load\n",
+            {
+                "services/api/tests/loader_support.py": (
+                    "import importlib\nimportlib.import_module(resolve_target())\n"
+                )
+            },
+        ),
+        (
+            "def test_it(): ...\n",
+            {
+                "services/api/tests/conftest.py": (
+                    "import importlib\nimportlib.import_module(resolve_target())\n"
+                )
+            },
+        ),
+    ],
+)
+def test_unresolved_dynamic_import_widens_source_selection(
+    test_source: str, support: dict[str, str]
+) -> None:
+    """Unknown loaders in tests and helpers select that test on source changes."""
+    test = "services/api/tests/test_dynamic_loader.py"
+    current = _map({SOURCE: "def count(): ...\n"}, {test: test_source, **support})
+    assert _chosen(current, _names("count")) == {test}
+
+
 @pytest.mark.parametrize("text", ["def broken(:\n", None])
 def test_a_file_that_cannot_be_compared_counts_as_changed(text: str | None) -> None:
     """A syntax error or a deletion selects tests instead of hiding the change."""

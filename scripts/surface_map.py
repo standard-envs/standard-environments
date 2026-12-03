@@ -460,6 +460,8 @@ def _helper_links(
     uses: dict[str, set[str]] = {}
     for path in helpers.values():
         direct[path] = {names[i] for i in files[path]["imports"] if i in names}
+        if UNRESOLVED_DYNAMIC_IMPORT in files[path]["imports"]:
+            direct[path].add(UNRESOLVED_DYNAMIC_IMPORT)
         uses[path] = _helpers_used(path, files[path]["imports"], helpers)
     closed: dict[str, set[str]] = {}
     for path in helpers.values():
@@ -537,23 +539,41 @@ def build(files: dict[str, dict[str, Any]], ghosts: Iterable[str] = ()) -> Surfa
         # is not aimed at it; the module's own tests still run because they name it.
         if Path(helper).name == "conftest.py" and folder != test_root(helper):
             for source in reached:
+                if source == UNRESOLVED_DYNAMIC_IMPORT:
+                    continue
                 fixtures.setdefault(source, set()).add(folder)
     tests = tuple(sorted(path for path in files if is_test(path)))
     links: dict[str, dict[str, str]] = {}
     direct: dict[str, frozenset[str]] = {}
+    imports: dict[str, frozenset[str]] = {}
     for test in tests:
         facts = files[test]
         link: dict[str, str] = {}
+        unknown_import = UNRESOLVED_DYNAMIC_IMPORT in facts["imports"]
         for key in facts["paths"]:
             for source in route_paths.get(key, ()):
                 link[source] = "url"
         for helper in _helpers_used(test, facts["imports"], helpers):
             for source in helper_sources[helper]:
-                link[source] = "import"
+                if source == UNRESOLVED_DYNAMIC_IMPORT:
+                    unknown_import = True
+                else:
+                    link[source] = "import"
+        test_path = Path(test)
+        unknown_import |= any(
+            Path(helper).name == "conftest.py"
+            and test_path.is_relative_to(Path(helper).parent)
+            and UNRESOLVED_DYNAMIC_IMPORT in helper_sources[helper]
+            for helper in helpers.values()
+        )
         # The files its own imports resolve to, apart from those its helpers reach.
         direct[test] = frozenset(names[i] for i in facts["imports"] if i in names)
         for target in direct[test]:
             link[target] = "import"
+        test_imports = set(facts["imports"])
+        if unknown_import:
+            test_imports.add(UNRESOLVED_DYNAMIC_IMPORT)
+        imports[test] = frozenset(test_imports)
         for source in _named_sources(test, stems):
             link[source] = "named"
         links[test] = link
@@ -566,7 +586,7 @@ def build(files: dict[str, dict[str, Any]], ghosts: Iterable[str] = ()) -> Surfa
         handlers={path: files[path]["handlers"] for path in sources & files.keys()},
         urls={test: frozenset(files[test]["paths"]) for test in tests},
         fixtures={key: frozenset(value) for key, value in fixtures.items()},
-        imports={test: frozenset(files[test]["imports"]) for test in tests},
+        imports=imports,
         direct=direct,
     )
 
@@ -1012,6 +1032,14 @@ def select(current: SurfaceMap, changes: Iterable[Change]) -> dict[str, dict[str
                 or linked(current, change.path)
                 or _nearest(current, aimed, change.path)
             )
+            found = {
+                **{
+                    test: "unknown-import"
+                    for test in current.tests
+                    if UNRESOLVED_DYNAMIC_IMPORT in current.imports[test]
+                },
+                **found,
+            }
             # Importers add to the tests the rules above chose, dropping none.
             found = {
                 **_importers(current, change.path, change.names, uses, change.whole),
