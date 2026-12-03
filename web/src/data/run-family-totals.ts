@@ -11,7 +11,7 @@ const outcomeSchema = z.object({
   configuration: z.string().nullable().default(null),
   eligible: z.boolean().default(false),
   graded: z.boolean().default(false),
-  solved: z.boolean().default(false),
+  solved: z.boolean().nullable().default(false),
   reward: z.number().nullable().default(null),
   grades: z.array(z.string()).default([]),
 });
@@ -72,6 +72,16 @@ function outcomesOf(row: ZeroRunRow): Map<string, Collected> {
   return merged;
 }
 
+/** A listed run with the trial rewards its held parts open laid over the public row's, as REST overlaid them. */
+function visibleRun(stored: ZeroRunRow, collected: Map<string, Collected>): Run {
+  const run = runFromZeroRow(stored);
+  const rewards = { ...run.trialRewards };
+  for (const [trialId, { body }] of collected) {
+    if (typeof body.reward === "number") rewards[trialId] = body.reward;
+  }
+  return { ...run, trialRewards: rewards };
+}
+
 /** A family's graded rows as runs, with the totals and grade counts its whole history folds to.
  *  It matches `run_totals._configuration_totals` in the API, which still serves the no-replica REST path. */
 export function familyTotals(rows: readonly ZeroRunRow[]): FamilyRuns {
@@ -81,15 +91,16 @@ export function familyTotals(rows: readonly ZeroRunRow[]): FamilyRuns {
   for (const stored of rows) {
     // A family's ungraded rows still tally, but only a listed row is parsed as a page reads it.
     const taskId = (stored.row as { task_id?: unknown } | null)?.task_id;
-    if (stored.graded) runs.push(runFromZeroRow(stored));
-    for (const [trialId, { body: outcome, grades }] of outcomesOf(stored)) {
+    const collected = outcomesOf(stored);
+    if (stored.graded) runs.push(visibleRun(stored, collected));
+    for (const [trialId, { body: outcome, grades }] of collected) {
       if (grades.size > 1) gradeCounts[trialId] = grades.size;
       if (!outcome.eligible || !outcome.configuration || typeof taskId !== "string") continue;
       const key = configurationTotalKey(taskId, outcome.configuration);
       const tally = tallies.get(key) ?? { taskId, digest: outcome.configuration, trials: 0, graded: 0, successes: 0, bestReward: null, bestTrialId: null };
       tally.trials += 1;
       if (outcome.graded) tally.graded += 1;
-      if (outcome.solved) tally.successes += 1;
+      if (outcome.solved === true) tally.successes += 1;
       const better = outcome.reward !== null && (tally.bestReward === null || outcome.reward > tally.bestReward
         || (outcome.reward === tally.bestReward && (tally.bestTrialId === null || trialId < tally.bestTrialId)));
       if (better) {

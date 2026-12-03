@@ -124,8 +124,12 @@ export function TaskRunExpansion({
   const sentinel = useRef<HTMLDivElement>(null);
   const scrollKey = ["runs", "task-scroll", devUserId, taskId];
   const replica = useZeroRunsByFamily(family, active);
-  const folded = useMemo(() => (Array.isArray(replica) ? familyTotals(replica) : undefined), [replica]);
-  const reading = replica === undefined;
+  // A row this bundle cannot parse leaves the family to REST, as the Runs list's window does.
+  const folded = useMemo(() => {
+    if (!Array.isArray(replica)) return undefined;
+    try { return familyTotals(replica); } catch { return null; }
+  }, [replica]);
+  const reading = replica === undefined || folded === null;
   const runs = useInfiniteQuery({
     queryKey: scrollKey,
     initialPageParam: 0,
@@ -189,7 +193,8 @@ export function TaskRunExpansion({
   if (reading && !pages) return <p className="text-faint">loading…</p>;
   // Only a REST-fed expansion reads its pages; a replica's answer replaces them, flags included.
   const loaded = reading ? (pages ?? []).filter((page): page is TaskRunBatchPage => page !== null) : [];
-  const restRuns = loaded.flatMap((page) => page.items);
+  // An offset continuation can repeat a job a new run shifted across pages; the table takes each job once.
+  const restRuns = [...new Map(loaded.flatMap((page) => page.items).map((run) => [run.jobId, run])).values()];
   const items = folded ? folded.runs : restRuns;
   // Every REST page totals the same runs; a later page only adds configurations.
   const totals = folded?.totals ?? new Map<string, ConfigurationTotal>(loaded.flatMap((page) => page.configurations

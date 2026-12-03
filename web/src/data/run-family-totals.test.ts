@@ -98,6 +98,20 @@ describe("familyTotals", () => {
     expect(gradeCounts).toEqual({ [TRIALS[0]]: 2 });
   });
 
+  it("counts a trial whose pass value is null but not as a success", () => {
+    const { totals } = familyTotals([row(1, { outcomes: {
+      [TRIALS[0]]: { ...outcome(true), solved: null }, [TRIALS[1]]: outcome(true),
+    } })]);
+    expect(totals.get(`${TASK} ${DIGEST}`)).toMatchObject({ trialCount: 2, gradedCount: 2, successCount: 1 });
+  });
+
+  it("lays a keyed trial's authorized reward over the public row's rewards", () => {
+    const { runs } = familyTotals([row(1, { outcomes: {
+      [TRIALS[0]]: { ...outcome(true), reward: 0.75 },
+    } })]);
+    expect(runs[0]?.trialRewards?.[TRIALS[0]]).toBe(0.75);
+  });
+
   it("leaves an ungraded row the list never parses out of the rendered runs", () => {
     const broken = { ...row(2, { graded: false }), row: { job_id: "not-a-run" } };
     const { runs, totals } = familyTotals([row(1, { outcomes: { [TRIALS[0]]: outcome(true) } }), broken]);

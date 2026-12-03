@@ -155,6 +155,29 @@ it("says loading while a replica is about to answer, and unavailable once it is 
   expect(await screen.findByText("Graded runs unavailable.")).toBeInTheDocument();
 });
 
+it("falls back to REST for a family whose rows this bundle cannot parse", async () => {
+  const load = vi.spyOn(api, "fetchTaskRunBatch").mockResolvedValue(new Map([["task", page(0, 1, 1)]]));
+  vi.mocked(useZeroRunsByFamily).mockReturnValue([{ ...zeroRow(1), row: { job_id: "not-a-run" } }]);
+  setup();
+  expect(await screen.findByRole("table", { name: "Graded runs" })).toBeInTheDocument();
+  expect(load).toHaveBeenCalledWith(["task"], 20, expect.anything(), 0);
+});
+
+it("keeps one row per job when an offset continuation repeats one", async () => {
+  const repeated = run({ jobId: "run-0" });
+  vi.spyOn(api, "fetchTaskRunBatch").mockImplementation(async (taskIds, _limit, _signal, offset) =>
+    new Map(taskIds.map((taskId) => [taskId, offset
+      ? { ...page(1, 1, 2), items: [repeated] }
+      : { ...page(0, 1, 2), limit: 1, items: [repeated] }])));
+  setup();
+  const region = await screen.findByRole("region");
+  fireEvent.scroll(region);
+  await waitFor(() => expect(api.fetchTaskRunBatch).toHaveBeenCalledTimes(2));
+  const table = screen.getByRole("table", { name: "Graded runs" });
+  expect(within(table).getAllByRole("row")).toHaveLength(2);
+  expect(within(table).queryByText("1 rounds")).not.toBeInTheDocument();
+});
+
 it("stops reading REST once a replica answers, dropping its pages and their score banners", async () => {
   const load = vi.spyOn(api, "fetchTaskRunBatch").mockResolvedValue(new Map([["task", {
     ...page(0, 1, 2), scoresUpdating: true, hasMore: true,
