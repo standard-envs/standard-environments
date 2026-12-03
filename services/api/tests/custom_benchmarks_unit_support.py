@@ -140,8 +140,8 @@ class Session:
         yield
 
     async def flush(self) -> None:
-        """Raise the queued flush error once, else give each added row with no UUID key
-        the new id its column default gives on insert."""
+        """Raise the queued flush error once, else give each unset UUID key that has a
+        column default the id its insert would give; one with no default stays unset."""
         error, self.flush_error = self.flush_error, None
         if error is not None:
             raise error
@@ -149,7 +149,14 @@ class Session:
             mapper = sa.inspect(row).mapper
             for column in mapper.primary_key:
                 name = mapper.get_property_by_column(column).key
-                if isinstance(column.type, sa.Uuid) and getattr(row, name) is None:
+                defaulted = (
+                    column.default is not None or column.server_default is not None
+                )
+                if (
+                    defaulted
+                    and isinstance(column.type, sa.Uuid)
+                    and getattr(row, name) is None
+                ):
                     setattr(row, name, uuid4())
 
     def add(self, row: Any) -> None:

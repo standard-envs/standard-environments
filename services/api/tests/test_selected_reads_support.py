@@ -26,17 +26,20 @@ async def test_a_queued_row_of_the_wrong_entity_fails_however_it_is_queued(
         await session.execute(sa.select(Campaign))
 
 
-async def test_a_flush_keys_every_new_row_as_its_insert_would() -> None:
-    """Each added row with no UUID key gets one on flush, whatever its table, and a row
-    that already carries its key keeps it."""
+async def test_a_flush_keys_each_new_row_only_as_its_insert_would() -> None:
+    """A flush gives an unset UUID key its column default's new id, whatever the table;
+    a key with no default stays unset, and a key already set is kept."""
     kept = uuid4()
     campaign, benchmark, named = Campaign(), CustomBenchmark(), CustomBenchmark()
+    task = CampaignTask()
     named.benchmark_id = kept
     session = Reads({})
-    session.add_all([campaign, benchmark, named])
+    session.add_all([campaign, benchmark, named, task])
 
     await session.flush()
 
     assert isinstance(campaign.campaign_id, UUID)
     assert isinstance(benchmark.benchmark_id, UUID)
     assert named.benchmark_id == kept
+    assert task.campaign_id is None
+    assert task.task_id is None
