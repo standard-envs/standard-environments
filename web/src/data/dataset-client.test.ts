@@ -24,6 +24,7 @@ import {
   fetchTaskFile,
   fetchTaskRuns,
 } from "./dataset-client";
+import * as corpus from "./real";
 import { apiUrl } from "./test-support";
 
 const CORPUS_TRIAL_ID = "5c0e2a91-7b3d-4d1e-9f2a-3c4b5d6e7f80";
@@ -1831,6 +1832,26 @@ describe("fetchTaskRuns", () => {
     expect(read.mock.calls.filter(([input]) => String(input) === apiUrl(`/tasks/${FORK_FAMILY.id}`))).toHaveLength(1);
   });
 
+  it.each([403, 404])("excludes a bundled row with a task ID refused by %i even when its digest matches", async (status) => {
+    vi.spyOn(corpus, "listTrials").mockReturnValue(corpus.listTrials().map((entry) =>
+      entry.taskId === FORK_FAMILY.id ? { ...entry, taskDigest: returnedForkTrial.task_digest } : entry,
+    ));
+    const read = vi.fn<typeof globalThis.fetch>((input) => Promise.resolve(
+      String(input) === apiUrl(`/tasks/${FORK_FAMILY.id}`)
+        ? json({ detail: "Task unavailable to this viewer" }, status)
+        : trialsPage([returnedForkTrial]),
+    ));
+    stubTrialRead(read, [taskWire({ version: 2, digest: returnedForkTrial.task_digest })]);
+
+    const runs = await fetchTaskRuns(TASK_RUN_FAMILY);
+
+    expect(runs.items.map((run) => run.trialId)).toEqual([
+      returnedForkTrial.trial_id,
+      CORPUS_TRIAL_ID,
+      "8e2a4cb3-9d5f-4f30-9b4c-5e6d7f8091a2",
+    ]);
+  });
+
   it.each([
     {
       failure: "503",
@@ -1852,6 +1873,48 @@ describe("fetchTaskRuns", () => {
 
     await expect(fetchTaskRuns(TASK_RUN_FAMILY)).rejects.toMatchObject(expected);
     expect(read.mock.calls.filter(([input]) => String(input) === apiUrl(`/tasks/${FORK_FAMILY.id}`))).toHaveLength(1);
+  });
+
+  it.each([
+    { reason: "another detail read fails", cancelQuery: false },
+    { reason: "the query is cancelled", cancelQuery: true },
+  ])("aborts in-flight task detail reads when $reason", async ({ cancelQuery }) => {
+    const alias = {
+      ...returnedForkTrial,
+      task_id: UNCOVERED_TASK_ID,
+      trial_id: "7875f342-8b96-4d95-9e99-d9273939aa23",
+    };
+    const forkPath = apiUrl(`/tasks/${FORK_FAMILY.id}`);
+    const aliasPath = apiUrl(`/tasks/${UNCOVERED_TASK_ID}`);
+    const first = Promise.withResolvers<Response>();
+    const bothStarted = Promise.withResolvers<void>();
+    const detailSignals: AbortSignal[] = [];
+    const read = vi.fn<typeof globalThis.fetch>((input, init) => {
+      const url = String(input);
+      if (url !== forkPath && url !== aliasPath) return Promise.resolve(trialsPage([returnedForkTrial, alias]));
+      const signal = init?.signal;
+      if (!signal) throw new Error("Expected a task detail request signal");
+      detailSignals.push(signal);
+      if (detailSignals.length === 2) bothStarted.resolve();
+      return new Promise((resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        if (url === forkPath) void first.promise.then(resolve);
+      });
+    });
+    stubTrialRead(read);
+
+    const controller = new AbortController();
+    const history = fetchTaskRuns(TASK_RUN_FAMILY, controller.signal);
+
+    try {
+      await bothStarted.promise;
+      if (cancelQuery) controller.abort();
+      else first.resolve(json({ detail: "Task read unavailable" }, 503));
+      await expect(history).rejects.toMatchObject(cancelQuery ? { name: "AbortError" } : { status: 503 });
+      expect(detailSignals.every((signal) => signal.aborted)).toBe(true);
+    } finally {
+      controller.abort();
+    }
   });
 
   it.each([
