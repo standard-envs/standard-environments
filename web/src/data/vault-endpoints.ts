@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { ModelEndpoint } from "@/contracts";
@@ -29,6 +29,10 @@ export function useVaultEndpoints(userId: string, replica: EndpointReplica) {
   const endpointRevokedAt = replica && typeof replica === "object" && "zeroReadRevokedAt" in replica
     ? replica.zeroReadRevokedAt : undefined;
   const restEndpoints = replica === undefined || endpointRevokedAt !== undefined;
+  const committedSource = useRef({ key: endpointKey, rest: restEndpoints });
+  useLayoutEffect(/** Only the committed owner and source can withdraw a held answer. */ () => {
+    committedSource.current = { key: endpointKey, rest: restEndpoints };
+  }, [endpointKey, restEndpoints]);
 
   const [endpointAnswer, setEndpointAnswer] = useState<EndpointAnswer>();
   const sameOwnerAnswer = endpointAnswer?.key === endpointKey ? endpointAnswer : undefined;
@@ -45,7 +49,8 @@ export function useVaultEndpoints(userId: string, replica: EndpointReplica) {
       try {
         return await api.fetchEndpoints(signal);
       } catch (error) {
-        if (!signal.aborted && error instanceof api.ApiRequestError && refusedAccess(error)) {
+        if (!signal.aborted && committedSource.current.rest && committedSource.current.key === endpointKey
+          && error instanceof api.ApiRequestError && refusedAccess(error)) {
           setEndpointAnswer(/** A refused owner answer cannot return during a retry. */ (current) => current?.key === endpointKey ? undefined : current);
         }
         throw error;

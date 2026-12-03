@@ -648,6 +648,44 @@ it("keeps reauthorized Zero endpoints through pending despite an older REST refu
   }
 });
 
+it("keeps newer Zero endpoints when an older live REST request is refused", /** Disabling REST leaves its request alive without authority over the newer Zero answer. */ async () => {
+  installFakeEventSource();
+  zero.credentials.mockReturnValue([]);
+  zero.options.mockReturnValue(undefined);
+  const request = Promise.withResolvers<readonly ModelEndpoint[]>();
+  let requestSignal: AbortSignal | undefined;
+  const read = vi.spyOn(api, "fetchEndpoints").mockImplementation(/** Keep the fallback request alive across Zero's source changes. */ (signal) => {
+    requestSignal = signal;
+    return request.promise;
+  });
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retry: false, gcTime: Infinity } });
+  const key = queryKeys.endpoints("dev-contributor");
+  const { Wrapper } = liveWrapper(client);
+  const vault = renderHook(/** Start the selected REST request before Zero authorizes this owner. */ () => useVault("dev-contributor"), { wrapper: Wrapper });
+  try {
+    await waitFor(/** Wait for the fallback request to receive TanStack's cancellation signal. */ () => expect(requestSignal).toBeDefined());
+    zero.endpoints.mockReturnValue([ownerEndpoint]);
+    vault.rerender();
+    expect(vault.result.current.resources.endpoints).toMatchObject([{ label: "workstation" }]);
+    zero.endpoints.mockReturnValue(ZERO_PENDING);
+    vault.rerender();
+    expect(requestSignal?.aborted).toBe(false);
+    const forbidden = new api.ApiRequestError("Endpoint access forbidden", 403);
+    await act(/** Let the older request refuse access after the new Zero answer becomes held. */ async () => request.reject(forbidden));
+    await waitFor(/** Confirm the still-live query's refusal reached its cache. */ () => expect(client.getQueryState(key)?.error).toBe(forbidden));
+
+    expect(requestSignal?.aborted).toBe(false);
+    expect(vault.result.current.resources.endpoints).toMatchObject([{ label: "workstation" }]);
+    expect(vault.result.current.endpointsLoading).toBe(false);
+    expect(vault.result.current.endpointsError).toBeNull();
+    expect(read).toHaveBeenCalledOnce();
+  } finally {
+    vault.unmount();
+    client.clear();
+  }
+});
+
 it.each([false, true])("keeps the latest authorized answer on a network failure; REST previously succeeded=%s", /** A transient failure preserves Zero before REST succeeds and the latest REST answer afterwards. */ async (previousSuccess) => {
   installFakeEventSource();
   zero.credentials.mockReturnValue([]);
