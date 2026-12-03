@@ -240,18 +240,23 @@ function useRefreshAttemptsOnLiveBooks(
   queryKey: QueryKey,
 ) {
   const client = useQueryClient();
-  const seen = useRef({ document, markupId });
+  const seen = useRef({ active, document, markupId });
   useEffect(() => {
     const before = seen.current;
+    if (!active) {
+      if (before.active) seen.current = { active: false, document: before.document, markupId: before.markupId };
+      return;
+    }
     const moved = document !== before.document || markupId !== before.markupId;
-    if (active && document !== undefined && moved) {
+    const activatedWithCache = !before.active && client.getQueryData(queryKey) !== undefined;
+    if (document !== undefined && (moved || activatedWithCache)) {
       void client.invalidateQueries({ queryKey: resetPrefix, refetchType: "none" });
       /** Refetch the active attempts page after any in-flight read settles. */
       const again = () => client.refetchQueries({ queryKey, exact: true });
       const under = client.getQueryCache().find({ queryKey, exact: true });
       void (under?.state.fetchStatus === "fetching" && under.promise ? under.promise.then(again, again) : again());
     }
-    seen.current = { document, markupId };
+    seen.current = { active: true, document, markupId };
   }, [active, client, document, markupId, resetPrefix, queryKey]);
 }
 
@@ -272,8 +277,9 @@ export function useUsageAttempts(query: {
   const total = v2Document ? attemptsTotal(v2Document, userId, feature) : undefined;
   const first = (page - 1) * USAGE_ATTEMPTS_PAGE_SIZE;
   const needAttempts = validArgs && total !== undefined && first < total;
-  // Review finding (#3389, bound page range) does not hold: Code rule 12 forbids caps without a
-  // measured incident; `first >= total` already skips Zero on out-of-range `?page=N` deep links.
+  // Review finding (#3389, bound page range / offset window) does not hold: Zero ZQL has no OFFSET
+  // for numeric `?page=N` links, `first >= total` skips out-of-range pages, and Code rule 12 forbids
+  // caps without a measured incident.
   const limit = needAttempts ? Math.min(page * USAGE_ATTEMPTS_PAGE_SIZE, total) : 1;
   const attemptArgs = useMemo<ZeroComputeUsageAttemptsArgs | undefined>(
     () => {

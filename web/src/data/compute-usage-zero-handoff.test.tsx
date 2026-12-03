@@ -320,26 +320,30 @@ it.each([
   client.clear();
 });
 
-it("refetches an out-of-step REST attempts fallback when the live month document or active markup changes", async () => {
+/** Build one stored month view fixture with the given alice estimate cents. */
+function makeMonthDoc(estimate: number) {
   const totals = {
-    attempts: 1, estimate_cents: 10, billed_cents: 0, allocated_cents: 0,
+    attempts: 1, estimate_cents: estimate, billed_cents: 0, allocated_cents: 0,
     running: 0, unpriced: 0, pending_export: 0, unmatched: 0, gpu_billed_cents: 0, gpu_allocated_cents: 0,
   };
-  const makeDoc = (estimate: number) => [{
+  return [{
     month: "2026-11", ownerKey: "audience:owner", document: {
       lines: {
         month: "2026-11", user_micros: 0, platform_micros: 0, always_on_micros: 0, unattributed_micros: 0,
         credits_micros: 0, carried_in_micros: 0, carried_in_months: [], rounding_residual_micros: 0,
         latest_usage_date: null, always_on_by_service: [],
       },
-      totals: { ...totals, estimate_cents: estimate }, user_paid: { ...totals, estimate_cents: estimate },
-      users: [{ user_id: "alice", ...totals, estimate_cents: estimate }],
-      user_features: { alice: [{ feature: "harbor_run", ...totals, estimate_cents: estimate }] },
+      totals, user_paid: totals,
+      users: [{ user_id: "alice", ...totals }],
+      user_features: { alice: [{ feature: "harbor_run", ...totals }] },
       accuracy: [], days: [], close: null,
     },
   }];
+}
+
+it("refetches an out-of-step REST attempts fallback when the live month document or active markup changes", async () => {
   replica.answer = [{ id: "months", ready: true, ownerKey: "audience:owner", monthIndex: [{ month: "2026-11", closed: false, latest_usage_date: null }] }];
-  replica.view = [makeDoc(10)];
+  replica.view = [makeMonthDoc(10)];
   replica.markups = [[{ markupId: "m1", multiplier: "1.5", effectiveFrom: "2026-08-01", ownerKey: "audience:owner" }]];
   replica.attempts = [undefined];
   const attempts = vi.spyOn(api, "fetchUsageAttempts")
@@ -358,7 +362,7 @@ it("refetches an out-of-step REST attempts fallback when the live month document
   expect(attempts).toHaveBeenCalledTimes(1);
 
   // Month document updates over Zero while attempts remains on REST fallback.
-  replica.view = [makeDoc(20)];
+  replica.view = [makeMonthDoc(20)];
   hook.rerender();
   await waitFor(() => expect(attempts).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(hook.result.current.data?.total).toBe(2));
@@ -381,5 +385,73 @@ it("refetches an out-of-step REST attempts fallback when the live month document
   await waitFor(() => expect(attempts).toHaveBeenCalledTimes(4));
   await waitFor(() => expect(reopened.result.current.data?.total).toBe(4));
   reopened.unmount();
+  client.clear();
+});
+
+it("refetches after an in-flight REST attempts response when the live Zero month moves mid-request", async () => {
+  replica.answer = [{ id: "months", ready: true, ownerKey: "audience:owner", monthIndex: [{ month: "2026-11", closed: false, latest_usage_date: null }] }];
+  replica.view = [makeMonthDoc(10)];
+  replica.markups = [[{ markupId: "m1", multiplier: "1.5", effectiveFrom: "2026-08-01", ownerKey: "audience:owner" }]];
+  replica.attempts = [undefined];
+  let resolveFirst!: (value: api.UsageAttempts) => void;
+  const first = new Promise<api.UsageAttempts>((resolve) => { resolveFirst = resolve; });
+  const attempts = vi.spyOn(api, "fetchUsageAttempts")
+    .mockReturnValueOnce(first)
+    .mockResolvedValueOnce({ attempts: [], page: 1, pageSize: 50, total: 9 });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  /** The test's query client around the hook. */
+  function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
+  const hook = renderHook(
+    () => useUsageAttempts({ month: "2026-11", userId: "alice", feature: null, sort: "started", page: 1 }),
+    { wrapper: Wrapper },
+  );
+  await waitFor(() => expect(attempts).toHaveBeenCalledTimes(1));
+
+  // Month view moves while the first REST response is still in flight.
+  replica.view = [makeMonthDoc(20)];
+  hook.rerender();
+  expect(attempts).toHaveBeenCalledTimes(1);
+
+  resolveFirst({ attempts: [], page: 1, pageSize: 50, total: 1 });
+  await waitFor(() => expect(attempts).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(hook.result.current.data?.total).toBe(9));
+  hook.unmount();
+  client.clear();
+});
+
+it("refetches cached REST attempts when books move during a pending Zero attempts read before fallback", async () => {
+  replica.answer = [{ id: "months", ready: true, ownerKey: "audience:owner", monthIndex: [{ month: "2026-11", closed: false, latest_usage_date: null }] }];
+  replica.view = [makeMonthDoc(10)];
+  replica.markups = [[{ markupId: "m1", multiplier: "1.5", effectiveFrom: "2026-08-01", ownerKey: "audience:owner" }]];
+  replica.attempts = [undefined];
+  const attempts = vi.spyOn(api, "fetchUsageAttempts")
+    .mockResolvedValueOnce({ attempts: [], page: 1, pageSize: 50, total: 1 })
+    .mockResolvedValueOnce({ attempts: [], page: 1, pageSize: 50, total: 7 });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  /** The test's query client around the hook. */
+  function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
+  const firstMount = renderHook(
+    () => useUsageAttempts({ month: "2026-11", userId: "alice", feature: null, sort: "started", page: 1 }),
+    { wrapper: Wrapper },
+  );
+  await waitFor(() => expect(firstMount.result.current.data?.total).toBe(1));
+  firstMount.unmount();
+
+  // Remount while Zero attempts is still pending (React Query mounts disabled), then books move before fallback.
+  replica.attempts = [ZERO_PENDING];
+  const secondMount = renderHook(
+    () => useUsageAttempts({ month: "2026-11", userId: "alice", feature: null, sort: "started", page: 1 }),
+    { wrapper: Wrapper },
+  );
+  replica.view = [makeMonthDoc(20)];
+  secondMount.rerender();
+  expect(attempts).toHaveBeenCalledTimes(1);
+
+  // Zero attempts falls back to REST: must refetch instead of reusing stale cached total=1.
+  replica.attempts = [undefined];
+  secondMount.rerender();
+  await waitFor(() => expect(attempts).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(secondMount.result.current.data?.total).toBe(7));
+  secondMount.unmount();
   client.clear();
 });

@@ -10,14 +10,21 @@ import pytest
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables import ComputeUsageAttempt
+from ge_api.db.tables import (
+    ComputeUsageAttempt,
+    ComputeUsageAttemptView,
+    ComputeUsageClose,
+)
 from ge_api.services import compute_usage_stored as stored
 from ge_api.services.compute_usage import (
     AttemptFacts,
     AttemptNumbers,
+    CloseFacts,
     MonthLines,
+    PartCents,
     _view,
 )
+from ge_core.metering.payer import AttemptOutcome, Payer
 from ge_core.metering.usage import BILL_DAY, UsageSource
 
 
@@ -373,3 +380,170 @@ async def test_store_views_upserts_only_changed_attempt_rows_and_prunes_removed(
     assert "IS DISTINCT FROM" in attempt_stmts[0]
     assert attempt_stmts[1].startswith("DELETE FROM compute_usage_attempt_views")
     assert "ANY" in attempt_stmts[1]
+
+
+async def test_existing_attempt_fingerprints_matches_projected_rows() -> None:
+    """`_existing_attempt_fingerprints` selects the exact JSONB fields that
+    `attempt_fingerprint` compares, so unchanged projected rows match and skip."""
+    started = datetime(2026, 10, 12, 15, tzinfo=UTC)
+    ended = datetime(2026, 10, 12, 15, 5, tzinfo=UTC)
+    open_id = UUID("00000000-0000-4000-8000-000000000051")
+    closed_id = UUID("00000000-0000-4000-8000-000000000052")
+    open_view = _view(
+        AttemptFacts(open_id, "k-51", "alice", "runs", "gcpbatch", started),
+        None,
+        AttemptNumbers(estimate=10),
+        started.date(),
+    )
+    closed_view = _view(
+        AttemptFacts(closed_id, "k-52", "alice", "runs", "gcpbatch", started),
+        CloseFacts(ended_at=ended, payer=Payer.USER, outcome=AttemptOutcome.COMPLETED),
+        AttemptNumbers(
+            estimate=15,
+            billed=-15,
+            allocated=0,
+            parts={"gpu:L4": PartCents(billed=-15, allocated=0)},
+        ),
+        started.date(),
+    )
+    rows = {
+        open_id: (
+            ComputeUsageAttempt(
+                attempt_id=open_id,
+                attempt_key="k-51",
+                user_id="alice",
+                feature="runs",
+                lane="gcpbatch",
+                phase="agent",
+                machine_type="n2-standard-4",
+                source=UsageSource.LIVE,
+                started_at=started,
+                approximations=[],
+            ),
+            None,
+        ),
+        closed_id: (
+            ComputeUsageAttempt(
+                attempt_id=closed_id,
+                attempt_key="k-52",
+                user_id="alice",
+                feature="runs",
+                lane="gcpbatch",
+                phase="agent",
+                machine_type="n2-standard-4",
+                source=UsageSource.LIVE,
+                started_at=started,
+                approximations=[],
+            ),
+            ComputeUsageClose(
+                attempt_id=closed_id,
+                running_at=started,
+                ended_at=ended,
+                outcome=AttemptOutcome.COMPLETED,
+                payer=Payer.USER,
+                payer_rule_version="2026-12-02.1",
+                approximations=[],
+            ),
+        ),
+    }
+    projected = stored.attempt_view_rows(
+        "2026-10",
+        [open_view, closed_view],
+        rows,
+        version=stored.VIEWS_VERSION,
+        owner_key=stored.OWNER_AUDIENCE_KEY,
+    )
+    # Emulate PostgreSQL returning the exact projected columns + JSONB array selected.
+    db_rows = [
+        (
+            row["attempt_id"],
+            row["user_id"],
+            row["feature"],
+            row["started_at_key"],
+            row["outcome"],
+            row["document"]["ended_at"] is not None,
+            row["version"],
+            row["owner_key"],
+            [
+                row["document"]["estimate"],
+                row["document"]["billed"],
+                row["document"]["allocated"],
+                row["document"]["parts"],
+            ],
+        )
+        for row in projected
+    ]
+    session = AsyncMock()
+    session.execute.return_value = MagicMock()
+    session.execute.return_value.all.return_value = db_rows
+
+    fingerprints = await stored._existing_attempt_fingerprints(session, "2026-10")
+
+    sql = str(
+        session.execute.await_args.args[0].compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    assert "jsonb_build_array(" in sql
+    for key in ("estimate", "billed", "allocated", "parts", "ended_at"):
+        assert f"'{key}'" in sql
+    assert "compute_usage_attempt_views.month = '2026-10'" in sql
+    for view in (open_view, closed_view):
+        assert fingerprints[view.attempt.attempt_id] == stored.attempt_fingerprint(
+            view, version=stored.VIEWS_VERSION, owner_key=stored.OWNER_AUDIENCE_KEY
+        )
+
+
+async def test_sync_attempt_views_splits_upserts_into_bounded_batches(
+    monkeypatch,
+) -> None:
+    """Backfills over `_ATTEMPT_VIEW_BATCH` submit every row in bounded batches."""
+    at = datetime(2026, 10, 12, 15, tzinfo=UTC)
+    total = stored._ATTEMPT_VIEW_BATCH + 3
+    views = []
+    rows = {}
+    for index in range(total):
+        aid = UUID(int=index + 1)
+        views.append(
+            _view(
+                AttemptFacts(aid, f"k-{index}", "alice", "runs", "gcpbatch", at),
+                None,
+                AttemptNumbers(estimate=index),
+                at.date(),
+            )
+        )
+        rows[aid] = (
+            ComputeUsageAttempt(
+                attempt_id=aid,
+                attempt_key=f"k-{index}",
+                user_id="alice",
+                feature="runs",
+                lane="gcpbatch",
+                phase="agent",
+                machine_type="n2-standard-4",
+                source=UsageSource.LIVE,
+                started_at=at,
+                approximations=[],
+            ),
+            None,
+        )
+    session = AsyncMock()
+    monkeypatch.setattr(
+        stored, "_existing_attempt_fingerprints", AsyncMock(return_value={})
+    )
+    monkeypatch.setattr(stored, "attempt_rows", AsyncMock(return_value=rows))
+
+    await stored._sync_attempt_views(session, "2026-10", views)
+
+    upserts = [call.args[0] for call in session.execute.await_args_list]
+    assert len(upserts) == 2
+    batch_sizes = [len(stmt._multi_values[0]) for stmt in upserts]
+    assert batch_sizes == [stored._ATTEMPT_VIEW_BATCH, 3]
+    attempt_id_col = ComputeUsageAttemptView.__table__.c.attempt_id
+    submitted_ids = [
+        row[attempt_id_col] for stmt in upserts for row in stmt._multi_values[0]
+    ]
+    assert submitted_ids == [view.attempt.attempt_id for view in views]
+    for stmt in upserts:
+        compiled = stmt.compile(dialect=postgresql.dialect())
+        assert len(compiled.params) <= 32_767

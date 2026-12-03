@@ -251,7 +251,7 @@ def test_attempt_view_rows_preserves_snapshot_guard_and_sort_keys() -> None:
 
 
 def test_attempt_document_matches_rest_attempt_serializer_for_closed_attempt() -> None:
-    """Stored attempt projection priced at markup equals REST `_attempt` exactly."""
+    """Stored attempt projection and REST `_attempt` both match hand-built literals."""
     from decimal import Decimal
 
     from ge_api.routers.compute_usage import _attempt
@@ -301,25 +301,111 @@ def test_attempt_document_matches_rest_attempt_serializer_for_closed_attempt() -
         multiplier=Decimal("1.5"),
         effective_from=date(2026, 8, 1),
     )
-    stored = attempt_document(view, attempt, close)
-    priced = {
-        **stored,
-        "estimate": {
-            **stored["estimate"],
-            "at_markup_cents": markup.price(stored["estimate"]["cents"]),
-        },
-        "billed": {
-            **stored["billed"],
-            "at_markup_cents": markup.price(stored["billed"]["cents"]),
-        },
-        "allocated": {
-            **stored["allocated"],
-            "at_markup_cents": markup.price(stored["allocated"]["cents"]),
-        },
+    expected_base = {
+        "attempt_id": "00000000-0000-4000-8000-000000000099",
+        "attempt_key": "k-closed",
+        "feature": "runs",
+        "lane": "gcpbatch",
+        "phase": "agent",
+        "machine_type": "g2-standard-4",
+        "source": "live",
+        "started_at": "2026-11-10T10:00:01.125000Z",
+        "running_at": "2026-11-10T10:00:05Z",
+        "ended_at": "2026-11-10T10:05:00Z",
+        "outcome": "failed",
+        "reason": "agent_failed",
+        "payer": "user",
+        "payer_rule_version": "2026-12-02.1",
+        "approximations": ["fallback_shape", "launch_to_terminal"],
+        "parts": [{"part": "gpu:L4", "billed_cents": -15, "allocated_cents": 0}],
     }
-    rest = _attempt(view, attempt, close, markup).model_dump(mode="json")
-    assert priced == rest
-    assert rest["machine_type"] == "g2-standard-4"
-    assert rest["running_at"] == "2026-11-10T10:00:05Z"
-    assert rest["reason"] == "agent_failed"
-    assert rest["payer_rule_version"] == "2026-12-02.1"
+    assert attempt_document(view, attempt, close) == {
+        **expected_base,
+        "estimate": {"cents": 15, "state": "value"},
+        "billed": {"cents": -15, "state": "value"},
+        "allocated": {"cents": 0, "state": "value"},
+    }
+    assert _attempt(view, attempt, close, markup).model_dump(mode="json") == {
+        **expected_base,
+        "estimate": {"cents": 15, "at_markup_cents": 23, "state": "value"},
+        "billed": {"cents": -15, "at_markup_cents": -23, "state": "value"},
+        "allocated": {"cents": 0, "at_markup_cents": 0, "state": "value"},
+    }
+
+
+def test_attempt_document_ignores_close_row_when_view_snapshot_is_open() -> None:
+    """When `view.close` is None, neither stored nor REST leaks close-row fields."""
+    from decimal import Decimal
+
+    from ge_api.routers.compute_usage import _attempt
+    from ge_api.services.compute_usage import Markup
+    from ge_api.services.compute_usage_projection import attempt_document
+
+    started = datetime(2026, 11, 10, 10, 0, 1, tzinfo=UTC)
+    running = datetime(2026, 11, 10, 10, 0, 5, tzinfo=UTC)
+    ended = datetime(2026, 11, 10, 10, 5, 0, tzinfo=UTC)
+    aid = UUID("00000000-0000-4000-8000-000000000098")
+    open_view = _view(
+        AttemptFacts(aid, "k-open", "alice", "runs", "gcpbatch", started),
+        None,
+        AttemptNumbers(estimate=10, billed=None, allocated=None, parts={}),
+        date(2026, 11, 9),
+    )
+    attempt = ComputeUsageAttempt(
+        attempt_id=aid,
+        attempt_key="k-open",
+        user_id="alice",
+        feature="runs",
+        lane="gcpbatch",
+        phase="agent",
+        machine_type="n2-standard-4",
+        source=UsageSource.LIVE,
+        started_at=started,
+        approximations=["fallback_shape"],
+    )
+    late_close = ComputeUsageClose(
+        attempt_id=aid,
+        running_at=running,
+        ended_at=ended,
+        outcome=AttemptOutcome.FAILED,
+        reason="agent_failed",
+        payer=Payer.USER,
+        payer_rule_version="2026-12-02.1",
+        machine_type="g2-standard-4",
+        approximations=["launch_to_terminal"],
+    )
+    markup = Markup(
+        markup_id=UUID("00000000-0000-4000-8000-000000000001"),
+        multiplier=Decimal("1.5"),
+        effective_from=date(2026, 8, 1),
+    )
+    expected_base = {
+        "attempt_id": "00000000-0000-4000-8000-000000000098",
+        "attempt_key": "k-open",
+        "feature": "runs",
+        "lane": "gcpbatch",
+        "phase": "agent",
+        "machine_type": "n2-standard-4",
+        "source": "live",
+        "started_at": "2026-11-10T10:00:01Z",
+        "running_at": None,
+        "ended_at": None,
+        "outcome": "running",
+        "reason": None,
+        "payer": None,
+        "payer_rule_version": None,
+        "approximations": ["fallback_shape"],
+        "parts": [],
+    }
+    assert attempt_document(open_view, attempt, late_close) == {
+        **expected_base,
+        "estimate": {"cents": 10, "state": "value"},
+        "billed": {"cents": None, "state": "running"},
+        "allocated": {"cents": None, "state": "running"},
+    }
+    assert _attempt(open_view, attempt, late_close, markup).model_dump(mode="json") == {
+        **expected_base,
+        "estimate": {"cents": 10, "at_markup_cents": 15, "state": "value"},
+        "billed": {"cents": None, "at_markup_cents": None, "state": "running"},
+        "allocated": {"cents": None, "at_markup_cents": None, "state": "running"},
+    }
