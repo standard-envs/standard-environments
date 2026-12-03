@@ -44,7 +44,7 @@ afterEach(/** Restore spies and clear browser storage after each test. */ () => 
 });
 
 describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /** Verify pending and superseded Studio refreshes only govern models used by the active launch. */ () => {
-  it("does not wait on or recheck a removed Studio model when launching a hosted model", /** P1: an unrelated pending Studio read from a previous selection must never delay or block a hosted launch. */ async () => {
+  it("does not wait on or recheck a removed Studio model when launching a hosted model", /** Unrelated pending Studio reads from an earlier selection never delay or block a hosted launch. */ async () => {
     const h = setupStudioHarness({ detailMode: "held", pick: "judge", taskCount: 2 });
     const held1 = Promise.withResolvers<Response>();
     let detailCalls = 0;
@@ -87,7 +87,7 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
     }
   });
 
-  it("ignores a disappeared unrelated superseded model while launching a different Studio model", /** Medium: a stale superseded refresh from a removed model must not fail another Studio model's launch. */ async () => {
+  it("ignores a disappeared unrelated superseded model while launching a different Studio model", /** Stale superseded refreshes from a removed model never block another Studio model's launch. */ async () => {
     const nemotronA = "sh-2b3c4d5e-nemotron";
     const h = setupStudioHarness({ detailMode: "held", pick: "judge", taskCount: 2, initialJudgeAliases: [PREVIOUS_ALIAS, nemotronA] });
     const nemotronModel = {
@@ -176,7 +176,7 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
     }
   });
 
-  it("refuses launch and retries with fresh verification when a same-selection pending refresh rejects after the editor unmounts", /** P2 + P1: launch must propagate rejected refreshes and keep verification pending across Retry launch until a fresh detail read succeeds. */ async () => {
+  it("refuses launch and retries with fresh verification when a same-selection pending refresh rejects after the editor unmounts", /** Rejected refreshes stay unverified across Retry launch until a fresh owner-detail read succeeds. */ async () => {
     const h = setupStudioHarness({ detailMode: "held", pick: "target", taskCount: 1 });
     const held1 = Promise.withResolvers<Response>();
     let detailCalls = 0;
@@ -230,7 +230,7 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
     }
   });
 
-  it("re-fetches independent superseded endpoints concurrently before reconciling", /** P3: replay must start all independent endpoint detail reads in parallel with Promise.all. */ async () => {
+  it("re-fetches independent superseded endpoints concurrently before reconciling", /** Independent superseded endpoints start their replay detail reads in parallel. */ async () => {
     const nemotronA = "sh-2b3c4d5e-nemotron";
     const nemotronB = "sh-2b3c4d5e-nemotron-q8";
     const h = setupStudioHarness({ detailMode: "held", pick: "target", taskCount: 2 });
@@ -349,6 +349,94 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
       heldB1.resolve(Response.json({ detail: "cleanup" }, { status: 503 }));
       replayA.resolve(Response.json({ detail: "cleanup" }, { status: 503 }));
       replayB.resolve(Response.json({ detail: "cleanup" }, { status: 503 }));
+      h.cleanup();
+    }
+  });
+
+  it("keeps a model unverified when a standalone refresh sees it missing from owner detail", /** A non-launch refresh whose owner detail omits the model must still require verification before launch. */ async () => {
+    const h = setupStudioHarness({ detailMode: "held", pick: "target", taskCount: 1 });
+    const emptyDisplay = { ...h.oldDisplay, models: [] };
+    let detailCalls = 0;
+    const previousFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", /** Return empty models on both the standalone manual save read and the later launch verification read. */ (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith(`/settings/endpoints/${ENDPOINT_ID}`) && init?.method === "GET") {
+        detailCalls += 1;
+        return Promise.resolve(Response.json({
+          ...emptyDisplay, endpoint_id: ENDPOINT_ID, created_at: CREATED_AT,
+          last_seen_at: null, revoked_at: null, status: "connected",
+        }));
+      }
+      return previousFetch(input, init);
+    });
+    const selectionA = { mode: "subset" as const, taskIds: [h.corpusTasks[0]!.id] };
+    try {
+      const view = await h.renderLauncher({ taskSelection: selectionA, totalTaskCount: 1, selectedTaskCount: 1 });
+      await h.editStudioSettings();
+      await act(/** Finish manual save with no active launch while owner detail omits the model. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+      });
+      expect(detailCalls).toBe(1);
+      // Feed drops the model so its settings editor unmounts before launch.
+      h.zero.mockReturnValue([{
+        endpointId: ENDPOINT_ID, userId: "dev-contributor", createdAt: Date.parse(CREATED_AT), revokedAt: null,
+        status: "connected", lastSeenAt: null, label: null, display: emptyDisplay,
+      }]);
+      view.rerender(
+        <BenchmarkRunLauncher source={datasetSource(DATASET_ID)} devUserId="dev-contributor"
+          taskSelection={selectionA} totalTaskCount={1} selectedTaskCount={1} />,
+      );
+      await act(/** Launch must still re-verify the missing model and refuse submission. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Launch run group" }));
+      });
+      expect(detailCalls).toBe(2);
+      expect(h.submit).not.toHaveBeenCalled();
+      expect(screen.getByText(/Studio model is no longer available/)).toBeVisible();
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it("awaits pending endpoint verification when the user selects a renamed Studio alias before the endpoint snapshot updates", /** Selecting a renamed Studio alias from the judge catalog while Zero still shows the old alias must still await that endpoint's pending refresh. */ async () => {
+    const h = setupStudioHarness({
+      detailMode: "held",
+      pick: "judge",
+      initialJudgeAliases: [PREVIOUS_ALIAS, CURRENT_ALIAS],
+      taskCount: 1,
+    });
+    const held1 = Promise.withResolvers<Response>();
+    let detailCalls = 0;
+    const previousFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", /** Hold the initial manual save detail read until launch is waiting on the renamed judge alias. */ (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith(`/settings/endpoints/${ENDPOINT_ID}`) && init?.method === "GET") {
+        detailCalls += 1;
+        return held1.promise;
+      }
+      return previousFetch(input, init);
+    });
+    try {
+      await h.renderLauncher();
+      await h.editStudioSettings();
+      await act(/** Start manual save on the old alias with detail held. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+      });
+      expect(detailCalls).toBe(1);
+      await act(/** Pick the renamed alias from the judge catalog before the Zero endpoint snapshot catches up. */ async () => {
+        fireEvent.change(screen.getByRole("combobox", { name: /^judge model/i }), { target: { value: CURRENT_ALIAS } });
+      });
+      await act(/** Launch must wait for the endpoint's pending refresh instead of submitting immediately. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Launch run group" }));
+      });
+      expect(h.submit).not.toHaveBeenCalled();
+      await act(/** Resolve owner detail showing the renamed judge is uncertified. */ async () => {
+        held1.resolve(Response.json({
+          ...h.currentDisplay, endpoint_id: ENDPOINT_ID, created_at: CREATED_AT,
+          last_seen_at: null, revoked_at: null, status: "connected",
+        }));
+      });
+      expect(h.submit).not.toHaveBeenCalled();
+      expect(screen.getByText(/Servers.*Certify judge/)).toBeVisible();
+    } finally {
+      held1.resolve(Response.json({ detail: "cleanup" }, { status: 503 }));
       h.cleanup();
     }
   });

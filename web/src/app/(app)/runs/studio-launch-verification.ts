@@ -1,5 +1,5 @@
 import type { EndpointModel, ModelEndpoint, RunTargetSelection } from "@/contracts";
-import { findStudioLoadModel } from "@/lib/self-hosted";
+import { findStudioLoadModel, isSelfHostedAlias } from "@/lib/self-hosted";
 
 export interface SupersededStudioRefresh {
   readonly endpointId: string;
@@ -84,21 +84,36 @@ export function recordFailedRefresh(
   save.failedRefreshes.set(key, { endpointId, modelId: selectedModel.modelId, previousAliases, error });
 }
 
+/** Return the 8-hex endpoint prefix used in self-hosted gateway aliases (`sh-<8hex>-...`). */
+function endpointPrefix(endpointId: string): string {
+  return endpointId.replace(/-/g, "").slice(0, 8).toLowerCase();
+}
+
 /** Build a predicate matching only Studio models used by the captured launch targets and judge. */
 function buildLaunchStudioMatcher(
   launchAliases: ReadonlySet<string>,
   endpointSnapshots: readonly (readonly ModelEndpoint[])[],
 ) {
   const launchModelKeys = new Set<string>();
+  const unresolvedEndpointPrefixes = new Set<string>();
   for (const alias of launchAliases) {
+    let matched = false;
     for (const snapshot of endpointSnapshots) {
       const match = findStudioLoadModel(snapshot, alias);
-      if (match) launchModelKeys.add(`${match.endpointId}:${match.model.modelId}`);
+      if (match) {
+        launchModelKeys.add(`${match.endpointId}:${match.model.modelId}`);
+        matched = true;
+      }
+    }
+    // A roster or judge catalog can expose a renamed Studio alias before the endpoint feed catches up.
+    if (!matched && isSelfHostedAlias(alias)) {
+      unresolvedEndpointPrefixes.add(alias.slice(3, 11));
     }
   }
   /** True when a Studio refresh entry targets a model used by this launch. */
   return (endpointId: string, modelId: string, aliases: Iterable<string>): boolean => {
     if (launchModelKeys.has(`${endpointId}:${modelId}`)) return true;
+    if (unresolvedEndpointPrefixes.has(endpointPrefix(endpointId))) return true;
     for (const alias of aliases) {
       if (launchAliases.has(alias)) return true;
     }

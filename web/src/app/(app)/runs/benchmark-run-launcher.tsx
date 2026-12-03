@@ -680,14 +680,17 @@ function BenchmarkRunLauncherIntent({
     }
     for (const { modelId, liveModel, extraPreviousAliases, requirePresent } of modelsToReconcile) {
       const next = current.models.find(/** Match reconciled model in fresh owner detail. */ (candidate) => candidate.modelId === modelId);
-      if (!next && requirePresent) {
-        throw new Error("The Studio model is no longer available on this endpoint. Review the selection and retry launch.");
-      }
       const modelKey = `${current.id}:${modelId}`;
+      if (!next) {
+        if (requirePresent) {
+          throw new Error("The Studio model is no longer available on this endpoint. Review the selection and retry launch.");
+        }
+        if (liveModel) recordUnverifiedStudioModel(unverifiedStudioModels.current, current.id, liveModel);
+        continue;
+      }
       if (save) save.verifiedModels.add(modelKey);
       unverifiedStudioModels.current.delete(modelKey);
       if (liveModel) studioAliasHandoff.remember(current, liveModel);
-      if (!next) continue;
       const previousAliases = liveModel ? [liveModel.gatewayAlias, ...extraPreviousAliases] : extraPreviousAliases;
       for (const previousAlias of previousAliases) {
         if (previousAlias !== next.gatewayAlias) aliases.set(previousAlias, next.gatewayAlias);
