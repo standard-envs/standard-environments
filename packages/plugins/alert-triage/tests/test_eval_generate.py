@@ -442,8 +442,7 @@ def test_the_opened_deadline_starts_after_the_sidecar_publishes_the_job_key() ->
     key_call = f"sh {keys} {key}"
     opened_call = f"sh {directory} {name}"
     assert key_call in block and opened_call in block
-    assert block.index("timeout 119 ") < block.index(key_call) < block.index(opened_call)
-    assert "timeout 121 " in block[block.index(key_call) :]
+    assert block.index("timeout 119 ") < block.index(key_call) < block.index("timeout 121 ") < block.index(opened_call)
     assert "timeout_sec = 240.0" in block
     assert "timeout_sec = 121.0" not in block
 
