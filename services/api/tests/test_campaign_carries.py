@@ -100,8 +100,8 @@ async def carry_rows(
 @pytest.fixture
 def seams(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """The calls into other modules a carry, start, join or end makes, each logged on
-    the session; `finished` names finished tiles, `while_locked` runs inside a lock."""
-    state = SimpleNamespace(finished=set(), while_locked=lambda: None)
+    the session; `finished` holds finished tiles, `while_locked` a racing commit."""
+    state = SimpleNamespace(finished=set(), while_locked=lambda: None, locked=False)
 
     async def returned_finished_tiles(
         session: Reads, tiles: Collection[tuple[UUID, UUID]]
@@ -131,10 +131,18 @@ def seams(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     async def lock_campaigns(
         session: Reads, ids: Collection[UUID], *, ending: bool = False
     ) -> None:
-        """Record the lock, then run `while_locked` as the commit it waited behind."""
+        """Record the lock; the commit it waited behind is now in the database."""
         session.log.append(("lock", list(ids), ending))
-        state.while_locked()
+        state.locked = True
 
+    async def refresh(session: Reads, row: Any) -> None:
+        """Record a refresh of *row*; after the lock it reads the commit `while_locked`
+        made, which a row not refreshed never sees."""
+        session.refreshed.append(row)
+        if state.locked:
+            state.while_locked()
+
+    monkeypatch.setattr(Reads, "refresh", refresh)
     monkeypatch.setattr(campaigns, "returned_finished_tiles", returned_finished_tiles)
     monkeypatch.setattr(campaigns, "note_key_shares", note_key_shares)
     monkeypatch.setattr(campaigns, "request_group_cancel", request_group_cancel)
