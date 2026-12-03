@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.services import compute_usage_stored as stored
 from ge_api.services.compute_usage import MonthLines
+from ge_core.metering.usage import BILL_DAY
 
 
 @pytest.mark.parametrize("failure", ["numbers", "month"])
@@ -79,6 +80,8 @@ async def test_an_allocation_rewrite_asks_for_its_attempts_months(monkeypatch) -
     assert str(attempt_id) in ask
     assert "started_at" in ask
     assert "YYYY-MM" in ask
+    assert "timezone" in str(view_asks[0])
+    assert BILL_DAY.key in ask
     day_clears = [item for item in compiled if "compute_usage_day_asks" in str(item)]
     assert any(value == [9] for item in day_clears for value in item.params.values())
 
