@@ -2408,7 +2408,7 @@ class UploadSessionCreate(BaseModel):
 
     #: The `org/name` being pushed; only the caller's versions of it skip files.
     task: str | None = Field(default=None, max_length=512)
-    files: list[UploadFileRef] = Field(min_length=1, max_length=100_000)
+    files: list[UploadFileRef] = Field(min_length=1)
     #: `se push --allow` globs, applied by the credential check at finalize.
     allow: list[Annotated[str, StringConstraints(max_length=MAX_ALLOW_GLOB_CHARS)]] = (
         Field(default_factory=list, max_length=MAX_ALLOW_GLOBS)
@@ -4613,10 +4613,7 @@ class BenchmarkLeaderboardSettingsWrite(BaseModel):
     """A concurrency token, task source, subset and version matching mode."""
 
     version: str
-    # Review finding (STA-338, drop this max_length) shown invalid: this is the
-    # leaderboard subset from #954, not CUSTOM_BENCHMARK_MEMBER_LIMIT. The PR
-    # names it as out of scope.
-    task_ids: list[UUID] | None = Field(max_length=100_000)
+    task_ids: list[UUID] | None
     source_group_id: UUID | None = None
     source_version: str | None = None
     ignore_task_versions: bool = False
