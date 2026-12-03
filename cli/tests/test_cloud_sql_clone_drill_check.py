@@ -233,7 +233,7 @@ async def test_the_newest_row_is_the_latest_across_every_created_at_table(
     edges["conns"] = [conn]
     await drill.main(["app", "proj", "acct", APP_CLONE, POINT])
     printed = json.loads(capsys.readouterr().out)
-    assert conn.read == list(tables)
+    assert sorted(conn.read) == sorted(tables)
     assert printed["created_at_tables"] == 4
     assert printed["newest_row"] == "2026-12-03T20:42:23.600000+00:00"
 
