@@ -35,10 +35,11 @@ vi.mock("@/lib/zero-reads", () => ({
   isZeroRevoked: (value: unknown) => typeof value === "object" && value !== null && "zeroReadRevokedAt" in value,
 }));
 
-const stored = { state: replica.state, month: replica.month };
+const stored = { state: replica.state, month: replica.month, markups: replica.markups };
 afterEach(() => {
   cleanup(); vi.useRealTimers(); vi.restoreAllMocks();
   replica.pendingMonths = []; replica.pendingViews = []; replica.state = stored.state; replica.month = stored.month;
+  replica.markups = stored.markups;
 });
 
 /** A fresh query client around the hooks. */
@@ -165,6 +166,38 @@ it("refetches a person's features and attempts once when the stored month is reb
   expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([1, 1]);
 
   replica.month = [{ ...replica.month[0], document: { ...replica.month[0].document, users: [] } }];
+  hook.rerender();
+  await waitFor(() => expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([2, 2]));
+});
+
+it("does not refetch an empty month's features and attempts on a plain re-render", async () => {
+  replica.month = [];
+  const features = vi.spyOn(api, "fetchUsageFeatures").mockResolvedValue([]);
+  const attempts = vi.spyOn(api, "fetchUsageAttempts").mockResolvedValue({ attempts: [], page: 1, pageSize: 50, total: 0 });
+  const query = { month: "2026-11", userId: "alice", feature: null, sort: "started" as const, page: 1 };
+  const hook = renderHook(() => [useUsageFeatures("2026-11", "alice"), useUsageAttempts(query)], { wrapper: wrapper() });
+  await waitFor(() => expect(hook.result.current.every((read) => read.isSuccess)).toBe(true));
+  hook.rerender();
+  hook.rerender();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([1, 1]);
+});
+
+it("refetches a person's features and attempts once when the markup in effect changes", async () => {
+  const features = vi.spyOn(api, "fetchUsageFeatures").mockResolvedValue([]);
+  const attempts = vi.spyOn(api, "fetchUsageAttempts").mockResolvedValue({ attempts: [], page: 1, pageSize: 50, total: 0 });
+  const query = { month: "2026-11", userId: "alice", feature: null, sort: "started" as const, page: 1 };
+  const hook = renderHook(() => [useUsageFeatures("2026-11", "alice"), useUsageAttempts(query)], { wrapper: wrapper() });
+  await waitFor(() => expect(hook.result.current.every((read) => read.isSuccess)).toBe(true));
+
+  const future = { markupId: "00000000-0000-4000-8000-000000000003", multiplier: "3", effectiveFrom: "2999-01-01", ownerKey: "audience:owner" };
+  replica.markups = [...stored.markups, future];
+  hook.rerender();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([1, 1]);
+
+  const current = { markupId: "00000000-0000-4000-8000-000000000002", multiplier: "2", effectiveFrom: "2026-11-01", ownerKey: "audience:owner" };
+  replica.markups = [...stored.markups, current, future];
   hook.rerender();
   await waitFor(() => expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([2, 2]));
 });

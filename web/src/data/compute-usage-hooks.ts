@@ -79,6 +79,8 @@ function useStoredBooks(month: string | null): StoredBooks {
   const view = useZeroComputeUsageMonth(month, asked);
   const linesOwed = useZeroComputeUsagePendingMonths(month, asked);
   const viewOwed = useZeroComputeUsagePendingViews(month, asked);
+  // One empty document per month, so a re-render does not read as a rebuilt month.
+  const empty = useMemo(() => (month === null ? undefined : emptyUsageMonth(month)), [month]);
   const reads = month === null ? [index, markups] : [index, markups, view, linesOwed, viewOwed];
   let source = sourceOf(reads);
   const state = Array.isArray(index) ? index[0] : undefined;
@@ -88,7 +90,7 @@ function useStoredBooks(month: string | null): StoredBooks {
   let document: StoredUsageMonth | undefined;
   if (source === "zero" && month !== null && Array.isArray(view)) {
     if (view.length > 0) document = view[0].document;
-    else if (state?.ready && !owed) document = emptyUsageMonth(month);
+    else if (state?.ready && !owed) document = empty;
   }
   return { source, state, markups: Array.isArray(markups) ? markups : [], document };
 }
@@ -170,18 +172,23 @@ export function useCloudRunDays(month: string | null) {
   return useBooksQuery([...computeUsageKeys.month(month ?? ""), "cloud-run-days"], (signal) => fetchCloudRunDays(month!, signal), month !== null, books.source, stored);
 }
 
-/** Refetch a drill-down read when the month's stored document is replaced, so it agrees
- *  with the People row Zero just moved; REST books never change under it. */
+/** Refetch a drill-down read when the month's stored document is replaced or the markup in
+ *  effect changes, so it agrees with the People row Zero just moved; REST books never move. */
 function useFollowsStoredMonth(month: string, queryKey: QueryKey) {
   const client = useQueryClient();
-  const { document } = useStoredBooks(month);
-  const seen = useRef(document);
+  const books = useStoredBooks(month);
+  const now = useUsageClock(books.source === "zero" ? books.markups : undefined);
+  const markupId = currentMarkup(books.markups, now)?.markupId ?? null;
+  const { document } = books;
+  const seen = useRef({ document, markupId });
   useEffect(() => {
-    if (seen.current !== undefined && document !== undefined && document !== seen.current) {
+    const before = seen.current;
+    const moved = document !== before.document || markupId !== before.markupId;
+    if (before.document !== undefined && document !== undefined && moved) {
       void client.invalidateQueries({ queryKey, exact: true });
     }
-    seen.current = document;
-  }, [client, document, queryKey]);
+    seen.current = { document, markupId };
+  }, [client, document, markupId, queryKey]);
 }
 
 /** One person's features for a month. */

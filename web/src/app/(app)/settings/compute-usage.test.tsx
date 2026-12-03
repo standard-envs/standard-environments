@@ -500,6 +500,45 @@ describe("ComputeUsage", () => {
     expect(within(confirm).getByRole("button", { name: "Cancel" })).toBeDisabled();
   });
 
+  it("offers another month's Close afresh after a close succeeded, even when its books are already loaded", async () => {
+    const fetchMock = serve(
+      base({
+        "GET /months": () =>
+          response({
+            months: [
+              { month: "2026-10", closed: false, ended: true, latest_usage_date: "2026-10-31" },
+              { month: "2026-09", closed: false, ended: true, latest_usage_date: "2026-09-30" },
+            ],
+            markup: MARKUP,
+          }),
+        "GET /months/2026-10": () => response(month("2026-10")),
+        "GET /months/2026-10/users": () => response([]),
+        "GET /months/2026-10/accuracy": () => response([]),
+        "GET /months/2026-10/cloud-run-days": () => response([]),
+        "POST /months/2026-09/close": () => response({ ...CLOSE, invoice_month: "2026-09" }, 201),
+      }),
+    );
+    const { ui, client } = open();
+    const view = render(ui);
+    /** The page again under the same client, after the URL moved to another month. */
+    const reopen = () => view.rerender(<QueryClientProvider client={client}><ComputeUsage /></QueryClientProvider>);
+    await screen.findByRole("button", { name: "Close month" });
+
+    url.search = new URLSearchParams("section=compute-usage&month=2026-09");
+    reopen();
+    await screen.findByRole("button", { name: /^Amy/ });
+    await userEvent.click(screen.getByRole("button", { name: "Close month" }));
+    await userEvent.click(
+      within(screen.getByRole("group", { name: "Confirm close" })).getByRole("button", { name: "Close 2026-09 permanently" }),
+    );
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1));
+
+    // 2026-10's books are cached, so they show at once rather than after a load.
+    url.search = new URLSearchParams("section=compute-usage&month=2026-10");
+    reopen();
+    expect(await screen.findByRole("button", { name: "Close month" })).toBeEnabled();
+  });
+
   it("offers no Close control for a month that has not ended", async () => {
     serve({
       ...base(),

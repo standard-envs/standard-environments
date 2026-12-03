@@ -269,7 +269,7 @@ function Lines({ books, closed, ended }: { books: UsageMonth; closed: boolean; e
           {books.close ? (
             <ClosedMonth books={books} />
           ) : closed ? null : ended ? (
-            <CloseMonth books={books} />
+            <CloseMonth key={books.month} books={books} />
           ) : (
             <Status>Closes once the month has ended</Status>
           )}
