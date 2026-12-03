@@ -113,6 +113,28 @@ def _row(loaded: Loaded, **fields: Any) -> TrialDisplayProjection:
     )
 
 
+def _chunk(loaded: Loaded, index: int, **fields: Any) -> TrialDisplayChunk:
+    """A stored chunk of *loaded*'s projection, keyed as the reader's filter binds."""
+    return TrialDisplayChunk(
+        **{
+            "trial_id": loaded[0].trial_id,
+            "artifact_path": display.DEFAULT_ARTIFACT,
+            "revision": "rev-1",
+            "chunk_index": index,
+            "step_index": 0,
+            "part_index": 0,
+            "part_count": 1,
+            "content": "",
+            **fields,
+        }
+    )
+
+
+def test_a_stored_chunk_carries_every_column_the_table_requires() -> None:
+    """The fixture sets each required `TrialDisplayChunk` column, as the writer does."""
+    assert unset_required(_chunk(_loaded(), 0)) == []
+
+
 def _session(
     loaded: Loaded | None = None,
     *,
@@ -430,13 +452,7 @@ async def test_a_page_points_at_the_next_chunk_only_while_more_remain(
     loaded = _loaded()
     row = _row(loaded, chunk_count=5)
     chunks = [
-        TrialDisplayChunk(
-            chunk_index=offset + i,
-            step_index=0,
-            part_index=i,
-            part_count=2,
-            content=f"c{i}",
-        )
+        _chunk(loaded, offset + i, part_index=i, part_count=2, content=f"c{i}")
         for i in range(returned)
     ]
     session = _session(loaded, scalar=(row,), scalars=(chunks,))

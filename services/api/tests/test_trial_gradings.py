@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
-from row_shape_support import unset_required
+from row_shape_support import scored_criterion, scored_reward, unset_required
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobSubmission, Trial, TrialCriterionResult, TrialReward
@@ -56,6 +56,20 @@ def _trial(**fields: Any) -> Trial:
 def test_the_trial_helper_carries_every_column_ingest_writes() -> None:
     """The fixture sets each required `Trial` column, as ingest does."""
     assert unset_required(_trial()) == []
+
+
+def test_the_reward_helper_is_a_scored_row_the_table_stores() -> None:
+    """A scored reward has its status, a value, and no error or failure kind."""
+    row = scored_reward(uuid4(), "reward", 0.5)
+    assert (row.status, row.value, row.error, row.kind) == ("scored", 0.5, None, None)
+
+
+def test_the_criterion_helper_is_a_scored_row_the_table_accepts() -> None:
+    """A scored row sets each required column, a score and a verdict, and no error."""
+    row = scored_criterion(uuid4(), "a")
+    assert unset_required(row) == []
+    assert (row.status, row.error) == ("scored", None)
+    assert None not in (row.score, row.passed)
 
 
 def _job(job_id: UUID | None, purpose: str, day: int, **fields: Any) -> JobSubmission:
@@ -257,20 +271,14 @@ async def test_rewards_and_criteria_group_under_their_own_trial_and_set_the_show
     first, second = _trial(), _trial()
     root_of(first)
     rewards = [
-        TrialReward(trial_id=first.trial_id, dimension="accuracy", value=0.4),
-        TrialReward(trial_id=first.trial_id, dimension="reward", value=0.9),
-        TrialReward(trial_id=second.trial_id, dimension="reward", value=0.0),
+        scored_reward(first.trial_id, "accuracy", 0.4),
+        scored_reward(first.trial_id, "reward", 0.9),
+        scored_reward(second.trial_id, "reward", 0.0),
     ]
     criteria = [
-        TrialCriterionResult(
-            trial_id=second.trial_id, dimension="reward", criterion_id="a"
-        ),
-        TrialCriterionResult(
-            trial_id=first.trial_id, dimension="reward", criterion_id="b"
-        ),
-        TrialCriterionResult(
-            trial_id=second.trial_id, dimension="reward", criterion_id="c"
-        ),
+        scored_criterion(second.trial_id, "a"),
+        scored_criterion(first.trial_id, "b"),
+        scored_criterion(second.trial_id, "c"),
     ]
     session = _session(
         [
@@ -309,8 +317,8 @@ async def test_a_task_sentinel_reads_as_zero_after_agent_work_and_as_unscored_wi
     monkeypatch.setattr(gradings, "reward_rows", reward_rows)
     root_of(worked)
     sentinel = [
-        TrialReward(trial_id=worked.trial_id, dimension="f2p", value=-1.0),
-        TrialReward(trial_id=idle.trial_id, dimension="f2p", value=-1.0),
+        scored_reward(worked.trial_id, "f2p", -1.0),
+        scored_reward(idle.trial_id, "f2p", -1.0),
     ]
     session = _session(
         [

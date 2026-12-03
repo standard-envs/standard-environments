@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
-from row_shape_support import unset_required
+from row_shape_support import scored_criterion, scored_reward, unset_required
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -37,7 +37,6 @@ from ge_core.harbor.attempt_outcome import (
     AttemptFailure,
 )
 from ge_core.models.market import CredentialSource
-from ge_core.models.trial import RewardStatus
 from ge_core.ports.identity import Principal, Role
 
 OWNER = Principal(user_id="owner", role=Role.CONTRIBUTOR)
@@ -466,25 +465,12 @@ async def test_a_newer_version_in_the_trials_own_group_is_offered_as_a_rerun(
 
 def _reward(trial: Trial, dimension: str, value: float) -> TrialReward:
     """A scored reward row of *trial*."""
-    return TrialReward(
-        trial_id=trial.trial_id,
-        dimension=dimension,
-        value=value,
-        status=RewardStatus.SCORED,
-        error=None,
-        attempts=None,
-        kind=None,
-    )
+    return scored_reward(trial.trial_id, dimension, value)
 
 
 def _criterion(trial: Trial, criterion_id: str) -> TrialCriterionResult:
     """A scored criterion row of *trial*."""
-    return TrialCriterionResult(
-        trial_id=trial.trial_id,
-        dimension="reward",
-        criterion_id=criterion_id,
-        status=RewardStatus.SCORED,
-    )
+    return scored_criterion(trial.trial_id, criterion_id)
 
 
 # The queues follow the order `load_trial_detail` reads in. Keying each read on its SQL
