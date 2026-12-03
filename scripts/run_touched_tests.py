@@ -1623,7 +1623,10 @@ def _touched_surfaces(
             python_roots.append(TEMP_GUARD)
             if "/" in path:
                 python_roots.extend(_suites_naming(path))
-            if path.startswith("packages/plugins/") and python_surface(path) is None:
+            if "/tests/" in path and path.startswith(PYTHON_TEST_ROOTS):
+                # A doc under a test root is test data: its readers, else its suite.
+                python_roots.extend(tests_reaching(path))
+            elif path.startswith("packages/plugins/") and python_surface(path) is None:
                 # A file beside the plugins is in no plugin; the CLI's tooling reads it.
                 python_roots.append("cli/tests")
             continue

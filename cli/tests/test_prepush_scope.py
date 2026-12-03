@@ -2215,6 +2215,26 @@ def test_only_a_plugin_file_selects_a_plugin_suite() -> None:
     assert gate.plugin_asset_suite(nested) == "packages/plugins/alert-triage/tests"
 
 
+@pytest.mark.parametrize(
+    ("parts", "suite"),
+    [
+        (
+            ("packages", "plugins", "alert-triage", "tests", "data", "unheard-of.md"),
+            "packages/plugins/alert-triage/tests",
+        ),
+        (("services", "api", "tests", "data", "unheard-of.md"), "services/api/tests"),
+    ],
+)
+def test_a_doc_inside_a_test_root_runs_its_suite(
+    parts: tuple[str, ...], suite: str
+) -> None:
+    """A Markdown fixture under a test root is test data: its readers, else its own
+    suite, as every other file under `tests/` is selected."""
+    roots, _, _ = gate.touched_surfaces(["/".join(parts)])
+
+    assert suite in roots
+
+
 def test_a_plugin_owned_tree_file_keeps_its_one_owner() -> None:
     """The registry row names the one test that rebuilds an eval task, so the plugin's
     whole suite does not also run (Tests rule 1)."""
