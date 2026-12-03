@@ -148,3 +148,90 @@ async def test_pending_month_is_not_rebuilt_or_cleared_by_global_ask(
         getattr(getattr(stmt, "table", None), "name", None) for stmt in statements
     ]
     assert "compute_usage_view_state" not in written
+
+
+def _targeted_pass(monkeypatch, session, rows) -> None:
+    """Stub a targeted pass for 2026-10 over the months in *rows*."""
+    session.execute.return_value = MagicMock()
+    session.execute.return_value.all.return_value = [(7, "2026-10")]
+    monkeypatch.setattr(stored, "_locked", AsyncMock(return_value=True))
+    monkeypatch.setattr(stored, "months", rows)
+    lines = AsyncMock(return_value=(MonthLines("2026-10"), {}))
+    monkeypatch.setattr(stored, "stored_month_lines", lines)
+    monkeypatch.setattr(stored, "attempt_views", AsyncMock(return_value=[]))
+    monkeypatch.setattr(stored, "month_close", AsyncMock(return_value=None))
+
+
+def _state_writes(session) -> list[dict]:
+    """The view-state parameters each write in the pass carried."""
+    return [
+        call.args[0].compile(dialect=postgresql.dialect()).params
+        for call in session.execute.await_args_list
+        if getattr(getattr(call.args[0], "table", None), "name", None)
+        == "compute_usage_view_state"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("pending", "views"), [([], []), (["2026-11"], ["2026-11"])], ids=["new", "pending"]
+)
+async def test_targeted_pass_holds_index_listing_an_unbuilt_month(
+    monkeypatch, pending, views
+) -> None:
+    """A listed month that is pending or has no document holds the index."""
+    session = AsyncMock()
+    session.scalars.side_effect = [pending, views]
+    rows = [("2026-10", False, None), ("2026-11", False, None)]
+    _targeted_pass(monkeypatch, session, AsyncMock(return_value=rows))
+
+    assert await stored.store_views(session)
+
+    assert _state_writes(session) == []
+
+
+async def test_targeted_pass_publishes_index_of_stored_months(monkeypatch) -> None:
+    """A month the pass did not rebuild still counts when its document is stored."""
+    session = AsyncMock()
+    session.scalars.side_effect = [[], ["2026-11"]]
+    rows = [("2026-10", False, None), ("2026-11", False, None)]
+    _targeted_pass(monkeypatch, session, AsyncMock(return_value=rows))
+
+    assert await stored.store_views(session)
+
+    [state] = _state_writes(session)
+    assert state["ready"] is True
+    assert [row["month"] for row in state["month_index"]] == ["2026-10", "2026-11"]
+
+
+async def test_index_never_lists_a_line_whose_ask_the_pass_missed(monkeypatch) -> None:
+    """A ledger write between the pass's two reads cannot reach the index unasked."""
+    session = AsyncMock()
+    reads: list[str] = []
+
+    async def read_months(_session):
+        """List 2026-11, with the new line's date once the write has committed."""
+        day = 5 if reads else 4
+        reads.append("months")
+        return [("2026-10", False, None), ("2026-11", False, date(2026, 11, day))]
+
+    def read_scalars(stmt):
+        """Show the write's month ask once committed; 2026-11 has an old view."""
+        if "compute_usage_month_asks" not in str(stmt):
+            return ["2026-11"]
+        committed = bool(reads)
+        reads.append("pending")
+        return ["2026-11"] if committed else []
+
+    session.scalars.side_effect = read_scalars
+    _targeted_pass(monkeypatch, session, read_months)
+
+    await stored.store_views(session)
+
+    published = [
+        row for state in _state_writes(session) for row in state["month_index"]
+    ]
+    assert {
+        "month": "2026-11",
+        "closed": False,
+        "latest_usage_date": "2026-11-05",
+    } not in (published)

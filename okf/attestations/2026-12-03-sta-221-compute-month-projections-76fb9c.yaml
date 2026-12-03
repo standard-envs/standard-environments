@@ -44,3 +44,10 @@
   status: pass
   method: "Reread the month-views paragraph (view state, asks, lag) against store_views and drain_asks after the blocked-month fix; other sections were not reread."
   details: "The index and readiness now wait until no wanted month is pending; a blocked pass keeps the last stored ones."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-221-compute-usage-zero"
+  at: "2026-12-03T08:22:19.952561Z"
+  kind: reread
+  status: pass
+  method: "Reread the month-views paragraph (view state, publish gate, asks, lag) against store_views, store_month and drain_asks after the listed-month gate; other sections were not reread."
+  details: "Every pass now publishes the index only when each listed month has a stored document and no pending lines, and reads pending asks after the index."

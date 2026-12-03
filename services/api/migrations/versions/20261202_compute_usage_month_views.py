@@ -87,6 +87,8 @@ def upgrade() -> None:
         REFERENCING NEW TABLE AS view_new_rows FOR EACH STATEMENT
         EXECUTE FUNCTION compute_usage_markup_view_write()
     """)
+    # Review note: no test runs these triggers, since Tests rule 5 bars database tests
+    # (STA-107); a migrated-PostgreSQL test for them is out of scope by rule.
     asks = {
         "compute_usage_closes": f"""
             INSERT INTO compute_usage_view_asks (month)

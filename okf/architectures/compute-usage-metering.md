@@ -353,9 +353,11 @@ owner-keyed row holds each markup and its effective date. Numbers are stored bef
 applied, so a later read can use the markup in effect on that day. The views are not yet used
 by the Settings page, whose REST reads remain unchanged. A first global ask backfills the views;
 `compute_usage_view_state` holds the ordered month index and becomes ready when that pass
-commits with every wanted month built. While a wanted month's lines are still pending, a pass
-keeps the last stored index and readiness, so neither lists a month without its current
-document; the pass after that month's lines commit publishes both. The consumer alone writes
+commits. Any pass, targeted or global, publishes the index and readiness only when every
+listed month has a stored document and none has pending lines; otherwise it keeps the last
+stored ones, and the view asks that a month's lines commit append trigger the pass that
+publishes them. The pass reads the pending month asks after the index, so a ledger write
+that commits between the two reads is held, never listed. The consumer alone writes
 the index, so opening it need not sync every month's full document. Number rewrites ask for
 their attempts' months; month-line rewrites ask for their month and for all months because a
 later export day can change older pending counts. The month and view asks carry the owner key,

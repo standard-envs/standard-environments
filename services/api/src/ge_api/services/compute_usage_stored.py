@@ -230,15 +230,17 @@ async def store_views(session: AsyncSession) -> bool:
     ).all()
     if not asks:
         return True
-    pending = set(await session.scalars(sa.select(ComputeUsageMonthAsk.month)))
+    # Read the asks after the index: a line that reached the index has a visible ask.
     index = await months(session)
+    pending = set(await session.scalars(sa.select(ComputeUsageMonthAsk.month)))
+    views = set(await session.scalars(sa.select(ComputeUsageMonthView.month)))
     listed = {month for month, _, _ in index}
     wanted = {month for _, month in asks if month is not None}
     if any(month is None for _, month in asks):
-        wanted.update(listed)
-        wanted.update(await session.scalars(sa.select(ComputeUsageMonthView.month)))
+        wanted.update(listed | views)
     blocked = wanted & pending
-    for month in sorted(wanted - blocked):
+    built = wanted - blocked
+    for month in sorted(built):
         lines, pools = await stored_month_lines(session, month)
         document = month_document(
             lines,
@@ -274,7 +276,8 @@ async def store_views(session: AsyncSession) -> bool:
         or (month is not None and month not in blocked)
     ]
     await _clear(session, ComputeUsageViewAsk, answered)
-    if not blocked:  # The index and readiness wait until every wanted month is built.
+    # Publish only an index whose every month has its current document.
+    if not (listed & pending) and listed <= views | built:
         await session.execute(
             sa.update(ComputeUsageViewState)
             .where(ComputeUsageViewState.id == "months")
