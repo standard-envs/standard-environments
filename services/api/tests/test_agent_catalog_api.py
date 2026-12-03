@@ -521,6 +521,15 @@ async def test_list_agents_gateway_models_paging_compact_and_defer(
     assert page.total == 3
     assert [item.name for item in page.items] == ["goose", "nop"]
     assert "shared_models" in page.model_fields_set
+    assert len(page.shared_models) == 1
+    (shared_key,) = page.shared_models
+    assert [m.provider_model_id for m in page.shared_models[shared_key]] == [
+        "acme/m-0",
+        "acme/m-1",
+    ]
+    for item in page.items:
+        assert item.model_catalog.models == []
+        assert item.model_catalog.models_ref == shared_key
     assert "models_deferred" not in page.model_fields_set
 
 

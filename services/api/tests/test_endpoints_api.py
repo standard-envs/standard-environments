@@ -36,6 +36,7 @@ class _FakeSession:
     """In-memory AsyncSession recording commit/rollback order and failures."""
 
     def __init__(self, *, commit_error: BaseException | None = None) -> None:
+        """Initialize an empty commit/rollback recorder."""
         self.events: list[str] = []
         self._commit_error = commit_error
 
@@ -54,6 +55,7 @@ class _FakeSecrets:
     """In-memory secret store recording deletions and optional delete errors."""
 
     def __init__(self, *, fail_refs: set[str] | None = None) -> None:
+        """Initialize the deleted-refs log and optional failing sentinel set."""
         self.deleted: list[str] = []
         self._fail_refs = fail_refs or set()
 
