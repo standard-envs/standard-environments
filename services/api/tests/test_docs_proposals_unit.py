@@ -319,26 +319,31 @@ async def test_block_proposal_requires_the_current_draft_revision():
     session.commit.assert_not_awaited()
 
 
-def public_media_inputs(monkeypatch, published: bool):
-    """Build a public proposal and fake session with actual published-page blocks."""
-    import json
-
-    from ge_api.services.docs_content import ProposalIn
-
+def fake_proposal_table(monkeypatch, row):
+    """Keep model columns while using the supplied proposal constructor."""
     model = docs_proposals.DocProposal
 
     class ProposalTable:
-        """Retain model columns while constructing a lightweight proposal fake."""
+        """Delegate SQL expressions and construct a lightweight record."""
 
         def __getattr__(self, name):
             """Expose the real SQL expression for the requested model attribute."""
             return getattr(model, name)
 
         def __call__(self, **values):
-            """Represent a newly saved proposal without constructing a database row."""
-            return proposal(**values)
+            """Construct the record from the submitted values."""
+            return row(**values)
 
     monkeypatch.setattr(docs_proposals, "DocProposal", ProposalTable())
+
+
+def public_media_inputs(monkeypatch, published: bool):
+    """Build a public proposal and fake session with actual published-page blocks."""
+    import json
+
+    from ge_api.services.docs_content import ProposalIn
+
+    fake_proposal_table(monkeypatch, proposal)
     first, second = "a" * 64, "b" * 64
     blocks = [
         {
@@ -509,6 +514,7 @@ async def test_published_media_lookup_joins_the_current_published_revision(monke
     assert await docs_pages.published_media_digests(session, {"a" * 64}) == set()
     join = statements[0].get_final_froms()[0]
     assert isinstance(join, Join)
+    assert join.onclause is not None
     assert join.onclause.compare(DocPage.published_revision_id == DocRevision.id)
 
 
@@ -519,6 +525,7 @@ async def test_submit_existing_page_proposal_checks_base_and_saves_snapshot(
     """A reader can suggest against the live base, but not a stale revision."""
     import json
     from datetime import UTC, datetime
+    from functools import partial
 
     from ge_api.services.docs_content import ProposalIn
 
@@ -556,22 +563,10 @@ async def test_submit_existing_page_proposal_checks_base_and_saves_snapshot(
         target_block_id="intro",
         blocks=replacement,
     )
-    model = docs_proposals.DocProposal
-
-    class ProposalTable:
-        """Keep query columns while replacing only ORM row construction."""
-
-        def __getattr__(self, name):
-            """Expose the actual model's SQL expressions."""
-            return getattr(model, name)
-
-        def __call__(self, **values):
-            """Provide generated fields on a lightweight persisted record."""
-            return proposal(
-                id=uuid4(), created_at=datetime(2026, 12, 3, tzinfo=UTC), **values
-            )
-
-    monkeypatch.setattr(docs_proposals, "DocProposal", ProposalTable())
+    fake_proposal_table(
+        monkeypatch,
+        partial(proposal, id=uuid4(), created_at=datetime(2026, 12, 3, tzinfo=UTC)),
+    )
     session = namespace(
         execute=AsyncMock(
             side_effect=[None, Mock(first=Mock(return_value=(page, revision)))]
