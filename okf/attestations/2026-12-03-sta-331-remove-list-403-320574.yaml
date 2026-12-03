@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-331-remove-list-403"
+  at: "2026-12-03T10:41:25.108752Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for endpoint, vault, refusal and 403 text; campaigns' refusal lines cover campaign joins, key refresh, judges and the comparison read, not the Vault endpoint list; the rest of each note was not re-read."
+  details: "STA-331 changed zero-display-sync's Vault paragraph only: the unreachable endpoint-list 403 handling is gone, owner change and Zero withdrawal still clear the list."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-331-remove-list-403"
+  at: "2026-12-03T10:41:25.108752Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for endpoint, vault, refusal and 403 text; campaigns' refusal lines cover campaign joins, key refresh, judges and the comparison read, not the Vault endpoint list; the rest of each note was not re-read."
+  details: "STA-331 changed zero-display-sync's Vault paragraph only: the unreachable endpoint-list 403 handling is gone, owner change and Zero withdrawal still clear the list."

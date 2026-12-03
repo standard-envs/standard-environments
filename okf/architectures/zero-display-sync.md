@@ -156,15 +156,14 @@ A partial index lets it find dirty rows among the live displays. The first
 endpoint list waits for its display
 rows to build. A new endpoint still building leaves the ready list and connector
 form mounted. The last authorized answer for the owner stays visible while
-REST reads run, while Zero reconnects, and after transient REST failures.
-An owner change, Zero authorization withdrawal or REST access refusal clears
-prior rows and aborts in-flight history reads, including a refusal that lands
-while Zero is pending. The refusal travels on the shared query error, so every
-Vault observer on a page withdraws. A refused read that began before a newer
-complete Zero answer leaves that answer in place. A failed history read never
-changes the list. A held REST list follows later REST answers while Zero is
-pending. After withdrawal, a successful owner REST read authorizes the new
-answer, which can stay visible through subsequent transient failures. A stored Studio
+REST reads run, while Zero reconnects, and after failed REST reads.
+An owner change or Zero authorization withdrawal clears prior rows and aborts
+in-flight history reads. The Vault has no rule of its own for a refused list or
+history read, because `GET /settings/endpoints` refuses only with 401
+(2026-12-03, STA-331). A failed history read never changes the list. A held REST
+list follows later REST answers while Zero is pending. After withdrawal, a
+successful owner REST read authorizes the new answer, which can stay visible
+through subsequent failures. A stored Studio
 request that no longer matches the schema is omitted from the display's prefill.
 
 Since 2026-12-02 (STA-219), Dataset imports reads its existing pipeline definitions
