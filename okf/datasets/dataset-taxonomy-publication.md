@@ -495,7 +495,9 @@ capability, and `(domain, capability)` pair, rebuilt in the same transaction und
 `REBUILD_LOCK` whenever stale marks appear or either taxonomy stamp lags. Statement triggers
 on `canonical_dataset_tasks` and `task_taxonomy_assignments`, and a row trigger when a
 task's `domain` or `category` changes or its `visibility` moves into or out of
-`benchmark`, add the affected publication ids to `benchmark_facet_stale` in the writer's
+`benchmark`, add the affected publication ids to `benchmark_facet_stale` and
+`benchmark_facet_count_stale` (so an older API process draining `benchmark_facet_stale`
+during a rolling deploy never clears count staleness) in the writer's
 transaction and send `site_counts` when they name one. A task in no publication marks
 nothing; a TRUNCATE of either table marks every publication with stored pairs. Since
 2026-11-15 until STA-107 deleted them, `tests/test_benchmark_facets.py` held one post-build
@@ -1047,8 +1049,8 @@ partial unique index `uq_canonical_dataset_publications_current_name` on `name` 
 using the `created_at DESC, dataset_id DESC` rule, and reconciled once at process
 startup by `reconcile_publication_current_flags`). Signed-in unfiltered and metadata-search (`q` with `search_tasks=false`) Benchmark Library
 cards (`useDatasets`), single-select taxonomy Library cards (at most one domain and/or one
-capability, with optional metadata `q`, backed by `benchmark_facet_counts` and
-`site_counts.facet_counts_taxonomy_version`), non-task-search Library facets
+capability, with optional metadata `q`, backed by `benchmark_facet_counts`,
+`benchmark_facet_count_stale`, and `site_counts.facet_counts_taxonomy_version`), non-task-search Library facets
 (`useDatasetFacets`, reusing stored `benchmark_facet_pairs`, `benchmark_facet_stale`,
 and `site_counts.facets_taxonomy_version` alongside a `viewerOnlyFacetMemberCount`
 guard), and canonical detail headers (`useDataset`) read `datasets.list`

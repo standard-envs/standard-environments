@@ -97,7 +97,7 @@ test('datasets.facets, facetState, and viewerOnlyFacetMemberCount constrain curr
   assert.equal(facetsAst.table, 'canonical_dataset_publications');
   requireScalar(facetsAst, 'is_current', '=', true);
   const relatedTables = (facetsAst.related ?? []).map(/** Extract related table names from the atomic snapshot query. */ rel => rel.subquery.table).sort();
-  assert.deepEqual(relatedTables, ['benchmark_facet_counts', 'benchmark_facet_pairs', 'benchmark_facet_stale', 'datasets']);
+  assert.deepEqual(relatedTables, ['benchmark_facet_count_stale', 'benchmark_facet_counts', 'benchmark_facet_pairs', 'benchmark_facet_stale', 'datasets']);
   assert.equal((await handleRequest(request('datasets.facets', {extra: true}))).status, 400);
   assert.equal((await handleRequest(request('datasets.facets', {}, ''))).status, 401);
   assert.equal((await handleRequest(request('datasets.facets', {}, TOKEN), access([]))).status, 401);

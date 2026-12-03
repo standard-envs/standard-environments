@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import BenchmarkFacetCount as Count
+from ge_api.db.tables import BenchmarkFacetCountStale as CountStale
 from ge_api.db.tables import BenchmarkFacetPair as Pair
 from ge_api.db.tables import BenchmarkFacetStale as Stale
 from ge_api.db.tables import CanonicalDatasetPublication as Publication
@@ -247,7 +248,7 @@ async def rebuild_benchmark_facets(session: AsyncSession) -> None:
         return
     # Committed marks no open writer holds: a holder needs its mark until it commits.
     unheld = sa.select(Stale.mark_id).with_for_update(skip_locked=True)
-    marked = set(
+    marked_pairs = set(
         (
             await session.scalars(
                 sa.delete(Stale)
@@ -256,23 +257,51 @@ async def rebuild_benchmark_facets(session: AsyncSession) -> None:
             )
         ).all()
     )
+    unheld_counts = sa.select(CountStale.mark_id).with_for_update(skip_locked=True)
+    marked_counts = set(
+        (
+            await session.scalars(
+                sa.delete(CountStale)
+                .where(CountStale.mark_id.in_(unheld_counts))
+                .returning(CountStale.dataset_id)
+            )
+        ).all()
+    )
     benchmark = Task.visibility == TaskVisibility.BENCHMARK
     if (
         built == TAXONOMY_REGISTRY.version
         and counts_built == TAXONOMY_REGISTRY.version
     ):
-        if not marked:
+        if not marked_pairs and not marked_counts:
             return
-        ids = sa.bindparam("marked", list(marked), type_=ARRAY(sa.Uuid))
-        await session.execute(sa.delete(Pair).where(Pair.dataset_id == sa.any_(ids)))
-        await session.execute(sa.delete(Count).where(Count.dataset_id == sa.any_(ids)))
-        members = _members(benchmark, Membership.dataset_id == sa.any_(ids))
-        await session.execute(
-            sa.insert(Pair).from_select(_STORED, facet_pairs(members))
-        )
-        await session.execute(
-            sa.insert(Count).from_select(_STORED_COUNTS, facet_counts(members))
-        )
+        if marked_pairs:
+            pair_ids = sa.bindparam(
+                "marked_pairs", list(marked_pairs), type_=ARRAY(sa.Uuid)
+            )
+            await session.execute(
+                sa.delete(Pair).where(Pair.dataset_id == sa.any_(pair_ids))
+            )
+            pair_members = _members(
+                benchmark, Membership.dataset_id == sa.any_(pair_ids)
+            )
+            await session.execute(
+                sa.insert(Pair).from_select(_STORED, facet_pairs(pair_members))
+            )
+        if marked_counts:
+            count_ids = sa.bindparam(
+                "marked_counts", list(marked_counts), type_=ARRAY(sa.Uuid)
+            )
+            await session.execute(
+                sa.delete(Count).where(Count.dataset_id == sa.any_(count_ids))
+            )
+            count_members = _members(
+                benchmark, Membership.dataset_id == sa.any_(count_ids)
+            )
+            await session.execute(
+                sa.insert(Count).from_select(
+                    _STORED_COUNTS, facet_counts(count_members)
+                )
+            )
         return
     await session.execute(sa.delete(Pair))
     await session.execute(sa.delete(Count))

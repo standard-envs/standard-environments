@@ -363,9 +363,14 @@ describe("useDatasets over Zero", /** Cover Library card reads over Zero and RES
     await waitFor(/** Stale marks trigger REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(2));
     expect(stale.result.current.fromZero).toBe(false);
 
+    replica.facets = zeroFacetsSnapshot({ hasCountStaleMarks: true });
+    const countStale = renderHook(/** Count-only stale marks fall back to REST for cards even if pair marks were drained. */ () => useDatasets("dev-contributor", { domain: "Finance & Accounting" }), { wrapper: Wrapper });
+    await waitFor(/** Count-only stale marks trigger REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(3));
+    expect(countStale.result.current.fromZero).toBe(false);
+
     replica.facets = zeroFacetsSnapshot({ viewerOnlyMemberCount: 1 });
     const privateMember = renderHook(/** Viewer-only member count > 0 falls back to REST. */ () => useDatasets("dev-contributor", { capability: "Tool & API Use" }), { wrapper: Wrapper });
-    await waitFor(/** Non-benchmark member triggers REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(3));
+    await waitFor(/** Non-benchmark member triggers REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(4));
     expect(privateMember.result.current.fromZero).toBe(false);
   });
 
@@ -877,6 +882,7 @@ function zeroFacetsSnapshot(overrides: Partial<ZeroDatasetFacetsSnapshot> = {}):
     taxonomyVersion: BUNDLED_TAXONOMY_REGISTRY.version,
     countsTaxonomyVersion: BUNDLED_TAXONOMY_REGISTRY.version,
     hasStaleMarks: false,
+    hasCountStaleMarks: false,
     viewerOnlyMemberCount: 0,
     ...overrides,
   };
@@ -942,6 +948,13 @@ describe("useDatasetFacets over Zero", /** Cover stored-pair Library facets, cro
     expect(pending.result.current.isPending).toBe(true);
     expect(pending.result.current.data).toBeUndefined();
     expect(fetch).not.toHaveBeenCalled();
+
+    // Count-only stale marks leave pair-based Library facets on Zero (only count-backed card filters fall back).
+    replica.facets = zeroFacetsSnapshot({ hasCountStaleMarks: true });
+    const countStaleFacets = renderHook(/** Facets stay on Zero when only count stale marks remain. */ () => useDatasetFacets("dev-contributor"), { wrapper: Wrapper });
+    expect(countStaleFacets.result.current.data?.domains).toHaveLength(3);
+    expect(fetch).not.toHaveBeenCalled();
+    countStaleFacets.unmount();
 
     // Stale marks fall back to REST.
     replica.facets = zeroFacetsSnapshot({ hasStaleMarks: true });

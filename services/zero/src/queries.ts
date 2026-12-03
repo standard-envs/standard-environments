@@ -469,9 +469,10 @@ export const queries = defineQueries({
         .related('dataset', /** Legacy org, task_count, and description for metadata narrowing. */ dataset => dataset)
         .related('facetPairs', /** Stored domain and capability facet pairs for each publication. */ pairs => pairs)
         .related('facetCounts', /** Stored single-domain, single-capability, and pair task counts for each publication. */ counts => counts)
-        .related('staleMarks', /** Pending stale marks awaiting facet rebuild for each publication. */ marks => marks)),
-    // Single-row taxonomy stamp confirming `benchmark_facet_pairs` matches the bundled taxonomy version.
-    facetState: defineQuery(viewerArgs, /** Stored facet taxonomy version stamp from `site_counts`. */ () =>
+        .related('staleMarks', /** Pending stale marks awaiting facet pair rebuild for each publication. */ marks => marks)
+        .related('countStaleMarks', /** Pending stale marks awaiting facet count rebuild for each publication. */ marks => marks)),
+    // Single-row taxonomy stamps confirming `benchmark_facet_pairs` and `benchmark_facet_counts` match the bundled taxonomy version.
+    facetState: defineQuery(viewerArgs, /** Stored facet taxonomy version stamps from `site_counts`. */ () =>
       zql.siteCounts.one()),
     // Count viewer-visible non-benchmark members on current publications (0 in production; >0 falls back to REST).
     viewerOnlyFacetMemberCount: defineQuery(viewerArgs, /** Count viewer-readable non-benchmark members on current publications. */ ({ctx}) => {

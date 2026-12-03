@@ -672,12 +672,15 @@ export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilter
   // `DERIVED_CORPUS_ID` only synthesizes when `/datasets` returns 404/405/501 on a
   // pre-datasets server, where `datasets.list` is also absent and Zero falls back.
   const restEnabled = !zeroWaiting && zeroData === undefined;
+  let zeroAnswer: unknown;
+  if (listZeroEnabled) zeroAnswer = zeroRows;
+  else if (zeroData !== undefined) zeroAnswer = zeroSnapshot;
   const query = useDatasetRestFallback({
     queryKey: [...queryKeys.datasets(devUserId), filters] as const,
     queryFn: /** Read the REST Library collection with active filters. */ (signal) =>
       datasetApi.fetchDatasets(signal, filters),
     restEnabled,
-    zeroAnswer: listZeroEnabled ? zeroRows : (zeroData !== undefined ? zeroSnapshot : undefined),
+    zeroAnswer,
   });
   if (zeroData !== undefined) {
     return {

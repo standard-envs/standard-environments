@@ -507,6 +507,7 @@ describe("BenchmarksPage", () => {
       taxonomyVersion: BUNDLED_TAXONOMY_REGISTRY.version,
       countsTaxonomyVersion: BUNDLED_TAXONOMY_REGISTRY.version,
       hasStaleMarks: false,
+      hasCountStaleMarks: false,
       viewerOnlyMemberCount: 0,
     };
 

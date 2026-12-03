@@ -86,3 +86,15 @@ class BenchmarkFacetStale(Base):
         sa.BigInteger, sa.Identity(always=True), primary_key=True
     )
     dataset_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
+
+
+class BenchmarkFacetCountStale(Base):
+    """Counts-only stale mark written beside `benchmark_facet_stale` so an older
+    release draining pair marks cannot hide stale `benchmark_facet_counts` rows."""
+
+    __tablename__ = "benchmark_facet_count_stale"
+
+    mark_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    dataset_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)

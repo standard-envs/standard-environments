@@ -613,6 +613,7 @@ __all__ = [
     "RepoSource",
     "SiteCounts",
     "BenchmarkFacetCount",
+    "BenchmarkFacetCountStale",
     "BenchmarkFacetPair",
     "BenchmarkFacetStale",
     "CatalogSearchIndexVersion",
@@ -673,6 +674,7 @@ from ge_api.db.tables.activity import (
 )
 from ge_api.db.tables.benchmark_facets import (
     BenchmarkFacetCount,
+    BenchmarkFacetCountStale,
     BenchmarkFacetPair,
     BenchmarkFacetStale,
 )

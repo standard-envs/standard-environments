@@ -156,6 +156,7 @@ test('canonical datasets and publications publish approved Library and header co
     'capability_key', 'count_id', 'dataset_id', 'domain_key', 'task_count',
   ]);
   assert.deepEqual(columns('benchmark_facet_stale'), ['dataset_id', 'mark_id']);
+  assert.deepEqual(columns('benchmark_facet_count_stale'), ['dataset_id', 'mark_id']);
   assert.deepEqual(columns('site_counts'), ['facet_counts_taxonomy_version', 'facets_taxonomy_version', 'id']);
 });
 

@@ -99,7 +99,7 @@ export function datasetCollectionFromZeroTaxonomy(
   mode: Extract<DatasetFilterMode, { kind: "single_taxonomy" }>,
 ): DatasetCollection | undefined {
   if (snapshot.countsTaxonomyVersion !== BUNDLED_TAXONOMY_REGISTRY.version) return undefined;
-  if (snapshot.hasStaleMarks || snapshot.viewerOnlyMemberCount > 0) return undefined;
+  if (snapshot.hasStaleMarks || snapshot.hasCountStaleMarks || snapshot.viewerOnlyMemberCount > 0) return undefined;
   const countsByDataset = new Map<string, number>();
   for (const row of snapshot.counts) {
     if ((row.domainKey ?? null) !== mode.domainKey || (row.capabilityKey ?? null) !== mode.capabilityKey) {

@@ -916,6 +916,7 @@ it("composes the Library facets snapshot only once all three views complete and 
     facetPairs: [{ pairId: 1, datasetId: "11111111-1111-4111-8111-111111111111", domainKey: "mathematics", domainLabel: "Mathematics", capabilityKey: "tool_api_use", capabilityLabel: "Tool & API Use" }],
     facetCounts: [{ countId: 1, datasetId: "11111111-1111-4111-8111-111111111111", domainKey: "mathematics", capabilityKey: null, taskCount: 5 }],
     staleMarks: [] as Array<{ markId: number; datasetId: string }>,
+    countStaleMarks: [] as Array<{ markId: number; datasetId: string }>,
   };
   const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
   try {
@@ -935,6 +936,7 @@ it("composes the Library facets snapshot only once all three views complete and 
     expect(screen.getByTestId("facets")).toHaveTextContent('"countsTaxonomyVersion":"v1"');
     expect(screen.getByTestId("facets")).toHaveTextContent('"taskCount":5');
     expect(screen.getByTestId("facets")).toHaveTextContent('"hasStaleMarks":false');
+    expect(screen.getByTestId("facets")).toHaveTextContent('"hasCountStaleMarks":false');
     expect(screen.getByTestId("facets")).toHaveTextContent('"viewerOnlyMemberCount":0');
     await act(/** Adding a stale mark on the atomic publication row flips hasStaleMarks to true. */ async () => {
       sync.listeners[0]([{ ...basePub, staleMarks: [{ markId: 1, datasetId: basePub.datasetId }] }], "complete");
@@ -942,6 +944,85 @@ it("composes the Library facets snapshot only once all three views complete and 
     await waitFor(/** Stale mark is surfaced for REST fallback. */ () =>
       expect(screen.getByTestId("facets")).toHaveTextContent('"hasStaleMarks":true'),
     );
+    await act(/** Adding a count-only stale mark flips hasCountStaleMarks to true without flagging pairs. */ async () => {
+      sync.listeners[0]([{ ...basePub, countStaleMarks: [{ markId: 2, datasetId: basePub.datasetId }] }], "complete");
+    });
+    await waitFor(/** Count stale mark is surfaced independently of pair stale marks. */ () => {
+      expect(screen.getByTestId("facets")).toHaveTextContent('"hasStaleMarks":false');
+      expect(screen.getByTestId("facets")).toHaveTextContent('"hasCountStaleMarks":true');
+    });
+  } finally {
+    view.unmount();
+  }
+  expect(sync.unsubscribe).toHaveBeenCalledTimes(3);
+  expect(sync.destroy).toHaveBeenCalledTimes(3);
+});
+
+it("shares one set of Library facet views across concurrent consumers and releases them only when the last unmounts", /** Verify `useDatasetFacets` and `useDatasets` share 3 materialized views total, including late joiners. */ async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(/** Return a sync token. */ async () => Response.json({ token: "sync-jwt" })));
+  /** Render one consumer's snapshot readout. */
+  function Consumer({ label, enabled }: { label: string; enabled: boolean }) {
+    const snapshot = useZeroDatasetFacets(enabled);
+    return <span data-testid={label}>{snapshot === ZERO_PENDING ? "pending" : JSON.stringify(snapshot)}</span>;
+  }
+  const basePub = {
+    datasetId: "11111111-1111-4111-8111-111111111111",
+    name: "a/b",
+    notices: [],
+    dataset: { datasetId: "11111111-1111-4111-8111-111111111111", name: "a/b", org: "a", taskCount: 1 },
+    facetPairs: [{ pairId: 1, datasetId: "11111111-1111-4111-8111-111111111111", domainKey: "mathematics", domainLabel: "Mathematics", capabilityKey: "tool_api_use", capabilityLabel: "Tool & API Use" }],
+    facetCounts: [{ countId: 1, datasetId: "11111111-1111-4111-8111-111111111111", domainKey: "mathematics", capabilityKey: null, taskCount: 5 }],
+    staleMarks: [],
+    countStaleMarks: [],
+  };
+  const view = render(
+    <ZeroReadProvider>
+      <Consumer label="facets" enabled />
+      <Consumer label="cards" enabled={false} />
+    </ZeroReadProvider>,
+  );
+  try {
+    await waitFor(/** Wait for the first consumer to materialize the three shared views. */ () => expect(sync.listeners).toHaveLength(3));
+    await act(/** Hydrate the shared snapshot via the first consumer. */ async () => {
+      sync.listeners[0]([basePub], "complete");
+      sync.listeners[1]({ id: true, facetsTaxonomyVersion: "v1", facetCountsTaxonomyVersion: "v1" }, "complete");
+      sync.listeners[2](0, "complete");
+    });
+    await waitFor(/** First consumer receives the hydrated snapshot. */ () =>
+      expect(screen.getByTestId("facets")).toHaveTextContent('"taskCount":5'),
+    );
+
+    // Enabling a second consumer after hydration reuses the 3 existing views and receives the cached snapshot immediately.
+    view.rerender(
+      <ZeroReadProvider>
+        <Consumer label="facets" enabled />
+        <Consumer label="cards" enabled />
+      </ZeroReadProvider>,
+    );
+    await waitFor(/** Second consumer receives the already-hydrated snapshot without opening extra views. */ () =>
+      expect(screen.getByTestId("cards")).toHaveTextContent('"taskCount":5'),
+    );
+    expect(sync.listeners).toHaveLength(3);
+
+    // Live poke reaches both consumers through the shared views.
+    await act(/** Deliver an updated count through the shared facets view. */ async () => {
+      sync.listeners[0]([{ ...basePub, facetCounts: [{ ...basePub.facetCounts[0], taskCount: 9 }] }], "complete");
+    });
+    await waitFor(/** Both consumers observe the live update. */ () => {
+      expect(screen.getByTestId("facets")).toHaveTextContent('"taskCount":9');
+      expect(screen.getByTestId("cards")).toHaveTextContent('"taskCount":9');
+    });
+
+    // Disabling the second consumer keeps the shared views alive for the first.
+    view.rerender(
+      <ZeroReadProvider>
+        <Consumer label="facets" enabled />
+        <Consumer label="cards" enabled={false} />
+      </ZeroReadProvider>,
+    );
+    expect(sync.unsubscribe).not.toHaveBeenCalled();
+    expect(sync.destroy).not.toHaveBeenCalled();
   } finally {
     view.unmount();
   }

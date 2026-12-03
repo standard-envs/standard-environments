@@ -28,7 +28,7 @@ const REGISTRY_BY_AXIS: Record<FacetAxis, ReturnType<typeof registryMaps>> = {
 };
 
 /** Normalize a scalar or array filter input into trimmed non-empty strings. */
-export function normalizeFilterValues(value: string | readonly string[] | undefined): string[] {
+function normalizeFilterValues(value: string | readonly string[] | undefined): string[] {
   if (value === undefined) return [];
   const list = typeof value === "string" ? [value] : value;
   const result: string[] = [];
