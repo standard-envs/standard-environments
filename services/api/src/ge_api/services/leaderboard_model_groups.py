@@ -939,13 +939,13 @@ async def build_model_group_settings(
         owner_id = settings_row.custom_benchmark_id or settings_row.dataset_id
         assert owner_id is not None
         owner = ModelGroupOwner(owner_id, principal, benchmark, settings_row.kind)
-        totals: Owner = (
-            ("benchmark", owner_id, "")
-            if benchmark is not None
-            else ("dataset", owner_id, settings_row.created_by or "")
-            if settings_row.kind == "custom"
-            else ("dataset", owner_id, "")
-        )
+        totals: Owner
+        if benchmark is not None:
+            totals = ("benchmark", owner_id, "")
+        elif settings_row.kind == "custom":
+            totals = ("dataset", owner_id, settings_row.created_by or "")
+        else:
+            totals = ("dataset", owner_id, "")
         context = await model_group_context(
             session, owner, await folded_evidence(session, totals)
         )

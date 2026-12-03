@@ -449,6 +449,33 @@ async def test_a_benchmark_holding_a_scored_family_with_no_marked_board_rewrites
     }
 
 
+async def test_a_stored_holder_of_a_scored_forks_parent_rewrites_the_parent(
+    monkeypatch,
+):
+    """A returned fork's score fills its parent's slot too (`run_family`), so a locked,
+    stored holder of only the parent, with no board marked, rewrites the parent."""
+    fork, parent_holder = ("org", "a-fork"), uuid4()
+    _held(
+        monkeypatch,
+        {STORED, ("benchmark", parent_holder, "")},
+        benchmarks={parent_holder: {FAMILY}},
+    )
+    monkeypatch.setattr(
+        leaderboard_totals, "returned_parents", AsyncMock(return_value={fork: {FAMILY}})
+    )
+    stored = AsyncMock()
+    monkeypatch.setattr(leaderboard_totals, "store_owner_totals", stored)
+
+    await leaderboard_totals.store_task_totals(
+        SimpleNamespace(), {OWNER: {fork}}, {fork}
+    )
+
+    assert {call.args[1]: call.args[2] for call in stored.await_args_list} == {
+        STORED: {fork, FAMILY},
+        ("benchmark", parent_holder, ""): {FAMILY},
+    }
+
+
 async def test_a_rowless_holder_with_no_marked_board_is_left_to_read_live(monkeypatch):
     """A holder with no rows whose boards a score marks none of reads live until stored
     whole, so the drain does not store it on every score (STA-155 pre-push review)."""

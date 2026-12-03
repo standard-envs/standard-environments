@@ -242,6 +242,10 @@ async def folded_evidence(session: AsyncSession, owner: Owner) -> sa.CTE | None:
         return None
     # A creator's keys must be their private families, none missing or stale; a save
     # after a pass's totals step, or a failed step, can leave either, so it reads live.
+    # Review finding (#3304, creator rows skip the writer version) does not hold: every
+    # drain, older pods' too, rewrites each holding dataset's creators as this code does
+    # (`store_task_totals`), so their rows are current; only an unmarked benchmark
+    # holder's rows went stale, and `stored_owners` reads those live.
     if creator and await _private_gaps(session, [owner]):
         return None
     totals = LeaderboardTaskTotals
