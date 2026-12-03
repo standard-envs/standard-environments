@@ -4902,7 +4902,9 @@ Task QA's `skill-refinement` plugin uses a `refinement` target whose inputs are 
 by its conversation. Generated revisions stay inactive until a fixed-arm evaluation
 and human decision. `analyses.skill_overlay_id` freezes a user's adopted private
 plugin bundle at admission; staging adds recorded inputs to that exact bundle.
-The final checker still comes from the installed plugin package. New benchmark
+The final checker's code still comes from the installed plugin package; since 2026-12-03
+its `[skill] editable` prose comes from that bundle, so a revised registry checks the
+report it produced. New benchmark
 runs resolve adopted private overlays after idempotency replay checks and only
 when the request opts into `use_active_skill` and did not supply an overlay.
 
@@ -5210,7 +5212,9 @@ target: every signed-in user reads a round's analysis (`plugin_exec.credential_m
 When the agent exits 0, the entrypoint first runs the plugin's own check (`[report] check` in
 `plugin.toml`; run-analysis declares `ra_report.py finish`) in the sandbox without egress, from
 this image's copy of the skill laid out as the agent got it, `SKILL.md` and `VERSION` included
-(`run_plugins.copy_skill`; never the staged inputs, nor the copy the agent ran).
+(`run_plugins.copy_skill`; never the staged inputs, nor the copy the agent ran), with the
+plugin's `[skill] editable` prose replaced by the run's stored bundle copies, so a Prompts
+revision is checked against the files the agent got (`plugin_exec._revised_prose`, 2026-12-03).
 A non-zero exit, or none within 10 minutes, stores no report and fails the run with the check's
 problem list (`plugin_exec.final_check`). The agent itself is stopped at the manifest's
 `agent_timeout_sec`, and the execution's timeout adds a reserve for the check and the upload

@@ -40,3 +40,17 @@
   status: pass
   method: "reread"
   details: "Reread the Registries paragraph against ra_common.diagnosis and ra_plan.demoted after the duplicate-key, rating-band, owner-scope and fence fixes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T19:14:42.626662Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "The final check now lays the run's stored [skill] editable prose over the image's skill copy (plugin_exec._revised_prose); re-read both changed sentences against final_check, publish_override and test_final_check_reads_the_revision_the_agent_ran."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T19:14:44.248913Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Final check step now says the run's stored editable prose, METHOD.md included, replaces the image's copy; read against plugin_exec.final_check and _revised_prose."

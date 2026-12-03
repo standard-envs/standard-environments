@@ -22,6 +22,7 @@ from test_plugin_exec import (
 )
 
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.bundle import skill_reference_parts
 from ge_core.layer_manifest import REGULAR_MODE, LayerEntry, decode_layer_manifest
 from ge_core.plugin_exec import CredentialKind, run_plugin
 from ge_core.run_plugins import publish_skill
@@ -394,10 +395,13 @@ async def test_cancelled_preparation_stops_process_before_cleanup(
     monkeypatch.setattr(plugin_exec.asyncio, "create_subprocess_exec", spawn)
     home = tmp_path / "home"
     home.mkdir()
+    storage = LocalFileStorage(tmp_path / "cas")
+    found, skill = await _staged(storage)
     task = asyncio.create_task(
         plugin_exec.final_check(
-            _with_check(_shipped(), REAL_CHECK, prepare=True),
-            skill=("unused", "analyze-runs"),
+            _with_check(found, REAL_CHECK, prepare=True),
+            storage=storage,
+            skill=skill_reference_parts(skill) or ("", ""),
             home=home,
             out=home / "analysis",
             env={},
@@ -505,3 +509,44 @@ def test_input_integrity_requires_check_and_supported_target() -> None:
         PluginManifest.model_validate(
             {**found.manifest.model_dump(), "targets": ["jobs"]}
         )
+
+
+async def test_final_check_reads_the_revision_the_agent_ran(tmp_path: Path) -> None:
+    """A Prompts revision's prose reaches the trusted check; changed code does not."""
+    from ge_core import plugin_exec
+    from ge_core.layer_manifest import encode_layer_manifest
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    found = _shipped()
+    digest, name = skill_reference_parts(await publish_skill(found, storage)) or (
+        "",
+        "",
+    )
+    revised = {"failure-analysis/METHOD.md": b"REVISED", "scripts/ra_common.py": b"X"}
+    entries = []
+    for entry in decode_layer_manifest(await storage.get_bytes(digest)):
+        body = revised.get(entry.path.removeprefix(f"{name}/"))
+        if body is not None:
+            stored = await storage.put_bytes(body)
+            entry = dataclasses.replace(entry, digest=stored.digest, size=len(body))
+        entries.append(entry)
+    overlay = await storage.put_bytes(encode_layer_manifest(entries))
+    (tmp_path / "bin").mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    seen = (
+        "import pathlib, sys; d = pathlib.Path(sys.argv[1]); "
+        "sys.exit((d / 'failure-analysis/METHOD.md').read_bytes() != b'REVISED' "
+        "or (d / 'scripts/ra_common.py').read_bytes() == b'X')"
+    )
+    failed = await plugin_exec.final_check(
+        _with_check(found, (sys.executable, "-c", seen, "{skill_dir}")),
+        storage=storage,
+        skill=(overlay.digest, name),
+        home=home,
+        out=home / "analysis",
+        env={},
+        launcher=_fake_sandbox(tmp_path),
+        logs=tmp_path,
+    )
+    assert failed is None
