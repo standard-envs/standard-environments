@@ -149,6 +149,7 @@ from ge_api.services.live_changes import (
     live_wakes,
 )
 from ge_api.services.platform_catalogs import stored_platform_catalogs
+from ge_api.services.plugin_cards import publish_plugin_cards
 from ge_api.services.round_registry_ask import (
     ask_marked_beside,
     set_round_registry_starter,
@@ -315,6 +316,7 @@ async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
             await persist_deployment_credential_options(
                 app.state.sessionmaker, app.state.services
             )
+            await publish_plugin_cards(app.state.sessionmaker)
         # Cold trace restores must not occupy authoring and execution slots.
         artifact_storage = build_object_storage(core_settings)
         app.state.artifact_storage = artifact_storage

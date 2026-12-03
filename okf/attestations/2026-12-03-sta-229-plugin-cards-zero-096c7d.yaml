@@ -1,0 +1,24 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-229"
+  at: "2026-12-03T12:37:31.667917Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: read the benchmark-builder paragraph that cites Task QA's launch switch and searched both notes for switch, launch, pick and Zero. This change adds one Zero storage sentence to task-qa and leaves the switch and pick rules as they were. The rest of both notes was not re-read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/sta-229"
+  at: "2026-12-03T12:37:31.667917Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: read the benchmark-builder paragraph that cites Task QA's launch switch and searched both notes for switch, launch, pick and Zero. This change adds one Zero storage sentence to task-qa and leaves the switch and pick rules as they were. The rest of both notes was not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-229"
+  at: "2026-12-03T12:37:34.750645Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for their zero-display-sync links and for plugin and role reads. This change publishes plugin cards and saved picks and leaves campaign, run summary and comparison reads as they were. The rest of both notes was not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-229"
+  at: "2026-12-03T12:37:34.750645Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for their zero-display-sync links and for plugin and role reads. This change publishes plugin cards and saved picks and leaves campaign, run summary and comparison reads as they were. The rest of both notes was not re-read."

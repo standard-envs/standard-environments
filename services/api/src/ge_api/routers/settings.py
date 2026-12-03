@@ -95,8 +95,6 @@ from ge_api.schemas import (
     PluginRunRead,
     PluginSettingsRead,
     PluginSettingsWrite,
-    PluginSignInRead,
-    PluginSourcesRead,
     UsageBalanceRead,
     UsageWindowRead,
     UserCredentialCreate,
@@ -158,15 +156,14 @@ from ge_api.services.platform_catalogs import (
     gateway_providers,
     refresh_platform_catalogs,
 )
+from ge_api.services.plugin_cards import card_facts, role_clis
 from ge_api.services.plugin_runs import (
     PluginPick,
     PluginRunRefused,
     external_order,
-    launch_levels,
     load,
     own_plugin_picks,
     picks_through_gateway,
-    plugin_clis,
     plugin_launch,
     plugin_role_settings,
     plugin_settings,
@@ -194,7 +191,6 @@ from ge_core.models.model_providers import (
     gateway_only_credential_providers,
 )
 from ge_core.models.saved_key_routes import saved_key_route
-from ge_core.pinned_clis import pinned_cli
 
 # Shared with the worker and plugin_results (Codex, PR 883, shown invalid): the API
 # already imports plugin_exec's names and limits; Harbor loads only inside functions.
@@ -202,7 +198,7 @@ from ge_core.plugin_exec import run_files
 from ge_core.ports.identity import Principal
 from ge_core.ports.model_gateway import ModelCatalog
 from ge_core.ports.secrets import SecretStore
-from ge_core.run_plugins import DEFAULT_ROLE, Plugin, published_skill_files
+from ge_core.run_plugins import DEFAULT_ROLE, Plugin
 from ge_core.scrubber import CredentialTooShort, fingerprint, require_credential_shape
 
 logger = logging.getLogger(__name__)
@@ -1177,21 +1173,6 @@ async def write_own_profile(
     return _own_profile(await save_profile(session, principal.user_id, body))
 
 
-def _role_clis(found: Plugin, harnesses: Sequence[str]) -> list[str]:
-    """What a role may pick: its own harnesses the plugin can run, or all it can."""
-    runnable = plugin_clis(
-        conversational=False, skill_files=published_skill_files(found)
-    )
-    names = {row.name for name in runnable if (row := pinned_cli(name)) is not None}
-    if not harnesses:
-        return list(runnable)
-    return [
-        harness
-        for harness in harnesses
-        if (row := pinned_cli(harness)) is not None and row.name in names
-    ]
-
-
 def _role_reads(
     found: Plugin,
     saved: Mapping[str, PluginRoleSettings | UserPluginPick],
@@ -1207,7 +1188,7 @@ def _role_reads(
         reads.append(
             PluginRoleRead(
                 role=spec.name,
-                clis=_role_clis(found, spec.harnesses),
+                clis=role_clis(found, spec.harnesses),
                 agent=row.agent if row else None,
                 model=row.model if row else None,
                 credential_id=row.credential_id if row else None,
@@ -1230,38 +1211,15 @@ def _plugin_read(
 ) -> PluginSettingsRead:
     """One shipped plugin's card: *row* holds its switch and *picked* its pick; an
     unsaved plugin shows the defaults."""
-    sources = found.manifest.sources
     return PluginSettingsRead(
+        **card_facts(found),
         roles=roles or [],
-        sources=PluginSourcesRead.model_validate(
-            sources.model_dump(include={"title", "key", "fields"})
-        )
-        if sources is not None
-        else None,
-        sign_ins=[
-            PluginSignInRead(name=row.name, title=row.title)
-            for row in found.manifest.sign_ins
-        ],
-        plugin=found.name,
-        conversational=found.manifest.conversational,
-        external=found.manifest.external,
-        launch_levels=list(launch_levels(found)),
-        title=found.manifest.title,
-        version=found.version,
-        description=found.manifest.description,
-        targets=[AnalysisTarget(kind) for kind in found.targets],
         launch=plugin_launch(found, row),
         agent=picked.agent if picked else None,
         model=picked.model if picked else None,
         credential_id=picked.credential_id if picked else None,
         agent_options=picked.agent_options if picked else {},
         picked_model=picked.picked_model if picked else None,
-        clis=list(
-            plugin_clis(
-                conversational=found.manifest.conversational,
-                skill_files=published_skill_files(found),
-            )
-        ),
         updated_at=picked.updated_at if picked else None,
         gateway="litellm"
         if picked and picks_through_gateway(picked.agent, credential)

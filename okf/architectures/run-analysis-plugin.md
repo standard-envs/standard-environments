@@ -11,6 +11,7 @@ sources:
   - resource: "packages/ge-core/src/ge_core/run_plugins.py"
   - resource: "packages/ge-core/src/ge_core/plugin_exec.py"
   - resource: "services/api/src/ge_api/services/plugin_runs.py"
+  - resource: "services/api/src/ge_api/services/plugin_cards.py"
   - resource: "services/api/src/ge_api/plugin_inputs.py"
   - resource: "services/worker/src/ge_worker/plugin_runs.py"
   - resource: "services/worker/src/ge_worker/workflows/plugin_run.py"
@@ -35,6 +36,8 @@ depends_on: []
 # Code only: SKILL.md and the brief templates are the plugin's `editable` prompts, so an edit from
 # the Prompts tab needs no OKF update.
 covers:
+  - "services/api/src/ge_api/services/plugin_cards.py"
+  - "services/api/migrations/versions/20261203_plugin_cards_zero.py"
   - "packages/plugins/run-analysis/plugin.toml"
   - "packages/plugins/run-analysis/src/app/instruction.md"
   - "packages/plugins/run-analysis/src/scripts/*.py"
@@ -73,6 +76,17 @@ The launch switch decides this, in one function (`plugin_runs.launch_picks`), fo
 No plugin runs on the owner's keys: every launch wants a credential on each pick (`_refusal`). So the plugin pickers in Settings → Plugins (`PickSelector`, `ownRoutesOnly` on `AgentSelector`) offer no owner's-key route and block a pick with a CLI but no credential. A person's own save (`PUT /settings/plugins/mine/{name}`, and Harbor checks' `PUT /settings/harbor-checks`) refuses such a pick (`own_credential_required`, 2026-11-12). An admin's save under Access stays tolerant, so the switch can still be saved over an older keyless pick.
 
 `GET /settings/plugins/mine` lists only plugins on Everyone, each with the caller's own pick, so a non-admin never reads an admin's credential, an Admins-only plugin, the switch or the recent runs.
+
+## Cards stored for Zero (2026-12-03, STA-229)
+
+With `GE_API_ZERO_ENABLED`, each API start writes `plugin_cards` (`plugin_cards.publish_plugin_cards`): one row per shipped plugin, one never saved included, plus `harbor-checks`. A row holds `launch` and the manifest facts `GET /settings/plugins` answers, built by `card_facts`, which REST uses too.
+
+- **Switch.** The start locks `plugin_settings` while it copies the switches, and a trigger copies every later `launch` write onto the card.
+- **Older releases.** A start writes a card only when its manifest version is at or above the stored one by semver precedence (pre-release labels included), so a late older pod keeps a newer card. `harbor-checks` has no manifest, so the last start wins for it. At an equal version the last start wins, so a card fact that changed from code alone (its CLIs) can be undone by an older pod until the next start. A rollback or a version revert therefore keeps the newer card until a higher version ships; one that must show the older card deletes its row in a migration.
+- **Removing a plugin.** A start never deletes a card, since a late older pod would delete a newer release's. A PR that removes a plugin deletes its `plugin_cards` row in a migration.
+- **Gateway flag.** `via_gateway` on `plugin_settings`, `plugin_role_settings` and `user_plugin_picks` is `picks_through_gateway` of the pick's key. Every save writes it, each start rewrites the ones a harness registry change moved (one row a transaction, only while the pick is unchanged), and a trigger clears it when the key's row is deleted. A save by an API older than the column leaves it until the next start. REST still derives it from the key.
+
+Who reads which rows is in [Zero display sync](zero-display-sync.md). The web reads cards and picks over REST until the PR that moves it.
 
 ## External plugins (2026-11-12)
 

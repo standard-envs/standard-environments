@@ -701,7 +701,8 @@ whose cascade removes the chat.
 ### Who may chat (2026-11-12)
 
 A conversational plugin answers to the same launch switch as a one-shot one
-(`plugin_settings.launch`). `task_qa.chat_allowed` reads it for a new conversation, before any
+(`plugin_settings.launch`). Its card, switch and saved picks are also stored for Zero
+(2026-12-03, [the run-analysis plugin](run-analysis-plugin.md), "Cards stored for Zero"). `task_qa.chat_allowed` reads it for a new conversation, before any
 evidence is read, and `task_qa.session_switch` for an existing one (each write, each runtime
 claim, and a prompt comparison's admission in `validate_experiment`); both use
 `plugin_runs.switch_refusal`. On Everyone any

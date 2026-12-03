@@ -698,13 +698,18 @@ async def test_each_role_pick_is_checked_against_its_role_and_credential(
     ]
 
 
-def test_a_pick_is_written_onto_its_settings_row() -> None:
-    """All five fields a pick carries land on the row: CLI, model, credential, options
-    and the picker's own model name."""
+async def test_a_pick_is_written_onto_its_settings_row() -> None:
+    """The five fields a pick carries land on the row (CLI, model, credential, options,
+    picker's model name) with its key's route flag."""
     from ge_api.db.tables import PluginSettings
 
     row = PluginSettings(plugin="review")
-    plugin_runs._write_pick(
+    session = AsyncMock()
+    session.get.return_value = SimpleNamespace(
+        kind=CredentialKind.API_KEY, provider="openrouter"
+    )
+    await plugin_runs._write_pick(
+        session,
         row,
         PluginPick("codex", "m2", "credential", {"reasoning_effort": "high"}, "m2-v2"),
     )
@@ -717,6 +722,7 @@ def test_a_pick_is_written_onto_its_settings_row() -> None:
         {"reasoning_effort": "high"},
         "m2-v2",
     )
+    assert row.via_gateway is True
 
 
 async def test_every_role_gets_an_own_pick_row_even_when_unset() -> None:
