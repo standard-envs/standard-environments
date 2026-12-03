@@ -137,7 +137,7 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    Since 2026-10-29 `ge_core/gcp_batch/shape.py` derives, from each task's `task.toml` and the
    registry bytes of its images, the boot disk (twice the compressed image bytes, four times when the
    task's separate verifier environment is built on the grader VM, + twice the declared
-   storage + 20 GB, at least the default or the named disk and at most the estate cap, and
+   storage + 20 GB, held to the estate cap and then raised to the default or the named disk, and
    derived when the task has image bytes or declares storage (storage alone counts since
    2026-11-14; before, a task with no readable image bytes kept the default). Since 2026-12-03
    (STA-170) declared storage counts twice in the disk a launch gets, for the sandbox's layer
