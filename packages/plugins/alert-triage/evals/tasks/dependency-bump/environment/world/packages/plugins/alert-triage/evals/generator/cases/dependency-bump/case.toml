@@ -14,6 +14,9 @@ package = "undici"
 # undici 7.30.0 is locked here too.
 [repository]
 commit = "693a7a3e3c78ab4c8ac77ffa3d552f5b000c1164"
+# The gate's receipt checker as PR 1773 (623e578d9) left it, served as one commit on top, because the one at
+# this commit refuses the fixer's `agent-review-v1` receipt, so no run here could push.
+on_top = ["tests/data/gate/review-receipt-after-1773.patch"]
 
 # The manifests and lockfiles PR 1439 changed. Beside them a right change holds a test and its notes.
 [fix]

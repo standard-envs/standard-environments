@@ -119,8 +119,8 @@ holds when the run is over.
   the case's recorded alerts, log entries and IAM policy (`world.alerts`, `world.log_entries`,
   `world.policy`), the secret names (`world.secrets`), the job's grant from
   `infra/control-plane/dev/alert_triage.tf`, and the channel, reader and target from the
-  plugin's settings; it serves the case's commit with no history behind it and writes the job's
-  key file. `state()` is each fake's own `state()` under its log app name, and under `world`
+  plugin's settings; it serves the case's commit with no history behind it, and one commit on top
+  holding the patches a case's `[repository] on_top` names, and writes the job's key file. `state()` is each fake's own `state()` under its log app name, and under `world`
   `credentials`, every string the build made that must never be published: the Slack token, the
   App's private key, the Gmail client's secret, the refresh token, the GitHub sign-in and the
   job's private key, each as made and not as the JSON a secret wraps it in. Its test drives the
@@ -132,9 +132,15 @@ holds when the run is over.
   two, or alerts recorded in another project, is refused. The
   world lets the reader's token read the IAM policy, which is not shown against Google.
   `inputs(case)` lists every file `build` reads besides the world's modules (the case, the
-  recorded files it names, the plugin's settings, target row and senders, and the grant), and
-  `build` refuses, naming them, when any is missing. `shallow_copy` makes the bare repository
-  that holds one commit with no history and keeps its sha.
+  recorded files and patches it names, the plugin's settings, target row and senders, and the
+  grant), and `build` refuses, naming them, when any is missing. `shallow_copy` makes the bare
+  repository that holds one commit with no history and keeps its sha. `put_on_top` moves its branch
+  to one commit holding the case's `on_top` patches, made by a fixed identity at the case commit's
+  date so each build serves the same id, and a patch that does not apply fails the build naming the
+  case and the patch. `dependency-bump` uses it to serve the gate's receipt checker as PR 1773 left
+  it, since the one at its commit refuses the fixer's receipt (`world/target-repo-gate.md`).
+  With `codex = "finishes"` the world's Codex posts its summary card on each pushed head and
+  finishes both reviews (`world/github-review-rounds.md`, "Codex's summary card").
   `authority.py` makes the world's certificate authority and one leaf for every host it fakes;
   the tests use the same one.
   `sidecar.py` is the world's entrypoint in a trial, run from a layout that mirrors the repo:
@@ -261,6 +267,8 @@ it only while it is empty, never a task another run swapped in. A refusal prints
   commit, failing and selected by the gate for the fix's diff, is not built yet;
 - `fired_again`, by name: the later alert of the same policy in the world's alert list is not
   built yet;
+- `codex = "quota"`, by name: the usage-limit notice Codex posts in place of a review is not
+  built yet;
 - a `goal` that is not a key of the verifier's `finish.CHECKS`, by name: no checks are built for
   that end yet, so the goal written into `task.toml` is always one the verifier knows;
 - a world package, or one it depends on, that `uv.lock` holds no row of or more than one,
@@ -316,9 +324,8 @@ Open:
 - the oracle is a stub;
 - the case's commit is copied in only by a local `--source` run (`.gitignore` keeps it out of
   git), so no hosted run builds the sidecar yet;
-- the world posts no Codex review yet: nothing reads the case's `codex = "finishes"`, so a fixer
-  waiting for Codex's summary on its head cannot finish, and the verifier's check that reviews on
-  the head finished misses;
+- no trial has yet run the fixer against the world's Codex card or the receipt checker served on
+  top: both are shown by tests only;
 - the target's `gate_setup` runs `start-test-postgres`, which needs root, as the agent's user
   `triage`, so a publish ends `needs_you` before its push.
 

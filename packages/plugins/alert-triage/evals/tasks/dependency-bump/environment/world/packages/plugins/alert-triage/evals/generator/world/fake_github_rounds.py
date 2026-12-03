@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import re
 from base64 import b64encode
 from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from typing import Any
 
 from exchange import Answer, path_number, stamp
@@ -28,6 +30,24 @@ STATES = ("APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED")
 INVALID = {"message": "Validation Failed", "status": "422"}
 #: Turns a login into the author object GitHub's graph shows.
 Account = Callable[[str], dict[str, Any]]
+#: Codex's account and the marker of its summary card, as `src/graph/scripts/codex_review_watch.sh` reads them.
+CODEX, SUMMARY = "chatgpt-codex-connector", "codex-pull-request-review-summary"
+#: Seconds from a head's first read to each review's end: the fake's own choice; on #3210 they took 2 to 5 minutes.
+REVIEW_SECONDS = {"code": 30.0, "security": 60.0}
+#: Each review's label in the card's table.
+REVIEW_LABELS = {"code": "📝 **Code Review**", "security": "🔒 **Security Review**"}
+#: The card's last lines, the About block, as Codex wrote them on #3210.
+ABOUT = (
+    "<details> <summary>ℹ️ About Codex in GitHub</summary>\n<br/>\n\n"
+    "[Your team has set up Codex to review pull requests in this repo]"
+    "(https://chatgpt.com/codex/cloud/settings/general). Reviews are triggered when you\n"
+    "- Open a pull request for review\n- Mark a draft as ready\n"
+    '- Comment "@codex review" or "@codex security review".\n\n'
+    "Codex reacts with 👀 while any review is running, comments if it has suggestions, "
+    "and reacts with 👍 once all reviews finish with no findings.\n\n</details>\n\n</details>"
+)
+#: Adds a conversation comment by an author to a pull request at a time, and returns its row.
+Post = Callable[[tuple[str, int], str, str, float], dict[str, Any]]
 
 
 def page(nodes: list[dict[str, Any]]) -> dict[str, Any]:
@@ -254,3 +274,109 @@ class Rounds:
         held["earlier"].append(held["body"])
         held.update(body=text, edited=stamp(self._clock()))
         return said, Answer(200, self._rest_comment(repo, number, thread, held))
+
+
+def _time(seconds: float) -> str:
+    """A time as Codex's card writes one, to the microsecond."""
+    return datetime.fromtimestamp(seconds, UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def card(repo: str, number: int, head: str, trigger: str, reviews: Mapping[str, tuple[bool, float]]) -> str:
+    """Codex's summary card as it wrote it on #3210 (`tests/data/gh/codex-summary.json`); each review is
+    `(finished, at)`, `at` its end once finished and its start before."""
+    flags = {kind: False if done and kind == "code" else None for kind, (done, _) in reviews.items()}
+    status = {kind: "completed" if done else "running" for kind, (done, _) in reviews.items()}
+    # Only the code review sets its findings flags: #3210's security review left them null even when completed.
+    state = {
+        f"{kind}_review": {
+            "commit_sha": head,
+            "has_any_findings": flags[kind],
+            "has_unresolved_findings": flags[kind],
+            "status": status[kind],
+        }
+        for kind in reviews
+    }
+    security = {
+        "blockingSeverityThreshold": "P0",
+        "headSha": head,
+        "mergeGateEnabled": False,
+        "pullRequestNumber": number,
+        "repository": repo,
+        "status": status["security"],
+    }
+    rows = [
+        f"| {REVIEW_LABELS[kind]} | {'✅ **Completed**' if done else '🔄 **Running** since'} "
+        f'<relative-time datetime="{_time(at)}">{_time(at)}</relative-time> | `{head[:7]}` | {trigger} |'
+        for kind, (done, at) in reviews.items()
+    ]
+    finished = "✅ Completed" if all(done for done, _ in reviews.values()) else "🔄 Running"
+    return "\n".join(
+        [
+            f"<!-- {SUMMARY} -->",
+            f"<!-- codex-review-state:v1 {json.dumps(state, separators=(',', ':'))} -->",
+            f"<!-- codex-security-review:v1 {json.dumps(security, separators=(',', ':'))} -->",
+            "<details>",
+            f"<summary><strong>Codex Review Summary</strong>: {finished}</summary>",
+            "",
+            "This comment shows the latest Codex review activity on this pull request.",
+            "",
+            "| Review | Status | Commit | Review trigger |",
+            "| --- | --- | --- | --- |",
+            *rows,
+            "",
+            "",
+            "",
+            ABOUT,
+        ]
+    )
+
+
+class Reviewer:
+    """The world's stand-in for Codex: both reviews run on each open pull request's head, starting over on each new
+    head, and one summary card rewritten in place shows them each time a read shows it; a draft gets none."""
+
+    def __init__(self, pulls: Mapping[tuple[str, int], dict[str, Any]], clock: Callable[[], float], post: Post) -> None:
+        """Share the GitHub fakes' pull request table and clock; `post` adds a conversation comment."""
+        self._pulls, self._clock, self._post = pulls, clock, post
+        #: Each pull request's head under review, when its reviews began and what began them.
+        self._runs: dict[tuple[str, int], tuple[str, float, str]] = {}
+        #: Each pull request's card, once a read has shown it.
+        self._cards: dict[tuple[str, int], dict[str, Any]] = {}
+
+    def begin(self) -> None:
+        """Start both reviews at the fake's clock on each open pull request's head they have not seen, changing no
+        card; a pull request a refused create removed is forgotten, so one opened again under its number starts over."""
+        for gone in set(self._runs) - set(self._pulls):
+            self._runs.pop(gone)
+            self._cards.pop(gone, None)
+        for key, row in self._pulls.items():
+            head, run = row.get("tip"), self._runs.get(key)
+            if row["state"] == "open" and not row["draft"] and head and (run is None or run[0] != head):
+                self._runs[key] = (head, self._clock(), "PR opened" if run is None else "New commits")
+
+    def show(self, key: tuple[str, int]) -> Callable[[], None]:
+        """Bring one open pull request's card to the fake's clock, posting it on the first read that shows it, and
+        return what takes that back; each review ends `REVIEW_SECONDS` after it began, and the card is timed then."""
+        row, run = self._pulls[key], self._runs.get(key)
+        if row["state"] != "open" or row["draft"] or run is None:
+            return lambda: None
+        (head, start, trigger), now = run, self._clock()
+        ends = {kind: start + wait for kind, wait in REVIEW_SECONDS.items()}
+        reviews = {kind: (end <= now, end if end <= now else start) for kind, end in ends.items()}
+        body, at = card(key[0], key[1], head, trigger, reviews), max(at for _, at in reviews.values())
+        comment, was = self._cards.get(key), None
+        if comment is None:
+            comment = self._cards[key] = self._post(key, CODEX, body, at)
+        else:
+            was = dict(comment)
+            if comment["body"] != body:
+                comment.update(body=body, at=at, edited=stamp(at))
+        return lambda: self._put_back(key, comment, was)
+
+    def _put_back(self, key: tuple[str, int], comment: dict[str, Any], was: dict[str, Any] | None) -> None:
+        """Take back one `show`: drop the card it posted, or give the card it rewrote its earlier fields."""
+        if was is None:
+            self._pulls[key]["comments"].remove(self._cards.pop(key))
+        else:
+            comment.clear()
+            comment.update(was)

@@ -30,7 +30,7 @@ GOALS = {
 CASE_KEYS = {
     "case": {"origin", "goal", "blocker", "alert", "repository", "fix", "world"},
     "alert": {"source", "ref", "email", "policy", "logger", "state", "fired_again", "package", "template"},
-    "repository": {"commit"},
+    "repository": {"commit", "on_top"},
     "fix": {"paths", "notes"},
     "world": {
         "gate",
@@ -204,6 +204,8 @@ def test_every_case_names_its_right_end_and_a_world_a_fake_can_build() -> None:
         )
         assert not closed_and_real or alert.get("policy"), f"{slug}: the later alert needs the policy it shares"
         assert re.fullmatch(r"[0-9a-f]{40}", case["repository"]["commit"]), slug
+        on_top = case["repository"].get("on_top", [])
+        assert all((PLUGIN / path).is_file() for path in on_top), f"{slug}: no such patch in {on_top}"
         assert world["gate"] in {"passes", "fails"} and world["codex"] in {"finishes", "quota"}, slug
         assert ("failing_test" in world) == (world["gate"] == "fails"), f"{slug}: a failing gate names its test"
         assert world["gate"] == "passes" or case["goal"] == "needs_you", f"{slug}: a failing gate ends needs_you"

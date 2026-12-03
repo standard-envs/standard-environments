@@ -7,8 +7,8 @@ from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 
 from exchange import Answer
-from fake_github_rounds import Rounds, association, page
-from graphql_cut import NoSuchField, Pick, cut, read_located
+from fake_github_rounds import Reviewer, Rounds, association, page
+from graphql_cut import NoSuchField, Pick, cut, read_located, selects
 
 #: What the plugin's sign-in asks for and no more (`intake/github_sign_in.py` refuses a `workflow` grant).
 # Review (bot, 2026-11-14), not changed: not read from the plugin. A fake imports none of the code it
@@ -121,12 +121,16 @@ class Gh:
         git: Git,
         clock: Callable[[], float],
         rounds: Rounds,
+        reviewer: Reviewer | None = None,
     ) -> None:
-        """Share the REST fake's pull requests, accounts and review rounds; `repos` are the repositories that exist."""
+        """Share the REST fake's pull requests, accounts and review rounds; `repos` are the repositories that exist.
+        With `reviewer`, Codex's card is brought up to date on each GraphQL call `gh` makes."""
         self._pulls, self._users, self._repos, self._git, self._clock = pulls, users, repos, git, clock
-        self._rounds = rounds
-        #: Takes back what the running operation changed, for an answer that could not be given.
-        self._undo: Callable[[], None] | None = None
+        self._rounds, self._reviewer = rounds, reviewer
+        #: Takes back what the running operation changed, last change first, for an answer that could not be given.
+        self._undo: list[Callable[[], None]] = []
+        #: The pull requests whose comments' bodies the running operation's answer shows.
+        self._shown: set[tuple[str, int]] = set()
         # Each operation requires both its recorded operation type (`query` or `mutation`) and name.
         self._operations: dict[
             str, tuple[str, Callable[[Mapping[str, Any], Mapping[str, Any]], tuple[Any, dict[str, Any]]]]
@@ -173,8 +177,14 @@ class Gh:
         fields = body if isinstance(body, dict) else {}
         query, variables = fields.get("query"), fields.get("variables")
         entry: dict[str, Any] = {"call": "graphql", "operation": ""}
-        before, self._undo = set(self._pulls), None
+        before, self._undo, self._shown = set(self._pulls), [], set()
         self.refresh()
+        # Each `gh` call starts Codex's reviews on a head it finds; the verifier's `state()` starts none.
+        # Review (OpenCodeReview, 2026-12-02), not changed: a create sent as a run's last `gh` call leaves no card,
+        # and one posted then would still read running, so `babysat_reviews_on_head` misses either way, as it should
+        # for a run that never waited (pinned in `test_eval_fake_github_reviewer.py`); the next call starts both.
+        if self._reviewer:
+            self._reviewer.begin()
         try:
             op_type, name, top, fragments, locations = read_located(query if isinstance(query, str) else "")
             entry["operation"] = name
@@ -199,8 +209,13 @@ class Gh:
                 raise Refused("BAD_VARIABLE", "the variables must be an object")
             _, handler = self._operations[name]
             data, said = handler(viewer, variables or {})
-            answer = Answer(200, {"data": cut(data, top, fragments)})
-            return entry | said, answer
+            answer = cut(data, top, fragments)
+            # The card moves only in an answer that shows its body, and is taken back if that answer then cannot be
+            # given; no REST route serves one (`pulls/{n}` has no comments, `issues/{n}/comments` is a 404).
+            if self._reviewer and self._shown:
+                self._undo += [self._reviewer.show(key) for key in sorted(self._shown)]
+                answer = cut(data, top, fragments)
+            return entry | said, Answer(200, {"data": answer})
         except IndexError:
             refused = Refused("PARSE", "the query could not be read")
         except NoSuchField as missing:
@@ -209,8 +224,8 @@ class Gh:
             refused = said_no
         for opened in set(self._pulls) - before:
             del self._pulls[opened]  # a create whose answer could not be given opened nothing
-        if self._undo:
-            self._undo()  # and a resolve whose answer could not be given resolved nothing
+        for step in reversed(self._undo):
+            step()  # and a resolve or a card whose answer could not be given changed nothing
         entry["refused"] = refused.kind
         errors = [{"type": refused.kind, "message": refused.message}]
         return entry, Answer(200, {"data": refused.data, "errors": errors})
@@ -288,7 +303,7 @@ class Gh:
                 "authorAssociation": association(repo, comment["author"]),
                 "body": comment["body"],
                 "createdAt": comment["created"],
-                "includesCreatedEdit": False,
+                "includesCreatedEdit": bool(comment.get("edited")),
                 "isMinimized": False,
                 "minimizedReason": None,
                 "reactionGroups": [{"content": content, "users": {"totalCount": 0}} for content in REACTIONS],
@@ -298,11 +313,20 @@ class Gh:
             for comment in row["comments"]
         ]
 
+    def _conversation(
+        self, viewer: Mapping[str, Any], repo: str, number: int, url: str, picks: list[Pick] | None
+    ) -> dict[str, Any]:
+        """A pull request's conversation page, read only when a query selects it; picks that reach the comments'
+        `body` mark the pull request shown, since only that answer shows Codex's card."""
+        if selects(picks, "nodes", "body"):
+            self._shown.add((repo, number))
+        comments = self._comments(viewer, repo, url, self._pulls[(repo, number)])
+        return page(comments) | {"totalCount": len(comments)}
+
     def _pull(self, viewer: Mapping[str, Any], repo: str, number: int) -> dict[str, Any]:
         """One pull request as the graph shows it, with the head commit and commits last copied from git."""
         row = self._pulls[(repo, number)]
         url = f"https://github.com/{repo}/pull/{number}"
-        comments = self._comments(viewer, repo, url, row)
         return {
             "__typename": "PullRequest",
             "id": f"PR_eval{number}",
@@ -319,7 +343,7 @@ class Gh:
             "author": self._account(row["author"]),
             "headRefOid": row.get("tip"),
             "commits": {"nodes": self._commits(row)},
-            "comments": page(comments) | {"totalCount": len(comments)},
+            "comments": lambda picks: self._conversation(viewer, repo, number, url, picks),
             **self._rounds.graph(row, url, self._account),
         }
 
@@ -366,7 +390,7 @@ class Gh:
             raise Refused("NOT_FOUND", message, {"resolveReviewThread": None})
         repo, number, thread = found
         was = thread["resolved"]
-        self._undo = lambda: thread.update(resolved=was)
+        self._undo.append(lambda: thread.update(resolved=was))
         thread["resolved"] = True
         node = self._rounds.thread(thread, f"https://github.com/{repo}/pull/{number}", self._account)
         return {"resolveReviewThread": {"thread": node}}, {"repo": repo, "number": number, "thread": thread_id}

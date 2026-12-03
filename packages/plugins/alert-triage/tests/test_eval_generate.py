@@ -95,7 +95,8 @@ def test_every_host_the_world_serves_is_an_alias_of_the_sidecar(
     fresh_tasks: dict[str, Path], slug: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`main` reaches each fake by its real name only through the sidecar's network aliases."""
-    monkeypatch.setattr(world_builder, "shallow_copy", lambda *_: None)  # the hosts need no repository
+    for step in ("shallow_copy", "put_on_top"):
+        monkeypatch.setattr(world_builder, step, lambda *_: None)  # the hosts need no repository
     served = world_builder.build(generate.CASES / slug, tmp_path, REPO_ROOT).router.hosts
     compose = yaml.safe_load((fresh_tasks[slug] / "environment" / "docker-compose.yaml").read_text())
     aliases = compose["services"]["world"]["networks"]["default"]["aliases"]
@@ -197,6 +198,7 @@ def test_a_body_with_no_policy_label_names_no_policy_and_its_case_is_refused(
 REFUSED = {
     "missing-mail": ('email = "tests/data/gmail/message-aikidio.json"', 'email = "tests/data/gmail/none.json"'),
     "failing-gate": ('gate = "passes"', 'gate = "fails"\nfailing_test = "web/x.test.ts"'),
+    "codex-quota": ('codex = "finishes"', 'codex = "quota"'),
     "fired-again": ('package = "undici"', 'package = "undici"\nfired_again = true'),
     "unchecked-goal": ('goal = "ready"', 'goal = "no_change"'),
     "wrong-ref": ('ref = "52083655"', 'ref = "1"'),
@@ -205,6 +207,7 @@ REFUSED = {
 REASONS = {
     "missing-mail": "missing ",
     "failing-gate": "the failing test a failing gate plants is not built yet",
+    "codex-quota": 'the usage-limit notice a codex = "quota" case needs is not built yet',
     "fired-again": "the later alert a fired_again case needs is not built yet",
     "unchecked-goal": "no checks are built for the goal 'no_change' yet",
     "wrong-ref": "does not carry the case's ref 1",

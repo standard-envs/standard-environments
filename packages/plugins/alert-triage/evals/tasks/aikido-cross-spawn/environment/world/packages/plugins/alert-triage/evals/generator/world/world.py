@@ -47,6 +47,8 @@ APP_ID, INSTALLATION = "1", 1
 KINDS = ("slack_bot_token", "github_app", "gmail_client", "gmail_refresh_token", "github_oauth_token")
 #: The job's key file `build` writes, which the sidecar publishes under the same name.
 JOB_KEY = "job-key.json"
+#: Who makes the commit the world serves on top of a case's commit (`put_on_top`).
+WORLD_GIT = {"NAME": "Alert triage eval world", "EMAIL": "world@alert-triage.invalid"}
 # Review (STA-191), not changed: `build` joins every fake whatever the case, so the generator's alias test fails
 # for any case when this list lacks one (it caught Error Reporting); `hosts` reads classes so no world is built.
 #: Every fake `build` joins; the trial's compose file names each one's hosts as the sidecar's aliases.
@@ -258,7 +260,7 @@ def _key_pair() -> tuple[str, str]:
 
 def inputs(case: Path) -> list[Path]:
     """Every file `build` reads for the case in folder `case` besides the world's own modules: the case, the recorded
-    data it names, the plugin's settings, target row and senders, and Terraform's grant."""
+    data and patches it names, the plugin's settings, target row and senders, and Terraform's grant."""
     if not (case / "case.toml").is_file():
         return [case / "case.toml"]  # nothing else can be known without it, and `build` refuses it by name
     raw = _toml(case / "case.toml")
@@ -269,6 +271,7 @@ def inputs(case: Path) -> list[Path]:
             for key in ("alerts", "log_entries", "policy", "error_groups", "error_events")
             if key in raw["world"]
         ),
+        *raw["repository"].get("on_top", []),
     ]
     settings = PLUGIN / "src" / "config" / "settings.toml"
     target = [PLUGIN / "src" / "graph" / "targets" / f"{_toml(settings)['target']}.toml"] if settings.is_file() else []
@@ -301,6 +304,37 @@ def shallow_copy(bare: Path, branch: str, source: Path, commit: str) -> None:
         raise ValueError(f"{commit} cannot be fetched from {source}: {done.stderr.strip()}")
 
 
+def put_on_top(bare: Path, branch: str, patches: list[Path], scratch: Path, name: str) -> None:
+    """Move `branch` of the bare repository to one commit on top of it holding every patch, made by a fixed
+    identity at the case commit's own date so each build makes the same id; `scratch` holds its index."""
+    index = scratch / "on-top.index"
+    env = {"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
+    env |= {"GIT_DIR": str(bare), "GIT_INDEX_FILE": str(index)}
+
+    def git(*args: str) -> subprocess.CompletedProcess[str]:
+        """One git command on the bare repository and the scratch index."""
+        return subprocess.run(["git", *args], env=env, capture_output=True, text=True)
+
+    if (found := git("rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}")).returncode:
+        raise ValueError(f"{name}: the served repository has no branch {branch} to put its patches on")
+    base = found.stdout.strip()
+    date = git("show", "-s", "--format=%cd", "--date=raw", base).stdout.strip()
+    git("read-tree", base).check_returncode()
+    try:
+        for patch in patches:
+            if (applied := git("apply", "--cached", str(patch))).returncode:
+                raise ValueError(f"{name}: {patch.relative_to(PLUGIN)} does not apply: {applied.stderr.strip()}")
+        tree = git("write-tree").stdout.strip()
+    finally:
+        index.unlink(missing_ok=True)
+    people = {f"GIT_{role}_{part}": value for role in ("AUTHOR", "COMMITTER") for part, value in WORLD_GIT.items()}
+    env |= people | {"GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date}
+    message = "The case's commit with the patches the world serves on top (case.toml, [repository] on_top)"
+    made = git("commit-tree", tree, "-p", base, "-m", message)
+    made.check_returncode()
+    git("update-ref", f"refs/heads/{branch}", made.stdout.strip(), base).check_returncode()
+
+
 def build(case: Path, folder: Path, source: Path) -> World:
     """Build the world of the case in folder `case` inside `folder`, its repository fetched from the git
     repository `source`; every secret, key and token is made here and none comes from the case."""
@@ -315,6 +349,9 @@ def build(case: Path, folder: Path, source: Path) -> World:
     error_events = _recorded(wanted["error_events"])["events"] if "error_events" in wanted else {}
     names = _needed(wanted, "secrets", case)
     policy = _recorded(_needed(wanted, "policy", case))
+    # Review (headless, 2026-12-02), not changed: only "finishes" reaches here, since `test_eval_world.py` holds
+    # each case's codex to finishes or quota and the generator refuses quota by name.
+    reviews = _needed(wanted, "codex", case) == "finishes"
     settings = _toml(PLUGIN / "src" / "config" / "settings.toml")
     target = _toml(PLUGIN / "src" / "graph" / "targets" / f"{settings['target']}.toml")
     senders = _toml(PLUGIN / "src" / "intake" / "senders.toml")["senders"]
@@ -395,6 +432,8 @@ def build(case: Path, folder: Path, source: Path) -> World:
     )
     repo, branch, root = target["repo"], target["default_branch"], folder / "repositories"
     shallow_copy(root / f"{repo}.git", branch, source, raw["repository"]["commit"])
+    if on_top := raw["repository"].get("on_top"):
+        put_on_top(root / f"{repo}.git", branch, [PLUGIN / path for path in on_top], folder, case.name)
     git = GithubGit(
         log,
         root=root,
@@ -404,7 +443,13 @@ def build(case: Path, folder: Path, source: Path) -> World:
     # The card's sign-in belongs to the target's owner, so the actor may push its fix and open the pull request.
     users = {oauth: {"login": owner, "id": 1, "name": owner}}
     rest = GithubRest(
-        log, app_id=APP_ID, public_key=app_public, installations={INSTALLATION: [repo]}, users=users, git=git
+        log,
+        app_id=APP_ID,
+        public_key=app_public,
+        installations={INSTALLATION: [repo]},
+        users=users,
+        git=git,
+        reviews=reviews,
     )
     slack = Slack(log, token=bot, channels=[settings["slack"]["channel"]])
 
