@@ -19,9 +19,15 @@ from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
 
 
+def _compile_sql_with_params(statement: ClauseElement) -> tuple[str, dict[str, Any]]:
+    """Render *statement* with PostgreSQL dialect alongside its bound params."""
+    compiled = statement.compile(dialect=postgresql.dialect())
+    return " ".join(str(compiled).split()), dict(compiled.params)
+
+
 def _compile_sql(statement: ClauseElement) -> str:
     """Render *statement* with PostgreSQL dialect for predicate assertions."""
-    return " ".join(str(statement.compile(dialect=postgresql.dialect())).split())
+    return _compile_sql_with_params(statement)[0]
 
 
 class _FakeScalarsResult:
@@ -261,14 +267,24 @@ async def test_read_task_forks_enforces_visibility_by_role_and_maps_refs() -> No
         ),
     )
 
-    draft_sql = _compile_sql(contrib_fake.scalars_statements[0])
-    task_sql = _compile_sql(contrib_fake.scalars_statements[1])
+    draft_sql, draft_params = _compile_sql_with_params(
+        contrib_fake.scalars_statements[0]
+    )
+    task_sql, task_params = _compile_sql_with_params(contrib_fake.scalars_statements[1])
+    assert "task_drafts.forked_from_digest =" in draft_sql
+    assert "sha256:p1" in draft_params.values()
     assert "task_drafts.contributor_id =" in draft_sql
+    assert "contrib-1" in draft_params.values()
+    assert " OR true" not in draft_sql and "true OR " not in draft_sql
     assert (
         "tasks.source_draft_revision_id = task_drafts.current_revision_id" in draft_sql
     )
+    assert "tasks.forked_from_digest =" in task_sql
+    assert "sha256:p1" in task_params.values()
     assert "tasks.superseded_by_task_id IS NULL" in task_sql
     assert "tasks.contributor_id =" in task_sql
+    assert "contrib-1" in task_params.values()
+    assert " OR true" not in task_sql and "true OR " not in task_sql
 
     admin_fake = _FakeSession(parent=parent, scalar_batches=[[draft], [fork_task]])
     admin = Principal(user_id="admin-1", role=Role.ADMIN)
@@ -277,8 +293,16 @@ async def test_read_task_forks_enforces_visibility_by_role_and_maps_refs() -> No
     )
     assert admin_lineage.parent_task_id == parent.task_id
     admin_parent_sql = _compile_sql(admin_fake.scalar_statements[0])
-    admin_draft_sql = _compile_sql(admin_fake.scalars_statements[0])
-    admin_task_sql = _compile_sql(admin_fake.scalars_statements[1])
+    admin_draft_sql, admin_draft_params = _compile_sql_with_params(
+        admin_fake.scalars_statements[0]
+    )
+    admin_task_sql, admin_task_params = _compile_sql_with_params(
+        admin_fake.scalars_statements[1]
+    )
+    assert "task_drafts.forked_from_digest =" in admin_draft_sql
+    assert "sha256:p1" in admin_draft_params.values()
+    assert "tasks.forked_from_digest =" in admin_task_sql
+    assert "sha256:p1" in admin_task_params.values()
     assert "tasks.contributor_id =" not in admin_parent_sql
     assert "task_drafts.contributor_id =" not in admin_draft_sql
     assert "tasks.contributor_id =" not in admin_task_sql

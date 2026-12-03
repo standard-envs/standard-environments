@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from runpy import run_path
+from unittest.mock import Mock
+
+import pytest
+
 from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.services.run_visibility import EVIDENCE_KEY
 from ge_api.services.task_keys import (
@@ -77,3 +83,25 @@ def test_task_key_sql_orders_locks_and_registers_all_source_triggers() -> None:
         assert f"FOR EACH STATEMENT EXECUTE FUNCTION task_keys_{table}()" in (
             triggers_norm
         )
+
+
+def test_task_keys_migration_matches_service_sql_without_db(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Frozen DDL in 20261129_task_keys.py matches task_key_sql() statement list."""
+    migration = run_path(
+        str(Path(__file__).parents[1] / "migrations/versions/20261129_task_keys.py")
+    )
+    operations = Mock()
+    monkeypatch.setitem(migration["upgrade"].__globals__, "op", operations)
+    migration["upgrade"]()
+
+    executed = [call.args[0] for call in operations.execute.call_args_list]
+    service_statements = task_key_sql()
+    assert migration["SOURCES"] == SOURCES
+    assert migration["ROWS"] == service_statements[0]
+    assert migration["REFRESH"] == service_statements[1]
+    assert executed[:2] == list(service_statements[:2])
+    assert [stmt for stmt in executed if stmt in service_statements[2:]] == list(
+        service_statements[2:]
+    )
