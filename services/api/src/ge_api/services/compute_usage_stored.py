@@ -38,7 +38,7 @@ from ge_api.services.compute_usage import (
     months,
     stored_month_lines,
 )
-from ge_api.services.compute_usage_projection import month_document
+from ge_api.services.compute_usage_projection import month_document, month_index
 from ge_api.services.user_permissions import OWNER_AUDIENCE_KEY
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 from ge_core.metering.usage import BILL_DAY, AmountKind
@@ -230,7 +230,8 @@ async def store_views(session: AsyncSession) -> bool:
     ).all()
     if not asks:
         return True
-    listed = {month for month, _, _ in await months(session)}
+    index = await months(session)
+    listed = {month for month, _, _ in index}
     wanted = {month for _, month in asks if month is not None}
     if any(month is None for _, month in asks):
         wanted.update(listed)
@@ -266,7 +267,7 @@ async def store_views(session: AsyncSession) -> bool:
     await session.execute(
         sa.update(ComputeUsageViewState)
         .where(ComputeUsageViewState.id == "months")
-        .values(ready=True)
+        .values(ready=True, month_index=month_index(index))
     )
     return True
 

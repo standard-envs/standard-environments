@@ -37,6 +37,12 @@ def upgrade() -> None:
         "compute_usage_view_state",
         sa.Column("id", sa.Text(), primary_key=True),
         sa.Column("ready", sa.Boolean(), nullable=False),
+        sa.Column(
+            "month_index",
+            JSONB(),
+            nullable=False,
+            server_default=sa.text("'[]'::jsonb"),
+        ),
         sa.Column("owner_key", sa.Text(), nullable=False),
     )
     op.create_table(
@@ -55,7 +61,8 @@ def upgrade() -> None:
         sa.Column("owner_key", sa.Text(), nullable=False),
     )
     op.execute(
-        f"INSERT INTO compute_usage_view_state VALUES ('months', false, '{_OWNER}')"
+        f"INSERT INTO compute_usage_view_state (id, ready, owner_key) "
+        f"VALUES ('months', false, '{_OWNER}')"
     )
     op.execute(f"""
         INSERT INTO compute_usage_markup_views

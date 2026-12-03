@@ -473,12 +473,15 @@ class ComputeUsageViewAsk(Base):
 
 
 class ComputeUsageViewState(Base):
-    """Whether the initial month-view backfill has completed."""
+    """The owner's month index and whether its initial backfill has completed."""
 
     __tablename__ = "compute_usage_view_state"
 
     id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     ready: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
+    month_index: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, server_default=sa.text("'[]'::jsonb")
+    )
     owner_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
 
 

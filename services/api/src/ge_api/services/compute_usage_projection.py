@@ -20,6 +20,18 @@ from ge_api.services.compute_usage import (
 from ge_core.metering.payer import Payer
 
 
+def month_index(rows: Sequence[tuple[str, bool, date | None]]) -> list[dict[str, Any]]:
+    """The ordered month metadata without the month's billing document."""
+    return [
+        {
+            "month": month,
+            "closed": closed,
+            "latest_usage_date": latest.isoformat() if latest is not None else None,
+        }
+        for month, closed, latest in rows
+    ]
+
+
 def month_document(
     lines: MonthLines,
     pools: dict[date, int],

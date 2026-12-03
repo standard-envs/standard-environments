@@ -11,7 +11,7 @@ from ge_api.services.compute_usage import (
     PartCents,
     _view,
 )
-from ge_api.services.compute_usage_projection import month_document
+from ge_api.services.compute_usage_projection import month_document, month_index
 from ge_core.metering.payer import AttemptOutcome, Payer
 
 
@@ -95,4 +95,13 @@ def test_month_document_preserves_service_cost_order() -> None:
     assert document["lines"]["always_on_by_service"] == [
         ["Z service", 900],
         ["A service", 10],
+    ]
+
+
+def test_month_index_keeps_rest_order_and_dates() -> None:
+    """The index holds month metadata without copying full billing documents."""
+    rows = [("2026-11", False, date(2026, 11, 16)), ("2026-10", True, None)]
+    assert month_index(rows) == [
+        {"month": "2026-11", "closed": False, "latest_usage_date": "2026-11-16"},
+        {"month": "2026-10", "closed": True, "latest_usage_date": None},
     ]
