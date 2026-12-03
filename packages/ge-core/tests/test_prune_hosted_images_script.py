@@ -974,6 +974,8 @@ def test_deploy_names_every_eval_bundle_to_the_prune(
 
     assert outcome.returncode == 0, outcome.stderr
     args = (tmp_path / "prune-args").read_text().splitlines()
+    # The release and delete flags are the step's own, unchanged here. A bundle line
+    # moved past the `||` fallback never reaches the stub, so `named` would be empty.
     named = [args[i + 1] for i, arg in enumerate(args) if arg == "--keep-bundle"]
     assert named == [
         f"packages/plugins/{plugin}/evals/generator/bundle.toml" for plugin in plugins

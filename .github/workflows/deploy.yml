@@ -338,6 +338,7 @@ jobs:
             exit 0
           fi
           # Every eval bundle's pinned digests stay, so a new plugin's bundle needs no edit here.
+          # They come from this job's checkout, which sets no `ref:`; pinning it drops a newer pin's hold.
           shopt -s nullglob
           bundles=()
           for bundle in packages/plugins/*/evals/generator/bundle.toml; do
