@@ -138,11 +138,7 @@ from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
 from ge_core.harbor.guarded_environment import CONTAINER_CPUS_ENV, CONTAINER_MEMORY_ENV
 from ge_core.harbor.image_sources import EXECUTED_COMPOSE_FILE
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
-from ge_core.layer_manifest import (
-    decode_layer_manifest,
-    read_layer_manifest,
-    tree_resources,
-)
+from ge_core.layer_manifest import manifest_logical_bytes, read_layer_manifest
 from ge_core.metering.shapes import machine_shape
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import (
@@ -3478,9 +3474,9 @@ class GcpBatchRunner:
                     self._tree_store(clients, trees, job_id), digest
                 ),
             )
-            # Off the loop, as ingest decodes the same tree: 150,000 files take ~0.7 s.
-            entries = await asyncio.to_thread(decode_layer_manifest, raw)
-            return tree_resources(entries)["logical_bytes"]
+            # Summed off the loop with no entry list: 1,000,000 directories (29 MB)
+            # take ~0.35 s and 28 MiB, where a whole decode held 600 MiB.
+            return await asyncio.to_thread(manifest_logical_bytes, raw)
         # Review finding shown invalid: a manifest over 32 MiB (`TooLarge`) also fails
         # ingest, which reads each phase manifest under that bound (batch_evidence.py),
         # so a larger grader disk would not save the job.

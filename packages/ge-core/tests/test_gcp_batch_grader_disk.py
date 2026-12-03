@@ -26,8 +26,8 @@ from ge_core.gcp_batch.testing import Harness, batch_settings
 from ge_core.layer_manifest import (
     REGULAR_MODE,
     LayerEntry,
-    decode_layer_manifest,
     encode_layer_manifest,
+    manifest_logical_bytes,
 )
 from ge_core.ports.runner import JobSpec
 
@@ -148,22 +148,22 @@ async def test_a_tree_read_fault_fails_rather_than_shrinking_the_grader_disk(
         await h.runner._grader_disk(typed)
 
 
-async def test_a_tree_manifest_is_decoded_off_the_event_loop(
+async def test_a_tree_is_summed_off_the_event_loop_without_its_entry_list(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A 150,000-file manifest decodes in about 0.7 s, so it runs in a worker thread
-    as ingest's read of the same tree does (`batch_evidence.load_phase_tree`)."""
+    """The size comes from the streaming sum, which takes ~0.35 s on a 1,000,000-entry
+    manifest, run in a worker thread; a whole decode there held 600 MiB."""
     from ge_core.adapters import gcp_batch_runner
 
     loop_thread = threading.get_ident()
     threads: list[int] = []
 
-    def decode(raw: bytes) -> tuple[LayerEntry, ...]:
-        """Record the thread the decode runs on."""
+    def summed(raw: bytes) -> int:
+        """Record the thread the sum runs on."""
         threads.append(threading.get_ident())
-        return decode_layer_manifest(raw)
+        return manifest_logical_bytes(raw)
 
-    monkeypatch.setattr(gcp_batch_runner, "decode_layer_manifest", decode)
+    monkeypatch.setattr(gcp_batch_runner, "manifest_logical_bytes", summed)
     h = Harness(tmp_path)
     handle = await h.launch(h.spec())
     typed = GcpBatchHandle.model_validate_json(handle.external_ref or "{}")

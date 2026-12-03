@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read the Phase 1 VM Provisioning disk sentences after the review fixes against shape.grader_boot_disk_gb (None at or below the agent disk), GcpBatchRunner._tree_bytes (only FileNotFoundError and ValueError fall back), _grader_disk, launch_need's regrade branch and handle_boot_disk's regrade-only phase; the new runner and shape tests fail on 64ba4251e and pass after. The rest of the note was not re-read."
   details: "Adds the at-cap case, says other storage faults raise, and says group sizing counts a regrade-only child at its grader disk via launch_need and handle_boot_disk."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-170-p3a-grader-disk"
+  at: "2026-12-03T01:41:39.990275Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Phase 1 VM Provisioning sentence on how the grader's tree size is read against GcpBatchRunner._tree_bytes (asyncio.to_thread(manifest_logical_bytes, raw)) and layer_manifest.manifest_logical_bytes (raw_decode one entry at a time, no entry list); measured on a 29,000,025-byte manifest of 1,000,000 empty directories: decode 3.2-3.6 s and +599-637 MiB peak RSS, sum 0.33-0.35 s and +28 MiB. The rest of the note was not re-read."
+  details: "The tree's sizes are now summed entry by entry without building the entry list, with the measured cost, replacing the sentence that said the manifest is decoded whole off the loop."

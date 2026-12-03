@@ -440,6 +440,39 @@ def decode_layer_manifest(data: bytes) -> tuple[LayerEntry, ...]:
     return tuple(entries)
 
 
+_MANIFEST_HEAD = '{"entries":['
+_MANIFEST_TAIL = re.compile(r'\],"version":([0-9]+)\}')
+
+
+def manifest_logical_bytes(data: bytes) -> int:
+    """The file bytes a manifest records, summed one entry at a time so no entry list
+    is built; anything but a layer manifest raises `LayerManifestError`."""
+    try:
+        text = data.decode()
+        if not text.startswith(_MANIFEST_HEAD):
+            raise LayerManifestError("layer manifest has unexpected fields")
+        decoder, at, total = json.JSONDecoder(), len(_MANIFEST_HEAD), 0
+        while text[at] != "]":
+            item, at = decoder.raw_decode(text, at)
+            if not isinstance(item, dict):
+                raise LayerManifestError("layer entry must be an object")
+            if item.get("dir") is not True:
+                size = item.get("size")
+                if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+                    raise LayerManifestError("invalid size for a layer file")
+                total += size
+            if text[at] == ",":
+                at += 1
+            elif text[at] != "]":
+                raise LayerManifestError("layer entries must be comma-separated")
+    except (UnicodeDecodeError, json.JSONDecodeError, IndexError) as exc:
+        raise LayerManifestError("layer manifest is not UTF-8 JSON") from exc
+    tail = _MANIFEST_TAIL.fullmatch(text, at)
+    if tail is None or int(tail[1]) not in {LEGACY_VERSION, VERSION, LINK_VERSION}:
+        raise LayerManifestError("layer manifest has unexpected fields")
+    return total
+
+
 async def read_layer_manifest(
     storage: ObjectStorage, digest: str, *, max_bytes: int = MAX_LAYER_MANIFEST_BYTES
 ) -> bytes:
