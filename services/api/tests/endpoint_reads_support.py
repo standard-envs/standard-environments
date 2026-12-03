@@ -18,7 +18,7 @@ _UNSET: Any = object()
 
 def _asked(statement: Any) -> str:
     """The table, table.column, or table.count a read selects.
-    A text lock shares one key, so the test never matches its SQL."""
+    A join's count uses its left table, and a text lock shares the key "text"."""
     if isinstance(statement, sa.TextClause):
         return "text"
     descriptions = getattr(statement, "column_descriptions", None)
@@ -29,7 +29,13 @@ def _asked(statement: Any) -> str:
             return table
         column = str(next(iter(statement.selected_columns)))
         if column == "count(*)":
-            return f"{statement.get_final_froms()[0].name}.count"
+            source = statement.get_final_froms()[0]
+            name = getattr(source, "name", None) or getattr(
+                getattr(source, "left", None), "name", None
+            )
+            if not isinstance(name, str):
+                raise KeyError("count")
+            return f"{name}.count"
         return column
     exported = list(getattr(statement, "exported_columns", ()))
     if exported:
