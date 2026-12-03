@@ -460,6 +460,12 @@ def test_an_eval_task_fixture_does_not_fail_the_plan_over():
     selected = plan([fixture])
     assert selected["mode"] == "touched PR surfaces"
     assert selected["unmapped"] == []
+    assert selected["python"] is True
+    # Exact: the generator's suite and the temp guard read the task, nothing else runs.
+    assert selected["matrix"]["include"] == [
+        {"surface": "tools", "paths": "cli"},
+        {"surface": "plugins", "paths": "packages/plugins/run-analysis/tests"},
+    ]
 
 
 def test_an_unowned_fixture_in_an_unregistered_folder_runs_every_suite():
