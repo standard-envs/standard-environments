@@ -1,0 +1,366 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderHook, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { ZERO_PENDING } from "@/lib/zero-connection";
+import type { ZeroDatasetPublication } from "@/lib/zero-reads";
+import * as datasetApi from "./dataset-client";
+import { queryKeys, useDataset, useDatasets } from "./hooks";
+
+const replica = vi.hoisted(/** Hold mutable mocked Zero answers for list and detail hooks. */ () => ({
+  list: undefined as unknown,
+  detail: undefined as unknown,
+  listEnabled: [] as boolean[],
+  detailCalls: [] as Array<{ datasetId: string | undefined; enabled: boolean }>,
+}));
+
+vi.mock("@/lib/zero-reads", /** Replace only the dataset replica hooks. */ async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
+  useZeroDatasets: /** Return the controlled replica list answer. */ (enabled: boolean) => {
+    replica.listEnabled.push(enabled);
+    return enabled ? replica.list : undefined;
+  },
+  useZeroDataset: /** Return the controlled replica detail answer. */ (datasetId: string | undefined, enabled: boolean) => {
+    replica.detailCalls.push({ datasetId, enabled });
+    return enabled ? replica.detail : undefined;
+  },
+}));
+
+const APEX_ID = "11111111-1111-4111-8111-111111111111";
+const AGENCY_ID = "22222222-2222-4222-8222-222222222222";
+const ALPHA_ID = "25555555-2555-4255-8255-255555555555";
+const UNDATED_ID = "33333333-3333-4333-8333-333333333333";
+const OLD_APEX_ID = "44444444-4444-4444-8444-444444444444";
+
+/** Build one replicated canonical publication row with its legacy dataset relation. */
+function zeroPublication(overrides: Partial<ZeroDatasetPublication> = {}): ZeroDatasetPublication {
+  const datasetId = overrides.datasetId ?? APEX_ID;
+  const name = overrides.name ?? "mercor/apex-agents";
+  return {
+    datasetId,
+    name,
+    version: "1.0.0",
+    sourceRevisionKind: "release",
+    sourceRevisionValue: "v1.0.0",
+    converterName: "harbor-convert",
+    converterVersion: "0.4.0",
+    harborVersion: "0.2.1",
+    sourceUpstream: "https://example.com/apex-agents",
+    sourceDigest: "sha256:" + "a".repeat(64),
+    sourcePublishedAt: Date.parse("2026-06-18T00:00:00Z"),
+    licenseExpression: "Apache-2.0",
+    licenseSource: "https://example.com/apex-agents/LICENSE",
+    notices: ["Copyright 2026 Mercor"],
+    createdAt: Date.parse("2026-07-01T12:00:00Z"),
+    signedInScoredRunCount: 12,
+    isCurrent: true,
+    dataset: {
+      datasetId,
+      name,
+      org: "mercor",
+      taskCount: 48,
+      description: "Financial analysis tasks.",
+    },
+    ...overrides,
+  };
+}
+
+/** Provide a fresh React Query client with retries disabled. */
+function makeWrapper() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Render children inside the isolated query client. */
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  }
+  return { client, Wrapper };
+}
+
+beforeEach(/** Reset controlled replica state before each test. */ () => {
+  replica.list = undefined;
+  replica.detail = undefined;
+  replica.listEnabled = [];
+  replica.detailCalls = [];
+});
+
+afterEach(/** Restore spies after each test. */ () => {
+  vi.restoreAllMocks();
+});
+
+describe("useDatasets over Zero", /** Cover Library card reads over Zero and REST fallback. */ () => {
+  it("renders current Library cards ordered by shared count, source date nulls last, and name with 0 REST calls", /** Verify Zero ordering, historical filtering, and live count updates. */ () => {
+    replica.list = [
+      zeroPublication({
+        datasetId: UNDATED_ID,
+        name: "acme/zeta",
+        signedInScoredRunCount: 5,
+        sourcePublishedAt: null,
+        dataset: { datasetId: UNDATED_ID, name: "acme/zeta", org: "acme", taskCount: 10, description: null },
+      }),
+      zeroPublication({
+        datasetId: AGENCY_ID,
+        name: "gair/agencybench",
+        signedInScoredRunCount: 5,
+        sourcePublishedAt: Date.parse("2026-05-01T00:00:00Z"),
+        dataset: { datasetId: AGENCY_ID, name: "gair/agencybench", org: "gair", taskCount: 30, description: "Agency tasks." },
+      }),
+      zeroPublication({
+        datasetId: ALPHA_ID,
+        name: "acme/alpha",
+        signedInScoredRunCount: 5,
+        sourcePublishedAt: Date.parse("2026-05-01T00:00:00Z"),
+        dataset: { datasetId: ALPHA_ID, name: "acme/alpha", org: "acme", taskCount: 15, description: "Alpha tasks." },
+      }),
+      zeroPublication({
+        datasetId: APEX_ID,
+        name: "mercor/apex-agents",
+        signedInScoredRunCount: 12,
+      }),
+      zeroPublication({
+        datasetId: OLD_APEX_ID,
+        name: "mercor/apex-agents",
+        version: "0.9.0",
+        signedInScoredRunCount: 99,
+        isCurrent: false,
+      }),
+    ];
+    const fetch = vi.spyOn(datasetApi, "fetchDatasets");
+    const { Wrapper } = makeWrapper();
+
+    const hook = renderHook(/** Read unfiltered Library cards. */ () => useDatasets("dev-contributor"), { wrapper: Wrapper });
+
+    expect(hook.result.current.isPending).toBe(false);
+    expect(hook.result.current.fromZero).toBe(true);
+    expect(hook.result.current.data?.total).toBe(4);
+    expect(hook.result.current.data?.items.map(/** Extract ordered ids. */ (item) => item.id)).toEqual([
+      APEX_ID,
+      ALPHA_ID,
+      AGENCY_ID,
+      UNDATED_ID,
+    ]);
+    expect(hook.result.current.data?.items[0]).toEqual({
+      id: APEX_ID,
+      org: "mercor",
+      name: "mercor/apex-agents",
+      version: "1.0.0",
+      taskCount: 48,
+      scoredRunCount: 12,
+      matchingTaskCount: null,
+      licenseExpression: "Apache-2.0",
+      sourceRevision: "v1.0.0",
+      description: "Financial analysis tasks.",
+      sourcePublishedAt: "2026-06-18T00:00:00.000Z",
+      derived: false,
+    });
+    expect(fetch).not.toHaveBeenCalled();
+
+    // Live shared count update reorders cards with zero REST calls.
+    replica.list = [
+      zeroPublication({
+        datasetId: AGENCY_ID,
+        name: "gair/agencybench",
+        signedInScoredRunCount: 25,
+        dataset: { datasetId: AGENCY_ID, name: "gair/agencybench", org: "gair", taskCount: 30, description: "Agency tasks." },
+      }),
+      zeroPublication({ datasetId: APEX_ID, signedInScoredRunCount: 12 }),
+    ];
+    hook.rerender();
+    expect(hook.result.current.data?.items.map(/** Extract reordered ids. */ (item) => item.id)).toEqual([
+      AGENCY_ID,
+      APEX_ID,
+    ]);
+    expect(hook.result.current.data?.items[0]?.scoredRunCount).toBe(25);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("treats a completed empty Zero list as an answer and waits while ZERO_PENDING without calling REST", /** Verify ZERO_PENDING masks cached REST data and empty Zero answers cleanly. */ () => {
+    replica.list = ZERO_PENDING;
+    const fetch = vi.spyOn(datasetApi, "fetchDatasets");
+    const { client, Wrapper } = makeWrapper();
+    client.setQueryData<datasetApi.DatasetCollection>([...queryKeys.datasets("dev-contributor"), {}], {
+      items: [{
+        id: AGENCY_ID,
+        org: "gair",
+        name: "gair/agencybench",
+        version: "1.0",
+        taskCount: 30,
+        scoredRunCount: 4,
+        matchingTaskCount: null,
+        licenseExpression: "MIT",
+        sourceRevision: "v1.0",
+        description: null,
+        sourcePublishedAt: null,
+        derived: false,
+      }],
+      total: 1,
+    });
+
+    const hook = renderHook(/** Wait on pending replica. */ () => useDatasets("dev-contributor"), { wrapper: Wrapper });
+    expect(hook.result.current.isPending).toBe(true);
+    expect(hook.result.current.data).toBeUndefined();
+    expect(fetch).not.toHaveBeenCalled();
+
+    replica.list = [];
+    hook.rerender();
+    expect(hook.result.current.isPending).toBe(false);
+    expect(hook.result.current.data).toEqual({ items: [], total: 0 });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("uses REST for filtered Library queries and when Zero cannot answer", /** Verify REST fallback for filtered reads and unavailable replica. */ async () => {
+    replica.list = [zeroPublication()];
+    const restCollection: datasetApi.DatasetCollection = {
+      items: [{
+        id: AGENCY_ID,
+        org: "gair",
+        name: "gair/agencybench",
+        version: "1.0",
+        taskCount: 30,
+        scoredRunCount: 4,
+        matchingTaskCount: 2,
+        licenseExpression: "MIT",
+        sourceRevision: "v1.0",
+        description: null,
+        sourcePublishedAt: null,
+        derived: false,
+      }],
+      total: 1,
+    };
+    const fetch = vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(restCollection);
+    const { Wrapper } = makeWrapper();
+
+    const filtered = renderHook(
+      /** Read filtered Library cards over REST. */ () => useDatasets("dev-contributor", { q: "agency" }),
+      { wrapper: Wrapper },
+    );
+    await waitFor(/** Wait for filtered REST answer. */ () => expect(filtered.result.current.data?.items[0]?.id).toBe(AGENCY_ID));
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(replica.listEnabled.at(-1)).toBe(false);
+
+    replica.list = undefined;
+    const fallback = renderHook(/** Fall back to REST when replica is absent. */ () => useDatasets("dev-contributor"), { wrapper: Wrapper });
+    await waitFor(/** Wait for fallback REST answer. */ () => expect(fallback.result.current.data?.items[0]?.id).toBe(AGENCY_ID));
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads REST with public counts for signed-out visitors even when Zero is healthy", /** Verify signed-out visitors bypass Zero and receive REST public counts. */ async () => {
+    replica.list = [zeroPublication({ signedInScoredRunCount: 42 })];
+    const publicCollection: datasetApi.DatasetCollection = {
+      items: [{
+        id: APEX_ID,
+        org: "mercor",
+        name: "mercor/apex-agents",
+        version: "1.0.0",
+        taskCount: 48,
+        scoredRunCount: 3,
+        matchingTaskCount: null,
+        licenseExpression: "Apache-2.0",
+        sourceRevision: "v1.0.0",
+        description: "Financial analysis tasks.",
+        sourcePublishedAt: "2026-06-18T00:00:00.000Z",
+        derived: false,
+      }],
+      total: 1,
+    };
+    const fetch = vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(publicCollection);
+    const { Wrapper } = makeWrapper();
+
+    const hook = renderHook(/** Signed-out visitor has empty userId. */ () => useDatasets(""), { wrapper: Wrapper });
+    await waitFor(/** Visitor receives REST public count. */ () => expect(hook.result.current.data?.items[0]?.scoredRunCount).toBe(3));
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(replica.listEnabled.length).toBeGreaterThan(0);
+    expect(replica.listEnabled.every(/** Every render disables Zero for a signed-out visitor. */ (enabled) => !enabled)).toBe(true);
+    expect(hook.result.current.fromZero).toBe(false);
+  });
+});
+
+describe("useDataset over Zero", /** Cover canonical benchmark detail header reads over Zero and REST fallback. */ () => {
+  it("renders canonical header and provenance from Zero with 0 REST calls, including historical publications", /** Verify full Zero provenance mapping for a historical publication UUID. */ () => {
+    replica.detail = zeroPublication({ datasetId: OLD_APEX_ID, isCurrent: false, signedInScoredRunCount: 7 });
+    const fetch = vi.spyOn(datasetApi, "fetchDataset");
+    const { Wrapper } = makeWrapper();
+
+    const hook = renderHook(/** Read canonical header by UUID. */ () => useDataset(OLD_APEX_ID, "dev-contributor"), { wrapper: Wrapper });
+    expect(hook.result.current.isPending).toBe(false);
+    expect(hook.result.current.data).toEqual({
+      id: OLD_APEX_ID,
+      org: "mercor",
+      name: "mercor/apex-agents",
+      version: "1.0.0",
+      taskCount: 48,
+      scoredRunCount: 7,
+      matchingTaskCount: null,
+      licenseExpression: "Apache-2.0",
+      sourceRevision: "v1.0.0",
+      description: "Financial analysis tasks.",
+      sourcePublishedAt: "2026-06-18T00:00:00.000Z",
+      derived: false,
+      provenance: {
+        sourceUpstream: "https://example.com/apex-agents",
+        sourceRevisionKind: "release",
+        sourceRevisionValue: "v1.0.0",
+        sourceDigest: "sha256:" + "a".repeat(64),
+        converterName: "harbor-convert",
+        converterVersion: "0.4.0",
+        harborVersion: "0.2.1",
+        licenseExpression: "Apache-2.0",
+        licenseSource: "https://example.com/apex-agents/LICENSE",
+        notices: ["Copyright 2026 Mercor"],
+        createdAt: "2026-07-01T12:00:00.000Z",
+      },
+    });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("waits on ZERO_PENDING, falls back to REST on missing row or missing dataset join, and keeps signed-out visitors on REST", /** Verify ZERO_PENDING masks cached REST detail and missing rows fall back cleanly. */ async () => {
+    replica.detail = ZERO_PENDING;
+    const restDetail: datasetApi.DatasetDetail = {
+      id: APEX_ID,
+      org: "mercor",
+      name: "mercor/apex-agents",
+      version: "1.0.0",
+      taskCount: 48,
+      scoredRunCount: 2,
+      matchingTaskCount: null,
+      licenseExpression: "Apache-2.0",
+      sourceRevision: "v1.0.0",
+      description: "Financial analysis tasks.",
+      sourcePublishedAt: "2026-06-18T00:00:00.000Z",
+      derived: false,
+      provenance: {
+        sourceUpstream: "https://example.com/apex-agents",
+        sourceRevisionKind: "release",
+        sourceRevisionValue: "v1.0.0",
+        sourceDigest: null,
+        converterName: "harbor-convert",
+        converterVersion: "0.4.0",
+        harborVersion: "0.2.1",
+        licenseExpression: "Apache-2.0",
+        licenseSource: null,
+        notices: [],
+        createdAt: "2026-07-01T12:00:00.000Z",
+      },
+    };
+    const fetch = vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(restDetail);
+    const { client, Wrapper } = makeWrapper();
+    client.setQueryData<datasetApi.DatasetDetail>(queryKeys.dataset(APEX_ID, "dev-contributor"), restDetail);
+
+    const hook = renderHook(/** Wait while replica connects. */ () => useDataset(APEX_ID, "dev-contributor"), { wrapper: Wrapper });
+    expect(hook.result.current.isPending).toBe(true);
+    expect(hook.result.current.data).toBeUndefined();
+    expect(fetch).not.toHaveBeenCalled();
+
+    // Missing related dataset falls back to REST instead of rendering blank org/taskCount.
+    replica.detail = zeroPublication({ dataset: null });
+    hook.rerender();
+    await waitFor(/** Wait for REST fallback detail. */ () => expect(hook.result.current.data?.scoredRunCount).toBe(2));
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    // Signed-out visitor skips Zero and receives REST public count.
+    replica.detail = zeroPublication({ signedInScoredRunCount: 99 });
+    const visitor = renderHook(/** Visitor reads REST public detail. */ () => useDataset(APEX_ID, ""), { wrapper: Wrapper });
+    await waitFor(/** Visitor receives REST public count. */ () => expect(visitor.result.current.data?.scoredRunCount).toBe(2));
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(replica.detailCalls.at(-1)).toEqual({ datasetId: APEX_ID, enabled: false });
+  });
+});

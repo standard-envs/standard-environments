@@ -848,7 +848,10 @@ async def test_each_start_pass_backfills_the_totals(monkeypatch):
             "_project_families",
         ),
         completed_rounds: ("mark_every_round_registry",),
-        publication_ranking: ("refresh_all_publication_run_counts",),
+        publication_ranking: (
+            "refresh_all_publication_run_counts",
+            "reconcile_publication_current_flags",
+        ),
         analyze_stats: (
             "backfill_dataset_headers",
             "backfill_stored_pages",

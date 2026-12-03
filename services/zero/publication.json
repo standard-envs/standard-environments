@@ -193,6 +193,28 @@
       ]
     },
     {
+      "table": "canonical_dataset_publications",
+      "columns": [
+        "converter_name",
+        "converter_version",
+        "created_at",
+        "dataset_id",
+        "harbor_version",
+        "is_current",
+        "license_expression",
+        "license_source",
+        "name",
+        "notices",
+        "signed_in_scored_run_count",
+        "source_digest",
+        "source_published_at",
+        "source_revision_kind",
+        "source_revision_value",
+        "source_upstream",
+        "version"
+      ]
+    },
+    {
       "table": "credential_vault_options",
       "columns": [
         "display_facts",
@@ -305,8 +327,10 @@
       "table": "datasets",
       "columns": [
         "dataset_id",
+        "description",
         "name",
-        "org"
+        "org",
+        "task_count"
       ]
     },
     {

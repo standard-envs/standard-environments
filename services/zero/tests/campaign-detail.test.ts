@@ -18,7 +18,7 @@ function replica(): {db: Database; delegate: QueryDelegate} {
   db.exec('CREATE TABLE "campaigns" ("campaignId" TEXT PRIMARY KEY, "datasetId" TEXT, "customBenchmarkId" TEXT, "status" TEXT, "setup" TEXT, "configDigest" TEXT, "starterMayEnd" INTEGER, "harness" TEXT, "harnessVersion" TEXT, "provider" TEXT, "model" TEXT, "reasoningEffort" TEXT, "taskTotal" INTEGER, "finishedCount" INTEGER, "runningCount" INTEGER, "claimedCount" INTEGER, "contributorCount" INTEGER, "scoreSoFar" REAL, "publishError" TEXT, "createdAt" REAL, "firedAt" REAL, "completedAt" REAL, "endedAt" REAL, "publishedAt" REAL, "updatedAt" REAL)');
   db.exec('CREATE TABLE "campaignKeys" ("campaignId" TEXT, "key" TEXT, PRIMARY KEY ("campaignId", "key"))');
   db.exec('CREATE TABLE "campaignViewers" ("campaignId" TEXT, "userId" TEXT, "contributorRef" TEXT, "groupIds" TEXT, "isStarter" INTEGER, PRIMARY KEY ("campaignId", "userId"))');
-  db.exec('CREATE TABLE "datasets" ("datasetId" TEXT PRIMARY KEY, "name" TEXT, "org" TEXT)');
+  db.exec('CREATE TABLE "datasets" ("datasetId" TEXT PRIMARY KEY, "name" TEXT, "org" TEXT, "taskCount" INTEGER, "description" TEXT)');
   db.exec('CREATE TABLE "customBenchmarks" ("benchmarkId" TEXT PRIMARY KEY, "ownerId" TEXT, "name" TEXT, "description" TEXT, "visibility" TEXT, "publishedAt" REAL, "domainKeys" TEXT, "capabilityKeys" TEXT, "environmentKeys" TEXT, "taxonomyVersion" TEXT, "tags" TEXT, "approvedTaskCount" INTEGER, "hasPrompts" INTEGER, "deletionStartedAt" REAL, "archivedAt" REAL, "updatedAt" REAL, "createdAt" REAL)');
   db.exec(`INSERT INTO "campaigns" VALUES
     ('11111111-1111-4111-8111-111111111111', 'd1', NULL, 'open', '{"harness":"codex"}', NULL, 1, 'codex', '1', 'openai', 'm', NULL, 10, 1, 2, 7, 1, 0.5, NULL, 100, 100, NULL, NULL, NULL, 100),
@@ -28,7 +28,7 @@ function replica(): {db: Database; delegate: QueryDelegate} {
     ('11111111-1111-4111-8111-111111111111', 'alice', 'alice-ref', '[]', 1),
     ('11111111-1111-4111-8111-111111111111', 'bob', 'bob-ref', '[]', 0),
     ('22222222-2222-4222-8222-222222222222', 'bob', 'bob-ref', '[]', 1)`);
-  db.exec(`INSERT INTO "datasets" VALUES ('d1', 'org/one', 'org')`);
+  db.exec(`INSERT INTO "datasets" VALUES ('d1', 'org/one', 'org', 10, NULL)`);
   return {db, delegate: new QueryDelegate(silent, db, schema)};
 }
 

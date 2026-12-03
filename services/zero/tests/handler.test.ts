@@ -485,12 +485,14 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'people.accounts', args: {}}, {name: 'people.invitations', args: {}}, {name: 'people.state', args: {}},
     {name: 'datasetPipelines.definitions', args: {limit: 50}}, {name: 'datasetPipelines.definitionCount', args: {}},
     {name: 'datasetPipelines.runs', args: {limit: 25}}, {name: 'datasetPipelines.runCount', args: {}},
-    {name: 'customBenchmarks.get', args: {benchmarkId}}, {name: 'customBenchmarks.community', args: {}}];
+    {name: 'customBenchmarks.get', args: {benchmarkId}}, {name: 'customBenchmarks.community', args: {}},
+    {name: 'datasets.list', args: {}}, {name: 'datasets.get', args: {datasetId: taskId}}];
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
   // The own run-group list uses the viewer's own key. The reads below need no permission keys.
   // The People directory filters `owner_key` itself; that test is above, not an EXISTS on a key table.
   const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'repoSources.own', 'people.names',
-    'vault.credentials', 'vault.options', 'vault.endpoints', 'organizations.named', 'organizations.github', 'githubOrganizations.own',
+    'vault.credentials', 'vault.options', 'vault.endpoints', 'datasets.list', 'datasets.get',
+    'organizations.named', 'organizations.github', 'githubOrganizations.own',
     'people.accounts', 'people.invitations', 'people.state',
     'datasetPipelines.definitions', 'datasetPipelines.definitionCount', 'datasetPipelines.runs', 'datasetPipelines.runCount'];
   const expected = /** The keys each query opens to while the stored list is *held*. */ (held: string[]) =>

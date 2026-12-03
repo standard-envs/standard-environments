@@ -135,6 +135,12 @@ class CanonicalDatasetPublication(Base):
         sa.CheckConstraint(
             "public_scored_run_count >= 0", name="public_runs_nonnegative"
         ),
+        sa.Index(
+            "uq_canonical_dataset_publications_current_name",
+            "name",
+            unique=True,
+            postgresql_where=sa.text("is_current"),
+        ),
     )
 
     dataset_id: Mapped[UUID] = mapped_column(
@@ -169,6 +175,9 @@ class CanonicalDatasetPublication(Base):
     )
     public_scored_run_count: Mapped[int] = mapped_column(
         sa.BigInteger, server_default=sa.text("0"), nullable=False
+    )
+    is_current: Mapped[bool] = mapped_column(
+        sa.Boolean, server_default=sa.text("false"), nullable=False
     )
 
 

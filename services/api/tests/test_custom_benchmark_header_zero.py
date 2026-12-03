@@ -111,8 +111,34 @@ def test_publication_lists_custom_benchmark_header_tables() -> None:
     ]
     assert "custom_benchmark_tasks" not in by_table
     assert "behind_fork_asks" not in by_table
-    assert by_table["datasets"] == ["dataset_id", "name", "org"]
-    assert "canonical_dataset_publications" not in by_table
+    assert by_table["datasets"] == [
+        "dataset_id",
+        "description",
+        "name",
+        "org",
+        "task_count",
+    ]
+    assert by_table["canonical_dataset_publications"] == [
+        "converter_name",
+        "converter_version",
+        "created_at",
+        "dataset_id",
+        "harbor_version",
+        "is_current",
+        "license_expression",
+        "license_source",
+        "name",
+        "notices",
+        "signed_in_scored_run_count",
+        "source_digest",
+        "source_published_at",
+        "source_revision_kind",
+        "source_revision_value",
+        "source_upstream",
+        "version",
+    ]
+    assert "canonical_dataset_tasks" not in by_table
+    assert "canonical_dataset_components" not in by_table
 
 
 def _norm(sql: str) -> str:

@@ -269,3 +269,135 @@ async def refresh_all_publication_run_counts(
             await conn.rollback()
             await conn.execute(sa.select(sa.func.pg_advisory_unlock(lock_key)))
             await conn.commit()
+
+
+async def publication_families_for_name(
+    session: AsyncSession,
+    name: str,
+    *,
+    current_only: bool = True,
+) -> set[tuple[str, str]]:
+    """Return task `(org, name)` families for publications of *name*."""
+    stmt = (
+        sa.select(Task.org, Task.name)
+        .join(CanonicalDatasetTask, CanonicalDatasetTask.task_id == Task.task_id)
+        .join(
+            CanonicalDatasetPublication,
+            CanonicalDatasetPublication.dataset_id == CanonicalDatasetTask.dataset_id,
+        )
+        .where(CanonicalDatasetPublication.name == name)
+        .distinct()
+    )
+    if current_only:
+        stmt = stmt.where(CanonicalDatasetPublication.is_current.is_(True))
+    rows = await session.execute(stmt)
+    return {(org, task_name) for org, task_name in rows.all()}
+
+
+async def reconcile_publication_current_for_name(
+    session: AsyncSession, name: str
+) -> int:
+    """Align `is_current` for *name* with `created_at DESC, dataset_id DESC`."""
+    winner_id = await session.scalar(
+        sa.select(CanonicalDatasetPublication.dataset_id)
+        .where(CanonicalDatasetPublication.name == name)
+        .order_by(
+            CanonicalDatasetPublication.created_at.desc(),
+            CanonicalDatasetPublication.dataset_id.desc(),
+        )
+        .limit(1)
+    )
+    if winner_id is None:
+        return 0
+    demoted = await session.execute(
+        sa.update(CanonicalDatasetPublication)
+        .where(
+            CanonicalDatasetPublication.name == name,
+            CanonicalDatasetPublication.is_current.is_(True),
+            CanonicalDatasetPublication.dataset_id != winner_id,
+        )
+        .values(is_current=False)
+    )
+    promoted = await session.execute(
+        sa.update(CanonicalDatasetPublication)
+        .where(
+            CanonicalDatasetPublication.dataset_id == winner_id,
+            CanonicalDatasetPublication.is_current.is_(False),
+        )
+        .values(is_current=True)
+    )
+    return int(getattr(demoted, "rowcount", 0) or 0) + int(
+        getattr(promoted, "rowcount", 0) or 0
+    )
+
+
+async def reconcile_publication_current_flags(
+    sessions: async_sessionmaker[AsyncSession],
+) -> int:
+    """Reconcile drifted `is_current` markers once at startup, one suite per tx."""
+    from ge_api.services.lock_order import lock_families
+
+    bind = sessions.kw.get("bind")
+    if bind is None:
+        raise RuntimeError(
+            "reconcile_publication_current_flags requires a bound sessionmaker"
+        )
+    lock_key = sa.func.hashtext("ge.publication_current.startup")
+    pub = CanonicalDatasetPublication
+    winners = (
+        sa.select(pub.name, pub.dataset_id)
+        .distinct(pub.name)
+        .order_by(pub.name, pub.created_at.desc(), pub.dataset_id.desc())
+        .subquery("expected_current_publications")
+    )
+    drift_stmt = (
+        sa.select(pub.name)
+        .join(winners, winners.c.name == pub.name)
+        .where(
+            sa.or_(
+                sa.and_(
+                    pub.dataset_id == winners.c.dataset_id, pub.is_current.is_(False)
+                ),
+                sa.and_(
+                    pub.dataset_id != winners.c.dataset_id, pub.is_current.is_(True)
+                ),
+            )
+        )
+        .distinct()
+        .order_by(pub.name.asc())
+    )
+    async with bind.connect() as conn:
+        acquired = bool(
+            await conn.scalar(sa.select(sa.func.pg_try_advisory_lock(lock_key)))
+        )
+        if not acquired:
+            await conn.rollback()
+            return 0
+        try:
+            drifted = list((await conn.scalars(drift_stmt)).all())
+            await conn.rollback()
+            updated = 0
+            for name in drifted:
+                async with sessions(bind=conn) as session:
+                    await session.execute(
+                        sa.text(
+                            "SELECT pg_advisory_xact_lock("
+                            "hashtextextended(:identity, 0))"
+                        ),
+                        {"identity": f"ge:dataset-name:{name}"},
+                    )
+                    families = await publication_families_for_name(
+                        session, name, current_only=False
+                    )
+                    if families:
+                        fork_families = await returned_fork_families(session, families)
+                        await lock_families(session, families | fork_families)
+                    updated += await reconcile_publication_current_for_name(
+                        session, name
+                    )
+                    await session.commit()
+            return updated
+        finally:
+            await conn.rollback()
+            await conn.execute(sa.select(sa.func.pg_advisory_unlock(lock_key)))
+            await conn.commit()

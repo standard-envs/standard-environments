@@ -1861,12 +1861,16 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     # Review: "each restart re-registers every dataset" was shown invalid: marks of
     # workers starting together coalesce into one pass, replacing twelve passes an hour.
     from ge_api.services.completed_rounds import mark_every_round_registry
-    from ge_api.services.publication_ranking import refresh_all_publication_run_counts
+    from ge_api.services.publication_ranking import (
+        reconcile_publication_current_flags,
+        refresh_all_publication_run_counts,
+    )
 
     async with sessions() as session:
         await mark_every_round_registry(session)
         await session.commit()
     await refresh_all_publication_run_counts(sessions)
+    await reconcile_publication_current_flags(sessions)
     # Boards stored before pages, pages stored before attempt times or roundless usage,
     # and setups saved before they were stored are each marked once, no score change.
     from ge_api.services.analyze_stats import (

@@ -324,6 +324,7 @@ async def _lock_publication_identities(
     """Take every lock this publication needs, in one deterministic order."""
     dataset = validated.manifest.dataset
     revision = dataset.source_revision
+    await _advisory_lock(session, f"ge:dataset-name:{dataset.name}")
     await lock_publication_identity(
         session, dataset.name, dataset.version, revision.kind, revision.value
     )
@@ -347,6 +348,18 @@ async def _lock_publication_identities(
     await lock_task_identities(session, identities)
     for entry in sorted(validated.components, key=lambda value: value.record.identity):
         await _advisory_lock(session, f"ge:component:{entry.record.identity}")
+
+
+async def _mark_publication_current(session: AsyncSession, name: str) -> None:
+    """Align `is_current` for *name* with `created_at DESC, dataset_id DESC`."""
+    # Review note: `dataset_filters.current_publication_ids()` stays out of scope here
+    # so direct-insert REST test fixtures and rollout reads keep working; matching its
+    # `created_at DESC, dataset_id DESC` order under the name lock preserves parity.
+    from ge_api.services.publication_ranking import (
+        reconcile_publication_current_for_name,
+    )
+
+    await reconcile_publication_current_for_name(session, name)
 
 
 async def _resolve_app_locked(
@@ -1322,6 +1335,7 @@ class PostgresDatasetPublisher:
                 license_source=manifest.provenance.license_source,
                 notices=list(manifest.provenance.notices),
                 created_by=self._principal.user_id,
+                is_current=False,
             )
         )
         # Flushed before its children rather than with them: neither child
@@ -1385,14 +1399,21 @@ class PostgresDatasetPublisher:
             )
         await session.flush()
         await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
-        # Lock member and contributing returned-fork families before projecting and
-        # seeding initial counts to serialize against concurrent run completions.
+        # Lock new, prior-current, and contributing fork families in one sorted pass
+        # before projection so crossed publishes and run completions cannot deadlock.
         from ge_api.services.lock_order import lock_families
-        from ge_api.services.publication_ranking import returned_fork_families
+        from ge_api.services.publication_ranking import (
+            publication_families_for_name,
+            returned_fork_families,
+        )
 
         member_families = {(result.task.org, result.task.name) for result in results}
-        fork_families = await returned_fork_families(session, member_families)
-        await lock_families(session, member_families | fork_families)
+        prior_families = await publication_families_for_name(
+            session, manifest.dataset.name, current_only=True
+        )
+        all_member_families = member_families | prior_families
+        fork_families = await returned_fork_families(session, all_member_families)
+        await lock_families(session, all_member_families | fork_families)
         mark_dataset_round_registry(session, dataset.dataset_id)
         # The task inserts queued their family; it is projected before any mark.
         await project_then_mark(
@@ -1403,6 +1424,7 @@ class PostgresDatasetPublisher:
         from ge_api.services.publication_ranking import refresh_publication_run_counts
 
         await refresh_publication_run_counts(session, dataset_ids=[dataset.dataset_id])
+        await _mark_publication_current(session, manifest.dataset.name)
         return dataset.dataset_id
 
     async def _update_license_locked(

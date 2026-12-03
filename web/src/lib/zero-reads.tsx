@@ -294,6 +294,69 @@ export function isZeroRevoked(value: unknown): value is { zeroReadRevokedAt: num
   return typeof value === "object" && value !== null && "zeroReadRevokedAt" in value;
 }
 
+/** One replicated canonical publication row with its legacy dataset summary. */
+export type ZeroDatasetPublication = {
+  readonly datasetId: string;
+  readonly name: string;
+  readonly version: string;
+  readonly sourceRevisionKind: string;
+  readonly sourceRevisionValue: string;
+  readonly converterName: string;
+  readonly converterVersion: string;
+  readonly harborVersion: string;
+  readonly sourceUpstream: string;
+  readonly sourceDigest: string | null | undefined;
+  readonly sourcePublishedAt: number | null | undefined;
+  readonly licenseExpression: string;
+  readonly licenseSource: string | null | undefined;
+  readonly notices: readonly string[];
+  readonly createdAt: number;
+  readonly signedInScoredRunCount: number;
+  readonly isCurrent: boolean;
+  readonly dataset?: {
+    readonly datasetId: string;
+    readonly name: string;
+    readonly org: string;
+    readonly taskCount: number;
+    readonly description?: string | null;
+  } | null;
+};
+
+/** Open the live current canonical publication list in the replica. */
+const openDatasetPublications = (zero: Zero<Schema>) =>
+  zero.materialize(queries.datasets.list({}), { ttl: 60 }) as FileView;
+/** Copy a publication row and its legacy dataset link while the replica view is live. */
+const pickDatasetPublication = (row: ZeroDatasetPublication): ZeroDatasetPublication => ({
+  ...row,
+  notices: Array.isArray(row.notices) ? [...row.notices] : [],
+  dataset: row.dataset ? { ...row.dataset } : row.dataset,
+});
+/** Read current Library publications from Zero; an empty list is a completed answer. */
+export function useZeroDatasets(
+  enabled: boolean,
+): ZeroDatasetPublication[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRows<ZeroDatasetPublication>("datasets-list", openDatasetPublications, pickDatasetPublication, enabled,
+    { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "datasets.list" });
+}
+
+/** Read one canonical publication header from Zero by UUID; non-UUIDs stay on REST. */
+export function useZeroDataset(
+  datasetId: string | undefined,
+  enabled: boolean,
+): ZeroDatasetPublication | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  const valid = datasetId && UUID_PATTERN.test(datasetId) ? datasetId.toLowerCase() : undefined;
+  const materialize = useCallback(
+    /** Open one canonical publication header query in Zero. */
+    (zero: Zero<Schema>) => zero.materialize(queries.datasets.get({ datasetId: valid as string }), { ttl: 60 }) as DisplayView,
+    [valid],
+  );
+  return useZeroDisplay(valid, materialize, enabled && valid !== undefined, "datasets.get") as
+    | ZeroDatasetPublication
+    | { zeroReadRevokedAt: number }
+    | typeof ZERO_PENDING
+    | undefined;
+}
+
 /** Read a custom benchmark header from the Zero replica; returns `ZERO_PENDING`, row, revocation, or `undefined` for REST. */
 export function useZeroCustomBenchmark(
   benchmarkId: string | undefined,
