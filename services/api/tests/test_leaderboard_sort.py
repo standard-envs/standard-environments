@@ -192,6 +192,45 @@ def test_usage_values_order_rows_by_value_both_ways(column, field) -> None:
     assert _names(sort_rows(rows, [(column, True)])) == ["high", "mid", "low"]
 
 
+@pytest.mark.parametrize(
+    ("column", "field"),
+    [
+        ("tokens", "total_tokens"),
+        ("completion", "completion_seconds"),
+        ("cost", "cost_usd"),
+    ],
+)
+async def test_usage_is_summed_before_the_sort_picks_the_page(
+    monkeypatch, column, field
+) -> None:
+    """Usage is summed before the sort, so its values, not rank order, pick the page."""
+    summed = {
+        row.configuration.model_name: row.usage.per_round
+        for row in _rows(a={field: 9}, b={field: 1}, c={field: 5}, d={field: 7})
+    }
+
+    async def fill(session, rows, roots) -> None:
+        """Give each row the usage the real reader would have summed."""
+        for row in rows:
+            row.usage.per_round = summed.get(row.configuration.model_name)
+
+    monkeypatch.setattr(leaderboard_sort, "populate_usage", fill)
+    ranked = _rows(a={}, b={}, c={}, d={})
+    for row in ranked:
+        row.usage.per_round = None
+    page = await order_page(
+        NO_SESSION,
+        ranked,
+        {},
+        [(column, False)],
+        offset=1,
+        limit=2,
+        include_usage=False,
+        incomplete=[],
+    )
+    assert _names(page) == ["c", "d"]
+
+
 def test_model_label_formats_parameters() -> None:
     """Whole floats print as ints, lists join with spaces, and empty parts drop out."""
     row = _rows(m={})[0]
