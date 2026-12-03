@@ -499,16 +499,23 @@ async def test_the_call_after_a_chunk_forks_the_rest_then_orders_and_finishes(
     listing = _stored_list(chat, [first, second])
     forks = [store.forks[first.task_id].task_id, store.forks[second.task_id].task_id]
 
-    await _build(store, chat, [listing], listing)
+    chunk, _ = await _build(store, chat, [listing], listing)
+    after_chunk = (listing.result["fields_written"], list(store.updates))
     answer, _ = await _build(store, chat, [listing], listing)
 
+    assert (chunk["status"], list(chunk["added"])) == ("building", [str(first.task_id)])
+    assert after_chunk == (created, [])
     assert (answer["status"], answer["remaining"], list(answer["added"])) == (
         "built",
         0,
         [str(second.task_id)],
     )
+    assert len(store.created) == int(created)
     assert store.orders == [forks]
-    assert [details.name for details in store.updates] == [FIELDS["name"]]
+    # Review finding shown invalid: the finish writes the page's value for each field
+    # the list left as this chat last wrote it, so with no earlier list the two match;
+    # `test_a_build_writes_only_the_fields_its_list_changed` checks a changed one wins.
+    assert store.updates == [BenchmarkFields(**FIELDS)]
     assert (listing.status, listing.result["fields_written"]) == ("built", True)
     assert listing.result["members"] == [str(task_id) for task_id in forks]
     assert listing.result["picks"] == {
