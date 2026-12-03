@@ -1757,8 +1757,8 @@ describe("fetchTaskRuns", () => {
   });
 
   it("joins corpus runs by a returned fork's ID or digest even when the versions read omits it", async () => {
-    const read = vi.fn((url: string) => Promise.resolve(
-      url === apiUrl(`/tasks/${FORK_FAMILY.id}`)
+    const read = vi.fn<typeof globalThis.fetch>((input) => Promise.resolve(
+      String(input) === apiUrl(`/tasks/${FORK_FAMILY.id}`)
         ? json(returnedForkTask)
         : trialsPage([returnedForkTrial]),
     ));
@@ -1771,13 +1771,13 @@ describe("fetchTaskRuns", () => {
       ["stub-fork-run", 7],
       ["8e2a4cb3-9d5f-4f30-9b4c-5e6d7f8091a2", 7],
     ]);
-    expect(read.mock.calls.filter(([url]) => url === apiUrl(`/tasks/${FORK_FAMILY.id}`))).toHaveLength(1);
+    expect(read.mock.calls.filter(([input]) => String(input) === apiUrl(`/tasks/${FORK_FAMILY.id}`))).toHaveLength(1);
   });
 
   it("keeps a caller-owned API trial without bundling other runs from that unreadable version", async () => {
     const ownedTrial = { ...returnedForkTrial, task_name: "mercor/apex-0001", submitted_by: "caller" };
-    const read = vi.fn((url: string) => Promise.resolve(
-      url === apiUrl(`/tasks/${FORK_FAMILY.id}`)
+    const read = vi.fn<typeof globalThis.fetch>((input) => Promise.resolve(
+      String(input) === apiUrl(`/tasks/${FORK_FAMILY.id}`)
         ? json({ detail: "Task not found" }, 404)
         : trialsPage([ownedTrial]),
     ));
@@ -1786,7 +1786,7 @@ describe("fetchTaskRuns", () => {
     const runs = await fetchTaskRuns(TASK_RUN_FAMILY);
 
     expect(runs.items.map((run) => run.trialId)).toEqual([ownedTrial.trial_id, CORPUS_TRIAL_ID]);
-    expect(read.mock.calls.filter(([url]) => url === apiUrl(`/tasks/${FORK_FAMILY.id}`))).toHaveLength(1);
+    expect(read.mock.calls.filter(([input]) => String(input) === apiUrl(`/tasks/${FORK_FAMILY.id}`))).toHaveLength(1);
   });
 
   it.each([
