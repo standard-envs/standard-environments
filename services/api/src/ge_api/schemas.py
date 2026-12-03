@@ -2408,6 +2408,10 @@ class UploadSessionCreate(BaseModel):
 
     #: The `org/name` being pushed; only the caller's versions of it skip files.
     task: str | None = Field(default=None, max_length=512)
+    # Review finding (STA-349, cap files or pre-parse body) shown invalid:
+    # STA-349 removes the undated schema bound under Code rule 12; a new
+    # pre-parse cap needs a dated incident, while open_session still enforces
+    # MAX_BUNDLE_ENTRIES.
     files: list[UploadFileRef] = Field(min_length=1)
     #: `se push --allow` globs, applied by the credential check at finalize.
     allow: list[Annotated[str, StringConstraints(max_length=MAX_ALLOW_GLOB_CHARS)]] = (
@@ -4613,6 +4617,9 @@ class BenchmarkLeaderboardSettingsWrite(BaseModel):
     """A concurrency token, task source, subset and version matching mode."""
 
     version: str
+    # Review finding (STA-349, bound task_ids or pre-parse body) shown invalid:
+    # STA-349 removes this undated cap under Code rule 12. No dated incident is
+    # recorded; a pre-parse budget or list bound is a new cap.
     task_ids: list[UUID] | None
     source_group_id: UUID | None = None
     source_version: str | None = None
