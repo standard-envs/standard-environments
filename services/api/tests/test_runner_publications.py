@@ -164,6 +164,46 @@ async def test_registry_adoption_requires_the_exact_trusted_receipt(
     handle.query.assert_not_awaited()
 
 
+async def test_modified_recipe_receipt_is_refused_after_the_source_reverts(
+    signing_authority, monkeypatch
+):
+    """A signed changed-recipe image cannot authorize adoption after a source revert."""
+    from ge_core import runner_contract
+
+    recipe = ["clean-recipe"]
+    monkeypatch.setattr(runner_contract, "harbor_commit_ingredient", lambda: "a" * 40)
+    monkeypatch.setattr(runner_contract, "requirements_ingredient", lambda: "b" * 16)
+    monkeypatch.setattr(runner_contract, "bootstrap_ingredient", lambda: "c" * 16)
+    monkeypatch.setattr(runner_contract, "recipe_ingredient", lambda: recipe[0])
+    clean_contract = runner_contract.runner_contract_digest()
+    assert clean_contract is not None
+
+    recipe[0] = "modified-recipe"
+    modified_contract = runner_contract.runner_contract_digest()
+    assert modified_contract is not None and modified_contract != clean_contract
+    request = RunnerImageRequest(
+        "gcpbatch",
+        "registry.test/ge/runner",
+        modified_contract,
+        "d" * 40,
+        publication_authority(signing_authority.public_key()),
+    )
+    digest = request.repository + "@sha256:" + "e" * 64
+    receipt = asdict(sign_publication(request, digest, signing_authority))
+    events = await retained_history(receipt)
+    client = receipt_client(lambda _workflow_id: workerless_handle(events))
+    assert await client.trusted_runner_publication(
+        request.provider, request.repository, modified_contract, digest
+    )
+
+    recipe[0] = "clean-recipe"
+    reverted_contract = runner_contract.runner_contract_digest()
+    assert reverted_contract == clean_contract
+    assert not await client.trusted_runner_publication(
+        request.provider, request.repository, reverted_contract, digest
+    )
+
+
 async def test_a_receipt_reads_with_no_worker_on_its_queue(signing_authority):
     """A launch verifies from retained history, so a missing worker cannot hold it."""
     request = RunnerImageRequest(
