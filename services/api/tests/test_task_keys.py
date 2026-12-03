@@ -161,7 +161,19 @@ def test_task_keys_migration_matches_service_sql_without_db(
     assert migration["SOURCES"] == SOURCES
     assert migration["ROWS"] == service_statements[0]
     assert migration["REFRESH"] == service_statements[1]
-    assert executed[:2] == list(service_statements[:2])
-    assert [stmt for stmt in executed if stmt in service_statements[2:]] == list(
-        service_statements[2:]
+    backfill_sql = " ".join(migration["BACKFILL"].split())
+    catch_up_sql = " ".join(migration["CATCH_UP"].split())
+    assert backfill_sql.startswith("INSERT INTO task_keys (task_id, key)")
+    assert "DELETE FROM task_keys" in catch_up_sql
+    assert "INSERT INTO task_keys (task_id, key)" in catch_up_sql
+    assert executed == [
+        service_statements[0],
+        service_statements[1],
+        migration["BACKFILL"],
+        *service_statements[2:],
+        migration["CATCH_UP"],
+    ]
+    operations.create_table.assert_called_once()
+    operations.create_index.assert_called_once_with(
+        "ix_task_keys_key", "task_keys", ["key", "task_id"]
     )

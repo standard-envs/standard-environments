@@ -214,10 +214,31 @@ async def test_unedited_forks_checks_storage_only_for_missing_versions(
     assert "WHERE tasks.task_id = ANY (" in compiled
     assert [row[0] for row in rows] in compiled_params.values()
 
+
+@pytest.mark.anyio
+async def test_unedited_forks_probes_storage_without_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When files=None, deleted-version forks probe storage without populating cache."""
+    miss_true = uuid4()
+    miss_true_task = _task_row(task_id=miss_true, version=3)
     uncached_fake = _FakeSession(
         execute_rows=[(miss_true, 3, 2, 2, 0)],
         tasks_by_id={miss_true: miss_true_task},
     )
+    principal = Principal(user_id="contrib-1", role=Role.CONTRIBUTOR)
+    storage = cast(ObjectStorage, AsyncMock())
+    probed: list[UUID] = []
+
+    async def fake_holds_origin(
+        _sess: AsyncSession, _prin: Principal, _stor: ObjectStorage, fork: Task
+    ) -> bool:
+        """Record origin-file storage probes."""
+        probed.append(fork.task_id)
+        return True
+
+    monkeypatch.setattr(fork_lineage, "holds_origin_files", fake_holds_origin)
+
     uncached = await fork_lineage.unedited_forks(
         cast(AsyncSession, uncached_fake),
         principal,
@@ -227,6 +248,7 @@ async def test_unedited_forks_checks_storage_only_for_missing_versions(
     )
     assert uncached == {miss_true}
     assert uncached_fake.get_one_ids == [miss_true]
+    assert probed == [miss_true]
     uncached_sql, uncached_params = _compile_sql_with_params(
         uncached_fake.execute_statements[0]
     )
