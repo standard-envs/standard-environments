@@ -208,6 +208,15 @@ function useDeadlineKey(id: string | undefined): string {
   return JSON.stringify([useIdentity().identity.userId, id ?? ""]);
 }
 
+/** The settled answer, except that once REST answers a read because Zero has not, a later wait under the same *key* keeps REST's answer
+ *  until Zero answers it (rows, an empty or no-row answer, or a revocation), so a replica that connects does not send the page back to loading. */
+function useRestUntilZero<Answer>(key: string, { answer, reason }: { answer: Answer; reason?: FallbackReason }): { answer: Answer | undefined; reason?: FallbackReason } {
+  const [rest, setRest] = useState<{ key: string; reason: FallbackReason }>();
+  if (answer === undefined && reason !== undefined && reason !== "no-row") { if (rest?.key !== key) setRest({ key, reason }); }
+  else if (rest && (answer !== ZERO_PENDING || rest.key !== key)) setRest(undefined);
+  return answer === ZERO_PENDING && rest?.key === key ? { answer: undefined, reason: rest.reason } : { answer, reason };
+}
+
 /** A display read that REST answers once its replica has been silent past the deadline. */
 function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string) {
   const key = useDeadlineKey(resourceKey);
@@ -251,7 +260,7 @@ function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, mate
     if (current && (snapshot.row || snapshot.complete)) return { answer: snapshot.row, reason: snapshot.row ? undefined : "no-row" };
     return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: "not-answering" };
   };
-  const { answer, reason } = settle();
+  const { answer, reason } = useRestUntilZero(key, settle());
   useReportFallback(read, reason);
   return answer;
 }
@@ -724,12 +733,13 @@ const pickPipelinePage = <Item,>(page: DatasetPipelinePage<Item>): DatasetPipeli
 /** Wait for both replica answers, including an empty page; disconnected clients leave REST to answer. */
 function useZeroPipelinePage<Item>(page: PipelinePageRequest, enabled: boolean, open: (zero: Zero<Schema>, key: string) => FileView, read: string): DatasetPipelinePage<Item> | typeof ZERO_PENDING | undefined {
   const key = JSON.stringify(page);
-  const { answer } = useZeroRowsAnswer(key, open, pickPipelinePage<Item>, enabled,
+  const deadlineKey = useDeadlineKey(key);
+  const { answer } = useZeroRowsAnswer(key, deadlineKey, open, pickPipelinePage<Item>, enabled,
     { emptyIsAnswer: true, fallbackOnDisconnect: true, read });
   let result: DatasetPipelinePage<Item> | typeof ZERO_PENDING | undefined;
   if (Array.isArray(answer)) result = answer[0] ?? ZERO_PENDING;
   else if (answer === ZERO_PENDING) result = answer;
-  return useZeroPendingDeadline(result, useDeadlineKey(key), false, read);
+  return useZeroPendingDeadline(result, deadlineKey, false, read);
 }
 /** One complete live catalog page, with an exact active-definition total. */
 export function useZeroDatasetPipelineDefinitions(page: PipelinePageRequest, enabled: boolean) {
@@ -756,8 +766,9 @@ export function useZeroCommunityBenchmarks(enabled: boolean) {
 function useZeroRowsHeld<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, options: ZeroRowsOptions): { rows: Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; held: boolean } {
   // Review finding (`keepWhilePending` holds a silent replica's old window) stands for held rows: they are rows shown, which the spec
   // keeps through a silent replica. A held empty window shows nothing, so `KEPT_EMPTY` still runs the deadline, as `heldExpires` does.
-  const { answer, held } = useZeroRowsAnswer(id, open, pick, enabled, options);
-  return { rows: useZeroPendingDeadline(answer, useDeadlineKey(id), answer === KEPT_EMPTY || (held && options.heldExpires), options.read), held };
+  const deadlineKey = useDeadlineKey(id);
+  const { answer, held } = useZeroRowsAnswer(id, deadlineKey, open, pick, enabled, options);
+  return { rows: useZeroPendingDeadline(answer, deadlineKey, answer === KEPT_EMPTY || (held && options.heldExpires), options.read), held };
 }
 
 /** The empty window `keepWhilePending` holds for an id still waiting; the one array the deadline takes for no rows shown. */
@@ -775,8 +786,8 @@ function heldRowsFor<Row>(read: { zero: Zero<Schema>; id: string; rows?: Row[]; 
   return holds(keep, read.id, id) ? read.rows ?? read.held : undefined;
 }
 
-/** The rows' answer before the deadline ends a pending one (rows, a revocation marker, pending or undefined), and whether its rows are held. */
-function useZeroRowsAnswer<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, { emptyIsPending = false, keepWhilePending = false, emptyIsAnswer = false, fallbackOnDisconnect = false, read: readName }: ZeroRowsOptions): { answer: Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; held: boolean } {
+/** The rows' answer before the deadline ends a pending one (rows, a revocation marker, pending or undefined), and whether its rows are held; *deadlineKey* (viewer and id) keys REST's hold. */
+function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, { emptyIsPending = false, keepWhilePending = false, emptyIsAnswer = false, fallbackOnDisconnect = false, read: readName }: ZeroRowsOptions): { answer: Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; held: boolean } {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
   const { wait, connected, epoch } = useZeroConnectionWait(zero);
@@ -824,7 +835,8 @@ function useZeroRowsAnswer<Row>(id: string | undefined, open: (zero: Zero<Schema
     // A read that always has rows once replicated takes an empty first answer as the grant still on its way.
     return emptyIsPending ? { answer: ZERO_PENDING } : { answer: undefined, reason: "no-row" };
   };
-  const { answer, reason, held = false } = settle();
+  const { held = false, ...settled } = settle();
+  const { answer, reason } = useRestUntilZero(deadlineKey, settled);
   useReportFallback(readName, reason);
   return { answer, held };
 }

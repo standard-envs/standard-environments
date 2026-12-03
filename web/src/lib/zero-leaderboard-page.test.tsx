@@ -578,6 +578,20 @@ it("waits through the replica's first connect attempt within the deadline and re
   expect(out().fallback).toBe(true);
 });
 
+it("keeps REST answering when a failed replica connects, until its stored row lands (STA-313: the switch blanked the page)", () => {
+  vi.useFakeTimers();
+  const replica = pageReplica(() => undefined);
+  replica.connecting();
+  synced.zero = replica;
+  render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
+  act(() => replica.connecting("ConnectTimeout"));
+  replica.publish(() => undefined, "unknown");
+  act(() => replica.reconnect());
+  expect(out().fallback).toBe(true);
+  act(() => replica.publish(pageRow));
+  expect(out().ids).toBeDefined();
+});
+
 it("waits while the provider is still starting the replica within the deadline, and reads REST when none is coming", () => {
   vi.useFakeTimers();
   const view = render(<ZeroReadStartingContext.Provider value><Probe input={{ benchmarkId: PAGE_BENCHMARK }} /></ZeroReadStartingContext.Provider>);
@@ -740,6 +754,20 @@ describe("fallback reasons", () => {
     render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
     expect(fallbacks()).toEqual(["leaderboards.page: not-answering"]);
   });
+
+  it.each([["a complete empty answer", "no-row", false], ["a withdrawal", "withdrawn", true]] as const)(
+    "ends REST's hold at %s, so a viewer who lost the row is owed a fresh read (STA-313)", (_, reason, owed) => {
+      const replica = pageReplica(() => undefined);
+      replica.connecting("ConnectTimeout");
+      synced.zero = replica;
+      render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
+      replica.publish(() => undefined, "unknown");
+      act(() => replica.reconnect());
+      if (owed) act(() => replica.publish((args) => pageRow(args)));
+      act(() => replica.publish(() => undefined));
+      expect(fallbacks()).toEqual(["leaderboards.page: not-answering", `leaderboards.page: ${reason}`]);
+      expect(out().freshAfter).toBe(owed);
+    });
 
   it("reports the build's missing URL, and the reason the provider has no client", () => {
     vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "");

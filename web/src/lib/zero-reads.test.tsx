@@ -590,6 +590,78 @@ it("waits through the replica's first connect attempt, and reads REST once an at
   expect(screen.getByTestId("tiles")).toHaveTextContent("rest");
 });
 
+it("keeps REST's answer when a failed replica connects, until Zero's first answer for the read (STA-313: the switch blanked the page)", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  sync.connection = "connecting";
+  /** Show a display read's answer beside the list probe's. */
+  function TaskProbe() {
+    const task = useZeroTaskDisplay("task", true);
+    return <span data-testid="task">{task === ZERO_PENDING ? "pending" : task === undefined ? "rest" : JSON.stringify(task)}</span>;
+  }
+  render(<ZeroReadProvider><TilesProbe /><TaskProbe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  act(() => connectTo("connecting", "ConnectTimeout"));
+  act(() => connectTo("connected"));
+  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  expect(screen.getByTestId("tiles")).toHaveTextContent("rest");
+  expect(screen.getByTestId("task")).toHaveTextContent("rest");
+  act(() => sync.listeners[1]([{ campaignId: "c1", taskId: "t0", ordinal: 0, state: "open" }], "complete"));
+  act(() => sync.listeners[0]({ sourceRevision: "r1" }, "complete"));
+  expect(screen.getByTestId("tiles")).toHaveTextContent("t0");
+  expect(screen.getByTestId("task")).toHaveTextContent("r1");
+});
+
+/** Show a list read's answer for one id, enabled or not. */
+function RowsProbe({ id = "a", enabled = true }: { id?: string; enabled?: boolean }) {
+  return <span data-testid="rows">{shownRuns(useZeroRows<{ jobId: string }>(id, openRows, pickRow, enabled, {}))}</span>;
+}
+
+/** Render a list read whose replica fails its first attempt and then connects, as one that recovers does. */
+async function renderRecovered(id = "a") {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  sync.connection = "connecting";
+  const view = render(<ZeroReadProvider><RowsProbe id={id} /></ZeroReadProvider>);
+  await waitFor(() => expect(screen.getByTestId("rows")).toHaveTextContent("pending"));
+  act(() => connectTo("connecting", "ConnectTimeout"));
+  act(() => connectTo("connected"));
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  expect(screen.getByTestId("rows")).toHaveTextContent("rest");
+  return view;
+}
+
+it("still waits for a read that becomes enabled, since a disabled read's undefined is not REST answering", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  const view = render(<ZeroReadProvider><RowsProbe enabled={false} /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.options).toHaveLength(1));
+  expect(screen.getByTestId("rows")).toHaveTextContent("rest");
+  view.rerender(<ZeroReadProvider><RowsProbe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  expect(screen.getByTestId("rows")).toHaveTextContent("pending");
+});
+
+it("waits afresh for a new id rather than keeping the last id's REST answer", async () => {
+  const view = await renderRecovered("a");
+  view.rerender(<ZeroReadProvider><RowsProbe id="b" /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  expect(screen.getByTestId("rows")).toHaveTextContent("pending");
+});
+
+it.each([
+  ["a complete empty answer", [[[], "rest"]]],
+  ["a withdrawal", [[[{ jobId: "a1" }], "a1"], [[], "revoked"]]],
+] as const)("drops REST's hold at %s, so a viewer who lost the rows next waits and is never shown REST's", async (_, answers) => {
+  await renderRecovered();
+  for (const [rows, shown] of answers) {
+    act(() => sync.listeners[0](rows, "complete"));
+    expect(screen.getByTestId("rows")).toHaveTextContent(shown);
+  }
+  act(() => sync.listeners[0]([], "unknown"));
+  expect(screen.getByTestId("rows")).toHaveTextContent("pending");
+});
+
 it("backs off a repeated schema skew: the second retry waits 60 s, not 30 s", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
