@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-347-footer-guard-followup-3"
+  at: "2026-12-03T22:59:31.728194Z"
+  kind: reread
+  status: pass
+  method: "Read the public site footer paragraph (the footer guard sentences) against landing/tests/footer-style.mjs (styleRules, withAttributes, harborValue, namesHarbor, harborAim, footerReach), footer-style.test.mjs and landing-build.test.mjs, and ran both test files; the rest of main-vm.md was not reread."
+  details: "The footer guard paragraph now says both style checks find a rule's braces only outside strings and comments, and that the Harbor check reads each attr() from the footer element a rule reaches, or its fallback."

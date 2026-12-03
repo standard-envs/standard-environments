@@ -2,18 +2,40 @@
 import assert from "node:assert/strict";
 import { parseHTML } from "linkedom";
 
-/** Splits a stylesheet into rules: its selector list, cut at commas outside parentheses, and its declarations. */
+/** Splits a stylesheet into its innermost rules, each with its selector list and its declarations. A brace or `@` counts only
+ * outside strings and comments, and a selector drops its comments, so `content: "Harbor {}"` stays one rule. */
 export function styleRules(css) {
-  return [...css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)].map(/** Splits one rule's selector list by depth. */ ([, list, body]) => {
-    const selectors = [""];
-    let depth = 0;
-    for (const char of list) {
-      if (char === "," && depth === 0) selectors.push("");
-      else selectors[selectors.length - 1] += char;
-      depth += char === "(" ? 1 : char === ")" ? -1 : 0;
-    }
-    return { selectors: selectors.map(/** Trims one selector. */ (selector) => selector.trim()), body };
-  });
+  const rules = [];
+  let list = "";
+  let head = "";
+  let open = -1;
+  for (let i = 0; i < css.length; i++) {
+    if (css.startsWith("/*", i)) {
+      const end = css.indexOf("*/", i + 2);
+      i = end < 0 ? css.length : end + 1;
+    } else if (css[i] === '"' || css[i] === "'") {
+      const end = stringEnd(css, i);
+      list += css.slice(i, end + 1);
+      i = end;
+    } else if (css[i] === "{") [head, list, open] = [list, "", i];
+    else if (css[i] === "}") {
+      if (open >= 0 && head.trim()) rules.push({ selectors: selectorList(head), body: css.slice(open + 1, i) });
+      [list, open] = ["", -1];
+    } else list = css[i] === "@" ? "" : list + css[i];
+  }
+  return rules;
+}
+
+/** Cuts a selector list at commas outside parentheses and trims each selector. */
+function selectorList(list) {
+  const selectors = [""];
+  let depth = 0;
+  for (const char of list) {
+    if (char === "," && depth === 0) selectors.push("");
+    else selectors[selectors.length - 1] += char;
+    depth += char === "(" ? 1 : char === ")" ? -1 : 0;
+  }
+  return selectors.map(/** Trims one selector. */ (selector) => selector.trim());
 }
 
 /** Rewrites a selector's link states as `:is(*)`, or as `:not(*)` under an odd number of `:not(`, so it matches a link whenever
@@ -146,13 +168,24 @@ function callEnd(value, from) {
   return i;
 }
 
-/** Finds the first `var(` call outside strings, or -1; inside a string, CSS shows `var(` as written. */
-function varAt(value) {
+/** Finds the first call to `name` outside strings, or -1; inside a string, CSS shows `var(` or `attr(` as written. */
+function callAt(value, name) {
   for (let i = 0; i < value.length; i++) {
     if (value[i] === '"' || value[i] === "'") i = stringEnd(value, i);
-    else if (value.startsWith("var(", i) && !/[\w-]/.test(value[i - 1] ?? "")) return i;
+    else if (value.startsWith(`${name}(`, i) && !/[\w-]/.test(value[i - 1] ?? "")) return i;
   }
   return -1;
+}
+
+/** Replaces each `attr()` outside strings with the attribute it names on `element`, written as a string, or with its fallback
+ * when the element has none. Each quote, `\` or line break in the attribute is escaped, so the text shows as written. */
+function withAttributes(value, element) {
+  const at = callAt(value, "attr");
+  if (at < 0) return value;
+  const end = callEnd(value, at + 5);
+  const [, name = "", fallback = ""] = /^attr\(\s*([^\s,()"']+)[^,"']*(?:,([\s\S]*))?\)$/.exec(value.slice(at, end)) ?? [];
+  const shown = name && element.hasAttribute(name) ? `"${element.getAttribute(name).replace(/["\\\n\r\f]/g, /** Escapes one character a string cannot hold as is. */ (char) => `\\${char.charCodeAt(0).toString(16)} `)}"` : withAttributes(fallback, element);
+  return `${value.slice(0, at)}${shown}${withAttributes(value.slice(end), element)}`;
 }
 
 /** Builds a check for a value that shows Harbor once each `var()` outside its strings is replaced by a value the rules set for that
@@ -162,7 +195,7 @@ export function harborValue(rules) {
   for (const { body } of rules) for (const [property, value] of declarations(body)) if (property.startsWith("--")) set.set(property, [...(set.get(property) ?? []), value]);
   // A property read again while its own value is replaced is a cycle; CSS then uses only its fallback.
   const texts = /** Lists each text a value can show, every `var()` replaced in turn, with `open` naming properties being replaced. */ (value, open) => {
-    const at = varAt(value);
+    const at = callAt(value, "var");
     if (at < 0) return [value];
     const end = callEnd(value, at + 4);
     const [, name, fallback = ""] = new RegExp(String.raw`^var\(\s*(${NAME})\s*(?:,([\s\S]*))?\)$`).exec(value.slice(at, end)) ?? [];
@@ -170,7 +203,8 @@ export function harborValue(rules) {
     const parts = name ? new Set([...assigned, ...texts(fallback, open)]) : new Set([value.slice(at, end)]);
     return [...new Set(texts(value.slice(end), open).flatMap(/** Joins the text before the `var()`, each of its texts, and one text of the rest. */ (rest) => [...parts].map(/** Joins one part. */ (part) => `${value.slice(0, at)}${part}${rest}`)))];
   };
-  return /** Tells whether some text the value can show names Harbor. */ (value) => texts(value, new Set()).some(/** Searches one text. */ (text) => /harbor/i.test(shownText(text)));
+  return /** Tells whether some text the value can show names Harbor, each `attr()` read from `element` when one is given. */ (value, element) =>
+    texts(value, new Set()).some(/** Searches one text. */ (text) => /harbor/i.test(shownText(element ? withAttributes(text, element) : text)));
 }
 
 /** A zero length, percentage or number, such as `0`, `.0px` or `0%`. */
@@ -205,7 +239,7 @@ export function drawsBox([property, value], button) {
 }
 
 /** Lists `page: selector` for each rule, from `css` or a `[file, html]` page, that reaches, in some state and theme, a footer element it is aimed at, failing on a selector linkedom cannot match.
- * `aimFor(rules)` reads a page's rules and returns `aimed(declarations, footer)`, which picks `footer.links`, `.lineage` (each link and all above it), `.parts` or none. */
+ * `aimFor(rules)` reads a page's rules and returns `aimed(declarations, footer)`, which picks `footer.links`, `.lineage` (each link and all above it), some of `.parts` or none. */
 export function footerReach(aimFor, css, pages) {
   const sheets = styleRules(css);
   // A theme is a root `data-theme` value the built styles name, which the theme script sets after load.
@@ -261,14 +295,15 @@ export function buttonAim(rules) {
   };
 }
 
-/** Tells whether a declaration shows Harbor: a property that renders its value as text (`content`, `quotes` or a list marker),
- * read through `harbor`; a font family or other name in a value is never shown. */
-export function namesHarbor([property, value], harbor) {
-  return /^(content|quotes|list-style(-type)?)$/.test(property) && harbor(value);
+/** Tells whether a declaration shows Harbor, on `element` when one is given: a property that renders its value as text (`content`,
+ * `quotes` or a list marker), read through `harbor`; a font family or other name in a value is never shown. */
+export function namesHarbor([property, value], harbor, element) {
+  return /^(content|quotes|list-style(-type)?)$/.test(property) && harbor(value, element);
 }
 
-/** Aims a page's rules that show Harbor at the footer and everything in it. */
+/** Aims a page's rules that show Harbor at each footer element they show it on, reading any `attr()` from that element. */
 export function harborAim(rules) {
   const harbor = harborValue(rules);
-  return /** Picks the whole footer when one rule's declarations show Harbor. */ (declared, footer) => (declared.some(/** Tells whether one declaration shows Harbor. */ (declaration) => namesHarbor(declaration, harbor)) ? footer.parts : []);
+  return /** Picks the footer elements one rule's declarations show Harbor on. */ (declared, footer) =>
+    footer.parts.filter(/** Tells whether the declarations show Harbor on one element. */ (element) => declared.some(/** Tells whether one declaration shows Harbor there. */ (declaration) => namesHarbor(declaration, harbor, element)));
 }

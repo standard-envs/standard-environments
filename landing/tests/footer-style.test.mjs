@@ -63,6 +63,17 @@ test("a rule body splits into declarations at semicolons outside strings and cal
   ]);
 });
 
+/** Checks a brace inside a string or comment neither opens nor closes a rule, so a rule showing "Harbor {}" is read whole and reported. */
+test("a brace inside a string or comment leaves its rule whole", () => {
+  const css = 'footer::after { content: "Harbor {}" } /* { */ .x { /* } */ content: "{" }';
+  assert.deepEqual(styleRules(css), [
+    { selectors: ["footer::after"], body: ' content: "Harbor {}" ' },
+    { selectors: [".x"], body: ' /* } */ content: "{" ' },
+  ]);
+  const page = ["x.html", '<html><body><footer><a href="/x">x</a></footer></body></html>'];
+  assert.deepEqual(footerReach(harborAim, css, [page]), ["x.html: footer::after"]);
+});
+
 /** Checks harborValue on values the built styles may not contain: each way a value can show Harbor and each it does not. */
 test("a style value names Harbor only when the text it shows does", () => {
   // `--label` reaches `--brand` through a `var()`; `--front` and `--end` each hold half the name; `--plain` shows other text; `--loop` reads itself.
@@ -127,6 +138,28 @@ test("a footer rule styled as a button is reported in any link state and through
   const css = "footer a:hover { background: var(--button) } footer nav { color: var(--button-text) } .button { background: var(--button) }";
   const page = ["x.html", '<html><body><footer><nav><a href="/x">x</a></nav></footer></body></html>'];
   assert.deepEqual(footerReach(buttonAim, css, [page]), ["x.html: footer a:hover", "x.html: footer nav"]);
+});
+
+/** Checks footerReach reports a button rule that reaches footer links only at rest, through `:not(:hover)`, or only under a
+ * `data-theme` the styles name, which no page sets before its theme script runs. */
+test("a footer button rule limited to resting links or to one theme is reported", () => {
+  const css = 'footer a:not(:hover) { background: var(--button) } :root[data-theme="dark"] footer nav a { padding: 4px } :root[data-theme="dark"] .x { padding: 4px }';
+  const page = ["x.html", '<html><body><footer><nav><a href="/x">x</a></nav></footer></body></html>'];
+  assert.deepEqual(footerReach(buttonAim, css, [page]), ["x.html: footer a:not(:hover)", 'x.html: :root[data-theme="dark"] footer nav a']);
+});
+
+/** Checks footerReach reads each `attr()` from the footer element a rule reaches, or its fallback where that element has no such
+ * attribute, does not decode an escape in the attribute's text, and leaves `attr(` inside a string as text. */
+test("a footer rule's attr() is read from each element the rule reaches", () => {
+  const css = [
+    'footer a::after { content: attr(title) "bor" }',
+    'nav::before { content: attr(data-label, "Har") "bor" }',
+    'footer [href="/y"]::before { content: attr(title) "bor" }',
+    'footer [href="/z"]::before { content: attr(title) }',
+    'footer a::marker { content: "attr(title)" "bor" }',
+  ].join(" ");
+  const page = ["x.html", '<html><body><footer><nav><a href="/x" title="Har">x</a><a href="/y" title="Port">y</a><a href="/z" title="\\48 arbor">z</a></nav></footer></body></html>'];
+  assert.deepEqual(footerReach(harborAim, css, [page]), ["x.html: footer a::after", "x.html: nav::before"]);
 });
 
 /** Checks footerReach reads a `::marker`, which shows generated content on a list item, and a property name written with escapes. */
