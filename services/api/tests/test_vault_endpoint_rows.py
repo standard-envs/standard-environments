@@ -343,6 +343,75 @@ def migration_upgrade(monkeypatch):
     return migration, operations
 
 
+def test_label_migration_keeps_legacy_rebuild_and_restores_parent_function(
+    migration_upgrade, monkeypatch
+) -> None:
+    """Mirror source names while preserving the old display rebuild contract."""
+    import importlib.util
+    from pathlib import Path
+    from unittest.mock import Mock
+
+    import sqlalchemy as sa
+
+    from ge_api.db.tables import VaultEndpointRow
+
+    _, original_operations = migration_upgrade
+    original_sql = next(
+        str(call.args[0])
+        for call in original_operations.execute.call_args_list
+        if "CREATE FUNCTION vault_endpoint_changed()" in str(call.args[0])
+    ).split("CREATE TRIGGER vault_endpoint_insert", 1)[0]
+    original_function = " ".join(original_sql.split()).replace(
+        "CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1
+    )
+    spec = importlib.util.spec_from_file_location(
+        "vault_endpoint_label_migration",
+        Path(__file__).parents[1]
+        / "migrations/versions/20261203_vault_endpoint_label.py",
+    )
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    operations = Mock()
+    monkeypatch.setattr(migration, "op", operations)
+
+    migration.upgrade()
+
+    table, column = operations.add_column.call_args.args
+    assert table == "vault_endpoint_rows" and column.name == "label"
+    assert isinstance(column.type, sa.Text)
+    backfill, forward = [
+        " ".join(str(call.args[0]).split())
+        for call in operations.execute.call_args_list
+    ]
+    assert backfill == (
+        "UPDATE vault_endpoint_rows AS target SET label = source.label "
+        "FROM model_endpoints AS source "
+        "WHERE target.endpoint_id = source.endpoint_id "
+        "AND target.user_id = source.user_id"
+    )
+    operations.alter_column.assert_called_once_with(
+        "vault_endpoint_rows", "label", nullable=False
+    )
+    assert (
+        forward.replace(", label)", ")")
+        .replace(", NEW.label)", ")")
+        .replace("label = EXCLUDED.label, ", "")
+        == original_function
+    )
+    assert "dirty_version, label)" in forward
+    assert "gen_random_uuid(), NEW.label)" in forward
+    assert "label = EXCLUDED.label," in forward
+    assert not VaultEndpointRow.__table__.columns["label"].nullable
+
+    migration.downgrade()
+
+    restored = " ".join(str(operations.execute.call_args.args[0]).split())
+    assert restored == original_function
+    operations.drop_column.assert_called_once_with("vault_endpoint_rows", "label")
+    assert operations.mock_calls[-1][0] == "drop_column"
+
+
 def test_migration_stubs_and_trigger_dependency_contract(migration_upgrade) -> None:
     """Keep heartbeat churn out and cover every stored serializer dependency."""
     from ge_api.db.tables import EndpointModel

@@ -31,6 +31,7 @@ class VaultEndpointRow(Base):
         primary_key=True,
     )
     user_id: Mapped[str] = mapped_column(sa.Text, nullable=False, index=True)
+    label: Mapped[str] = mapped_column(sa.Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(Timestamp)
     status: Mapped[str] = mapped_column(sa.Text, nullable=False)

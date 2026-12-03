@@ -143,7 +143,10 @@ endpoint is revoked. **Show revoked** makes one explicit owner-authorized REST
 GET and shows the history count after the answer. A local revoke updates open
 history from its DELETE response. The regular list has no history GET. REST and the stored rows share the display serializer. The
 publication carries the upstream-key presence flag. Connector and upstream-key
-references stay in the source tables. A heartbeat that leaves the relay
+references stay in the source tables. The scalar label comes from the endpoint
+row and takes precedence over the display label in the web decoder. The worker
+also keeps the JSON label current so older browsers display renames. The
+label-only write optimization follows once the rollout can retire that copy. A heartbeat that leaves the relay
 connected updates only its source row. Connect and lapse transitions write the
 display's liveness fields. Probe and model edits wake the projection worker.
 A partial index lets it find dirty rows among the live displays. The first

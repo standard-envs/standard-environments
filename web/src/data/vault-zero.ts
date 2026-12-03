@@ -114,7 +114,7 @@ export function useVaultReplica(userId: string, loadOptions: boolean, loadUsage:
     ));
     return parsed.success ? parsed.data : undefined;
   }, [credentials, loadUsage, rows]);
-  const endpoints = useMemo(/** Reuse REST decoding after authoritative liveness and identity overlay. */ () => {
+  const endpoints = useMemo(/** Reuse REST decoding after overlaying the projected label and liveness. */ () => {
     if (endpointRows && typeof endpointRows === "object" && "zeroReadRevokedAt" in endpointRows) return endpointRows;
     if (!Array.isArray(endpointRows)) return endpointRows === ZERO_PENDING ? ZERO_PENDING : undefined;
     const answers: ModelEndpoint[] = [];
@@ -123,6 +123,7 @@ export function useVaultReplica(userId: string, loadOptions: boolean, loadUsage:
       if (!row.display || typeof row.display !== "object" || Array.isArray(row.display)) return undefined;
       const parsed = endpointWireSchema.safeParse({
         ...row.display,
+        ...(typeof row.label === "string" ? {label: row.label} : {}),
         endpoint_id: row.endpointId,
         created_at: dateFromZero(row.createdAt),
         status: row.status,

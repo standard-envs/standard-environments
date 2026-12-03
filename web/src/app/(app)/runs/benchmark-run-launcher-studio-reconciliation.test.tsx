@@ -169,7 +169,7 @@ describe("BenchmarkRunLauncher Studio reconciliation", () => {
     };
     const zero = vi.spyOn(zeroReads, "useZeroVaultEndpoints").mockReturnValue(restRefetchPending || restPublication ? undefined : [{
       endpointId, userId: "dev-contributor", createdAt: Date.parse(createdAt), revokedAt: null,
-      status: "connected", lastSeenAt: null, display,
+      status: "connected", lastSeenAt: null, label: null, display,
     }]);
     const judgeCatalog = {
       id: "self-hosted", state: "live" as const, label: "Self-hosted", credentialProvider: "openai",
@@ -265,7 +265,7 @@ describe("BenchmarkRunLauncher Studio reconciliation", () => {
         if (zeroPublication) {
           zero.mockReturnValue([{
             endpointId, userId: "dev-contributor", createdAt: Date.parse(createdAt), revokedAt: null,
-            status: "connected", lastSeenAt: null, display: currentDisplay,
+            status: "connected", lastSeenAt: null, label: null, display: currentDisplay,
           }]);
           rerender(<BenchmarkRunLauncher source={datasetSource(DATASET_ID)} devUserId="dev-contributor" />);
         }
@@ -360,7 +360,7 @@ describe("BenchmarkRunLauncher Studio reconciliation", () => {
     };
     vi.spyOn(zeroReads, "useZeroVaultEndpoints").mockReturnValue([{
       endpointId, userId: "dev-contributor", createdAt: Date.parse(createdAt), revokedAt: null,
-      status: "connected", lastSeenAt: null, display,
+      status: "connected", lastSeenAt: null, label: null, display,
     }]);
     vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{
       id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai",
@@ -430,7 +430,7 @@ describe("BenchmarkRunLauncher Studio reconciliation", () => {
     };
     vi.spyOn(zeroReads, "useZeroVaultEndpoints").mockReturnValue([{
       endpointId, userId: "dev-contributor", createdAt: Date.parse(createdAt), revokedAt: null,
-      status: "connected", lastSeenAt: null, display,
+      status: "connected", lastSeenAt: null, label: null, display,
     }]);
     const judgeCatalog = {
       id: "self-hosted", state: "live" as const, label: "Self-hosted", credentialProvider: "openai",
