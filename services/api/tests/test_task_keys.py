@@ -89,12 +89,30 @@ def test_task_key_sql_orders_locks_and_registers_all_source_triggers() -> None:
         "task_run_returns": ("fork_task_id", "parent_task_id"),
     }
     assert {table: cols for table, _named, cols in SOURCES} == expected_columns
+    assert len(statements) == 2 + 4 * len(SOURCES)
     for table, cols in expected_columns.items():
-        assert f"ON {table} REFERENCING" in triggers_norm
-        assert f"FOR EACH STATEMENT EXECUTE FUNCTION task_keys_{table}()" in (
-            triggers_norm
-        )
-        assert f"SELECT {', '.join(cols)} FROM task_keys_old_rows" in triggers_norm
+        listed = ", ".join(cols)
+        for event, referencing in (
+            ("INSERT", "NEW TABLE AS task_keys_new_rows"),
+            ("DELETE", "OLD TABLE AS task_keys_old_rows"),
+            (
+                "UPDATE",
+                "OLD TABLE AS task_keys_old_rows NEW TABLE AS task_keys_new_rows",
+            ),
+        ):
+            assert (
+                f"CREATE TRIGGER task_keys_{event.lower()} AFTER {event} ON {table} "
+                f"REFERENCING {referencing} "
+                f"FOR EACH STATEMENT EXECUTE FUNCTION task_keys_{table}()"
+            ) in triggers_norm
+        assert (
+            f"SELECT {listed} FROM task_keys_old_rows "
+            f"EXCEPT SELECT {listed} FROM task_keys_new_rows"
+        ) in triggers_norm
+        assert (
+            f"SELECT {listed} FROM task_keys_new_rows "
+            f"EXCEPT SELECT {listed} FROM task_keys_old_rows"
+        ) in triggers_norm
 
 
 def test_task_keys_migration_matches_service_sql_without_db(
