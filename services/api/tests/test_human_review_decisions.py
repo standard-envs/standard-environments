@@ -6,13 +6,29 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from human_review_session_support import (
+    COLLECTION_ID,
+    FAMILY,
+    FIXED_NOW,
+    GROUP_ID,
+    PRESENTATION_ID,
+    REVIEWER,
+    SCOPE,
+    TASK_ID,
+    VERSION_ONE,
+    VERSION_TWO,
+    _collection,
+    _presentation,
+    _returning,
+    _sample,
+    _session,
+    _visible,
+)
 
 from ge_api.db.tables.human_reviews import (
     HumanReviewCandidate,
-    HumanReviewCollection,
     HumanReviewDecision,
     HumanReviewPresentation,
-    HumanReviewSample,
 )
 from ge_api.human_review_schemas import HumanReviewSave
 from ge_api.services import human_review_decisions as decisions
@@ -20,78 +36,15 @@ from ge_api.services.human_review_access import (
     PRESENTATION_POLICY,
     HumanReviewConflict,
     HumanReviewNotFound,
-    _Scope,
 )
-from ge_core.ports.identity import Principal, Role
 
-REVIEWER = Principal(user_id="reviewer-1", role=Role.CONTRIBUTOR)
-GROUP_ID, TASK_ID = uuid4(), uuid4()
-COLLECTION_ID, OLDER_COLLECTION_ID = uuid4(), uuid4()
-PRESENTATION_ID = uuid4()
+OLDER_COLLECTION_ID = uuid4()
 CANDIDATE_A, CANDIDATE_B = uuid4(), uuid4()
-VERSION_ONE, VERSION_TWO = uuid4(), uuid4()
-FAMILY = ("org", "task")
-SCOPE = _Scope(
-    benchmark_id=None, owner_id=REVIEWER.user_id, deployment="local", key="owner:x"
-)
-FIXED_NOW = datetime(2026, 12, 1, 12, tzinfo=UTC)
 EARLIER = datetime(2026, 11, 1, tzinfo=UTC)
 
 
-class _Result:
-    """The rows one scripted query returns, read the way the function reads them."""
-
-    def __init__(self, rows):
-        self._rows = list(rows)
-
-    def first(self):
-        """Return the first row, or None when the query matched nothing."""
-        return self._rows[0] if self._rows else None
-
-    def tuples(self):
-        """Read rows as tuples; the scripted rows already are tuples."""
-        return self
-
-    def all(self):
-        """Return every scripted row."""
-        return list(self._rows)
-
-
-class _Session:
-    """Answer each call in the order the function makes it, and keep what it writes."""
-
-    def __init__(self, *, executes=(), scalar=(), scalars=()):
-        self._executes = list(executes)
-        self._scalar = list(scalar)
-        self._scalars = list(scalars)
-        self.added = []
-
-    async def execute(self, _statement):
-        """Answer the next scripted query."""
-        return _Result(self._executes.pop(0))
-
-    async def scalar(self, _statement):
-        """Answer the next scripted single-row lookup."""
-        return self._scalar.pop(0)
-
-    async def scalars(self, _statement):
-        """Answer the next scripted list lookup."""
-        return self._scalars.pop(0)
-
-    def add(self, row):
-        """Keep one row the function writes."""
-        self.added.append(row)
-
-    def add_all(self, rows):
-        """Keep every row the function writes in one call."""
-        self.added.extend(rows)
-
-    async def flush(self):
-        """Accept a flush; the rows are already kept."""
-
-
 class _ReverseShuffle:
-    """A deterministic stand-in for the system RNG: its shuffle reverses the order."""
+    """A deterministic stand-in for the system RNG, whose shuffle reverses the order."""
 
     def shuffle(self, items):
         """Reverse *items* in place, the one order the test can predict."""
@@ -105,52 +58,6 @@ class _FrozenDatetime:
     def now(tz=None):
         """Return the fixed instant whatever zone is asked for."""
         return FIXED_NOW
-
-
-def _session(**answers: Any) -> Any:
-    """Build a scripted session; typed Any, as it stands in for AsyncSession."""
-    return _Session(**answers)
-
-
-def _returning(value):
-    """Build a stub that answers every call to a helper with *value*."""
-
-    async def stub(*_args, **_kwargs):
-        return value
-
-    return stub
-
-
-def _collection(state="ready"):
-    """Build a real round row in *state*, with the columns these branches read."""
-    return HumanReviewCollection(
-        collection_id=COLLECTION_ID, state=state, round_number=1
-    )
-
-
-def _sample():
-    """Build a real frozen sample of one run."""
-    return HumanReviewSample(
-        sample_id=uuid4(),
-        collection_id=COLLECTION_ID,
-        slot_id=uuid4(),
-        trial_id=uuid4(),
-        job_id=uuid4(),
-        attempt_number=1,
-        evidence={},
-    )
-
-
-def _presentation(revision=0, revealed_at=None):
-    """Build the reviewer's real presentation row on the shared round."""
-    return HumanReviewPresentation(
-        presentation_id=PRESENTATION_ID,
-        collection_id=COLLECTION_ID,
-        reviewer_id=REVIEWER.user_id,
-        policy_version=PRESENTATION_POLICY,
-        revision=revision,
-        revealed_at=revealed_at,
-    )
 
 
 def _body(**overrides):
@@ -171,11 +78,6 @@ def _candidate_rows(samples):
     return [(CANDIDATE_A, samples[0]), (CANDIDATE_B, samples[1])]
 
 
-def _visible(world):
-    """List every trial of the round as visible to the reviewer."""
-    return [sample.trial_id for sample in world.samples]
-
-
 @pytest.fixture
 def world(monkeypatch):
     """Stub the helpers that name the group, scope and versions, with 3 samples."""
@@ -185,27 +87,39 @@ def world(monkeypatch):
         samples[1].sample_id: (VERSION_TWO, 2),
         samples[2].sample_id: (VERSION_ONE, 1),
     }
+    calls = []
 
     async def authorize(*_args, **_kwargs):
+        """Admit the caller with no group to name."""
         return None, True
 
     async def samples_of(*_args, **_kwargs):
+        """Return the round's samples, as the reviewer can see them."""
         return list(samples)
 
     async def sample_versions_of(*_args, **_kwargs):
+        """Return each sample's task and version."""
         return dict(versions)
+
+    async def lock(*_args, **_kwargs):
+        """Record one scope lock, taken before the round is read."""
+        calls.append("lock")
+
+    async def touch(*_args, **_kwargs):
+        """Record one review-event touch, made after a write."""
+        calls.append("touch")
 
     monkeypatch.setattr(decisions, "_authorize", authorize)
     monkeypatch.setattr(decisions, "_scope", _returning(SCOPE))
     monkeypatch.setattr(decisions, "_task_family", _returning(FAMILY))
-    monkeypatch.setattr(decisions, "_lock_scope", _returning(None))
-    monkeypatch.setattr(decisions, "_touch_review_events", _returning(None))
+    monkeypatch.setattr(decisions, "_lock_scope", lock)
+    monkeypatch.setattr(decisions, "_touch_review_events", touch)
     monkeypatch.setattr(decisions, "_collection", _returning(_collection()))
     monkeypatch.setattr(decisions, "_samples", samples_of)
     monkeypatch.setattr(decisions, "sample_versions", sample_versions_of)
     monkeypatch.setattr(decisions, "read_human_review", _returning(None))
     monkeypatch.setattr(decisions, "datetime", _FrozenDatetime)
-    return SimpleNamespace(samples=samples)
+    return SimpleNamespace(samples=samples, calls=calls)
 
 
 async def test_open_refuses_while_the_round_is_still_preparing(monkeypatch, world):
@@ -213,24 +127,26 @@ async def test_open_refuses_while_the_round_is_still_preparing(monkeypatch, worl
     monkeypatch.setattr(
         decisions, "_collection", _returning(_collection(state="preparing"))
     )
-    session = _session(scalars=[_visible(world)], scalar=[None])
+    session = _session()
     with pytest.raises(HumanReviewConflict, match="still being prepared"):
         await decisions.open_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
     assert session.added == []
+    assert world.calls == ["lock"]
 
 
 async def test_open_refuses_when_no_round_exists_yet(monkeypatch, world):
     """With no round in scope, the reviewer is told the comparison is being prepared."""
     monkeypatch.setattr(decisions, "_collection", _returning(None))
-    session = _session(scalars=[_visible(world)], scalar=[None])
+    session = _session()
     with pytest.raises(HumanReviewConflict, match="still being prepared"):
         await decisions.open_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
     assert session.added == []
+    assert world.calls == ["lock"]
 
 
 async def test_open_refuses_a_reviewer_who_lost_access_to_any_evidence(world):
     """One sample whose trial the caller cannot see stops the open before any write."""
-    session = _session(scalars=[[]], scalar=[None])
+    session = _session(scalars=[[]])
     with pytest.raises(HumanReviewNotFound, match="review evidence is unavailable"):
         await decisions.open_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
     assert session.added == []
@@ -263,6 +179,7 @@ async def test_first_open_labels_one_candidate_per_sample_in_shuffled_order(
         0,
         PRESENTATION_POLICY,
     )
+    assert world.calls == ["lock", "touch"]
 
 
 async def test_reopening_keeps_the_presentation_and_its_candidates(world):
@@ -270,25 +187,67 @@ async def test_reopening_keeps_the_presentation_and_its_candidates(world):
     session = _session(scalars=[_visible(world)], scalar=[_presentation(revision=2)])
     await decisions.open_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
     assert session.added == []
+    assert world.calls == ["lock"]
 
 
 async def test_favorite_records_revision_one_and_stamps_the_first_reveal(world):
-    """A first favorite writes revision 1 and stamps revealed_at."""
+    """A first favorite writes revision 1, its notes and idempotency key, and
+    stamps revealed_at."""
     presentation = _presentation()
     session = _session(
         executes=[[], _candidate_rows(world.samples)],
         scalars=[_visible(world)],
         scalar=[presentation],
     )
-    await decisions.save_human_review(session, REVIEWER, GROUP_ID, TASK_ID, _body())
+    await decisions.save_human_review(
+        session, REVIEWER, GROUP_ID, TASK_ID, _body(notes="Clearer steps.")
+    )
     [decision] = [row for row in session.added if isinstance(row, HumanReviewDecision)]
     assert (decision.revision, decision.outcome, decision.selected_candidate_ids) == (
         1,
         "favorite",
         [CANDIDATE_A],
     )
+    assert (decision.notes, decision.idempotency_key) == ("Clearer steps.", "key-1")
     assert decision.shown_task_ids == sorted({VERSION_ONE, VERSION_TWO})
     assert (presentation.revision, presentation.revealed_at) == (1, FIXED_NOW)
+    assert world.calls == ["lock", "touch"]
+
+
+async def test_an_explicit_shown_subset_is_recorded_as_shown(world):
+    """A reviewer shown one version records that version, not the whole round."""
+    session = _session(
+        executes=[[], _candidate_rows(world.samples)],
+        scalars=[_visible(world)],
+        scalar=[_presentation()],
+    )
+    await decisions.save_human_review(
+        session,
+        REVIEWER,
+        GROUP_ID,
+        TASK_ID,
+        _body(shown_task_ids=[VERSION_ONE]),
+    )
+    [decision] = [row for row in session.added if isinstance(row, HumanReviewDecision)]
+    assert decision.shown_task_ids == [VERSION_ONE]
+
+
+async def test_a_decision_with_no_selection_is_recorded_as_given(world):
+    """A 'none' decision with no selection is stored as the reviewer gave it."""
+    session = _session(
+        executes=[[], _candidate_rows(world.samples)],
+        scalars=[_visible(world)],
+        scalar=[_presentation()],
+    )
+    await decisions.save_human_review(
+        session,
+        REVIEWER,
+        GROUP_ID,
+        TASK_ID,
+        _body(outcome="none", selected_candidate_ids=[]),
+    )
+    [decision] = [row for row in session.added if isinstance(row, HumanReviewDecision)]
+    assert (decision.outcome, decision.selected_candidate_ids) == ("none", [])
 
 
 async def test_a_later_decision_keeps_the_first_reveal_time(world):
@@ -306,6 +265,8 @@ async def test_a_later_decision_keeps_the_first_reveal_time(world):
         TASK_ID,
         _body(expected_revision=1, idempotency_key="key-2"),
     )
+    [decision] = [row for row in session.added if isinstance(row, HumanReviewDecision)]
+    assert decision.revision == 2
     assert (presentation.revision, presentation.revealed_at) == (2, EARLIER)
 
 
@@ -321,6 +282,7 @@ async def test_stale_expected_revision_is_refused(world):
             session, REVIEWER, GROUP_ID, TASK_ID, _body(expected_revision=1)
         )
     assert session.added == []
+    assert world.calls == ["lock"]
 
 
 async def test_a_save_for_another_presentation_is_refused(world):
@@ -351,6 +313,7 @@ async def test_saving_without_an_open_presentation_is_refused(world):
     with pytest.raises(HumanReviewConflict, match="open your comparison"):
         await decisions.save_human_review(session, REVIEWER, GROUP_ID, TASK_ID, _body())
     assert session.added == []
+    assert world.calls == ["lock"]
 
 
 async def test_saving_before_any_round_exists_is_refused(monkeypatch, world):
@@ -423,6 +386,7 @@ async def test_replaying_the_same_request_reads_the_round_it_saved_on(
     read_rounds = []
 
     async def read(_session, _principal, _group, _task, collection_id=None):
+        """Record the round the replay read, and return nothing."""
         read_rounds.append(collection_id)
 
     monkeypatch.setattr(decisions, "read_human_review", read)

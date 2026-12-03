@@ -1,141 +1,41 @@
 """Read a reviewer's presentation, documents and export, with scripted answers."""
 
-from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
 import pytest
+from human_review_session_support import (
+    COLLECTION_ID,
+    FAMILY,
+    FIXED_NOW,
+    GROUP_ID,
+    PRESENTATION_ID,
+    REVIEWER,
+    SCOPE,
+    TASK_ID,
+    VERSION_ONE,
+    VERSION_TWO,
+    _candidate,
+    _collection,
+    _presentation,
+    _returning,
+    _sample,
+    _session,
+    _visible,
+)
 
 from ge_api.db.tables import JobSubmission, RunGroup, RunGroupTask
 from ge_api.db.tables.harbor import TrialReward
-from ge_api.db.tables.human_reviews import (
-    HumanReviewCandidate,
-    HumanReviewCollection,
-    HumanReviewDecision,
-    HumanReviewPresentation,
-    HumanReviewSample,
-)
+from ge_api.db.tables.human_reviews import HumanReviewDecision
 from ge_api.human_review_schemas import HumanReviewRead
 from ge_api.services import human_review_reads as reads
 from ge_api.services.human_review_access import (
-    PRESENTATION_POLICY,
     HumanReviewConflict,
     HumanReviewNotFound,
     _InventoryRow,
-    _Scope,
 )
-from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
-
-REVIEWER = Principal(user_id="reviewer-1", role=Role.CONTRIBUTOR)
-GROUP_ID, TASK_ID = uuid4(), uuid4()
-COLLECTION_ID = uuid4()
-PRESENTATION_ID = uuid4()
-VERSION_ONE, VERSION_TWO = uuid4(), uuid4()
-FAMILY = ("org", "task")
-SCOPE = _Scope(
-    benchmark_id=None, owner_id=REVIEWER.user_id, deployment="local", key="owner:x"
-)
-FIXED_NOW = datetime(2026, 12, 1, 12, tzinfo=UTC)
-
-
-class _Result:
-    """The rows one scripted query returns, read the way the function reads them."""
-
-    def __init__(self, rows):
-        self._rows = list(rows)
-
-    def first(self):
-        """Return the first row, or None when the query matched nothing."""
-        return self._rows[0] if self._rows else None
-
-
-class _Session:
-    """Answer each call in the order the function makes it, and keep nothing else."""
-
-    def __init__(self, *, executes=(), scalar=(), scalars=(), get=None):
-        self._executes = list(executes)
-        self._scalar = list(scalar)
-        self._scalars = list(scalars)
-        self._get = get
-
-    async def execute(self, _statement):
-        """Answer the next scripted query."""
-        return _Result(self._executes.pop(0))
-
-    async def scalar(self, _statement):
-        """Answer the next scripted single-row lookup."""
-        return self._scalar.pop(0)
-
-    async def scalars(self, _statement):
-        """Answer the next scripted list lookup."""
-        return self._scalars.pop(0)
-
-    async def get(self, _model, _key):
-        """Answer a primary-key lookup with the one row the test gave."""
-        return self._get
-
-
-def _session(**answers: Any) -> Any:
-    """Build a scripted session; typed Any, as it stands in for AsyncSession."""
-    return _Session(**answers)
-
-
-def _returning(value):
-    """Build a stub that answers every call to a helper with *value*."""
-
-    async def stub(*_args, **_kwargs):
-        return value
-
-    return stub
-
-
-def _collection(state="ready", coverage=(), round_number=1):
-    """Build a real round row with the columns the read and export branches use."""
-    return HumanReviewCollection(
-        collection_id=COLLECTION_ID,
-        state=state,
-        round_number=round_number,
-        intended_count=3,
-        coverage=list(coverage),
-        task_org="org",
-        task_name="task",
-        renderer_policy_version="ge-blind-html-v1",
-        task_digest="task-digest",
-        contract_snapshot={},
-        contract_digest="contract-digest",
-        membership_digest="membership-digest",
-    )
-
-
-def _sample(**overrides):
-    """Build a real frozen sample of one run, overridable per test."""
-    fields = dict(
-        sample_id=uuid4(),
-        collection_id=COLLECTION_ID,
-        slot_id=uuid4(),
-        trial_id=uuid4(),
-        job_id=uuid4(),
-        attempt_number=1,
-        configuration={"model": "m"},
-        configuration_digest="config-digest",
-        evidence={},
-    )
-    fields.update(overrides)
-    return HumanReviewSample(**fields)
-
-
-def _presentation(revision=0, revealed_at=None):
-    """Build the reviewer's real presentation row on the shared round."""
-    return HumanReviewPresentation(
-        presentation_id=PRESENTATION_ID,
-        collection_id=COLLECTION_ID,
-        reviewer_id=REVIEWER.user_id,
-        policy_version=PRESENTATION_POLICY,
-        revision=revision,
-        revealed_at=revealed_at,
-    )
 
 
 def _decision(revision=1, outcome="favorite"):
@@ -150,18 +50,6 @@ def _decision(revision=1, outcome="favorite"):
         idempotency_key="key-1",
         request_digest="digest",
         created_at=FIXED_NOW,
-    )
-
-
-def _candidate(sample, label="A"):
-    """Build a real candidate that points at one sample of the round."""
-    return HumanReviewCandidate(
-        candidate_id=uuid4(),
-        presentation_id=PRESENTATION_ID,
-        collection_id=COLLECTION_ID,
-        sample_id=sample.sample_id,
-        ordinal=0,
-        label=label,
     )
 
 
@@ -180,11 +68,6 @@ def _job_row(status):
     return _InventoryRow(**fields)
 
 
-def _visible(world):
-    """List every trial of the round as visible to the reviewer."""
-    return [sample.trial_id for sample in world.samples]
-
-
 @pytest.fixture
 def world(monkeypatch):
     """Stub the helpers that name the group, scope and versions, with two samples."""
@@ -195,12 +78,15 @@ def world(monkeypatch):
     }
 
     async def authorize(*_args, **_kwargs):
+        """Admit the caller to the group, which is writable for them."""
         return RunGroup(group_id=GROUP_ID, target_count=2), True
 
     async def samples_of(*_args, **_kwargs):
+        """Return the round's samples, as the reviewer can see them."""
         return list(samples)
 
     async def sample_versions_of(*_args, **_kwargs):
+        """Return each sample's task and version."""
         return dict(versions)
 
     monkeypatch.setattr(reads, "_authorize", authorize)
@@ -218,6 +104,7 @@ async def test_round_less_launch_without_a_contract_reads_as_unsupported(
     """A launch with no captured review contract reads as unsupported."""
 
     async def no_contract(*_args, **_kwargs):
+        """Raise the conflict a launch with no captured contract produces."""
         raise HumanReviewConflict("this launch has no captured human-review contract")
 
     monkeypatch.setattr(reads, "_collection", _returning(None))
@@ -244,6 +131,7 @@ async def test_round_less_launch_still_collecting_names_its_waiting_state(
     rows = [_job_row(status) for status in statuses]
 
     async def inventory(*_args, **_kwargs):
+        """Return the launch's inventory rows and no round or contract."""
         return None, None, rows, None
 
     monkeypatch.setattr(reads, "_collection", _returning(None))
@@ -264,7 +152,7 @@ async def test_eligible_count_is_every_sample_once_ready_and_coverage_before(
     monkeypatch.setattr(
         reads, "_collection", _returning(_collection(state=state, coverage=coverage))
     )
-    session = _session(scalars=[_visible(world), []], scalar=[None])
+    session = _session(scalars=[_visible(world)], scalar=[None])
     result = await reads.read_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
     assert result.eligible_count == eligible
 
@@ -307,7 +195,8 @@ async def test_candidates_show_no_identity_before_the_first_decision(world):
 
 
 async def test_revealed_candidates_carry_identity_with_raw_hashes_withheld(world):
-    """After a decision a candidate carries its run, minus boundary and raw hashes."""
+    """After a decision a candidate carries its run identity, minus boundary
+    evidence and raw hashes."""
     sample = world.samples[0]
     sample.evidence = {
         "notices": [],
@@ -342,7 +231,7 @@ async def test_revealed_candidates_carry_identity_with_raw_hashes_withheld(world
 
 @pytest.mark.parametrize(("revision", "outcome"), [(0, None), (1, "favorite")])
 async def test_decision_is_read_only_once_a_revision_is_saved(world, revision, outcome):
-    """No saved revision shows no decision; a saved one shows its outcome."""
+    """No saved revision means no decision; a saved one shows its outcome."""
     session = _session(
         scalars=[_visible(world), []],
         scalar=[_presentation(revision=revision)],
@@ -365,9 +254,26 @@ async def test_reader_with_no_presentation_gets_the_round_without_candidates(wor
 
 async def test_reader_who_lost_evidence_access_is_refused(world):
     """A reader who lost access to the round's evidence is refused as not found."""
-    session = _session(scalars=[[]], scalar=[None])
+    session = _session(scalars=[[]])
     with pytest.raises(HumanReviewNotFound, match="review evidence is unavailable"):
         await reads.read_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
+
+
+async def test_run_read_opens_the_group_and_task_that_launched_it(monkeypatch, world):
+    """A run reads the review of the run group and task its job belongs to."""
+    entry_group, entry_task = uuid4(), uuid4()
+    monkeypatch.setattr(reads, "graded_runs", _returning({}))
+    session = _session(
+        executes=[[SimpleNamespace(group_id=entry_group, task_id=entry_task)]],
+        scalars=[_visible(world)],
+        scalar=[None],
+    )
+    result = await reads.read_run_human_review(session, REVIEWER, uuid4())
+    assert (result.group_id, result.task_id, result.state) == (
+        entry_group,
+        entry_task,
+        "ready",
+    )
 
 
 async def test_evidence_before_a_decision_is_refused(world):
@@ -434,6 +340,7 @@ async def test_export_before_a_decision_is_refused(monkeypatch, world):
     """A round's identities stay hidden until the reviewer records a decision."""
 
     async def unrevealed(*_args, **_kwargs):
+        """Return the round as the reviewer sees it before any decision."""
         return HumanReviewRead(
             group_id=GROUP_ID,
             task_id=TASK_ID,
@@ -457,6 +364,7 @@ async def test_export_keeps_each_trial_to_its_own_rewards(monkeypatch, world):
     summaries = {first.trial_id: ("accuracy", 0.5)}
 
     async def revealed(*_args, **_kwargs):
+        """Return the round as the reviewer sees it after a decision."""
         return HumanReviewRead(
             group_id=GROUP_ID,
             task_id=TASK_ID,
@@ -470,6 +378,7 @@ async def test_export_keeps_each_trial_to_its_own_rewards(monkeypatch, world):
         )
 
     async def trial_summaries(_session, _trial_ids):
+        """Return each trial's selected dimension and reward."""
         return summaries
 
     rewards = [
