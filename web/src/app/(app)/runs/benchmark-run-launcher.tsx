@@ -661,8 +661,14 @@ function BenchmarkRunLauncherIntent({
     const previous = endpoints.find((endpoint) => endpoint.id === endpointId);
     if (!previous) return;
     // Zero can still have the old display when the load finishes.
-    const current = freshRestEndpoints()?.find((endpoint) => endpoint.id === endpointId)
-      ?? await fetchEndpoint(endpointId);
+    let current: ModelEndpoint;
+    try {
+      current = freshRestEndpoints()?.find((endpoint) => endpoint.id === endpointId)
+        ?? await fetchEndpoint(endpointId);
+    } catch (detailError) {
+      if (!mounted.current || currentSelectionKey.current !== controlledSelectionKey) return;
+      throw detailError;
+    }
     if (!mounted.current || currentSelectionKey.current !== controlledSelectionKey) return;
     if (current.revokedAt) throw new Error("The Studio endpoint was revoked.");
     // Run can join a manual settings save while the detail request is in flight.

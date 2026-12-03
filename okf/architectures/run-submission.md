@@ -2921,12 +2921,19 @@ certification before submission. The settings editor stays attached to the same
 active endpoint and model when the roster or endpoint feed publishes a replacement
 alias. Run can join the pending save until reconciliation updates the selection.
 When owner detail returns the replacement first, the editor and certification check
-use its model facts while the current list still shows the previous alias for that
-active model. Further saves refresh those facts while the same feed alias is still
-current, including saves that keep the replacement alias. The launcher drops the
-handoff once the list advances, the model
-leaves it, or the owner or selection changes. Revoking the endpoint or removing the
-model clears the editor. Ordinary page entry
+use its model facts through the pure Studio alias handoff state machine
+(`web/src/lib/studio-alias-handoff-machine.ts`, wrapped by
+`web/src/lib/use-studio-alias-handoff.ts`) while the current list still shows any
+superseded alias for that active model. Consecutive saves chain superseded aliases
+(so `A → B → C` keeps `C`'s confirmed settings even when the feed publishes the
+intermediate `B`) and same-alias saves refresh the bridged facts; returning to an
+alias the live feed already carries (`A → B → A`) removes the target from the
+superseded set so the handoff retires immediately and later live feed updates reach
+the editor and certification check. The launcher also drops the handoff once the list
+catches up or moves to an unrelated alias, the model leaves it, or the owner or
+controlled selection changes (and discards both late owner-detail replies and late
+owner-detail errors after a controlled selection change). Revoking the endpoint or
+removing the model clears the editor. Ordinary page entry
 reads endpoints from Zero. Failed verification preserves the saved requested
 settings in the rebound editor. Applying or following a standalone load also
 reconciles failures.
