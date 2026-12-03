@@ -1,6 +1,7 @@
 """Existing deletion APIs retain their public confirmation component identities."""
 
 import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -36,6 +37,27 @@ DELETION_ROUTES = tuple(
 )
 
 
+def _deletion_component_declarations(package: Path) -> dict[str, list[Path]]:
+    """Find protected component declarations throughout the API source tree."""
+    declaration_pattern = re.compile(
+        r"\bclass\s+("
+        + "|".join(re.escape(name) for name in DELETION_COMPONENT_NAMES)
+        + r")\b"
+    )
+    declarations: dict[str, list[Path]] = {
+        name: [] for name in DELETION_COMPONENT_NAMES
+    }
+    for source in package.rglob("*.py"):
+        source_text = source.read_text(encoding="utf-8")
+        if not declaration_pattern.search(source_text):
+            continue
+        tree = ast.parse(source_text)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef) and node.name in declarations:
+                declarations[node.name].append(source)
+    return declarations
+
+
 @pytest.mark.parametrize(
     "path,name", [(path, name) for _, path, name in DELETION_CASES]
 )
@@ -56,16 +78,19 @@ def test_deletion_confirmation_schema_names(path, name):
 
 
 def test_deletion_component_names_are_unique_across_router_sources():
-    """Route-scoped schemas keep their names unique across the API routers."""
+    """Protected names are declared once in the API source tree."""
     package = Path(ge_api.__file__).parent
-    sources = [*(package / "routers").rglob("*.py"), package / "schemas.py"]
-    declarations: dict[str, list[Path]] = {
-        name: [] for name in DELETION_COMPONENT_NAMES
-    }
-    for source in sources:
-        tree = ast.parse(source.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ClassDef) and node.name in declarations:
-                declarations[node.name].append(source)
-
+    declarations = _deletion_component_declarations(package)
     assert all(len(paths) == 1 for paths in declarations.values()), declarations
+
+
+def test_deletion_component_scan_includes_other_schema_modules(tmp_path: Path):
+    """Declarations outside router files still affect public component names."""
+    (tmp_path / "routers").mkdir()
+    (tmp_path / "schemas.py").write_text("", encoding="utf-8")
+    schema = tmp_path / "task_qa_schemas.py"
+    schema.write_text("class DeletionConfirm(BaseModel):\n    pass\n", encoding="utf-8")
+
+    declarations = _deletion_component_declarations(tmp_path)
+
+    assert declarations["DeletionConfirm"] == [schema]

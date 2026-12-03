@@ -1,6 +1,7 @@
 """Workspace HTTP errors preserve their contract without coupling route modules."""
 
 import ast
+import sys
 from functools import cache
 from pathlib import Path
 
@@ -133,11 +134,9 @@ def _api_imports(module: str) -> set[str]:
 
 def _imports_module(start: str, target: str) -> bool:
     """Check whether this API module can import a target through its dependencies."""
-    package_imports = _api_imports("ge_api.routers")
-    if target in package_imports or UNKNOWN_ROUTER_IMPORT in package_imports:
-        return True
-    pending = [start]
-    discovered = {start}
+    parts = start.split(".")
+    pending = [".".join(parts[:index]) for index in range(1, len(parts) + 1)]
+    discovered = set(pending)
     while pending:
         module = pending.pop()
         if module in (target, UNKNOWN_ROUTER_IMPORT):
@@ -155,6 +154,25 @@ def test_workspace_routers_import_without_each_other(router: str) -> None:
     sibling = "prompt_workspaces" if router == "task_qa" else "task_qa"
     sibling_name = f"ge_api.routers.{sibling}"
     assert not _imports_module(f"ge_api.routers.{router}", sibling_name)
+
+
+def test_workspace_router_import_scan_follows_parent_packages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A package initializer can import a sibling router before this module loads."""
+    import_graph = {
+        "ge_api": {"ge_api.routers"},
+        "ge_api.routers": {"ge_api.routers.jobs"},
+        "ge_api.routers.task_qa": set(),
+        "ge_api.routers.jobs": {"ge_api.routers.prompt_workspaces"},
+    }
+
+    def imports(module: str) -> set[str]:
+        """Return the test graph's imports for one module."""
+        return import_graph.get(module, set())
+
+    monkeypatch.setattr(sys.modules[__name__], "_api_imports", imports)
+    assert _imports_module("ge_api.routers.task_qa", "ge_api.routers.prompt_workspaces")
 
 
 @pytest.mark.parametrize(
