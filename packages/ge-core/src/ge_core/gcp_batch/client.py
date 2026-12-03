@@ -16,6 +16,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
+from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
 from google.api_core import retry as api_retry
@@ -23,6 +24,7 @@ from google.api_core.exceptions import AlreadyExists, NotFound
 from google.cloud import batch_v1, secretmanager
 
 from ge_core.gcp_batch.gpus import attached_shape, gpu_of, machine_of
+from ge_core.gcp_batch.metadata_guard import RUNNER_SLICE
 from ge_core.gcp_batch.transport import compute_rest_transport
 
 #: The runner's working root, identical on the VM host and in its container.
@@ -40,6 +42,13 @@ METADATA_GUARD = (
     "echo 'ge: the metadata guard could not be installed' >&2; exit 1"
 )
 
+#: Reset systemd's start-rate counter before each Docker restart so back-to-back
+#: boot steps never trip Debian's `docker.service` StartLimitBurst=3.
+_DOCKER_RESTART = (
+    "(systemctl reset-failed docker.service docker.socket || true) && "
+    "systemctl restart docker"
+)
+
 #: Debian's current CA bundle before dockerd's first pull (deb12u1 still trusted G3).
 #: Best effort: failing closed would fail every phase in a mirror outage, and a skip
 #: keeps the image's bundle. Unpinned like GPU_HOST_SETUP's apt: the image's own
@@ -48,7 +57,7 @@ HOST_CA_REFRESH = (
     "apt-get -o DPkg::Lock::Timeout=300 update -qq && "
     "DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y "
     "--only-upgrade --no-install-recommends ca-certificates && "
-    "systemctl restart docker "
+    f"{_DOCKER_RESTART} "
     "|| echo 'ge: the host CA refresh was skipped' >&2; exit 0"
 )
 
@@ -90,7 +99,7 @@ GPU_HOST_SETUP = (
     "apt-get -o DPkg::Lock::Timeout=300 update; "
     "DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y "
     f"--no-install-recommends {_TOOLKIT_PACKAGES}; fi; "
-    "nvidia-ctk runtime configure --runtime=docker; systemctl restart docker; "
+    f"nvidia-ctk runtime configure --runtime=docker; {_DOCKER_RESTART}; "
     "docker info --format '{{json .Runtimes}}' | grep -q nvidia; "
     "nvidia-container-cli info"
 )
@@ -193,6 +202,9 @@ class BatchJobRequest:
     container_options: str = "--network host"
     #: Host paths bound into the container; None binds the Docker socket and `/work`.
     container_volumes: Sequence[str] | None = None
+    #: Harbor and Batch plugin runners launch containers over the Docker socket and
+    #: isolate workload traffic in a separate cgroup slice.
+    isolate_workload_metadata: bool = False
 
 
 #: Batch's task exit code when the Spot VM was preempted.
@@ -365,7 +377,11 @@ class GoogleBatchClient:
             if request.container_volumes is None
             else list(request.container_volumes),
             # 454: the host network is outside DOCKER-USER; the runner keeps the token.
-            options=request.container_options,
+            options=(
+                f"{request.container_options} --cgroup-parent={RUNNER_SLICE}"
+                if request.isolate_workload_metadata
+                else request.container_options
+            ),
         )
         refresh = batch_v1.Runnable(
             script=batch_v1.Runnable.Script(text=HOST_CA_REFRESH)
@@ -373,11 +389,22 @@ class GoogleBatchClient:
         guard = batch_v1.Runnable(script=batch_v1.Runnable.Script(text=METADATA_GUARD))
         runnable = batch_v1.Runnable(container=container)
         gpu = gpu_of(request.machine_type)
-        runnables = [refresh, guard, runnable]
+        runnables = [refresh]
         if gpu is not None:
             # Before the guard: registering the NVIDIA runtime restarts dockerd.
             setup = batch_v1.Runnable.Script(text=GPU_HOST_SETUP)
-            runnables.insert(1, batch_v1.Runnable(script=setup))
+            runnables.append(batch_v1.Runnable(script=setup))
+        if request.isolate_workload_metadata:
+            script = (
+                Path(__file__)
+                .with_name("metadata_guard.py")
+                .read_text(encoding="utf-8")
+            )
+            runnables.append(
+                batch_v1.Runnable(script=batch_v1.Runnable.Script(text=script))
+            )
+        # Install the bridge rule after the host guard's required Docker restart.
+        runnables.extend((guard, runnable))
         environment = batch_v1.Environment(
             variables=dict(request.plain_env),
             secret_variables=dict(request.secret_env),

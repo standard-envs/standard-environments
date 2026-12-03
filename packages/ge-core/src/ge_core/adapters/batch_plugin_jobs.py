@@ -130,6 +130,7 @@ class BatchPluginJobs:
                 subnetwork=s.subnetwork,
                 external_ip=s.external_ip,
                 notification_topic=s.events_topic,
+                isolate_workload_metadata=True,
             )
         )
         return view.name

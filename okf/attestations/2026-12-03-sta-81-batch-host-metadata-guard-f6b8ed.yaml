@@ -1,0 +1,14 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "gemini/sta-81-batch-host-metadata-guard"
+  at: "2026-12-03T17:55:24.482458Z"
+  kind: reread
+  status: pass
+  method: "Read the Batch metadata and host authority passages against GcpBatchRunner._job_request, BatchPluginJobs.run, review_runners.py, GoogleBatchClient._build, and metadata_guard.py. Verified mocked CPU/GPU, plugin parity, StartLimitBurst reset-failed, and fail-closed tests, plus live GCP Batch smoke jobs on batch-debian-12-official (CPU and T4 GPU), ge-batch-benchmark-conversion (Sysbox), and ge-batch-kernel-6-12. Other sections were not reread."
+  details: "Harbor and Batch plugin jobs isolate workload TCP to IPv4 and IPv6 metadata addresses via host OUTPUT rules on geworkload.slice after resetting Docker's start-rate limit, restarting Docker, and verifying cgroup v2/systemd; the trusted runner stays in gerunner.slice, and socketless review runners stay excluded."
+- note: "okf/architectures/security-threat-model.md"
+  by: "gemini/sta-81-batch-host-metadata-guard"
+  at: "2026-12-03T17:55:24.482458Z"
+  kind: reread
+  status: pass
+  method: "Read the Batch metadata and host authority passages against GcpBatchRunner._job_request, BatchPluginJobs.run, review_runners.py, GoogleBatchClient._build, and metadata_guard.py. Verified mocked CPU/GPU, plugin parity, StartLimitBurst reset-failed, and fail-closed tests, plus live GCP Batch smoke jobs on batch-debian-12-official (CPU and T4 GPU), ge-batch-benchmark-conversion (Sysbox), and ge-batch-kernel-6-12. Other sections were not reread."
+  details: "Harbor and Batch plugin jobs isolate workload TCP to IPv4 and IPv6 metadata addresses via host OUTPUT rules on geworkload.slice after resetting Docker's start-rate limit, restarting Docker, and verifying cgroup v2/systemd; the trusted runner stays in gerunner.slice, and socketless review runners stay excluded."
