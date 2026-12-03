@@ -12,3 +12,10 @@
   status: pass
   method: "Read the public-site footer sentence of main-vm.md against the three footer tests in landing/tests/landing-build.test.mjs on this branch. With footer-link rules setting only border, padding-inline or a hover background-image, and a Built on Harbor span planted, the identical-footer and button-styling tests failed and named each plant; with a border: 0 reset, a --link-border custom property and border-collapse planted, the button-styling test passed them; all three passed with the plants removed. The rest of the note was not reread."
   details: "The footer sentence now also names the tests that fail when the built footer names Harbor anywhere, or a built style gives a footer link a button's box (any background, padding or border property set to more than a 0, none or transparent reset) or colors."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-347-footer-guard-followup"
+  at: "2026-12-03T19:59:38.073368Z"
+  kind: reread
+  status: pass
+  method: "Read the public-site footer sentence of main-vm.md against drawsBox and the button-styling test in landing/tests/landing-build.test.mjs on this branch. With border: 0px solid transparent, background: transparent and --note: x background: red planted, the old guard failed and the new one passed; with padding: 0 4px, border: 1px solid transparent, a background after a custom property, a var(--button) background and a 2px border-bottom planted, both failed; all 49 tests in the file passed with the plants removed. The rest of the note was not reread."
+  details: "The footer sentence now says a declaration passes the button-styling test when every part of its value is a zero length, none or a clear color, or when it is a border shorthand with zero width or no style."
