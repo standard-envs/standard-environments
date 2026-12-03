@@ -20,17 +20,26 @@ from ge_api.db.tables import (
     ComputeUsageDayAsk,
     ComputeUsageMonthAsk,
     ComputeUsageMonthLines,
+    ComputeUsageMonthView,
     ComputeUsageNumberAsk,
+    ComputeUsageViewAsk,
+    ComputeUsageViewState,
 )
 from ge_api.services.compute_usage import (
     LINES_VERSION,
     NUMBERS_VERSION,
     AttemptNumbers,
     attempt_numbers,
+    attempt_views,
     cloud_run_pools,
     lines_document,
+    month_close,
     month_lines,
+    months,
+    stored_month_lines,
 )
+from ge_api.services.compute_usage_projection import month_document
+from ge_api.services.user_permissions import OWNER_AUDIENCE_KEY
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 from ge_core.metering.usage import BILL_DAY, AmountKind
 
@@ -45,6 +54,8 @@ FIRST_BACKOFF_SECONDS = 1.0
 #: Advisory lock class: one rewrite of the numbers, or of one month, at a time.
 _LOCK_CLASS = 1526
 _NUMBERS_LOCK = "numbers"
+_VIEWS_LOCK = "views"
+VIEWS_VERSION = 1
 
 
 async def _locked(session: AsyncSession, key: str) -> bool:
@@ -62,7 +73,8 @@ async def _clear(
     session: AsyncSession,
     table: type[ComputeUsageNumberAsk]
     | type[ComputeUsageDayAsk]
-    | type[ComputeUsageMonthAsk],
+    | type[ComputeUsageMonthAsk]
+    | type[ComputeUsageViewAsk],
     asks: Sequence[int],
 ) -> None:
     """Delete the asks a pass answered, by id: one committed meanwhile stays."""
@@ -145,6 +157,21 @@ async def store_numbers(session: AsyncSession) -> bool:
         ),
         rows,
     )
+    # Allocation can change older attempts too; ask for each rewritten attempt's month.
+    started = sa.func.to_char(
+        sa.func.timezone(BILL_DAY.key, ComputeUsageAttempt.started_at), "YYYY-MM"
+    )
+    await session.execute(
+        sa.insert(ComputeUsageViewAsk).from_select(
+            ["month"],
+            sa.select(started)
+            .where(
+                ComputeUsageAttempt.attempt_id
+                == sa.any_(sa.literal(ids, sa.ARRAY(sa.Uuid)))
+            )
+            .distinct(),
+        )
+    )
     await _clear(session, ComputeUsageNumberAsk, [ask_id for ask_id, _ in asks])
     await _clear(session, ComputeUsageDayAsk, [ask_id for ask_id, *_ in days])
     return True
@@ -184,7 +211,63 @@ async def store_month(session: AsyncSession, month: str) -> bool:
             },
         )
     )
+    # Keep this month's pending marker while the global watermark rebuild waits.
+    await session.execute(
+        sa.insert(ComputeUsageViewAsk), [{"month": month}, {"month": None}]
+    )
     await _clear(session, ComputeUsageMonthAsk, asks)
+    return True
+
+
+async def store_views(session: AsyncSession) -> bool:
+    """Rebuild the requested month views and clear only the asks this pass saw."""
+    if not await _locked(session, _VIEWS_LOCK):
+        return False
+    asks = (
+        await session.execute(
+            sa.select(ComputeUsageViewAsk.ask_id, ComputeUsageViewAsk.month)
+        )
+    ).all()
+    if not asks:
+        return True
+    listed = {month for month, _, _ in await months(session)}
+    wanted = {month for _, month in asks if month is not None}
+    if any(month is None for _, month in asks):
+        wanted.update(listed)
+        wanted.update(await session.scalars(sa.select(ComputeUsageMonthView.month)))
+    for month in sorted(wanted):
+        lines, pools = await stored_month_lines(session, month)
+        document = month_document(
+            lines,
+            pools,
+            await attempt_views(session, month),
+            await month_close(session, month),
+        )
+        stmt = insert(ComputeUsageMonthView).values(
+            month=month,
+            listed=month in listed,
+            document=document,
+            version=VIEWS_VERSION,
+            owner_key=OWNER_AUDIENCE_KEY,
+        )
+        await session.execute(
+            stmt.on_conflict_do_update(
+                index_elements=[ComputeUsageMonthView.month],
+                set_={
+                    "listed": stmt.excluded.listed,
+                    "document": stmt.excluded.document,
+                    "version": stmt.excluded.version,
+                    "owner_key": stmt.excluded.owner_key,
+                    "computed_at": sa.func.now(),
+                },
+            )
+        )
+    await _clear(session, ComputeUsageViewAsk, [ask_id for ask_id, _ in asks])
+    await session.execute(
+        sa.update(ComputeUsageViewState)
+        .where(ComputeUsageViewState.id == "months")
+        .values(ready=True)
+    )
     return True
 
 
@@ -208,6 +291,13 @@ async def drain_asks(factory: async_sessionmaker[AsyncSession]) -> bool:
                 failed |= not await store_month(session, month)
         except Exception:  # noqa: BLE001 -- one month must not hold up the others
             logger.exception("compute usage month pass failed month=%s", month)
+            failed = True
+    if not failed:
+        try:
+            async with factory() as session, session.begin():
+                failed = not await store_views(session)
+        except Exception:  # noqa: BLE001 -- failed views leave their asks for retry
+            logger.exception("compute usage view pass failed")
             failed = True
     return failed
 
@@ -246,12 +336,24 @@ async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
             ~sa.exists().where(ComputeUsageMonthAsk.month == every.c.month),
         )
     )
+    views = ComputeUsageMonthView
+    stale_views = (
+        sa.select(every.c.month)
+        .outerjoin(views, views.month == every.c.month)
+        .where(
+            sa.or_(views.month.is_(None), views.version != VIEWS_VERSION),
+            ~sa.exists().where(ComputeUsageViewAsk.month == every.c.month),
+        )
+    )
     async with factory() as session, session.begin():
         await session.execute(
             sa.insert(ComputeUsageNumberAsk).from_select(["attempt_id"], stale_numbers)
         )
         await session.execute(
             sa.insert(ComputeUsageMonthAsk).from_select(["month"], stale_months)
+        )
+        await session.execute(
+            sa.insert(ComputeUsageViewAsk).from_select(["month"], stale_views)
         )
 
 

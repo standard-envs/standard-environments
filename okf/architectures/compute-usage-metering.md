@@ -35,11 +35,14 @@ covers:
   - "services/api/migrations/versions/20261114_compute_usage_stored_reads.py"
   - "services/api/migrations/versions/20261201_compute_usage_launch_rates.py"
   - "services/api/migrations/versions/20261201_compute_prices_source.py"
+  - "services/api/migrations/versions/20261202_compute_usage_month_views.py"
   - "services/api/src/ge_api/db/tables/compute_usage.py"
   - "services/api/src/ge_api/routers/compute_usage.py"
   - "services/api/src/ge_api/services/compute_usage.py"
+  - "services/api/src/ge_api/services/compute_usage_projection.py"
   - "services/api/src/ge_api/services/compute_usage_stored.py"
   - "services/api/tests/test_compute_usage_api.py"
+  - "services/api/tests/test_compute_usage_projection.py"
   - "services/api/tests/test_compute_usage_stored.py"
   - "services/worker/src/ge_worker/billing_job.py"
   - "services/worker/src/ge_worker/billing_sync.py"
@@ -330,6 +333,7 @@ while its row is stored, stale or only asked. A month whose only lines dated in 
 service stays unlisted, since its page shows nothing. A month with booked lines and only an
 outstanding ask is listed too, including one whose current row was stored with no newest usage day
 (only allocations or a pool then): its asked month is read from the books until the pass stores it.
+
 The list takes a month's newest usage day from its current row, or from the books when the month
 has only a stale row or an ask. A current row with no newest usage day held no booked line when
 stored, so for it and for every live month the list reads only the pool and allocation rows, by
@@ -340,6 +344,26 @@ committed between its two reads cannot sit beside a running outcome. A month's
 lines rank only the allocation runs booked into that month. So when a later run for the same day
 books into a later month, the earlier month's lines do not change, and its booked month is the
 only month the run asks for. The month close still reads the books live under the import lock.
+
+The same consumer also prepares `compute_usage_month_views`, one owner-keyed document per
+month with its lines, raw totals, user-paid totals, users, accuracy, days and close. Its
+always-on services are stored as an ordered list of pairs, since JSONB reorders object keys.
+A separate
+owner-keyed row holds each markup and its effective date. Numbers are stored before markup is
+applied, so a later read can use the markup in effect on that day. The views are not yet used
+by the Settings page, whose REST reads remain unchanged. A first global ask backfills the views;
+`compute_usage_view_state.ready` becomes true when that pass commits. Number rewrites ask for
+their attempts' months; month-line rewrites ask for their month and for all months because a
+later export day can change older pending counts. The month and view asks carry the owner key,
+so a later replica can identify an unbuilt month without exposing the queue to other users.
+An attempt close and a month close append their own asks in the
+writing transaction. Each ask sends the existing `queue:compute-usage` wake. The consumer
+holds a view-rewrite lock, stores the new documents and removes only the asks it read in the
+same transaction; an ask committed during the pass stays for the next pass. Writers append asks
+instead of updating a shared month row. The last stored document remains available while work
+waits: its lag is the consumer's normal processing time, plus any outage and startup recovery.
+There is no fixed upper bound when the worker is unavailable or repeatedly fails.
+A later Zero reader must keep already stored months visible through that lag.
 
 `uv run python -m ge_worker.usage_backfill` rebuilds history from 2026-08-01 with the
 live keys, so it is safe to rerun; its records say what history could not.

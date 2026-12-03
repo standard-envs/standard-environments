@@ -1,0 +1,39 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-221"
+  at: "2026-12-03T00:00:11.604789Z"
+  kind: reread
+  status: pass
+  method: "Read the changed compute-usage worker and queue paragraphs against the projection consumer, migration and focused tests; other sections were not reread."
+  details: "Record the owner-only month projections, backfill, wake and stale-data behavior."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-221"
+  at: "2026-12-03T00:00:11.604789Z"
+  kind: reread
+  status: pass
+  method: "Read the changed compute-usage worker and queue paragraphs against the projection consumer, migration and focused tests; other sections were not reread."
+  details: "Record the owner-only month projections, backfill, wake and stale-data behavior."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-221"
+  at: "2026-12-03T00:00:11.604789Z"
+  kind: reread
+  status: pass
+  method: "Read the changed compute-usage worker and queue paragraphs against the projection consumer, migration and focused tests; other sections were not reread."
+  details: "Record the owner-only month projections, backfill, wake and stale-data behavior."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-221"
+  at: "2026-12-03T00:05:13.579688Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for compute_usage_month_views, compute_usage_view_asks, compute_usage_view_state, compute_usage_markup_views and their model names; no matches. They were named through live-events or the shared tables registry; their other text was not reread."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-221"
+  at: "2026-12-03T00:05:13.579688Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for compute_usage_month_views, compute_usage_view_asks, compute_usage_view_state, compute_usage_markup_views and their model names; no matches. They were named through live-events or the shared tables registry; their other text was not reread."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-221"
+  at: "2026-12-03T00:05:13.579688Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for compute_usage_month_views, compute_usage_view_asks, compute_usage_view_state, compute_usage_markup_views and their model names; no matches. They were named through live-events or the shared tables registry; their other text was not reread."
