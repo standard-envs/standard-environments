@@ -1774,11 +1774,11 @@ describe("fetchTaskRuns", () => {
     expect(read.mock.calls.filter(([input]) => String(input) === apiUrl(`/tasks/${FORK_FAMILY.id}`))).toHaveLength(1);
   });
 
-  it("keeps a caller-owned API trial without bundling other runs from that unreadable version", async () => {
+  it.each([403, 404])("keeps a caller-owned API trial when its task detail returns %i", async (status) => {
     const ownedTrial = { ...returnedForkTrial, task_name: "mercor/apex-0001", submitted_by: "caller" };
     const read = vi.fn<typeof globalThis.fetch>((input) => Promise.resolve(
       String(input) === apiUrl(`/tasks/${FORK_FAMILY.id}`)
-        ? json({ detail: "Task not found" }, 404)
+        ? json({ detail: "Task unavailable to this viewer" }, status)
         : trialsPage([ownedTrial]),
     ));
     stubTrialRead(read, [taskWire({ version: 2 })]);
@@ -1786,6 +1786,29 @@ describe("fetchTaskRuns", () => {
     const runs = await fetchTaskRuns(TASK_RUN_FAMILY);
 
     expect(runs.items.map((run) => run.trialId)).toEqual([ownedTrial.trial_id, CORPUS_TRIAL_ID]);
+    expect(read.mock.calls.filter(([input]) => String(input) === apiUrl(`/tasks/${FORK_FAMILY.id}`))).toHaveLength(1);
+  });
+
+  it.each([
+    {
+      failure: "503",
+      lookup: () => Promise.resolve(json({ detail: "Task read unavailable" }, 503)),
+      expected: { status: 503, message: "Task read unavailable" },
+    },
+    {
+      failure: "network error",
+      lookup: () => Promise.reject(new TypeError("Failed to fetch")),
+      expected: { name: "TypeError", message: "Failed to fetch" },
+    },
+  ])("rejects a partial history after a task detail $failure", async ({ lookup, expected }) => {
+    const read = vi.fn<typeof globalThis.fetch>((input) =>
+      String(input) === apiUrl(`/tasks/${FORK_FAMILY.id}`)
+        ? lookup()
+        : Promise.resolve(trialsPage([returnedForkTrial])),
+    );
+    stubTrialRead(read, [taskWire({ version: 2 })]);
+
+    await expect(fetchTaskRuns(TASK_RUN_FAMILY)).rejects.toMatchObject(expected);
     expect(read.mock.calls.filter(([input]) => String(input) === apiUrl(`/tasks/${FORK_FAMILY.id}`))).toHaveLength(1);
   });
 
