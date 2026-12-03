@@ -466,6 +466,20 @@ describe("revoked history and live endpoint state", () => {
     expect(replacementHistory).not.toHaveBeenCalled();
   });
 
+  it("keeps the live server visible when the revoke fails", /** A rejected DELETE must not look like a completed revoke. */ async () => {
+    const revoke = vi.fn(/** Reject the revoke before any local hide. */ async () => {
+      throw new Error("revoke failed");
+    });
+    renderModule([endpoint()], { "endpoints.revoke": revoke });
+    await act(/** Click revoke and let the rejection settle. */ async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+    });
+    expect(revoke).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("workstation")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Revoke" })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("revoke failed");
+  });
+
   it("shows history and refresh failures independently and retries history on an explicit click", /** Keep both errors visible until the owner explicitly retries history. */ async () => {
     const revoked = endpoint({ id: "old", label: "revoked box", status: "revoked", revokedAt: "2026-09-03T00:00:00Z" });
     const listRevoked = vi.fn<() => Promise<readonly ModelEndpoint[]>>()
