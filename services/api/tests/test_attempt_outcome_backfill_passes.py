@@ -862,9 +862,9 @@ async def test_the_walk_reports_both_passes_and_spares_a_rescored_trials_retries
     monkeypatch: pytest.MonkeyPatch, dry_run: bool
 ) -> None:
     """The repair pass's jobs come first; a rescored trial's retries are not walked."""
-    # Review finding shown invalid: one `trials` list answers both passes' queries as
-    # the double cannot see where clauses, which stay unpinned (CLAUDE.md Tests 5,
-    # STA-264 brief); each pass's own guards keep the other's trial out.
+    # One `trials` list answers both passes' queries as the double cannot see where
+    # clauses, which stay unpinned (CLAUDE.md Tests 5, STA-264 brief); each pass's own
+    # guards keep the other's trial out.
     # A dry run rolls back what the rescore pass cleared, so the stored failure stays.
     _patching(monkeypatch, persist=not dry_run)
     _demoting(monkeypatch)
