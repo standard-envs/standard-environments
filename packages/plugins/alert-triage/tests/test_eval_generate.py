@@ -409,7 +409,7 @@ def test_harbor_waits_once_for_the_opened_file() -> None:
 
     body = _watch_body(script)
     assert body == _watch_body(block)
-    assert 'if [ ! -f "$1/$2" ]' in body
+    assert body.index('*"Watches established."*') < body.index('if [ ! -f "$1/$2" ]')
     ready, opened_timeout = bundle["sidecar_ready_sec"], bundle["opened_timeout_sec"]
     assert f"timeout {ready} " in block and f"timeout {opened_timeout} " in block
     assert f"timeout_sec = {float(ready) + float(opened_timeout)}" in block

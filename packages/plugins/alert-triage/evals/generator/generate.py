@@ -386,6 +386,8 @@ timeout {opened_timeout} sh -c '
 [environment.healthcheck]
 command = '''
 {command}'''
+# Review (open-code-review, 2026-12-03), not changed: this is the sum of the two nested deadlines.
+# A pad would be an unmeasured cap. The nested timeouts are the deadlines; Harbor's kill is their worst case.
 timeout_sec = {float(ready) + float(opened_timeout)}
 retries = {b["healthcheck"]["retries"]}
 """
