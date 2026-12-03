@@ -412,7 +412,10 @@ async def test_an_edited_skill_file_is_read_from_its_edit_before_its_kept_blob(
         "owner/repo",
         {"a/review": skill},
         edits,
-        {kept.sha: SimpleNamespace(digest="sha256:" + "2" * 64, size_bytes=7)},
+        {
+            kept.sha: SimpleNamespace(digest="sha256:" + "2" * 64, size_bytes=7),
+            edited.sha: SimpleNamespace(digest="sha256:" + "2" * 64, size_bytes=7),
+        },
     )
     by_path = {member.path: member for member in members}
 

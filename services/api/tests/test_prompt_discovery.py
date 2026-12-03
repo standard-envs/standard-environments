@@ -307,6 +307,7 @@ def test_a_read_from_a_changed_source_or_import_is_refused() -> None:
             revalidate_repo_read(base, RepoRead(changed, "t", "o/r", "main", ()))
 
     moved = _source()
+    moved.source_id = source.source_id
     moved.full_name = "owner/renamed"
     with pytest.raises(WorkspaceRefused, match="changed"):
         revalidate_repo_read(
