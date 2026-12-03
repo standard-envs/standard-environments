@@ -350,6 +350,22 @@ class AttemptView:
         return self.close.outcome.value if self.close is not None else "running"
 
 
+#: Jobs no user submitted are grouped under this id.
+PLATFORM_USER = "platform"
+
+
+def user_of(view: AttemptView) -> str:
+    """The user-month a view belongs to; platform names a job no user submitted."""
+    return view.attempt.user_id or PLATFORM_USER
+
+
+def user_paid(view: AttemptView) -> bool:
+    """Margin is earned on a user's attempt that is still open or closed as theirs."""
+    return bool(
+        view.attempt.user_id and (view.close is None or view.close.payer is Payer.USER)
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class Markup:
     """The markup row prices are shown at."""

@@ -16,8 +16,9 @@ from ge_api.services.compute_usage import (
     accuracy,
     cloud_run_days,
     totals_by,
+    user_of,
+    user_paid,
 )
-from ge_core.metering.payer import Payer
 
 
 def month_index(rows: Sequence[tuple[str, bool, date | None]]) -> list[dict[str, Any]]:
@@ -42,11 +43,9 @@ def month_document(
     totals, paid = Totals(), Totals()
     for view in views:
         totals.add(view)
-        if view.attempt.user_id and (
-            view.close is None or view.close.payer is Payer.USER
-        ):
+        if user_paid(view):
             paid.add(view)
-    grouped = totals_by(views, lambda view: view.attempt.user_id or "platform")
+    grouped = totals_by(views, user_of)
     users = [
         {"user_id": user_id, **asdict(total)} for user_id, total in grouped.items()
     ]

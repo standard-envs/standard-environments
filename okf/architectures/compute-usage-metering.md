@@ -354,10 +354,12 @@ applied, so a later read can use the markup in effect on that day. The views are
 by the Settings page, whose REST reads remain unchanged. A first global ask backfills the views;
 `compute_usage_view_state` holds the ordered month index and becomes ready when that pass
 commits. Any pass, targeted or global, publishes the index and readiness only when every
-listed month has a stored document and none has pending lines; otherwise it keeps the last
-stored ones, and the view asks that a month's lines commit append trigger the pass that
-publishes them. The pass reads the pending month asks after the index, so a ledger write
-that commits between the two reads is held, never listed. The consumer alone writes
+listed month has a stored document and none has pending lines. That document can be the
+previous one for one pass: a month-line commit can append its view asks after this pass
+has read, the next wake rewrites them, and a lost views lock retries on failure backoff.
+Otherwise the pass keeps the last stored index. The view asks that a month's lines commit
+append trigger the pass that publishes them. The pass reads the pending month asks after
+the index, so a ledger write that commits between the two reads is held, never listed. The consumer alone writes
 the index, so opening it need not sync every month's full document. Number rewrites ask for
 their attempts' months; month-line rewrites ask for their month and for all months because a
 later export day can change older pending counts. The month and view asks carry the owner key,

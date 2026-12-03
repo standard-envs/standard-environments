@@ -29,6 +29,7 @@ from ge_api.schemas import (
 )
 from ge_api.services.compute_usage import (
     MICROS_PER_CENT,
+    PLATFORM_USER,
     AttemptView,
     InvoiceTotals,
     Markup,
@@ -47,15 +48,14 @@ from ge_api.services.compute_usage import (
     months,
     stored_month_lines,
     totals_by,
+    user_of,
+    user_paid,
 )
 from ge_core.adapters.billing_export import BillingExport, BillingExportError
-from ge_core.metering.payer import Payer
 
 router = APIRouter(prefix="/admin/compute-usage", tags=["admin"])
 
 Month = Annotated[str, Path(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]
-#: Platform jobs (no submitting user) are listed under this id.
-PLATFORM_USER = "platform"
 #: Attempts per drill-down page.
 PAGE_SIZE = 50
 
@@ -122,11 +122,6 @@ def _number(number: Number, markup: Markup | None) -> ComputeNumberRead:
     )
 
 
-def _user_of(view: AttemptView) -> str:
-    """The user-month a view belongs to."""
-    return view.attempt.user_id or PLATFORM_USER
-
-
 async def _markup(session: DbSession) -> Markup | None:
     """The markup in effect today."""
     return await current_markup(session, datetime.now(UTC).date())
@@ -161,14 +156,11 @@ async def read_month(
     del principal
     lines, _pools = await stored_month_lines(session, month)
     markup = await _markup(session)
-    totals, user_paid = Totals(), Totals()
+    totals, paid = Totals(), Totals()
     for view in await attempt_views(session, month):
         totals.add(view)
-        # Margin is earned only on what a user pays; an open attempt is theirs so far.
-        if view.attempt.user_id and (
-            view.close is None or view.close.payer is Payer.USER
-        ):
-            user_paid.add(view)
+        if user_paid(view):
+            paid.add(view)
 
     def gap(cents: int) -> int | None:
         """Margin at the markup on *cents* of user cost, less always-on cost."""
@@ -182,9 +174,9 @@ async def read_month(
         lines=ComputeMonthLinesRead.model_validate(lines),
         totals=_totals(totals, markup),
         gap=ComputeGapRead(
-            estimate_micros=gap(user_paid.estimate_cents),
-            billed_micros=gap(user_paid.billed_cents),
-            allocated_micros=gap(user_paid.allocated_cents),
+            estimate_micros=gap(paid.estimate_cents),
+            billed_micros=gap(paid.billed_cents),
+            allocated_micros=gap(paid.allocated_cents),
         ),
         markup=_markup_read(markup),
         close=ComputeMonthCloseRead.model_validate(close) if close else None,
@@ -198,7 +190,7 @@ async def read_users(
     """Every user with attempts started in the month, largest estimate first."""
     del principal
     markup = await _markup(session)
-    grouped = totals_by(await attempt_views(session, month), _user_of)
+    grouped = totals_by(await attempt_views(session, month), user_of)
     rows = [
         ComputeUserMonthRead(user_id=user_id, **_totals(totals, markup).model_dump())
         for user_id, totals in grouped.items()
