@@ -2307,6 +2307,7 @@ async function endpointResponse(response: Response): Promise<unknown> {
   return payload;
 }
 
+/** Read the owner's live endpoints, with revoked history included only on explicit opt-in. */
 export async function fetchEndpoints(
   signal?: AbortSignal,
   includeRevoked = false,
