@@ -247,6 +247,56 @@ def test_three_digest_mismatches_stop_the_import():
         _abort_on_systematic_mismatch(report)
 
 
+async def test_systematic_mismatch_rolls_back_current_batch_before_commit(monkeypatch):
+    """A previously committed batch stays committed but the failing batch rolls back."""
+    from pathlib import Path
+    from typing import Any
+    from unittest.mock import AsyncMock, Mock
+
+    from ge_api.services import ingest
+
+    manifest_digest = "sha256:" + "a" * 64
+    other_digest = "sha256:" + "b" * 64
+    entries = [
+        ingest.ManifestEntry(f"example/task-{i}", manifest_digest) for i in range(6)
+    ]
+    outcomes = [
+        TaskOutcome(
+            name=entry.qualified_name,
+            manifest_digest=manifest_digest,
+            computed_digest=manifest_digest if i < 3 else other_digest,
+            status="verified" if i < 3 else "digest_mismatch",
+        )
+        for i, entry in enumerate(entries)
+    ]
+    monkeypatch.setattr(
+        ingest,
+        "read_dataset_manifest",
+        Mock(return_value=({"name": "example/data", "version": "1.0.0"}, entries)),
+    )
+    monkeypatch.setattr(ingest, "detect_harbor_version", Mock(return_value=None))
+    monkeypatch.setattr(ingest, "lock_task_identities", AsyncMock())
+    monkeypatch.setattr(ingest, "lock_orgs", AsyncMock())
+    ingest_one = AsyncMock(side_effect=outcomes)
+    monkeypatch.setattr(ingest, "_ingest_one_task", ingest_one)
+    session = AsyncMock()
+    storage: Any = object()
+    principal: Any = object()
+    with pytest.raises(ingest.DigestMismatchError, match="3 of 6 digests disagree"):
+        await ingest.ingest_dataset(
+            session,
+            storage,
+            principal,
+            Path("/dataset"),
+            commit_every=3,
+            record_images=False,
+            verify_all=True,
+        )
+    assert ingest_one.await_count == 6
+    session.commit.assert_awaited_once_with()
+    session.rollback.assert_awaited_once_with()
+
+
 def test_one_mismatch_in_ten_checked_digests_stops_the_import():
     """A systematic mismatch rate stops the import even below the count trigger."""
     from ge_api.services.ingest import (
