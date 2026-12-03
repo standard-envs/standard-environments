@@ -32,6 +32,9 @@ class RoundSession(Session):
     """The queued fake session, checking that each queued row carries the columns its
     statement selects, so a fixture cannot drift from the query it answers."""
 
+    # Review finding shown invalid: the round reads' filters, order and page bounds are
+    # SQL that only a database could run (Tests 5) and a text assert would pin
+    # (STA-264); the PR body lists them as executed, not pinned.
     async def execute(self, statement: Any, *args: object) -> Result:
         """The next queued answer, once each row matches the statement's columns."""
         answer = await super().execute(statement, *args)
