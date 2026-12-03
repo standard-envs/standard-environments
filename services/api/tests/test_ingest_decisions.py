@@ -353,6 +353,38 @@ def test_two_mismatches_in_a_small_sample_do_not_trigger_systematic_abort():
     assert len(report.mismatches) == 2
 
 
+def test_one_mismatch_in_eleven_checked_digests_does_not_abort():
+    """A sample above the minimum remains below the mismatch rate trigger."""
+    from ge_api.services.ingest import (
+        DatasetIngestReport,
+        _abort_on_systematic_mismatch,
+    )
+
+    a, b = "sha256:" + "a" * 64, "sha256:" + "b" * 64
+    report = DatasetIngestReport(
+        dataset_name="example/data",
+        outcomes=[
+            TaskOutcome(
+                name="example/bad",
+                status="digest_mismatch",
+                manifest_digest=a,
+                computed_digest=b,
+            ),
+            *[
+                TaskOutcome(
+                    name=f"example/good-{i}",
+                    status="verified",
+                    manifest_digest=a,
+                    computed_digest=a,
+                )
+                for i in range(10)
+            ],
+        ],
+    )
+    _abort_on_systematic_mismatch(report)
+    assert len(report.mismatches) == 1
+
+
 def test_repaired_task_ids_exclude_tasks_without_repairs():
     """Only indexed tasks whose images were checked request return revalidation."""
     from uuid import uuid4
