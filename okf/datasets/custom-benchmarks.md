@@ -1681,18 +1681,19 @@ it reads the authorized REST page once; reconnect returns it to the live part. A
 the complete authorized REST page to derive its targets when that stored page has split
 evidence; older pages retain their inline evidence.
 The page has the order of every sortable column and shows "Calculated <local time>"
-from its `computed_at` (hidden for a live computation). The groups summary is read over REST
+from its `computed_at` (hidden for a page scored at read time). The groups summary is read over REST
 beside it; the REST page waits on the
 summary only when no group is named. A named revision, a sort of two or more keys, a
 removed row, a viewer who does not see everything the page covers, or a page while no
-replica will answer read over REST; that read answers from the stored page and computes live
-only for a narrower viewer, a retained older revision, or a stored page with damaged evidence
-parts or an older page schema (STA-125, 2026-11-30), behind
-admission; a disconnect keeps
+replica will answer read over REST; that read answers from the stored page, else scores the
+owner's folded totals behind admission: a retained older revision, or a stored page with
+damaged evidence parts or an older page schema (STA-125, 2026-11-30; live until STA-156,
+2026-12-03). A reader other than the owner, whose scope may be narrower, computes live until
+STA-156b, and so does an owner with no totals rows yet; a disconnect keeps
 the page on screen until Zero reconnects (2026-11-06). A saved group with no stored page yet,
 or one whose definition just changed, answers Building and computes nothing until its build
 lands (2026-11-07, `okf/architectures/analyze-board.md`). Since STA-125 a page a build replaced between the read's two looks answers Building, and a
-named partition the group's last build dropped answers its 404 from the store without computing, even while another run's held score mark is on the group (STA-148, 2026-12-01); a group with no stored page and no build coming, unavailable or never built, still reads live. A two-key or unstored-column sort re-reads
+named partition the group's last build dropped answers its 404 from the store without computing, even while another run's held score mark is on the group (STA-148, 2026-12-01); a group with no stored page and no build coming, unavailable or never built, scores the folded totals (STA-156). A two-key or unstored-column sort re-reads
 it each time the stored row changes; revocation and identity changes drop the
 replica result and require a fresh authorized REST read. Background detail reads still
 authorize editing. Off-page Metrics, CSV exports, analysis history, public catalogs and

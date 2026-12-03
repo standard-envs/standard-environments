@@ -1,0 +1,20 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-156-no-leaderboard-get-scores-trials"
+  at: "2026-12-03T07:09:10.584865Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md changed. Searched campaigns.md for analyze-board, live read, round gap, folded and totals: its one leaderboard-read reference (Converting a round) relies on round_completion's stored-page-while-settled rule, which STA-156a leaves live (round-gap GETs and the POST plan). The rest of the note was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-156-no-leaderboard-get-scores-trials"
+  at: "2026-12-03T07:09:12.172010Z"
+  kind: reread
+  status: pass
+  method: "Read the setup-read, dataset-group, live-read, Building and leaderboard-totals paragraphs of analyze-board.md and the REST-read paragraph of custom-benchmarks.md against stored_leaderboard.py (benchmark_read_evidence, dataset_read_evidence, _read_folded, stored_leaderboard_page, stored_dataset_page, answer_from_store), custom_benchmark_leaderboard.read_leaderboard, routers/custom_benchmarks.comparison_group_operation, leaderboard_model_groups.model_group_page and dataset_groups (dataset_group_page, preview_dataset_group, _pool_creator); test_reads_fold_totals.py and test_leaderboard_store_only.py cover them. Other sections were not re-read."
+  details: "STA-156a: GET reads and previews the store does not answer score the owner's folded totals; reads_live stays only for a rowless owner (totals) and, until STA-156b, a non-owner benchmark reader (viewer) and the round-gap GETs."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-156-no-leaderboard-get-scores-trials"
+  at: "2026-12-03T07:09:12.172010Z"
+  kind: reread
+  status: pass
+  method: "Read the setup-read, dataset-group, live-read, Building and leaderboard-totals paragraphs of analyze-board.md and the REST-read paragraph of custom-benchmarks.md against stored_leaderboard.py (benchmark_read_evidence, dataset_read_evidence, _read_folded, stored_leaderboard_page, stored_dataset_page, answer_from_store), custom_benchmark_leaderboard.read_leaderboard, routers/custom_benchmarks.comparison_group_operation, leaderboard_model_groups.model_group_page and dataset_groups (dataset_group_page, preview_dataset_group, _pool_creator); test_reads_fold_totals.py and test_leaderboard_store_only.py cover them. Other sections were not re-read."
+  details: "STA-156a: GET reads and previews the store does not answer score the owner's folded totals; reads_live stays only for a rowless owner (totals) and, until STA-156b, a non-owner benchmark reader (viewer) and the round-gap GETs."

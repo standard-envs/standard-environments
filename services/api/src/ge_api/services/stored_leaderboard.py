@@ -279,6 +279,38 @@ def reads_live(owner: Owner, reason: str) -> None:
     logger.info("leaderboard_live_read kind=%s owner=%s reason=%s", *owner, reason)
 
 
+async def benchmark_read_evidence(
+    session: AsyncSession, benchmark: CustomBenchmark, principal: Principal
+) -> sa.CTE | None:
+    """The benchmark's folded totals for *principal*'s read; None, logged, for a reader
+    other than its owner, whose scope may be narrower (STA-156b), or a rowless owner."""
+    if principal.user_id != benchmark.owner_id:
+        reads_live(("benchmark", benchmark.benchmark_id), "viewer")
+        return None
+    return await _read_folded(session, ("benchmark", benchmark.benchmark_id, ""))
+
+
+async def dataset_read_evidence(
+    session: AsyncSession, dataset_id: UUID, creator: str
+) -> sa.CTE | None:
+    """A dataset's folded totals, the community's or *creator*'s own pool, the same
+    for every reader; None, logged, while that pool has no rows."""
+    return await _read_folded(session, ("dataset", dataset_id, creator))
+
+
+async def _read_folded(
+    session: AsyncSession, owner: tuple[str, UUID, str]
+) -> sa.CTE | None:
+    """*owner*'s folded totals; None, logged, while it has none: before the score
+    worker's start pass stores it, or with no attempts, whose live read is empty."""
+    from ge_api.services.leaderboard_totals import folded_evidence
+
+    folded = await folded_evidence(session, owner)
+    if folded is None:
+        reads_live((owner[0], owner[1]), "totals")
+    return folded
+
+
 def building_page[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPage)](
     model: type[PageT], owner: Owner, reason: str, **identity: Any
 ) -> PageT:
@@ -322,9 +354,8 @@ async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPa
     table: Any,
 ) -> PageT | None:
     """A stored row's page cut for this read, asking nothing; Building while a build
-    replaces it; None, logged, for a viewer, damaged evidence or an old schema."""
+    replaces it; None for a viewer, damaged evidence or an old schema."""
     if not readable:
-        reads_live(owner, "viewer")
         return None
     # Every Building caller names the owner as `benchmark_id`; a row stored before pages
     # has no page to take it from.
@@ -383,16 +414,14 @@ async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPa
     if not isinstance(page_data, dict) or not await restore_evidence(
         session, stored.board_id, page_data, stored.page_id, parts=current[2] or {}
     ):
-        # No build is coming for damaged parts: read live until STA-136 folds totals.
-        reads_live(owner, "evidence")
+        # No build is coming for damaged parts: the caller scores the folded totals.
         return None
     try:
         page = model.model_validate(page_data)
     except ValidationError:
         # Review finding (PR 1382, request a rebuild on an invalid page) does not hold:
         # the page models ignore unknown fields, so only a breaking page-schema change
-        # fails here, and the page reads live until its next build.
-        reads_live(owner, "schema")
+        # fails here, and the caller scores the folded totals until its next build.
         return None
     updating, stale = flags
     rows: list[Any] = page.items
@@ -420,23 +449,20 @@ async def stored_leaderboard_page(
     offset: int,
     limit: int,
 ) -> BenchmarkLeaderboardPage | None:
-    """The stored page cut for this read; Building while its build runs; None, logged,
-    for an older revision, no group, an unsaved group or a narrower viewer."""
+    """The stored page cut for this read; Building while its build runs; None for an
+    older revision, no group, an unsaved group or a narrower viewer."""
     owner: Owner = ("benchmark", benchmark.benchmark_id)
     if group_id is None:
-        reads_live(owner, "no_group")
         return None
     listed = await benchmark_owner(benchmark).definitions(session)
     if group_id not in {g.group_id for g in saved_groups(listed)}:
-        reads_live(owner, "preview")
         return None
     selection = _selected(benchmark, group_id, partition_id)
     if revision is not None:
         selection = (*selection, AnalyzeGroupStats.revision == revision)
     found = await _flagged_row(session, AnalyzeGroupStats, selection)
     if found is None and revision is not None:
-        # A retained older revision is stored nowhere; STA-136 folds it from totals.
-        reads_live(owner, "revision")
+        # A retained older revision is stored nowhere; the caller folds it from totals.
         return None
 
     def building(reason: str) -> BenchmarkLeaderboardPage:
@@ -517,24 +543,20 @@ async def stored_leaderboard_page(
             found = await _flagged_row(session, AnalyzeGroupStats, selection)
             if found is None:
                 # A build dropped it since the statement, and its wake has fired.
-                reads_live(owner, "dropped")
                 return None
         else:
             # The owner's build cannot store what only the viewer's own runs add.
             if not await viewer_sees_no_extra_run(session, principal, benchmark):
-                reads_live(owner, "viewer")
                 return None
-            # A heal placeholder (20261126) looks like a blanked row, so the live read
-            # answers both, as on main: the group's page or its unavailable 404.
+            # A heal placeholder (20261126) looks like a blanked row, so the caller's
+            # read answers both, as on main: the group's page or its unavailable 404.
             current = next((row for row in group if row.is_default), None)
             if current is None or (coverage := coverage_of(current)) is None:
-                reads_live(owner, "unstored")
                 return None
             # A viewer narrower than the page names partitions by their own aliases.
             if not await viewer_may_read_stored_page(
                 session, principal, benchmark, coverage
             ):
-                reads_live(owner, "viewer")
                 return None
             raise BenchmarkRevisionNotFound(UNKNOWN_PARTITION)
     # Review finding (PR 3077, a page without `task_ids` 404s) does not hold: every
@@ -569,7 +591,7 @@ async def stored_dataset_page(
     limit: int,
 ) -> BenchmarkLeaderboardPage | None:
     """A dataset group's stored page cut for this read; Building while its build runs;
-    None, logged, when the live computation answers. A group has one partition."""
+    None when the caller's fold answers. A group has one partition."""
     owner: Owner = ("dataset", dataset_id)
     group = (
         AnalyzeDatasetStats.dataset_id == dataset_id,
@@ -600,7 +622,6 @@ async def stored_dataset_page(
                 limit=limit,
                 offset=offset,
             )
-        reads_live(owner, "unstored")
         return None
     row, flags = found
     return await answer_from_store(

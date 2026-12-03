@@ -77,9 +77,10 @@ from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.score_state import scores_state
 from ge_api.services.stored_leaderboard import (
     answer_from_store,
+    benchmark_read_evidence,
     building_page,
     coverage_of,
-    reads_live,
+    dataset_read_evidence,
     stored_columns,
     viewer_may_read_stored_page,
     viewer_reads_dataset_page,
@@ -714,6 +715,20 @@ def _model_rows(
     return aggregated
 
 
+async def _read_evidence(
+    session: AsyncSession, owner: ModelGroupOwner
+) -> sa.CTE | None:
+    """*owner*'s folded totals for a read; None, logged, where the live read answers."""
+    if owner.benchmark is not None:
+        assert owner.principal is not None
+        return await benchmark_read_evidence(session, owner.benchmark, owner.principal)
+    creator = ""
+    if owner.kind == "custom":
+        assert owner.principal is not None
+        creator = owner.principal.user_id
+    return await dataset_read_evidence(session, owner.owner_id, creator)
+
+
 async def model_group_page(
     session: AsyncSession,
     context: ModelGroupContext,
@@ -764,20 +779,12 @@ async def model_group_page(
                     limit=limit,
                     offset=offset,
                 )
-            if not built:
-                # No build is coming, so the live read answers, as a saved group's does.
-                reads_live((kind, context.owner.owner_id), "unstored")
-        elif context.row is None:
-            # No saved setup: its default groups are stored nowhere (STA-136).
-            kind = "benchmark" if context.owner.benchmark is not None else "dataset"
-            reads_live((kind, context.owner.owner_id), "default")
-    elif body is not None:
-        kind = "benchmark" if context.owner.benchmark is not None else "dataset"
-        reads_live((kind, context.owner.owner_id), "preview")
     scored = {}
     merged: dict[str, list[Any]] = defaultdict(list)
     if groups and task_keys:
-        evidence = context.evidence
+        # A read or preview the store does not answer scores the owner's folded totals.
+        folded = await _read_evidence(session, context.owner) if use_prepared else None
+        evidence = context.evidence if folded is None else folded
         family_rows = sa.select(selected_family_rows(families)).cte(
             "model_group_families"
         )
