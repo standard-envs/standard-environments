@@ -1,14 +1,17 @@
 """A finished trial's files as rows: what is kept, what stays a file, who reads it."""
 
 import hashlib
+import itertools
 import json
+import logging
 from collections import Counter
 from collections.abc import Iterator, Sequence
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePath
 from types import MappingProxyType, SimpleNamespace
 from typing import Any, cast
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock, call
 from uuid import UUID, uuid4
 
 import pytest
@@ -24,6 +27,7 @@ from ge_api.db.tables import (
     TrialStep,
 )
 from ge_api.services import trial_records
+from ge_api.services.trace_metrics import source_revision
 from ge_api.services.trial_artifacts import (
     ArtifactDownload,
     ResolvedTrialArtifacts,
@@ -36,8 +40,11 @@ from ge_api.services.trial_records import (
     SEARCH_LEAD_CHARS,
     TEXT_CHUNK_CHARS,
     TEXT_WINDOW_CHARS,
+    _copy_file,
+    _drop,
     _first_match,
     _Row,
+    _seal,
     _step_columns,
     file_rows,
     next_batch,
@@ -50,10 +57,12 @@ from ge_api.services.trial_records import (
     recorded_steps,
     recorded_window,
     refresh_stale_records,
+    save_trial_records,
     saved_group_tasks,
     storable,
     trials_missing_records,
     walks,
+    write_batch,
 )
 from ge_core import file_scrub
 from ge_core.native_projection_registry import HARNESS_LIVE_PROFILES
@@ -1035,3 +1044,570 @@ async def test_the_startup_pass_finishes_started_records_with_the_secret_store(
     assert saver.keywords == {"secrets": secrets}
     [(_, find_kwargs)] = stale.await_args_list
     assert find_kwargs["stored_only"] is True
+
+
+# The write-path tests stay in this module: they share the helpers above, and one test
+# module covers one service module. CLAUDE.md sets no size limit on a test file.
+_TWO_STEPS = _trajectory(
+    ("agent", {"name": "codex"}),
+    (
+        "steps",
+        [
+            {"step_id": 1, "source": "user", "message": "fix it"},
+            {"step_id": 2, "source": "agent", "message": "done"},
+        ],
+    ),
+)
+#: Parses as JSON (json reads nesting to about 10,000 levels) but overflows `storable`.
+_TOO_DEEP = (
+    '{"steps": [{"step_id": 1, "source": "agent", "x": '
+    + '{"a":' * 1_500
+    + "0"
+    + "}" * 1_500
+    + "}]}"
+)
+
+
+def _writes(**reads: Any) -> Any:
+    """A session of mocks for the write path; *reads* replace a mock's answer."""
+    # SQL text is never asserted here, so a swapped where, order_by or with_for_update
+    # on these mocks is a review catch, not a test one. A test would need a database
+    # (CLAUDE.md Tests 5) or an assert on SQL text (STA-264 brief); both are barred.
+    session = SimpleNamespace(
+        scalar=AsyncMock(return_value=uuid4()),
+        execute=AsyncMock(),
+        commit=AsyncMock(),
+        rollback=AsyncMock(),
+        close=AsyncMock(),
+        add=MagicMock(),
+    )
+
+    async def locked(*_: Any) -> Any:
+        """The copies a seal finds held: the one this session added."""
+        return SimpleNamespace(all=lambda: [session.add.call_args.args[0].record_id])
+
+    session.scalars = AsyncMock(side_effect=locked)
+    vars(session).update(reads)
+    return session
+
+
+def _saves(current: UUID | None = None) -> Any:
+    """A session for a save: its first read finds *current*, later reads a held copy."""
+    answers = itertools.chain([current], itertools.repeat(uuid4()))
+    return _writes(scalar=AsyncMock(side_effect=answers))
+
+
+def _finished(monkeypatch, *found: Any) -> AsyncMock:
+    """Make each call of `finished_trial` answer the next of *found*."""
+    finished = AsyncMock(side_effect=list(found))
+    monkeypatch.setattr(trial_records, "finished_trial", finished)
+    return finished
+
+
+def _rows_of(monkeypatch, path: str, kind: str, text: str) -> list[_Row]:
+    """The rows `file_rows` writes for a file holding *text*."""
+    row = _file(path)
+    return list(file_rows(_serve(monkeypatch, row, [text]), row, kind, RECORD))
+
+
+def _mask(text: str) -> str:
+    """An identity stand-in for a run's scrubber; tests tell it from the shape-only
+    default by `is`."""
+    return text
+
+
+def _located(monkeypatch, *, scrubber, resolved) -> tuple[AsyncMock, AsyncMock]:
+    """Answer the run's scrubber and artifact lookup; both mocks, for their calls."""
+    build = AsyncMock(return_value=scrubber)
+    locate = AsyncMock(return_value=resolved)
+    monkeypatch.setattr(trial_records, "build_run_scrubber", build)
+    monkeypatch.setattr(trial_records, "locate_trial_artifacts", locate)
+    return build, locate
+
+
+def _files(monkeypatch, tree, contents) -> tuple[list[str], list[tuple[str, Any]]]:
+    """Serve *tree* and each file's chunks; the directories listed and, per open, the
+    path with the scrubber its resolve carried."""
+    asked: list[str] = []
+    opened: list[tuple[str, Any]] = []
+
+    def pages(_: ResolvedTrialArtifacts):
+        """The lister of a resolve, noting each directory it is asked for."""
+
+        def listing_of(directory: str | None) -> TrialFileListing:
+            """One directory's listing."""
+            asked.append(str(directory))
+            return tree[str(directory)]
+
+        return listing_of
+
+    def open_download(given: ResolvedTrialArtifacts, path: str) -> ArtifactDownload:
+        """The chunks of one file, noting the scrubber its resolve carried."""
+        opened.append((path, given.scrubber))
+        return ArtifactDownload(
+            name=path,
+            kind="run-file",
+            media_type="text/plain",
+            filename="served",
+            chunks=iter(contents[path]),
+        )
+
+    monkeypatch.setattr(trial_records, "run_file_pages", pages)
+    monkeypatch.setattr(trial_records, "open_run_file_download", open_download)
+    return asked, opened
+
+
+@pytest.mark.parametrize(
+    ("path", "kind", "text"),
+    [
+        (f"{TRIAL}/agent/trajectory.json", "trajectory", _TWO_STEPS),
+        (f"{TRIAL}/trial.log", "log", "one line\n"),
+        (f"{TRIAL}/trial.log", "log", ""),
+    ],
+)
+async def test_a_batch_is_written_a_table_at_a_time_and_committed(
+    monkeypatch, path, kind, text
+):
+    """Steps or text go in one insert and the file's row in another; none when empty."""
+    # Built twice on purpose: the sent rows are checked against an untouched copy, so a
+    # write_batch that edits its rows in place fails; one shared build would pass it.
+    *leading, (_, file) = _rows_of(monkeypatch, path, kind, text)
+    batch = _rows_of(monkeypatch, path, kind, text)
+    trial_id, session = uuid4(), _writes()
+    finished = _finished(monkeypatch, _trial_and_job())
+
+    written = await write_batch(session, trial_id, RECORD, batch)
+
+    assert written is True
+    assert finished.await_args_list == [call(session, trial_id, lock=True)]
+    calls = session.execute.await_args_list
+    sent = [(args.args[0].table, args.args[1]) for args in calls]
+    table = {"trajectory": TrialStep, "log": TrialRecordText}[kind]
+    first = [(table.__table__, [row for _, row in leading])] if leading else []
+    assert sent == first + [(TrialRecordFile.__table__, [file])]
+    session.commit.assert_awaited_once()
+    session.close.assert_awaited_once()
+    session.rollback.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("trial_there", "copy_there"), [(False, True), (True, False)])
+async def test_a_batch_is_refused_once_the_trial_or_its_copy_is_gone(
+    monkeypatch, trial_there, copy_there
+):
+    """Neither a purge nor a newer copy gets rows: the batch is rolled back."""
+    batch = _rows_of(monkeypatch, f"{TRIAL}/trial.log", "log", "x")
+    session = _writes(scalar=AsyncMock(return_value=uuid4() if copy_there else None))
+    _finished(monkeypatch, _trial_and_job() if trial_there else None)
+
+    written = await write_batch(session, uuid4(), RECORD, batch)
+
+    assert written is False
+    session.rollback.assert_awaited_once()
+    session.execute.assert_not_awaited()
+    session.commit.assert_not_awaited()
+    session.close.assert_not_awaited()
+
+
+async def test_a_file_is_copied_a_batch_at_a_time_and_counts_once_its_row_lands(
+    monkeypatch,
+):
+    """Each batch commits as it goes; the file counts once its own row lands."""
+    monkeypatch.setattr(trial_records, "TEXT_CHUNK_CHARS", 4)
+    monkeypatch.setattr(trial_records, "BATCH_CHARS", 8)
+    row = _file(f"{TRIAL}/trial.log")
+    resolved = _serve(monkeypatch, row, ["abcd", "efgh", "ij"])
+    session = _writes()
+    _finished(monkeypatch, *[_trial_and_job()] * 2)
+
+    copied = await _copy_file(session, uuid4(), RECORD, resolved, row, "log")
+
+    inserted = [args.args[1] for args in session.execute.await_args_list]
+    assert copied == 1
+    assert [len(values) for values in inserted] == [2, 1, 1]
+    assert "".join(r["text"] for values in inserted for r in values if "text" in r) == (
+        "abcdefghij"
+    )
+    assert session.commit.await_count == 2
+
+
+@pytest.mark.parametrize(
+    ("kind", "path", "chunks", "written", "reason"),
+    [
+        (
+            "log",
+            f"{TRIAL}/trial.log",
+            ["abcd", "efgh", b"\x89PNG"],
+            2,
+            "not a text file",
+        ),
+        (
+            "trajectory",
+            f"{TRIAL}/agent/trajectory.json",
+            _pieces(_TOO_DEEP, 4_000),
+            0,
+            "recursion depth",
+        ),
+    ],
+)
+async def test_a_file_that_will_not_parse_keeps_no_rows_and_is_logged(
+    monkeypatch, caplog, kind, path, chunks, written, reason
+):
+    """Rows written so far go, the copy goes on without the file, a warning names it."""
+    monkeypatch.setattr(trial_records, "TEXT_CHUNK_CHARS", 4)
+    monkeypatch.setattr(trial_records, "BATCH_CHARS", 4)
+    row, trial_id = _file(path), uuid4()
+    resolved = _serve(monkeypatch, row, chunks)
+    session = _writes()
+    _finished(monkeypatch, *[_trial_and_job()] * written)
+
+    with caplog.at_level(logging.WARNING, logger=trial_records.__name__):
+        copied = await _copy_file(session, trial_id, RECORD, resolved, row, kind)
+
+    assert copied == 0
+    inserts = [args for args in session.execute.await_args_list if len(args.args) == 2]
+    assert len(inserts) == written
+    assert session.execute.await_count == written + 2
+    assert session.commit.await_count == written + 1
+    assert session.close.await_count == written + 1
+    assert len(caplog.records) == 1
+    message = caplog.records[0].getMessage()
+    assert message.startswith(f"trial {trial_id} {row.path} not recorded: ")
+    assert reason in message
+
+
+async def test_a_file_the_platform_will_not_serve_is_passed_over_without_a_write(
+    monkeypatch,
+):
+    """No download means no rows: the file counts as not recorded, not as gone."""
+    monkeypatch.setattr(trial_records, "open_run_file_download", lambda *_: None)
+    session = _writes()
+
+    copied = await _copy_file(
+        session, uuid4(), RECORD, _resolved(), _file(f"{TRIAL}/trial.log"), "log"
+    )
+
+    assert copied == 0
+    session.execute.assert_not_awaited()
+    session.commit.assert_not_awaited()
+
+
+async def test_a_file_stops_where_its_copy_is_gone(monkeypatch):
+    """A refused batch ends the file with None, which tells the copy to give up."""
+    row = _file(f"{TRIAL}/trial.log")
+    resolved = _serve(monkeypatch, row, ["x"])
+    session = _writes()
+    _finished(monkeypatch, None)
+
+    copied = await _copy_file(session, uuid4(), RECORD, resolved, row, "log")
+
+    assert copied is None
+    session.rollback.assert_awaited_once()
+    session.execute.assert_not_awaited()
+
+
+async def test_a_dropped_copy_is_deleted_and_the_deletion_committed():
+    """A copy that will not become current leaves nothing behind."""
+    session = _writes()
+
+    await _drop(session, RECORD)
+
+    session.execute.assert_awaited_once()
+    session.commit.assert_awaited_once()
+
+
+@pytest.mark.parametrize("purged", [True, False])
+async def test_a_copy_whose_run_went_or_moved_is_dropped_not_sealed(
+    monkeypatch, purged
+):
+    """A purged run ends the copy; one whose finish time moved mid-copy keeps it
+    for the next try."""
+    trial, job = _trial_and_job()
+    revision = source_revision(trial, job)
+    trial.finished_at = FINISHED + timedelta(days=1)
+    finished = _finished(monkeypatch, None if purged else (trial, job))
+    held = AsyncMock(return_value=SimpleNamespace(all=lambda: [RECORD]))
+    session = _writes(scalars=held)
+
+    sealed = await _seal(session, trial.trial_id, RECORD, revision, 3)
+
+    assert sealed == (None if purged else {"state": "pending"})
+    assert finished.await_args_list == [call(session, trial.trial_id, lock=True)]
+    session.execute.assert_awaited_once()
+    session.commit.assert_awaited_once()
+    session.scalars.assert_not_awaited()
+    session.rollback.assert_not_awaited()
+
+
+async def test_a_copy_a_newer_sealer_already_removed_is_left_unsealed(monkeypatch):
+    """Sealers lock in one order, so the second finds its copy gone and writes none."""
+    trial, job = _trial_and_job()
+    _finished(monkeypatch, (trial, job))
+    held = AsyncMock(return_value=SimpleNamespace(all=lambda: [uuid4()]))
+    session = _writes(scalars=held)
+
+    sealed = await _seal(
+        session, trial.trial_id, RECORD, source_revision(trial, job), 3
+    )
+
+    assert sealed == {"state": "pending"}
+    session.rollback.assert_awaited_once()
+    session.execute.assert_not_awaited()
+    session.commit.assert_not_awaited()
+
+
+async def test_a_held_copy_becomes_the_current_one_and_reports_its_files(monkeypatch):
+    """Older copies go, this one is marked complete, and its files are counted."""
+    trial, job = _trial_and_job()
+    _finished(monkeypatch, (trial, job))
+    held = AsyncMock(return_value=SimpleNamespace(all=lambda: [uuid4(), RECORD]))
+    session = _writes(scalars=held)
+
+    sealed = await _seal(
+        session, trial.trial_id, RECORD, source_revision(trial, job), 3
+    )
+
+    assert sealed == {"state": "available", "files": 3}
+    assert session.execute.await_count == 2
+    session.commit.assert_awaited_once()
+    session.rollback.assert_not_awaited()
+
+
+async def test_a_trial_that_is_gone_saves_nothing(monkeypatch):
+    """No finished trial means no marker, no copy and no commit."""
+    session = _saves()
+    _finished(monkeypatch, None)
+
+    saved = await save_trial_records(session, uuid4(), secrets=cast(SecretStore, None))
+
+    assert saved is None
+    session.add.assert_not_called()
+    session.commit.assert_not_awaited()
+
+
+async def test_a_trial_current_on_this_version_is_left_alone(monkeypatch):
+    """A complete copy for this revision, extractor and scrub version needs no work."""
+    session = _saves(current=uuid4())
+    # Spare answers: a regression that rebuilds the copy fails the assert, not a mock.
+    _finished(monkeypatch, *[_trial_and_job()] * 2)
+    _located(monkeypatch, scrubber=None, resolved=None)
+
+    saved = await save_trial_records(session, uuid4(), secrets=cast(SecretStore, None))
+
+    assert saved == {"state": "current"}
+    session.add.assert_not_called()
+    session.execute.assert_not_awaited()
+    session.commit.assert_not_awaited()
+
+
+async def test_a_new_copy_is_marked_with_the_run_and_versions_it_is_built_from(
+    monkeypatch,
+):
+    """The marker commits first, for a retry; no scrubber means unavailable."""
+    trial, job = _trial_and_job()
+    _finished(monkeypatch, (trial, job), (trial, job))
+    build, locate = _located(monkeypatch, scrubber=None, resolved=None)
+    session, secrets = _saves(), cast(SecretStore, object())
+
+    saved = await save_trial_records(session, trial.trial_id, secrets=secrets)
+
+    [[marker], _] = session.add.call_args
+    assert (marker.source_revision, marker.extractor_version, marker.scrub_version) == (
+        source_revision(trial, job),
+        RECORD_VERSION,
+        file_scrub.SCRUB_VERSION,
+    )
+    assert saved == {"state": "unavailable"}
+    assert build.await_args_list == [call(session, secrets, trial.job_id)]
+    locate.assert_not_awaited()
+    assert session.execute.await_count == 1
+    session.commit.assert_awaited_once()
+
+
+async def test_a_run_purged_after_the_marker_drops_the_marker(monkeypatch):
+    """The second look at the run finds it gone: the marker is deleted and committed."""
+    _finished(monkeypatch, _trial_and_job(), None)
+    build, _ = _located(monkeypatch, scrubber=_mask, resolved=None)
+    session = _saves()
+
+    saved = await save_trial_records(session, uuid4(), secrets=cast(SecretStore, None))
+
+    assert saved is None
+    assert session.execute.await_count == 2
+    assert session.commit.await_count == 2
+    build.assert_not_awaited()
+
+
+async def test_a_run_whose_files_cannot_be_found_is_unavailable(monkeypatch):
+    """Each store the caller holds reaches the lookup; the session is released first."""
+    trial, job = _trial_and_job()
+    _finished(monkeypatch, (trial, job), (trial, job))
+    _, locate = _located(monkeypatch, scrubber=_mask, resolved=None)
+    stores = [object(), object(), object()]
+    session = _saves()
+
+    saved = await save_trial_records(
+        session,
+        trial.trial_id,
+        secrets=cast(SecretStore, None),
+        storage=cast(Any, stores[0]),
+        original_storage=cast(Any, stores[1]),
+        lane_output_storage=cast(Any, stores[2]),
+    )
+
+    assert saved == {"state": "unavailable"}
+    assert locate.await_args_list == [
+        call(
+            session,
+            trial,
+            storage=stores[0],
+            original_storage=stores[1],
+            lane_output_storage=stores[2],
+        )
+    ]
+    session.close.assert_awaited_once()
+
+
+async def test_a_trial_is_copied_file_by_file_with_its_runs_scrubber_then_sealed(
+    monkeypatch,
+):
+    """Files read through the run's scrubber, one walk finds them, the bucket closes."""
+    trial, job = pair = _trial_and_job()
+    agent, atif = f"{TRIAL}/agent", f"{TRIAL}/agent/trajectory.json"
+    log, grading = f"{TRIAL}/trial.log", f"{TRIAL}/result.json"
+    tree = {
+        "": _listing_of(directories=[TRIAL]),
+        TRIAL: _listing_of([log, grading], [agent]),
+        agent: _listing_of([atif]),
+    }
+    contents = {log: ["one line\n"], grading: ['{"reward": 1}'], atif: [_TWO_STEPS]}
+    asked, opened = _files(monkeypatch, tree, contents)
+    reference = SimpleNamespace(close=AsyncMock())
+    resolved = replace(_resolved(), reference=cast(Any, reference))
+    finished = _finished(monkeypatch, *[pair] * 6)
+    _located(monkeypatch, scrubber=_mask, resolved=resolved)
+    session = _saves()
+
+    saved = await save_trial_records(
+        session, trial.trial_id, secrets=cast(SecretStore, None)
+    )
+
+    inserted = [a.args[1] for a in session.execute.await_args_list if len(a.args) == 2]
+    locked = [a for a in finished.await_args_list if a.kwargs == {"lock": True}]
+    assert saved == {"state": "available", "files": 3}
+    assert [path for path, _ in opened] == [log, grading, atif]
+    assert all(scrubber is _mask for _, scrubber in opened)
+    assert asked == ["", TRIAL, agent]
+    assert [
+        (row["path"], row["kind"])
+        for values in inserted
+        for row in values
+        if ("digest" in row)
+    ] == [(log, "log"), (grading, "grading"), (atif, "trajectory")]
+    assert len(locked) == 4 and len(finished.await_args_list) == 6
+    reference.close.assert_awaited_once()
+
+
+async def test_a_trajectory_no_copy_can_read_leaves_its_cli_log_the_transcript(
+    monkeypatch,
+):
+    """The folder is walked again for the CLI's log; files already copied stay put."""
+    trial, job = pair = _trial_and_job()
+    agent, atif = f"{TRIAL}/agent", f"{TRIAL}/agent/trajectory.json"
+    log, cli = f"{TRIAL}/trial.log", f"{TRIAL}/agent/codex.txt"
+    tree = {
+        "": _listing_of(directories=[TRIAL]),
+        TRIAL: _listing_of([log], [agent]),
+        agent: _listing_of([atif, cli]),
+    }
+    contents = {log: ["one line\n"], atif: ['{"steps": [{"step_id": 1'], cli: ["out\n"]}
+    asked, opened = _files(monkeypatch, tree, contents)
+    finished = _finished(monkeypatch, *[pair] * 9)
+    _located(monkeypatch, scrubber=_mask, resolved=_resolved())
+    session = _saves()
+
+    saved = await save_trial_records(
+        session, trial.trial_id, secrets=cast(SecretStore, None)
+    )
+
+    locked = [a for a in finished.await_args_list if a.kwargs == {"lock": True}]
+    assert saved == {"state": "available", "files": 2}
+    assert [path for path, _ in opened] == [log, atif, cli]
+    assert asked == ["", TRIAL, agent] * 2
+    assert len(locked) == 3 and len(finished.await_args_list) == 5
+
+
+async def test_a_binary_log_is_skipped_and_no_second_walk_follows(monkeypatch):
+    """Only a trajectory sends the copy back for a CLI log; a binary log is skipped."""
+    trial, _ = pair = _trial_and_job()
+    log = f"{TRIAL}/trial.log"
+    tree = {"": _listing_of(directories=[TRIAL]), TRIAL: _listing_of([log])}
+    asked, opened = _files(monkeypatch, tree, {log: [b"\x89PNG"]})
+    _finished(monkeypatch, *[pair] * 3)
+    _located(monkeypatch, scrubber=_mask, resolved=_resolved())
+    session = _saves()
+
+    saved = await save_trial_records(
+        session, trial.trial_id, secrets=cast(SecretStore, None)
+    )
+
+    assert saved == {"state": "available", "files": 0}
+    assert asked == ["", TRIAL]
+    assert [path for path, _ in opened] == [log]
+
+
+async def test_a_copy_lost_after_an_unreadable_trajectory_is_dropped_unwalked_again(
+    monkeypatch,
+):
+    """A gone copy ends the save before the CLI log walk, and nothing is sealed."""
+    trial, _ = pair = _trial_and_job()
+    agent, atif = f"{TRIAL}/agent", f"{TRIAL}/agent/trajectory.json"
+    verifier, ctrf = f"{TRIAL}/verifier", f"{TRIAL}/verifier/ctrf.json"
+    tree = {
+        "": _listing_of(directories=[TRIAL]),
+        TRIAL: _listing_of(directories=[verifier, agent]),
+        agent: _listing_of([atif]),
+        verifier: _listing_of([ctrf]),
+    }
+    contents = {atif: ['{"steps": [{"step_id": 1'], ctrf: ['{"ok": 1}']}
+    asked, opened = _files(monkeypatch, tree, contents)
+    # The last None answers a read only a regression that walks on would make.
+    _finished(monkeypatch, pair, pair, None, None)
+    _located(monkeypatch, scrubber=_mask, resolved=_resolved())
+    session = _saves()
+
+    saved = await save_trial_records(
+        session, trial.trial_id, secrets=cast(SecretStore, None)
+    )
+
+    assert saved is None
+    assert asked == ["", TRIAL, agent, verifier]
+    assert [path for path, _ in opened] == [atif, ctrf]
+    session.rollback.assert_awaited_once()
+
+
+@pytest.mark.parametrize("trial_there", [False, True])
+async def test_a_run_lost_mid_copy_drops_the_copy_and_still_releases_the_bucket(
+    monkeypatch, trial_there
+):
+    """A batch refused for a gone run or replaced copy ends the save, bucket closed."""
+    trial, job = pair = _trial_and_job()
+    log, grading = f"{TRIAL}/trial.log", f"{TRIAL}/result.json"
+    tree = {"": _listing_of(directories=[TRIAL]), TRIAL: _listing_of([log, grading])}
+    _, opened = _files(monkeypatch, tree, {log: ["one line\n"], grading: ["{}"]})
+    reference = SimpleNamespace(close=AsyncMock())
+    resolved = replace(_resolved(), reference=cast(Any, reference))
+    found = pair if trial_there else None
+    _finished(monkeypatch, pair, pair, found, found, found)
+    _located(monkeypatch, scrubber=_mask, resolved=resolved)
+    session = _writes(scalar=AsyncMock(return_value=None))
+
+    saved = await save_trial_records(
+        session, trial.trial_id, secrets=cast(SecretStore, None)
+    )
+
+    assert saved is None
+    assert [path for path, _ in opened] == [log]
+    assert session.execute.await_count == 2
+    assert session.commit.await_count == 2
+    session.rollback.assert_awaited_once()
+    reference.close.assert_awaited_once()
