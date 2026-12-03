@@ -205,6 +205,12 @@ function fromWire(wire: z.infer<typeof pluginWireSchema>): PluginSettings {
   };
 }
 
+/** Plugin cards built outside REST, in its wire shape; none when one will not parse. */
+export function pluginsFromWire(value: unknown): PluginSettings[] | undefined {
+  const read = z.array(pluginWireSchema).safeParse(value);
+  return read.success ? read.data.map(fromWire) : undefined;
+}
+
 /** One pick as the API takes it; nothing picked is null, not an empty string. */
 function pickWrite(pick: PluginPick) {
   return {
@@ -291,6 +297,12 @@ function harborChecksPickFromWire(wire: z.infer<typeof harborChecksPickWire>): H
     gateway: wire.gateway,
     launch: wire.launch,
   };
+}
+
+/** A Harbor checks pick built outside REST, in its wire shape; none when it will not parse. */
+export function harborPickFromReplica(value: unknown): HarborChecksPick | undefined {
+  const read = harborChecksPickWire.safeParse(value);
+  return read.success ? harborChecksPickFromWire(read.data) : undefined;
 }
 
 /** Who may press Harbor checks, and the pick the caller's settings show: an admin's is the shared one when the switch is not Everyone. */

@@ -16,19 +16,17 @@ import { paletteForEntity } from "@/components/ui/entity-chip";
 import type { RunTargetSelection } from "@/contracts";
 import { launchOptionsKey } from "@/data/analyses-client";
 import type { CredentialModelListing } from "@/data/client";
-import { useVault } from "@/data/hooks";
+import { useAgentRoster, useVault } from "@/data/hooks";
 import { usePersonNames } from "@/data/person-names-hooks";
+import { harborChecksPickKey, holdHarborSave, holdPluginSave, pluginCardsKey, PLUGINS_KEY, useHarborChecksPick, usePluginCards, withSavedCard } from "@/data/plugin-cards-hooks";
 import {
-  fetchHarborChecksPick,
   fetchPluginRunArchive,
   fetchPluginRunFile,
   fetchPluginRunFiles,
-  fetchOwnPluginPicks,
   fetchPluginConversationArchive,
   fetchPluginConversationFile,
   fetchPluginConversations,
   fetchPluginRuns,
-  fetchPluginSettings,
   pickFromRequest,
   pluginCursor,
   routeRefusal,
@@ -52,13 +50,12 @@ import { configuredRunRequest } from "@/data/run-setup";
 import { saveBlob } from "@/lib/download";
 import { displayModelName } from "@/lib/self-hosted";
 import { useIdentity } from "@/lib/identity";
+import { nextWriteSequence } from "@/lib/pending-writes";
 import { cn, formatViewerDate } from "@/lib/utils";
 
 import { pluginSettingsHref } from "./settings-sections";
 
 import { PluginSourcesSection } from "./plugin-sources";
-
-const PLUGINS_KEY = ["settings", "plugins"] as const;
 
 /** Measure a run's wrapped summary while leaving its expanded files below the cap. */
 function collapsedPluginRunHeight(row: HTMLElement, index: number): number {
@@ -98,10 +95,10 @@ export function Plugins() {
   const { identity, capabilities } = useIdentity();
   const params = useSearchParams();
   const router = useRouter();
-  const plugins = useQuery({
-    queryKey: [...PLUGINS_KEY, identity.userId, capabilities.isAdmin],
-    queryFn: ({ signal }) => (capabilities.isAdmin ? fetchPluginSettings(signal) : fetchOwnPluginPicks(signal)),
-  });
+  const plugins = usePluginCards();
+  // Every form needs the vault and the verdicts, so both start with the list rather than after it.
+  useVault(identity.userId);
+  useAgentRoster(identity.userId, true);
   const harborView = params.get("plugin") === HARBOR_CHECKS.plugin;
   // The Harbor checks view shows only its saved pick, which times it; the plugin list does not.
   // A failed reread keeps the tiles beside its alert, so they are on screen and the page marks.
@@ -147,7 +144,7 @@ export function Plugins() {
             <p className="max-w-3xl text-[12.5px] text-muted">{opened.description}</p>
           </div>
         </header>
-        <PluginForm key={opened.plugin} plugin={opened} admin={capabilities.isAdmin} />
+        <PluginForm key={opened.plugin} plugin={opened} cards={plugins.data} admin={capabilities.isAdmin} />
       </div>
     );
   }
@@ -199,8 +196,8 @@ const HARBOR_CHECKS = {
 
 /** The tile linking to Harbor checks' settings: its switch, and whether the pick it runs on is saved. */
 function HarborChecksTile() {
-  const { identity, capabilities } = useIdentity();
-  const saved = useQuery({ queryKey: harborChecksPickKey(identity.userId), queryFn: ({ signal }) => fetchHarborChecksPick(signal) });
+  const { capabilities } = useIdentity();
+  const saved = useHarborChecksPick();
   const launch = saved.data?.launch;
   const setUp = saved.data ? isSet(saved.data) : false;
   return (
@@ -229,16 +226,11 @@ function HarborChecksTile() {
   );
 }
 
-/** The viewer's Harbor checks settings, kept per person like the plugin picks. */
-function harborChecksPickKey(userId: string) {
-  return ["settings", "harbor-checks", userId] as const;
-}
-
 /** Harbor checks' settings once read, keyed by the saved switch so the picker reopens on
  *  the pick that switch runs: the viewer's own on Everyone, the admins' shared one otherwise. */
 function HarborChecksPickForm() {
-  const { identity, capabilities } = useIdentity();
-  const saved = useQuery({ queryKey: harborChecksPickKey(identity.userId), queryFn: ({ signal }) => fetchHarborChecksPick(signal) });
+  const { capabilities } = useIdentity();
+  const saved = useHarborChecksPick();
   useMarkContent(queryView(saved, { keepsData: true }) === "content");
   return (
     <>
@@ -263,7 +255,11 @@ function HarborChecksSettingsForm({ saved, admin }: { saved: HarborChecksPick; a
       const pick = report?.pick ?? UNSET;
       return admin ? saveHarborChecksSettings(launch, pick) : saveHarborChecksPick(pick);
     },
-    onSuccess: (next) => queryClient.setQueryData(harborChecksPickKey(identity.userId), next),
+    onMutate: /** The request's start order, so a late answer cannot win. */ () => ({ sequence: nextWriteSequence() }),
+    // The answer stays shown until the replica shows it; the cached copy is REST's.
+    onSuccess: (next, _write, context) => {
+      if (holdHarborSave(identity.userId, next, context?.sequence)) queryClient.setQueryData(harborChecksPickKey(identity.userId), next);
+    },
   });
   if (!admin && saved.launch !== "everyone") {
     return (
@@ -474,10 +470,17 @@ function pickLegend(launch: PluginLaunch, role: string | null): string {
 
 /** One plugin's settings form: the run form's own picker for how its runs are made, one
  *  for each role a plugin declares. An admin also sets who may launch it and sees its runs. */
-function PluginForm({ plugin, admin }: { plugin: PluginSettings; admin: boolean }) {
+function PluginForm({ plugin, cards, admin }: { plugin: PluginSettings; cards: readonly PluginSettings[] | undefined; admin: boolean }) {
   const { identity } = useIdentity();
   const queryClient = useQueryClient();
   const [launch, setLaunch] = useState<PluginLaunch>(plugin.launch);
+  // A changed saved switch remounts the pickers below, so the select follows it: another admin's arrives live.
+  // Review finding (a pick-only save elsewhere leaves an open picker as it was), kept: saves stay last-write-wins.
+  const [savedLaunch, setSavedLaunch] = useState(plugin.launch);
+  if (savedLaunch !== plugin.launch) {
+    setSavedLaunch(plugin.launch);
+    setLaunch(plugin.launch);
+  }
   const roles: readonly PluginRole[] = plugin.roles ?? [];
   const [reports, setReports] = useState<Readonly<Record<string, RoleReport>>>({});
   const report = useCallback(
@@ -497,7 +500,11 @@ function PluginForm({ plugin, admin }: { plugin: PluginSettings; admin: boolean 
           : (reports[SINGLE]?.pick ?? UNSET);
       return admin ? savePluginSettings(plugin.plugin, { launch, ...picks }) : saveOwnPluginPick(plugin.plugin, picks);
     },
-    onSuccess: () => {
+    onMutate: /** The request's start order, so a late answer cannot win. */ () => ({ sequence: nextWriteSequence() }),
+    onSuccess: /** Keep the answer shown, and cached for a hold that ends before the replica shows it. */ (saved, _write, context) => {
+      if (holdPluginSave(identity.userId, saved, context?.sequence)) {
+        queryClient.setQueryData(pluginCardsKey(identity.userId, admin), withSavedCard(cards, saved));
+      }
       void queryClient.invalidateQueries({ queryKey: PLUGINS_KEY });
       void queryClient.invalidateQueries({ queryKey: launchOptionsKey(identity.userId, identity.role) });
     },

@@ -61,6 +61,8 @@ covers:
   - "web/src/data/profile-hooks.ts"
   - "web/src/data/api-keys-hooks.ts"
   - "web/src/data/dataset-pipeline-hooks.ts"
+  - "web/src/data/plugin-cards-hooks.ts"
+  - "web/src/data/plugin-cards-zero.ts"
   - "web/src/data/dataset-pipeline-client.ts"
   - "web/src/lib/zero-reads.tsx"
   - "web/src/lib/zero-dataset-pipelines.test.tsx"
@@ -168,14 +170,31 @@ successful owner REST read authorizes the new answer, which can stay visible
 through subsequent failures. A stored Studio
 request that no longer matches the schema is omitted from the display's prefill.
 
-Since 2026-12-03 (STA-229) plugin cards and saved picks are published, ahead of
-the web read. `plugins.cards` gives an admin (stored role `admin` or `dev`) every
+Since 2026-12-03 (STA-229) the web reads plugin cards and saved picks from
+Zero. `plugins.cards` gives an admin (stored role `admin` or `dev`) every
 card, and anyone else the cards open to everyone plus Harbor checks'.
 `plugins.picks` reads the token owner's `user_plugin_picks`. `plugins.settings`
 and `plugins.roleSettings` give an admin the shared picks and anyone else no
 rows. `updated_by` is not published, and no key's row is published beside another
 account's pick: `via_gateway` says whether the pick runs through the gateway
 ([the run-analysis plugin](run-analysis-plugin.md), "Cards stored for Zero").
+
+Settings > Plugins, the Harbor checks tile and form, and the refinement panel
+(while it is open) join those rows into the REST answers
+(`web/src/data/plugin-cards-zero.ts`): an everyone card shows the viewer's own
+picks, a closed card the shared ones, and the Harbor pick is the shared one only
+for an admin while its switch is not Everyone. REST answers while the replica
+gives no answer: no card rows yet, a row the join cannot parse, a failed or
+withdrawn read, or Zero off. Rows already shown stay through a disconnect (Q1),
+since no live event keeps these REST reads current, and until the replica's first
+answer no cached REST answer is shown, which a form would copy. An open form's
+Access select follows a changed saved switch, as its pickers do; a pick-only save
+elsewhere leaves them as they were. A save stays REST, and its answer is held over
+the replica (`lib/pending-writes`, matched on the switch and picks) until the
+replica shows them or no longer lists the card, a later change supersedes them, or
+the one-shot deadline asks REST, with the saved answer cached meanwhile.
+Settings > Plugins starts the vault and agent verdict reads with the list; both
+stay REST.
 
 Since 2026-12-02 (STA-219), Dataset imports reads its existing pipeline definitions
 and runs through Zero, publishing only the display fields from their existing

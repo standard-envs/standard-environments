@@ -1145,6 +1145,11 @@ eligible. Standalone prompt files, task instructions and unrelated plugin/upload
 overlays are not skill targets. A benchmark without enabled repository skills
 returns an empty target list with guidance to Pick prompts. Attached analyst
 reports and traces are evidence, not a request to refine the analyst plugin.
+While open, the panel names the harness and model refinement runs with from the
+same plugin cards read as Settings → Plugins (2026-12-03,
+[Zero display sync](zero-display-sync.md)): an everyone card gives the viewer's
+own pick, so a non-admin is named theirs, and any other card gives an admin the
+shared one.
 New benchmark preparations use the latest saved Prompts draft; older feedback is
 an explicit choice and does not replace that baseline. Refinement history is collapsed,
 newest first, and opens one selected revision for evidence review. If refresh removes

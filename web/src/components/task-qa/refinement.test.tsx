@@ -4,17 +4,16 @@ import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { qaRequest } from "@/data/task-qa-client";
 import { forkedCopy } from "@/data/test-support";
+import { PRESETS, setIdentity } from "@/lib/identity-store";
 import { fetchCustomBenchmark, fetchCustomBenchmarks, fetchCustomBenchmarkMembers, type CustomBenchmark } from "@/data/custom-benchmarks-client";
 import { Refinement } from "./refinement";
 import { mount, preparedRevision, RefinementComposer, row } from "./refinement-test-helpers";
 
 vi.mock("@/data/task-qa-client", () => ({ qaRequest: vi.fn() }));
+// The panel reads the viewer's own list: every card for an admin, those open to everyone otherwise.
 vi.mock("@/data/plugin-settings-client", () => ({
-  fetchPluginSettings: vi
-    .fn()
-    .mockResolvedValue([
-      { plugin: "skill-refinement", agent: "claude-code", model: "sonnet" },
-    ]),
+  fetchPluginSettings: vi.fn().mockResolvedValue([{ plugin: "skill-refinement", agent: "claude-code", model: "sonnet" }]),
+  fetchOwnPluginPicks: vi.fn().mockResolvedValue([{ plugin: "skill-refinement", agent: "codex", model: "mine" }]),
 }));
 vi.mock("@/data/custom-benchmarks-client", () => ({
   fetchCustomBenchmark: vi.fn().mockResolvedValue({ benchmarkId: "benchmark", visibility: "private" }),
@@ -26,6 +25,19 @@ vi.mock("@/data/custom-benchmarks-client", () => ({
 vi.mock("./experiment", () => ({
   Experiment: () => <p>Comparison launcher</p>,
 }));
+
+/** A contributor is shown their own pick, never the admin list's shared one. */
+it.each([
+  ["contributor", "codex · mine"],
+  ["admin", "claude-code · sonnet"],
+] as const)("names the pick from the %s's own plugin list", async (role, pick) => {
+  setIdentity(PRESETS[role]);
+  vi.mocked(qaRequest).mockResolvedValue([]);
+  mount();
+  await userEvent.setup().click(screen.getByText("Refine a skill"));
+  expect(await screen.findByText(`Refinement runs with ${pick}.`, { exact: false })).toBeInTheDocument();
+  setIdentity(PRESETS.contributor);
+});
 
 it("prepares selected files without implicitly launching a paid job", async () => {
   const user = userEvent.setup();

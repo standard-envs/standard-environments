@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
-import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts, useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints } from "./zero-reads";
+import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts, useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints, useZeroPluginCards, useZeroPluginPicks, useZeroPluginSettings, useZeroPluginRoleSettings } from "./zero-reads";
 import { connectTo, openRows, pickRow, resetSync, runRow, sync } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
@@ -14,6 +14,9 @@ vi.mock("../../../services/zero/src/queries", /** Name the Vault query alongside
   return { queries: { ...queriesModule.queries, vault: {
     credentials: vi.fn(/** Identify the owner credential query. */ (args) => ({ vaultCredentials: args })),
     endpoints: vi.fn(/** Identify the owner endpoint query. */ (args) => ({ vaultEndpoints: args })),
+  }, plugins: {
+    cards: /** The plugin card query. */ vi.fn((args) => args), picks: /** The own picks query. */ vi.fn((args) => args),
+    settings: /** The shared picks query. */ vi.fn((args) => args), roleSettings: /** The role picks query. */ vi.fn((args) => args),
   } } };
 });
 vi.mock("@rocicorp/zero", async () => (await import("./zero-reads.test-support")).zeroModule);
@@ -905,4 +908,20 @@ it("composes a canonical member page from the count and the keyset window", asyn
   ], "complete"));
   await waitFor(() => expect(screen.getByTestId("members")).toHaveTextContent('"total":2'));
   expect(screen.getByTestId("members")).toHaveTextContent('"next":1');
+});
+
+it("keeps every plugin read's rows through a disconnect, since no live event keeps its REST read current", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  /** Show how many rows each plugin hook answers, or that REST is to. */
+  function Probe() {
+    const reads = [useZeroPluginCards(true), useZeroPluginPicks(true), useZeroPluginSettings(true), useZeroPluginRoleSettings(true)];
+    return <span data-testid="plugins">{reads.map((rows) => (Array.isArray(rows) ? rows.length : "none")).join(",")}</span>;
+  }
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(4));
+  act(() => { for (const listener of sync.listeners) listener([{ plugin: "run-analysis" }], "complete"); });
+  expect(screen.getByTestId("plugins")).toHaveTextContent("1,1,1,1");
+  act(() => connectTo("disconnected", "offline"));
+  expect(screen.getByTestId("plugins")).toHaveTextContent("1,1,1,1");
 });

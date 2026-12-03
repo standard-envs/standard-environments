@@ -296,6 +296,9 @@ async def test_start_restates_only_moved_routes_without_holding_rows(
     assert session.begin.call_count == 1 + len(updates)
     for column in (*_PICK_KEYS[table], "agent", "credential_id"):
         assert f"{table.__tablename__}.{column} " in str(updates[0])
+    row, key = picks[0]
+    for value in (*_PICK_KEYS[table].values(), row.agent, key.credential_id):
+        assert value in updates[0].params.values()
 
 
 def _saving(credentials: dict[Any, UserCredential]) -> MagicMock:
