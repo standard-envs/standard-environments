@@ -9,10 +9,10 @@ from typing import Any
 import sqlalchemy as sa
 
 # Review finding shown invalid in part: `Session` and `Result` are the API tests' one
-# queued session fake, and since `flush` keys every table's rows nothing in them is
-# benchmark-specific. Moved to another module they would be shared just the same, so
+# queued session fake, and since `flush` keys any table's defaulted keys nothing in them
+# is benchmark-specific. Moved to another module they would be shared just the same, so
 # only the module's name would change.
-from custom_benchmarks_unit_support import Result, Session
+from custom_benchmarks_unit_support import Result, Scalars, Session
 from sqlalchemy.dialects import postgresql
 
 
@@ -42,7 +42,7 @@ class Reads(Session):
         self, answers: dict[tuple[str, ...], list[Any]], **queues: Any
     ) -> None:
         """Queue *answers* by what a statement asks; *queues* are the base session's.
-        An answer is a list of rows, or a `Result` when a write's rowcount is read."""
+        An answer is rows, a `Result` with a rowcount, or a `scalar`/`scalars` value."""
         super().__init__(**queues)
         self.answers = {key: list(batches) for key, batches in answers.items()}
         self.asked: defaultdict[tuple[str, ...], list[Any]] = defaultdict(list)
@@ -75,8 +75,22 @@ class Reads(Session):
         return result
 
     async def scalar(self, statement: Any) -> Any:
-        """The base queue's next value, keeping *statement* in `asked` so a test can
-        read what it binds."""
+        """The value queued for what *statement* asks, else the base queue's next,
+        keeping *statement* in `asked`."""
+        key, selected = asked(statement)
+        self.asked[key].append(statement)
+        if not self.answers.get(key):
+            return await super().scalar(statement)
+        value = self.answers[key].pop(0)
+        if value is not None and isinstance(selected[0]["type"], type):
+            assert isinstance(value, selected[0]["type"])
+        return value
+
+    async def scalars(self, statement: Any) -> Scalars:
+        """The values queued for what *statement* asks, else the base queue's next
+        batch, keeping *statement* in `asked`."""
         key, _ = asked(statement)
         self.asked[key].append(statement)
-        return await super().scalar(statement)
+        if not self.answers.get(key):
+            return await super().scalars(statement)
+        return Scalars(self.answers[key].pop(0))

@@ -512,6 +512,9 @@ async def test_a_campaign_lists_its_tasks_in_pages_with_no_holder_id() -> None:
 
     page = await campaigns.list_campaign_tasks(session, campaign, limit=2, offset=4)
 
+    # Review finding shown invalid: the page's ordinal order is the query's ORDER BY,
+    # which `Reads` does not run, so checking it would assert SQL text (STA-264); the
+    # rows come back as queued, and paging and the opaque holder ref are what is pinned.
     assert [(t.task_id, t.ordinal, t.contributor_ref) for t in page.items] == [
         (row.task_id, row.ordinal, row.contributor_ref) for row in tasks
     ]
