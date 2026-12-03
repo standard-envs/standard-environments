@@ -91,7 +91,7 @@ def test_public_or_internal_route_is_not_a_reviewable_draft(path):
     assert caught.value.status_code == 400
 
 
-def reviewer_token(subject, post="/blog/drafts/guide/"):
+def reviewer_token(subject, post="/blog/drafts/guide/", *, signing_key="k" * 32):
     """Sign a synthetic review-link token without using a real secret."""
     return jwt.encode(
         {
@@ -102,7 +102,7 @@ def reviewer_token(subject, post="/blog/drafts/guide/"):
             "iat": 1_700_000_000,
             "jti": str(uuid4()),
         },
-        "k" * 32,
+        signing_key,
         algorithm="HS256",
     )
 
@@ -114,6 +114,27 @@ def review_settings():
     from ge_api.settings import ApiSettings
 
     return ApiSettings.model_construct(blog_draft_signing_secret=SecretStr("k" * 32))
+
+
+async def test_forged_reviewer_link_is_refused_before_lookup():
+    """A wrong-key token cannot open an existing reviewer's draft."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+
+    from ge_api.services import blog_reviews
+
+    reviewer_id = uuid4()
+    reviewer = SimpleNamespace(
+        id=reviewer_id, post_path="/blog/drafts/guide/", revoked_at=None
+    )
+    session: Any = SimpleNamespace(get=AsyncMock(return_value=reviewer))
+    token = reviewer_token(reviewer_id, signing_key="z" * 32)
+    with pytest.raises(HTTPException) as caught:
+        await blog_reviews.reviewer_for(session, token, review_settings())
+    assert caught.value.status_code == 401
+    session.get.assert_not_awaited()
 
 
 @pytest.mark.parametrize("case", ["missing", "revoked", "other_post"])

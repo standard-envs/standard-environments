@@ -42,7 +42,7 @@ def test_non_post_paths_are_rejected(path):
     assert caught.value.status_code == 400
 
 
-def comment_token(**overrides):
+def comment_token(*, signing_key="k" * 32, **overrides):
     """Sign synthetic worker claims without using live credentials or a clock."""
     import jwt
 
@@ -54,7 +54,7 @@ def comment_token(**overrides):
         "post": "/blog/guide/",
         "client": "a" * 64,
     }
-    return jwt.encode(claims | overrides, "k" * 32, algorithm="HS256")
+    return jwt.encode(claims | overrides, signing_key, algorithm="HS256")
 
 
 def comment_settings():
@@ -71,6 +71,15 @@ def test_worker_token_returns_the_post_and_client():
     assert blog_comments.signed_post(
         f"Bearer {comment_token()}", comment_settings()
     ) == ("/blog/guide/", "a" * 64)
+
+
+def test_worker_token_signed_with_wrong_key_is_refused():
+    """A forged worker signature cannot authorize a public comment."""
+    with pytest.raises(HTTPException) as caught:
+        blog_comments.signed_post(
+            f"Bearer {comment_token(signing_key='z' * 32)}", comment_settings()
+        )
+    assert caught.value.status_code == 401
 
 
 @pytest.mark.parametrize(
@@ -100,28 +109,62 @@ def test_comment_token_must_have_one_exact_audience():
     assert caught.value.status_code == 401
 
 
-async def test_comment_signed_for_another_post_is_refused(monkeypatch):
-    """A valid signature for one post cannot write under another post."""
+def comment_io(monkeypatch):
+    """Replace quota and session I/O while retaining actual comment construction."""
     from datetime import UTC, datetime
-    from unittest.mock import AsyncMock
+    from unittest.mock import AsyncMock, Mock
     from uuid import uuid4
 
     async def populate_id(row):
         """Supply the generated ID when the session refreshes a saved comment."""
         row.id = uuid4()
 
-    monkeypatch.setattr(
-        blog_comments,
-        "_admit",
-        AsyncMock(return_value=datetime(2026, 12, 3, tzinfo=UTC)),
+    admit = AsyncMock(return_value=datetime(2026, 12, 3, tzinfo=UTC))
+    prune = AsyncMock()
+    monkeypatch.setattr(blog_comments, "_admit", admit)
+    monkeypatch.setattr(blog_comments, "_prune_rates", prune)
+    session = Mock(
+        add=Mock(), flush=AsyncMock(), refresh=AsyncMock(side_effect=populate_id)
     )
-    monkeypatch.setattr(blog_comments, "_prune_rates", AsyncMock())
-    session = AsyncMock()
-    session.refresh.side_effect = populate_id
+    return session, admit, prune
+
+
+async def test_comment_signed_for_another_post_is_refused(monkeypatch):
+    """A signature for another post cannot reserve quota or write a comment."""
+    session, admit, prune = comment_io(monkeypatch)
     body = blog_comments.PublicCommentIn(post="/blog/two/", body="Hello")
     with pytest.raises(HTTPException) as caught:
         await blog_comments.add_comment(session, body, ("/blog/one/", "a" * 64))
     assert caught.value.status_code == 403
+    admit.assert_not_awaited()
+    session.add.assert_not_called()
+    session.flush.assert_not_awaited()
+    prune.assert_not_awaited()
+
+
+async def test_authorized_comment_returns_its_stored_content(monkeypatch):
+    """A valid signature and quota admission preserve the comment's content."""
+    session, _, _ = comment_io(monkeypatch)
+    body = blog_comments.PublicCommentIn(
+        post="/blog/guide/", name="Reader", body="Hello"
+    )
+    result = await blog_comments.add_comment(session, body, ("/blog/guide/", "a" * 64))
+    assert result.post_path == "/blog/guide/"
+    assert result.name == "Reader"
+    assert result.body == "Hello"
+
+
+async def test_rate_limited_comment_is_not_written(monkeypatch):
+    """A quota refusal leaves no comment or cleanup side effect."""
+    session, admit, prune = comment_io(monkeypatch)
+    admit.side_effect = HTTPException(429, "quota exhausted")
+    body = blog_comments.PublicCommentIn(post="/blog/guide/", body="Hello")
+    with pytest.raises(HTTPException) as caught:
+        await blog_comments.add_comment(session, body, ("/blog/guide/", "a" * 64))
+    assert caught.value.status_code == 429
+    session.add.assert_not_called()
+    session.flush.assert_not_awaited()
+    prune.assert_not_awaited()
 
 
 def test_comment_text_is_trimmed_before_it_is_saved():
