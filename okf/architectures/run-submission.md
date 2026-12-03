@@ -448,14 +448,6 @@ contains exactly the head of the migration scripts the code ships with: `alembic
 `down_revision` from `services/api/migrations` as literals, never running a script or
 following a symbolic link (a link refuses the read), and
 Alembic's `RevisionMap` names the head. The control-plane image stages those scripts under `/app`.
-
-Since 2026-12-03 (`20261203_organizations_launch_cols.py`, STA-65 PR B), `run_groups`,
-`job_submissions`, and `analyses` carry a nullable UUID `organization_id` (`ON DELETE RESTRICT`
-to `organizations.organization_id`, indexed; see `okf/architectures/organizations.md`). A
-`BEFORE INSERT` trigger on each table fills `NULL` `organization_id` via
-`launch_organization(NEW.submitted_by)` (`admin`/`dev` to `Standard Environments`, others to
-their personal organization), while preserving explicit `organization_id` values once step 3's
-chooser supplies them; no request body accepts `organization_id` yet (ID-01).
 More than one head refuses to start. `services/api/migrations/HEAD` repeats the head, and
 `test_the_head_file_names_the_scripts_head` keeps it equal, so two migration PRs made off
 one head conflict on that line instead of both merging (2026-11-07, Q3); the code never reads it.
@@ -465,6 +457,16 @@ revision, because no test names one. #1907 added `c7d2e5a19f43` without moving t
 merged beside #1896's `b5e81d0c4a37`; both revised `e9cb8dc66a24`, so main's migrate (run
 43753669719) refused the two heads. #1973 put `c7d2e5a19f43` after `b5e81d0c4a37` but left the
 file at `b5e81d0c4a37`; it now names `c7d2e5a19f43`.
+
+## Billing organization attribution
+
+Since 2026-12-03 (`20261203_organizations_launch_cols.py`, STA-65 PR B), `run_groups`,
+`job_submissions`, and `analyses` carry a nullable UUID `organization_id` (`ON DELETE RESTRICT`
+to `organizations.organization_id`, indexed; see `okf/architectures/organizations.md`). A
+`BEFORE INSERT` trigger on each table fills `NULL` `organization_id` via
+`launch_organization(NEW.submitted_by)` (`admin`/`dev` to `Standard Environments`, others to
+their personal organization), while preserving explicit `organization_id` values once step 3's
+chooser supplies them; no request body accepts `organization_id` yet (ID-01).
 
 ## Inline launch presentation
 
