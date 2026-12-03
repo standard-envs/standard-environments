@@ -190,3 +190,30 @@ async def test_read_activity_merges_overlapping_in_flight_plugins() -> None:
     result = await read_activity(session, datetime(2026, 12, 1, tzinfo=UTC))
 
     assert result.in_flight == [InFlight("plugins", "shared-plugin", "queued", 5)]
+    assert result.oldest_launch_at is None
+
+
+@pytest.mark.asyncio
+async def test_read_activity_aggregates_grouped_jobs_and_tracks_oldest_launch() -> None:
+    """`read_activity` returns grouped jobs in flight and earliest launch timestamp."""
+    session = MagicMock()
+    older = datetime(2026, 11, 20, 8, 30, 0, 123000, tzinfo=UTC)
+    newer = datetime(2026, 12, 1, 14, 0, 0, tzinfo=UTC)
+    session.execute = AsyncMock(
+        side_effect=[
+            [("harbor_run", "running", 4), ("modal_run", "pending", 1)],
+            [],  # analyses in_flight
+            [("run-analysis", "user_amy", 2, newer)],  # analyses launches
+            [],  # task_qa_sessions in_flight
+            [("task-qa", "user_bob", 1, older)],  # task_qa_sessions launches
+            [],  # skill2env_generations launches
+        ]
+    )
+
+    result = await read_activity(session, datetime(2026, 11, 1, tzinfo=UTC))
+
+    assert result.in_flight == [
+        InFlight("jobs", "harbor_run", "running", 4),
+        InFlight("jobs", "modal_run", "pending", 1),
+    ]
+    assert result.oldest_launch_at == older

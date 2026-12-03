@@ -136,6 +136,7 @@ class Activity:
     in_flight: list[InFlight]
     plugin_use: list[PluginUse]
     plugin_use_by_user: list[PluginUserUse]
+    oldest_launch_at: datetime | None = None
 
 
 async def read_activity(session: AsyncSession, since: datetime) -> Activity:
@@ -150,6 +151,7 @@ async def read_activity(session: AsyncSession, since: datetime) -> Activity:
     ):
         by_in_flight[("jobs", kind, str(status))] += n
     by_user: defaultdict[tuple[str, str | None], int] = defaultdict(int)
+    oldest_launch_at: datetime | None = None
     for source in PLUGIN_USE_SOURCES:
         plugin = source.plugin.label("plugin")
         if source.status is not None and source.in_flight is not None:
@@ -162,12 +164,17 @@ async def read_activity(session: AsyncSession, since: datetime) -> Activity:
             for p, s, n in rows:
                 by_in_flight[("plugins", p, str(s))] += n
         user = source.user.label("user")
-        for name, user_id, n in await session.execute(
-            sa.select(plugin, user, count)
+        oldest_expr = sa.func.min(source.created).label("oldest")
+        for name, user_id, n, oldest in await session.execute(
+            sa.select(plugin, user, count, oldest_expr)
             .where(source.launched, source.created >= since)
             .group_by(plugin, user)
         ):
             by_user[(name, user_id)] += n
+            if oldest is not None and (
+                oldest_launch_at is None or oldest < oldest_launch_at
+            ):
+                oldest_launch_at = oldest
     launches: defaultdict[str, int] = defaultdict(int)
     users: defaultdict[str, int] = defaultdict(int)
     for (name, user_id), n in by_user.items():
@@ -188,6 +195,7 @@ async def read_activity(session: AsyncSession, since: datetime) -> Activity:
             (PluginUserUse(p, u, n) for (p, u), n in by_user.items()),
             key=lambda row: (row.plugin, -row.launches, row.user_id or ""),
         ),
+        oldest_launch_at=oldest_launch_at,
     )
 
 

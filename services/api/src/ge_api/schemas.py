@@ -6011,3 +6011,4 @@ class ActivityRead(BaseModel):
     in_flight: list[ActivityInFlightRead]
     plugin_use: list[ActivityPluginRead]
     plugin_use_by_user: list[ActivityPluginUserRead]
+    oldest_launch_at: datetime | None = None

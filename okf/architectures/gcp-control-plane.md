@@ -535,7 +535,8 @@ and `maintain_activity_counts` in `remote-lane-reconcile`, which prunes buckets 
 falling back to `GET /admin/activity` and `okf/architectures/live-events.md`'s `activity` subject
 only when Zero cannot answer (`!fromZero && !zeroPending`).
 - `GET /admin/activity` (`routers/activity.py`, `services/activity.py`) counts pending and
-  running jobs by kind.
+  running jobs by kind, and returns `oldest_launch_at` (`min(source.created)`) so an idle
+  REST fallback page arms one one-shot boundary refetch instead of keeping expired launches.
 - It also counts each `PLUGIN_USE_SOURCES` row's launches and in-flight work. The sources are
   run plugins in `analyses` (an upload has no `agent`), chats in `task_qa_sessions`, and
   `skill2env_generations`, which counts launches made before Skill2Env was removed on 2026-11-21 and has no in-flight work.

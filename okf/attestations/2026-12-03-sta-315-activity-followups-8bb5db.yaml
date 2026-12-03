@@ -1,0 +1,78 @@
+- note: "okf/architectures/capacity-model.md"
+  by: "gemini/sta-315-activity-followups"
+  at: "2026-12-03T02:23:14.170094Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because schemas.py, openapi.json, gcp-control-plane.md, or zero-display-sync.md changed. Searched all 13 files with rg for oldest_launch_at, oldestLaunchAt, ActivityRead, and /admin/activity: zero matches. Not otherwise reread."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "gemini/sta-315-activity-followups"
+  at: "2026-12-03T02:23:14.170094Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because schemas.py, openapi.json, gcp-control-plane.md, or zero-display-sync.md changed. Searched all 13 files with rg for oldest_launch_at, oldestLaunchAt, ActivityRead, and /admin/activity: zero matches. Not otherwise reread."
+- note: "okf/architectures/campaigns.md"
+  by: "gemini/sta-315-activity-followups"
+  at: "2026-12-03T02:23:14.170094Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because schemas.py, openapi.json, gcp-control-plane.md, or zero-display-sync.md changed. Searched all 13 files with rg for oldest_launch_at, oldestLaunchAt, ActivityRead, and /admin/activity: zero matches. Not otherwise reread."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "gemini/sta-315-activity-followups"
+  at: "2026-12-03T02:23:14.170094Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because schemas.py, openapi.json, gcp-control-plane.md, or zero-display-sync.md changed. Searched all 13 files with rg for oldest_launch_at, oldestLaunchAt, ActivityRead, and /admin/activity: zero matches. Not otherwise reread."
+- note: "okf/architectures/rest-inventory.md"
+  by: "gemini/sta-315-activity-followups"
+  at: "2026-12-03T02:23:14.170094Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because schemas.py, openapi.json, gcp-control-plane.md, or zero-display-sync.md changed. Searched all 13 files with rg for oldest_launch_at, oldestLaunchAt, ActivityRead, and /admin/activity: zero matches. Not otherwise reread."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "gemini/sta-315-activity-followups"
+  at: "2026-12-03T02:23:14.170094Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because schemas.py, openapi.json, gcp-control-plane.md, or zero-display-sync.md changed. Searched all 13 files with rg for oldest_launch_at, oldestLaunchAt, ActivityRead, and /admin/activity: zero matches. Not otherwise reread."
+- note: "okf/architectures/run-submission.md"
+  by: "gemini/sta-315-activity-followups"
+  at: "2026-12-03T02:23:14.170094Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because schemas.py, openapi.json, gcp-control-plane.md, or zero-display-sync.md changed. Searched all 13 files with rg for oldest_launch_at, oldestLaunchAt, ActivityRead, and /admin/activity: zero matches. Not otherwise reread."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "gemini/sta-315-activity-followups"
+  at: "2026-12-03T02:23:14.170094Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because schemas.py, openapi.json, gcp-control-plane.md, or zero-display-sync.md changed. Searched all 13 files with rg for oldest_launch_at, oldestLaunchAt, ActivityRead, and /admin/activity: zero matches. Not otherwise reread."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "gemini/sta-315-activity-followups"
+  at: "2026-12-03T02:23:14.170094Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because schemas.py, openapi.json, gcp-control-plane.md, or zero-display-sync.md changed. Searched all 13 files with rg for oldest_launch_at, oldestLaunchAt, ActivityRead, and /admin/activity: zero matches. Not otherwise reread."
+- note: "okf/schemas/agent-roster.md"
+  by: "gemini/sta-315-activity-followups"
+  at: "2026-12-03T02:23:14.170094Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because schemas.py, openapi.json, gcp-control-plane.md, or zero-display-sync.md changed. Searched all 13 files with rg for oldest_launch_at, oldestLaunchAt, ActivityRead, and /admin/activity: zero matches. Not otherwise reread."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "gemini/sta-315-activity-followups"
+  at: "2026-12-03T02:23:14.170094Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because schemas.py, openapi.json, gcp-control-plane.md, or zero-display-sync.md changed. Searched all 13 files with rg for oldest_launch_at, oldestLaunchAt, ActivityRead, and /admin/activity: zero matches. Not otherwise reread."
+- note: "okf/architectures/task-qa.md"
+  by: "gemini/sta-315-activity-followups"
+  at: "2026-12-03T02:23:14.170094Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because schemas.py, openapi.json, gcp-control-plane.md, or zero-display-sync.md changed. Searched all 13 files with rg for oldest_launch_at, oldestLaunchAt, ActivityRead, and /admin/activity: zero matches. Not otherwise reread."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "gemini/sta-315-activity-followups"
+  at: "2026-12-03T02:23:14.170094Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because schemas.py, openapi.json, gcp-control-plane.md, or zero-display-sync.md changed. Searched all 13 files with rg for oldest_launch_at, oldestLaunchAt, ActivityRead, and /admin/activity: zero matches. Not otherwise reread."

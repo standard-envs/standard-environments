@@ -333,4 +333,86 @@ describe("Activity over Zero", /** UI integration tests for `<Activity />` with 
     });
     expect(setTimeoutSpy.mock.calls.length).toBe(callsAfterExpiry);
   });
+
+  it("expires idle REST fallback launches at oldest_launch_at and stops re-arming when null", /** Verify fallback boundary timer refetches once, re-arms from new answer, and stops when null. */ async () => {
+    const start = new Date("2026-12-02T12:00:00.000Z").getTime();
+    const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
+    const responses = [
+      {
+        since: new Date(start - thirtyDaysMs).toISOString(),
+        in_flight: [],
+        plugin_use: [{ plugin: "run-analysis", launches: 1, users: 1 }],
+        plugin_use_by_user: [{ plugin: "run-analysis", user_id: "user_amy", launches: 1 }],
+        oldest_launch_at: new Date(start - thirtyDaysMs + 500).toISOString(),
+      },
+      {
+        since: new Date(start - thirtyDaysMs + 501).toISOString(),
+        in_flight: [],
+        plugin_use: [{ plugin: "newer-plugin", launches: 1, users: 1 }],
+        plugin_use_by_user: [{ plugin: "newer-plugin", user_id: "user_amy", launches: 1 }],
+        oldest_launch_at: new Date(start - thirtyDaysMs + 5501).toISOString(),
+      },
+      {
+        since: new Date(start - thirtyDaysMs + 5502).toISOString(),
+        in_flight: [],
+        plugin_use: [],
+        plugin_use_by_user: [],
+        oldest_launch_at: null,
+      },
+    ];
+
+    vi.useFakeTimers();
+    vi.setSystemTime(start);
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    const fetchMock = vi.fn(/** Serve sequential REST fallback Activity payloads. */ async (input: string) => {
+      if (input.startsWith(apiUrl("/admin/activity"))) {
+        const next = responses.shift() ?? responses.at(-1);
+        return Response.json(next);
+      }
+      throw new Error(`unexpected ${input}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    replica.inFlight = undefined;
+    replica.names = [{ userId: "user_amy", displayName: "Amy", role: "contributor" }];
+
+    open();
+    await act(/** Flush initial REST fetch. */ async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const plugins = screen.getByRole("table", { name: "Plugins" });
+    expect(within(plugins).getByText("run-analysis")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // At the exact inclusive ms (`+500ms`), no refetch runs yet.
+    await act(/** Advance to last inclusive ms. */ async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(within(plugins).getByText("run-analysis")).toBeInTheDocument();
+
+    // 1ms past the boundary fires one refetch and re-arms from the new response's `oldest_launch_at`.
+    await act(/** Advance 1ms past boundary expiry. */ async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(within(plugins).queryByText("run-analysis")).not.toBeInTheDocument();
+    expect(within(plugins).getByText("newer-plugin")).toBeInTheDocument();
+
+    // Advance to the second bucket's boundary (`start + 5502ms`, i.e., `5001ms` later).
+    await act(/** Advance to second expiry boundary. */ async () => {
+      await vi.advanceTimersByTimeAsync(5001);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(within(plugins).queryByText("newer-plugin")).not.toBeInTheDocument();
+    expect(within(plugins).getByText("No plugin was launched in this window.")).toBeInTheDocument();
+
+    // When `oldest_launch_at` is null, no further fallback timer re-arms while idle.
+    const callsWhenEmpty = setTimeoutSpy.mock.calls.length;
+    await act(/** Confirm idle fallback does not poll or re-arm. */ async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(setTimeoutSpy.mock.calls.length).toBe(callsWhenEmpty);
+  });
 });
