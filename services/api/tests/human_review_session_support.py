@@ -58,6 +58,7 @@ class _Session:
         self._scalar = list(scalar)
         self._scalars = list(scalars)
         self._get = get
+        self._get_read = False
         self.added = []
         OPENED.append(self)
 
@@ -75,6 +76,7 @@ class _Session:
 
     async def get(self, _model, _key):
         """Answer a primary-key lookup with the one row the test gave."""
+        self._get_read = True
         return self._get
 
     def add(self, row):
@@ -89,8 +91,9 @@ class _Session:
         """Accept a flush; the rows are already kept."""
 
     def unread(self):
-        """Return the scripted answers no query asked for."""
-        return [*self._executes, *self._scalar, *self._scalars]
+        """Return the scripted answers no query asked for, including the key lookup."""
+        unread_get = [] if self._get is None or self._get_read else [self._get]
+        return [*self._executes, *self._scalar, *self._scalars, *unread_get]
 
 
 def _session(**answers: Any) -> Any:

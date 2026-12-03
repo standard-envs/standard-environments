@@ -244,7 +244,7 @@ async def test_decision_is_read_only_once_a_revision_is_saved(world, revision, o
     session = _session(
         scalars=[_visible(world), []],
         scalar=[_presentation(revision=revision)],
-        get=_decision(),
+        get=_decision() if revision else None,
     )
     result = await reads.read_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
     assert (result.decision.outcome if result.decision else None) == outcome
