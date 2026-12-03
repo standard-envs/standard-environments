@@ -698,6 +698,9 @@ def test_resolve_defers_an_older_release_only_on_an_unpaused_automatic_run(
         if step.get("name", "").startswith("Resolve the release")
     ]
 
+    assert resolve["env"]["EVENT"] == "${{ github.event_name }}"
+    assert resolve["env"]["PAUSED"] == "${{ vars.DEPLOY_PAUSED }}"
+
     done = subprocess.run(
         ["bash", "-c", resolve["run"]],
         cwd=tmp_path,

@@ -4,7 +4,7 @@
 # Usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha [<older-commit>] | gateway-sha | gateway-failed | terraform-sha | state <id>
 set -euo pipefail
 
-# Every read goes through the helper, which retries a transient network failure (STA-198).
+# GitHub API reads use the helper to retry transient network failures (STA-198).
 retry_network="$(dirname "${BASH_SOURCE[0]}")/../../scripts/retry_network.sh"
 mode="${1:?usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha [<older-commit>] | gateway-sha | gateway-failed | terraform-sha | state <id>}"
 want="${2:-}"
