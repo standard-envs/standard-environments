@@ -497,6 +497,13 @@ class AnalysisReadiness:
     preselected_credential_id: UUID | None = None
 
 
+def _credential_required(agent: str, source_job: JobSubmission | None) -> bool:
+    """Whether `enqueue_trial_analysis` funds *agent* from a stored credential: not
+    `nop`, and not a platform gateway route."""
+    route = source_job.gateway_route if source_job is not None else None
+    return agent != "nop" and (route is None or route.is_byok)
+
+
 async def trial_analysis_readiness(
     session: AsyncSession,
     trial: Trial,
@@ -519,7 +526,7 @@ async def trial_analysis_readiness(
             artifact_available=False,
             agent=agent,
             model=model,
-            credential_required=agent not in SPENDLESS_AGENTS and agent != "nop",
+            credential_required=_credential_required(agent, source_job),
             runnable=False,
             blocked_code=BLOCKED_ARTIFACT_UNAVAILABLE,
             blocked_reason="the retained trial trajectory is unavailable",
@@ -534,7 +541,7 @@ async def trial_analysis_readiness(
             artifact_available=True,
             agent=agent,
             model=model,
-            credential_required=agent not in SPENDLESS_AGENTS and agent != "nop",
+            credential_required=_credential_required(agent, source_job),
             runnable=False,
             blocked_code=BLOCKED_MODEL_UNKNOWN,
             blocked_reason=(

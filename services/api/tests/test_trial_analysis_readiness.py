@@ -156,6 +156,7 @@ async def test_unretained_outputs_block_analysis(trial_fields, job_fields) -> No
         pytest.param("goose", None, MODEL, MODEL, True, id="requested"),
         pytest.param("goose", None, None, "", True, id="unnamed"),
         pytest.param("nop", None, MODEL, MODEL, False, id="nop"),
+        pytest.param("oracle", None, MODEL, MODEL, True, id="oracle"),
     ],
 )
 async def test_a_blocked_trial_names_its_model_and_key_need(
@@ -186,7 +187,7 @@ async def test_a_blocked_trial_names_its_model_and_key_need(
 
 @pytest.mark.parametrize(
     ("agent", "needs_key"),
-    [("goose", True), ("nop", False)],
+    [("goose", True), ("nop", False), ("oracle", True)],
 )
 async def test_a_trial_with_no_recorded_model_is_blocked(agent, needs_key) -> None:
     """With no resolved or requested model, analysis cannot name one to launch."""
@@ -205,6 +206,54 @@ async def test_a_trial_with_no_recorded_model_is_blocked(agent, needs_key) -> No
             "name an exact model to launch"
         ),
     )
+
+
+@pytest.mark.parametrize(
+    ("trial_fields", "blocked"),
+    [
+        pytest.param(
+            {"finished_at": None},
+            {
+                "artifact_available": False,
+                "blocked_code": BLOCKED_ARTIFACT_UNAVAILABLE,
+                "blocked_reason": "the retained trial trajectory is unavailable",
+            },
+            id="unfinished",
+        ),
+        pytest.param(
+            {"model_name": None},
+            {
+                "model": "",
+                "blocked_code": BLOCKED_MODEL_UNKNOWN,
+                "blocked_reason": (
+                    "the retained trial has no recorded model; analysis cannot "
+                    "name an exact model to launch"
+                ),
+            },
+            id="no-model",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("route_fields", "needs_key"),
+    [
+        pytest.param(None, True, id="no-route"),
+        pytest.param({}, False, id="platform-route"),
+        pytest.param({"credential_id": uuid4()}, True, id="byok-route"),
+    ],
+)
+async def test_a_blocked_trial_needs_a_key_only_where_enqueue_would(
+    trial_fields, blocked, route_fields, needs_key
+) -> None:
+    """A blocked trial reports the key need `enqueue_trial_analysis` enforces: none
+    on a platform route, one on a BYOK or no route."""
+    route = None if route_fields is None else _route(**route_fields)
+    source = _source(gateway_route=route)
+    trial = _trial_of(source, **trial_fields)
+
+    readiness = await _readiness(_reads(source), trial)
+
+    assert readiness == _expected(credential_required=needs_key, **blocked)
 
 
 async def test_the_nop_agent_is_runnable_without_a_credential() -> None:
