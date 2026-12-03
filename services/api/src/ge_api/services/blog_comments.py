@@ -33,7 +33,7 @@ CLIENT_WINDOW_SECONDS, CLIENT_WINDOW_LIMIT = 600, 5
 POST_WINDOW_SECONDS, POST_WINDOW_LIMIT = 3600, 30
 RATE_CLEANUP_LIMIT = 100
 POST_PATH = re.compile(
-    r"/blog/(?:notes/)?(?!drafts/|notes/|topics/)"
+    r"/blog/(?:notes/|(?!drafts/|notes/|topics/))"
     r"[^/_.%\\\x00-\x20\x7f][^/%\\\x00-\x20\x7f]*/"
 )
 

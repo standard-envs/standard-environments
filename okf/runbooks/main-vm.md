@@ -304,7 +304,8 @@ re-mints every client.
   `APP_ORIGIN/api/blog/*`, which is `dev.standardenvs.com` through this tunnel. That web
   route is outside the AuthKit sign-in and forwards only the API's `/blog/review*`,
   `/blog/reviews*` and `/blog/comments*` routes, with the caller's token; a new comment needs the
-  Worker's own short-lived signature. Comment reads with more than one `post` are refused
+  Worker's own short-lived signature. A built note may use `notes`, `drafts` or `topics` as
+  its slug; those names remain reserved as blog-root routes. Comment reads with more than one `post` are refused
   before forwarding; the contact form accepts quoted local parts with valid escapes, and
   rejects malformed quotes, backslashes and address-list punctuation elsewhere in an address.
   Public comments have request-size, posting-rate and
