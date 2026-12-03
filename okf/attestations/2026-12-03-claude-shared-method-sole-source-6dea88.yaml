@@ -96,3 +96,10 @@
   status: pass
   method: "reread"
   details: "Re-read the Registries paragraph against ra_common.in_fence, diagnosis() and ra_plan.demoted(): fenced lines are code to both."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T23:35:15.105973Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Re-read the Registries paragraph against KEY_LINE_SHAPE: any **Tier row, whatever its label, is checked and refused when unread."

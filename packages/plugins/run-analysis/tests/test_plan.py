@@ -632,6 +632,14 @@ def test_the_brief_keeps_code_in_every_fence_markdown_allows(fence):
     assert ra_plan.demoted([*fence, "## After"]) == [*fence, "### After"]
 
 
+@pytest.mark.parametrize("label", ["Tier III:", "Tier: Basic", "Tier 3 -"])
+def test_a_tier_renamed_past_its_pattern_is_refused_not_dropped(monkeypatch, label):
+    """A tier row the pattern cannot read (a roman numeral, no number, no colon) is named, never omitted."""
+    edited_method(monkeypatch, "- **Tier 3:", f"- **{label}")
+    with pytest.raises(ra_common.Fatal, match="cannot read"):
+        ra_common.diagnosis()
+
+
 def test_a_fenced_example_row_is_code_not_a_registry_key(monkeypatch):
     """A fenced example repeating a rating row is shown, not read, so it neither repeats a key nor goes unread."""
     row = "| Good (`good`) | 0.10 or less |"
