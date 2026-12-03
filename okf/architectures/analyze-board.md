@@ -20,6 +20,7 @@ covers:
   - "services/api/migrations/versions/20261028_dataset_group_boards.py"
   - "services/api/migrations/versions/20261106_dataset_stored_pages.py"
   - "services/api/migrations/versions/20261126_heal_holed_group_boards.py"
+  - "services/api/migrations/versions/20261202_benchmark_access_marks_boards.py"
   - "services/api/migrations/versions/20261028_analyze_board_parts.py"
   - "services/api/src/ge_api/services/analyze_parts.py"
   - "services/api/src/ge_api/services/leaderboard_evidence_parts.py"
@@ -317,11 +318,11 @@ the commit (see "Marks and the rebuild"). The writers:
   that task's id; re-adding a version of the family brings it back to a group or setup that
   still names it, while one saved in between stored what its editor showed and no longer does.
   Only a group left with no task keeps no board, and its row stays, blank (`_blank_board`).
-  An add to a benchmark that is published or has a share (`_append_members`) also queues each
-  added family as an insert row (`queued_by_insert`), so the boards of every account that now
-  reads the version, whose regrade on it the stored page left out, are marked by the same
-  drain; a private benchmark with no share queues none. A remove queues none: the stored-page
-  guard sends a viewer who lost a covered version to the live computation.
+  An add, drop or repoint on a benchmark that is published or has a share also queues the
+  member's family, flagged as added (`queued_by_insert`), so the boards of every account
+  whose reads the member opens or closes are marked by the same drain; a private benchmark
+  with no share queues none. Since STA-316 a trigger does this for every writer ("A member of
+  a published or shared benchmark is added, dropped or repointed" below).
 - **A trace is read; a case key is filled.** Both fire the same queue trigger, so they mark
   like a score change when the projection finds a changed input.
 - **A dataset is published; a dataset group is saved or removed.** `mark_dataset_boards`
@@ -339,34 +340,46 @@ the commit (see "Marks and the rebuild"). The writers:
   change does. A repeat grant only sets `can_edit` and `granted_by`, which no stored page
   read depends on, so an update has no trigger. The migration also queues the family of
   every share already stored, as a new grant does, so a board built before it is marked.
-- **A benchmark share is granted.** An insert on `custom_benchmark_shares` queues the
-  family of every member of that benchmark (all jobs), because a grant lets its grantee
-  read those members (`benchmark_grant` in `task_access.py`) and so changes what a
+- **A benchmark share is granted or revoked.** An insert on `custom_benchmark_shares`
+  queues the family of every member of that benchmark (all jobs), because a grant lets its
+  grantee read those members (`benchmark_grant` in `task_access.py`) and so changes what a
   stored board counts, such as a regrade on a version only that grant makes readable. A
-  repeat grant only sets `can_edit` and `granted_by`, so an update has no trigger. A
-  revoke has none either: `viewer_may_read_stored_page` ends in
-  `viewer_sees_every_task`, so a viewer who lost a covered task reads a stored
-  leaderboard page live, and a delete trigger would queue each member family as a
-  removal (`_removes`), so the revoke's own commit would project them all. A dataset
-  group's Analyze board has no such gate (see the dataset-group sentence below). The
-  migration queues every member family of every share already stored, one queue row per
-  family, a one-time load that was not measured and has no cap.
-- **A benchmark is published.** An update that turns a `custom_benchmarks` row public
-  (new row `public`, old row not) queues the family of every member (all jobs).
-  `public_member()` lets every signed-in account read a published benchmark's members, so
-  a publish adds to what another owner's or creator's stored board may count, such as a
-  regrade on a version only the publish makes readable. The trigger passes a third
-  argument to `queue_score_refresh()` that sets `queued_by_insert`, since a publish
-  removes nothing: across several families its rows wait for the drain instead of
-  projecting in the publish request's commit. An unpublish, an archive or a delete
-  queues nothing; each only closes a publication, and nothing reopens an archive or
-  delete. A stored page covering a trial its reader can no longer open fails
-  `viewer_may_read_stored_page` (`stored_leaderboard.py`) and the read answers live
-  until another mark rebuilds the board. A dataset group's Analyze board has no such gate
-  (see the dataset-group sentence below). The migration queues every member family of
+  repeat grant only sets `can_edit` and `granted_by`, so an update has no trigger. The
+  grant's migration queues every member family of every share already stored, one queue
+  row per family, a one-time load that was not measured and has no cap. Since STA-316
+  (2026-12-02) a delete queues the same families, since a revoke takes that version out of
+  the grantee's own benchmark scope and so out of its stored totals. Its rows are flagged
+  as added (`queued_by_insert`) and so wait for the drain. As unflagged rows they would
+  count as a removal (`_removes`), and the revoke's own commit would project every member
+  family. A viewer who lost a covered task already reads a stored leaderboard page live
+  (`viewer_may_read_stored_page` ends in `viewer_sees_every_task`).
+- **A member of a published or shared benchmark is added, dropped or repointed.** Since
+  STA-316 an insert, delete or `task_id` update on `custom_benchmark_tasks` queues that
+  member's family when its benchmark is public or has a share. That is the check
+  `custom_benchmarks._append_members` made in code before, and the trigger now replaces it
+  for every writer: `_rewrite_members`' drop, `repoint_members` and a hard delete. An
+  ordinal-only update queues nothing. The rows are flagged as added, as above.
+- **An account enters or leaves the admin roles.** Since STA-316 an update of
+  `users.role` into or out of `ADMIN_ROLES` (`admin`, `dev`) queues the slot family of every
+  run group of each benchmark that account owns, flagged as added. An admin reads every task
+  version (`visible_to`) and every group that is not owner-only
+  (`benchmark_evaluation_access`), so the role decides that owner's private group scope.
+  Any other role change queues nothing.
+- **A benchmark is published, unpublished, archived or deleted.** An update that changes
+  whether a `custom_benchmarks` row is public and live queues the family of every member
+  (all jobs). Public and live is `public_benchmark()`: `visibility` is `public`, with no
+  `archived_at` and no `deletion_started_at`. Until STA-316 (2026-12-02) only the turn to
+  public did. `public_member()` lets every signed-in account read a live published
+  benchmark's members. So a publish adds to what another owner's or creator's stored board
+  may count, such as a regrade on a version only the publish makes readable, and an
+  unpublish, an archive or a deletion start takes that away. The trigger passes a third
+  argument to `queue_score_refresh()` that sets `queued_by_insert`. Across several families
+  its rows therefore wait for the drain instead of projecting in the request's commit, the
+  closing ones too. A stored page covering a trial its reader can no longer open fails
+  `viewer_may_read_stored_page` (`stored_leaderboard.py`), and the read answers live until
+  the drain's mark rebuilds the board. The 20261126 migration queued every member family of
   each benchmark public at the time, as added rows, a one-time repair for boards a past
-  publish left stale. Adding or removing a member of a published or shared benchmark has
-  no trigger yet.
+  publish left stale.
 - **A rebuild fails.** `rebuild_benchmark` and `rebuild_dataset` commit each board apart;
   a board that fails keeps its mark (and the other boards clear theirs), and the pass
   reports the failure (`analyze_rebuild.RebuildPass.failed`), so its workflow runs the pass
@@ -659,8 +672,8 @@ A dataset group's board is calculated again when:
   (`security_approved_at`, on update and delete), so publishing or retracting a task,
   marking a trial owner-only and approving a Skill2Env task's security review each queue
   the family. A task share's insert or delete (`task_shares.task_id`) queues it too, as
-  does a benchmark share's insert (`custom_benchmark_shares.benchmark_id`, for each
-  member's family), and the drain marks every board kind that holds the family. A share
+  does a benchmark share's insert or delete (`custom_benchmark_shares.benchmark_id`, for
+  each member's family), and the drain marks every board kind that holds the family. A share
   adds no trial to a dataset group's board: its scope admits only public tasks' trials and, for a
   custom group, the creator's own runs (`community_scope` and `creator_scope` in
   `dataset_leaderboard.py`), and neither has a share branch. A share can still decide
@@ -670,10 +683,11 @@ A dataset group's board is calculated again when:
   to `shared` (`set_visibility` refuses no dataset member), after which a share
   (`grant_share`) can give the creator read access again, so a grant stores the board
   and a revoke drops it; a grant on a benchmark holding that member (`grant_benchmark`)
-  or that benchmark's publish stores it too, and neither its revoke nor an unpublish
-  queues anything, so the stored row stays until the member's family is next marked,
-  and `_checked_dataset` (group ownership and trial
-  access, not member access) keeps serving it to the creator meanwhile. A public group
+  or that benchmark's publish stores it too. Since STA-316 (2026-12-02) its revoke, an
+  unpublish, an archive and a deletion start queue the member's family as well. Their rows
+  wait for the drain, so the stored row stays until the drain marks the board, and
+  `_checked_dataset` (group ownership and trial access, not member access) keeps serving
+  it to the creator meanwhile. A public group
   is scored without a viewer, and a read
   without one sees only `benchmark` tasks, so a share does not move it; this comes from
   reading `task_access.py`, and no test covers it.
@@ -992,6 +1006,10 @@ still on the older code between the migration and the deploy may store a creator
 the next start pass or dataset rebuild drops those rows. The lists these reads and deletes
 take (creators, families, owners, (dataset, family) pairs) each bind one array per column
 (`db.base.in_arrays`), so a pass over many stays under asyncpg's 32767-parameter limit.
+STA-316's migration (`20261202_benchmark_access_marks_boards`) deletes every benchmark row.
+Before it, an unpublish, archive, share revoke, member drop or admin-role change could leave
+a benchmark's rows stale, because it queued no family. So the next start pass stores every
+benchmark that holds a board whole again, and dataset rows are left alone.
 
 Since STA-255 (2026-12-02) a creator is stored when they become one, and since STA-254 only
 their private families. A custom group

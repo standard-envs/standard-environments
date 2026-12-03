@@ -22,10 +22,8 @@ from ge_api.db.tables import (
     CustomBenchmarkTask,
     PublicBenchmark,
     RepoBenchmark,
-    ScoreRefreshQueue,
     Task,
 )
-from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.db.tables.identity import User
 from ge_api.services.analyze_rebuild import LISTING, request_rebuilds
 from ge_api.services.benchmark_access import (
@@ -756,19 +754,6 @@ async def append_forks(
         await _mark_member_boards(session, benchmark)
 
 
-async def _widens_readers(session: AsyncSession, benchmark: CustomBenchmark) -> bool:
-    """Whether accounts beyond the owner read this benchmark's members: it is published
-    or has a share, so their boards may count a version only this membership opens."""
-    # Review finding shown invalid (2026-11-26): #2831 adds a trigger on
-    # custom_benchmarks.visibility that queues a publish's members' families, not this
-    # code; an unpublish needs none because viewer_may_read_stored_page sends a viewer
-    # who lost access live; only an add needs a row here.
-    shared = sa.exists().where(
-        CustomBenchmarkShare.benchmark_id == benchmark.benchmark_id
-    )
-    return is_published(benchmark) or bool(await session.scalar(sa.select(shared)))
-
-
 async def _append_members(
     session: AsyncSession, benchmark: CustomBenchmark, tasks: Sequence[Task]
 ) -> None:
@@ -801,13 +786,8 @@ async def _append_members(
         )
         for offset, fork in enumerate(tasks)
     )
-    # A reader's board may count a regrade on these versions now; an add removes
-    # nothing a board stores, so the rows wait for the drain as an insert's do.
-    if tasks and await _widens_readers(session, benchmark):
-        session.add_all(
-            ScoreRefreshQueue(task_org=org, task_name=name, queued_by_insert=True)
-            for org, name in sorted({(task.org, task.name) for task in tasks})
-        )
+    # A member of a published or shared benchmark queues its family by trigger
+    # (20261202_benchmark_access_marks_boards), as its drop and repoint do.
     benchmark.updated_at = datetime.now(UTC)
     await session.flush()
     if tasks:

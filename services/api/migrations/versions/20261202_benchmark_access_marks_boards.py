@@ -1,0 +1,115 @@
+"""A benchmark's reader access changing outside a run queues the families it opens or
+closes, so the drain rewrites every board's totals. Revision ID: b459c0cfaf31."""
+
+from pathlib import Path
+from runpy import run_path
+
+from alembic import op
+
+revision = "b459c0cfaf31"
+down_revision = "d9a4c2e8b1f0"
+branch_labels = None
+depends_on = None
+
+_HERE = Path(__file__)
+#: The 20261126 publish-only trigger's SQL and columns, restored on downgrade.
+_PUBLISH = run_path(str(_HERE.with_name("20261126_benchmark_publish_marks_boards.py")))
+#: A share's members' families, as the share grant's trigger queues them.
+SHARE_FAMILIES = run_path(
+    str(_HERE.with_name("20261126_benchmark_share_marks_boards.py"))
+)["FAMILIES"]
+
+#: `public_benchmark()` over one side of an update: published, not archived or deleting.
+LIVE = (
+    "({0}.visibility = 'public' AND {0}.archived_at IS NULL"
+    " AND {0}.deletion_started_at IS NULL)"
+)
+#: Each member's family when the benchmark turns public and live or stops being so,
+#: since `public_member()` opens or closes its members to every other owner.
+PUBLIC_FLIPS = (
+    "SELECT t.org, t.name, NULL::uuid FROM new_score_rows n"
+    " JOIN old_score_rows o ON o.benchmark_id = n.benchmark_id"
+    " JOIN custom_benchmark_tasks m ON m.benchmark_id = n.benchmark_id"
+    " JOIN tasks t ON t.task_id = m.task_id"
+    f" WHERE {LIVE.format('n')} IS DISTINCT FROM {LIVE.format('o')}"
+)
+PUBLIC_COLUMNS = "visibility, archived_at, deletion_started_at"
+#: A member's family when its benchmark is published or shared, the readers it opens
+#: or closes (`public_member`, `shared_task`); replaces `_append_members`' own rows.
+MEMBERS = (
+    "SELECT t.org, t.name, NULL::uuid FROM changed c"
+    " JOIN custom_benchmarks b ON b.benchmark_id = c.benchmark_id"
+    " JOIN tasks t ON t.task_id = c.task_id"
+    " WHERE b.visibility = 'public' OR EXISTS (SELECT 1 FROM custom_benchmark_shares s"
+    " WHERE s.benchmark_id = c.benchmark_id)"
+)
+MEMBER_COLUMNS = "benchmark_id, task_id"
+#: The roles `Principal.is_admin` names (`ADMIN_ROLES`), as this revision ran.
+ADMIN_ROLES = ("admin", "dev")
+ADMIN = "({0}.role::text IN ('admin', 'dev'))"
+#: Every slot family of the owner's benchmarks when they enter or leave the admin
+#: roles, which read every task version and every non-owner-only group.
+ROLE_FLIPS = (
+    "SELECT t.org, t.name, NULL::uuid FROM new_score_rows n"
+    " JOIN old_score_rows o ON o.user_id = n.user_id"
+    " JOIN custom_benchmarks b ON b.owner_id = n.user_id"
+    " JOIN run_groups g ON g.custom_benchmark_id = b.benchmark_id"
+    " JOIN run_group_tasks m ON m.group_id = g.group_id"
+    " JOIN tasks t ON t.task_id = m.task_id"
+    f" WHERE {ADMIN.format('n')} IS DISTINCT FROM {ADMIN.format('o')}"
+)
+ROLE_COLUMNS = "role"
+
+NEW, OLD = "NEW TABLE AS new_score_rows", "OLD TABLE AS old_score_rows"
+#: (table, event, transition tables, family SQL, compared columns) of each trigger.
+TRIGGERS = (
+    ("custom_benchmarks", "UPDATE", f"{OLD} {NEW}", PUBLIC_FLIPS, PUBLIC_COLUMNS),
+    ("custom_benchmark_tasks", "INSERT", NEW, MEMBERS, MEMBER_COLUMNS),
+    ("custom_benchmark_tasks", "UPDATE", f"{OLD} {NEW}", MEMBERS, MEMBER_COLUMNS),
+    ("custom_benchmark_tasks", "DELETE", OLD, MEMBERS, MEMBER_COLUMNS),
+    ("custom_benchmark_shares", "DELETE", OLD, SHARE_FAMILIES, "benchmark_id"),
+    ("users", "UPDATE", f"{OLD} {NEW}", ROLE_FLIPS, ROLE_COLUMNS),
+)
+#: Benchmark totals a past unpublish, revoke, member drop or role change left stale;
+#: the start pass's `backfill_task_totals` stores each rowless benchmark whole again.
+DROP_BENCHMARK_TOTALS = (
+    "DELETE FROM leaderboard_task_totals WHERE owner_kind = 'benchmark'"
+)
+
+
+def _create(table: str, event: str, transition: str, sql: str, columns: str) -> str:
+    """The trigger queuing *sql*'s families on *event*, as added rows for the drain."""
+    # A closing event hides only what `viewer_may_read_stored_page` already refuses a
+    # reader, so its rows wait for the drain too: a revoke projecting every member in
+    # its request is what the 20261126 share revision declined to add.
+    argument = sql.replace("'", "''")
+    return (
+        f"CREATE TRIGGER score_refresh_{event.lower()} AFTER {event} ON {table}"
+        f" REFERENCING {transition} FOR EACH STATEMENT"
+        f" EXECUTE FUNCTION queue_score_refresh('{argument}', '{columns}', 'true')"
+    )
+
+
+def upgrade() -> None:
+    """Queue the families each access change opens or closes, and drop the benchmark
+    totals stored before, which the start pass stores again."""
+    op.execute("DROP TRIGGER IF EXISTS score_refresh_update ON custom_benchmarks")
+    for trigger in TRIGGERS:
+        op.execute(_create(*trigger))
+    op.execute(DROP_BENCHMARK_TOTALS)
+
+
+def downgrade() -> None:
+    """Drop these triggers and restore the 20261126 publish-only one; the start pass
+    stores the dropped totals again under either revision."""
+    for table, event, *_ in TRIGGERS:
+        op.execute(f"DROP TRIGGER IF EXISTS score_refresh_{event.lower()} ON {table}")
+    op.execute(
+        _create(
+            "custom_benchmarks",
+            "UPDATE",
+            f"{OLD} {NEW}",
+            _PUBLISH["PUBLISHED"],
+            _PUBLISH["COLUMNS"],
+        )
+    )
