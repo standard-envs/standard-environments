@@ -1,0 +1,149 @@
+"""Fakes for unit tests of the custom benchmark services: a session that answers each
+read from a queue and keeps each write, and the rows those services read."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Iterable
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from hashlib import sha256
+from typing import Any
+from uuid import uuid4
+
+from ge_api.db.tables import CustomBenchmark, Task
+from ge_core.ports.identity import Principal, Role
+from ge_core.task_taxonomy import BENCHMARK_TAXONOMY_REGISTRY, TaxonomyAxis
+
+OWNER = Principal(user_id="owner-1", role=Role.CONTRIBUTOR)
+ADMIN = Principal(user_id="admin-1", role=Role.ADMIN)
+DOMAINS = [
+    term.key for term in BENCHMARK_TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.DOMAIN)
+]
+CAPABILITY = BENCHMARK_TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.CAPABILITY)[0].key
+PUBLISHED_AT = datetime(2026, 10, 1, tzinfo=UTC)
+
+
+class Result:
+    """One `execute` answer: the rows its statement returned, read the ways the
+    services read them."""
+
+    def __init__(self, rows: Iterable[Any] = ()) -> None:
+        """Hold *rows* in the order the statement returned them."""
+        self.rows = list(rows)
+
+    def all(self) -> list[Any]:
+        """Every row."""
+        return list(self.rows)
+
+    def one(self) -> Any:
+        """The only row, from a statement that always finds exactly one."""
+        (row,) = self.rows
+        return row
+
+    def one_or_none(self) -> Any:
+        """The one row, or None when the statement found nothing."""
+        return self.rows[0] if self.rows else None
+
+    def first(self) -> Any:
+        """The first row, or None."""
+        return self.rows[0] if self.rows else None
+
+
+class Session:
+    """A session whose reads answer from queues, in the order the code reads, and whose
+    writes are kept for the test to read."""
+
+    def __init__(
+        self,
+        *,
+        executes: Iterable[Result | Iterable[Any]] = (),
+        scalar: Iterable[Any] = (),
+        scalars: Iterable[Iterable[Any]] = (),
+        flush_error: Exception | None = None,
+    ) -> None:
+        """Queue each read's answer; *flush_error* is raised by the first flush."""
+        self.executes = [
+            answer if isinstance(answer, Result) else Result(answer)
+            for answer in executes
+        ]
+        self.scalar_values = list(scalar)
+        self.scalar_batches = [list(batch) for batch in scalars]
+        self.flush_error = flush_error
+        self.added: list[Any] = []
+
+    # Review findings shown invalid: answers ignore the statement, as a test may use no
+    # database (Tests 5) and assert no SQL text (STA-264), so a filter that is only SQL
+    # runs unpinned; reads go uncounted, since a count pins the plan, not what a reader
+    # sees. A write with no RETURNING needs no answer: an empty queue returns no rows.
+    async def execute(self, _statement: object, *_args: object) -> Result:
+        """The next queued answer; a write with none queued returns no rows."""
+        return self.executes.pop(0) if self.executes else Result()
+
+    async def scalar(self, _statement: object) -> Any:
+        """The next queued value, None once none is left."""
+        return self.scalar_values.pop(0) if self.scalar_values else None
+
+    async def scalars(self, _statement: object) -> list[Any]:
+        """The next queued batch; a read the test did not expect raises IndexError."""
+        return self.scalar_batches.pop(0)
+
+    @asynccontextmanager
+    async def begin_nested(self) -> AsyncIterator[None]:
+        """A savepoint: what raises inside it propagates."""
+        yield
+
+    async def flush(self) -> None:
+        """Raise the queued flush error once, else give each added benchmark the id its
+        column default gives on insert."""
+        error, self.flush_error = self.flush_error, None
+        if error is not None:
+            raise error
+        for row in self.added:
+            if isinstance(row, CustomBenchmark) and row.benchmark_id is None:
+                row.benchmark_id = uuid4()
+
+    def add(self, row: Any) -> None:
+        """Keep a row the code made."""
+        self.added.append(row)
+
+    def add_all(self, rows: Iterable[Any]) -> None:
+        """Keep each row the code made, in order."""
+        self.added.extend(rows)
+
+
+def task(name: str, *, org: str = "acme", **columns: Any) -> Task:
+    """A task version as its row holds it."""
+    values: dict[str, Any] = {
+        "task_id": uuid4(),
+        "org": org,
+        "name": name,
+        "version": 1,
+        "digest": f"sha256:{sha256(uuid4().bytes).hexdigest()}",
+        "contributor_id": OWNER.user_id,
+        "forked_from_digest": None,
+        "title": name.title(),
+    }
+    return Task(**(values | columns))
+
+
+def benchmark(**columns: Any) -> CustomBenchmark:
+    """A live benchmark the owner holds, stamped with the current taxonomy; a public one
+    carries the publication time its table's `published_when_public` check needs."""
+    values: dict[str, Any] = {
+        "benchmark_id": uuid4(),
+        "owner_id": OWNER.user_id,
+        "name": "Ledger tasks",
+        "description": "Reconciling books",
+        "visibility": "private",
+        "published_at": None,
+        "domain_keys": [DOMAINS[0]],
+        "capability_keys": [CAPABILITY],
+        "environment_keys": [],
+        "tags": [],
+        "taxonomy_version": BENCHMARK_TAXONOMY_REGISTRY.version,
+        "archived_at": None,
+        "deletion_started_at": None,
+    } | columns
+    if values["visibility"] == "public" and values["published_at"] is None:
+        values["published_at"] = PUBLISHED_AT
+    return CustomBenchmark(**values)
