@@ -23,6 +23,7 @@ import {
   type ZeroBenchmarkFacetPair,
   type ZeroDatasetFacetsSnapshot,
   type ZeroDatasetPublication,
+  type ZeroFileView as FileView,
 } from "./zero-dataset-facets";
 
 export type {
@@ -605,9 +606,6 @@ export function useZeroVaultOptions(enabled: boolean) {
   return useZeroDisplay("vault-options", materialize, enabled, "vault.options") as
     ZeroVaultOptions | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 }
-
-/** A materialized replica view, as the list reads listen to and release it. */
-type FileView = { addListener(listener: (rows: unknown, resultType: string) => void): () => void; destroy(): void };
 
 /** Whether the shared replica is connected now; a list read while it is not answers from REST. */
 export function useZeroConnected(): boolean {

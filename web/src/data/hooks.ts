@@ -672,6 +672,10 @@ export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilter
   // `DERIVED_CORPUS_ID` only synthesizes when `/datasets` returns 404/405/501 on a
   // pre-datasets server, where `datasets.list` is also absent and Zero falls back.
   const restEnabled = !zeroWaiting && zeroData === undefined;
+  // Review finding (PR 3305): keep rejected taxonomy snapshots out of `zeroAnswer`.
+  // When Zero previously served (`zeroData !== undefined`), `zeroServedEpochs` already
+  // forces a one-shot REST refresh on guard rejection; passing rejected snapshots would
+  // re-arm REST GETs on every unrelated Zero emission for viewers with private benchmarks.
   let zeroAnswer: unknown;
   if (listZeroEnabled) zeroAnswer = zeroRows;
   else if (zeroData !== undefined) zeroAnswer = zeroSnapshot;
