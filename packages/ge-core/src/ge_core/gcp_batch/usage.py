@@ -221,6 +221,9 @@ class UsageSampler:
     def _read_disk(self) -> None:
         """Raise the disk peak to the disk's use now, in GiB rounded up; a failed read
         changes nothing."""
+        # Review finding shown invalid: statvfs reads the kernel's cached counts for the
+        # local boot disk with no I/O, like sample's /proc/meminfo read, so it stays on
+        # the event loop instead of a thread hop every 5 s.
         with contextlib.suppress(OSError):
             used = -(-shutil.disk_usage(self._disk).used // 1024**3)
             self._usage.disk_peak_gib = max(self._usage.disk_peak_gib or 0, used)
