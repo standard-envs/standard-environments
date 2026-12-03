@@ -483,6 +483,26 @@ test('the people directory opens only through the owner key', async () => {
   }
 });
 
+test('every compute usage projection opens only through the owner key', async () => {
+  const owner = ['audience:evidence', 'audience:owner', `user:${ACCOUNT}`];
+  const dev = ['audience:evidence', `user:${ACCOUNT}`];
+  const asked = [
+    {name: 'computeUsage.index', args: {}},
+    {name: 'computeUsage.month', args: {month: '2026-11'}},
+    {name: 'computeUsage.markups', args: {}},
+    {name: 'computeUsage.pendingMonths', args: {}},
+    {name: 'computeUsage.pendingViews', args: {}},
+  ];
+  const tables = ['compute_usage_view_state', 'compute_usage_month_views', 'compute_usage_markup_views',
+    'compute_usage_month_asks', 'compute_usage_view_asks'];
+  for (const keys of [owner, dev]) {
+    const {asts} = await runsAsts(asked, keys);
+    assert.deepEqual(asts.map(ast => ast.table), tables);
+    for (const ast of asts) requireScalar(ast, 'owner_key', 'IN', keys);
+    requireScalar(asts[1], 'month', '=', '2026-11');
+  }
+});
+
 /** The stored list is the whole grant: no runs query opens a row by anything else. */
 test('a runs query is open to the viewer\'s stored keys and nothing else', async () => {
   const keys = ['audience:public', `user:${ACCOUNT}`, `bench:${benchmarkId}`];

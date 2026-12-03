@@ -1,0 +1,74 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, expect, it, vi } from "vitest";
+
+import { ZERO_PENDING } from "@/lib/zero-connection";
+import * as api from "./compute-usage-client";
+import { useCloudRunDays, useUsageAccuracy, useUsageMonth, useUsageMonths, useUsageUsers } from "./compute-usage-hooks";
+
+const replica = vi.hoisted(() => ({ answer: undefined as unknown }));
+vi.mock("@/lib/zero-reads", () => ({
+  useZeroComputeUsageIndex: () => replica.answer,
+  useZeroComputeUsageMonth: () => replica.answer,
+  useZeroComputeUsageMarkups: () => Array.isArray(replica.answer) ? [] : replica.answer,
+  useZeroComputeUsagePendingMonths: () => Array.isArray(replica.answer) ? [] : replica.answer,
+  useZeroComputeUsagePendingViews: () => Array.isArray(replica.answer) ? [] : replica.answer,
+  isZeroRevoked: (value: unknown) => typeof value === "object" && value !== null && "zeroReadRevokedAt" in value,
+}));
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+it("uses REST when Zero is unavailable", async () => {
+  replica.answer = undefined;
+  const read = vi.spyOn(api, "fetchUsageMonths").mockResolvedValue({ months: [], markup: null });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
+  const hook = renderHook(() => useUsageMonths(), { wrapper: Wrapper });
+  await waitFor(() => expect(hook.result.current.data).toEqual({ months: [], markup: null }));
+  expect(read).toHaveBeenCalledOnce();
+  hook.unmount();
+  client.clear();
+});
+
+it("refreshes the REST cache when a previously live Zero read becomes unavailable", async () => {
+  replica.answer = undefined;
+  const summary = (month: string) => ({ month, closed: false, ended: true, latestUsageDate: null });
+  const old = { months: [summary("2026-09")], markup: null };
+  const fresh = { months: [summary("2026-11")], markup: null };
+  const read = vi.spyOn(api, "fetchUsageMonths").mockResolvedValueOnce(old).mockResolvedValue(fresh);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
+  const hook = renderHook(() => useUsageMonths(), { wrapper: Wrapper });
+  await waitFor(() => expect(hook.result.current.data?.months[0]?.month).toBe("2026-09"));
+  replica.answer = [{ id: "months", ready: true, ownerKey: "audience:owner", monthIndex: [{ month: "2026-11", closed: false, latest_usage_date: null }] }];
+  hook.rerender();
+  expect(hook.result.current.data?.months[0]?.month).toBe("2026-11");
+  replica.answer = undefined;
+  hook.rerender();
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(hook.result.current.data?.months[0]?.month).toBe("2026-11"));
+  hook.unmount();
+  client.clear();
+});
+
+it.each([ZERO_PENDING, { zeroReadRevokedAt: 1 }])("does not fall back when the owner read is pending or revoked", (answer) => {
+  replica.answer = answer;
+  const never = () => new Promise<never>(() => undefined);
+  const reads = [
+    vi.spyOn(api, "fetchUsageMonths").mockImplementation(never),
+    vi.spyOn(api, "fetchUsageMonth").mockImplementation(never),
+    vi.spyOn(api, "fetchUsageUsers").mockImplementation(never),
+    vi.spyOn(api, "fetchUsageAccuracy").mockImplementation(never),
+    vi.spyOn(api, "fetchCloudRunDays").mockImplementation(never),
+  ];
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
+  const hook = renderHook(() => ({
+    months: useUsageMonths(), month: useUsageMonth("2026-11"), users: useUsageUsers("2026-11"),
+    accuracy: useUsageAccuracy("2026-11"), days: useCloudRunDays("2026-11"),
+  }), { wrapper: Wrapper });
+  for (const read of reads) expect(read).not.toHaveBeenCalled();
+  expect(hook.result.current.months.data).toBeUndefined();
+  hook.unmount();
+  client.clear();
+});
