@@ -3,6 +3,7 @@ read from a queue and keeps each write, and the rows those services read."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import AsyncIterator, Iterable, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -11,6 +12,7 @@ from typing import Any
 from uuid import uuid4
 
 from ge_api.db.tables import CustomBenchmark, Task
+from ge_core.models.common import DIGEST_PATTERN
 from ge_core.ports.identity import Principal, Role
 from ge_core.task_taxonomy import BENCHMARK_TAXONOMY_REGISTRY, TaxonomyAxis
 
@@ -142,7 +144,17 @@ class Session:
 
 
 def task(name: str, *, org: str = "acme", **columns: Any) -> Task:
-    """A task version as its row holds it."""
+    """A task version as its row holds it. A digest the tasks table's `digest_check`
+    would refuse raises ValueError, since the fake session never stores the row."""
+    refused = sorted(
+        column
+        for column, value in columns.items()
+        if column.endswith("digest")
+        and value is not None
+        and not re.fullmatch(DIGEST_PATTERN, value)
+    )
+    if refused:
+        raise ValueError(f"{name}: {refused} would fail the tasks table's digest_check")
     values: dict[str, Any] = {
         "task_id": uuid4(),
         "org": org,

@@ -952,7 +952,8 @@ async def test_only_the_owners_own_forks_are_appended(
 ) -> None:
     """A version another contributor made, or one that is not a fork, is refused by
     name and no member is added."""
-    fork = task("ledger", **({"forked_from_digest": "sha256:parent"} | columns))
+    parent = task("ledger").digest
+    fork = task("ledger", **({"forked_from_digest": parent} | columns))
     session = Session(executes=[[(0, 0)]], scalars=[[]])
 
     with pytest.raises(CustomBenchmarkConflict, match="acme/ledger is not a fork"):
@@ -968,7 +969,8 @@ async def test_forks_go_after_the_last_member_and_only_a_real_append_marks(
     """The owner's forks go after the last member in the order given and mark the
     boards; an empty list adds, notifies and marks nothing."""
     held = benchmark()
-    forks = [task(f"fork{i}", forked_from_digest="sha256:parent") for i in range(count)]
+    parent = task("ledger").digest
+    forks = [task(f"fork{i}", forked_from_digest=parent) for i in range(count)]
     # Three members, the last at ordinal 6: the next ordinal is not the member count.
     session = Session(executes=[[(7, 3)]], scalars=[[]])
 
@@ -1025,17 +1027,22 @@ async def test_live_campaigns_get_the_added_members_again_only_if_the_follow_did
 ) -> None:
     """Live campaigns go to the score follow with the added members; if the follow did
     not add them, the campaigns are locked and given the members again."""
-    pinned = [uuid4(), uuid4()]
+    pinned = sorted([uuid4(), uuid4()], reverse=True)
     follows.follow_queued_jobs.return_value = joined
+    # The locking re-read returns the same campaigns in id order.
     session = Session(executes=[[(0, 0)]], scalars=[pinned, sorted(pinned)])
 
     await cb.append_forks(
-        session, benchmark(), [task("fork", forked_from_digest="sha256:parent")]
+        session, benchmark(), [task("fork", forked_from_digest=task("ledger").digest)]
     )
 
     (followed,) = follows.follow_queued_jobs.await_args_list
+    assert followed.args[2] == pinned
     assert (followed.kwargs["adding"], followed.kwargs["withdrawing"]) == (True, False)
-    assert follows.follow_added_members.await_count == int(not joined)
+    if joined:
+        follows.follow_added_members.assert_not_awaited()
+    else:
+        follows.follow_added_members.assert_awaited_once_with(session, sorted(pinned))
 
 
 async def test_a_save_moves_its_holders_and_their_campaigns_off_the_old_version(
@@ -1124,13 +1131,8 @@ async def test_an_append_of_versions_already_members_adds_and_marks_nothing(
 async def test_a_version_whose_task_is_a_member_at_another_digest_is_refused() -> None:
     """Appending a version whose task is already a member at another digest is
     refused, and nothing is added."""
-    held, kept = benchmark(), task("kept")
-    older = CustomBenchmarkTask(
-        benchmark_id=held.benchmark_id,
-        ordinal=0,
-        task_id=kept.task_id,
-        task_digest="sha256:older",
-    )
+    held, kept = benchmark(), task("kept", version=2)
+    older = member(held, 0, task("kept", task_id=kept.task_id))
     session = Session(
         scalar=[held, held], scalars=[[kept], [older]], executes=[[(1, 1)]]
     )
@@ -1151,7 +1153,7 @@ async def test_an_append_of_versions_not_exactly_the_owners_is_refused(
     """Naming a version twice, one the owner did not make, or one whose digest moved
     is refused before the benchmark is locked."""
     held, ledger = benchmark(), task("ledger")
-    digest = "sha256:older" if pick == "another digest" else ledger.digest
+    digest = task("ledger").digest if pick == "another digest" else ledger.digest
     references = [(ledger.task_id, digest)] * (2 if pick == "twice" else 1)
     session = Session(
         scalar=[held, held],
