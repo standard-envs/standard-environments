@@ -58,11 +58,14 @@ export function useZeroNoClientReason(): FallbackReason | undefined {
 /** A replica connection state as Zero publishes it; `reason` is set once a connect attempt has failed. */
 export type ZeroConnectionState = { readonly name: string; readonly reason?: unknown };
 
-/** Whether the replica will answer: connected, loading its store, or on a first attempt not yet failed;
- *  an offline, refused, errored or closed client will not, so REST answers instead (Zero 1.11 states). */
+/** Whether the replica will answer in this state alone: connected, loading its store, or connecting with no failure.
+ *  Zero 1.12 clears `reason` on each 5 s retry, so `useZeroConnection` keeps a failed client's reads on REST until it connects (STA-313). */
 export function zeroWillAnswer(state: ZeroConnectionState): boolean {
   return state.name === "connected" || state.name === "initializing" || (state.name === "connecting" && state.reason === undefined);
 }
+
+// The clients whose connect attempt failed and that have not connected since; an entry is dropped when its client is garbage-collected.
+const failedClients = new WeakSet<ConnectionSource>();
 
 /** The part of a Zero client a connection read uses. */
 export type ConnectionSource = {
@@ -74,14 +77,18 @@ export function useZeroConnection(zero: ConnectionSource | undefined): { connect
   const [seen, setSeen] = useState<{ zero: ConnectionSource; connected: boolean; answering: boolean; epoch: number }>();
   useEffect(() => {
     if (!zero) return undefined;
-    /** Record a state, counting each move into "connected" as a new connection. */
+    /** Record a state, counting each move into "connected" as a new connection and marking a failed client until it next connects. */
     const apply = (state: ZeroConnectionState) => {
-      if (state.name === "connected") markConnected();
+      if (state.name === "connected") {
+        markConnected();
+        failedClients.delete(zero);
+      } else if (!zeroWillAnswer(state)) failedClients.add(zero);
+      const answering = zeroWillAnswer(state) && !failedClients.has(zero);
       setSeen((previous) => {
         const same = previous?.zero === zero;
         const connected = state.name === "connected";
         const epoch = same ? previous.epoch : 0;
-        return { zero, connected, answering: zeroWillAnswer(state), epoch: connected && !(same && previous.connected) ? epoch + 1 : epoch };
+        return { zero, connected, answering, epoch: connected && !(same && previous.connected) ? epoch + 1 : epoch };
       });
     };
     apply(zero.connection.state.current);
@@ -89,7 +96,7 @@ export function useZeroConnection(zero: ConnectionSource | undefined): { connect
   }, [zero]);
   if (!zero) return { connected: false, answering: false, epoch: 0 };
   // Before the subscription lands, a client mid-start already says it will answer, so no REST read slips out.
-  return seen?.zero === zero ? seen : { connected: false, answering: zeroWillAnswer(zero.connection.state.current), epoch: 0 };
+  return seen?.zero === zero ? seen : { connected: false, answering: zeroWillAnswer(zero.connection.state.current) && !failedClients.has(zero), epoch: 0 };
 }
 
 /** The client's connection and whether a read waits for it, from one subscription: with no
